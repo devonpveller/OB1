@@ -63,7 +63,7 @@ Deno.test("R5: writeStructuredNote checks BEFORE the vault write and the row syn
   assert(fnBody.includes("assertNoteNamesFit(nbSlug, fileSlug);"), "the length guard runs before any write");
   assert(fnBody.indexOf("assertNoteNamesFit(") < fnBody.indexOf("await writeGuardedStructuredNote("), "length guard first");
   assert(repo.includes("if (strict) throw e;"), "strict row sync rethrows");
-  assert(fnBody.includes("const fileSlug = structuredNoteFileSlug(nbSlug, slugifyNotebook(input.title) || \"note\");"), "the file slug never takes the hub's");
+  assert(fnBody.includes("const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || \"note\", input.authorSub ?? \"\");"), "the file slug never takes the hub's (structuredNoteStoredSlug wraps structuredNoteFileSlug)");
   assert(fnBody.includes("writeFile: async () => { await vaultWrite(rel, body); },"), "the vault file is written inside the guarded sequence only");
   assert(!fnBody.replace("writeFile: async () => { await vaultWrite(rel, body); },", "").includes("vaultWrite(rel, body)") && !/\bawait syncNoteRow\(/.test(fnBody), "no unguarded vault write or row write");
   assert(fnBody.indexOf("await vaultCommit(") > check, "the commit comes after the guarded write");

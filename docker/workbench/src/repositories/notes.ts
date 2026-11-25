@@ -7,7 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
-import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteFileSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
+import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -188,7 +188,7 @@ export async function writeStructuredNote(input: {
   // text, any user's claim): a title that slugifies to the notebook's own slug (any case or punctuation) is stored at
   // <nb>/<nb>-note instead. Decided from the slugs alone, never from the content, so the same request is stored at the
   // same path whatever its text - the hub shape can never answer differently for another user's sentence.
-  const fileSlug = structuredNoteFileSlug(nbSlug, slugifyNotebook(input.title) || "note");
+  const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || "note", input.authorSub ?? "");
   // rw-note-write-guard (3): a name whose slug makes a file name the OS rejects is refused 422 first, before any check
   // or write, from the slugs alone (the same answer for every user).
   assertNoteNamesFit(nbSlug, fileSlug);
