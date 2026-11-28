@@ -19,3 +19,6 @@ e2e
 # the shared fake Cleanup back end is used by the vitest suite too (test/cleanup.test.tsx)
 !e2e/cleanup-fake.mjs
 !e2e/cleanup-fake.d.mts
+# the shared fake Library back end is used by the vitest suite too (test/library.test.tsx)
+!e2e/library-fake.mjs
+!e2e/library-fake.d.mts
