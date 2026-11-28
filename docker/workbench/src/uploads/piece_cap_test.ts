@@ -1,13 +1,13 @@
-// deno test -A src/middleware/upload_piece_cap_test.ts - rwr-upload-sessions on rw-body-size-stall's body cap: a piece of a
+// deno test -A src/uploads/piece_cap_test.ts - rwr-upload-sessions on rw-body-size-stall's body cap: a piece of a
 // large upload (PUT contract/uploads/<uuid>/pieces, application/octet-stream, ~8 MB) is a write the general 4 MiB cap would
 // refuse. It has its own cap (UPLOAD_MAX_PIECE_BYTES, 16 MiB) on the ONE route list (body_limit.ts UPLOAD_PIECE_ROUTES), for
 // that content type on that route only, and the owner scope's exemption comes from the same list. Hermetic.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Hono } from "hono";
-import { bodyLimit, isUploadPieceRoute, maxBodyBytes, UPLOAD_PIECE_ROUTES } from "./body_limit.ts";
-import { ownerScope, UPLOAD_PIECE } from "./owner-scope.ts";
-import type { Identity } from "./identity.ts";
-import { uploadLimits } from "../uploads/limits.ts";
+import { bodyLimit, isUploadPieceRoute, maxBodyBytes, UPLOAD_PIECE_ROUTES } from "../middleware/body_limit.ts";
+import { ownerScope, UPLOAD_PIECE } from "../middleware/owner-scope.ts";
+import type { Identity } from "../middleware/identity.ts";
+import { uploadLimits } from "./limits.ts";
 
 const noRows = { query: () => Promise.resolve([]), tx: (f: (d: unknown) => unknown) => f(noRows) } as never;
 const who: Identity = { sub: "bob", actor: "bob", name: "bob", key: "k-bob", kind: "user", admin: false, impersonating: null };
