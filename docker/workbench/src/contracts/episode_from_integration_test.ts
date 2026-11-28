@@ -314,13 +314,15 @@ t("E10: the owner shares after the preview; only then does another user see the 
   assert(!(await asB("GET", "/podcasts?limit=200")).json.podcasts.some((p: any) => p.id === ep), "unshared: gone from B's library");
 });
 
-t("E11: an episode without a request (a daily or archived one) still discloses itself; a legacy room transcript request discloses its transcript", async () => {
+t("E11: an episode without a request (a daily or archived one) has no share path (preview and share are 409, unshare works); a legacy room transcript request discloses its transcript", async () => {
   await setup();
   const lone = crypto.randomUUID();
   await sql(`INSERT INTO public.podcast_episodes (id, owner_sub, shared, title, team_id, audio_format, archive_dir) VALUES ($1, $2, false, 'Daily', $3, 'mp3', '/mounts/podcast-archive/epf-lone')`, [lone, A, W.teama]);
   const pv = await asA("GET", `/podcasts/${lone}/share-preview`);
-  assertEquals(pv.status, 200);
-  assertEquals(pv.json.would_share.map((i: any) => i.type), ["episode"]);
+  assertEquals(pv.status, 409, pv.text);
+  const sh = await asA("PATCH", `/podcasts/${lone}`, { shared: true, share_digest: "0".repeat(64) });
+  assertEquals(sh.status, 409, sh.text);
+  assertEquals((await sql(`SELECT shared FROM public.podcast_episodes WHERE id = $1`, [lone]))[0].shared, false);
   const tr = await asA("POST", "/podcasts/requests", { team_id: W.teama, title: "Room", transcript: { title: "Room", turns: [{ presenterId: `epf-p1-a-${RUN}`, text: "hello" }] } });
   assertEquals(tr.status, 202, tr.text);
   const e2 = crypto.randomUUID();

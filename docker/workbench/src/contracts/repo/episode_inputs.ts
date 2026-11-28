@@ -18,7 +18,7 @@
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { FOREIGN_JOB } from "../../documents/ownership.ts";
-import { type DisclosureItem, type FromRef, item, ITEMS_MAX, labelOf } from "../logic/episode_inputs.ts";
+import { CLAIMS_LISTED_MAX, type DisclosureItem, type FromRef, item, labelOf } from "../logic/episode_inputs.ts";
 import { ownPrivateReportClaims } from "./ideas.ts";
 
 export interface Material {
@@ -46,9 +46,11 @@ const idea: Resolver = async (d, who, id) => {
   ))[0];
   if (!row) return null;
   const claims = await ownPrivateReportClaims(d.db, row.id, who.sub);
+  // the script is given exactly the claims the owner is shown (never more than the list): the rest are left out of both
+  const used = claims.slice(0, CLAIMS_LISTED_MAX);
   const items = [item("idea", row.id, row.title || row.summary)];
-  for (const c of claims.slice(0, ITEMS_MAX - 1)) items.push(item("claim", c.id, c.text));
-  const text = [row.summary, ...claims.map((c) => c.text)].filter(Boolean).join("\n\n");
+  for (const c of used) items.push(item("claim", c.id, c.text));
+  const text = [row.summary, ...used.map((c) => c.text)].filter(Boolean).join("\n\n");
   return { title: row.title || labelOf(row.summary), text: clip(text), items };
 };
 
@@ -61,7 +63,7 @@ const report: Resolver = async (d, who, id) => {
   if (!row) return null;
   // the claims drawn from the idea's private reports are the owner's (slot 570): the owner-checked read, as the idea's own
   const claims = row.idea_id ? await ownPrivateReportClaims(d.db, row.idea_id, who.sub) : [];
-  const items = [item("report", row.id, row.title || row.content), ...claims.slice(0, ITEMS_MAX - 1).map((c) => item("claim", c.id, c.text))];
+  const items = [item("report", row.id, row.title || row.content), ...claims.slice(0, CLAIMS_LISTED_MAX).map((c) => item("claim", c.id, c.text))];
   return { title: row.title || labelOf(row.content), text: clip(row.content), items };
 };
 
@@ -83,13 +85,14 @@ const run: Resolver = async (d, who, id) => {
     const own = (await d.db.query<{ result: Record<string, unknown> | null }>(`SELECT result FROM public.inlet_private_job($1::uuid, $2)`, [row.id, who.sub]))[0];
     if (own?.result) result = own.result;
   } catch { /* slot 440 absent or not readable by this role: the shared text is all there is */ }
-  const claims = Array.isArray(result?.claims) ? (result!.claims as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).filter(Boolean) : [];
+  // the script is given exactly the claims the owner is shown (never more than the list)
+  const claims = (Array.isArray(result?.claims) ? (result!.claims as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).filter(Boolean) : []).slice(0, CLAIMS_LISTED_MAX);
   const prose = ["synthesis", "prose_synthesis", "summary"].map((k) => result?.[k]).find((v) => typeof v === "string" && v) as string | undefined;
   const gaps = Array.isArray(result?.gaps) ? (result!.gaps as unknown[]).filter((g): g is string => typeof g === "string") : [];
   const title = row.query ? labelOf(row.query) : "A research run";
   const text = [row.query ? `Question: ${row.query}` : "", prose ?? "", ...claims.map((c) => `- ${c}`), gaps.length ? `Still open: ${gaps.join("; ")}` : ""].filter(Boolean).join("\n\n");
   if (!text.trim()) return null; // nothing to talk about is the same as nothing there
-  const items = [item("run", row.id, title), ...claims.slice(0, ITEMS_MAX - 1).map((c, i) => item("claim", `${row.id}#${i}`, c))];
+  const items = [item("run", row.id, title), ...claims.map((c, i) => item("claim", `${row.id}#${i}`, c))];
   return { title, text: clip(text), items };
 };
 

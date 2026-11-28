@@ -147,8 +147,16 @@ export async function disclosureItems(db: Db, sub: string, e: EpisodeRow): Promi
   return out;
 }
 
+// An episode with no render request (the daily digest's, made from the owner's email) has no recorded inputs to show, so
+// it cannot honestly be disclosed: it has no share path, as before this item. The owner can still unshare (a no-op).
+export const NOT_SHAREABLE = "this episode was not made from a request and cannot be shared";
+function assertShareable(e: EpisodeRow) {
+  if (!e.request_id) throw new Conflict(NOT_SHAREABLE, { code: "not-shareable" });
+}
+
 export async function sharePreview(db: Db, sub: string, id: string) {
   const e = await ownEpisode(db, sub, id);
+  assertShareable(e);
   const items = await disclosureItems(db, sub, e);
   return { episode_id: e.id, already_shared: e.shared, text: disclosureText("podcast", items), would_share: items, share_digest: await disclosureHash(items) };
 }
@@ -162,6 +170,7 @@ export async function setShared(db: Db, sub: string, id: string, shared: boolean
       if (e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
       return { episode_id: e.id, shared: false, disclosed: 0 };
     }
+    assertShareable(e);
     const items = await disclosureItems(t, sub, e);
     if (digest !== await disclosureHash(items)) {
       throw new Conflict("review what would be shared first: GET .../share-preview, then send its share_digest (this one is missing or out of date)", { needs: "share-preview" });

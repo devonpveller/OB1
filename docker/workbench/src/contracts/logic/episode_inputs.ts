@@ -41,7 +41,10 @@ export interface DisclosureItem {
 }
 
 export const LABEL_MAX = 120;
-export const ITEMS_MAX = 200;
+/** The most claims one episode's material carries AND lists (the thing itself takes the other slot). A resolver gives the
+ *  script writer exactly the claims it lists, so the owner is never shown less than the script holds. */
+export const CLAIMS_LISTED_MAX = 199;
+export const ITEMS_MAX = CLAIMS_LISTED_MAX + 1;
 
 export function labelOf(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();
@@ -97,5 +100,5 @@ export function itemsOf(input: unknown): DisclosureItem[] {
       out.push({ type: o.type, id: o.id, label: o.label, marker: o.marker });
     }
   }
-  return out.slice(0, ITEMS_MAX);
+  return out; // never cut here: a cut would hide recorded items from the owner (the resolvers bound the list at the source)
 }
