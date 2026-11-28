@@ -343,6 +343,12 @@ The bytes are files on the workbench's own volume `openbrain-uploads` (`UPLOAD_D
 never served by any route; the rows (`upload_sessions`, `upload_session_pieces`) are readable by `ob_workbench` alone. A
 finished upload's file is removed once its source is held; an upload untouched for `UPLOAD_ABANDON_HOURS` (24) is removed
 with its pieces by the sweep (every `UPLOAD_SWEEP_MS`, 10 min), as is any folder on the volume that is no upload's.
+Built on rw-body-size-stall and rw-upload-store-offthread: the piece route is on `middleware/body_limit.ts`'s route list
+(`UPLOAD_PIECE_ROUTES`: a piece has its own cap, `UPLOAD_MAX_PIECE_BYTES`, for `application/octet-stream` on that route only; the
+owner scope's exemption and the forwarder's upload path are checked against the same list), and the join and sha256 of the pieces
+at the finish run in a worker (`src/uploads/assemble_*.ts`), as an upload's save does (`util/upload_store*.ts`), so a bystander is
+not held while a large file is joined (lab case U10 measures it). A piece is written to the volume as it streams in (async file
+writes, nothing on the request thread beyond the byte copy).
 Lab: `contract-test/run-uploads-tests.ps1`. Deploy: `psql -f init-upload-sessions.sql` (after 480) BEFORE the new workbench
 image, then `check-upload-sessions.sql`; the viewer and the app image carry the forwarder's piece cap. Revert: the previous
 images, then `revert-upload-sessions.sql`.

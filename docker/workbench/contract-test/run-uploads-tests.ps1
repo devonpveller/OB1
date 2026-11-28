@@ -7,7 +7,7 @@
 #
 # -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16);
 # -Evidence must be absent or empty. -Red runs THIS tree's uploads integration test against a workbench built from -BaseSha
-# (the development pin before rwr-upload-sessions): every case must FAIL there (the chain is this tree's, so the tables
+# (aa7ba928, rw-upload-store-offthread, the tree this item builds on): every case must FAIL there (the chain is this tree's, so the tables
 # exist; the base workbench has no routes over them).
 # -Prebuilt uses images already built under this run's :wt-<id> tags (so a plane lease is held only while the lab runs):
 # openbrain-workbench:wt-<id> (or -base with -Red) and its -test tag. Removed at the end unless -KeepImages.
@@ -38,7 +38,7 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
-  [string]$BaseSha = '66ddb63',
+  [string]$BaseSha = 'aa7ba928',
   [int]$BigMb = 200,
   [switch]$Red,
   [switch]$Prebuilt,
