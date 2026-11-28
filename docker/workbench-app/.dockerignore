@@ -1,9 +1,24 @@
 node_modules
 dist
 e2e
+# the shared fake ideas back end is used by the vitest suite too (test/ideas.test.tsx)
+!e2e/ideas-fake.mjs
+!e2e/ideas-fake.d.mts
 # the shared fake documents back end is used by the vitest suite too (test/documents.test.tsx)
 !e2e/docs-fake.mjs
 !e2e/docs-fake.d.mts
 # ... and the runs fake (test/research-runs.test.tsx)
 !e2e/runs-fake.mjs
 !e2e/runs-fake.d.mts
+# the shared fake intake back end is used by the vitest suite too (test/imports.test.tsx)
+!e2e/imports-fake.mjs
+!e2e/imports-fake.d.mts
+# the shared fake flags back end is used by the vitest suite too (test/flag-buttons.test.tsx)
+!e2e/flags-fake.mjs
+!e2e/flags-fake.d.mts
+# the shared fake settings back end is used by the vitest suite too (test/appearance.test.tsx)
+!e2e/appearance-fake.mjs
+!e2e/appearance-fake.d.mts
+# the shared fake Cleanup back end is used by the vitest suite too (test/cleanup.test.tsx)
+!e2e/cleanup-fake.mjs
+!e2e/cleanup-fake.d.mts

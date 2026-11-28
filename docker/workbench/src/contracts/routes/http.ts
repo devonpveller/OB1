@@ -34,6 +34,10 @@ export interface ContractDeps {
   // rwr-research-runs: a new document in the signed-in owner's own folder (documents/repo.ts createDocument), injected the same way
   createOwnDocument?: (input: { title: string; body: string; fields: Record<string, string> }, who: import("../../middleware/identity.ts").Identity) => Promise<{ path: string }>;
   readOwnDocument?: (path: string, who: import("../../middleware/identity.ts").Identity) => Promise<{ path: string; content: string } | null>;
+  // rwr-doc-gaps-api: queue ONE gap-kind research run for a document of the signed-in owner, through the existing
+  // research path (documents/refinery.ts queueResearch, local model, the workspace caller key). Injected by src/app.ts
+  // for the same reason as readOwnDocument; absent = the stated 503.
+  queueGapResearch?: (path: string, query: string, who: import("../../middleware/identity.ts").Identity) => Promise<{ job_id: string }>;
 }
 
 export const PREFIX = "/workbench/contract";

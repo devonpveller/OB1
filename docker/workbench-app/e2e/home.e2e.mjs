@@ -73,9 +73,9 @@ for (const [t, path] of TITLES) {
   await go("/");
   await ev(`document.querySelector('[data-testid=title-${t}]').click()`);
   await sleep(150);
-  // Documents (rwr-docs-list) and Research (rwr-research-runs) are built screens; the others still show their coming-in-phase state
-  const o = JSON.parse(await ev(`JSON.stringify({p:location.pathname,coming:!!document.querySelector('[data-testid=coming]'),docs:!!document.querySelector('[data-testid=documents]'),research:!!document.querySelector('[data-testid=research]')})`));
-  ok(o.p === path && (t === "docs" ? o.docs && !o.coming : t === "research" ? o.research && !o.coming : o.coming), `title "${t}" opens ${path} (${o.p}, coming-state ${o.coming}, documents ${o.docs}, research ${o.research})`);
+  // Documents, Ideas and Research are built screens (rwr-docs-list, rwr-ideas, rwr-research-runs); the others still show their coming-in-phase state
+  const o = JSON.parse(await ev(`JSON.stringify({p:location.pathname,coming:!!document.querySelector('[data-testid=coming]'),docs:!!document.querySelector('[data-testid=documents]'),ideas:!!document.querySelector('[data-testid=ideas]'),research:!!document.querySelector('[data-testid=research]')})`));
+  ok(o.p === path && (t === "docs" ? o.docs && !o.coming : t === "ideas" ? o.ideas && !o.coming : t === "research" ? o.research && !o.coming : o.coming), `title "${t}" opens ${path} (${o.p}, coming-state ${o.coming}, documents ${o.docs})`);
 }
 await go("/");
 await ev(`document.querySelector('[data-testid=card-docs] [data-testid=row-doc]').click()`); await sleep(150);
