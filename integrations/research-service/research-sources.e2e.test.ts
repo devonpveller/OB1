@@ -460,7 +460,8 @@ for (const [name, restore] of [["N1 retractStaged", false], ["N2 restore", true]
 // R1 made claim A's rating depend on the claim B that contradicts it (is B community-only?). So the stored rating AND the
 // stored `claims.contradicted` flag (what decideReuse, the gap rotate-out rule and the library read) must follow B.
 const stored1 = async (c: string) => (await q<{ conf: number; contra: boolean }>(`SELECT confidence::float AS conf, contradicted AS contra FROM public.claims WHERE id = $1`, [c]))[0] ?? null;
-const CAP = 0.31; // above the 0.30 contradiction cap
+const CAP = 0.31;
+const CAPPED = 0.3001; // a stored REAL 0.3 reads back as 0.30000001192... // above the 0.30 contradiction cap
 const reuse = (r: { conf: number; contra: boolean }) => decideReuse({ confidence: r.conf, contradicted: r.contra, hasStrongEdge: true, grounded: true,
   researchedOn: new Date().toISOString().slice(0, 10), volatility: "slow", revalidateDays: null }, 0.3, new Date());
 
@@ -495,7 +496,7 @@ t("F3 P7: the contradicting claim gains a credible source -> the claim it contra
   assert((await stored1(a))!.conf > CAP && (await stored1(a))!.contra === false);
   await q(`SELECT public.link_claim_to_source($1, $2, 'states', 1.0)`, [b, await source("https://www.nature.com/articles/p7{t}")]);
   const r = (await stored1(a))!;
-  assert(r.conf <= 0.30 && r.contra === true, `stored ${r.conf} ${r.contra}`);
+  assert(r.conf <= CAPPED && r.contra === true, `stored ${r.conf} ${r.contra}`);
   assert(Math.abs(r.conf - await legacy(a)) < 1e-6, "the stored value equals the formula");
 });
 
@@ -504,7 +505,7 @@ t("F3 P7b: the contradicting claim's credible source is retracted -> the claim i
   const cred = await source("https://www.nature.com/articles/p7b{t}");
   const b = await claim("p7b b", [cred, await source("https://www.reddit.com/r/p7b{t}/comments/1/")]);
   await contradict(a, b);
-  assert((await stored1(a))!.conf <= 0.30, "capped by a claim that has credible support");
+  assert((await stored1(a))!.conf <= CAPPED, "capped by a claim that has credible support");
   await q(`UPDATE public.sources SET retracted_at = now(), retraction_committed_at = now() WHERE id = $1`, [cred]);
   await q(`SELECT public.recompute_claims_for_source($1)`, [cred]);   // what suppress / sever / restore call
   const r = (await stored1(a))!;
@@ -518,7 +519,7 @@ t("F3 P8: a source's class changing (registry edit, url write) re-scores its cla
   const bsrc = await source(`https://${host}/b`);
   const b = await claim("p8 b", [bsrc]);
   await contradict(a, b);
-  assert((await stored1(a))!.conf <= 0.30, "B is credible, so A is capped");
+  assert((await stored1(a))!.conf <= CAPPED, "B is credible, so A is capped");
   const bBefore = (await stored1(b))!.conf;
   // a registry edit that makes the host community (rolled back, so nothing is left)
   const c = await pool!.connect();
@@ -531,12 +532,12 @@ t("F3 P8: a source's class changing (registry edit, url write) re-scores its cla
     assert(ra.conf > CAP && ra.contra === false, `A after the edit: ${ra.conf} ${ra.contra}`);
     assert(rb.conf < 0.5 && rb.conf < bBefore, `B after the edit: ${rb.conf} (was ${bBefore})`);
   } finally { await c.queryObject("ROLLBACK").catch(() => {}); c.release(); }
-  assert((await stored1(a))!.conf <= 0.30, "rolled back with the edit");
+  assert((await stored1(a))!.conf <= CAPPED, "rolled back with the edit");
   // a url write that moves B's source into a community
   await q(`UPDATE public.sources SET url = $2 WHERE id = $1`, [bsrc, `https://www.reddit.com/r/p8${tag}/comments/1/`]);
   assert((await stored1(a))!.conf > CAP && (await stored1(b))!.conf < 0.5, "a url write re-scores");
   await q(`UPDATE public.sources SET url = $2 WHERE id = $1`, [bsrc, `https://${host}/b`]);
-  assert((await stored1(a))!.conf <= 0.30, "and back");
+  assert((await stored1(a))!.conf <= CAPPED, "and back");
 });
 
 t("F3 deploy: the re-score releases a credible claim that a forum-only claim had capped (the pre-750 stored state)", async () => {

@@ -712,7 +712,10 @@ DROP TRIGGER IF EXISTS trg_sources_community_rescore ON public.sources;
 CREATE TRIGGER trg_sources_community_rescore AFTER UPDATE ON public.sources
     FOR EACH ROW WHEN (OLD.community_key IS DISTINCT FROM NEW.community_key)
     EXECUTE FUNCTION public.trg_sources_community_rescore();
+-- claim_rescore_one is what recompute_claim_confidence calls, and the edge-write trigger runs that as the writer (service_role,
+-- ob_app_memory): same grant as recompute_claim_confidence. The trigger function is SECURITY DEFINER and not callable.
 REVOKE ALL ON FUNCTION public.claim_rescore_one(UUID, BOOLEAN), public.trg_sources_community_rescore() FROM PUBLIC, service_role;
+GRANT EXECUTE ON FUNCTION public.claim_rescore_one(UUID, BOOLEAN) TO service_role;
 
 -- ── the start door's allow-list: 540's, plus `sources` (root and branch) ─────────────────────
 CREATE OR REPLACE FUNCTION public.request_boundary_options_ok(p_options JSONB, p_root BOOLEAN)
