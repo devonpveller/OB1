@@ -35,6 +35,9 @@ BEGIN
     SELECT sum(public.claim_confidence_d15(id)), count(*) INTO v, n FROM public.claims WHERE text LIKE 'perf claim %';
     RAISE NOTICE 'PERF claim_confidence_d15 claims=% ms=%', n, round(extract(epoch FROM clock_timestamp() - t0) * 1000);
     t0 := clock_timestamp();
+    SELECT sum(public.recompute_claim_confidence(id)), count(*) INTO v, n FROM public.claims WHERE text LIKE 'perf claim %';
+    RAISE NOTICE 'PERF recompute_claim_confidence claims=% ms=%', n, round(extract(epoch FROM clock_timestamp() - t0) * 1000);
+    t0 := clock_timestamp();
     SELECT count(*) INTO n FROM public.credibility_before_after;
     RAISE NOTICE 'PERF credibility_before_after rows=% ms=%', n, round(extract(epoch FROM clock_timestamp() - t0) * 1000);
     IF to_regprocedure('public.source_class_of(text,text)') IS NOT NULL THEN
