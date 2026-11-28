@@ -13,9 +13,10 @@
 //     claims have their own owner-only read, contract/private/claims).
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { ownerlessOwner } from "../../documents/ownership.ts";
+import { FOREIGN_IDEA, ownerlessOwner } from "../../documents/ownership.ts";
 import { card, flow, type Who } from "../../sessions/repo.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
+import { OWN_QUERY } from "./sessions.ts";
 
 export const MAX_RUNS = 1000;
 const NO_RUN = "no research run with this id";
@@ -46,9 +47,14 @@ export function countsOf(rows: RunRow[]): RunCounts {
   return c;
 }
 
+// The question is read through the ONE rule for a job's question (OWN_QUERY, contracts/repo/sessions.ts: the owner rule, the
+// ownerless rule, the steer-text rule and the foreign-idea arm), never as the raw column. A listed run is a root, and the
+// request's admin flag only widens the steer-text arm, so the narrowest (non-admin) viewer is used.
+const NOT_ADMIN = { sub: "", key: "" } as Who;
+
 // The caller's own root runs. $1 = the subject, $2 = the ownerless owner (null when there is none), $3 = a job id or null.
 export const OWN_RUNS_SQL = `
-  SELECT j.id::text AS id, j.status, j.query, j.boundary ->> 'topic' AS topic, j.created_at, j.finished_at,
+  SELECT j.id::text AS id, j.status, ${OWN_QUERY("j", "$1", NOT_ADMIN, "$1")} AS question, j.boundary ->> 'topic' AS topic, j.created_at, j.finished_at,
          (SELECT count(*) FROM public.research_jobs c WHERE c.root_job_id = j.id)::int AS branches,
          (SELECT count(*) FROM public.research_jobs c WHERE c.root_job_id = j.id AND c.status IN ('queued', 'running'))::int AS open_branches,
          (SELECT hb.document FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id LIMIT 1) AS document,
@@ -58,16 +64,18 @@ export const OWN_RUNS_SQL = `
      AND (EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id AND p.owner_sub = $1)
           OR EXISTS (SELECT 1 FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id)
           OR ($2::text IS NOT NULL AND $2::text = $1 AND j.request_kind <> 'derived'
-              AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)))
+              AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)
+              -- the research of ANOTHER owner's idea is theirs, even with no prompt row (never listed, never read)
+              AND NOT ${FOREIGN_IDEA("j.refinery_id", "$1")}))
    ORDER BY j.created_at DESC, j.id
    LIMIT $4`;
 
 interface Raw {
-  id: string; status: string; query: string; topic: string | null; created_at: unknown; finished_at: unknown;
+  id: string; status: string; question: string; topic: string | null; created_at: unknown; finished_at: unknown;
   branches: number; open_branches: number; document: string | null; archived_at: unknown;
 }
 const shape = (r: Raw): RunRow => ({
-  id: r.id, question: String(r.query ?? ""), topic: r.topic ?? null, document: r.document ?? null, status: r.status,
+  id: r.id, question: String(r.question ?? ""), topic: r.topic ?? null, document: r.document ?? null, status: r.status,
   group: groupOf(r.status, Number(r.open_branches)), branches: Number(r.branches),
   created_at: iso(r.created_at) ?? "", finished_at: iso(r.finished_at), archived: r.archived_at != null, archived_at: iso(r.archived_at),
 });

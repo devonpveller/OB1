@@ -9,6 +9,7 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import type { Db } from "./db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
+import { OWN_QUERY } from "./repo/sessions.ts";
 import { countsOf, groupOf, listRuns, OWN_RUNS_SQL, reportAsDocument, reportOf, type RunRow, setArchived } from "./repo/research_runs.ts";
 import { Conflict, NotFound } from "./repo/lifecycle.ts";
 
@@ -43,8 +44,8 @@ Deno.test("the list asks the database for the identity seam's subject only, thro
     query: <T>(sql: string, args: unknown[] = []) => {
       seen.push({ sql, args });
       return Promise.resolve([
-        { id: "a", status: "done", query: "A one", topic: "t", created_at: new Date("2026-11-01T10:00:00Z"), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null },
-        { id: "b", status: "running", query: "B", topic: null, created_at: new Date("2026-11-02T10:00:00Z"), finished_at: null, branches: 1, open_branches: 1, document: "documents/x.md", archived_at: new Date("2026-11-03T10:00:00Z") },
+        { id: "a", status: "done", question: "A one", topic: "t", created_at: new Date("2026-11-01T10:00:00Z"), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null },
+        { id: "b", status: "running", question: "B", topic: null, created_at: new Date("2026-11-02T10:00:00Z"), finished_at: null, branches: 1, open_branches: 1, document: "documents/x.md", archived_at: new Date("2026-11-03T10:00:00Z") },
       ] as T[]);
     },
     tx: (fn) => fn(db),
@@ -61,13 +62,33 @@ Deno.test("the list asks the database for the identity seam's subject only, thro
   assert(!/FROM public\.research_run_views/.test(OWN_RUNS_SQL + src("repo/research_runs.ts")), "the table is reached through slot 640's functions only");
 });
 
+Deno.test("fix round 1 (case 4): a run's question is read through OWN_QUERY, and the ownerless arm never takes another owner's idea", () => {
+  const flat = (x: string) => x.replace(/\s+/g, " ");
+  const q = flat(OWN_QUERY("j", "$1", { sub: "", key: "" } as never, "$1"));
+  assert(flat(OWN_RUNS_SQL).includes(`${q} AS question`), "the selected question IS the shared rule's text, not a copy");
+  assert(!/j\.query/.test(OWN_RUNS_SQL.replace(q, "")), "no raw j.query outside the rule");
+  assert(/FOREIGN_IDEA|public\.ideas own_i/.test(OWN_RUNS_SQL) && /own_i\.owner_sub <> \$1/.test(OWN_RUNS_SQL), "the foreign-idea arm");
+  const ownerless = OWN_RUNS_SQL.slice(OWN_RUNS_SQL.indexOf("$2::text = $1"));
+  assert(/NOT EXISTS \(SELECT 1 FROM public\.ideas own_i WHERE own_i\.id::text = \(j\.refinery_id\)::text AND own_i\.owner_sub <> \$1\)/.test(ownerless), "the ownerless arm excludes another owner's idea research");
+  assert(!/r\.query/.test(src("repo/research_runs.ts")), "the row shaper reads the already-filtered column");
+});
+
+Deno.test({ ignore: !haveRepo, name: "fix round 1 (tester gap): slot 640's run_view_archive checks the owner in SQL for prompt, hand-back, derived and idea runs", fn: () => {
+  const sql = read("init-research-run-views.sql");
+  const fn = sql.slice(sql.indexOf("FUNCTION public.run_view_archive"), sql.indexOf("FUNCTION public.run_view_unarchive"));
+  assert(/research_prompts p WHERE p\.job_id = p_job AND p\.owner_sub <> p_sub/.test(fn), "the prompt owner");
+  assert(/research_handbacks h WHERE h\.job_id = p_job AND h\.purpose = 'user-start' AND h\.owner_sub <> p_sub/.test(fn), "another person's hand-back");
+  assert(/request_kind = 'derived'\)\s+AND NOT EXISTS \(SELECT 1 FROM public\.research_handbacks h WHERE h\.job_id = p_job AND h\.purpose = 'user-start' AND h\.owner_sub = p_sub\)/.test(fn), "a derived run needs the caller's own hand-back");
+  assert(/public\.ideas i ON i\.id::text = j\.refinery_id::text WHERE j\.id = p_job AND i\.owner_sub <> p_sub/.test(fn), "another owner's idea");
+}});
+
 Deno.test("archive and unarchive: a run that is not the caller's is NotFound and nothing is written; a repeat is a Conflict", async () => {
   const writes: string[] = [];
   const mk = (owned: boolean, fnOk: boolean) => {
     const db: Db = {
       query: <T>(sql: string) => {
         if (/run_view_(un)?archive/.test(sql)) { writes.push(sql.replace(/\s+/g, " ").trim()); return Promise.resolve([{ ok: fnOk }] as T[]); }
-        return Promise.resolve((owned ? [{ id: "r", status: "done", query: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null }] : []) as T[]);
+        return Promise.resolve((owned ? [{ id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null }] : []) as T[]);
       },
       tx: (fn) => fn(db),
     };
@@ -85,7 +106,7 @@ Deno.test("the report as a document: the owner's report only, one document throu
   const db: Db = {
     query: <T>(sql: string) => {
       sqls.push(sql);
-      if (/FROM public\.research_jobs j\b/.test(sql)) return Promise.resolve([{ id: "r", status: "done", query: "How  do\nthe sensors compare?", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null }] as T[]);
+      if (/FROM public\.research_jobs j\b/.test(sql)) return Promise.resolve([{ id: "r", status: "done", question: "How  do\nthe sensors compare?", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null }] as T[]);
       if (/inlet_private_job/.test(sql)) return Promise.resolve([] as T[]);
       if (/FROM public\.research_jobs WHERE coalesce/.test(sql)) return Promise.resolve([{ id: "r", result: { prose: "", synthesis: "THE REPORT TEXT" } }] as T[]);
       return Promise.resolve([] as T[]);

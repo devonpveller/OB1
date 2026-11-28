@@ -69,7 +69,9 @@ async function plant() {
   await sql(`INSERT INTO public.claims (id, text) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [PRIV_CLAIM, M_PRIV_CLAIM]);
   const haveStore = (await sql(`SELECT to_regclass('public.inlet_private_claims') IS NOT NULL AS ok`))[0].ok;
   if (haveStore) {
-    await sql(`INSERT INTO public.inlet_private_claims SELECT * FROM public.claims WHERE id = $1 ON CONFLICT DO NOTHING`, [PRIV_CLAIM]);
+    // the owner store's own check (inlet_private_claims_inlet_stamp_owner_ok) wants the owner's stamp: A's
+    await sql(`INSERT INTO public.inlet_private_claims SELECT (jsonb_populate_record(NULL::public.inlet_private_claims, to_jsonb(c) || jsonb_build_object('inlet_owner_sub', $2::text))).*
+               FROM public.claims c WHERE c.id = $1 ON CONFLICT DO NOTHING`, [PRIV_CLAIM, A]);
     await sql(`DELETE FROM public.claims WHERE id = $1`, [PRIV_CLAIM]);
   } else {
     await sql(`DELETE FROM public.claims WHERE id = $1`, [PRIV_CLAIM]); // a chain without slot 570: the claim exists nowhere shared either
@@ -81,8 +83,9 @@ async function plant() {
   await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, started_at, finished_at)
              VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', $3, 'owui-tool', now() - interval '2 hours', now() - interval '1 hour')`, [JA1, M_PROMPT, JSON.stringify(result)]);
   await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [JA1, A, M_PROMPT]);
-  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, parent_job_id, root_job_id, branch_kind, started_at, finished_at)
-             VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', $3, 'owui-tool', $4, $4, 'steer', now() - interval '50 minutes', now() - interval '40 minutes')`,
+  // research_jobs_branch_shape_check: a steer names its parent, its tree, the step it is rooted at and its anchor
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, parent_job_id, root_job_id, branch_kind, rooted_step_id, anchor, started_at, finished_at)
+             VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', $3, 'owui-tool', $4, $4, 'steer', 'step-1', $2, now() - interval '50 minutes', now() - interval '40 minutes')`,
     [JA1S, M_STEER, JSON.stringify({ synthesis: "branch text", cited_sources: [{ title: "Branch page", url: "https://example.org/branch" }], reuse_claims: [] }), JA1]);
   await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, started_at, finished_at)
              VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', '{"synthesis":"bravo report"}', 'owui-tool', now(), now())`, [JB1, M_B]);
@@ -222,4 +225,55 @@ t("R8 the catalog: ob_workbench alone may run the four functions; nobody holds a
       AND (has_table_privilege(r.oid, 'public.research_run_views', 'SELECT') OR has_table_privilege(r.oid, 'public.research_run_views', 'INSERT')
         OR has_table_privilege(r.oid, 'public.research_run_views', 'UPDATE') OR has_table_privilege(r.oid, 'public.research_run_views', 'DELETE'))`);
   assertEquals(t1.map((x) => x.rolname), [], "no non-superuser role holds a right on the table (it is the table's owner at most)");
+});
+
+// ---- fix round 1 (tester attempt 1: case 4 leak X8, the fixtures, the defence in depth of X4) ----
+const DS_BASE = (Deno.env.get("RUNS_TEST_DS_BASE") ?? "").replace(/\/+$/, ""); // a workbench with WORKSPACE_DEFAULT_SUB set (the live one sets it)
+const DS_SUB = Deno.env.get("RUNS_TEST_DS_SUB") ?? "";
+const M_IDEA_Q = `IDEAQ-${rnd()}`;
+const JIDEA = crypto.randomUUID();
+
+t("R9 the ownerless default subject is never shown a root job that researches ANOTHER owner's idea (no prompt row): not listed, no question, 404 on detail", async () => {
+  if (!DS_BASE || !DS_SUB) throw new Error("R9 needs RUNS_TEST_DS_BASE and RUNS_TEST_DS_SUB (a workbench with WORKSPACE_DEFAULT_SUB set)");
+  const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (title, owner_sub) VALUES ($1, $2) RETURNING id::text AS id`, [`idea of ${B}`, B]))[0].id;
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, caller, refinery_id, started_at, finished_at)
+             VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', 'refinery', $3::uuid, now(), now())`, [JIDEA, M_IDEA_Q, idea]);
+  await sql(`DELETE FROM public.research_prompts WHERE job_id = $1`, [JIDEA]); // the shape OWN_QUERY's foreign-idea arm defends: no prompt row
+  // the control: an ownerless root nobody recorded an owner for IS the default subject's
+  const mine = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, caller, started_at, finished_at)
+             VALUES ($1, 'done', 'owui', 'an ownerless question of the default subject', '{"phase":"done"}', 'owui-tool', now(), now())`, [mine]);
+  await sql(`DELETE FROM public.research_prompts WHERE job_id = $1`, [mine]);
+  const headers = { "x-brain-key": KEY, [SUB_HEADER]: DS_SUB };
+  const list = await fetch(`${DS_BASE}${P}?view=all`, { headers });
+  const lt = await list.text();
+  assertEquals(list.status, 200, lt);
+  assert(lt.includes(mine), "the control: the default subject's own ownerless root is listed");
+  assertEquals([lt.includes(M_IDEA_Q), lt.includes(JIDEA)], [false, false], "another owner's idea research is not in the default subject's list");
+  const det = await fetch(`${DS_BASE}${P}/${JIDEA}`, { headers });
+  const dt = await det.text();
+  assertEquals([det.status, dt.includes(M_IDEA_Q)], [404, false], "nor does its detail open");
+  // the owner of the idea is not shown it either (no run of theirs: it has no prompt row and is not a hand-back)
+  assertEquals((await call(B, "GET", `${P}?view=all`)).text.includes(M_IDEA_Q), false);
+});
+
+t("R10 run_view_archive refuses, in SQL, a started run that is another person's (hand-back) and a derived run nobody here started", async () => {
+  // JA2 is A's started (derived) run: only A's hand-back owns it
+  assertEquals((await sql(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [B, JA2]))[0].ok, false, "B cannot archive A's started run");
+  assertEquals((await sql(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [C, JA2]))[0].ok, false, "nor can a person who owns nothing");
+  const orphan = crypto.randomUUID(); // a derived run with no hand-back at all
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, caller, request_kind, boundary, progress, started_at)
+             VALUES ($1, 'running', 'owui', 'orphan?', 'orphan?', 'boundary', 'derived', $2, '{"phase":"searching"}', now())`,
+    [orphan, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "orphan" })]);
+  assertEquals((await sql(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [A, orphan]))[0].ok, false, "a derived run with no hand-back of the caller's is nobody's to archive");
+  assertEquals((await sql(`SELECT count(*)::int AS n FROM public.research_run_views WHERE job_id IN ($1::uuid, $2::uuid)`, [JA2, orphan]))[0].n, 0, "nothing was written");
+  assertEquals((await sql(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [A, JA2]))[0].ok, true, "the control: A archives A's own started run");
+  assertEquals((await sql(`SELECT public.run_view_unarchive($1, $2::uuid) AS ok`, [A, JA2]))[0].ok, true);
+});
+
+t("R11 run_view_archive refuses, in SQL, the research of another owner's idea", async () => {
+  // JIDEA (planted by R9) researches B's idea and has no prompt row
+  const rows = await sql<{ ok: boolean }>(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [A, JIDEA]);
+  assertEquals(rows[0].ok, false);
+  assertEquals((await sql(`SELECT count(*)::int AS n FROM public.research_run_views WHERE job_id = $1::uuid`, [JIDEA]))[0].n, 0);
 });

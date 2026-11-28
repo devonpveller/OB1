@@ -70,6 +70,13 @@ BEGIN
     IF p_sub IS NULL OR btrim(p_sub) = '' OR p_job IS NULL THEN RETURN false; END IF;
     IF NOT EXISTS (SELECT 1 FROM public.research_jobs j WHERE j.id = p_job AND j.parent_job_id IS NULL) THEN RETURN false; END IF;
     IF EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = p_job AND p.owner_sub <> p_sub) THEN RETURN false; END IF;
+    -- defence in depth (the route already starts from the caller's own run): a started (derived) run has no prompt row, so its owner
+    -- is its user-start hand-back's - another person's hand-back, or a derived run p_sub has no hand-back for, is refused here too;
+    -- and the research of another owner's idea is never archived by someone else
+    IF EXISTS (SELECT 1 FROM public.research_handbacks h WHERE h.job_id = p_job AND h.purpose = 'user-start' AND h.owner_sub <> p_sub) THEN RETURN false; END IF;
+    IF EXISTS (SELECT 1 FROM public.research_jobs j WHERE j.id = p_job AND j.request_kind = 'derived')
+       AND NOT EXISTS (SELECT 1 FROM public.research_handbacks h WHERE h.job_id = p_job AND h.purpose = 'user-start' AND h.owner_sub = p_sub) THEN RETURN false; END IF;
+    IF EXISTS (SELECT 1 FROM public.research_jobs j JOIN public.ideas i ON i.id::text = j.refinery_id::text WHERE j.id = p_job AND i.owner_sub <> p_sub) THEN RETURN false; END IF;
     INSERT INTO public.research_run_views (owner_sub, job_id) VALUES (p_sub, p_job) ON CONFLICT DO NOTHING;
     GET DIAGNOSTICS v_n = ROW_COUNT;
     RETURN v_n > 0;
@@ -126,7 +133,7 @@ BEGIN
         EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO ob_workbench', f);
     END LOOP;
 END $$;
-COMMENT ON FUNCTION public.run_view_archive(TEXT, UUID) IS 'rwr-research-runs (slot 640): archive a root run for p_sub (a view state only); false when it is not a root, is another person''s by prompt, or already archived. ob_workbench only.';
+COMMENT ON FUNCTION public.run_view_archive(TEXT, UUID) IS 'rwr-research-runs (slot 640): archive a root run for p_sub (a view state only); false when it is not a root, is another person''s (by prompt, by started-run hand-back, or the research of their idea), or already archived. ob_workbench only.';
 COMMENT ON FUNCTION public.run_view_unarchive(TEXT, UUID) IS 'rwr-research-runs (slot 640): clear p_sub''s own archive row; false when there was none. ob_workbench only.';
 COMMENT ON FUNCTION public.run_views_of(TEXT) IS 'rwr-research-runs (slot 640): p_sub''s own archived runs. ob_workbench only.';
 COMMENT ON FUNCTION public.run_handbacks_of(TEXT) IS 'rwr-research-runs (slot 640): the user-start runs p_sub started (the private hand-back owner) and their source document path. ob_workbench only.';

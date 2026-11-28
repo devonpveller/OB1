@@ -238,10 +238,14 @@ try {
       '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
+  # a second workbench with an ownerless default subject (the live one sets WORKSPACE_DEFAULT_SUB): R9 reads the runs list as that subject
+  $dsSub = 'lab-default-sub'
+  $null = Run-Detached "$P-wbds" (@('-e', "WORKSPACE_DEFAULT_SUB=$dsSub") + $wbArgs + @($wbTag))
+  Check (Wait-Http "http://$P-wbds:8000/health" 90) "$P-wbds (WORKSPACE_DEFAULT_SUB set) is up"
 
-  Write-Host '[5a] the runs integration test (R0-R8)'
+  Write-Host '[5a] the runs integration test (R0-R11)'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vault}:/vault:ro",
-    '-e', "RUNS_TEST_BASE=http://$P-wb:8000", '-e', "RUNS_TEST_KEY=$key", '-e', "RUNS_TEST_SERVICE_KEY=$svcKey", '-e', 'RUNS_TEST_VAULT=/vault',
+    '-e', "RUNS_TEST_BASE=http://$P-wb:8000", '-e', "RUNS_TEST_KEY=$key", '-e', "RUNS_TEST_SERVICE_KEY=$svcKey", '-e', 'RUNS_TEST_VAULT=/vault', '-e', "RUNS_TEST_DS_BASE=http://$P-wbds:8000", '-e', "RUNS_TEST_DS_SUB=$dsSub",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/research_runs_integration_test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
@@ -249,7 +253,7 @@ try {
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 6) "RED: the route cases fail on the base $BaseSha ($($sum.Value))" }
-  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 9) "the runs integration test ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 12) "the runs integration test ($($sum.Value))" }
 
   if (-not $Red) {
     Write-Host '[5b] slot 640 round trip (forward x2, revert x2, forward; the schema dump and the grants compare)'

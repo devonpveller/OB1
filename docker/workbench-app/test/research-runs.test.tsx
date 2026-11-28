@@ -326,6 +326,26 @@ describe("two identities (acceptance 4)", () => {
     expect(text).not.toMatch(/ALPHA/);
     expect(fake.sse(a.run, true)).toMatch(/ALPHA focus on noise/);
   });
+  it("fix round 1 (tester gap): choosing another run drops the Stop confirmation and the steer draft - they belong to the run they were opened on", async () => {
+    const OTHER = fake.addRun({ owner: SUB.alice, question: "ALPHA second live question", topic: "second", status: "running", created: Date.now() - 100_000, step: "step-2" }).id;
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    fireEvent.click(screen.getByTestId("act-steer"));
+    fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA draft for the first run" } });
+    fireEvent.click(screen.getByTestId("act-stop"));
+    expect(screen.getByTestId("stop-confirm")).toBeTruthy();
+    const other = screen.getAllByTestId("run-row").find((r) => /second live question/.test(r.textContent ?? ""))!;
+    expect(other).toBeTruthy();
+    fireEvent.click(other);
+    await waitFor(() => expect(window.location.search).toContain(OTHER), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId("run").textContent).toMatch(/second live question/), { timeout: 3000 });
+    expect(screen.queryByTestId("stop-confirm"), "the confirmation did not carry to the next run").toBeNull();
+    expect(screen.queryByTestId("steer-form"), "the steer form did not carry").toBeNull();
+    expect(document.body.textContent).not.toMatch(/draft for the first run/);
+    fireEvent.click(screen.getByTestId("act-steer"));
+    expect((screen.getByTestId("steer-text") as HTMLTextAreaElement).value, "the draft did not carry").toBe("");
+    expect(posts().filter((r) => /cancel/.test(r.url)).length, "nothing was cancelled").toBe(0);
+  });
   it("a different person on the page (no reload) drops the list, the open run, the draft, the confirm and the toasts", async () => {
     const tree = (s: string | null) => <ToastProvider><Research subject={s} whoAnswered={true} /></ToastProvider>;
     window.history.pushState({}, "", "/research?run=" + LIVE);
