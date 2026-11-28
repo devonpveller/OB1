@@ -497,7 +497,7 @@ t("F3 P7: the contradicting claim gains a credible source -> the claim it contra
   await q(`SELECT public.link_claim_to_source($1, $2, 'states', 1.0)`, [b, await source("https://www.nature.com/articles/p7{t}")]);
   const r = (await stored1(a))!;
   assert(r.conf <= CAPPED && r.contra === true, `stored ${r.conf} ${r.contra}`);
-  assert(Math.abs(r.conf - await legacy(a)) < 1e-6, "the stored value equals the formula");
+  assert(Math.abs(r.conf - await confOf(a)) < 1e-6, `the stored value ${r.conf} equals a fresh recompute`);
 });
 
 t("F3 P7b: the contradicting claim's credible source is retracted -> the claim it contradicts is released (stored)", async () => {
@@ -510,7 +510,7 @@ t("F3 P7b: the contradicting claim's credible source is retracted -> the claim i
   await q(`SELECT public.recompute_claims_for_source($1)`, [cred]);   // what suppress / sever / restore call
   const r = (await stored1(a))!;
   assert(r.conf > CAP && r.contra === false, `stored ${r.conf} ${r.contra}`);
-  assert(Math.abs(r.conf - await legacy(a)) < 1e-6, "the stored value equals the formula");
+  assert(Math.abs(r.conf - await confOf(a)) < 1e-6, `the stored value ${r.conf} equals a fresh recompute`);
 });
 
 t("F3 P8: a source's class changing (registry edit, url write) re-scores its claims and the claims that contradict them", async () => {
