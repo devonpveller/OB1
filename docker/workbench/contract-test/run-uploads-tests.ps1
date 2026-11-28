@@ -344,8 +344,11 @@ try {
     $script:made.images += $dreddTag
     $gen = Join-Path $wb 'src\contracts\generated'
     $names = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", $dreddTag, '/spec/openapi.json', "http://$P-wb:8000", '--names')
-    $upNames = @(($names -replace '\[[0-9;]*m', '' -split "`n") | Where-Object { $_ -match '^info: (/workbench/contract/uploads.*)$' } | ForEach-Object { $Matches[1].Trim() })
+    # fix round 1 (D3): strip the ESC of Dredd's colour codes (the old pattern left it, so no name matched and the run was the WHOLE
+    # contract, 15 unrelated failures) and a trailing CR; the step is only valid with this item's operations selected
+    $upNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split '\r?\n') | Where-Object { $_ -match '^info: (/workbench/contract/uploads\S.*)$' } | ForEach-Object { $Matches[1].Trim() })
     Save 'dredd-upload-names.log' ($upNames -join "`n")
+    Check ($upNames.Count -ge 12) "Dredd names: $($upNames.Count) transactions of the six upload operations selected (--only); an empty selection would run the whole contract"
     $onlyArgs = @(); foreach ($n in $upNames) { $onlyArgs += @('--only', $n) }
     $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", '-v', "${ct}:/ct:ro", $dreddTag,
         '/spec/openapi.json', "http://$P-wb:8000", '--header', "X-Brain-Key: $key", '--header', 'X-Test-Sub: lab-uploader-0001', '--hookfiles=/ct/dredd-hooks.js') + $onlyArgs)

@@ -349,7 +349,12 @@ owner scope's exemption and the forwarder's upload path are checked against the 
 at the finish run in a worker (`src/uploads/assemble_*.ts`), as an upload's save does (`util/upload_store*.ts`), so a bystander is
 not held while a large file is joined (lab case U10 measures it). A piece is written to the volume as it streams in (async file
 writes, nothing on the request thread beyond the byte copy).
-Lab: `contract-test/run-uploads-tests.ps1`. Deploy: `psql -f init-upload-sessions.sql` (after 480) BEFORE the new workbench
+"Unfinished" means what is parked on the volume: open and finishing uploads, and finished ones whose add job has not held its
+source (their verified file waits for the add's retry until it is held or the 24 h sweep removes it). A finish whose add cannot
+be written ends the upload FAILED (file removed, quota freed). A refused piece's body is read (bounded) and dropped before the
+answer, so a client reads the status and reason, not a reset. The piece cap is PUT only, on the exact lower-case path.
+Lab: `contract-test/run-uploads-tests.ps1`; no-lease unit check over a throwaway `--network none` Postgres with the real slot:
+`contract-test/run-uploads-db-unit.ps1`. Deploy: `psql -f init-upload-sessions.sql` (after 480) BEFORE the new workbench
 image, then `check-upload-sessions.sql`; the viewer and the app image carry the forwarder's piece cap. Revert: the previous
 images, then `revert-upload-sessions.sql`.
 

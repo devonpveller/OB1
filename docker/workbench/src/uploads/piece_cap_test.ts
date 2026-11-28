@@ -84,3 +84,39 @@ Deno.test("the owner scope still searches a piece's path and query for a foreign
   const r = await app().request(`/workbench/contract/uploads/${ID}/pieces?offset=documents/someone-else/x.md`, { method: "PUT", headers: OCT, body: bytes(10) });
   assert(r.status === 404 || r.status === 403, `status ${r.status}`);
 });
+
+// ── fix round 1, D7: the piece cap is PUT only, on the exact path ──
+Deno.test("D7: POST, PATCH and DELETE of 8 MiB on the piece path keep the 4 MiB cap (413); so do other spellings of the path", async () => {
+  const body = bytes(8 * MiB);
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    const r = await app().request(PIECE, { method, headers: OCT, body });
+    assertEquals(r.status, 413, method);
+  }
+  for (const path of [
+    `/workbench/contract/uploads/${ID}/PIECES`, `/workbench/contract/UPLOADS/${ID}/pieces`, 
+    `/workbench/contract/uploads/${ID.toUpperCase()}/pieces`, `/workbench/contract/uploads/${ID}/pieces/`, `/workbench//contract/uploads/${ID}/pieces`,
+  ]) {
+    const r = await app().request(path, { method: "PUT", headers: OCT, body });
+    assertEquals(r.status, 413, path);
+  }
+  assertEquals(reached, 0);
+});
+
+Deno.test("D7: the owner scope's exemption is PUT + application/octet-stream + the exact path on its own (no door in front): any other method or type is read as text (415)", async () => {
+  const bare = () => {
+    reached = 0;
+    const a = new Hono();
+    a.use("*", async (c, next) => { c.set("identity" as never, who as never); await next(); });
+    a.use("/workbench/*", ownerScope(noRows));
+    a.all("/workbench/*", (c) => { reached++; return c.json({ ok: true }); });
+    return a;
+  };
+  const ok = await bare().request(PIECE, { method: "PUT", headers: OCT, body: bytes(1000) });
+  assertEquals(ok.status, 200, "the one exempt request reaches its route");
+  for (const [method, ct] of [["POST", "application/octet-stream"], ["PATCH", "application/octet-stream"], ["DELETE", "application/octet-stream"], ["PUT", "text/plain"], ["PUT", "application/x-www-form-urlencoded"]] as const) {
+    reached = 0;
+    const r = await bare().request(PIECE, { method, headers: { "content-type": ct }, body: bytes(1000) });
+    assert(r.status === 415 || r.status === 400, `${method} ${ct}: ${r.status}`);
+    assertEquals(reached, 0, `${method} ${ct} did not reach the route`);
+  }
+});

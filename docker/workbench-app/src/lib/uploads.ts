@@ -33,6 +33,22 @@ async function sha256Hex(file: Blob): Promise<string> {
 // a refusal the server explained (4xx) ends the upload; a dropped connection or a 5xx is retried from the status
 const retryable = (e: unknown) => !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
 
+// D6: a finish sent again while the first is still joining the pieces is answered 409 "being finished already" (state
+// "finishing"): that is progress, not a failure. Wait on the status until it ends: done (the job) or failed (the reason).
+const beingFinished = (e: unknown) =>
+  e instanceof ApiError && e.status === 409 && (e.body?.detail as { state?: string } | undefined)?.state === "finishing";
+
+async function waitForFinish(url: string, delay0: number, signal?: AbortSignal): Promise<string> {
+  for (let wait = Math.max(0, delay0); ; wait = Math.min(wait * 2 || 250, 5000)) {
+    if (signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
+    await new Promise((r) => setTimeout(r, wait));
+    const st = (await api("GET", url)).data;
+    if (st.state === "done" && st.job_id) return String(st.job_id);
+    if (st.state === "failed") throw new Error(String(st.reason || "the upload failed"));
+    if (st.state !== "finishing") throw new Error(`the upload is ${st.state}: ${st.reason ?? "it cannot be finished"}`);
+  }
+}
+
 export async function uploadInPieces(file: File, opts: UploadOptions = {}): Promise<{ upload_id: string; job_id: string }> {
   const retries = opts.retries ?? 5;
   const delay0 = opts.retryDelayMs ?? 1000;
@@ -77,7 +93,9 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
       const done = await api("POST", `${url}/finish`, target);
       return { upload_id: id, job_id: String(done.data.job_id) };
     } catch (e) {
-      // a finish resent after a dropped answer gets the same job back (the server is idempotent there)
+      // a finish resent after a dropped answer gets the same job back (the server is idempotent there); one resent while the
+      // first is still joining waits for it
+      if (beingFinished(e)) return { upload_id: id, job_id: await waitForFinish(url, delay0, opts.signal) };
       if (!retryable(e) || ++failures > retries) throw e;
       await new Promise((r) => setTimeout(r, delay0 * 2 ** (failures - 1)));
     }

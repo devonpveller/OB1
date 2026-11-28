@@ -338,11 +338,16 @@ Deno.test({ ...opts, name: "U7: quotas: one file over 500 MB, and unfinished upl
   assertEquals((await start(Q, "three.pdf", 100 * MB, sha)).status, 201);
   for (const r of (await call("GET", U, { as: Q })).json.uploads) await call("DELETE", `${U}/${r.id}`, { as: Q });
   await call("DELETE", `${U}/${other.json.id}`, { as: B });
-  // two starts sent together cannot both pass the quota
-  const R = `upl-race-${rnd()}`;
-  const race = await Promise.all([start(R, "r1.pdf", 600 * MB, sha), start(R, "r2.pdf", 600 * MB, sha)]);
-  assertEquals(race.map((r) => r.status).sort(), [201, 409], race.map((r) => r.text).join(" | "));
-  for (const r of (await call("GET", U, { as: R })).json.uploads) await call("DELETE", `${U}/${r.id}`, { as: R });
+  // three starts of 450 MB (each within the 500 MB file limit) sent together cannot all pass the 1 GB quota: exactly two do (the advisory
+  // lock; D2: the old race sent two 600 MB starts, over the file limit, so both were 413 and the lock was never exercised)
+  for (let round = 0; round < 3; round++) {
+    const R = `upl-race-${rnd()}`;
+    const race = await Promise.all([1, 2, 3].map((i) => start(R, `r${i}.pdf`, 450 * MB, sha)));
+    assertEquals(race.map((r) => r.status).sort(), [201, 201, 409], race.map((r) => r.text).join(" | "));
+    assert(/pass your limit of 1073741824 bytes/.test(race.find((r) => r.status === 409)!.json.error));
+    assertEquals((await call("GET", U, { as: R })).json.unfinished_bytes, 900 * MB);
+    for (const r of (await call("GET", U, { as: R })).json.uploads) await call("DELETE", `${U}/${r.id}`, { as: R });
+  }
 }});
 
 Deno.test({ ...opts, name: "U8: the sweep removes an abandoned upload and an orphan folder, and frees the space (measured); a fresh upload stays", fn: async () => {

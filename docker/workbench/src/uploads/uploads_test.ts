@@ -122,7 +122,7 @@ Deno.test("the owner lookup: another person's upload and a missing one are the s
     query: <T>(sql: string, args: unknown[] = []) => {
       seen.push({ sql: sql.replace(/\s+/g, " ").trim(), args });
       // the row is A's: asked as B (or for a missing id) it is not found; the sum of nothing is 0
-      return Promise.resolve((/sum\(size\)/.test(sql) ? [{ n: "0" }] : []) as T[]);
+      return Promise.resolve((/sum\(s\.size\)/.test(sql) ? [{ n: "0" }] : []) as T[]);
     },
     tx: (fn) => fn(db),
   };
@@ -151,7 +151,7 @@ Deno.test("the owner lookup: another person's upload and a missing one are the s
   // the list and the count are the caller's only
   await u.list(A);
   assert(seen.slice(4).every((q) => q.args[0] === "user-a" || q.args.length === 1 && String(q.args[0]).length === 36), JSON.stringify(seen.slice(4)));
-  assert(seen.slice(4).some((q) => /owner_sub = \$1 AND state IN \('open', 'finishing'\)/.test(q.sql)), "unfinished bytes are summed over the caller's own");
+  assert(seen.slice(4).some((q) => /s\.owner_sub = \$1 AND \(s\.state IN \('open', 'finishing'\)/.test(q.sql)), "unfinished bytes are summed over the caller's own");
 });
 
 Deno.test("start refuses with a reason: a file over the limit, a bad size or sha256, a name with a folder", async () => {
@@ -264,6 +264,49 @@ Deno.test("the join and its hash run in a worker, not on the request thread, and
     for (let i = 0; i < n; i++) assertEquals(joined!.subarray(i * piece, i * piece + 64), chunk.subarray(0, 64));
     assertEquals(joined![piece * n - 1], chunk[piece - 1]);
   } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+// ── fix round 1: M21, a join worker is not left running ──
+Deno.test("M21: every join worker is terminated by the client, and exits by itself after answering (no worker is left per finish)", async () => {
+  const root = await Deno.makeTempDir();
+  const OrigWorker = globalThis.Worker;
+  const made: { terminated: boolean }[] = [];
+  try {
+    // (a) the client terminates the worker it started: spy on the constructor and on terminate()
+    globalThis.Worker = class extends OrigWorker {
+      terminated = false;
+      constructor(...a: ConstructorParameters<typeof Worker>) { super(...a); made.push(this); }
+      override terminate() { this.terminated = true; super.terminate(); }
+    } as unknown as typeof Worker;
+    const s = uploadStore(root);
+    for (let i = 0; i < 5; i++) {
+      const id = `5e1d0c00-0000-4000-8000-0000000001${i}0`;
+      const a = await s.receive(id, streamOf(new TextEncoder().encode("%PDF-1.4 piece")), 100);
+      await s.commit(id, a.tmp, 0);
+      const r = await s.assemble(id, [{ offset: 0, length: 14 }]);
+      assertEquals(r.damaged, null);
+    }
+    globalThis.Worker = OrigWorker;
+    assertEquals(made.length, 5, "one worker per finish");
+    assert(made.every((w) => w.terminated), "each was terminated by the client");
+    // (b) the worker closes itself after one answer: a second request to the same worker is never answered
+    const w = new OrigWorker(new URL("./assemble_worker.ts", import.meta.url).href, { type: "module" });
+    const id2 = "5e1d0c00-0000-4000-8000-000000000199";
+    const a2 = await s.receive(id2, streamOf(new TextEncoder().encode("%PDF-1.4 piece")), 100);
+    await s.commit(id2, a2.tmp, 0);
+    let answers = 0;
+    w.onmessage = () => { answers++; };
+    w.postMessage({ dir: `${root}/${id2}`, pieces: [{ offset: 0, length: 14 }] });
+    await new Promise((r) => setTimeout(r, 800));
+    assertEquals(answers, 1, "it answered once");
+    w.postMessage({ dir: `${root}/${id2}`, pieces: [{ offset: 0, length: 14 }] });
+    await new Promise((r) => setTimeout(r, 800));
+    assertEquals(answers, 1, "and then it was gone: a second request is not answered");
+    w.terminate();
+  } finally {
+    globalThis.Worker = OrigWorker;
     await Deno.remove(root, { recursive: true });
   }
 });

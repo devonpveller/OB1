@@ -158,9 +158,15 @@ export function uploadSessions(deps: UploadDeps) {
     return toRow(r);
   };
 
+  // What a person has parked on the volume, by declared size: open and finishing uploads, AND finished ones whose add job has not
+  // held its source (the verified file stays for the add's retry until the add holds it, or the sweep removes it after the
+  // abandon window): a failed extraction cannot park 500 MB files on C: unnoticed (fix round 1, D5).
   const unfinished = async (q: Db, sub: string) =>
     Number((await q.query<{ n: string }>(
-      `SELECT coalesce(sum(size), 0)::text AS n FROM public.upload_sessions WHERE owner_sub = $1 AND state IN ('open', 'finishing')`, [sub],
+      `SELECT coalesce(sum(s.size), 0)::text AS n FROM public.upload_sessions s
+        WHERE s.owner_sub = $1
+          AND (s.state IN ('open', 'finishing')
+               OR (s.state = 'done' AND NOT EXISTS (SELECT 1 FROM public.import_jobs j WHERE j.id = s.job_id AND j.status = 'held')))`, [sub],
     ))[0].n);
 
   // a session that can no longer finish: its bytes are removed, the row keeps the reason (until the sweep)
@@ -337,17 +343,28 @@ export function uploadSessions(deps: UploadDeps) {
       if (joined.sha256 !== r.sha256) {
         await refuse(`the joined file's sha256 is ${joined.sha256}, not the ${r.sha256} declared: a piece was not the file's; start the upload again`, { sha256: joined.sha256, declared: r.sha256 });
       }
-      // ONE source: the add job and the session's hand-over in one transaction; the session cannot make a second job
-      const out = await db.tx(async (t) => {
-        const job = await deps.intake.insertJob(t, who, { filename: r.filename, refineryId: where.refineryId, docPath: where.docPath, declared: typed.type });
-        const row = toRow((await t.query<Record<string, unknown>>(
-          `UPDATE public.upload_sessions s SET state = 'done', job_id = $2::uuid, reason = NULL, updated_at = now()
-            WHERE s.id = $1::uuid AND s.state = 'finishing' AND s.job_id IS NULL RETURNING ${ROW}`, [r.id, job.id],
-        ))[0]);
-        if (!row) throw new UploadRefused(409, "this upload is being finished already", { state: "finishing" });
-        await t.query(`DELETE FROM public.upload_session_pieces WHERE session_id = $1::uuid`, [r.id]);
-        return { row, job };
-      });
+      // ONE source: the add job and the session's hand-over in one transaction; the session cannot make a second job.
+      // The pieces are gone and the joined file stands: if the add cannot be made (a database error, the 409 below) the session
+      // must not stay 'finishing' (it holds its quota, refuses a cancel, and waits for the sweep): it ends FAILED, freeing the
+      // file and the quota, unless another request already moved it on (fix round 1, D4).
+      let out;
+      try {
+        out = await db.tx(async (t) => {
+          const job = await deps.intake.insertJob(t, who, { filename: r.filename, refineryId: where.refineryId, docPath: where.docPath, declared: typed.type });
+          const row = toRow((await t.query<Record<string, unknown>>(
+            `UPDATE public.upload_sessions s SET state = 'done', job_id = $2::uuid, reason = NULL, updated_at = now()
+              WHERE s.id = $1::uuid AND s.state = 'finishing' AND s.job_id IS NULL RETURNING ${ROW}`, [r.id, job.id],
+          ))[0]);
+          if (!row) throw new UploadRefused(409, "this upload is being finished already", { state: "finishing" });
+          await t.query(`DELETE FROM public.upload_session_pieces WHERE session_id = $1::uuid`, [r.id]);
+          return { row, job };
+        });
+      } catch (e) {
+        const why = `the file was joined and verified but could not be added (${e instanceof UploadRefused ? e.message : "an internal error"}): start the upload again`;
+        const ended = await db.query(`UPDATE public.upload_sessions SET state = 'failed', reason = $2, updated_at = now() WHERE id = $1::uuid AND state = 'finishing' RETURNING id`, [r.id, why]).catch(() => []);
+        if (ended.length) await store.remove(r.id).catch(() => {});
+        throw e;
+      }
       deps.intake.run(out.job.id);
       return { upload: view(out.row, []), job_id: out.job.id, created: true };
     },

@@ -8,6 +8,8 @@ import { Upload, UploadCancelled, UploadFinish, UploadFinished, UploadList, Uplo
 import { type ContractApp, type ContractDeps, body, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { UploadRefused } from "../../uploads/sessions.ts";
+import { drainBody } from "../../uploads/drain.ts";
+import { uploadLimits } from "../../uploads/limits.ts";
 import type { Context } from "hono";
 
 const P = `${PREFIX}/uploads`;
@@ -93,6 +95,8 @@ export function registerUploads(app: ContractApp, deps: ContractDeps) {
       const id = c.req.valid("param").id;
       return send(c, Upload, await up().piece(await identityOf(c), id, c.req.query("offset"), c.req.header("content-length"), c.req.raw.body));
     } catch (e) {
+      // a refused piece's body is read (bounded) and dropped before the answer, so the client reads the status, not a reset
+      await drainBody(c.req.raw.body, uploadLimits().maxPieceBytes + 1024 * 1024);
       return refused(c, e);
     }
   });

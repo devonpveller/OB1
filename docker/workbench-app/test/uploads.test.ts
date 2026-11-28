@@ -7,7 +7,7 @@ import { needsPieces, SINGLE_REQUEST_LIMIT, uploadInPieces } from "../src/lib/up
 
 const ID = "5e1d0c00-0000-4000-8000-000000000001";
 
-function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError?: { status: number; error: string } }) {
+function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError?: { status: number; error: string }; finishing?: { polls: number; end: "done" | "failed" } }) {
   clearRequestLog();
   const got = new Map<number, number>();
   let size = 0, sha = "", finishes = 0;
@@ -18,6 +18,9 @@ function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError
     return { id: ID, size, sha256: sha, state: "open", received: [...got.values()].reduce((a, b) => a + b, 0), next_offset: Math.min(next, size), missing: [], missing_ranges: 0, pieces: got.size, reason: null, job_id: null };
   };
   const puts: number[] = [];
+  // D6: the first finish is still joining: a finish sent again meanwhile gets 409 "being finished already", the status says "finishing"
+  // for `polls` reads, then done (with the job) or failed (with the reason)
+  let polls = 0, statusReads = 0, started = false;
   setFetcher(async (url, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
     const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
@@ -29,7 +32,16 @@ function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError
     if (method === "GET" && url === "/workbench/contract/uploads") {
       return json({ uploads: [], unfinished_bytes: 0, limits: { max_file_bytes: 1 << 30, max_unfinished_bytes: 1 << 30, max_piece_bytes: opts.pieceBytes * 2, piece_bytes: opts.pieceBytes, abandon_hours: 24 } });
     }
-    if (method === "GET" && url === `/workbench/contract/uploads/${ID}`) return json(view());
+    if (method === "GET" && url === `/workbench/contract/uploads/${ID}`) {
+      if (opts.finishing && started) {
+        statusReads++;
+        if (statusReads <= opts.finishing.polls) return json({ ...view(), state: "finishing" });
+        return json(opts.finishing.end === "done"
+          ? { ...view(), state: "done", job_id: "5e1d0c00-0000-4000-8000-0000000000a2" }
+          : { ...view(), state: "failed", reason: "the joined file's sha256 is x, not the y declared" });
+      }
+      return json(view());
+    }
     const m = url.match(/^\/workbench\/contract\/uploads\/[0-9a-f-]+\/pieces\?offset=(\d+)$/);
     if (method === "PUT" && m) {
       const off = Number(m[1]);
@@ -45,6 +57,7 @@ function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError
     }
     if (method === "POST" && url === `/workbench/contract/uploads/${ID}/finish`) {
       finishes++;
+      if (opts.finishing) { started = true; polls++; return json({ error: "this upload is being finished already", detail: { state: "finishing" } }, 409); }
       if (opts.finishError) return json({ error: opts.finishError.error }, opts.finishError.status);
       return json({ upload: { ...view(), state: "done", job_id: "j1" }, job_id: "5e1d0c00-0000-4000-8000-0000000000a1" }, 202);
     }
@@ -78,6 +91,23 @@ describe("uploadInPieces", () => {
   it("a refused finish stops with the server's reason", async () => {
     fakeSessions({ pieceBytes: 1000, finishError: { status: 422, error: "the joined file's sha256 is x, not the y declared" } });
     await expect(uploadInPieces(fileOf(1500), { refinery_id: "r1", retryDelayMs: 0 })).rejects.toThrow(/sha256 is x/);
+  });
+
+  it("D6: a finish answered 409 'being finished already' is in progress, not a failure: it waits for the status and returns the job", async () => {
+    const srv = fakeSessions({ pieceBytes: 1000, finishing: { polls: 3, end: "done" } });
+    const out = await uploadInPieces(fileOf(1500), { refinery_id: "r1", retryDelayMs: 0 });
+    expect(out.job_id).toBe("5e1d0c00-0000-4000-8000-0000000000a2");
+    expect(srv.finishes()).toBe(1);
+  });
+
+  it("D6: ... and when that finish ends FAILED the person gets the server's reason", async () => {
+    fakeSessions({ pieceBytes: 1000, finishing: { polls: 1, end: "failed" } });
+    await expect(uploadInPieces(fileOf(1500), { refinery_id: "r1", retryDelayMs: 0 })).rejects.toThrow(/sha256 is x/);
+  });
+
+  it("D6: any other 409 on a finish (the file is not complete) still stops", async () => {
+    fakeSessions({ pieceBytes: 1000, finishError: { status: 409, error: "the file is not complete" } });
+    await expect(uploadInPieces(fileOf(1500), { refinery_id: "r1", retryDelayMs: 0 })).rejects.toThrow(/not complete/);
   });
 
   it("gives up after the retries run out", async () => {
