@@ -9,9 +9,12 @@
 --     the D15 model exactly as before). source_class_of(url, domain) is the SQL twin of source-class.ts.
 --     The registry is changed only by the table owner (the P3a guard, re-created here with source_classes added).
 --     EDITING THIS REGISTRY STALLS SOURCE WRITES (fix round 3, FU3): every insert, update or delete of a source_classes row
---     re-classifies every source (about 22 s at live size) while holding SHARE ROW EXCLUSIVE on `sources`, so ALL source
---     writers wait (and any with a short statement_timeout or lock_timeout, as the workbench has on some transactions,
---     fails instead of waiting). Edit it off-hours, or with the research, curator and workbench writers stopped.
+--     re-classifies every source (about 22 s at live size) while holding EXCLUSIVE on `sources` (the lock the migration body
+--     takes; see round 4, F1 below), so source writes, claim-edge inserts and row-locking reads (SELECT ... FOR UPDATE) all
+--     wait (and any with a short statement_timeout or lock_timeout, as the workbench has on some transactions,
+--     fails instead of waiting); plain reads do not wait. An edit also re-scores the affected claims. Stop the curator for an
+--     edit: a filing can deadlock with it and lose that run's claims (residual R4a). Edit it off-hours, or with the research,
+--     curator and workbench writers stopped.
 --   * credibility_terms.community: community evidence is weighted low and never carries the credible rating
 --     alone. A claim with at least one non-community grounding source is scored over its NON-community sources
 --     only (so its rating is the same whichever mode the run used); a `contradicts` edge that comes from a
