@@ -16,6 +16,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { Pool } from "postgres";
 import { buildModel, loadCredibilityModel } from "./credibility.ts";
 import { classifySource } from "./source-class.ts";
+import { decideReuse } from "./lib.ts";
 
 const HOST = Deno.env.get("CRED_E2E_DB_HOST");
 const pool = HOST
@@ -414,6 +415,141 @@ t("FU11: the legacy formula ignores a retracted source in its strong-edge term (
   const withDead = await claim("inferred plus a retracted statement", [await source("https://www.energy.gov/fu11e{t}")], "inferred_from");
   await q(`SELECT public.link_claim_to_source($1, $2, 'states', 1.0)`, [withDead, dead]);
   assertEquals(await legacy(withDead), await legacy(plain), "the retracted 'states' edge adds no base score");
+});
+
+// ── fix round 4 (attempt 3, F1): ordinary writers that LOCK THEN UPDATE a source ────────────────────────────────────────
+// The workbench's retractStaged, restore and lifecycle lockSource paths run `SELECT ... FOR UPDATE` and then `UPDATE sources` in
+// one transaction. FOR UPDATE takes only ROW SHARE on the table, which SHARE ROW EXCLUSIVE (round 3's LOCK TABLE) did not
+// conflict with: the registry edit then waited for the writer's row while the writer's UPDATE waited for the edit's table lock
+// (40P01, and the person's retract or restore was the side aborted). The reclassify now takes EXCLUSIVE.
+for (const [name, restore] of [["N1 retractStaged", false], ["N2 restore", true]] as const) {
+  t(`race ${name}: SELECT FOR UPDATE then UPDATE sources, against a registry edit that re-classifies the row, deadlocks nobody`, async () => {
+    const host = `${name.slice(0, 2).toLowerCase()}-${tag}.example.com`;
+    const x = await source(`https://${host}/x`);
+    const c = await claim(`${name} claim`, [x]);
+    const a = await pool!.connect(), b = await pool!.connect();
+    const errs: string[] = [];
+    try {
+      await a.queryObject("BEGIN");
+      await a.queryObject(`SELECT id FROM public.sources WHERE id = $1 FOR UPDATE`, [x]);
+      const [k, def] = await raceRow(name.slice(0, 2).toLowerCase(), host, restore ? 73 : 72);
+      const reg = b.queryObject(`INSERT INTO public.contract_registry_entries (registry, key, label, definition) VALUES ('source_classes', $1, 'race', $2::jsonb)`, [k, def])
+        .catch((e) => { errs.push(`registry: ${(e as Error).message}`); });
+      await sleep(1500);
+      try {
+        if (restore) {
+          await a.queryObject(`UPDATE public.sources SET retracted_at = NULL, retraction_committed_at = NULL WHERE id = $1`, [x]);
+          await a.queryObject(`SELECT public.recompute_claims_for_source($1)`, [x]);
+        } else {
+          await a.queryObject(`UPDATE public.sources SET retracted_at = now(), retraction_committed_at = now() WHERE id = $1`, [x]);
+        }
+        await a.queryObject("COMMIT");
+      } catch (e) { errs.push(`writer: ${(e as Error).message}`); }
+      await reg;
+    } finally { await a.queryObject("ROLLBACK").catch(() => {}); a.release(); b.release(); }
+    assertEquals(errs, [], "no deadlock, no error: the person's retract or restore is not the victim");
+    const r = await stored(x);
+    assertEquals(r.k, r.d);
+    assertEquals(r.d, host);
+    assertEquals(await drift(), 0);
+    assert((await stored1(c)) !== null);
+  });
+}
+
+// ── fix round 4 (attempt 3, F2 and F3): the contradicted flag, and ratings that depend on ANOTHER claim ─────────────────
+// R1 made claim A's rating depend on the claim B that contradicts it (is B community-only?). So the stored rating AND the
+// stored `claims.contradicted` flag (what decideReuse, the gap rotate-out rule and the library read) must follow B.
+const stored1 = async (c: string) => (await q<{ conf: number; contra: boolean }>(`SELECT confidence::float AS conf, contradicted AS contra FROM public.claims WHERE id = $1`, [c]))[0] ?? null;
+const CAP = 0.31; // above the 0.30 contradiction cap
+const reuse = (r: { conf: number; contra: boolean }) => decideReuse({ confidence: r.conf, contradicted: r.contra, hasStrongEdge: true, grounded: true,
+  researchedOn: new Date().toISOString().slice(0, 10), volatility: "slow", revalidateDays: null }, 0.3, new Date());
+
+t("F2: a credible claim contradicted only by community evidence is not flagged contradicted, and the reuse gate reuses it", async () => {
+  const a = await claim("f2 credible", [await source("https://www.energy.gov/f2{t}")]);
+  assertEquals(reuse((await stored1(a))!), "reuse", "baseline");
+  const forum = await claim("f2 forum claim", [await source("https://www.reddit.com/r/f2{t}/comments/1/")]);
+  await contradict(a, forum);
+  const r = (await stored1(a))!;
+  assertEquals(r.contra, false, "the flag follows the same rule as the cap");
+  assert(r.conf > CAP, `stored ${r.conf}`);
+  assertEquals(reuse(r), "reuse", "one person's community run does not take a shared credible claim out of reuse");
+  assertEquals(await edges(a), 1, "the edge stays");
+  const viaSource = await claim("f2 credible two", [await source("https://www.energy.gov/f2b{t}")]);
+  await q(`SELECT public.link_claim_to_source($1, $2, 'contradicts', 1.0)`, [viaSource, await source("https://stackoverflow.com/questions/f2{t}")]);
+  assertEquals(reuse((await stored1(viaSource))!), "reuse", "a community SOURCE contradiction either");
+  assertEquals((await stored1(forum))!.contra, true, "the community-only claim itself is still contradicted");
+});
+
+t("F2 control: a credible contradiction still flags the claim and still sends it to research", async () => {
+  const a = await claim("f2c a", [await source("https://www.energy.gov/f2c{t}")]);
+  await contradict(a, await claim("f2c b", [await source("https://www.nature.com/articles/f2c{t}")]));
+  const r = (await stored1(a))!;
+  assertEquals(r.contra, true);
+  assertEquals(reuse(r), "research");
+});
+
+t("F3 P7: the contradicting claim gains a credible source -> the claim it contradicts is capped (stored)", async () => {
+  const a = await claim("p7 a", [await source("https://www.energy.gov/p7{t}")]);
+  const b = await claim("p7 b", [await source("https://www.reddit.com/r/p7{t}/comments/1/")]);
+  await contradict(a, b);
+  assert((await stored1(a))!.conf > CAP && (await stored1(a))!.contra === false);
+  await q(`SELECT public.link_claim_to_source($1, $2, 'states', 1.0)`, [b, await source("https://www.nature.com/articles/p7{t}")]);
+  const r = (await stored1(a))!;
+  assert(r.conf <= 0.30 && r.contra === true, `stored ${r.conf} ${r.contra}`);
+  assert(Math.abs(r.conf - await legacy(a)) < 1e-6, "the stored value equals the formula");
+});
+
+t("F3 P7b: the contradicting claim's credible source is retracted -> the claim it contradicts is released (stored)", async () => {
+  const a = await claim("p7b a", [await source("https://www.energy.gov/p7b{t}")]);
+  const cred = await source("https://www.nature.com/articles/p7b{t}");
+  const b = await claim("p7b b", [cred, await source("https://www.reddit.com/r/p7b{t}/comments/1/")]);
+  await contradict(a, b);
+  assert((await stored1(a))!.conf <= 0.30, "capped by a claim that has credible support");
+  await q(`UPDATE public.sources SET retracted_at = now(), retraction_committed_at = now() WHERE id = $1`, [cred]);
+  await q(`SELECT public.recompute_claims_for_source($1)`, [cred]);   // what suppress / sever / restore call
+  const r = (await stored1(a))!;
+  assert(r.conf > CAP && r.contra === false, `stored ${r.conf} ${r.contra}`);
+  assert(Math.abs(r.conf - await legacy(a)) < 1e-6, "the stored value equals the formula");
+});
+
+t("F3 P8: a source's class changing (registry edit, url write) re-scores its claims and the claims that contradict them", async () => {
+  const host = `p8-${tag}.example.com`;
+  const a = await claim("p8 a", [await source("https://www.energy.gov/p8{t}")]);
+  const bsrc = await source(`https://${host}/b`);
+  const b = await claim("p8 b", [bsrc]);
+  await contradict(a, b);
+  assert((await stored1(a))!.conf <= 0.30, "B is credible, so A is capped");
+  const bBefore = (await stored1(b))!.conf;
+  // a registry edit that makes the host community (rolled back, so nothing is left)
+  const c = await pool!.connect();
+  try {
+    await c.queryObject("BEGIN");
+    const [k, def] = await raceRow("p8", host, 74);
+    await c.queryObject(`INSERT INTO public.contract_registry_entries (registry, key, label, definition) VALUES ('source_classes', $1, 'p8', $2::jsonb)`, [k, def]);
+    const rows = async (id_: string) => (await c.queryObject<{ conf: number; contra: boolean }>(`SELECT confidence::float AS conf, contradicted AS contra FROM public.claims WHERE id = $1`, [id_])).rows[0];
+    const ra = await rows(a), rb = await rows(b);
+    assert(ra.conf > CAP && ra.contra === false, `A after the edit: ${ra.conf} ${ra.contra}`);
+    assert(rb.conf < 0.5 && rb.conf < bBefore, `B after the edit: ${rb.conf} (was ${bBefore})`);
+  } finally { await c.queryObject("ROLLBACK").catch(() => {}); c.release(); }
+  assert((await stored1(a))!.conf <= 0.30, "rolled back with the edit");
+  // a url write that moves B's source into a community
+  await q(`UPDATE public.sources SET url = $2 WHERE id = $1`, [bsrc, `https://www.reddit.com/r/p8${tag}/comments/1/`]);
+  assert((await stored1(a))!.conf > CAP && (await stored1(b))!.conf < 0.5, "a url write re-scores");
+  await q(`UPDATE public.sources SET url = $2 WHERE id = $1`, [bsrc, `https://${host}/b`]);
+  assert((await stored1(a))!.conf <= 0.30, "and back");
+});
+
+t("F3 deploy: the re-score releases a credible claim that a forum-only claim had capped (the pre-750 stored state)", async () => {
+  const a = await claim("deploy a", [await source("https://www.energy.gov/dep{t}")]);
+  const b = await claim("deploy b", [await source("https://www.reddit.com/r/dep{t}/comments/1/")]);
+  await contradict(a, b);
+  await q(`UPDATE public.claims SET confidence = 0.30, contradicted = true WHERE id = $1`, [a]);   // what the base rule stored
+  const n = Number((await q<{ n: number }>(`SELECT public.research_sources_deploy_rescore() AS n`))[0].n);
+  assert(n >= 1);
+  const r = (await stored1(a))!;
+  assert(r.conf > CAP && r.contra === false, `stored ${r.conf} ${r.contra}`);
+  const g = await q<{ v: boolean }>(`SELECT has_function_privilege('service_role', 'public.research_sources_deploy_rescore()', 'EXECUTE') AS v`);
+  assertEquals(g[0].v, false, "owner only");
 });
 
 t("grants: the full-scan helpers are owner-only (service_role cannot run them)", async () => {

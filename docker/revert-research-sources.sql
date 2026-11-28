@@ -24,6 +24,11 @@ END $$;
 CREATE TEMP TABLE rs_rescore ON COMMIT DROP AS
 SELECT DISTINCT cs.claim_id FROM public.claim_sources cs JOIN public.sources s ON s.id = cs.source_id
  WHERE public.source_class_of(s.url, s.domain) IS NOT NULL;
+-- round 4: and the claims that contradict them (their stored rating and flag moved with slot 750's exemption)
+INSERT INTO rs_rescore
+SELECT DISTINCT cs.claim_id FROM public.claim_sources cs
+ WHERE cs.edge_type = 'contradicts' AND cs.parent_claim_id IN (SELECT claim_id FROM rs_rescore)
+   AND cs.claim_id NOT IN (SELECT claim_id FROM rs_rescore);
 
 DO $$
 DECLARE r RECORD;
@@ -51,6 +56,11 @@ DROP TRIGGER IF EXISTS trg_source_classes_changed_ins ON public.contract_registr
 DROP TRIGGER IF EXISTS trg_source_classes_changed_upd ON public.contract_registry_entries;
 DROP TRIGGER IF EXISTS trg_source_classes_changed_del ON public.contract_registry_entries;
 DROP TRIGGER IF EXISTS trg_zz_sources_community_key ON public.sources;
+DROP TRIGGER IF EXISTS trg_sources_community_rescore ON public.sources;
+DROP FUNCTION IF EXISTS public.trg_sources_community_rescore();
+DROP FUNCTION IF EXISTS public.research_sources_deploy_rescore();
+DROP FUNCTION IF EXISTS public.claim_rescore_one(UUID, BOOLEAN);
+DROP FUNCTION IF EXISTS public.claim_is_contradicted(UUID);
 DROP FUNCTION IF EXISTS public.trg_source_classes_changed();
 DROP FUNCTION IF EXISTS public.trg_sources_community_key();
 DROP FUNCTION IF EXISTS public.source_classes_reclassify();

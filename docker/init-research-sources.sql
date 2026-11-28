@@ -28,7 +28,9 @@
 --     branch: a gap branch inherits it). Everything else unchanged.
 --   * settings: research.sources_default (user: credible | community) and research.community_allowed (admin,
 --     default on).
---   * deploy re-score: every claim with a community grounding source is re-scored (recompute_claim_confidence).
+--   * deploy re-score: every claim with a community grounding source is re-scored (recompute_claim_confidence), and so are
+--     the claims that contradict them (research_sources_deploy_rescore()). Round 4: claims.contradicted obeys the same rule as
+--     the cap; a claim's re-score reaches the claims that contradict it; a source's class change re-scores its claims.
 -- Every function this file replaces is saved first (research_sources_saved); revert-research-sources.sql puts
 -- them back. Re-run THIS file after any re-run of init-claims.sql, init-research-credibility.sql or slot 540,
 -- since those files replace these functions with their own bodies.
@@ -49,7 +51,7 @@ SELECT f, pg_get_functiondef(to_regprocedure(f))
   FROM unnest(ARRAY['public.request_boundary_options_ok(jsonb,boolean)', 'public.claim_confidence(uuid)',
                     'public.claim_confidence_d15(uuid)', 'public.source_rolling_total_core(uuid,text,jsonb,uuid[])',
                     'public.trg_credibility_registry_bump()', 'public.trg_credibility_registry_guard()',
-                    'public.trg_credibility_owner_only()']) f
+                    'public.trg_credibility_owner_only()', 'public.recompute_claim_confidence(uuid)']) f
  WHERE to_regprocedure(f) IS NOT NULL
 ON CONFLICT (fn) DO NOTHING;
 -- attempt 2: the allow-list's COMMENT too, so the revert restores it (stored as a 'comment:' row)
@@ -314,10 +316,15 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE n INT;
 BEGIN
-    -- fix round 3 (FU1): drain every open writer of `sources` (they hold ROW EXCLUSIVE) BEFORE the advisory lock, and keep new
-    -- ones out until this transaction ends. Without it the tester's deadlocks formed: a registry edit holding the registry row
-    -- and waiting for a writer's row lock, while that writer waited for the shared advisory lock (40P01, I5a and D-a).
-    LOCK TABLE public.sources IN SHARE ROW EXCLUSIVE MODE;
+    -- fix rounds 3-4 (FU1, F1): drain every open writer of `sources` BEFORE the advisory lock, and keep new ones out until this
+    -- transaction ends. Without it the tester's deadlocks formed: a registry edit holding the registry row and waiting for a
+    -- writer's row lock, while that writer waited for the shared advisory lock (40P01, I5a and D-a).
+    -- EXCLUSIVE, not SHARE ROW EXCLUSIVE (round 4, F1): a writer that did only SELECT ... FOR UPDATE (retractStaged, restore and
+    -- the lifecycle lockSource paths) holds just ROW SHARE, which SHARE ROW EXCLUSIVE does not conflict with; the edit then
+    -- waited for its row while its next UPDATE (ROW EXCLUSIVE) waited for the edit's table lock (N1, N2). EXCLUSIVE conflicts with
+    -- ROW SHARE too, so the edit waits at the table for such a writer to finish, and that writer's own next UPDATE is granted
+    -- ahead of the waiting edit (it already holds a lock the edit conflicts with). Plain reads (ACCESS SHARE) are not blocked.
+    LOCK TABLE public.sources IN EXCLUSIVE MODE;
     PERFORM pg_advisory_xact_lock(750750);   -- attempt 2: wait for every open source write to commit
     UPDATE public.sources s SET community_key = public.source_class_of(s.url, s.domain) ->> 'key'
      WHERE s.community_key IS DISTINCT FROM (public.source_class_of(s.url, s.domain) ->> 'key');
@@ -372,7 +379,11 @@ CREATE TRIGGER trg_source_classes_changed_del AFTER DELETE ON public.contract_re
 REVOKE ALL ON FUNCTION public.trg_sources_community_key(), public.source_classes_reclassify(),
     public.trg_source_classes_changed(), public.source_community_drift() FROM PUBLIC, service_role;
 
--- the backfill (every existing source; the re-score below reads the column)
+-- round 4 (F3): the re-score trigger is created further down; drop a copy left by an earlier apply so the backfill below
+-- (which the deploy re-score at the end covers) does not fire it before the new formulas exist
+DROP TRIGGER IF EXISTS trg_sources_community_rescore ON public.sources;
+
+-- the backfill (every existing source; the re-score at the end reads the column)
 SELECT public.source_classes_reclassify();
 
 CREATE OR REPLACE FUNCTION public.source_is_community(p_source_id UUID)
@@ -414,6 +425,20 @@ AS $$
     SELECT CASE WHEN p_source_id IS NOT NULL THEN COALESCE(public.source_is_community(p_source_id), FALSE)
                 WHEN p_parent_claim_id IS NOT NULL THEN public.claim_community_only(p_parent_claim_id)
                 ELSE FALSE END;
+$$;
+
+-- round 4 (F2): is the claim contradicted? Any contradicts edge counts, except a community one on a claim that has credible
+-- support (the same rule the two formulas apply to the 0.30 cap). This is what claims.contradicted stores; decideReuse
+-- (research-service lib.ts), the gap rotate-out rule and the library's waiting-claims read that column.
+CREATE OR REPLACE FUNCTION public.claim_is_contradicted(p_claim_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE
+AS $$
+    SELECT COALESCE(bool_or(TRUE), FALSE)
+      FROM public.claim_edge_counts(p_claim_id) e
+     WHERE e.edge_type = 'contradicts'
+       AND NOT (public.claim_has_credible_support(p_claim_id)
+                AND public.claim_contradiction_is_community(e.source_id, e.parent_claim_id));
 $$;
 
 CREATE OR REPLACE FUNCTION public.claim_community_consensus(p_claim_id UUID)
@@ -611,9 +636,7 @@ BEGIN
       INTO v_stale FROM public.claims WHERE id = p_claim_id;
     IF COALESCE(v_stale, FALSE) THEN v_score := v_score * 0.5::float8; END IF;
     -- fix round 3 (R1): a community contradiction does not cap a claim that has credible support (the edge stays)
-    SELECT bool_or(e.edge_type = 'contradicts') INTO v_contra FROM public.claim_edge_counts(p_claim_id) e
-     WHERE NOT (v_credible AND e.edge_type = 'contradicts'
-                AND public.claim_contradiction_is_community(e.source_id, e.parent_claim_id));
+    v_contra := public.claim_is_contradicted(p_claim_id);
     IF COALESCE(v_contra, FALSE) THEN v_score := LEAST(v_score, 0.30::float8); END IF;
     IF v_comm_only THEN
         v_score := LEAST(v_score * (v_comm ->> 'weight')::float8,
@@ -622,6 +645,74 @@ BEGIN
     RETURN GREATEST(LEAST(v_score, 1::float8), 0::float8);
 END;
 $$;
+
+-- ── round 4 (F2, F3): the stored rating, the contradicted flag, and who depends on whom ────────────────────────────────
+-- A claim's stored confidence and `contradicted` flag now depend on ANOTHER claim: the counterpart of each of its `contradicts`
+-- edges (is it community-only?), and on source classes. Rules, all one hop (a claim's community status reads only its OWN
+-- direct sources, so a change can never travel further than the claims that contradict it):
+--   * recompute_claim_confidence(c) re-scores c AND every claim with a `contradicts` edge to c (claim_rescore_one);
+--   * an edge or source change reaches it through the existing triggers (trg_claim_sources_recompute, recompute_claims_for_source);
+--   * a source's class change (url / domain write, registry edit, reclassify) re-scores the claims it grounds, below;
+--   * the deploy re-scores every claim with a community source, which reaches the claims that contradict them.
+-- Declared residuals: a claim grounded only through parent claims is rated by its parents' depth, not by their rating, so it
+-- does not depend on them; a retracted counterpart CLAIM still counts as a contradiction (as before slot 750).
+CREATE OR REPLACE FUNCTION public.claim_rescore_one(p_claim_id UUID, p_only_if_changed BOOLEAN DEFAULT FALSE)
+RETURNS REAL
+LANGUAGE plpgsql
+AS $$
+DECLARE v_conf REAL; v_contra BOOLEAN; v_kind TEXT; v_total DOUBLE PRECISION;
+BEGIN
+    IF public.credibility_trigger_model() = 'd15' THEN
+        v_total := public.claim_confidence_d15(p_claim_id);   -- raises first for a kindless claim
+        SELECT k.kind INTO v_kind FROM public.claim_kind_of(p_claim_id) k;
+        v_conf := public.credibility_store_confidence(v_total, public.credibility_claim_floor(v_kind));
+    ELSE
+        v_conf := public.claim_confidence(p_claim_id);
+    END IF;
+    v_contra := public.claim_is_contradicted(p_claim_id);
+    UPDATE public.claims
+       SET confidence = v_conf,
+           contradicted = v_contra
+     WHERE id = p_claim_id
+       AND (NOT p_only_if_changed OR confidence IS DISTINCT FROM v_conf OR contradicted IS DISTINCT FROM v_contra);
+    RETURN v_conf;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.recompute_claim_confidence(p_claim_id UUID)
+RETURNS REAL
+LANGUAGE plpgsql
+AS $$
+DECLARE v_conf REAL; r RECORD;
+BEGIN
+    v_conf := public.claim_rescore_one(p_claim_id, FALSE);
+    FOR r IN SELECT DISTINCT cs.claim_id FROM public.claim_sources cs
+              WHERE cs.parent_claim_id = p_claim_id AND cs.edge_type = 'contradicts' AND cs.claim_id <> p_claim_id LOOP
+        PERFORM public.claim_rescore_one(r.claim_id, TRUE);
+    END LOOP;
+    RETURN v_conf;
+END;
+$$;
+
+-- a source's class changed (its url or domain was written, or the registry was edited): re-score the claims it grounds
+-- (and, through recompute_claim_confidence, the claims that contradict them). SECURITY DEFINER: the writer of a source
+-- (an app role) may not be allowed to update claims.
+CREATE OR REPLACE FUNCTION public.trg_sources_community_rescore()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    PERFORM public.recompute_claims_for_source(NEW.id);
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_sources_community_rescore ON public.sources;
+CREATE TRIGGER trg_sources_community_rescore AFTER UPDATE ON public.sources
+    FOR EACH ROW WHEN (OLD.community_key IS DISTINCT FROM NEW.community_key)
+    EXECUTE FUNCTION public.trg_sources_community_rescore();
+REVOKE ALL ON FUNCTION public.claim_rescore_one(UUID, BOOLEAN), public.trg_sources_community_rescore() FROM PUBLIC, service_role;
 
 -- ── the start door's allow-list: 540's, plus `sources` (root and branch) ─────────────────────
 CREATE OR REPLACE FUNCTION public.request_boundary_options_ok(p_options JSONB, p_root BOOLEAN)
@@ -683,10 +774,16 @@ ON CONFLICT (key) DO UPDATE SET tier = EXCLUDED.tier, type = EXCLUDED.type, sect
 GRANT EXECUTE ON FUNCTION public.source_class_of(TEXT, TEXT), public.source_url_unwrap(TEXT),
     public.source_is_community(UUID), public.claim_has_credible_support(UUID), public.claim_community_only(UUID),
     public.claim_community_consensus(UUID), public.credibility_community_terms(),
-    public.claim_contradiction_is_community(UUID, UUID) TO service_role;
+    public.claim_contradiction_is_community(UUID, UUID), public.claim_is_contradicted(UUID) TO service_role;
 
--- ── the deploy re-score (operator 2026-11-27): every claim with a community grounding source ─
-DO $$
+-- ── the deploy re-score (operator 2026-11-27; round 4: also the claims that contradict them) ──────────────────────────
+-- Every claim with a community grounding source is re-scored; recompute_claim_confidence also re-scores each claim that has a
+-- `contradicts` edge to it (F3), so a credible claim a forum-only claim was capping is released at deploy. A function, so the
+-- operator can re-run it and the lab can test it. Owner only.
+CREATE OR REPLACE FUNCTION public.research_sources_deploy_rescore()
+RETURNS INT
+LANGUAGE plpgsql
+AS $$
 DECLARE r RECORD; n INT := 0;
 BEGIN
     FOR r IN SELECT DISTINCT cs.claim_id FROM public.claim_sources cs JOIN public.sources s ON s.id = cs.source_id
@@ -694,7 +791,14 @@ BEGIN
         PERFORM public.recompute_claim_confidence(r.claim_id);
         n := n + 1;
     END LOOP;
-    RAISE NOTICE 'rwr-research-sources: re-scored % claim(s) with a community source', n;
+    RETURN n;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.research_sources_deploy_rescore() FROM PUBLIC, service_role;
+DO $$
+DECLARE n INT := public.research_sources_deploy_rescore();
+BEGIN
+    RAISE NOTICE 'rwr-research-sources: re-scored % claim(s) with a community source (and the claims that contradict them)', n;
 END $$;
 
 COMMIT;
