@@ -113,7 +113,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $script:rc = $p.ExitCode
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
-function Dk { Lab-Docker 3600 ([string[]]$args) }
+function Dk { Lab-Docker 3600 ([string[]]@($args | ForEach-Object { $_ })) }   # flattens a nested array: Dk (@('run',...) + ...) is ONE argument to $args
 $script:on = $db
 function Q([string]$q) { return ((Dk exec $script:on psql -U postgres -d openbrain -X -A -t -q -c $q) | Out-String).Trim() }
 # a migration / revert file (or its text): exit code and its NOTICE / ERROR lines (counts only)
@@ -177,6 +177,8 @@ $check660 = Join-Path $dockerDir 'check-private-report-claims-withheld.sql'
 $t570 = ReadLf $init570; $t660 = ReadLf $init660
 $own570 = Get-Fn $t570 'private_report_claims_own_text_shows'
 # every table slot 570 / 575 touch (the 575 lab's set), hashed: 660 must move none of them
+# the archive keeps its rows across a 570 revert (it marks them restored), so the planted-state bars compare every OTHER table
+function NoArch([string]$h) { return ($h -replace 'archive=\S+\s*', '') }
 $hashQ = (@"
 SELECT string_agg(t || '=' || h, ' ' ORDER BY t) FROM (
   SELECT 'claims' AS t, md5(coalesce(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id), '')) AS h FROM public.claims x
@@ -310,10 +312,10 @@ try {
   Check-Probe (Probe 'probe-reverted.txt') $wantRed 'after the revert: [4]''s answers'
   $r = Psql-File $rev575 'revert 575'; $r2 = Psql-File $rev570 'revert 570'
   $h1 = Q $hashQ; Save 'hash-reverted.txt' $h1
-  Check ($r.rc -eq 0 -and $r2.rc -eq 0 -and $h1 -eq $h0) '660, 575, 570 reverted in order: byte-identical to the planted hashes'
+  Check ($r.rc -eq 0 -and $r2.rc -eq 0 -and (NoArch $h1) -eq (NoArch $h0)) '660, 575, 570 reverted in order: byte-identical to the planted hashes'
   $null = Psql-File $init570 '570 again'; $null = Psql-File $init575 '575 again'; $null = Psql-File $init660 '660 again'
   $r = Psql-File $rev570 '570''s revert ALONE'
-  Check ($r.rc -eq 0 -and (Q $hashQ) -eq $h0) "570's revert alone (660 and 575 applied): byte-identical to the planted hashes (exit $($r.rc))"
+  Check ($r.rc -eq 0 -and (NoArch (Q $hashQ)) -eq (NoArch $h0)) "570's revert alone (660 and 575 applied): byte-identical to the planted hashes (exit $($r.rc))"
   $r = Psql-File $rev660 '660''s revert after 570''s'
   Check ($r.rc -eq 0 -and (Q $ownQ) -eq 'none') "660's revert after 570's: exit 0, no own_text_shows left behind (exit $($r.rc))"
   $null = Psql-File $rev575 '575''s revert after 570''s'
@@ -381,8 +383,8 @@ try {
     Check ($http['green_a_s'] -eq 'status=422 file=0 row=0' -and $http['green_b_s'] -eq 'status=422 file=0 row=0' -and $http['green_a_s_body'] -match [regex]::Escape($msg) -and $http['green_b_s_body'] -match [regex]::Escape($msg)) "HTTP GREEN: A's and B's are REFUSED, 422 with the one message, no vault file, no row (a $($http['green_a_s']); b $($http['green_b_s']))"
     Check ($http['green_c_s'] -eq 'status=201 file=1 row=1' -and $http['green_c_none'] -eq 'status=201 file=1 row=1' -and $http['green_c_s_shape'] -eq $http['green_c_none_shape']) "HTTP GREEN: C quoting it SAVES, the same status, file, row and body shape as a sentence nobody holds (c $($http['green_c_s']) [$($http['green_c_s_shape'])]; nobody's $($http['green_c_none']) [$($http['green_c_none_shape'])])"
     Check ($http['red_put_a_s'] -match 'row=1$' -and $http['green_put_a_s'] -match 'row=0$') "the shared note (PUT /notes) as A quoting it: its wiki_pages row is written on RED, refused by the wiki guard on GREEN (red $($http['red_put_a_s']); green $($http['green_put_a_s']))"
-    $leak = @($http.Keys | Where-Object { $_ -like '*_body' } | Where-Object { $http[$_] -match 'prcw[a-z]{10}' })
-    Check ($leak.Count -eq 0) 'no response body carries the claim''s text'
+    $leak = @($http.Keys | Where-Object { $_ -like '*_body' -and $http[($_ -replace '_body$', '')] -match '^status=4' } | Where-Object { $http[$_] -match 'prcw[a-z]{10}' })
+    Check ($leak.Count -eq 0) 'no REFUSAL body carries the claim''s text (a saved note echoes its own path, built from its writer''s own title: the 570 lab''s rule)'
   }
 
   # ---------------------------------------------------------------- [9] rehearsal at live size
@@ -409,8 +411,8 @@ SELECT gen_random_uuid(), 'public.claims', 'x', o.cid::text, jsonb_build_object(
 WITH o AS (SELECT g, 'rh-own-' || (g % 997) AS a, gen_random_uuid() AS cid FROM generate_series(1, $RehearseStore) g),
 r AS (INSERT INTO public.research_private_reports (research_key, owner_sub, title, content) SELECT 'rk-rh-s-' || g, a, 't', 'c' FROM o RETURNING id, research_key),
 l AS (INSERT INTO public.research_private_report_claims (report_id, claim_id) SELECT r.id, o.cid FROM o JOIN r ON r.research_key = 'rk-rh-s-' || o.g RETURNING 1)
-INSERT INTO public.inlet_private_claims (id, text, inlet_owner_sub, inlet_batch)
-SELECT o.cid, 'The rehearsal store finding number ' || o.g || ' reproduced in one private report.', o.a, public.private_report_claims_filed_batch() FROM o, (SELECT count(*) FROM l) z;
+INSERT INTO public.inlet_private_claims (id, text, inlet_owner_sub, inlet_batch, epistemic_tag, status, confidence, contradicted, researched_on, metadata, created_at, updated_at)
+SELECT o.cid, 'The rehearsal store finding number ' || o.g || ' reproduced in one private report.', o.a, public.private_report_claims_filed_batch(), 'sourced', 'active', 0, FALSE, CURRENT_DATE, '{}'::jsonb, now(), now() FROM o, (SELECT count(*) FROM l) z;
 SET session_replication_role = origin;
 ANALYZE;
 SELECT 'rehearsal pages=' || (SELECT count(*) FROM public.wiki_pages) || ' withheld=' || (SELECT count(*) FROM public.private_report_claims_archive WHERE action = 'x') || ' store=' || (SELECT count(*) FROM public.inlet_private_claims) || ' links=' || (SELECT count(*) FROM public.research_private_report_claims);
@@ -431,11 +433,11 @@ SELECT 'rehearsal pages=' || (SELECT count(*) FROM public.wiki_pages) || ' withh
     Check ($c -match 'check: OK') "REHEARSAL: the 570 check says OK on the copy ($t1 ms)"
     Check ($s -match 'scope: OK') "REHEARSAL: the 575 scope check says OK on the copy ($t2 ms)"
     Check ($wq -match 'withheld: OK' -and $wq -match "owner-claim pairs=$(2 * $RehearseWithheld)") "REHEARSAL: the 660 check says OK ($(2 * $RehearseWithheld) pairs, all refused, none for a stranger; $t3 ms)"
-    $lat = Q "SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / 200, 2) FROM (SELECT clock_timestamp() AS t0) s, LATERAL (SELECT count(*) FILTER (WHERE public.private_report_claims_note_refused('rh-own-' || (g % 997), 'content/notebooks/rh/rh-note', 'v', repeat('A note body without any private sentence. ', 20))) FROM generate_series(1, 200) g) x"
+    $lat = Q "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t0), w AS MATERIALIZED (SELECT t0, count(*) FILTER (WHERE public.private_report_claims_note_refused('rh-own-' || (g % 997), 'content/notebooks/rh/rh-note', 'v', repeat('A note body without any private sentence. ', 20))) AS c FROM t, generate_series(1, 200) g GROUP BY t0) SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / 200, 2) FROM w"
     Save 'rehearsal-latency.txt' "note_refused per call (live size): $lat ms"
     Check ($lat -match '^[0-9.]+$') "REHEARSAL: note_refused per call at live size: $lat ms"
     $r = Psql-File '' 'stress: withheld claims' "SET session_replication_role = replica; WITH o AS (SELECT g, 'rh-own-' || (g % 997) AS a, gen_random_uuid() AS cid FROM generate_series(1, $StressWithheld) g), r AS (INSERT INTO public.research_private_reports (research_key, owner_sub, title, content) SELECT 'rk-st-' || g, a, 't', 'c' FROM o RETURNING id, research_key), l AS (INSERT INTO public.research_private_report_claims (report_id, claim_id) SELECT r.id, o.cid FROM o JOIN r ON r.research_key = 'rk-st-' || o.g RETURNING 1) INSERT INTO public.private_report_claims_archive (batch, tbl, action, ref, row_data) SELECT gen_random_uuid(), 'public.claims', 'x', o.cid::text, jsonb_build_object('id', o.cid, 'text', 'The stress withheld finding number ' || o.g || ' appeared in private reports.') FROM o, (SELECT count(*) FROM l) z; SET session_replication_role = origin; ANALYZE;"
-    $lat2 = Q "SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / 50, 2) FROM (SELECT clock_timestamp() AS t0) s, LATERAL (SELECT count(*) FILTER (WHERE public.private_report_claims_note_refused('rh-own-' || (g % 997), 'content/notebooks/rh/rh-note', 'v', repeat('A note body without any private sentence. ', 20))) FROM generate_series(1, 50) g) x"
+    $lat2 = Q "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t0), w AS MATERIALIZED (SELECT t0, count(*) FILTER (WHERE public.private_report_claims_note_refused('rh-own-' || (g % 997), 'content/notebooks/rh/rh-note', 'v', repeat('A note body without any private sentence. ', 20))) AS c FROM t, generate_series(1, 50) g GROUP BY t0) SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / 50, 2) FROM w"
     Save 'stress-latency.txt' "note_refused per call with $StressWithheld more withheld claims: $lat2 ms"
     Check ($lat2 -match '^[0-9.]+$') "STRESS: note_refused per call with $StressWithheld more withheld claims: $lat2 ms"
     $script:on = $db
