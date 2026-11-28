@@ -589,3 +589,40 @@ t("slot 760: adding a credible exception row re-classifies stored keys; removing
   assertEquals(await keyOf(forum), `forum.cx${tag}.example`, "removing it brings the class back");
   assertEquals(await drift(), 0);
 });
+
+// ── rw-source-class-except, fix round 1: the check file RUNS, and a re-run of slot 750 keeps the exceptions ──────────────
+const dockerFile = (name: string): string | null => {
+  try { return Deno.readTextFileSync(new URL(`../../docker/${name}`, import.meta.url)); } catch { return null; }
+};
+const checkSql = dockerFile("check-research-source-class-except.sql");
+const slot750 = dockerFile("init-research-sources.sql");
+const slot760 = dockerFile("init-research-source-class-except.sql");
+async function runCheck(): Promise<string[]> {
+  return (await q<Record<string, string>>(checkSql!)).map((r) => Object.values(r)[0]);
+}
+Deno.test({
+  name: "slot 760: the check file runs (it prints check: lines) and says OK after the apply",
+  ignore: !HOST || checkSql === null, sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const lines = await runCheck();
+    assert(lines.length >= 9, `the check printed ${lines.length} line(s)`);
+    assertEquals(lines.filter((l) => !/=0$/.test(l)), ["check: OK"], lines.join(String.fromCharCode(10)));
+  },
+});
+Deno.test({
+  name: "slot 760: apply 750, then 760, then 750 again: the credible exceptions hold and the check says OK (the 750 re-run is a documented step)",
+  ignore: !HOST || slot750 === null || slot760 === null, sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const c = await pool!.connect();
+    try {
+      await c.queryArray(slot750!);
+      await c.queryArray(slot760!);
+      await c.queryArray(slot750!);
+    } finally { c.release(); }
+    const wef = await source("https://www.weforum.org/agenda/rerun-{t}");
+    assertEquals(await keyOf(wef), null, "weforum.org stays credible after a re-run of 750");
+    assertEquals((await q<{ v: unknown }>(`SELECT public.source_class_of('https://www.weforum.org/x', NULL) AS v`))[0].v, null);
+    assertEquals(await drift(), 0);
+    assertEquals((await runCheck()).filter((l) => !/=0$/.test(l)), ["check: OK"]);
+  },
+});

@@ -14,8 +14,12 @@
 -- It re-classifies every source ONCE (the three registry statement triggers are switched off inside the transaction and one
 -- source_classes_reclassify() runs), then asserts drift 0. That call takes slot 750's EXCLUSIVE lock on `sources` and re-scores the
 -- claims of every source whose class changed (one hop, see slot 750): run it off-hours or with the research, curator and workbench
--- writers stopped, exactly as for a registry edit (README "Editing the registry"). On a live DB the sources that change class are
--- the weforum.org ones and any other-site /c/ or /u/ URL, so the re-score is small.
+-- writers STOPPED, exactly as for a registry edit (README "Editing the registry"). The EXCLUSIVE lock on `sources` is held for the whole
+-- reclassify: about a minute at live size (63 s measured by the tester, 1,916 sources), EVEN ON A RE-RUN THAT CHANGES NOTHING. The re-score
+-- itself is small (only the sources that change class: the weforum.org ones and any other-site /c/ or /u/ URL), the scan is not.
+-- RE-RUN ORDER: slot 750 (init-research-sources.sql) now carries the same credible branch in source_class_of and source_class_def_ok, so
+-- a re-run of 750 no longer drops the exceptions. Re-run THIS slot after any re-run of 750 anyway (it is idempotent; it also heals an OLDER
+-- 750 file that lacks the branch), and run the check file: its rule classifier_has_no_credible_branch fails loudly when the branch is missing.
 -- check: psql -X -A -t -q -f check-research-source-class-except.sql (read-only).
 -- revert: revert-research-source-class-except.sql (puts the saved functions and the forum-paths row back, removes the two new
 -- rows, re-classifies once). Revert THIS slot before revert-research-sources.sql.
@@ -116,7 +120,7 @@ ON CONFLICT (registry, key) DO NOTHING;
 -- forum-paths no longer takes /u/ and /c/ (they moved to community-user-paths, which names the hosts)
 UPDATE public.contract_registry_entries SET definition = definition || '{"path_patterns":["^/(forum|forums|community|communities)(/|$)","^/t/[^/]+/[0-9]+","^/@[a-z0-9_.]+/[0-9]+"]}'::jsonb WHERE registry = 'source_classes' AND key = 'forum-paths';
 
--- ONE reclassify, then the triggers back on, then drift must be 0
+-- ONE reclassify, then the triggers back on, then drift must be 0 and the exceptions must hold
 SELECT public.source_classes_reclassify();
 ALTER TABLE public.contract_registry_entries ENABLE TRIGGER trg_source_classes_changed_ins;
 ALTER TABLE public.contract_registry_entries ENABLE TRIGGER trg_source_classes_changed_upd;
@@ -124,6 +128,9 @@ ALTER TABLE public.contract_registry_entries ENABLE TRIGGER trg_source_classes_c
 DO $$
 DECLARE d BIGINT := public.source_community_drift();
 BEGIN
+    IF public.source_class_of('https://www.weforum.org/agenda/x', NULL) IS NOT NULL THEN
+        RAISE EXCEPTION 'init-research-source-class-except: weforum.org is still classed community - the slot is rolled back';
+    END IF;
     IF d <> 0 THEN
         RAISE EXCEPTION 'init-research-source-class-except: % source(s) carry a stored class that differs from source_class_of - the slot is rolled back', d;
     END IF;
