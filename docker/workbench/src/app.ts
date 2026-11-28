@@ -40,6 +40,7 @@ import { requireKey } from "./middleware/auth.ts";
 import { identitySeam, seamDeps } from "./middleware/identity.ts";
 import { authRouter } from "./routes/auth.ts";
 import { ownerScope } from "./middleware/owner-scope.ts";
+import { bodyLimit } from "./middleware/body_limit.ts";
 import { internalError } from "./middleware/errors.ts";
 import { health } from "./routes/health.ts";
 import { notebooks } from "./routes/notebooks.ts";
@@ -72,6 +73,9 @@ import { refetchClient, researchClient } from "./documents/clients.ts";
 import { createContractApp, openApiDocument } from "./contracts/app.ts";
 import { contractDeps } from "./contracts/wiring.ts";
 import { DocError, readDocument } from "./documents/repo.ts";
+import * as refinery from "./documents/refinery.ts";
+import { Conflict, NotFound } from "./contracts/repo/lifecycle.ts";
+import { ResearchUnavailable } from "./contracts/repo/gaps.ts";
 import type { Identity } from "./middleware/identity.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
 import { INTAKE_CONTENT_TYPES, isIntakeContentType } from "./intake/content_types.ts";
@@ -107,6 +111,19 @@ const cdeps = {
     } catch (e) {
       if (e instanceof DocError) return null; // another user's or a missing one: the same 404 upstream
       throw e;
+    }
+  },
+  // rwr-doc-gaps-api: "research these" queues ONE gap-kind run through the existing research path (the refinery module's
+  // queueResearch: the workspace caller key, the local model, the prompt kept owner-scoped in research_prompts). Whatever
+  // goes wrong is answered without the service's own words.
+  queueGapResearch: async (path: string, query: string, who: Identity) => {
+    try {
+      const r = await refinery.queueResearch(docDeps, path, { query, kind: "gap" }, who);
+      return { job_id: r.job_id };
+    } catch (e) {
+      if (e instanceof DocError && e.status === 404) throw new NotFound("no such document");
+      if (e instanceof DocError && e.status === 409) throw new Conflict(e.message); // not listed yet: save the document first
+      throw new ResearchUnavailable("the research run could not be queued");
     }
   },
 };
@@ -162,6 +179,8 @@ app.use("/workbench/*", identitySeam(seam));
 // round 2 (tester attempt 1 F1-F6): the owner scope - every request naming a documents/ path must be
 // the caller's own, and every JSON response is walked for another user's document or refinery id
 // (src/middleware/owner-scope.ts). Before every router, so no route can skip it.
+// rw-body-size-stall: the body cap runs first, so an oversized write is answered 413 before anything reads it.
+app.use("/workbench/*", bodyLimit());
 app.use("/workbench/*", ownerScope(cdeps.db));
 
 // Resource sub-routers (prefix-inclusive). Added per phase.

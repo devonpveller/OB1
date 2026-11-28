@@ -10,6 +10,7 @@
 // WHO comes from the identity seam alone (identityOf: subject_sub; the OWUI inlet's on-behalf-of subject
 // is the seam's too, accepted only from Open WebUI's service key on the add - middleware/identity.ts).
 // A body never names a user. Every read and write is the subject's own (intake/repo.ts).
+import { INTAKE_MAX_FILE_BYTES } from "../middleware/body_limit.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Db } from "../contracts/db.ts";
@@ -20,6 +21,8 @@ import { type Identity, identityOf } from "../middleware/identity.ts";
 import { CONTENT_TYPE_LABELS, fileContentType, INTAKE_CONTENT_TYPES, type IntakeContentType, isIntakeContentType } from "./content_types.ts";
 import { type AddDeps, type Extract, runAdd, type UploadPayloads } from "./pipeline.ts";
 import type { IntakeFetch } from "./research_fetch.ts";
+import { formOf, type UploadedFile } from "../util/multipart.ts";
+import { insertJobWithPayload } from "../util/upload_store.ts";
 import * as repo from "./repo.ts";
 
 export interface IntakeDeps {
@@ -96,19 +99,20 @@ export function fileTypeOf(filename: string, head: Uint8Array, declared: string)
   return { type };
 }
 
-// the add's one write: the job row, as the identity seam's subject (inside the caller's transaction)
-export async function insertAddJob(t: Db, who: Identity, f: { url: string | null; filename: string | null; refineryId: string | null; docPath: string | null; declared: string | null }) {
-  return (await t.query<{ id: string; status: string }>(
-    `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, refinery_id, doc_path, content_type)
-     VALUES ('queued', 'add', $1, $2, $3, $4, $5, $6, $7::uuid, $8, $9) RETURNING id::text AS id, status`,
-    [originOf(who), who.sub, who.actor, who.name, f.url, f.filename, f.refineryId, f.docPath, f.declared],
-  ))[0];
+// the add's one write: the job row, as the identity seam's subject
+type AddJobFields = { url: string | null; filename: string | null; refineryId: string | null; docPath: string | null; declared: string | null };
+export const ADD_JOB_SQL = `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, refinery_id, doc_path, content_type)
+     VALUES ('queued', 'add', $1, $2, $3, $4, $5, $6, $7::uuid, $8, $9) RETURNING id::text AS id, status`;
+export const addJobArgs = (who: Identity, f: AddJobFields) =>
+  [originOf(who), who.sub, who.actor, who.name, f.url, f.filename, f.refineryId, f.docPath, f.declared];
+export async function insertAddJob(t: Db, who: Identity, f: AddJobFields) {
+  return (await t.query<{ id: string; status: string }>(ADD_JOB_SQL, addJobArgs(who, f)))[0];
 }
 
 export function intakeRouter(deps: IntakeDeps) {
   const r = new Hono();
   const db = deps.db;
-  const maxFile = deps.maxFileBytes ?? 25 * 1024 * 1024;
+  const maxFile = deps.maxFileBytes ?? INTAKE_MAX_FILE_BYTES;
   const kindOf = (c: Context) => str(c.req.param("kind"));
   const addDeps: AddDeps = { db, rdeps: deps.rdeps, fetch: deps.fetch, extract: deps.extract, uploads: deps.uploads };
 
@@ -173,12 +177,12 @@ export function intakeRouter(deps: IntakeDeps) {
     const who = await identityOf(c);
     const media = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
     let url = "", refineryId = "", path = "", declared = "";
-    let file: File | null = null;
+    let file: UploadedFile | null = null;
     if (media === "multipart/form-data") {
-      const form = await c.req.parseBody();
-      url = str(form["url"]).trim(); refineryId = str(form["refinery_id"]).trim(); path = str(form["path"]).trim();
-      declared = str(form["content_type"]).trim();
-      file = form["file"] instanceof File ? form["file"] as File : null;
+      const form = await formOf(c.req.raw); // parsed once, in a worker (util/multipart.ts)
+      url = str(form.fields["url"]).trim(); refineryId = str(form.fields["refinery_id"]).trim(); path = str(form.fields["path"]).trim();
+      declared = str(form.fields["content_type"]).trim();
+      file = form.file;
     } else {
       const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
       url = str(b.url).trim(); refineryId = str(b.refinery_id).trim(); path = str(b.path).trim(); declared = str(b.content_type).trim();
@@ -200,7 +204,7 @@ export function intakeRouter(deps: IntakeDeps) {
     let bytes: Uint8Array | null = null;
     if (file) {
       if (file.size > maxFile) return c.json({ error: `the file is larger than ${maxFile} bytes` }, 413);
-      bytes = new Uint8Array(await file.arrayBuffer());
+      bytes = file.bytes;
       const typed = fileTypeOf(file.name, bytes, declared);
       if ("refusal" in typed) return c.json(typed.refusal.body, typed.refusal.status);
       declared = typed.type;
@@ -208,11 +212,12 @@ export function intakeRouter(deps: IntakeDeps) {
     if (url && !deps.fetch) {
       return c.json({ error: "the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)" }, 503);
     }
-    const job = await db.tx(async (t) => {
-      const row = await insertAddJob(t, who, { url: url || null, filename: file?.name ?? null, refineryId: where.refineryId, docPath, declared: declared || null });
-      if (file && bytes) await t.query(`INSERT INTO public.import_job_payloads (job_id, filename, bytes) VALUES ($1, $2, $3)`, [row.id, file.name, bytes]);
-      return row;
-    });
+    // a file: the row and its bytes are saved together from the upload store's worker (rw-upload-store-offthread):
+    // encoding 25 MiB here would hold every other request for seconds
+    const f = { url: url || null, filename: file?.name ?? null, refineryId: where.refineryId, docPath, declared: declared || null };
+    const job = file && bytes
+      ? await insertJobWithPayload<{ id: string; status: string }>(ADD_JOB_SQL, addJobArgs(who, f), file.name, bytes)
+      : (await db.query<{ id: string; status: string }>(ADD_JOB_SQL, addJobArgs(who, f)))[0];
     runAdd(addDeps, job.id).catch((e) =>
       console.error(`[intake] add ${job.id}:`, (e as Error).message));
     return c.json({ job_id: job.id, kind: "add", status: job.status, origin: originOf(who) }, 202);

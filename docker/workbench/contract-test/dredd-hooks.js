@@ -26,6 +26,11 @@ const CLEANUP_WRITE = /\/cleanup\/(sources\/\{id\}\/(sever|erase)|process-all|to
 //    are exercised by src/contracts/flags_integration_test.ts (run-flags-tests.ps1). Create and list are checked here.
 const FLAG_BY_ID = /\/flags\/\{id\}/;
 
+// 9. rwr-doc-toplace-api (slot 630): DELETE /documents/pending-refs/{id} and POST .../{id}/place act on a queue row by id - a
+//    per-user row the fixture does not seed (the caller's own or 404). The integration test (src/contracts/toplace_integration_test.ts,
+//    run-toplace-tests.ps1) exercises both; the list and the add are checked here (the add names the fixture document).
+const PENDING_BY_ID = /\/documents\/pending-refs\/\{id\}/;
+
 // 6. rw-inlet-stamp (slot 470): the podcast model's fixtures belong to a real-shaped lab subject, lab-podcaster-0001 (an
 //    owner is never the literal 'operator'); its operations are called as that subject through the seam's test
 //    identity header (the lab workbench runs with WORKSPACE_IDENTITY_HEADER=X-Test-Sub).
@@ -37,6 +42,15 @@ const FLAG_BY_ID = /\/flags\/\{id\}/;
 const RESEARCH_START_URI = /^\/workbench\/research(\/preview)?(\?|$)/;
 const isResearchStart = (t) => !!(t && t.request && String(t.request.method || '').toUpperCase() === 'POST' &&
   RESEARCH_START_URI.test(String(t.request.uri || '')));
+
+// 9. rwr-doc-gaps-api (slot 650): a gap is a per-user row on the caller's own document, and 'research these' acts through the
+//    research service (the Dredd lab runs none and the fixtures own no document of the Dredd identity). Only the list GET is
+//    checked here; create, by-id GET/PATCH/DELETE and research are exercised by src/contracts/gaps_integration_test.ts
+//    (run-gaps-tests.ps1). run-contract-tests.ps1 counts the same five skipped operations.
+const GAPS_URI = /\/workbench\/contract\/gaps(\/|\?|$)/;
+const GAPS_LIST = /\/workbench\/contract\/gaps(\?[^/]*)?$/;
+const isGapSkipped = (t) => !!(t && t.request && GAPS_URI.test(String(t.request.uri || '')) &&
+  !(String(t.request.method || '').toUpperCase() === 'GET' && GAPS_LIST.test(String(t.request.uri || ''))));
 
 const PODCAST_MODEL = /\/(podcasts|presenters|teams)(\/|$| )/;
 
@@ -57,12 +71,25 @@ const PRIVATE_BY_ID = /\/private\/(claims|jobs)\/\{id\}/;
 //    order (archive, then reopen), which leaves the idea as it was.
 const IDEA_REST = /\/ideas\/\{id\}\/(archive|reopen)/;
 
-// 9. rwr-upload-sessions (slot 610): an upload by id is a per-user row the fixture does not seed (the caller's own or 404), and a
+// 9. rw-settings-registry-tier: the OpenAPI examples for GET and PUT /settings/{key} show a user-tier key (the document is public and the
+//    registry hides admin-tier entries from a person who is not an admin); the Dredd lab's settings registry holds only the fixture
+//    key, so these two transactions are pointed back at it, and the PUT carries a destination that key accepts.
+const SETTING_SHOWN = '/settings/refinery.dormancy_days';
+const SETTING_FIXTURE = '/settings/podcast.archive_destination';
+
+// 10. rwr-upload-sessions (slot 610): an upload by id is a per-user row the fixture does not seed (the caller's own or 404), and a
 //    piece's body is raw bytes; GET / DELETE /uploads/{id}, PUT /uploads/{id}/pieces and POST /uploads/{id}/finish are exercised by
 //    src/uploads/uploads_integration_test.ts (run-uploads-tests.ps1). Start and list are checked here.
 const UPLOAD_BY_ID = /\/uploads\/\{id\}/;
 
 hooks.beforeEach((transaction, done) => {
+  if (transaction.request && String(transaction.request.uri || '').endsWith(SETTING_SHOWN)) {
+    transaction.fullPath = String(transaction.fullPath || '').replace(SETTING_SHOWN, SETTING_FIXTURE);
+    transaction.request.uri = String(transaction.request.uri).replace(SETTING_SHOWN, SETTING_FIXTURE);
+    if (String(transaction.request.method || '').toUpperCase() === 'PUT') {
+      transaction.request.body = JSON.stringify({ value: { path: '/mounts/podcast-archive/alt' }, by: 'dredd' });
+    }
+  }
   if (IDEA_REST.test(String(transaction.name || '')) && transaction.request && transaction.request.headers) {
     transaction.request.headers['X-Test-Sub'] = 'lab-ideas-0001';
   }
@@ -73,7 +100,7 @@ hooks.beforeEach((transaction, done) => {
     transaction.request.headers['X-Test-Sub'] = 'lab-caster-0001';
   }
   const code = String(transaction.expected && transaction.expected.statusCode);
-  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || UPLOAD_BY_ID.test(String(transaction.name || '')) || isResearchStart(transaction);
+  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || UPLOAD_BY_ID.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction);
   done();
 });
 

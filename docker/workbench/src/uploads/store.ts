@@ -5,7 +5,8 @@
 //   <dir>/<session id>/t-<random>      a piece still arriving (a dropped connection leaves one; it is removed at once)
 //   <dir>/<session id>/assembled       the whole file, after a finish verified its size and sha256
 // A session id is a uuid checked here before it becomes a path, so no input can name another directory.
-import { Sha256 } from "./sha256.ts";
+import { type AssembleResult, assembleInWorker } from "./assemble_client.ts";
+export type { AssembleResult };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -18,13 +19,6 @@ export class PieceInterrupted extends Error {
   constructor() {
     super("the piece did not arrive in full");
   }
-}
-
-export interface AssembleResult {
-  bytes: number;
-  sha256: string;
-  // the first piece whose file is not the length its row records (a damaged or truncated piece), else null
-  damaged: { offset: number; expected: number; found: number } | null;
 }
 
 export function uploadStore(root: string) {
@@ -117,48 +111,12 @@ export function uploadStore(root: string) {
         return null;
       }
     },
-    // Join the pieces in offset order into one file, hashing as it goes; the pieces are removed once the whole file is
-    // written. A piece whose file is not the length its row records stops the join (damaged: the caller fails the session).
+    // Join the pieces in offset order into one file, hashing as it goes, IN A WORKER (assemble_worker.ts): the hash is
+    // plain JavaScript and 500 MB of it on the request thread would hold every other request (rw-upload-store-offthread's
+    // lesson, applied to this item). The pieces are removed once the whole file is written. A piece whose file is not the
+    // length its row records stops the join (damaged: the caller fails the session).
     async assemble(id: string, pieces: { offset: number; length: number }[]): Promise<AssembleResult> {
-      const d = dirOf(id);
-      const out = `${d}/assembled.part`;
-      const hash = new Sha256();
-      const w = await Deno.open(out, { write: true, create: true, truncate: true });
-      let bytes = 0;
-      try {
-        for (const p of pieces) {
-          const path = `${d}/p-${p.offset}`;
-          const found = await sizeOf(path);
-          if (found !== p.length) {
-            w.close();
-            await Deno.remove(out).catch(() => {});
-            return { bytes, sha256: "", damaged: { offset: p.offset, expected: p.length, found: Math.max(0, found) } };
-          }
-          const r = await Deno.open(path, { read: true });
-          try {
-            const buf = new Uint8Array(1024 * 1024);
-            while (true) {
-              const n = await r.read(buf);
-              if (n === null) break;
-              const chunk = buf.subarray(0, n);
-              hash.update(chunk);
-              let off = 0;
-              while (off < n) off += await w.write(chunk.subarray(off));
-              bytes += n;
-            }
-          } finally {
-            r.close();
-          }
-        }
-        w.close();
-      } catch (e) {
-        try { w.close(); } catch { /* closed */ }
-        await Deno.remove(out).catch(() => {});
-        throw e;
-      }
-      await Deno.rename(out, `${d}/assembled`);
-      for (const p of pieces) await Deno.remove(`${d}/p-${p.offset}`).catch(() => {});
-      return { bytes, sha256: hash.hex(), damaged: null };
+      return await assembleInWorker(dirOf(id), pieces);
     },
     async readAssembled(id: string): Promise<Uint8Array | null> {
       try {

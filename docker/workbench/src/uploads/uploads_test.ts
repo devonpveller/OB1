@@ -7,6 +7,8 @@ import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { coverage, cleanFilename, NO_SUCH_UPLOAD, parseOffset, placement, UploadRefused, uploadSessions } from "./sessions.ts";
 import { MB, uploadLimits } from "./limits.ts";
 import { PieceInterrupted, PieceTooLarge, uploadStore } from "./store.ts";
+import { assembleStats } from "./assemble_client.ts";
+import { work as joinWork } from "./assemble_core.ts";
 import { Sha256 } from "./sha256.ts";
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
@@ -220,3 +222,48 @@ Deno.test({ ignore: !haveRepo, name: "slot 610: two new tables, RLS forced, ob_w
   const wb = compose.slice(compose.indexOf("\n  openbrain-workbench:\n"));
   assert(wb.slice(0, wb.indexOf("\n  openbrain-", 5)).includes("- openbrain-uploads:/uploads"), "and that service is openbrain-workbench");
 }});
+
+Deno.test("the join and its hash run in a worker, not on the request thread, and a bystander is not held while a large file is joined", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const s = uploadStore(root);
+    const id = "5e1d0c00-0000-4000-8000-000000000002";
+    const piece = 8 * MB, n = 8; // 64 MB of plain-JavaScript hashing
+    const chunk = new Uint8Array(piece);
+    for (let i = 0; i < piece; i++) chunk[i] = (i * 31 + 7) & 255;
+    const pieces: { offset: number; length: number }[] = [];
+    const want = new Sha256();
+    for (let i = 0; i < n; i++) {
+      const a = await s.receive(id, streamOf(chunk), piece);
+      await s.commit(id, a.tmp, i * piece);
+      pieces.push({ offset: i * piece, length: piece });
+      want.update(chunk);
+    }
+    // a bystander: the longest gap between two ticks of this thread while the join runs
+    let worst = 0, last = performance.now(), up = true;
+    const tick = (async () => { while (up) { await new Promise((r) => setTimeout(r, 5)); const now = performance.now(); worst = Math.max(worst, now - last); last = now; } })();
+    await new Promise((r) => setTimeout(r, 50));
+    worst = 0; last = performance.now();
+    const before = joinWork.assembles;
+    const t = performance.now();
+    const res = await s.assemble(id, pieces);
+    const took = performance.now() - t;
+    up = false;
+    await tick;
+    assertEquals(res.damaged, null);
+    assertEquals(res.bytes, piece * n);
+    assertEquals(res.sha256, want.hex(), "the joined bytes hash to the pieces' hash");
+    assertEquals(joinWork.assembles, before, "the request thread did no join work");
+    assert(assembleStats.lastInWorker, "the join ran in a worker");
+    assertEquals(assembleStats.lastHashedInWorker, piece * n);
+    console.log(`join of ${piece * n} bytes: ${took.toFixed(0)} ms, worst gap of the bystander ${worst.toFixed(0)} ms`);
+    assert(worst < 250, `the thread was held ${worst.toFixed(0)} ms while the file was joined`);
+    // byte identity: the joined file is the pieces end to end
+    const joined = await s.readAssembled(id);
+    assert(joined && joined.length === piece * n);
+    for (let i = 0; i < n; i++) assertEquals(joined!.subarray(i * piece, i * piece + 64), chunk.subarray(0, 64));
+    assertEquals(joined![piece * n - 1], chunk[piece - 1]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

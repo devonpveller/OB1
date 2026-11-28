@@ -23,31 +23,38 @@
 import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { identityOf, type Identity, seamPath } from "./identity.ts";
+import { FORM_TEXT_MAX_CHARS, isUploadPieceRoute, isUploadRoute } from "./body_limit.ts";
+import { formOf, multipartSizeOf } from "../util/multipart.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../documents/ownership.ts";
 
 const OTHER = "(another user's document)";
 // a body field holding a document's TEXT, not a path: never searched (a document may quote a path)
 const TEXT_FIELDS = new Set(["content", "body", "text", "markdown", "exact", "note", "summary"]);
+// rwr-doc-toplace-api: on the to-place routes ONLY, "quote" is text copied from a source (as "exact" is) and is never searched
+// for paths, request or response. Everywhere else a quote field is still searched and walked (attempt 1 note).
+const PENDING_REFS = /^\/workbench\/contract\/documents\/pending-refs(\/|$)/;
+const TEXT_FIELDS_PENDING = new Set([...TEXT_FIELDS, "quote"]);
+const textFieldsFor = (route: string) => PENDING_REFS.test(route) ? TEXT_FIELDS_PENDING : TEXT_FIELDS;
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 // the documents API's own URL prefixes are routes, not vault paths
 const ROUTE_PREFIX = /^\/workbench\/(?:documents|contract\/documents)(?=\/|$)/;
 // rwr-upload-sessions: the one route whose body is a file's bytes (see requestStrings)
-export const UPLOAD_PIECE = /^\/workbench\/contract\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/pieces$/i;
+export const UPLOAD_PIECE = { test: isUploadPieceRoute }; // the route list lives in body_limit.ts (UPLOAD_PIECE_ROUTES)
 
 export { documentPathsIn };
 
-function stringsOf(v: unknown, out: string[], key = ""): void {
+function stringsOf(v: unknown, out: string[], key = "", fields: Set<string> = TEXT_FIELDS): void {
   if (typeof v === "string") {
-    if (!TEXT_FIELDS.has(key)) out.push(v);
+    if (!fields.has(key)) out.push(v);
   } else if (Array.isArray(v)) {
-    for (const x of v) stringsOf(x, out, key);
+    for (const x of v) stringsOf(x, out, key, fields);
   } else if (v && typeof v === "object") {
-    for (const [k, x] of Object.entries(v)) stringsOf(x, out, k);
+    for (const [k, x] of Object.entries(v)) stringsOf(x, out, k, fields);
   }
 }
 
 class BodyRefused extends Error {
-  constructor(readonly status: 400 | 415, msg: string) { super(msg); }
+  constructor(readonly status: 400 | 413 | 415, msg: string) { super(msg); }
 }
 
 const MUTATING = (m: string) => !["GET", "HEAD", "OPTIONS"].includes(m);
@@ -67,6 +74,32 @@ async function requestStrings(c: Context): Promise<string[]> {
   // and never read as a path or text by any route: exactly PUT .../uploads/<uuid>/pieces with application/octet-stream
   // is not buffered here (its path and query above are still searched). Any other type there still gets the JSON rule.
   if (c.req.method === "PUT" && media === "application/octet-stream" && UPLOAD_PIECE.test(route)) return out;
+  const isForm = media === "multipart/form-data" || media === "application/x-www-form-urlencoded";
+  // rw-body-size-stall (D2) + rw-upload-store-offthread: a form body is NEVER read as text (that decoded the whole file into
+  // a string). Only its text fields (never a file part) are scanned, and only up to FORM_TEXT_MAX_CHARS of them.
+  // On an upload route (body_limit.ts UPLOAD_ROUTES) a multipart body is read ONCE and parsed in a worker (util/multipart.ts
+  // formOf), and the route reuses that same parse: the owner scope CONSUMES the body there, so a handler on those routes
+  // must read it with formOf, never c.req.parseBody / arrayBuffer. Any other form is parsed from a clone (small: the 4 MiB
+  // general cap), the body stays whole for its route.
+  if (isForm && !route.startsWith("/workbench/contract/")) {
+    if (c.req.raw.body === null) return out; // no body at all
+    let entries: Iterable<[string, unknown]>;
+    if (media === "multipart/form-data" && isUploadRoute(route)) {
+      if (!(await multipartSizeOf(c.req.raw))) return out;
+      try { entries = (await formOf(c.req.raw)).entries; } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    } else {
+      try { entries = (await c.req.raw.clone().formData()).entries(); } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    }
+    let chars = 0;
+    const skip = textFieldsFor(route);
+    for (const [k, v] of entries) {
+      if (typeof v !== "string" || skip.has(k)) continue;
+      chars += k.length + v.length;
+      if (chars > FORM_TEXT_MAX_CHARS) throw new BodyRefused(413, `the form's text fields are too large (at most ${FORM_TEXT_MAX_CHARS} characters)`);
+      out.push(v);
+    }
+    return out;
+  }
   const raw = await c.req.raw.clone().text();
   if (!raw.length) return out;
   const isJson = media === "application/json" || media.endsWith("+json");
@@ -78,20 +111,16 @@ async function requestStrings(c: Context): Promise<string[]> {
   if (isJson) {
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new BodyRefused(400, "the body is not valid JSON"); }
-    stringsOf(parsed, out);
-  } else if (media === "multipart/form-data" || media === "application/x-www-form-urlencoded") {
-    try {
-      for (const [k, v] of (await c.req.raw.clone().formData()).entries()) if (typeof v === "string" && !TEXT_FIELDS.has(k)) out.push(v);
-    } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    stringsOf(parsed, out, "", textFieldsFor(route));
   }
   // any other type outside the contract API is a document's or note's text (a note save): not a path
   return out;
 }
 
 // ── 2. the response walk ───────────────────────────────────────────────────────────────────────
-async function scrub(db: Db, body: unknown, who: Identity): Promise<unknown> {
+async function scrub(db: Db, body: unknown, who: Identity, fields: Set<string> = TEXT_FIELDS): Promise<unknown> {
   const strings: string[] = [];
-  stringsOf(body, strings);
+  stringsOf(body, strings, "", fields);
   const docPaths = new Set<string>();
   const uuids = new Set<string>();
   for (const s of strings) {
@@ -211,7 +240,7 @@ export function ownerScope(db: Db) {
     if (!type.includes("json")) return;
     let body: unknown;
     try { body = await c.res.clone().json(); } catch { return; }
-    const scrubbed = await scrub(db, body, who);
+    const scrubbed = await scrub(db, body, who, textFieldsFor(route));
     if (scrubbed === body) return;
     const headers = new Headers(c.res.headers);
     headers.delete("content-length");

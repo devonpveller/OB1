@@ -17,6 +17,9 @@
 //   U6 two identities: B cannot read, resume, finish, cancel, list, count or time A's upload apart from a missing one
 //   U7 quotas: over 500 MB one file; over 1 GB unfinished per person; another person's uploads do not count
 //   U8 the sweep removes an abandoned upload's pieces and an orphan folder, and frees the space (measured); a fresh one stays
+//   U10 a bystander (another person's cheap read) is answered within 1 s while a 64 MB file's pieces are saved and while it is
+//      finished (joined and hashed in a worker); the stored bytes the extractor received are the file's (rw-upload-store-offthread's
+//      [5u] approach: a fresh connection per request, the worst wait measured)
 //   U9 a finish sent twice (and two at once) makes one job; a service key gets 403; no route serves a piece's bytes
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
@@ -238,7 +241,9 @@ Deno.test({ ...opts, name: "U4: overlapping, out-of-range and over-limit pieces,
   const bigS = await start(A, `bigpiece-${rnd()}.pdf`, 20 * MB, "ab".repeat(32));
   const over = await put(A, bigS.json.id, 0, pdf(16 * MB + 1, 5));
   assertEquals(over.status, 413, over.text);
-  assert(/a piece is at most 16777216 bytes/.test(over.json.error));
+  // refused at the door by rw-body-size-stall's cap, from the same route list (body_limit.ts UPLOAD_PIECE_ROUTES), before any route reads it
+  assert(/(a piece is at most|the request is too large \(at most) 16777216 bytes/.test(over.json.error), over.text);
+  assertEquals((await call("GET", `${U}/${bigS.json.id}`, { as: A })).json.received, 0, "the oversized piece kept nothing");
   // the declared size is LARGER than the file: every byte sent, the finish says what is missing
   const f2 = pdf(2000, 6);
   const big = await start(A, `sizebig-${rnd()}.pdf`, f2.length + 10, shaOf(f2));
@@ -396,4 +401,55 @@ Deno.test({ ...opts, name: "U9: one job however often finish is sent; a service 
   const svc = await call("GET", U, { key: SVC_KEY });
   assertEquals(svc.status, 403, svc.text);
   assertEquals((await call("POST", U, { key: SVC_KEY, body: { filename: "x.pdf", size: 10, sha256: "ab".repeat(32) } })).status, 403);
+}});
+
+// the worst wait of a bystander (B's cheap read, a fresh connection each time) while `work` runs
+async function withBystander<T>(work: () => Promise<T>) {
+  const client = Deno.createHttpClient({ poolMaxIdlePerHost: 0 });
+  let worst = 0, up = true, n = 0;
+  const poll = (async () => {
+    while (up) {
+      const t = performance.now();
+      const r = await fetch(`${BASE}/workbench/intake/content-types`, { headers: { "x-brain-key": KEY, [SUB]: B }, client });
+      await r.text();
+      worst = Math.max(worst, performance.now() - t);
+      n++;
+      await new Promise((res) => setTimeout(res, 20));
+    }
+  })();
+  await new Promise((res) => setTimeout(res, 300));
+  worst = 0; n = 0;
+  const out = await work();
+  up = false;
+  await poll;
+  client.close();
+  return { out, worst, n };
+}
+
+Deno.test({ ...opts, name: "U10: a bystander is not held while a 64 MB file's pieces are saved, nor while it is joined and finished; the bytes are the file's", fn: async () => {
+  const refB = refA || await refineryOf(A, `uploads ${rnd()}`);
+  const size = 64 * MB;
+  const file = pdf(size, 11);
+  const sha = shaOf(file); // outside every clock
+  const name = `bystander-${rnd()}.pdf`;
+  const s = await start(A, name, size, sha);
+  assertEquals(s.status, 201, s.text);
+  const id: string = s.json.id;
+  const saving = await withBystander(async () => {
+    for (let off = 0; off < size; off += PIECE) assertEquals((await put(A, id, off, file.subarray(off, off + PIECE))).status, 200);
+  });
+  console.log(`U10 saving 8 pieces of 8 MB: bystander worst ${saving.worst.toFixed(0)} ms over ${saving.n} reads`);
+  assert(saving.n >= 3, "the bystander was polled while the pieces were saved");
+  assert(saving.worst < 1000, `a bystander waited ${saving.worst.toFixed(0)} ms while pieces were saved`);
+  const finishing = await withBystander(async () => {
+    const fin = await call("POST", `${U}/${id}/finish`, { as: A, body: { refinery_id: refB } });
+    assertEquals(fin.status, 202, fin.text);
+    return await settled(A, fin.json.job_id, 120_000);
+  });
+  console.log(`U10 finish (join, hash, add): bystander worst ${finishing.worst.toFixed(0)} ms over ${finishing.n} reads`);
+  assert(finishing.n >= 3, "the bystander was polled while the file was finished");
+  assert(finishing.worst < 1000, `a bystander waited ${finishing.worst.toFixed(0)} ms while the file was joined`);
+  assertEquals(finishing.out.status, "held", JSON.stringify(finishing.out));
+  const got = ((await (await fetch(`${EXTRACT}/received`)).json()).files as { name: string; size: number; sha256: string }[]).filter((f) => f.name === name);
+  assertEquals(got, [{ name, size, sha256: sha }], "the bytes the intake handed on are the file, byte for byte");
 }});
