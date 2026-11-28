@@ -309,8 +309,18 @@ try {
     $clean = ($o -replace $key, '***') -replace '\x1b\[[0-9;]*m', ''
     Save 'dredd-runs.log' $clean
     foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^(fail|error):|Transaction:.*runs|^\s+(expected|real|body)' } | Select-Object -First 40) { Write-Host "    $l" }
+    # Dredd runs only the 2xx examples (the other documented response codes are skipped), and dredd-hooks.js skips the report-as-document
+    # write (RUN_DOCUMENT). The count it must pass is therefore derived from the document: every 2xx response of every
+    # /research/runs operation, minus the /document path - four today (list, detail, archive, unarchive).
+    $docJson = Get-Content -Raw (Join-Path $gen 'openapi.json') | ConvertFrom-Json
+    $expectRun = 0
+    foreach ($rp in $docJson.paths.PSObject.Properties | Where-Object { $_.Name -match '/research/runs' -and $_.Name -notmatch '/document$' }) {
+      foreach ($op in $rp.Value.PSObject.Properties) { $expectRun += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' }).Count }
+    }
+    # which transactions passed, trimmed (the full log is over the evidence cap)
+    Save 'dredd-runs-passed.log' ((($clean -split "`n") | Where-Object { $_ -match '^(pass|fail|error):|complete:' }) -join "`n")
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $inNames.Count -ge 5 -and [int]$dm.Groups[1].Value -eq ($inNames.Count - 1) -and [int]$dm.Groups[4].Value -eq 1) "Dredd over the runs routes: $($dm.Value) (transactions: $($inNames.Count); the report-as-document write is skipped by the hooks and exercised by R6)"
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $expectRun -ge 4 -and [int]$dm.Groups[1].Value -eq $expectRun) "Dredd over the runs routes: $($dm.Value) (expected passing: $expectRun = the 2xx examples of the runs operations, the report-as-document write skipped by the hooks; names collected: $($inNames.Count), one per documented response code)"
   }
   Save 'workbench.log' (Dk logs --tail 120 "$P-wb")
 } catch {
