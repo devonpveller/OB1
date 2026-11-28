@@ -7,7 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
-import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
+import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writerTag, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -55,19 +55,25 @@ function notesRel(notePath: string): string {
 // every hand-written link — the operator's "3 nodes local, 2 fullscreen"
 // inconsistency (2026-08-28). Unresolvable targets are kept raw: harmless to
 // the graph (no matching node) and self-healing if the page appears later.
-async function resolveLinks(rawLinks: string[]): Promise<string[]> {
+async function resolveLinks(rawLinks: string[], authorSub?: string | null): Promise<string[]> {
   const raws = rawLinks.filter((l) => typeof l === "string" && l.length > 0).slice(0, 200);
   if (!raws.length) return [];
   const esc = (s: string) => s.replace(/([\\%_])/g, "\\$1");
+  // rw-note-slug-owner round 1 (D3): a structured note's slug ends in its writer's tag, so a link also reaches the LINKING
+  // writer's own tagged note (never another writer's: only this writer's tag is matched). At most three candidates per
+  // link (exact, own tagged, legacy; shortest each); resolveLinkSlug makes the pick.
+  const tag = authorSub == null ? "" : await writerTag(authorSub);
   const rows = await query<{ raw: string; slug: string }>(
-    `SELECT DISTINCT ON (t.raw) t.raw, w.slug
+    `SELECT DISTINCT ON (t.raw, cat) t.raw, w.slug
        FROM unnest($1::text[], $2::text[]) AS t(raw, pat)
-       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat
-      ORDER BY t.raw, (w.slug = t.raw) DESC, length(w.slug) ASC`,
-    [raws, raws.map(esc)],
+       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR ($3 <> '' AND w.slug LIKE '%/' || t.pat || '-' || $3)
+       CROSS JOIN LATERAL (SELECT CASE WHEN w.slug = t.raw THEN 0 WHEN $3 <> '' AND w.slug LIKE '%/' || t.pat || '-' || $3 THEN 1 ELSE 2 END AS cat) c
+      ORDER BY t.raw, cat, length(w.slug) ASC`,
+    [raws, raws.map(esc), tag],
   );
-  const map = new Map(rows.map((r) => [r.raw, r.slug]));
-  return raws.map((r) => map.get(r) ?? r);
+  const by = new Map<string, string[]>();
+  for (const r of rows) by.set(r.raw, [...(by.get(r.raw) ?? []), r.slug]);
+  return raws.map((r) => resolveLinkSlug(r, by.get(r) ?? [], tag));
 }
 
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
@@ -81,7 +87,7 @@ async function resolveLinks(rawLinks: string[]): Promise<string[]> {
 async function syncNoteRow(rel: string, content: string, authorSub?: string | null, strict = false): Promise<void> {
   try {
     const { slug, title, body, tags, rawLinks } = parseNoteRow(rel, content);
-    const links = await resolveLinks(rawLinks);
+    const links = await resolveLinks(rawLinks, authorSub);
     await query(
       `WITH who AS (SELECT set_config('ob.page_author', $6, true) AS a)
        INSERT INTO wiki_pages (slug, page_class, title, body, tags, links, updated_at)

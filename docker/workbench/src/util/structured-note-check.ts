@@ -36,10 +36,24 @@ export function structuredNoteFileSlug(nbSlug: string, titleSlug: string): strin
 // same whether or not another user holds the name (no existence signal), and decided from the slugs and the writer
 // alone, never from either note's text. Notes already stored at the old (untagged) paths are not touched: they keep
 // reading and listing; only a new save by this route takes the tagged path.
-export async function structuredNoteStoredSlug(nbSlug: string, titleSlug: string, authorSub: string): Promise<string> {
+export async function writerTag(authorSub: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`note-owner:${authorSub}`));
-  const tag = [...new Uint8Array(buf).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `${structuredNoteFileSlug(nbSlug, titleSlug)}-${tag}`;
+  return [...new Uint8Array(buf).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+export async function structuredNoteStoredSlug(nbSlug: string, titleSlug: string, authorSub: string): Promise<string> {
+  return `${structuredNoteFileSlug(nbSlug, titleSlug)}-${await writerTag(authorSub)}`;
+}
+// A [[link]] target among the candidate slugs the database returned: the exact slug, else the LINKING writer's own tagged
+// note (<raw>-<their tag>), else a legacy untagged note ending /<raw> (shortest first), else the raw text. Another writer's
+// tagged note is never picked (their tag is not ours), so the answer for one writer is the same whether or not anyone else
+// holds the name. `tag` is "" when the write names no writer (move, trash, restore): then only exact and legacy apply.
+export function resolveLinkSlug(raw: string, slugs: string[], tag: string): string {
+  if (slugs.includes(raw)) return raw;
+  const shortest = (xs: string[]) => xs.reduce((a, b) => (b.length < a.length ? b : a));
+  const own = tag ? slugs.filter((x) => x.endsWith(`/${raw}-${tag}`)) : [];
+  if (own.length) return shortest(own);
+  const legacy = slugs.filter((x) => x.endsWith(`/${raw}`));
+  return legacy.length ? shortest(legacy) : raw;
 }
 export type AskNoteRefused = (slug: string, title: string, body: string) => Promise<boolean | null>;
 

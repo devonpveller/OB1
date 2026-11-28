@@ -61,3 +61,45 @@ Deno.test("writeStructuredNote builds its path through the owner rule", async ()
   assert(fnBody.includes("await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || \"note\", input.authorSub ?? \"\")"));
   assert(fnBody.includes("const rel = `content/notebooks/${nbSlug}/${fileSlug}.md`;"));
 });
+
+// rw-note-slug-owner fix round 1 (D3, tester F4): a [[title]] link resolves to the LINKING writer's own tagged note, then to a
+// legacy (untagged) note, and never to another writer's tagged note - so link resolution tells a writer nothing about whom else
+// holds the name.
+import { resolveLinkSlug, writerTag } from "./structured-note-check.ts";
+
+Deno.test("D3: a link resolves exact, then the linker's own tagged note, then a legacy note, else stays raw", async () => {
+  const ta = await writerTag("sub-A");
+  const tb = await writerTag("sub-B");
+  const own = `content/notebooks/nb/idea-${ta}`;
+  const theirs = `content/notebooks/nb/idea-${tb}`;
+  const legacy = "content/notebooks/nb/idea";
+  assertEquals(resolveLinkSlug("idea", [legacy, own], ta), own, "own tagged beats legacy");
+  assertEquals(resolveLinkSlug("idea", [legacy], ta), legacy, "no own note: the legacy one");
+  assertEquals(resolveLinkSlug("idea", [own], ta), own);
+  assertEquals(resolveLinkSlug("idea", [], ta), "idea", "unresolvable stays raw");
+  assertEquals(resolveLinkSlug("content/notebooks/nb/idea", [legacy, own], ta), legacy, "an exact slug wins");
+  assertEquals(resolveLinkSlug("idea", [own, theirs], tb), theirs, "each writer reaches their own");
+});
+
+Deno.test("D3: no oracle - another writer's tagged note never changes what A's link resolves to", async () => {
+  const ta = await writerTag("sub-A");
+  const tb = await writerTag("sub-B");
+  const theirs = `content/notebooks/nb/idea-${tb}`;
+  const legacy = "content/notebooks/nb/idea";
+  for (const mine of [[], [legacy]]) {
+    assertEquals(resolveLinkSlug("idea", [...mine, theirs], ta), resolveLinkSlug("idea", [...mine], ta), "B's note present or absent: same answer for A");
+  }
+  assertEquals(resolveLinkSlug("idea", [theirs], ta), "idea", "only B holds the name: A's link stays raw, as if nobody held it");
+});
+
+Deno.test("D3: the link resolver in notes.ts asks for the linker's tag and takes the pick from resolveLinkSlug", () => {
+  const repo = Deno.readTextFileSync(new URL("../repositories/notes.ts", import.meta.url));
+  assert(repo.includes("resolveLinkSlug(") && repo.includes("writerTag(") && repo.includes("resolveLinks(rawLinks, authorSub)"), "syncNoteRow passes the writer; the pick is the tested rule");
+});
+
+Deno.test("D2: a legacy untagged note is never rewritten by a tagged save (no writer can be proven for it)", () => {
+  const repo = Deno.readTextFileSync(new URL("../repositories/notes.ts", import.meta.url));
+  const w = repo.slice(repo.indexOf("export async function writeStructuredNote("));
+  const fn = w.slice(0, w.indexOf("\n}\n"));
+  assert(!/vaultDelete\(\s*`content\/notebooks/.test(fn) && fn.includes("const rel = `content/notebooks/${nbSlug}/${fileSlug}.md`;"), "the only path a save touches is its own tagged one");
+});
