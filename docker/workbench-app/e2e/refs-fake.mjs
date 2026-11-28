@@ -14,8 +14,11 @@
 //   - documents/listing.ts syncHolders: a save of the file drops the document's CITED holders that the text no longer names;
 //   - contracts/routes/appendix.ts: POST /contract/diff-check (references[] form) and GET /contract/sources/{id}/quality;
 //   - contracts/repo/references.ts referenceById for a plain SOURCE id (record null, source set).
+// The merged DocEditor also mounts the Coverage tab, which reads the document's gaps and coverage on every open (useCoverage):
+// those routes are served by gaps-fake.mjs (the shapes of routes/gaps.ts and routes/trust.ts), nothing planted, so empty.
 // A planted marker: every title and text of alice's carries ALPHA, every one of bob's BRAVO.
 import { createFake, PEOPLE } from "./docs-fake.mjs";
+import { createGapsFake } from "./gaps-fake.mjs";
 
 export { PEOPLE };
 export const CPU = "documents/k-a/Hardware/cpu.md";
@@ -77,6 +80,7 @@ const quoteIn = (s, rev, exact) => (s.revs.find((r) => r.rev === rev) ?? head(s)
 
 export function createRefsFake(opts = {}) {
   const base = createFake(opts);
+  let gaps = null; // gaps-fake: the Coverage tab's reads (set below, once `listed` exists)
   let state;
   let seq = 0;
   const plant = () => {
@@ -105,7 +109,7 @@ export function createRefsFake(opts = {}) {
     row("u-bob", BRAVO, S_BRAVO, null, "BRAVO section", "BRAVO secret held words.", "source", 3);
   };
   plant();
-  const reset = () => { base.reset(); plant(); };
+  const reset = () => { base.reset(); plant(); gaps?.reset(); };
 
   const rootOf = (who) => `documents/${who.key}`;
   const relOf = (p, who) => (String(p ?? "").startsWith("documents/") ? String(p) : `${rootOf(who)}/${p}`);
@@ -113,6 +117,7 @@ export function createRefsFake(opts = {}) {
   const textOf = (path) => { const d = base.db().docs.get(path); return d ? (d.raw ?? `---\ntitle: ${JSON.stringify(d.title)}\n---\n${d.body}`) : ""; };
   const recView = (r) => ({ ...r });
   const holdersOf = (path) => state.holders.get(path) ?? [];
+  gaps = createGapsFake({ ownsDocument: (w, p) => !!listed(p, w), isListed: (w, p) => !!listed(p, w) });
 
   // routes/documents.ts holder row (one per reference record, in seq order)
   const rowOf = (h) => {
@@ -158,6 +163,11 @@ export function createRefsFake(opts = {}) {
     if (!who) return base.handle(person, method, url, body);
     const q = (k) => u.searchParams.get(k) ?? "";
     // ── the queue ──
+    // the Coverage tab's reads (gaps + coverage), from gaps-fake
+    if (p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || /^\/workbench\/contract\/sessions\/[^/]+\/coverage$/.test(p)) {
+      const g = gaps.handle(who, method, url, body);
+      if (g) return g;
+    }
     const PR = "/workbench/contract/documents/pending-refs";
     if (p === PR || p.startsWith(PR + "/")) return queue(who, method, p.slice(PR.length), u, body);
     // ── documents routes ──

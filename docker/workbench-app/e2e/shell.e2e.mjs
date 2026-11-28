@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MENU = [
   ["/", "Home", 0], ["/research", "Research", 3], ["/chat", "Chat", 4], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
-  ["/podcasts", "Podcasts", 3], ["/cast", "Cast and voices", null], ["/library", "Library", 2], ["/imports", "Imports", null], ["/removals", "Removals and trail", null],
+  ["/podcasts", "Podcasts", 3], ["/cast", "Cast and voices", null], ["/library", "Library", null], ["/imports", "Imports", null], ["/removals", "Removals and trail", null],
   ["/cleanup", "Cleanup", null], ["/settings", "Settings", null],
 ];
 const ALL = [...MENU, ["/what-moved-where", "What moved where", null]];
@@ -56,7 +56,7 @@ async function axe(label) {
 // ---- 1. every route, opened directly and by clicking its menu entry: never blank, plain phase message, no errors
 await setMode("alice");
 await scheme("light");
-for (const [path, label, phase] of ALL.filter((a) => a[0] !== "/")) { // Home, Documents and Imports are real screens (phase null: no placeholder): home.e2e.mjs, docs.e2e.mjs, imports.e2e.mjs
+for (const [path, label, phase] of ALL.filter((a) => a[0] !== "/")) { // Home, Documents, Imports and Library are real screens (phase null: no placeholder): home.e2e.mjs, docs.e2e.mjs, imports.e2e.mjs, library.e2e.mjs
   await go(path);
   const s = await ev(`JSON.stringify({h1:document.querySelector('h1')?.textContent, coming:document.querySelector('[data-testid=coming]')?.textContent||null, len:document.querySelector('main').innerText.trim().length, cur:document.querySelector('[aria-current=page]')?.textContent?.replace(/\\d+ \\w+( \\w+)?$/,'').trim(), title:document.title})`);
   const o = JSON.parse(s);

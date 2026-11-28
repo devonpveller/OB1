@@ -20,6 +20,10 @@
 //                                    of the caller's own sessions for the document; path missing 400, not theirs 404.
 //   - GET    /contract/sessions/<id>/coverage     {session_id,status,created_at,needs:[{need,status}],by_status,gaps:[string],...};
 //                                    another user's and a missing session are ONE 404 {"error":"no session with this id"}.
+//   - the References tab is mounted in the same DocEditor, so its two opening reads are answered too, with nothing planted (empty):
+//                                    GET /contract/documents/pending-refs?path=  {path, pending_refs:[], total:0}   (routes/pending_refs.ts)
+//                                    GET /documents/references?path=             {path, style:"ieee", references:[], listed:[]}   (routes/documents.ts)
+//                                    path missing 400, not the caller's 404 {"error":"no such document"}.
 // Identity is the `who` the caller passes ({sub, key}), never a body field. The fake is not the server: the server's own
 // isolation is its lab's (contract-test/run-gaps-tests.ps1).
 export const ORIGINS = ["user", "selection", "research", "scan", "topic"];
@@ -95,6 +99,15 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       if (!owns(who, norm)) return NO_DOC;
       const list = sessions.filter((s) => s.owner_sub === who.sub && s.path === norm).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
       return { status: 200, body: { path: norm, computed_at: iso(), hubs: [], sessions: list.map((s) => ({ id: s.id, status: s.status, created_at: s.created_at, by_status: byStatus(s.needs), credibility: "not scored" })) } };
+    }
+    if ((p === "/workbench/contract/documents/pending-refs" || p === "/workbench/documents/references") && method === "GET") {
+      const path = u.searchParams.get("path");
+      if (!path) return bad("path (the document's vault path) is required");
+      const norm = path.replace(/\\/g, "/");
+      if (!owns(who, norm) || (isListed && !isListed(who, norm))) return NO_DOC; // the listing record is the gate (routes/pending_refs.ts, routes/documents.ts)
+      return p === "/workbench/documents/references"
+        ? { status: 200, body: { path: norm, style: "ieee", references: [], listed: [] } }
+        : { status: 200, body: { path: norm, pending_refs: [], total: 0 } };
     }
     const sm = /^\/workbench\/contract\/sessions\/([^/]+)\/coverage$/.exec(p);
     if (sm && method === "GET") {
