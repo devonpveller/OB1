@@ -12,8 +12,38 @@ const entries = buildSourceClasses(seedSet().rows);
 const cases: Array<[string, string | null, string | null]> =
   JSON.parse(Deno.readTextFileSync(new URL("./fixtures/source-class-cases.json", import.meta.url))).cases;
 
-Deno.test("the seeded class list has the five community kinds the operator confirmed", () => {
-  assertEquals([...new Set(entries.map((e) => e.kind))].sort(), ["code_discussion", "forum", "qa", "self_published", "social"]);
+Deno.test("the seeded class list has the five community kinds the operator confirmed, plus the credible exception kind", () => {
+  assertEquals([...new Set(entries.map((e) => e.kind))].sort(), ["code_discussion", "credible", "forum", "qa", "self_published", "social"]);
+});
+
+// rw-source-class-except (slot 760)
+Deno.test("the credible exceptions are read before every community entry", () => {
+  const credible = entries.filter((e) => e.kind === "credible");
+  assert(credible.length >= 1);
+  const firstCommunity = Math.min(...entries.filter((e) => e.kind !== "credible").map((e) => e.order));
+  for (const c of credible) assert(c.order < firstCommunity, `${c.key} order ${c.order} is not before ${firstCommunity}`);
+});
+
+Deno.test("an exception overrides a community host rule (weforum.org), and only an exact host does", () => {
+  assertEquals(classifySource(entries, "https://www.weforum.org/agenda/x"), null);
+  assertEquals(classifySource(entries, "https://weforum.org/"), null);
+  assertEquals(classifySource(entries, "https://weforum.org.evil.example/agenda/x")?.kind, "forum");
+  assertEquals(classifySource(entries, "", "weforum.org"), null);
+});
+
+Deno.test("the /u/ and /c/ path rule applies only on known community hosts", () => {
+  for (const u of ["https://www.nist.gov/c/x", "https://www.nist.gov/u/x", "https://example.org/u/someone", "https://example.org/c/general"]) {
+    assertEquals(classifySource(entries, u), null, u);
+  }
+  for (const u of ["https://www.reddit.com/u/x", "https://lemm.ee/c/linux", "https://programming.dev/u/x", "https://feddit.de/c/x"]) {
+    assertEquals(classifySource(entries, u)?.kind, "forum", u);
+  }
+});
+
+Deno.test("a credible exception entry is accepted by buildSourceClasses; an unknown kind still is not", () => {
+  const row = (definition: Record<string, unknown>) => [{ registry: "source_classes", key: "x", definition }];
+  assertEquals(buildSourceClasses(row({ order: 0, kind: "credible", host_patterns: ["^a\.b$"] }))[0].kind, "credible");
+  assertThrows(() => buildSourceClasses(row({ order: 0, kind: "trusted", host_patterns: ["a"] })), SourceClassError, "kind");
 });
 
 for (const [url, kind, key] of cases) {

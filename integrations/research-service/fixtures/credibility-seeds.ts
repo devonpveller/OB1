@@ -15,6 +15,8 @@ export const CREDIBILITY_SQL = [
   new URL("../../../docker/init-research-credibility.sql", import.meta.url),
   // rwr-research-sources (slot 750): the community classes and credibility_terms.community
   new URL("../../../docker/init-research-sources.sql", import.meta.url),
+  // rw-source-class-except (slot 760): the credible exception entry, community-user-paths, and the forum-paths edit
+  new URL("../../../docker/init-research-source-class-except.sql", import.meta.url),
 ];
 
 const REGISTRIES = new Set([
