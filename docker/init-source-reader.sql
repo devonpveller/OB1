@@ -51,7 +51,7 @@ BEGIN
         SELECT c.idx, c.content
           FROM public.inlet_private_source_chunks c
           JOIN public.inlet_private_sources s ON s.id = c.source_id
-         WHERE s.id = p_id AND public.owner_private_subject_ok(p_sub) AND s.inlet_owner_sub = p_sub
+         WHERE s.id = p_id AND public.owner_private_subject_ok(p_sub) AND s.inlet_owner_sub = p_sub AND c.inlet_owner_sub = p_sub
          ORDER BY c.idx
     $b$ $f$;
 

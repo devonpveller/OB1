@@ -363,6 +363,8 @@ export type Claim = {
   verdict: string | null;
   corroborations: number;
   contradicted_by_newer: boolean;
+  community_only?: boolean | null;
+  community_consensus?: boolean | null;
 };
 
 export type ClaimSourceEdge = {
@@ -534,6 +536,27 @@ export type DiffCheckResult = {
   lifecycle: string | null; /** registry: source_states */
 };
 
+export type Dismissal = {
+  id: string;
+  kind: string; /** registry: dismissal_kinds */
+  ref: string;
+  created_at: string;
+};
+
+export type DismissalCreate = {
+  kind: string; /** registry: dismissal_kinds */
+  ref: string;
+};
+
+export type DismissalRemoved = {
+  id: string;
+};
+
+export type Dismissals = {
+  dismissals: Array<Dismissal>;
+  total: number;
+};
+
 export type DocumentCoverage = {
   path: string;
   computed_at: string;
@@ -640,6 +663,54 @@ export type Flow = {
       trail: Record<string, unknown>;
     }>;
   }>;
+};
+
+export type Gap = {
+  id: string;
+  path: string;
+  text: string;
+  origin: string; /** registry: gap_origins */
+  state: string; /** registry: gap_states */
+  job_id: string | null;
+  covered_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GapCreate = {
+  path: string;
+  text: string;
+  origin?: string; /** registry: gap_origins */
+};
+
+export type GapDeleted = {
+  id: string;
+  deleted: boolean;
+};
+
+export type GapResearch = {
+  ids: Array<string>;
+};
+
+export type GapResearchStarted = {
+  job_id: string;
+  gaps: Array<Gap>;
+};
+
+export type GapUpdate = {
+  text?: string;
+  state?: string; /** registry: gap_states */
+};
+
+export type Gaps = {
+  gaps: Array<Gap>;
+  total: number;
+  counts: {
+    open: number;
+    researching: number;
+    covered: number;
+    dismissed: number;
+  };
 };
 
 export type GraphLink = {
@@ -902,6 +973,47 @@ export type Notification = {
 
 export type Notifications = {
   notifications: Array<Notification>;
+};
+
+export type PendingRef = {
+  id: string;
+  path: string;
+  source_id: string | null;
+  claim_id: string | null;
+  section: string;
+  quote: string;
+  added_from: string;
+  created_at: string;
+};
+
+export type PendingRefCreate = {
+  path: string;
+  source_id?: string;
+  claim_id?: string;
+  section?: string;
+  quote?: string;
+  added_from: string;
+};
+
+export type PendingRefPlace = {
+  form?: string;
+};
+
+export type PendingRefPlaced = {
+  pending_ref_id: string;
+  form: string;
+  record: ReferenceRecord;
+  insert: string;
+};
+
+export type PendingRefRemoved = {
+  removed: string;
+};
+
+export type PendingRefs = {
+  path: string;
+  pending_refs: Array<PendingRef>;
+  total: number;
 };
 
 export type PodcastEpisode = {
@@ -1458,12 +1570,19 @@ export type ResearchStartDepth = {
   wall_ms: number;
 } | null;
 
+export type ResearchStartOptions = {
+  sources_default: string;
+  community_allowed: boolean;
+  reason: string | null;
+};
+
 export type ResearchStartPreview = {
   question: string | null;
   topic: string | null;
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   ok: boolean;
 };
 
@@ -1473,6 +1592,7 @@ export type ResearchStartRequest = {
   depth?: string;
   passages?: Array<string>;
   approved_question?: string;
+  sources?: string;
 };
 
 export type ResearchStarted = {
@@ -1481,6 +1601,7 @@ export type ResearchStarted = {
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   started: boolean;
   job_id: string | null;
 };

@@ -146,3 +146,59 @@ Deno.test("private reader: with sign-in off, only the default identity named by 
   assertEquals(await asReader({ ...dflt, sub: "other", actor: "other" }, cfg, []), null);
   assertEquals(await asReader(dflt, { signIn: false, defaultSub: "" }, []), null);
 });
+
+// ---- FU1: the cloud-filter guard (mutant M4) ----
+// The SQL owner functions know nothing about the metadata filter, so the TS guard `opts.filter ||` is the only filter
+// guard. The fake below hands the private source to anyone who asks AND answers no shared row; an eligible owner under a
+// filter (the cloud door's {"share":"cloud"}) must still get null and no inlet_private* query.
+const asFiltered = (who: Identity | undefined, filter: Record<string, unknown>, sent: string[]) =>
+  sourceReader(fakeDb(sent), "00000000-0000-0000-0000-0000000000aa", { evidenceOnly: false, visible: new Set(), filter, who: who as Identity, privateView: SIGNIN } as never);
+
+Deno.test("private reader FU1: an eligible owner under a cloud-door filter gets null and no private query is sent (M4)", async () => {
+  const sent: string[] = [];
+  assertEquals(await asFiltered(ID_USER, { share: "cloud" }, sent), null);
+  assert(!sent.some((q) => q.includes("inlet_private")), "a private read was sent for a filtered owner");
+  // the control: the same owner with no filter does read it
+  assert(await asReader(ID_USER, SIGNIN, []) !== null);
+});
+
+// ---- rw-private-claim-reads (R1 of review 1): the shared branch binds the claim owner by D2's rule ----
+// A shared source's claims go through claimVisibleTo, bound to who.sub ONLY for a privateEligible caller; null for every
+// other caller (an impersonating admin, an on-behalf caller, a service, a header identity, a filtered caller).
+function sharedDb(claimCalls: { sql: string; args: unknown[] }[]): Db {
+  const db: Db = {
+    query: (sql: string, args: unknown[] = []) => {
+      if (sql.includes("FROM public.claim_sources")) { claimCalls.push({ sql, args }); return Promise.resolve([] as never); }
+      if (sql.includes("FROM public.sources s")) {
+        return Promise.resolve([{ id: "s1", title: "T", url: null, lifecycle: "current", staged_retract: false, max_revision: 1, metadata: {} }] as never);
+      }
+      if (sql.includes("SELECT content FROM public.sources")) return Promise.resolve([{ content: "shared text" }] as never);
+      return Promise.resolve([] as never);
+    },
+    tx: (fn: (d: Db) => Promise<unknown>) => fn(db),
+  } as unknown as Db;
+  return db;
+}
+const asShared = async (who: Identity | undefined, filter: Record<string, unknown> | null, calls: { sql: string; args: unknown[] }[]) =>
+  await sourceReader(sharedDb(calls), "00000000-0000-0000-0000-0000000000aa", { evidenceOnly: false, visible: new Set(), filter, who: who as Identity, privateView: SIGNIN } as never);
+
+Deno.test("shared reader R1: the claim read carries the private-report marker test; the owner is the person themselves, else null", async () => {
+  const cases: [string, Identity | undefined, Record<string, unknown> | null, string | null][] = [
+    ["the owner as themselves", ID_USER, null, OWNER],
+    ["an admin impersonating the owner", ID_ADMIN_AS, null, null],
+    ["mcp on behalf of the owner", ID_MCP_FOR, null, null],
+    ["owui on behalf of the owner", ID_OWUI_FOR, null, null],
+    ["a service", ID_SERVICE, null, null],
+    ["a header identity", ID_HEADER, null, null],
+    ["no identity", undefined, null, null],
+    ["the owner under a cloud-door filter", ID_USER, { share: "cloud" }, null],
+  ];
+  for (const [name, who, filter, owner] of cases) {
+    const calls: { sql: string; args: unknown[] }[] = [];
+    const r = await asShared(who, filter, calls);
+    assert(r !== null && r.private === false, `${name}: the shared source is served`);
+    assertEquals(calls.length, 1, `${name}: one claim read`);
+    assert(calls[0].sql.includes("research_private_report_claims") && calls[0].sql.includes("pr.owner_sub = $3::text"), `${name}: the claim read carries claimVisibleTo`);
+    assertEquals(calls[0].args[2], owner, `${name}: the bound claim owner`);
+  }
+});

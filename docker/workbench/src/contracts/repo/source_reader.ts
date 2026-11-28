@@ -15,6 +15,7 @@ import { sourceRecordState } from "../logic/state.ts";
 import { placeClaim, type Placement, sectionsFor } from "../logic/source_reader.ts";
 import { getSource, sourceStateDetail } from "./sources.ts";
 import type { Identity } from "../../middleware/identity.ts";
+import { claimVisibleTo } from "./private_claims.ts";
 import { privateEligible, type PrivateViewConfig } from "../../identity/private_view.ts";
 
 interface ClaimRow {
@@ -85,6 +86,11 @@ export async function sourceReader(
     if (opts.evidenceOnly && !opts.visible.has(s.lifecycle)) {
       return { ...base, state: "omitted", lifecycle: null, state_detail: { reason: "evidence_only" }, title: "", url: null, sections: [], chunks: [], unplaced_claims: [] };
     }
+    // rw-private-claim-reads: a claim drawn from a person's private idea report (research_private_report_claims, private-only)
+    // is shown only to the owner of the marking report. The owner is bound by decision D2's rule, the same one the private
+    // branch below uses: only the person themselves (privateEligible); an impersonating admin, an on-behalf caller, a
+    // service and a filtered caller bind null, which excludes every private-only claim. A mixed claim stays shared.
+    const claimOwner = !opts.filter && opts.who && privateEligible(opts.who, opts.privateView) ? opts.who.sub : null;
     const mf = opts.filter ? JSON.stringify(opts.filter) : null;
     const content = (await db.query<{ content: string }>(`SELECT content FROM public.sources WHERE id = $1`, [s.id]))[0]?.content ?? "";
     const chunks = await db.query<ChunkRow>(`SELECT idx, content FROM public.source_chunks WHERE source_id = $1 ORDER BY idx`, [s.id]);
@@ -92,8 +98,9 @@ export async function sourceReader(
       `SELECT c.id::text AS claim_id, c.text, c.epistemic_tag, c.status, cs.edge_type
          FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
         WHERE cs.source_id = $1 AND ($2::jsonb IS NULL OR c.metadata @> $2::jsonb)
+          AND ${claimVisibleTo("c", "$3")}
         ORDER BY c.created_at, c.id, cs.edge_type`,
-      [s.id, mf],
+      [s.id, mf, claimOwner],
     );
     return shape(base, content, chunks, claims);
   }

@@ -82,6 +82,9 @@ const W = {
   shared: uuid(), priv: uuid(), noChunks: uuid(), missing: uuid(),
   cVerbatim: uuid(), cOverlap: uuid(), cLoose: uuid(), cPriv: uuid(), cLinked: uuid(), cSharedOnly: uuid(),
   MARK: `PRIVMARK${R}`, batch: uuid(),
+  // R1 (review 1): a shared source holding a private-only report claim and a mixed one (slot 390's form: the claim stays in
+  // public.claims, marked in research_private_report_claims)
+  sharedP: uuid(), report: uuid(), cPrivOnly: uuid(), cMixed: uuid(), cPlain: uuid(), PCMARK: `PRIVCLAIM${R}`,
 };
 const SHARED_CHUNKS = [
   "# Overview\n\nThe study looked at tidal energy plants along three coasts.",
@@ -137,7 +140,26 @@ async function plant() {
   await sql(`DELETE FROM public.claims WHERE id = $1`, [W.cPriv]);
   // the linked claim keeps no shared edge to the private source: that edge went with the cascade above
 }
+async function plantReportClaims() {
+  const meta = JSON.stringify({ share: "cloud" }); // so the cloud-door filter keeps the source and its claims in scope: only the marker test can hide one
+  await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, 'Shared with report claims', 'Shared body text about harbour dredging schedules.', 'web_article', 'example.org', $3::jsonb)`,
+    [W.sharedP, `https://example.org/sr-p/${R}`, meta]);
+  await sql(`INSERT INTO public.source_chunks (source_id, idx, content) VALUES ($1, 0, 'Shared body text about harbour dredging schedules.')`, [W.sharedP]);
+  // a mixed claim names a shared synthesis (claims.synthesis_id): shared knowledge, kept shared
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, metadata, synthesis_id) VALUES
+      ($1, 'Harbour dredging runs every second spring', 'sourced', $4::jsonb, $5),
+      ($2, $6, 'sourced', $4::jsonb, NULL),
+      ($3, 'Dredging schedules are published yearly', 'sourced', $4::jsonb, NULL)`,
+    [W.cMixed, W.cPrivOnly, W.cPlain, meta, W.shared, `${W.PCMARK} the private report says dredging is overdue`]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $4, 'states'), ($2, $4, 'states'), ($3, $4, 'corroborates')`, [W.cMixed, W.cPrivOnly, W.cPlain, W.sharedP]);
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, 'A private report', 'private report body')`, [W.report, `sr-${R}`, W.subA]);
+  // the planting session is a superuser, which slot 570's link guard lets through (it is how slot 390's own move linked them)
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2), ($1, $3)`, [W.report, W.cPrivOnly, W.cMixed]);
+}
 async function unplant() {
+  await sql(`DELETE FROM public.research_private_reports WHERE id = $1`, [W.report]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[W.cPrivOnly, W.cMixed, W.cPlain]]);
+  await sql(`DELETE FROM public.sources WHERE id = $1`, [W.sharedP]);
   await sql(`DELETE FROM public.inlet_private_claim_links WHERE batch = $1`, [W.batch]);
   await sql(`DELETE FROM public.inlet_private_claim_sources WHERE batch = $1`, [W.batch]);
   await sql(`DELETE FROM public.inlet_private_claims WHERE inlet_batch = $1`, [W.batch]);
@@ -152,6 +174,7 @@ async function world() {
   if (!planted) {
     try {
       await plant();
+      await plantReportClaims();
     } catch (e) {
       await unplant().catch(() => {});
       throw e;
@@ -267,6 +290,48 @@ t("acceptance 2+6: a private source is its owner's; anyone else - user B, a non-
   // the same through a different path to the same data: a service key may not read it either, and the owner's own request for a
   // shared source id that is not hers still works (the route is not per-user for shared sources)
   assertEquals((await read(W.shared, W.subA)).status, 200);
+});
+
+t("R1 (review 1): a shared source's reader shows a private-only report claim to its owner as themselves alone; a mixed claim stays shared; every Case 2 caller", async () => {
+  await world();
+  const idsOf = (j: Record<string, any>) => [...j.chunks.flatMap((c: any) => c.claims), ...j.unplaced_claims].map((c: any) => c.claim_id).sort();
+  const stripPriv = (j: Record<string, any>) => ({
+    ...j,
+    chunks: j.chunks.map((c: any) => ({ ...c, claims: c.claims.filter((x: any) => x.claim_id !== W.cPrivOnly) })),
+    unplaced_claims: j.unplaced_claims.filter((x: any) => x.claim_id !== W.cPrivOnly),
+  });
+  const forOthers = [W.cMixed, W.cPlain].sort();
+  const forOwner = [W.cMixed, W.cPlain, W.cPrivOnly].sort();
+  const inj = (o: Record<string, unknown>) => ({ inject: { sub: W.subA, name: W.subA, key: W.subA, admin: false, impersonating: null, ...o } });
+  const callers = [
+    ["user B", await read(W.sharedP, W.subB)],
+    ["a non-owner admin", await read(W.sharedP, W.subAdmin)],
+    ["the default user", await read(W.sharedP, null)],
+    ["a service", await read(W.sharedP, null, "", { service: true })],
+    ["an admin impersonating the owner (T2b)", await read(W.sharedP, null, "", inj({ actor: W.subAdmin, kind: "user", admin: true, impersonating: { reason: "lab", since: new Date().toISOString() } }))],
+    ["openbrain-mcp on behalf of the owner (T2c)", await read(W.sharedP, null, "", inj({ actor: "service:mcp", kind: "on-behalf" }))],
+    ["Open WebUI on behalf of the owner", await read(W.sharedP, null, "", inj({ actor: "service:owui", kind: "on-behalf" }))],
+    ["the owner under a cloud-door filter", await read(W.sharedP, W.subA, `?metadata_filter=${encodeURIComponent('{"share":"cloud"}')}`)],
+  ] as const;
+  const mine = await read(W.sharedP, W.subA);
+  assertEquals(mine.status, 200, mine.text);
+  assert(SourceReader.safeParse(mine.json).success);
+  assertEquals(idsOf(mine.json), forOwner, "the owner as themselves sees the private-only claim, the mixed one and the plain one");
+  for (const [who, r] of callers) {
+    assertEquals(r.status, 200, `${who}: ${r.text}`);
+    assertEquals(idsOf(r.json), forOthers, `${who}: the mixed and plain claims, not the private-only one`);
+    assert(!r.text.includes(W.PCMARK) && !r.text.includes(W.cPrivOnly), `${who}: carries the private-only claim`);
+    assert(!r.text.includes(W.report), `${who}: names the report`);
+    assertEquals(r.json, callers[0][1].json, `${who}: the same answer as user B's`);
+  }
+  assertEquals(stripPriv(mine.json), callers[0][1].json, "apart from the private-only claim, the owner's answer is user B's");
+  // the marker is in no other shared answer either
+  for (const who of [W.subB, null]) {
+    for (const path of [`/claims?q=${W.PCMARK}`, `/claims?source_id=${W.sharedP}`, `/search?q=${W.PCMARK}&kinds=claim`, `/timeline?source_id=${W.sharedP}`]) {
+      const r = await get(path, who);
+      assert(!r.text.replace(`"${W.PCMARK}"`, '""').includes(W.PCMARK), `${path} as ${who ?? "default"} carries the private-only claim`);
+    }
+  }
 });
 
 t("acceptance 7: nothing private from this item is on a shared surface - the planted marker is in no shared table, no shared read, no log", async () => {

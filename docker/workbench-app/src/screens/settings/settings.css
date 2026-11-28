@@ -1,0 +1,74 @@
+/* Settings (rwr-settings-shell). Colour only through the tokens whose AA contrast pairs the app already tests. */
+.settings .stance h2, .settings .gh { margin: 0; font-size: 15px; font-weight: 600; }
+.settings .gh { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 12px 0 4px; }
+.settings .gh:first-child { margin-top: 0; }
+.settings .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings .legend li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.settings .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-2); background: var(--sunken); white-space: nowrap; }
+.settings .tag-only_you { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.settings .tag-on_server { background: var(--sunken); color: var(--fg-2); }
+.settings .tag-cloud, .settings .tag-admin_all, .settings .tag-none { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
+.settings .frame-s { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.settings .snav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings .snav button { width: 100%; text-align: left; border-color: transparent; background: transparent; padding: 6px 10px; }
+.settings .snav button:hover { background: var(--sunken); }
+.settings .snav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
+.settings .spanel h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.settings .srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.settings .srow:first-of-type { border-top: 0; }
+.settings .s-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings .s-label { font-weight: 600; overflow-wrap: anywhere; }
+.settings .s-side { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.settings .s-ctl input[type="text"], .settings .s-ctl input[type="number"], .settings .s-ctl input[type="time"] { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.settings .s-ctl input[type="checkbox"] { width: 18px; height: 18px; }
+.settings .s-ctl .ro { color: var(--fg-2); overflow-wrap: anywhere; }
+.settings .s-state { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-height: 1.4em; }
+.settings .saved { color: var(--accent-strong); font-size: 13px; }
+.settings .err { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+.settings button.link { border: 0; background: transparent; padding: 0; color: var(--accent-strong); text-decoration: underline; font-size: 13px; }
+@media (max-width: 760px) {
+  .settings .frame-s { grid-template-columns: minmax(0, 1fr); }
+  .settings .srow { grid-template-columns: minmax(0, 1fr); }
+}
+
+.settings .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.settings .seg-o { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); cursor: pointer; }
+.settings .seg-o.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.settings .seg-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.settings .seg-o:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Appearance (rwr-appearance): everything scoped under .settings; colour only through tokens (the accent follows the person's choice). */
+.settings .seg-o { position: relative; }
+.settings .appearance { display: flex; flex-direction: column; min-width: 0; }
+.settings .ap-preview-box { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 0; min-width: 0; }
+.settings .ap-preview { flex: 0 1 280px; min-width: 0; max-width: 100%; background: var(--panel); color: var(--fg); border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.settings .ap-p-title { font-weight: 600; overflow-wrap: anywhere; }
+.settings .ap-p-meta { font-size: 12px; color: var(--muted); }
+.settings .ap-p-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings .ap-p-primary { background: var(--accent); color: var(--on-accent); border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+.settings .ap-p-sec { border: 1px solid var(--line-strong); color: var(--accent-strong); border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+.settings .ap-p-note { flex: 1 1 200px; min-width: 0; margin: 0; }
+.settings .ap-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 6px; border-radius: 50%; border: 1px solid var(--line-strong); flex: none; }
+.settings .ap-swatch[data-accent="teal"] { background: var(--swatch-teal); }
+.settings .ap-swatch[data-accent="indigo"] { background: var(--swatch-indigo); }
+.settings .ap-swatch[data-accent="amber"] { background: var(--swatch-amber); }
+.settings .ap-swatch[data-accent="rose"] { background: var(--swatch-rose); }
+.settings .ap-swatch[data-accent="slate"] { background: var(--swatch-slate); }
+.settings .ap-saved { display: flex; flex-direction: column; gap: 8px; min-width: 0; width: 100%; }
+.settings .ap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings .ap-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
+.settings .ap-list li:first-child { border-top: 0; }
+.settings .ap-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.settings .ap-sum { overflow-wrap: anywhere; min-width: 0; }
+.settings .ap-acts { display: flex; gap: 6px; margin-left: auto; }
+.settings .ap-new { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.settings .ap-name-l { flex: 1 1 100%; font-size: 13px; color: var(--fg-2); }
+.settings .ap-new input { flex: 1 1 140px; min-width: 0; font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; }
+
+/* Notifications (rwr-notify-prefs): two columns that wrap, so nothing overflows inside main at 400 px. */
+.settings .np-cols { gap: 8px 16px; }
+.settings .np-col { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+.settings .np-h { font-size: 12px; color: var(--muted); min-width: 7.5em; }
+.settings .np-on, .settings .np-mail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.settings .np-mail input[type="checkbox"], .settings .np-on input[type="checkbox"] { width: 18px; height: 18px; }
+.settings .np-mail { color: var(--muted); }
