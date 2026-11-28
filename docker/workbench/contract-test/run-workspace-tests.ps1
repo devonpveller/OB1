@@ -5,6 +5,15 @@
 # (rwr-doc-editor), against the new app's copy (workbench-app/src/lib/grammar.ts). Every back-end suite below still runs.
 #
 #   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-workspace-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red]
+#     [-NoSweep] [-Landing] [-Sweep] [-Mutant] [-WbMount 'src/<path>=<host file>'] [-SkipGate] [-NoReuse] [-NoDbTemplate]
+#
+# THROUGHPUT (rw-lab-throughput, lab-throughput.ps1): the isolation sweep runs once per LANDING - developer, mutant and red
+# runs skip it by default and say so; -Landing always sweeps and refuses -NoSweep; -Sweep opts a developer run in. Images
+# are tagged by OB1 tree + build args (:wt-tree-<tree>-<args>) and reused by the next run on the same tree (labels checked;
+# -NoReuse builds under :wt-<id> as before). The database is cloned from a template of the same chain at the same pin
+# (-NoDbTemplate replays the chain). -WbMount mounts one mutated source file over the lab workbench (a mutant, no build);
+# -SkipGate skips the in-build unit gate of a red-base or mutant image (refused for a green or landing run). Builds hold
+# one slot of the harness 'build' lease class.
 #
 # -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and
 # 192.168.0.0/16); -Evidence must be absent or empty. -Red runs the SAME tests against images built
@@ -72,6 +81,15 @@ param(
   [string]$CaddyImage = 'caddy:2-alpine',
   [string]$BaseSha = '767c461',
   [switch]$Red,
+  [switch]$Landing,
+  [switch]$Sweep,
+  [switch]$NoSweep,
+  [switch]$Mutant,
+  [string[]]$WbMount = @(),
+  [switch]$SkipGate,
+  [switch]$NoReuse,
+  [switch]$NoDbTemplate,
+  [switch]$Prebuilt,   # attempt 4: declared so it is refused cleanly (unbound, it was taken as a positional value)
   [switch]$WalkOff,
   [switch]$KeepImages,
   [switch]$IntakeOnly,
@@ -112,6 +130,11 @@ $w = Test-HarnessSubnet $Subnet
 if ($w) { Write-Host "REFUSED: $w"; exit 2 }
 $subnets = Split-HarnessSubnet $Subnet
 if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).Count) { Write-Host "REFUSED: -Evidence $Evidence is not empty"; exit 2 }
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
+$run = Resolve-LabRun -Red $Red -Landing $Landing -NoSweep $NoSweep -Sweep $Sweep -Mutant $Mutant -WbMount $WbMount -SkipGate $SkipGate -Prebuilt $Prebuilt
+if (-not $run.refused -and $Prebuilt) { $run.refused = 'this runner has no -Prebuilt mode: it builds, or reuses with the labels and /app checked, its own images' }
+if ($run.refused) { Write-Host "REFUSED: $($run.refused)"; exit 2 }
+$NoSweep = -not $run.sweep
 
 $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot
@@ -128,6 +151,8 @@ $wbTag = "openbrain-workbench:wt-$short"; $wbTestTag = "openbrain-workbench:wt-$
 $viewerTag = "openbrain-wiki-viewer:wt-$short"
 if ($Red) { $wbTag = "openbrain-workbench:wt-$short-base"; $wbTestTag = "openbrain-workbench:wt-$short-test"; $viewerTag = "openbrain-wiki-viewer:wt-$short-base" }
 $refTag = "openbrain-idea-refinery:wt-$short-refinery" # rw-settings-store [5k]
+$mount = Get-LabWbMountArgs $WbMount $wb
+if ($mount.refused) { Write-Host "REFUSED: $($mount.refused)"; exit 2 }
 $baseChain = $IdeasOnly -or $SettingsOnly # the -Red run's chain comes from -BaseSha (the base has neither slot 370 nor 400)
 $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
@@ -183,7 +208,7 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   if ($a.Count -and $a[0] -eq 'build') {
     for ($i = 0; $i -lt $a.Count; $i++) {
-      if ($a[$i] -eq '-t' -and $a[$i + 1] -notmatch ":wt-$([regex]::Escape($short))(-[a-z0-9]+)?$") { return "a build tag that is not :wt-$short ($($a[$i + 1]))" }
+      if ($a[$i] -eq '-t' -and -not (Test-LabBuildTag $a[$i + 1] $short)) { return "a build tag that is not :wt-$short or a :wt-tree- reuse tag ($($a[$i + 1]))" }
     }
   }
   return ''
@@ -208,7 +233,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker 2400 ([string[]]$args) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
 
 # the shim's own RED: each refused shape is refused before docker runs
 $shimCases = @(
@@ -257,6 +282,10 @@ function Build-At([string]$sha, [string]$tag, [string]$target, [string]$what) {
     & git -C $ob1 archive --format=tar -o $tar $sha
     & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $tar -C $tree  # the Windows tar (rw-p8a4-ideas: a GNU tar on PATH reads C: as a host)
     Remove-Item -Force $tar
+    if ($SkipGate) {
+      $w = Convert-LabDockerfileSkipGate (Join-Path $tree 'docker\workbench\Dockerfile') $ob1
+      if ($w) { throw "RED -SkipGate: $w" }
+    }
     if ($WalkOff) {
       # the base predates the switch: one line after the route runs, so the walk can be turned off
       $os = Join-Path $tree 'docker/workbench/src/middleware/owner-scope.ts'
@@ -278,6 +307,8 @@ function Build-At([string]$sha, [string]$tag, [string]$target, [string]$what) {
 
 try {
   Write-Host "== rw-p2b-workspace lab run  owner=$Id  net=$net  red=$([bool]$Red)  evidence=$Evidence"
+  Write-Host "  $($run.note)"
+  foreach ($l in $mount.lines) { Write-Host "  $l" }
   $sha = (& git -C $ob1 rev-parse HEAD).Trim()
   # ---------------------------------------------------------------- 1. the initdb chain
   Write-Host '[1] the initdb chain, from docker-compose.yml'
@@ -316,30 +347,36 @@ try {
   # ---------------------------------------------------------------- 3. images
   Write-Host '[3] images'
   if ($Red) {
-    $o = Build-At $BaseSha $wbTag '' 'workbench'; Save 'build-workbench-base.log' $o
-    Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
+    # RED: the base workbench and viewer through Build-At, as before (it carries the -WalkOff patch of the base's
+    # owner scope; with -SkipGate it also skips the base workbench's unit gate in the archive copy). The test stage is
+    # this tree's, through the helper (reused from a green build of the same tree).
+    $o = Invoke-LabBuildLease $Id $ob1 { Build-At $BaseSha $wbTag '' 'workbench' }; Save 'build-workbench-base.log' $o
+    Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha$(if ($SkipGate) { ' (its unit gate SKIPPED: a red-base image)' })"
     $script:made.images += $wbTag
-    $o = Build-At $BaseSha $viewerTag '' 'viewer'; Save 'build-viewer-base.log' ($o -split "`n" | Select-Object -Last 60 | Out-String)
+    $o = Invoke-LabBuildLease $Id $ob1 { Build-At $BaseSha $viewerTag '' 'viewer' }; Save 'build-viewer-base.log' ($o -split "`n" | Select-Object -Last 60 | Out-String)
     Check ($script:rc -eq 0) "RED: $viewerTag built from OB1 $BaseSha"
     $script:made.images += $viewerTag
+    $t = Invoke-LabImage -Repo 'openbrain-workbench' -Context $wb -Ob1 $ob1 -BuildArgs @{ OB1_SHA = $sha } -Target 'test' -KeyParts @('ctx=docker/workbench') -DirtyPaths @('docker/workbench') `
+      -OwnerTag $wbTestTag -Owner $Id -GateImage -NoReuse:$NoReuse
+    Check ($t.rc -eq 0) "$($t.tag) (this tree's test stage): $(if ($t.reused) { 'reused' } else { 'built' })"
+    if ($t.rc -ne 0) { throw 'images' }
+    if ($t.tag -notmatch ':wt-tree-') { $script:made.images += $t.tag }
+    $wbTestTag = $t.tag
+    # rw-lab-throughput attempt 3: the run uses image IDs resolved once, never a tag that can move (test attempt 2, A7)
+    foreach ($v in @('wbTag', 'viewerTag', 'wbTestTag')) {
+      $rid = Resolve-LabImageId (Get-Variable -Name $v -ValueOnly)
+      if (-not $rid) { throw "could not resolve `$$v to an image ID" }
+      Set-Variable -Name $v -Value $rid
+    }
   } else {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb; Save 'build-workbench.log' ($o -split "`n" | Select-Object -Last 80 | Out-String)
-    Check ($script:rc -eq 0) "$wbTag built at OB1 $($sha.Substring(0, 7)) (its test gate passed: grammar, hub clustering, contracts, export)"
-    if ($script:rc -ne 0) { throw 'build workbench' }
-    $script:made.images += $wbTag
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --build-context "recipes=$(Join-Path $ob1 'recipes')" -t $viewerTag $viewerDir
-    Save 'build-viewer.log' ($o -split "`n" | Select-Object -Last 120 | Out-String)
-    Check ($script:rc -eq 0) "$viewerTag built (its build gate: bundle manifest, dependency resolution, the renderer's node tests)"
-    if ($script:rc -ne 0) { throw 'build viewer' }
-    $script:made.images += $viewerTag
+    $img = Invoke-LabWorkbenchImages -Run $run -Ob1 $ob1 -Wb $wb -Sha $sha -BaseSha $BaseSha -Short $short -Owner $Id -P $P `
+      -SkipGate $SkipGate -NoReuse $NoReuse -Viewer $true -ViewerDir $viewerDir -GateNote ', grammar, hub clustering, contracts, export'
+    if (-not $img.ok) { throw 'images' }
+    $wbTag = $img.wb; $wbTestTag = $img.test; if ($img.viewer) { $viewerTag = $img.viewer }
   }
-  # the integration test runs from THIS tree's test stage in both modes (RED: against the base workbench)
-  $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
-  Check ($script:rc -eq 0) "$wbTestTag (the test stage) built"
-  $script:made.images += $wbTestTag
   if (-not $Red) {
     # rw-settings-store [5k]: the idea refinery's own image (its Dockerfile: dependencies cached, deno check)
-    $o = DkLong build --label $label -t $refTag (Join-Path $ob1 'integrations/openbrain-idea-refinery'); Save 'build-refinery.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
+    $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label -t $refTag (Join-Path $ob1 'integrations/openbrain-idea-refinery') }; Save 'build-refinery.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
     Check ($script:rc -eq 0) "$refTag (the idea refinery, lab only) built"
     $script:made.images += $refTag
   }
@@ -347,10 +384,9 @@ try {
   # ---------------------------------------------------------------- 4. the lab
   Write-Host '[4] the lab'
   $db = "$P-db"
-  if (-not (Run-Detached $db @('--network-alias', 'openbrain-db', '-e', "POSTGRES_PASSWORD=$pw", '-e', 'POSTGRES_DB=openbrain', '-v', "${stage}:/docker-entrypoint-initdb.d:ro", $PgImage))) { throw 'db' }
-  for ($i = 0; $i -lt 150; $i++) { if ((Dk logs $db) -match 'PostgreSQL init process complete') { break }; Start-Sleep -Seconds 2 }
-  for ($i = 0; $i -lt 60; $i++) { $null = Dk exec $db pg_isready -h 127.0.0.1 -U postgres -d openbrain; if ($script:rc -eq 0) { break }; Start-Sleep -Seconds 2 }
-  $logs = Dk logs $db
+  $dbStart = Start-LabDb -Name $db -PgImage $PgImage -Stage $stage -Pin $sha -Pw $pw -Extra @('--network-alias', 'openbrain-db') -NoTemplate $NoDbTemplate -LabVol "$P-dbvol"
+  if (-not $dbStart.ok) { throw 'db' }
+  $logs = $dbStart.logs
   Check ($logs -match 'PostgreSQL init process complete') 'the database ran the initdb chain'
   $errs = @(($logs -split "`n") | Where-Object { $_ -match 'ERROR:' })
   Check ($errs.Count -eq 0) "initdb logged no ERROR ($($errs.Count))"
@@ -369,7 +405,7 @@ try {
   # password (out of band on live)
   $wbRole = 'ob_app_memory'; $wbRolePw = $appPw
   if ($has480) {
-    $initLog = Dk logs $db
+    $initLog = $logs + "`n" + (Dk logs $db | Out-String)  # rw-lab-throughput: a cloned DB's initdb ran in the template; $logs carries that log
     Check ($initLog -match 'ob_app_memory does not exist \(yet\)') '[480] on the fresh volume (initdb) 480 ran before ob_app_memory existed and said so'
     $null = Dk cp (Join-Path $dockerDir 'init-owner-private-view.sql') "${db}:/tmp/i480.sql"
     $o480 = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i480.sql
@@ -420,7 +456,7 @@ try {
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'RESEARCH_SCORER_URL=http://stub-research:8000', '-e', "RESEARCH_SCORER_KEY=$wsKey", '-e', 'WORKBENCH_GATE_URL=http://stub-gate:8080', '-e', "WORKBENCH_GATE_KEY=$gateKey", '-e', "VIEWER_NAV_URL=http://$P-viewer:8082",
       '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_SERVICE_KEYS=cleanup-test=$svcKey;owui=$owuiKey",
-      '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+      '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro") + $mount.args
   $walkEnv = if ($WalkOff) { @('-e', 'WORKSPACE_RESPONSE_WALK=off') } else { @() }
   $null = Run-Detached "$P-wb" ($wbArgs + $walkEnv + @($wbTag))
   # the front door is the viewer itself (rw-identity-harden): the portal Caddy's (wiki_app) snippet no
@@ -525,6 +561,56 @@ try {
   if ($Red) { Check ($sum.Success -and $sum.Groups[1].Value -eq 'FAILED' -and [int]$sum.Groups[3].Value -gt 0) "RED: the UI state keys integration test fails on the base ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the UI state keys integration test ($($sum.Value))" }
 
+  # rwr-settings-shell [5j3]: the Settings frame's server side (slot 550): the tag on every registry row, what a non-admin is
+  # ever sent (on the wire), two identities
+  Write-Host '[5j3] the settings tags integration test (a tag on every key, no cloud tag, a non-admin never sent an admin key, two users)'
+  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+    '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/settings_tags_integration_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  Save 'settings-tags-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|error:|AssertionError|Values are not equal|\[Diff\]|^\s+[-+]' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and $sum.Groups[1].Value -eq 'FAILED' -and [int]$sum.Groups[3].Value -gt 0) "RED: the settings tags integration test fails on the base ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the settings tags integration test ($($sum.Value))" }
+
+  # rwr-appearance [5j4]: the five Appearance keys (slot 700) over the real workbench and database: the catalog, every offered
+  # choice, odd-typed values, the saved-themes cap of 10 (a 400), versions that never go back, two identities
+  Write-Host '[5j4] the Appearance keys integration test (theme / accent / density / text size / saved themes: the cap, odd values, the database guard, two users)'
+  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+    '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/appearance_integration_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  Save 'appearance-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|error:|AssertionError|Values are not equal|\[Diff\]|^\s+[-+]' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and $sum.Groups[1].Value -eq 'FAILED' -and [int]$sum.Groups[3].Value -gt 0) "RED: the Appearance integration test fails on the base ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[2].Value -gt 0 -and [int]$sum.Groups[3].Value -eq 0) "the Appearance integration test ($($sum.Value))" }
+  # rwr-settings-defaults [5j4d]: the eight new user keys, the ceiling a default may not pass, the admin research limits as presets
+  # inside fixed ranges (each preset's exact key values, the ranges the database enforces whoever writes, the append-only log),
+  # a non-admin never sent or able to write a limit, two identities (slot 730)
+  Write-Host '[5j4d] the settings defaults integration test (presets, ranges, ceiling, audit log, non-admin, two users)'
+  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+    '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/settings_defaults_integration_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  Save 'settings-defaults-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|error:|AssertionError|Values are not equal|\[Diff\]|^\s+[-+]' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and $sum.Groups[1].Value -eq 'FAILED' -and [int]$sum.Groups[3].Value -gt 0) "RED: the settings defaults integration test fails on the base ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -eq 12) "the settings defaults integration test, all 12 cases ($($sum.Value))" }
+  if (-not $Red) {
+    # rwr-settings-defaults [5j4b]: the limits are written in four places (compose, slot 400 + 730 defaults, slot 730 ranges and presets, both
+    # limits.ts); this host-side test fails when any two drift. It reads files only (no docker, no network).
+    Write-Host '[5j4b] limits-agreement.test.ts: compose defaults = registry defaults = Standard preset; SQL ranges = both limits.ts SPEC'
+    $agree = ((& deno test --allow-read (Join-Path $dockerDir 'limits-agreement.test.ts') 2>&1 | Out-String) -replace '\x1b\[[0-9;]*m', '')
+    Save 'limits-agreement.log' $agree
+    Check ($agree -match 'ok \| 5 passed \| 0 failed') '[5j4b] the limits agree across the compose file, slot 730 and both limits.ts (5 / 5)'
+  }
+
   if (-not $Red) {
     # rw-settings-store [5k]: "a stored refinery value is what the service reads on its next run" - the REAL refinery
     # (its image, as ob_app_memory, the production role) ages two users' quiet ideas on POST /run
@@ -578,6 +664,31 @@ try {
   $rpc = { (Dk run --rm --label $label --network $net --entrypoint node $viewerTag -e "fetch('$legacyRest/rest/v1/rpc/setting_get',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p_owner:'g2-probe',p_key:'refinery.dormancy_days'})}).then(async r=>{const j=await r.json().catch(()=>({}));console.log('rpc',r.status,j&&j.code?j.code:'')}).catch(e=>console.log('rpc ERR',e.message))") -replace '[^0-9A-Za-z ]', '' }
   $waitRpc = { param($want) $last = ''; for ($i = 0; $i -lt 15; $i++) { $last = & $rpc; if ($last -match "rpc $want") { break }; Start-Sleep -Seconds 1 }; $last }
   $g2 = @("before: $(& $rpc)")
+  if (-not $Red) {   # rwr-settings-defaults: slot 730 sits on the keys and tables of 400 / 490 / 550; its revert goes before all of them
+    $null = Dk cp (Join-Path $chainDir 'revert-settings-defaults.sql') "${db}:/tmp/g2-revert-defaults.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-defaults.sql
+    Check ($script:rc -eq 0) '[5n] revert-settings-defaults.sql (slot 730) runs before revert-settings-tags.sql'
+  }
+  if (-not $Red) {   # rwr-notify-prefs: slot 720 registers its notify.* keys in section 'ui', which slot 490 owns, so 490's revert fails while 720's rows exist: 720 reverts BEFORE 490 (and before 550 / 700)
+    $null = Dk cp (Join-Path $chainDir 'revert-notify-prefs.sql') "${db}:/tmp/g2-revert-np.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-np.sql
+    Check ($script:rc -eq 0) '[5n] revert-notify-prefs.sql (slot 720) runs before revert-ui-state.sql (its keys sit in 490''s section)'
+  }
+  if (-not $Red) {   # rwr-cleanup: slot 710 (cleanup_dismissals + the dismissal_kinds registry) touches no settings table or key: independent of 400 / 490 / 550, kept in the chain so the round trip covers it
+    $null = Dk cp (Join-Path $chainDir 'revert-cleanup-dismissals.sql') "${db}:/tmp/g2-revert-cd.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-cd.sql
+    Check ($script:rc -eq 0) '[5n] revert-cleanup-dismissals.sql (slot 710) runs in the reverse chain'
+  }
+  if (-not $Red) {   # rwr-appearance: slot 700 sits on 400 + 490 + 550 (and replaces 490's setting_problem); its revert goes before all of them
+    $null = Dk cp (Join-Path $chainDir 'revert-appearance.sql') "${db}:/tmp/g2-revert-ap.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ap.sql
+    Check ($script:rc -eq 0) '[5n] revert-appearance.sql (slot 700) runs before revert-settings-tags.sql'
+  }
+  if (-not $Red) {   # rwr-settings-shell: slot 550 sits on 490's keys; its revert goes first of all
+    $null = Dk cp (Join-Path $chainDir 'revert-settings-tags.sql') "${db}:/tmp/g2-revert-tags.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-tags.sql
+    Check ($script:rc -eq 0) '[5n] revert-settings-tags.sql (slot 550) runs before revert-ui-state.sql'
+  }
   if (-not $Red) {   # rwr-ui-state-keys: slot 490 sits on 400's tables; its revert goes first
     $null = Dk cp (Join-Path $chainDir 'revert-ui-state.sql') "${db}:/tmp/g2-revert-ui.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ui.sql
@@ -603,6 +714,21 @@ try {
     $null = Dk cp (Join-Path $chainDir 'init-ui-state.sql') "${db}:/tmp/g2-init-ui.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ui.sql
     Check ($script:rc -eq 0) '[5n] init-ui-state.sql (slot 490) applies again after init-settings.sql'
+    $null = Dk cp (Join-Path $chainDir 'init-settings-tags.sql') "${db}:/tmp/g2-init-tags.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-tags.sql
+    Check ($script:rc -eq 0) '[5n] init-settings-tags.sql (slot 550) applies again after slot 490'
+    $null = Dk cp (Join-Path $chainDir 'init-appearance.sql') "${db}:/tmp/g2-init-ap.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ap.sql
+    Check ($script:rc -eq 0) '[5n] init-appearance.sql (slot 700) applies again after slot 550'
+    $null = Dk cp (Join-Path $chainDir 'init-cleanup-dismissals.sql') "${db}:/tmp/g2-init-cd.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-cd.sql
+    Check ($script:rc -eq 0) '[5n] init-cleanup-dismissals.sql (slot 710) applies again'
+    $null = Dk cp (Join-Path $chainDir 'init-notify-prefs.sql') "${db}:/tmp/g2-init-np.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-np.sql
+    Check ($script:rc -eq 0) '[5n] init-notify-prefs.sql (slot 720) applies again after slot 700'
+    $null = Dk cp (Join-Path $chainDir 'init-settings-defaults.sql') "${db}:/tmp/g2-init-defaults.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-defaults.sql
+    Check ($script:rc -eq 0) '[5n] init-settings-defaults.sql (slot 730) applies again after slot 720'
   }
   Save 'postgrest-reload.log' ($g2 -join "`n")
   foreach ($l in $g2) { Write-Host "    $l" }
@@ -710,11 +836,11 @@ try {
     # the mutants: the same file without one of its archive steps must refuse - it would delete what it did not archive
     $src = Get-Content -Raw $init
     foreach ($m in @(@('archive-step', 'a thought'), @('wiki-archive-step', 'a wiki page'))) {
-      $mutant = Join-Path $env:TEMP "$P-380-mutant-$($m[0]).sql"
+      $mutantSql = Join-Path $env:TEMP "$P-380-mutant-$($m[0]).sql"
       $cut = [regex]::Replace($src, "(?s)-- \[$($m[0])\].*?-- \[/$($m[0])\]", '-- (mutant: no archive step)')
-      [System.IO.File]::WriteAllText($mutant, $cut, (New-Object System.Text.UTF8Encoding $false))
-      $script:made.dirs += $mutant
-      $mrc = & $psqlFile $mutant "mutant without the $($m[0])"
+      [System.IO.File]::WriteAllText($mutantSql, $cut, (New-Object System.Text.UTF8Encoding $false))
+      $script:made.dirs += $mutantSql
+      $mrc = & $psqlFile $mutantSql "mutant without the $($m[0])"
       Check ($cut -ne $src -and $mrc -ne 0 -and $script:p380["mutant without the $($m[0])"] -match 'refused, nothing changed') "[5p] a 380 that deletes $($m[1]) it did not first archive FAILS (refused, nothing changed)"
       $s = & $phase 'reverted' "privacy-after-mutant-$($m[0]).log"
       Check ($s.Success -and $s.Groups[1].Value -eq 'ok') "[5p] the refused mutant ($($m[0])) changed nothing ($($s.Value))"
@@ -1213,11 +1339,11 @@ try {
       Check ($s.Success -and $s.Groups[1].Value -eq 'ok') "[5r] after the revert the 21 tables are byte-identical (md5) to before the first run ($($s.Value))"
       $srcText = Get-Content -Raw $inInit
       foreach ($m in @(@('archive-thoughts', 'a thought'), @('archive-sources', 'a source'), @('archive-pages', 'a wiki page'), @('archive-jobs', 'a research job'), @('archive-events', 'a job event'), @('archive-steers', 'a research steer'), @('archive-leaf', 'a row that hangs on a seeded job'))) {
-        $mutant = Join-Path $env:TEMP "$P-440-mutant-$($m[0]).sql"
+        $mutantSql = Join-Path $env:TEMP "$P-440-mutant-$($m[0]).sql"
         $cut = [regex]::Replace($srcText, "(?s)-- \[$($m[0])\].*?-- \[/$($m[0])\]", '-- (mutant: no archive step)')
-        [System.IO.File]::WriteAllText($mutant, $cut, (New-Object System.Text.UTF8Encoding $false))
-        $script:made.dirs += $mutant
-        $mrc = & $inPsql $mutant "mutant without the $($m[0])" @()
+        [System.IO.File]::WriteAllText($mutantSql, $cut, (New-Object System.Text.UTF8Encoding $false))
+        $script:made.dirs += $mutantSql
+        $mrc = & $inPsql $mutantSql "mutant without the $($m[0])" @()
         Check ($cut -ne $srcText -and $mrc -ne 0 -and $script:p410["mutant without the $($m[0])"] -match 'refused, nothing changed') "[5r] a 440 that changes $($m[1]) it did not first archive FAILS (refused, nothing changed)"
         $s = & $inPhase 'reverted' "inlet-after-mutant-$($m[0]).log"
         Check ($s.Success -and $s.Groups[1].Value -eq 'ok') "[5r] the refused mutant ($($m[0])) changed nothing ($($s.Value))"
@@ -1325,6 +1451,8 @@ try {
   }
   $gs = Stamp-GuardState
   Check ($gs -eq 'on' -or ($gs -eq 'absent' -and @($chain | Where-Object { $_[1] -eq '470-init-inlet-stamp.sql' }).Count -eq 0)) "rw-inlet-stamp: slot 470's guards are PRESENT and ALWAYS-enabled before the isolation sweep ($gs; absent passes only on a chain without slot 470)"
+  # rw-lab-throughput: the walk loop still runs without the sweep - [5g] (the restart) and the guard check are this lab's own
+  if ($NoSweep) { Write-Host "    [5d] SWEEP SKIPPED (response walk $walk): the sweep runs once per landing" } else {
   Write-Host "[5d] the route-wide isolation sweep (as user A, every registered route, both doors; response walk $walk)"
   $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vault}:/vault",
     '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro",
@@ -1338,6 +1466,7 @@ try {
   $sw = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red) { Check ($sw.Success -and $clean -match 'HIT ') "RED: the isolation sweep finds user B's context on the base, response walk $walk ($($sw.Value))" }
   else { Check ($sw.Success -and $sw.Groups[1].Value -eq 'ok' -and [int]$sw.Groups[3].Value -eq 0 -and $clean -match 'sweep: \d+ routes') "the route-wide isolation sweep, response walk $walk ($($sw.Value))" }
+  }
 
   }
 
@@ -1353,6 +1482,27 @@ try {
     $objs0 = "SELECT (SELECT count(*) FROM pg_proc WHERE proname IN ('setting_get','setting_problem','user_setting_set','trg_user_settings_guard'))::text || ' fns, ' || (to_regclass('public.settings_keys') IS NOT NULL)::text || ' ' || (to_regclass('public.user_settings') IS NOT NULL)::text"
     $objsFn = { $r = & $q $objs0; $p = $r -split ' '; if ($p[2] -eq 'true') { $k = (& $q "SELECT count(*) FROM public.settings_keys") + ' keys' } else { $k = 'no keys' }; "$($p[0]) $($p[1]) $k, $(if ($p[3] -eq 'true') { 'user_settings' } else { 'no user_settings' })" }
     $kept = "SELECT (SELECT coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || ' / ' || (SELECT count(*)::text || ':' || coalesce(md5(string_agg(owner_sub || mode || coalesce(at_time::text, '') || tz, ',' ORDER BY owner_sub)), '-') FROM public.idea_schedule)"
+    # rwr-settings-defaults: slot 730 sits on all of them, so its revert goes before everything (it is cycled and applied again in [5m4])
+    $fp730 = { & $q "SELECT md5(coalesce((SELECT string_agg(k::text, '|' ORDER BY k.key) FROM public.settings_keys k), '') || '#' || coalesce((SELECT string_agg(tgrelid::regclass::text || ':' || tgname, ',' ORDER BY tgrelid::regclass::text, tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.user_settings'::regclass, 'public.contract_settings'::regclass)), '') || '#' || (SELECT count(*)::text FROM pg_proc WHERE proname IN ('settings_limits_apply','settings_limits_reset','settings_limits_current','settings_user_ceiling','admin_setting_clear','admin_setting_write','trg_contract_settings_no_truncate','trg_user_settings_rules','trg_contract_settings_bounds','trg_contract_settings_audit','settings_admin_audit_no_edit')) || '#' || (SELECT count(*)::text FROM pg_class WHERE relname IN ('settings_admin_audit','settings_limit_groups','settings_limit_presets','settings_limit_preset_values','settings_user_ceilings','settings_audit_context') AND relnamespace = 'public'::regnamespace) || '#' || (SELECT count(*)::text || coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || '#' || (SELECT count(*)::text FROM public.user_settings))" }
+    $null = Dk cp (Join-Path $dockerDir 'revert-settings-defaults.sql') "${db}:/tmp/rv730.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv730.sql
+    Check ($script:rc -eq 0) '[5m] revert-settings-defaults.sql (slot 730) runs before 550 is reverted'
+    # rwr-notify-prefs: slot 720 registers its notify.* keys in section 'ui' (490's), so 490's revert fails while they exist: 720 reverts before 490 (it is applied again right after [5m4])
+    $null = Dk cp (Join-Path $dockerDir 'revert-notify-prefs.sql') "${db}:/tmp/rv720.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv720.sql
+    Check ($script:rc -eq 0) '[5m] revert-notify-prefs.sql (slot 720) runs before 490''s revert (its keys sit in 490''s section)'
+    # rwr-cleanup: slot 710 is independent of the settings tables (own table + the dismissal_kinds registry); it reverts here so the round trip covers it (applied again right after [5m4])
+    $null = Dk cp (Join-Path $dockerDir 'revert-cleanup-dismissals.sql') "${db}:/tmp/rv710.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv710.sql
+    Check ($script:rc -eq 0) '[5m] revert-cleanup-dismissals.sql (slot 710) runs in the reverse chain'
+    # rwr-appearance: slot 700 sits on 400 + 490 + 550, so its revert goes before all of them (it is applied again in [5m4])
+    $null = Dk cp (Join-Path $dockerDir 'revert-appearance.sql') "${db}:/tmp/rv700.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv700.sql
+    Check ($script:rc -eq 0) '[5m] revert-appearance.sql (slot 700) runs before 550''s revert'
+    # rwr-settings-shell: slot 550 sits on 490's keys, so its revert goes first of all (it is applied again in [5m3])
+    $null = Dk cp (Join-Path $dockerDir 'revert-settings-tags.sql') "${db}:/tmp/rv550.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv550.sql
+    Check ($script:rc -eq 0) '[5m] revert-settings-tags.sql (slot 550) runs before 490''s revert'
     # rwr-ui-state-keys: slot 490 sits on 400's tables, so its revert goes first (400's cycle below is then as before)
     $null = Dk cp (Join-Path $dockerDir 'revert-ui-state.sql') "${db}:/tmp/rv490.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv490.sql
@@ -1402,6 +1552,105 @@ try {
     Check ((& $q "SELECT count(*) FROM public.user_settings WHERE key = 'refinery.dormancy_days' AND owner_sub = 'ui-revert-$rand'") -eq '1') '[5m2] slot 490: the revert touched no other key''s stored value'
     Check ((& $q "SELECT (to_regprocedure('public.user_setting_clear(text,text,integer)') IS NOT NULL)::text || ' ' || (SELECT count(*) FROM public.settings_keys WHERE key IN ('ui.locked_document','ui.last_document','ui.start_screen','library.recent'))::text") -eq 'true 4') '[5m2] slot 490 is back in force after the 400 re-runs above (user_setting_clear and the four keys; 490 is re-run after any 400 re-run)'
     $null = & $q "DELETE FROM public.user_settings WHERE owner_sub = 'ui-revert-$rand'"
+
+    # rwr-settings-shell [5m3]: slot 550 runs cleanly 3 times, its revert twice, and init again; the revert leaves the catalog
+    # exactly as after slots 400 + 490 (its constraint and the column gone, the other columns of every key untouched), init restores the tags
+    Write-Host '[5m3] init-settings-tags.sql x2, revert-settings-tags.sql x2 (the catalog is as after slots 400 + 490), init again'
+    $hasTag = { & $q "SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'settings_keys' AND column_name = 'tag'" }
+    $tagged = { if ((& $hasTag) -eq '1') { & $q "SELECT count(*) FILTER (WHERE tag IS NOT NULL)::text || '/' || count(*)::text FROM public.settings_keys" } else { 'no column' } }
+    $keysMd5 = "SELECT md5(string_agg(key || tier || type || label || coalesce(validation::text, ''), ',' ORDER BY key)) FROM public.settings_keys"
+    $f490b = & $fp
+    $keysBefore = & $q $keysMd5
+    $rv6 = @("after slots 400 + 490: $f490b | tag $(& $tagged)")
+    foreach ($f in @('init-settings-tags.sql', 'init-settings-tags.sql', 'revert-settings-tags.sql', 'revert-settings-tags.sql', 'init-settings-tags.sql')) {
+      $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/rv550.sql"
+      $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv550.sql
+      $rv6 += "[$f] exit $($script:rc)$(if ($o -match 'ERROR') { ': ' + (($o -split "`n" | Where-Object { $_ -match 'ERROR' }) -join ' ') }) -> $(& $fp) | tag $(& $tagged)"
+    }
+    Save 'revert-settings-tags.log' ($rv6 -join "`n")
+    foreach ($l in $rv6) { Write-Host "    $l" }
+    # rv6: [0] before, [1] init, [2] init, [3] revert, [4] revert, [5] init
+    Check (@($rv6 | Where-Object { $_ -match '^\[.*\] exit 0 ' }).Count -eq 5) '[5m3] slot 550: all five runs exit 0'
+    Check ($rv6[0] -match 'tag no column' -and $rv6[1] -notmatch 'tag no column' -and $rv6[1] -notmatch "-> $f490b ") '[5m3] slot 550 changes the catalog (the column and its CHECK appear)'
+    Check ($rv6[3] -match "-> $f490b \| tag no column" -and $rv6[4] -match "-> $f490b \| tag no column") '[5m3] slot 550: after the revert (and again) the catalog is exactly as after slots 400 + 490, no column'
+    Check ($rv6[1] -match '\| tag (\d+)/\1$' -and ($rv6[1] -replace '^\[[^\]]*\] ', '') -eq ($rv6[2] -replace '^\[[^\]]*\] ', '') -and ($rv6[1] -replace '^\[[^\]]*\] ', '') -eq ($rv6[5] -replace '^\[[^\]]*\] ', '')) '[5m3] slot 550: every key is tagged after an init, a second init changes nothing, init again restores the same catalog'
+    Check ((& $q $keysMd5) -eq $keysBefore) '[5m3] slot 550: no other column of any key changed'
+
+    # rwr-appearance [5m4]: slot 700 runs cleanly 3 times, its revert twice, and init again; the revert leaves the catalog exactly
+    # as after slots 400 + 490 + 550 (five keys, the theme_list type and its setting_problem branch gone, 490's text back)
+    Write-Host '[5m4] init-appearance.sql x2, revert-appearance.sql x2 (the catalog is as after slots 400 + 490 + 550), init again'
+    $apKeys = { & $q "SELECT count(*)::text FROM public.settings_keys WHERE key IN ('ui.theme','ui.accent','ui.density','ui.text_size','ui.saved_themes')" }
+    $apFn = { & $q "SELECT md5(prosrc) FROM pg_proc WHERE proname = 'setting_problem' AND pronamespace = 'public'::regnamespace" }
+    $apChk = { & $q "SELECT md5(pg_get_constraintdef(oid)) FROM pg_constraint WHERE conname = 'settings_keys_type_check'" }
+    $f550 = & $fp
+    $fn550 = & $apFn
+    $chk550 = & $apChk
+    $keys550 = & $q $keysMd5
+    $apSeeded = -1 # set right after the FIRST init (the key row the value points to exists only while slot 700 is applied; [5m] left it reverted)
+    $rv7 = @("after slots 400 + 490 + 550: $f550 | keys $(& $apKeys)")
+    foreach ($f in @('init-appearance.sql', 'init-appearance.sql', 'revert-appearance.sql', 'revert-appearance.sql', 'init-appearance.sql')) {
+      $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/rv700.sql"
+      $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv700.sql
+      $rv7 += "[$f] exit $($script:rc)$(if ($o -match 'ERROR') { ': ' + (($o -split "`n" | Where-Object { $_ -match 'ERROR' }) -join ' ') }) -> $(& $fp) | keys $(& $apKeys) | fn $(& $apFn) | check $(& $apChk) | values $(& $q "SELECT count(*) FROM public.user_settings WHERE key IN ('ui.theme','ui.accent','ui.density','ui.text_size','ui.saved_themes')")"
+      if ($apSeeded -lt 0) { $apSeeded = [int](& $q "WITH i AS (INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('ap-revert-$rand', 'ui.theme', '""dark""') ON CONFLICT DO NOTHING RETURNING 1) SELECT count(*) FROM i") }
+    }
+    Save 'revert-appearance.log' ($rv7 -join "`n")
+    foreach ($l in $rv7) { Write-Host "    $l" }
+    # rv7: [0] before, [1] init, [2] init, [3] revert, [4] revert, [5] init
+    Check (@($rv7 | Where-Object { $_ -match '^\[.*\] exit 0 ' }).Count -eq 5) '[5m4] slot 700: all five runs exit 0'
+    Check ($rv7[1] -match 'keys 5 ' -and $rv7[1] -notmatch "-> $f550 ") '[5m4] slot 700 changes the catalog (five keys, the type, the function)'
+    Check ($rv7[3] -match "-> $f550 \| keys 0 \| fn $fn550 \| check $chk550 \| values 0" -and $rv7[4] -match "-> $f550 \| keys 0 \| fn $fn550 \| check $chk550 \| values 0") '[5m4] slot 700: after the revert (and again) the catalog, setting_problem() and the type CHECK are exactly as after slots 400 + 490 + 550, and the stored values are gone (documented)'
+    Check ($apSeeded -eq 1) '[5m4] the seed value (ui.theme for a scratch owner) was inserted after the first init: 1 row, not refused by the key table (a seed that inserts 0 rows would make the next check vacuous)'
+    Check ($rv7[2] -match '\| values 1$' -and $rv7[1] -match '\| values 0$') '[5m4] slot 700: the seeded value is stored while slot 700 is applied (values 1 after the second init)'
+    Check ((($rv7[1] -replace '^\[[^\]]*\] ', '') -replace ' \| values \d+$', '') -eq (($rv7[2] -replace '^\[[^\]]*\] ', '') -replace ' \| values \d+$', '') -and ($rv7[1] -replace '^\[[^\]]*\] ', '') -replace ' \| values \d+$', '' -eq ($rv7[5] -replace '^\[[^\]]*\] ', '' -replace ' \| values \d+$', '')) '[5m4] slot 700: a second init changes nothing, init again restores the same catalog'
+    $null = & $q "DELETE FROM public.user_settings WHERE owner_sub = 'ap-revert-$rand'"
+    $null = Dk cp (Join-Path $dockerDir 'check-appearance.sql') "${db}:/tmp/chk700.sql"
+    $co = @((Dk exec $db psql -U postgres -d openbrain -X -tA -F '|' -v ON_ERROR_STOP=1 -f /tmp/chk700.sql) -split "`n" | Where-Object { $_ -ne '' })
+    Save 'check-appearance.log' ($co -join "`n")
+    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 6 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5m4] check-appearance.sql (read-only) reports six checks, all true'
+    # slots 710 and 720 go back on, in forward order (700, 710, 720, 730), before 730's own cycle below
+    $null = Dk cp (Join-Path $dockerDir 'init-cleanup-dismissals.sql') "${db}:/tmp/rv710.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv710.sql
+    Check ($script:rc -eq 0) '[5m] init-cleanup-dismissals.sql (slot 710) applies again after slot 700'
+    $null = Dk cp (Join-Path $dockerDir 'init-notify-prefs.sql') "${db}:/tmp/rv720.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv720.sql
+    Check ($script:rc -eq 0) '[5m] init-notify-prefs.sql (slot 720) applies again after slot 710'
+    # rwr-settings-defaults [5m4d]: slot 730 runs cleanly 3 times, its revert twice, and init again; the revert leaves the catalog EXACTLY as
+    # before it ran (keys, triggers, functions, tables, the shared store and the user tier), init restores the eight keys and the presets,
+    # the check file passes, and the revert discards what it says it discards (the stored limits, the log)
+    Write-Host '[5m4d] init-settings-defaults.sql x2, revert-settings-defaults.sql x2 (the catalog is as before slot 730), init again, check-settings-defaults.sql'
+    $userKeys730 = { & $q "SELECT count(*)::text FROM public.settings_keys WHERE key IN ('research.default_depth','research.ask_over_fetch','library.how_far_out','library.recent_size','library.clear_on_signout','library.hidden_suggestions','podcast.default_format','podcast.episode_minutes')" }
+    $f730 = @("before slot 730 (the catalog as [5m] left it): $(& $fp730)")
+    $base730 = & $fp730   # slot 730 is absent here (the [5m] revert above); 400 / 490 / 550 were cycled and are back
+    $f730ok = ((& $q "SELECT coalesce(to_regclass('public.settings_admin_audit')::text, 'none')") -eq 'none')
+    $init730 = ''
+    foreach ($f in @('init-settings-defaults.sql', 'init-settings-defaults.sql', 'revert-settings-defaults.sql', 'revert-settings-defaults.sql', 'init-settings-defaults.sql')) {
+      $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/rv730.sql"
+      $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv730.sql
+      $rc730 = $script:rc
+      if ($f -eq 'init-settings-defaults.sql' -and $rc730 -eq 0 -and -not $init730) {
+        $init730 = & $fp730
+        # a stored limit (and its audit line) exist, so the revert has something to discard; a person's value of a new key too
+        $null = & $q "INSERT INTO public.contract_settings (key, value, updated_by) VALUES ('research.max_fetch', '12', 'lab') ON CONFLICT DO NOTHING"
+        $null = & $q "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('defaults-revert-$rand', 'library.recent_size', '5') ON CONFLICT DO NOTHING"
+      }
+      $f730 += "[$f] exit $rc730$(if ($o -match 'ERROR') { ': ' + (($o -split "`n" | Where-Object { $_ -match 'ERROR' }) -join ' ') }) -> keys $(& $userKeys730) | audit $(& $q "SELECT (to_regclass('public.settings_admin_audit') IS NOT NULL)::text") | $(& $fp730)"
+    }
+    Save 'revert-settings-defaults.log' ($f730 -join "`n")
+    foreach ($l in $f730) { Write-Host "    $l" }
+    # f730: [0] before, [1] init, [2] init, [3] revert, [4] revert, [5] init
+    Check (@($f730 | Where-Object { $_ -match '^\[.*\] exit 0 ' }).Count -eq 5) '[5m4d] slot 730: all five runs exit 0'
+    Check ($f730ok -and $init730 -and $init730 -ne $base730) '[5m4d] slot 730 changes the catalog (it is not a no-op), from the state [5m] left it in'
+    $afterFp = @($f730 | ForEach-Object { ($_ -split ' \| ')[-1] })
+    Check ($afterFp[3] -eq $base730 -and $afterFp[4] -eq $base730) '[5m4d] slot 730: after the revert (and again) the catalog is exactly as before it (fingerprint)'
+    Check ($f730[3] -match 'keys 0 \| audit false \|' -and $f730[4] -match 'keys 0 \| audit false \|') '[5m4d] slot 730: the revert took the eight keys, the audit log and the presets away'
+    Check ($f730[1] -match 'keys 8 ' -and $f730[2] -match 'keys 8 ' -and $f730[5] -match 'keys 8 ') '[5m4d] slot 730: init (and init again) puts the eight keys back'
+    Check ((& $q "SELECT count(*) FROM public.contract_settings WHERE key LIKE 'research.%' OR key LIKE 'curator.%'") -eq '0') '[5m4d] slot 730: the revert discarded the stored admin limits (documented): the services read their env values'
+    Check ((& $q "SELECT count(*) FROM public.user_settings WHERE owner_sub = 'defaults-revert-$rand'") -eq '0') '[5m4d] slot 730: the revert discarded a person''s value of a new key (documented)'
+    $null = Dk cp (Join-Path $dockerDir 'check-settings-defaults.sql') "${db}:/tmp/chk730.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/chk730.sql
+    Save 'check-settings-defaults.log' ($o -join "`n")
+    Check ($script:rc -eq 0 -and ($o -join "`n") -match 'check: OK' -and ($o -join "`n") -notmatch 'FAIL') '[5m4d] check-settings-defaults.sql prints check: OK after the cycle'
   }
   if (-not $Red) {
     # rw-p8a4-ideas: the slot-370 revert runs cleanly twice and leaves the slot-230 notification trigger as it was
@@ -1454,6 +1703,7 @@ try {
 } finally {
   Write-Host '[6] teardown'
   foreach ($c in $script:made.containers) { $null = Dk rm -f -v $c }
+  if ($script:made.ContainsKey('vols')) { foreach ($v in $script:made.vols) { $null = Dk volume rm -f $v } }
   if ($script:made.net) { $null = Dk network rm $net }
   if (-not $KeepImages) { foreach ($i in $script:made.images) { $null = Dk rmi -f $i } }
   $left = (Dk ps -a --filter "label=$label" --format '{{.Names}}' | Out-String).Trim()

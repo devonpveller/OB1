@@ -723,6 +723,38 @@ key is a 409 until 490 runs). Rollback = the previous workbench image FIRST (the
 `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j2]` (the integration test over the real workbench and database: two identities, stale
 version, validation, the database guard, a trashed document) and `[5m2]` (the slot's init / revert cycle); both run under `-SettingsOnly`.
 
+### The tag on every settings key (rwr-settings-shell, slot 550)
+
+`init-settings-tags.sql` (slot 550; revert `revert-settings-tags.sql`) adds `settings_keys.tag`: who can see a key's value - `only_you`, `on_server`
+or `admin_all` (the new app's Settings screen draws it beside every setting). `cloud` ("Sent to a cloud provider") is refused by the column's CHECK on every key
+until phase 9 widens it. The column is nullable on purpose (slots 400 and 490 insert keys with ON CONFLICT DO UPDATE, which a NOT NULL column would refuse
+on a re-run); a key without a tag is what the catalog test (`settings_tags_integration_test.ts` T1) fails on, and the routes then report `tag: null`, which the
+screen shows as "No tag", never a guess. A later slot that adds a key sets its tag in its INSERT. Slots 400 and 490 are untouched. Routes: every setting the
+user and admin doors send now carries `tag`; and an admin key reached through the USER door (`PUT/DELETE /workbench/settings/:key`) answers a non-admin exactly as
+a key that does not exist (404), so trying names teaches nothing (an admin is still told where to go: 403). Order: forward = slots 400 + 490, a fresh DB backup,
+`init-settings-tags.sql`, then the new workbench image (it selects the column); rollback = the previous image FIRST, then `revert-settings-tags.sql`, before
+`revert-ui-state.sql` / `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j3]` (the tag catalog, the wire for a non-admin, two identities) and `[5m3]`
+(the slot's init / revert cycle); `[5n]` and `[5m]` revert it before 490 and put it back after.
+
+### Defaults and the admin research limits (rwr-settings-defaults, slot 730)
+
+`init-settings-defaults.sql` (slot 730; revert `revert-settings-defaults.sql`; check `check-settings-defaults.sql`) adds eight user keys (`research.default_depth`,
+`research.ask_over_fetch`, `library.how_far_out`, `library.recent_size`, `library.clear_on_signout`, `library.hidden_suggestions`, `podcast.default_format`,
+`podcast.episode_minutes`), a **user ceiling** (`settings_user_ceilings`: `research.ask_over_fetch` may not exceed the admin's pages-per-run limit; a trigger on
+`user_settings` refuses it and names the ceiling; the user list carries the ceiling NUMBER and its phrase, never the admin key), **fixed ranges** on the thirteen
+admin research / curator keys (`settings_keys.validation` min / max, enforced by a trigger on `contract_settings` whoever writes) and **presets**
+(`settings_limit_groups` / `_presets` / `_preset_values`: run size small / standard / large, judgement strict / standard / open, curator careful / standard / broad).
+The admin keys stay `editable = false`, so the per-key admin PUT stays closed: the only way in is `PUT /workbench/settings/admin/limits/:group {preset}` (body `{preset}`
+and nothing else), which calls `settings_limits_apply(actor, group, preset)` - one transaction, every value re-judged against its range, EXECUTE for `ob_workbench` alone.
+`DELETE .../limits/:group` takes the group's values away (the services use their env values again); `GET .../limits` lists the groups and the preset in force
+(`custom` when the stored values match none; nothing is rewritten); `GET .../limits/log` is the **append-only `settings_admin_audit` log** (who, what, old value, new
+value, the preset), written by a trigger on `contract_settings` so a change by any route or by psql is logged. Every one of these routes answers a non-admin exactly as
+`/admin/<anything>` does (403, the same words). Services read a limit through `public.setting_get(NULL, key)`: openbrain-research (`limits.ts`: the nine research keys, and the
+start door's ceilings) and the curator (`limits.ts`: its four keys); NULL keeps the env value. Order: forward = a fresh DB backup, `init-settings-defaults.sql` (after slots 400,
+480, 490, 550), then the new workbench image, then (a gated deploy) the research and curator images; rollback = the previous images FIRST, then `revert-settings-defaults.sql`
+(discards the audit log and the stored limits). Lab: `run-workspace-tests.ps1` `[5j4]` (the integration test: presets table-driven, ranges, audit log, non-admin, ceiling, two users) and
+`[5m4]` (init x2 / revert x2 / init, the catalog byte-for-byte); `[5n]` and `[5m]` revert it before 550 and put it back after.
+
 ## My private material (rw-owner-private-view, plan 08 PD-PV, slot 480)
 
 The owner's own private material, which slot 440 moved out of the shared tables: their private claims, the shared
@@ -773,3 +805,40 @@ own REST door).
   openbrain-podcast images; rollback = the previous images first, then `revert-cast.sql` (the schema dump afterwards is
   byte-identical to the one before; it discards the new fields' values). `check-cast.sql` is the read-only check. Lab:
   `contract-test/run-cast-tests.ps1` (two identities C1-C12, the marker sweep, the 560 round trip, Dredd over the cast routes).
+
+## Lab throughput: the contract-test runners (rw-lab-throughput)
+
+The disposable lab runners under `contract-test/` share `contract-test/lab-throughput.ps1`. Wired today:
+`run-docs-lifecycle-tests.ps1`, `run-identity-tests.ps1`, `run-panels-tests.ps1`, `run-room-tests.ps1`,
+`run-sessions-tests.ps1`, `run-trust-tests.ps1` and `run-workspace-tests.ps1`. The other runners keep their own builds
+until they adopt it; a new runner should start from `run-docs-lifecycle-tests.ps1`.
+
+- **The unit gate.** `WORKBENCH_TEST_GATE` defaults to `full`: the in-build `deno test` runs exactly as before, the
+  image gets the label `ai-stack.lab.gate=full` and the marker `/app/.test-gate-passed`. `skipped` skips the gate. It is
+  for a red-base or mutant image ONLY: the image gets the label `ai-stack.lab.gate=skipped` and the marker
+  `/app/.test-gate-skipped`. Any other value fails the build. Three things refuse a skipped image. A runner refuses
+  `-SkipGate` on a green or landing run, and `Assert-LabGreenImage` refuses a skipped image before a green or landing
+  run uses it. The lab shim refuses any `:local` tag. `scripts/stack/ob1-deploy.ps1` refuses a skipped image after
+  its build, before anything starts.
+- **`-WbMount 'src/<path>=<host file>'`** mounts one mutated source file, read-only, over the lab workbench's copy. A
+  mutant run then needs no build, because it reuses the green image of the same tree. The file must exist in the tree,
+  must not be a test, and must differ from the original.
+- **Image reuse.** Builds are tagged `<repo>:wt-tree-<tree12>-<args12>` and labelled `ai-stack.lab.tree` (the full OB1
+  tree hash) and `ai-stack.lab.args` (the build-args digest). A later run on the same tree with the same arguments
+  reuses the tag after checking both labels. A tag whose labels differ is rebuilt, never used. A dirty build context
+  is never keyed: it builds under `:wt-<id>` as before, and so does `-NoReuse`.
+- **The DB template.** The staged initdb chain is replayed once into a volume `ob1-dbtpl-<pin12>-<digest12>`. The
+  volume is labelled with the OB1 pin and the chain digest, which covers the file names, their contents and the
+  postgres image. Each lab clones that volume (`-NoDbTemplate` replays the chain instead). A label mismatch, or a
+  missing READY marker, forces a rebuild. The lab's own slot, revert and round-trip steps run on the clone as before.
+  `lab-dbtemplate.test.ps1` proves a clone's schema dump byte-identical to a replayed one.
+- **The sweep, once per landing.** Developer, mutant and red runs skip the isolation sweep by default, and each says so
+  on its `RUN MODE` line. `-Landing` always sweeps and refuses `-NoSweep`, `-Red`, `-Mutant`, `-WbMount` and
+  `-SkipGate`. `-Sweep` opts a developer run in.
+- **The build lease.** Every image build holds one slot of the ai-stack harness `build` class (`lease.ps1 -Class
+  build`, 2 slots). If both are taken it waits, polling once a minute. `OB1_LAB_BUILD_LEASE=off` skips the lease. A lab
+  test on prebuilt images takes `lease.ps1 -Class plane` (5 slots).
+- **The cache.** Reuse tags and templates stay between runs on purpose. `contract-test/lab-cache.ps1` lists them, and
+  `-Prune [-OlderThanHours N | -All]` removes them; the next run rebuilds what it needs.
+- **Proofs.** `lab-throughput.test.ps1` is hermetic (no docker). `lab-image-reuse.test.ps1` and
+  `lab-dbtemplate.test.ps1` use docker, with `--network none` only and labelled resources.
