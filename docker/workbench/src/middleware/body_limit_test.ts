@@ -7,6 +7,12 @@ import { Hono } from "hono";
 import { bodyLimit, DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_UPLOAD_BYTES, INTAKE_MAX_FILE_BYTES, maxBodyBytes, maxUploadBytes, UPLOAD_ROUTES } from "./body_limit.ts";
 import { VIEWER_CAP, VIEWER_UPLOAD_CAP } from "./viewer_caps.ts";
 import { ownerScope } from "./owner-scope.ts";
+import { isUploadRoute } from "./body_limit.ts";
+import { seamPath } from "./identity.ts";
+import { multipartSizeOf } from "../util/multipart.ts";
+// rw-upload-store-offthread: on an upload route the owner scope reads a multipart body once (util/multipart.ts formOf), so a route
+// there reads it through formOf, never c.req.arrayBuffer: this stub counts the bytes the way the real routes get them
+const bodyBytes = async (c: import("hono").Context) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("multipart/form-data") && isUploadRoute(seamPath(c)) ? await multipartSizeOf(c.req.raw) : (await c.req.arrayBuffer()).byteLength;
 import type { Identity } from "./identity.ts";
 import { DEFAULT_LIMITS } from "../export/markdown.ts";
 import { MAX_DRAFT, MAX_SUMMARY } from "../ideas/repo.ts";
@@ -23,7 +29,7 @@ function app() {
   a.use("/workbench/*", ownerScope(noRows));
   a.all("/workbench/*", async (c) => {
     reached++;
-    return c.json({ reached: true, bytes: (await c.req.arrayBuffer()).byteLength });
+    return c.json({ reached: true, bytes: await bodyBytes(c) });
   });
   return a;
 }
@@ -233,13 +239,13 @@ Deno.test("no write route reads a multipart or form body that is not on the uplo
     for await (const e of Deno.readDir(dir)) {
       const p = `${dir}/${e.name}`;
       if (e.isDirectory) await walk(p);
-      else if (e.name.endsWith(".ts") && !/_test\.ts$|_fixtures\.ts$/.test(e.name) && /\.parseBody\(|\.formData\(\)/.test(await Deno.readTextFile(p))) {
+      else if (e.name.endsWith(".ts") && !/_test\.ts$|_fixtures\.ts$/.test(e.name) && /\.parseBody\(|\.formData\(\)|formOf\(/.test(await Deno.readTextFile(p))) {
         hits.push(p.slice(root.length).replace(/^\/+/, ""));
       }
     }
   }
   await walk(root.replace(/\/$/, ""));
-  assertEquals(hits.sort(), ["intake/routes.ts", "middleware/owner-scope.ts", "routes/import.ts", "routes/sources.ts"]);
+  assertEquals(hits.sort(), ["intake/routes.ts", "middleware/owner-scope.ts", "routes/import.ts", "routes/sources.ts", "util/multipart.ts", "util/multipart_worker.ts"]);
 });
 
 Deno.test("the cap is mounted on /workbench/* after the two doors and before the owner scope", async () => {

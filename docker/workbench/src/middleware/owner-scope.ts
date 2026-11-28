@@ -23,7 +23,8 @@
 import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { identityOf, type Identity, seamPath } from "./identity.ts";
-import { BODY_BYTES_KEY, FORM_SCAN_MAX_BYTES, FORM_TEXT_MAX_CHARS, isUploadRoute } from "./body_limit.ts";
+import { FORM_TEXT_MAX_CHARS, isUploadRoute } from "./body_limit.ts";
+import { formOf, multipartSizeOf } from "../util/multipart.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../documents/ownership.ts";
 
 const OTHER = "(another user's document)";
@@ -68,22 +69,24 @@ async function requestStrings(c: Context): Promise<string[]> {
   if (!MUTATING(c.req.method)) return out;
   const media = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
   const isForm = media === "multipart/form-data" || media === "application/x-www-form-urlencoded";
-  // rw-body-size-stall (D2): a form body (an upload, up to the upload cap) is NEVER read as text - that decoded the whole file
-  // into a string and then parsed it again, seconds of the one thread per upload. It is parsed once, and only its text
-  // fields (never a file part) are scanned, and only up to FORM_TEXT_MAX_CHARS of them.
+  // rw-body-size-stall (D2) + rw-upload-store-offthread: a form body is NEVER read as text (that decoded the whole file into
+  // a string). Only its text fields (never a file part) are scanned, and only up to FORM_TEXT_MAX_CHARS of them.
+  // On an upload route (body_limit.ts UPLOAD_ROUTES) a multipart body is read ONCE and parsed in a worker (util/multipart.ts
+  // formOf), and the route reuses that same parse: the owner scope CONSUMES the body there, so a handler on those routes
+  // must read it with formOf, never c.req.parseBody / arrayBuffer. Any other form is parsed from a clone (small: the 4 MiB
+  // general cap), the body stays whole for its route.
   if (isForm && !route.startsWith("/workbench/contract/")) {
     if (c.req.raw.body === null) return out; // no body at all
-    // a big upload on an upload route (the size is the body cap's, which runs first): Deno parses a form on the one
-    // thread, ~20 ms per MiB, and the route parses it once itself - a second parse here doubled every upload's hold on
-    // everyone else. Those routes check what they name themselves (intake add: ownedPath / refineriesOf; import and
-    // replace-from-upload name no vault path). A small form, or any form elsewhere, is scanned as before.
-    const size = c.get(BODY_BYTES_KEY as never) as number | undefined;
-    if (media === "multipart/form-data" && isUploadRoute(route) && size !== undefined && size > FORM_SCAN_MAX_BYTES) return out;
-    let form: FormData;
-    try { form = await c.req.raw.clone().formData(); } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    let entries: Iterable<[string, unknown]>;
+    if (media === "multipart/form-data" && isUploadRoute(route)) {
+      if (!(await multipartSizeOf(c.req.raw))) return out;
+      try { entries = (await formOf(c.req.raw)).entries; } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    } else {
+      try { entries = (await c.req.raw.clone().formData()).entries(); } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    }
     let chars = 0;
     const skip = textFieldsFor(route);
-    for (const [k, v] of form.entries()) {
+    for (const [k, v] of entries) {
       if (typeof v !== "string" || skip.has(k)) continue;
       chars += k.length + v.length;
       if (chars > FORM_TEXT_MAX_CHARS) throw new BodyRefused(413, `the form's text fields are too large (at most ${FORM_TEXT_MAX_CHARS} characters)`);

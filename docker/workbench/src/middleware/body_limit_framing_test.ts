@@ -7,6 +7,12 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Hono } from "hono";
 import { bodyLimit, FORM_TEXT_MAX_CHARS } from "./body_limit.ts";
 import { ownerScope } from "./owner-scope.ts";
+import { isUploadRoute } from "./body_limit.ts";
+import { seamPath } from "./identity.ts";
+import { multipartSizeOf } from "../util/multipart.ts";
+// rw-upload-store-offthread: on an upload route the owner scope reads a multipart body once (util/multipart.ts formOf), so a route
+// there reads it through formOf, never c.req.arrayBuffer: this stub counts the bytes the way the real routes get them
+const bodyBytes = async (c: import("hono").Context) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("multipart/form-data") && isUploadRoute(seamPath(c)) ? await multipartSizeOf(c.req.raw) : (await c.req.arrayBuffer()).byteLength;
 import type { Identity } from "./identity.ts";
 
 const noRows = { query: () => Promise.resolve([]), tx: (f: (d: unknown) => unknown) => f(noRows) } as never;
@@ -16,7 +22,7 @@ function app() {
   a.use("*", async (c, next) => { c.set("identity" as never, who as never); await next(); });
   a.use("/workbench/*", bodyLimit());
   a.use("/workbench/*", ownerScope(noRows));
-  a.all("/workbench/*", async (c) => c.json({ reached: true, bytes: (await c.req.arrayBuffer()).byteLength }));
+  a.all("/workbench/*", async (c) => c.json({ reached: true, bytes: await bodyBytes(c) }));
   return a;
 }
 async function withEnv(vars: Record<string, string>, f: () => Promise<void>) {
@@ -127,10 +133,10 @@ Deno.test("D2: the text fields of an upload are still scanned (a foreign path is
   const enc = (v: string) => app().request("/workbench/documents/trash", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `path=${v}` });
   assertEquals((await enc("documents/alice/x.md")).status, 404);
   assertEquals((await enc("a".repeat(FORM_TEXT_MAX_CHARS + 1))).status, 413);
-  // a big upload on an upload route is not parsed here (the route parses it once and checks what it names itself); a
-  // small one, and a big one elsewhere, are scanned (the 4 MiB general cap bounds a form on any other route)
+  // a big upload on an upload route is scanned too (rw-upload-store-offthread: the seam's parse IS the route's, in a worker,
+  // so scanning costs nothing); so is a big form elsewhere (the 4 MiB general cap bounds a form on any other route)
   const big = new Uint8Array(2 * 1024 * 1024);
-  assertEquals((await app().request("/workbench/intake/add", { method: "POST", body: upload(big, { path: "documents/alice/x.md" }) })).status, 200);
+  assertEquals((await app().request("/workbench/intake/add", { method: "POST", body: upload(big, { path: "documents/alice/x.md" }) })).status, 404);
   assertEquals((await app().request("/workbench/documents/trash", { method: "POST", body: upload(big, { path: "documents/alice/x.md" }) })).status, 404);
   // a form with no body at all is no body (as before)
   assertEquals((await app().request("/workbench/import", { method: "POST", headers: { "content-type": "multipart/form-data; boundary=x" } })).status, 200);

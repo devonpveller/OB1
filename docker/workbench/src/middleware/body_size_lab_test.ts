@@ -248,10 +248,9 @@ t("D2 (blocked on the operator: upload storage stalls in the route's bytea encod
   await poll;
   console.log(`body-size D2: a 25 MiB upload -> ${r.status} in ${r.ms.toFixed(0)} ms; a bystander's worst wait ${worst.toFixed(0)} ms`);
   assert(r.status < 500, `the upload answered ${r.status}`);
-  // BLOCKED on the operator's decision (tester attempt 2 E1): an upload stalls the thread in the route's OWN database write
-  // (routes/import.ts storePayload, repositories/import.ts:38: deno-postgres encodes the file to bytea synchronously, ~0.5 s per MiB),
-  // which is pre-existing and outside this item. The wait is recorded above; it is asserted only when BODY_ASSERT_UPLOAD_STALL=1.
-  if (Deno.env.get("BODY_ASSERT_UPLOAD_STALL") === "1") assert(worst < 1500, `a bystander waited ${worst.toFixed(0)} ms`);
+  // Asserted unconditionally (rw-upload-store-offthread landed): the upload's database write runs in the upload store's worker
+  // and its form is parsed in the multipart worker, so a bystander is answered while a 25 MiB upload is saved.
+  assert(worst < 1500, `a bystander waited ${worst.toFixed(0)} ms`);
   // over the upload cap: 413 (the multipart body of a file just over 32 MiB), refused from its length
   const form2 = new FormData();
   form2.append("file", new Blob([new Uint8Array(33 * MiB)]), "too-big.pdf");
