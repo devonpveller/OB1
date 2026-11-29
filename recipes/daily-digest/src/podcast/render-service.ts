@@ -87,7 +87,7 @@ export class RenderService {
       const voice = this.#d.voice ?? voiceAndArchive;
       const v = await voice(transcript, team, {
         ownerSub: owner, requesterSub: owner, shared: false, requestId: id,
-        slug: personal ? "episode" : String(row.title ?? transcript.title), private: personal, notes: kind.notes === true,
+        slug: personal ? "episode" : String(row.title ?? transcript.title), private: personal, notes: kind.notes,
         meta: { input_kind: kind.id },
       }, { cache: this.#d.cache, concurrency: this.#d.concurrency, ffmpeg: this.#d.ffmpeg, archive: this.#d.archive, store: this.#d.store, log });
       await this.#d.store.updateRequest(id, { state: "done", episode_id: v.episodeRowId });

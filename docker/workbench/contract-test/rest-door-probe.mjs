@@ -179,7 +179,7 @@ async function casePositive() {
     // rwr-voices-last-episode (slot 770): the render service stores the notes on the owner's own presenter row, exactly as
     // PresenterStore.setLastEpisodeNotes sends it (PATCH ?id=eq.&owner_sub=eq., return=minimal). AS ob_rest_podcast, with its token.
     ...(cat.hasLastEpisode ? [["last-episode notes", "PATCH", `/podcast_presenters?id=eq.lab-presenter&owner_sub=eq.${S.owner}`,
-      { last_episode_notes: "In \"Lab\" you said: hello", last_episode_notes_at: new Date().toISOString(), last_episode_id: "lab-ep" }, { prefer: "return=minimal" }]] : []),
+      { last_episode_notes: "In \"Lab\" you said: hello", last_episode_notes_at: new Date().toISOString(), last_episode_id: "lab-ep", last_episode_kind: "topic" }, { prefer: "return=minimal" }]] : []),
     ...(RED ? [] : [["setting", "POST", "/rpc/rest_setting_get", { p_key: "podcast.team" }]]),
   ]);
   if (cat.hasLastEpisode) {

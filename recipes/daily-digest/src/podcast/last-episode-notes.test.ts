@@ -59,9 +59,9 @@ const teamRow = (presenters: Record<string, unknown>[]) => [{
 
 Deno.test("the store reads the notes only of the caller's OWN presenters (a shared presenter of someone else's never carries them)", async () => {
   const rest = restWith(teamRow([
-    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "mine" },
-    { id: "pb", name: "Jamie", owner_sub: "someone-else", last_episode_notes: "theirs" },
-    { id: "pc", name: "Kim", last_episode_notes: "no owner on the row" },
+    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "mine", last_episode_kind: "topic" },
+    { id: "pb", name: "Jamie", owner_sub: "someone-else", last_episode_notes: "theirs", last_episode_kind: "topic" },
+    { id: "pc", name: "Kim", last_episode_notes: "no owner on the row", last_episode_kind: "topic" },
   ]));
   const t = (await new PresenterStore("http://rest.invalid", rest.f).team("me", "t1"))!;
   assertEquals(t.presenters.map((p) => p.lastEpisodeNotes), ["mine", undefined, undefined]);
@@ -77,7 +77,7 @@ Deno.test("a database with slot 560 but not 770 is still read with the 560 field
 
 Deno.test("setLastEpisodeNotes writes only a row of the given owner", async () => {
   const rest = restWith([{ id: "pa" }]);
-  await new PresenterStore("http://rest.invalid", rest.f).setLastEpisodeNotes("me", "pa", "text", "ep-1");
+  await new PresenterStore("http://rest.invalid", rest.f).setLastEpisodeNotes("me", "pa", "text", "ep-1", "digest");
   const [m, ...u] = rest.seen[0].split(" ");
   assertEquals(m, "PATCH");
   const url = u.join(" ");
@@ -88,27 +88,27 @@ Deno.test("after an episode: the owner's presenters with a turn get notes; a sha
   const calls: unknown[][] = [];
   const store = { setLastEpisodeNotes: (...a: unknown[]) => (calls.push(a), Promise.resolve()) } as unknown as PresenterStore;
   const tr = { title: "Rates", turns: TURNS };
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: "topic" }, () => {});
   assertEquals(calls.map((c) => [c[0], c[1], c[3]]), [["me", "pa", "ep-1"], ["me", "pb", "ep-1"]]);
   assertStringIncludes(String(calls[0][2]), "Rates held steady");
   calls.length = 0;
   // FU1: an episode from personal material (private), or one that did not declare its material non-personal (no `notes`: the
   // daily digest, a migration), records nothing
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true, private: true }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: "topic", private: true }, () => {});
   await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1" }, () => {});
   assertEquals(calls.length, 0);
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: true, episodeId: "ep-1", notes: true }, () => {});
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: null, notes: true }, () => {});
-  await recordLastEpisodeNotes(null, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: true, episodeId: "ep-1", notes: "topic" }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: null, notes: "topic" }, () => {});
+  await recordLastEpisodeNotes(null, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: "topic" }, () => {});
   assertEquals(calls.length, 0);
   const logs: string[] = [];
   const bad = { setLastEpisodeNotes: () => Promise.reject(new Error("secret title Rates")) } as unknown as PresenterStore;
-  await recordLastEpisodeNotes(bad, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, (m) => logs.push(m));
+  await recordLastEpisodeNotes(bad, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: "topic" }, (m) => logs.push(m));
   assert(logs.length > 0 && logs.every((l) => !l.includes("Rates") && !l.includes("secret")), "the log line carries no text of the episode");
   // FU3: a refused write shows its HTTP status and nothing else of the error (a 403 from the door: slot 450 not re-run after 770)
   const refused: string[] = [];
   const door = { setLastEpisodeNotes: () => Promise.reject(new Error("PostgREST PATCH podcast_presenters: 403 {\"message\":\"permission denied secret Rates\"}")) } as unknown as PresenterStore;
-  await recordLastEpisodeNotes(door, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, (m) => refused.push(m));
+  await recordLastEpisodeNotes(door, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: "topic" }, (m) => refused.push(m));
   assertEquals(refused[0], "[podcast-audio] notes from last episode were not stored (403)");
   assert(refused.every((l) => !l.includes("secret") && !l.includes("Rates")));
 });
@@ -116,8 +116,8 @@ Deno.test("after an episode: the owner's presenters with a turn get notes; a sha
 Deno.test("notesOpts: only a request that declares non-personal material and is not private records notes", () => {
   const base = { ownerSub: "me", shared: false, slug: "s" };
   assertEquals(notesOpts(base, "e").notes, undefined);
-  assertEquals(notesOpts({ ...base, notes: true, private: true }, "e").private, true);
-  assertEquals(notesOpts({ ...base, notes: true }, "e").notes, true);
+  assertEquals(notesOpts({ ...base, notes: "topic", private: true }, "e").private, true);
+  assertEquals(notesOpts({ ...base, notes: "topic" }, "e").notes, "topic");
 });
 
 // FU / tester D1 m3: the voicing step itself calls recordLastEpisodeNotes (dropping the call must be red WITHOUT the lab).
@@ -141,11 +141,38 @@ Deno.test("voiceAndArchive stores the notes of a non-personal episode on the own
       });
       return writes.map((w) => [w[0], w[1], w[3]]);
     };
-    assertEquals(await run({ notes: true }), [["me", "pa", "ep-77"], ["me", "pb", "ep-77"]]);
+    assertEquals(await run({ notes: "topic" }), [["me", "pa", "ep-77"], ["me", "pb", "ep-77"]]);
     assertEquals(await run({}), [], "a request that did not opt in records none");
-    assertEquals(await run({ notes: true, private: true }), [], "a private episode records none");
-    assertEquals(await run({ notes: true, shared: true }), [], "a shared episode records none");
+    assertEquals(await run({ notes: "topic", private: true }), [], "a private episode records none");
+    assertEquals(await run({ notes: "topic", shared: true }), [], "a shared episode records none");
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+// Operator 2026-11-29: digests MAY leave notes, but notes that came from a digest episode feed ONLY a later daily digest (private,
+// local model, never shareable). Notes record the kind of episode they came from; every other reader fails closed.
+Deno.test("the notes' kind decides who reads them: topic notes feed every reader, digest notes only the digest, an unknown kind nobody", async () => {
+  const rows = teamRow([
+    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "from a topic", last_episode_kind: "topic" },
+    { id: "pb", name: "Jamie", owner_sub: "me", last_episode_notes: "from a digest", last_episode_kind: "digest" },
+    { id: "pc", name: "Kim", owner_sub: "me", last_episode_notes: "kind unknown", last_episode_kind: "" },
+    { id: "pd", name: "Lee", owner_sub: "me", last_episode_notes: "no kind column at all" },
+  ]);
+  const read = async (opts?: { forDigest?: boolean }) =>
+    (await new PresenterStore("http://rest.invalid", restWith(rows).f).team("me", "t1", opts))!.presenters.map((p) => p.lastEpisodeNotes);
+  assertEquals(await read(), ["from a topic", undefined, undefined, undefined], "a workbench render reads topic notes only");
+  assertEquals(await read({ forDigest: false }), ["from a topic", undefined, undefined, undefined]);
+  assertEquals(await read({ forDigest: true }), ["from a topic", "from a digest", undefined, undefined], "the digest reads topic and digest notes");
+});
+
+Deno.test("setLastEpisodeNotes stores the kind of episode with the notes, on the owner's row", async () => {
+  const bodies: unknown[] = [];
+  const f = ((_u: string | URL | Request, init?: RequestInit) => (bodies.push(JSON.parse(String(init?.body))), Promise.resolve(new Response(null, { status: 204 })))) as typeof fetch;
+  await new PresenterStore("http://rest.invalid", f).setLastEpisodeNotes("me", "pa", "text", "ep-1", "digest");
+  assertEquals((bodies[0] as Record<string, unknown>).last_episode_kind, "digest");
+  const writes: unknown[][] = [];
+  const store = { setLastEpisodeNotes: (...a: unknown[]) => (writes.push(a), Promise.resolve()) } as unknown as PresenterStore;
+  await recordLastEpisodeNotes(store, team(), { title: "Digest", turns: TURNS }, { ownerSub: "me", shared: false, episodeId: "ep-d", notes: "digest" }, () => {});
+  assertEquals(writes.map((w) => w[4]), ["digest", "digest"]);
 });

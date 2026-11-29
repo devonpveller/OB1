@@ -7,7 +7,7 @@
 import { type ArchiveWriter } from "./archive.ts";
 import { encodePcm, type Ffmpeg, NATIVE_FORMAT } from "./ffmpeg.ts";
 import { lastEpisodeNotes, type RoomTranscript, type Team } from "./presenters.ts";
-import type { PresenterStore } from "./presenter-store.ts";
+import type { NotesKind, PresenterStore } from "./presenter-store.ts";
 import { type RenderedAudio, renderTranscript } from "./renderer.ts";
 import type { SegmentCache } from "./segment-cache.ts";
 
@@ -30,9 +30,10 @@ export interface VoiceRequest {
   slug: string;
   /** rwr-episode-from: the episode starts from personal data - its title and text appear in no log line */
   private?: boolean;
-  /** rwr-voices-last-episode: the episode's material is not personal (a topic, a room transcript), so what the presenters said may
-   *  be kept as their "notes from last episode". Opt-in (fail closed): absent = no notes (the daily digest, a migration). */
-  notes?: boolean;
+  /** rwr-voices-last-episode: what the presenters said may be kept as their "notes from last episode", and what kind of episode it was
+   *  ("topic": shared-knowledge material, any later episode may read it; "digest": the owner's mail-derived digest, only a later digest
+   *  reads it). Opt-in (fail closed): absent = no notes (a migration, a personal kind, a room transcript). */
+  notes?: NotesKind;
   meta?: Record<string, unknown>;
 }
 
@@ -54,14 +55,14 @@ function slugOf(s: string): string {
  *  says nothing private. Never a shared episode. Best-effort: a failure (or a database without slot 770) never costs the
  *  episode, and the log line carries nothing of the episode. */
 export async function recordLastEpisodeNotes(
-  store: PresenterStore | null, team: Team, t: RoomTranscript, o: { ownerSub: string; shared: boolean; episodeId: string | null; private?: boolean; notes?: boolean }, log: (m: string) => void,
+  store: PresenterStore | null, team: Team, t: RoomTranscript, o: { ownerSub: string; shared: boolean; episodeId: string | null; private?: boolean; notes?: NotesKind }, log: (m: string) => void,
 ): Promise<void> {
-  if (!store || o.shared || o.private || o.notes !== true || !o.episodeId) return;
+  if (!store || o.shared || o.private || o.notes === undefined || !o.episodeId) return;
   for (const p of team.presenters) {
     const notes = lastEpisodeNotes(t.title, t.turns, p.id);
     if (notes === null) continue;
     try {
-      await store.setLastEpisodeNotes(o.ownerSub, p.id, notes, o.episodeId);
+      await store.setLastEpisodeNotes(o.ownerSub, p.id, notes, o.episodeId, o.notes);
     } catch (e) {
       // the HTTP status and nothing else of the error (a refused door write, 403, would otherwise be invisible); never episode text
       const status = /^PostgREST [A-Z]+ [a-z_]+: (\d{3}) /.exec(String((e as Error)?.message ?? ""))?.[1];

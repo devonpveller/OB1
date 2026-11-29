@@ -231,7 +231,7 @@ Deno.test({
 });
 
 Deno.test("notes from last episode: only the topic kind feeds them, and never a personal kind or the room transcript", () => {
-  const eligible = INPUT_KINDS.ids().filter((id) => INPUT_KINDS.get(id)!.notes === true);
+  const eligible = INPUT_KINDS.ids().filter((id) => INPUT_KINDS.get(id)!.notes !== undefined);
   assertEquals(eligible, ["topic"]);
   for (const id of eligible) assertEquals(INPUT_KINDS.get(id)!.personal, false);
   assertEquals(INPUT_KINDS.get("transcript")!.notes, undefined);

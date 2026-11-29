@@ -15,7 +15,11 @@ export const CAST_FIELDS = ",role,focus,stance,tone,speaking_style,system_prompt
 
 // rwr-voices-last-episode (slot 770): the text cut from the presenter's previous episode, and the row's owner (it is attached only
 // when the row is the reader's own: a shared presenter of someone else's never feeds another person's script).
-export const NOTES_FIELDS = ",last_episode_notes,owner_sub";
+export const NOTES_FIELDS = ",last_episode_notes,last_episode_kind,owner_sub";
+
+/** What the notes came from. "topic" (shared-knowledge material) may feed any later episode of the owner's; "digest" (built from the owner's
+ *  mail and links) feeds ONLY a later daily digest, which is private, written by the local model and never shareable. */
+export type NotesKind = "topic" | "digest";
 
 /** The new fields of a presenter row, only those set (a row without them - slot 560 not applied - adds nothing). */
 export function castFieldsOf(p: Row): Partial<Presenter> {
@@ -49,7 +53,9 @@ export class PresenterStore {
   }
 
   /** A team of `owner` by id or name, with its presenters in speaking order and their voices. */
-  async team(owner: string, idOrName: string): Promise<Team | null> {
+  /** `forDigest`: the caller is the daily digest, so notes that came from a digest episode are readable too. Every other caller (a
+   *  workbench render, a migration) never gets them: fail closed. */
+  async team(owner: string, idOrName: string, opts: { forDigest?: boolean } = {}): Promise<Team | null> {
     const q = encodeURIComponent(idOrName);
     const o = encodeURIComponent(owner);
     // rwr-cast-edit-api (slot 560): the presenter's new fields, read where the database has them. A database without
@@ -87,7 +93,8 @@ export class PresenterStore {
           language: String(p.language ?? "en-US"),
           voice: { id: String(v.id), route: String(v.route), voice: String(v.voice), speed: Number(v.speed) },
           ...castFieldsOf(p),
-          ...(p.owner_sub === owner && typeof p.last_episode_notes === "string" && p.last_episode_notes !== "" ? { lastEpisodeNotes: p.last_episode_notes } : {}),
+          ...(p.owner_sub === owner && typeof p.last_episode_notes === "string" && p.last_episode_notes !== "" &&
+              (p.last_episode_kind === "topic" || (opts.forDigest === true && p.last_episode_kind === "digest")) ? { lastEpisodeNotes: p.last_episode_notes } : {}),
         };
       }),
     };
@@ -128,9 +135,9 @@ export class PresenterStore {
   }
 
   /** rwr-voices-last-episode: keep `notes` on the OWNER's own presenter row (the owner_sub filter: never another person's row). */
-  async setLastEpisodeNotes(owner: string, presenterId: string, notes: string, episodeId: string): Promise<void> {
+  async setLastEpisodeNotes(owner: string, presenterId: string, notes: string, episodeId: string, kind: NotesKind): Promise<void> {
     await this.#req("PATCH", `podcast_presenters?id=eq.${encodeURIComponent(presenterId)}&owner_sub=eq.${encodeURIComponent(owner)}`,
-      { last_episode_notes: notes, last_episode_notes_at: new Date().toISOString(), last_episode_id: episodeId }, "return=minimal");
+      { last_episode_notes: notes, last_episode_notes_at: new Date().toISOString(), last_episode_id: episodeId, last_episode_kind: kind }, "return=minimal");
   }
 
   async recordEpisode(e: { ownerSub: string; shared: boolean; title: string; teamId: string; audioFormat: string; seconds: number; archiveDir: string; requestId?: string | null }): Promise<string> {

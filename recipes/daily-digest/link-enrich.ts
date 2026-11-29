@@ -1027,7 +1027,7 @@ async function loadTeam(): Promise<Team | null> {
     return null;
   }
   try {
-    const t = await presenterStore.team(RUN_OWNER, teamName);
+    const t = await presenterStore.team(RUN_OWNER, teamName, { forDigest: true }); // the digest reads digest-sourced notes too (private, local model, never shared)
     if (!t) console.warn(`[link-enrich] no team "${teamName}" in the presenter model: no audio is voiced.`);
     return t;
   } catch (err) {
@@ -1055,7 +1055,7 @@ async function generateAudio(ep: Episode, team: Team | null): Promise<Voiced | n
       const suffix = attempt > 1 ? ` (attempt ${attempt}/${AUDIO_ATTEMPTS})` : "";
       console.log(`[link-enrich] 🔊 voicing ${transcript.turns.length} turn(s) with team "${team.name}" (episode ${ep.name})${suffix}…`);
       const v = await voiceAndArchive(transcript, team, {
-        ownerSub: RUN_OWNER, requesterSub: RUN_OWNER, shared: false, slug: ep.name,
+        ownerSub: RUN_OWNER, requesterSub: RUN_OWNER, shared: false, slug: ep.name, notes: "digest",
         meta: { source: "daily-digest", episode: ep.name, episode_number: ep.number, commit: COMMIT },
       }, { cache: segmentCache, concurrency: TTS_CONCURRENCY, ffmpeg: { bin: FFMPEG_BIN }, archive: archiveWriter, store: presenterStore });
       return { done: true, value: v };

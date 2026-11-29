@@ -9,6 +9,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stubServer } from "../routine/testing.ts";
 import { INPUT_KINDS } from "./input-kinds.ts";
 import { notesOpts, recordLastEpisodeNotes, type Voiced } from "./episode-audio.ts";
+import { castBlock } from "./presenters.ts";
 import { PresenterStore } from "./presenter-store.ts";
 import { RenderService } from "./render-service.ts";
 import { makeScriptChat } from "./script-renderer.ts";
@@ -149,6 +150,55 @@ Deno.test("B1: a room-transcript episode leaves no notes; the next topic episode
     await go(12, { source: { kind: "topic", id: "x", title: "T", text: "the topic page text", items: [] } });
     assert(!prompts.at(-1)!.system.includes(TMARK), "the topic script prompt carries the transcript's marker");
     assert(!prompts.at(-1)!.system.includes("Notes from last episode"));
+  } finally {
+    await gw.close();
+  }
+});
+
+// Operator 2026-11-29: a digest episode MAY leave notes, but they feed only a later digest. A topic episode with the same presenter must
+// not read them; the next digest must.
+Deno.test("digest: a digest episode's notes reach the next digest's prompt and never a topic episode's, or another owner's", async () => {
+  const w = world();
+  const DMARK = "PLANTED-DIGEST-91d4b7";
+  const prompts: { system: string; user: string }[] = [];
+  const gw = stubServer(async (req) => {
+    const body = await req.json() as { messages: { content: string }[] };
+    prompts.push({ system: body.messages[0].content, user: body.messages[1].content });
+    return Response.json({ choices: [{ message: { role: "assistant", content: "HOST A: rates held steady this week." + String.fromCharCode(10) + "HOST B: and that matters." }, finish_reason: "stop" }] });
+  });
+  try {
+    const store = new PresenterStore("http://rest.invalid", w.fetchFn);
+    const voice = async (t: Parameters<typeof recordLastEpisodeNotes>[2], team: Parameters<typeof recordLastEpisodeNotes>[1], req: Parameters<typeof notesOpts>[0]): Promise<Voiced> => {
+      await recordLastEpisodeNotes(store, team, t, notesOpts(req, "ep-x"), () => {});
+      return { dir: "", archiveId: "", episodeRowId: "ep-x", rendered: {} as Voiced["rendered"] };
+    };
+    const svc = new RenderService({
+      store, cache: {} as never, archive: {} as never, destination: (() => Promise.resolve({})) as never, ffmpeg: { bin: "none" }, concurrency: 1, restBase: "http://rest.invalid",
+      kinds: INPUT_KINDS, voice,
+      chat: makeScriptChat({ chatApiBase: `${gw.url}/v1`, chatModel: "local-large", apiKey: "sk-chat", label: "t", attempts: 1, retryDelayMs: 0, withholdBody: true }),
+    });
+    // 1. A's daily digest is voiced (the path link-enrich takes: the request says notes: "digest")
+    const digestTeam = (await store.team(A, "ta", { forDigest: true }))!;
+    await recordLastEpisodeNotes(store, digestTeam, { title: "Daily digest", turns: [{ presenterId: "pa", text: `a mail said ${DMARK}` }, { presenterId: "pb", text: "noted" }] },
+      notesOpts({ ownerSub: A, shared: false, slug: "d", notes: "digest" }, "ep-digest"), () => {});
+    assert(String(w.presenters[0].last_episode_notes).includes(DMARK), "the digest left notes on A's presenter");
+    // 2. the NEXT DIGEST reads them (its team is read forDigest, exactly as link-enrich does)
+    assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes(DMARK), "the next digest's cast block carries the digest notes");
+    // 3. nothing else reads them: a plain read (a workbench render, a migration) and B's team with A's shared presenter
+    assert(!castBlock((await store.team(A, "ta"))!).includes(DMARK), "a non-digest read of A's own team carries the digest notes");
+    assert(!castBlock((await store.team(B, "tb", { forDigest: true }))!).includes(DMARK), "B's digest read of A's shared presenter carries A's digest notes");
+    // 4. A's topic episode with the same presenters: its script prompt never carries the digest's marker
+    const id = UUID(21);
+    w.requests.set(id, { id, state: "queued", requester_sub: A, team_id: "ta", title: "T", input: { source: { kind: "topic", id: "x", title: "T", text: "the topic page text", items: [] } } });
+    assertEquals((await svc.render({ request_id: id })).status, 202);
+    for (let i = 0; i < 300 && w.requests.get(id)!.state === "rendering"; i++) await new Promise((r) => setTimeout(r, 10));
+    assertEquals(w.requests.get(id)!.state, "done", String(w.requests.get(id)!.error));
+    assert(!prompts.at(-1)!.system.includes(DMARK), "A's topic script prompt carries the digest's marker");
+    assert(!prompts.at(-1)!.system.includes("Notes from last episode"), "the topic episode read digest notes");
+    // 5. the topic episode's own notes (shared-knowledge material) now feed both a workbench episode and the next digest
+    assert(castBlock((await store.team(A, "ta"))!).includes("rates held steady"));
+    assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes("rates held steady"));
+    assert(!castBlock((await store.team(A, "ta", { forDigest: true }))!).includes(DMARK), "the digest's notes were replaced by the later episode's");
   } finally {
     await gw.close();
   }
