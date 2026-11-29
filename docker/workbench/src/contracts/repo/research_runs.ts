@@ -15,6 +15,7 @@ import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { FOREIGN_JOB, ownerlessOwner } from "../../documents/ownership.ts";
 import { card, flow, type Who } from "../../sessions/repo.ts";
+import { claimNotPrivate } from "./private_claims.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { OWN_QUERY } from "./sessions.ts";
 
@@ -153,7 +154,7 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
   }
   const claimText = new Map<string, string>();
   if (wanted.size) {
-    const rows = await db.query<{ id: string; text: string }>(`SELECT id::text AS id, text FROM public.claims WHERE id = ANY($1::uuid[])`, [[...wanted]]);
+    const rows = await db.query<{ id: string; text: string }>(`SELECT c.id::text AS id, c.text FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${claimNotPrivate("c")}`, [[...wanted]]);
     for (const r of rows) claimText.set(r.id.toLowerCase(), r.text);
   }
   const nodes = c.card.tree.map((b) => {
