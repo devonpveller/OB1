@@ -1422,7 +1422,36 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red) { Check ($sum.Success -and [int]$sum.Groups[2].Value -eq 0) "RED: the intake integration test fails on the base ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the intake integration test ($($sum.Value))" }
+  # rw-upload-store-offthread [5u]: saving a 32 MiB upload does not hold the workbench (a bystander within 1 s), the stored bytes
+  # are the uploaded bytes (import, intake add; replace-from-upload stores none), the 25 MiB intake cap is unchanged
+  Write-Host '[5u] the upload store: a bystander during a 32 MiB save, byte identity, the intake cap'
+  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+    '-e', "INTAKE_TEST_BASE=http://$P-wb:8000", '-e', "INTAKE_TEST_KEY=$key",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/util/upload_store_lab_test.ts')
+  $clean = ($o -replace '\[[0-9;]*m', '')
+  Save 'upload-store-lab.log' ((($clean -split "`n") | Where-Object { $_ -match 'upload-store U|\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|error:|AssertionError|Values are not equal|\[Diff\]|^\s+[-+]' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match 'upload-store U|\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -gt 0) "RED: the upload store lab case fails on the base ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the upload store lab case ($($sum.Value))" }
   }
+
+  # rw-body-size-stall [5d0]: a large write body is refused 413 within a second on every write route through both doors, a body
+  # under the cap is checked in under a second, the workbench answers others meanwhile (src/middleware/body_size_lab_test.ts)
+  Write-Host '[5d0] the body size cap (every write route, both doors; a 160 KB body fast; the others served meanwhile)'
+  $o = Lab-Docker 1500 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vault}:/vault",
+    '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro",
+    '-e', "BODY_BASE=http://$P-wb:8000", '-e', "BODY_VIEWER=http://$P-viewer:8080", '-e', "DOCS_TEST_KEY=$key",
+    '-e', "DB_HOST=$db", '-e', 'DB_USER=postgres', '-e', "DB_PASSWORD=$pw", '-e', 'WIKI_GIT_DIR=/vault', '-e', 'OPEN_BRAIN_URL=http://openbrain-rest', '-e', "OPEN_BRAIN_REST_TOKEN=$(& $tok 'WIKI')",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/middleware/body_size_lab_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  Save 'body-size-lab-full.log' $clean
+  Save 'body-size-lab.log' ((($clean -split "`n") | Where-Object { $_ -match '^body-size|^\s+(workbench|viewer) |\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|AssertionError' }) -join "`n")
+  foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^body-size|^\s+(workbench|viewer) |\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -gt 0) "RED: the body size lab case fails on the base ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "the body size lab case ($($sum.Value))" }
 
   # round 2 (tester attempt 1 F1-F6): the route-wide isolation sweep, LAST (it calls mutating routes
   # with user B's ids as user A). Its route table is the router's own (src/app.ts, imported in the test
