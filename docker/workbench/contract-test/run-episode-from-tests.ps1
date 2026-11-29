@@ -280,6 +280,42 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed(?: \| (\d+) ignored)?').Match($clean)
   Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 1 -and (-not $sum.Groups[4].Success -or $sum.Groups[4].Value -eq '0')) "the render test: five kinds voiced, private, share step end to end, none ignored ($($sum.Value))"
 
+  Write-Host '[5d] rwr-episode-cloud-tag Case 9: slot 761 in a real database (apply twice, check, functions as ob_workbench, revert, re-apply)'
+  foreach ($f in @('init-episode-cloud-tag.sql', 'check-episode-cloud-tag.sql', 'revert-episode-cloud-tag.sql')) { $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/$f" }
+  $null = Dk cp (Join-Path $ct 'episode-cloud-tag-case9.sql') "${db}:/tmp/c9.sql"
+  function C9Check([string]$when) {
+    $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -q -v ON_ERROR_STOP=1 -f /tmp/check-episode-cloud-tag.sql
+    $rows = @(($o -split "`n") | Where-Object { $_ -match '\|[tf]\s*$' })
+    $bad = @($rows | Where-Object { $_ -match '\|f\s*$' })
+    Check (($script:rc -eq 0) -and $rows.Count -ge 7 -and $bad.Count -eq 0) "the check file: every rule, all t ($when; $($rows.Count) rows, $($bad.Count) f)"
+    if ($bad.Count) { Save "c9-check-$when.log" $o }
+  }
+  C9Check 'after initdb'
+  $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-episode-cloud-tag.sql
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'init-episode-cloud-tag.sql applies a second time (idempotent)'
+  C9Check 'after second apply'
+  $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/c9.sql
+  Save 'c9-case9.log' $o
+  $c9ok = @(($o -split "`n") | Where-Object { $_ -match 'C9 ok:' }).Count
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'C9 FAIL') -and $c9ok -ge 25) "Case 9 assertions: $c9ok ok, none failed (the functions as ob_workbench, refused to the other roles, the record table closed, unshare takes back only its own)"
+  C9Check 'after Case 9'
+  # revert: functions and table go, tags stay; twice; then apply again
+  $null = Psql $db 'UPDATE public.ideas SET metadata = metadata || jsonb_build_object(''share'', ''cloud'') WHERE id = ''c9000000-0000-4000-8000-0000000000b1'''
+  $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-episode-cloud-tag.sql
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'revert-episode-cloud-tag.sql runs'
+  $gone = Psql $db "SELECT (to_regprocedure('public.episode_cloud_state(text,jsonb)') IS NULL AND to_regprocedure('public.episode_cloud_tag(text,uuid,jsonb)') IS NULL AND to_regprocedure('public.episode_cloud_untag(text,uuid)') IS NULL AND to_regclass('public.podcast_episode_cloud_tags') IS NULL)"
+  Check ($gone -eq 't') 'revert dropped the three functions and the record table'
+  $stay = Psql $db "SELECT count(*) FROM (SELECT 1 FROM public.ideas WHERE id = 'c9000000-0000-4000-8000-0000000000b1' AND metadata ->> 'share' = 'cloud' UNION ALL SELECT 1 FROM public.inlet_private_claims WHERE id = 'c9000000-0000-4000-8000-0000000000a3' AND metadata ->> 'share' = 'cloud') x"
+  Check ($stay -eq '2') 'revert left the written cloud tags in place (2 of 2)'
+  $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-episode-cloud-tag.sql
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'revert-episode-cloud-tag.sql runs again (idempotent)'
+  $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-episode-cloud-tag.sql
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'init-episode-cloud-tag.sql applies again after the revert'
+  C9Check 'after re-apply'
+  # the planted rows exist already (primary keys): the re-apply proof is the functions answering again, as ob_workbench
+  $again = Psql $db 'SET ROLE ob_workbench; SELECT count(*) FROM public.episode_cloud_state(''c9-a'', jsonb_build_array(jsonb_build_object(''type'', ''idea'', ''id'', ''c9000000-0000-4000-8000-0000000000b1'')))'
+  Check ($again -match '1') 'after the re-apply the functions answer as ob_workbench'
+
   Write-Host '[5c] the planted markers are in no log of the lab'
   $markerFile = Join-Path $outDir 'markers.txt'
   $markers = @()

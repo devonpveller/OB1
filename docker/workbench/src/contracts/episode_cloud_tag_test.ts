@@ -6,7 +6,7 @@
 //   C4 nothing unlisted / foreign   C5 kinds that cannot carry the tag are listed   C6 unshare: only what this share added
 //   C7 a mismatch refuses the share   C8 stale digest   C9 slot absent degrades honestly   C10 one door tags
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { fromFileUrl } from "jsr:@std/path@1";
+import { fileURLToPath as fromFileUrl } from "node:url";
 import { disclosureHash, item } from "./logic/episode_inputs.ts";
 import { setShared, sharePreview } from "./repo/podcasts.ts";
 import type { Db } from "./db.ts";
