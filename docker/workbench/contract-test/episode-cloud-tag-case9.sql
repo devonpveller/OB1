@@ -4,6 +4,7 @@
 \set ON_ERROR_STOP on
 CREATE SCHEMA IF NOT EXISTS c9h;
 GRANT USAGE ON SCHEMA c9h TO PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA c9h GRANT EXECUTE ON FUNCTIONS TO PUBLIC;
 CREATE OR REPLACE FUNCTION c9h.ok(p_cond BOOLEAN, p_what TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
   IF p_cond IS NOT TRUE THEN RAISE EXCEPTION 'C9 FAIL: %', p_what; END IF;
@@ -14,6 +15,8 @@ BEGIN
   BEGIN EXECUTE p_sql; EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'C9 ok: refused (42501): %', p_what; RETURN; END;
   RAISE EXCEPTION 'C9 FAIL: not refused: %', p_what;
 END $$;
+
+GRANT EXECUTE ON FUNCTION c9h.ok(BOOLEAN, TEXT), c9h.refused(TEXT, TEXT) TO PUBLIC;
 
 -- plant
 INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub) VALUES

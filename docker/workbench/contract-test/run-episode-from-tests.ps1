@@ -313,7 +313,7 @@ try {
   Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'init-episode-cloud-tag.sql applies again after the revert'
   C9Check 'after re-apply'
   # the planted rows exist already (primary keys): the re-apply proof is the functions answering again, as ob_workbench
-  $again = Psql $db 'SET ROLE ob_workbench; SELECT count(*) FROM public.episode_cloud_state(''c9-a'', jsonb_build_array(jsonb_build_object(''type'', ''idea'', ''id'', ''c9000000-0000-4000-8000-0000000000b1'')))'
+  $again = Psql $db 'SET ROLE ob_workbench; SELECT count(*) FROM public.episode_cloud_state(''c9-b'', jsonb_build_array(jsonb_build_object(''type'', ''idea'', ''id'', ''c9000000-0000-4000-8000-0000000000b1'')))'
   Check ($again -match '1') 'after the re-apply the functions answer as ob_workbench'
 
   Write-Host '[5c] the planted markers are in no log of the lab'
