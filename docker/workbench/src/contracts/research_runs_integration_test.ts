@@ -257,6 +257,48 @@ t("R9 the ownerless default subject is never shown a root job that researches AN
   assertEquals((await call(B, "GET", `${P}?view=all`)).text.includes(M_IDEA_Q), false);
 });
 
+t("R11 (review 1 R1) the default subject is never shown ANOTHER person's job by the codebase's whole FOREIGN_JOB rule: report-owner stamp, refinery inlet, document inlet - not listed, 404 on detail, document and archive, marker nowhere", async () => {
+  if (!DS_BASE || !DS_SUB) throw new Error("R11 needs RUNS_TEST_DS_BASE and RUNS_TEST_DS_SUB (a workbench with WORKSPACE_DEFAULT_SUB set)");
+  const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (title, owner_sub) VALUES ($1, $2) RETURNING id::text AS id`, [`idea R11 of ${B}`, B]))[0].id;
+  const shapes: { name: string; job: string; marker: string }[] = [];
+  const plant = async (name: string, inlet: Record<string, string> | null, stamp: boolean) => {
+    const job = crypto.randomUUID();
+    const marker = `R11-${name}-${rnd()}`;
+    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, progress, caller, inlet_ref, started_at, finished_at)
+               VALUES ($1, 'done', 'owui', $2, $3::jsonb, '{"phase":"done"}', 'owui-tool', $4::jsonb, now(), now())`,
+      [job, `${marker}-question`, JSON.stringify({ synthesis: `${marker}-synthesis` }), inlet ? JSON.stringify(inlet) : null]);
+    await sql(`DELETE FROM public.research_prompts WHERE job_id = $1`, [job]); // no prompt row, a non-derived root
+    if (stamp) {
+      await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary, research_job_id) VALUES ($1::uuid, 1, $2, $3)`, [idea, `${marker}-rev`, job]);
+    }
+    shapes.push({ name, job, marker });
+  };
+  await plant("report-owner", null, true); // (a) refinery_id NULL; bob's idea revision stamped with the job
+  await plant("refinery-inlet", { kind: "refinery", id: idea }, false); // (b)
+  await plant("document-inlet", { kind: "document", id: `documents/${B}/R11-${rnd()}.md` }, false); // (c) bob's document
+  const headers = { "x-brain-key": KEY, [SUB_HEADER]: DS_SUB };
+  const seen: string[] = [];
+  const get = async (m: string, path: string) => {
+    const r = await fetch(`${DS_BASE}${path}`, { method: m, headers });
+    const tx = await r.text();
+    seen.push(tx);
+    return { status: r.status, tx };
+  };
+  const list = await get("GET", `${P}?view=all`);
+  assertEquals(list.status, 200, list.tx);
+  const docsBefore = (await get("GET", "/workbench/contract/documents?limit=200")).tx;
+  for (const sh of shapes) {
+    assertEquals(list.tx.includes(sh.job) || list.tx.includes(sh.marker), false, `${sh.name}: not listed`);
+    assertEquals((await get("GET", `${P}/${sh.job}`)).status, 404, `${sh.name}: detail`);
+    assertEquals((await get("POST", `${P}/${sh.job}/document`)).status, 404, `${sh.name}: document`);
+    assertEquals((await get("POST", `${P}/${sh.job}/archive`)).status, 404, `${sh.name}: archive`);
+    assertEquals((await get("POST", `${P}/${sh.job}/unarchive`)).status, 404, `${sh.name}: unarchive`);
+  }
+  const docsAfter = (await get("GET", "/workbench/contract/documents?limit=200")).tx;
+  for (const sh of shapes) assertEquals(seen.some((x) => x.includes(sh.marker)), false, `${sh.name}: the marker is in no response`);
+  assertEquals(docsAfter, docsBefore, "no document was written");
+});
+
 t("R10 run_view_archive refuses, in SQL, a started run that is another person's (hand-back) and a derived run nobody here started", async () => {
   // JA2 is A's started (derived) run: only A's hand-back owns it
   assertEquals((await sql(`SELECT public.run_view_archive($1, $2::uuid) AS ok`, [B, JA2]))[0].ok, false, "B cannot archive A's started run");

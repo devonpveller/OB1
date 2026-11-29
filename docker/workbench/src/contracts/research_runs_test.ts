@@ -9,6 +9,7 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import type { Db } from "./db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
+import { FOREIGN_JOB } from "../documents/ownership.ts";
 import { OWN_QUERY } from "./repo/sessions.ts";
 import { countsOf, groupOf, listRuns, OWN_RUNS_SQL, reportAsDocument, reportOf, type RunRow, setArchived } from "./repo/research_runs.ts";
 import { Conflict, NotFound } from "./repo/lifecycle.ts";
@@ -67,9 +68,10 @@ Deno.test("fix round 1 (case 4): a run's question is read through OWN_QUERY, and
   const q = flat(OWN_QUERY("j", "$1", { sub: "", key: "" } as never, "$1"));
   assert(flat(OWN_RUNS_SQL).includes(`${q} AS question`), "the selected question IS the shared rule's text, not a copy");
   assert(!/j\.query/.test(OWN_RUNS_SQL.replace(q, "")), "no raw j.query outside the rule");
-  assert(/FOREIGN_IDEA|public\.ideas own_i/.test(OWN_RUNS_SQL) && /own_i\.owner_sub <> \$1/.test(OWN_RUNS_SQL), "the foreign-idea arm");
   const ownerless = OWN_RUNS_SQL.slice(OWN_RUNS_SQL.indexOf("$2::text = $1"));
-  assert(/NOT EXISTS \(SELECT 1 FROM public\.ideas own_i WHERE own_i\.id::text = \(j\.refinery_id\)::text AND own_i\.owner_sub <> \$1\)/.test(ownerless), "the ownerless arm excludes another owner's idea research");
+  // review 1 R1: the ownerless arm applies the codebase's ONE foreign-job rule (no admin exemption), not a narrower copy
+  assert(flat(ownerless).includes(`NOT ${flat(FOREIGN_JOB("j", "$1", "$5"))}`), "the ownerless arm is NOT FOREIGN_JOB(j, sub, key)");
+  assert(/research_job_report_owner\(j\.id\)/.test(ownerless) && /inlet_ref ->> 'kind' = 'refinery'/.test(ownerless) && /user_document_listings/.test(ownerless), "report owner, refinery inlet and document inlet are all in it");
   assert(!/r\.query/.test(src("repo/research_runs.ts")), "the row shaper reads the already-filtered column");
 });
 

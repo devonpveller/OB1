@@ -13,7 +13,7 @@
 //     claims have their own owner-only read, contract/private/claims).
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { FOREIGN_IDEA, ownerlessOwner } from "../../documents/ownership.ts";
+import { FOREIGN_JOB, ownerlessOwner } from "../../documents/ownership.ts";
 import { card, flow, type Who } from "../../sessions/repo.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { OWN_QUERY } from "./sessions.ts";
@@ -52,7 +52,7 @@ export function countsOf(rows: RunRow[]): RunCounts {
 // request's admin flag only widens the steer-text arm, so the narrowest (non-admin) viewer is used.
 const NOT_ADMIN = { sub: "", key: "" } as Who;
 
-// The caller's own root runs. $1 = the subject, $2 = the ownerless owner (null when there is none), $3 = a job id or null.
+// The caller's own root runs. $1 = the subject, $2 = the ownerless owner (null when there is none), $3 = a job id or null, $4 = the limit, $5 = the caller's directory key.
 export const OWN_RUNS_SQL = `
   SELECT j.id::text AS id, j.status, ${OWN_QUERY("j", "$1", NOT_ADMIN, "$1")} AS question, j.boundary ->> 'topic' AS topic, j.created_at, j.finished_at,
          (SELECT count(*) FROM public.research_jobs c WHERE c.root_job_id = j.id)::int AS branches,
@@ -65,8 +65,9 @@ export const OWN_RUNS_SQL = `
           OR EXISTS (SELECT 1 FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id)
           OR ($2::text IS NOT NULL AND $2::text = $1 AND j.request_kind <> 'derived'
               AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)
-              -- the research of ANOTHER owner's idea is theirs, even with no prompt row (never listed, never read)
-              AND NOT ${FOREIGN_IDEA("j.refinery_id", "$1")}))
+              -- ANOTHER person's job is theirs, even with no prompt row (never listed, never read): the codebase's one rule
+              -- (FOREIGN_JOB: refinery_id, report owner, refinery / document inlet), with no admin exemption
+              AND NOT ${FOREIGN_JOB("j", "$1", "$5")}))
    ORDER BY j.created_at DESC, j.id
    LIMIT $4`;
 
@@ -81,7 +82,7 @@ const shape = (r: Raw): RunRow => ({
 });
 
 async function ownRuns(db: Db, who: Identity, id: string | null, limit: number): Promise<RunRow[]> {
-  const rows = await db.query<Raw>(OWN_RUNS_SQL, [who.sub, ownerlessOwner(), id, limit]);
+  const rows = await db.query<Raw>(OWN_RUNS_SQL, [who.sub, ownerlessOwner(), id, limit, who.key]);
   return rows.map(shape);
 }
 
@@ -94,6 +95,14 @@ export async function listRuns(db: Db, who: Identity, view: "active" | "archived
 
 export async function ownRun(db: Db, who: Identity, id: string): Promise<RunRow | null> {
   return (await ownRuns(db, who, id, 1))[0] ?? null;
+}
+
+/** ownRun, and not a job the sessions read calls foreign (defence in depth: a foreign run is a 404 for every call). */
+async function ownRunOpen(db: Db, who: Identity, id: string): Promise<RunRow | null> {
+  const run = await ownRun(db, who, id);
+  if (!run) return null;
+  const c = await card(db, id, who as Who, "");
+  return !c || c.foreign ? null : run;
 }
 
 interface JobResult { id: string; result: Record<string, unknown> | null }
@@ -127,7 +136,7 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
   const run = await ownRun(db, who, id);
   if (!run) return null;
   const c = await card(db, id, who as Who, owui);
-  if (!c) return null;
+  if (!c || c.foreign) return null; // defence in depth: a foreign job is a 404 like a missing one
   const results = new Map((await treeResults(db, id, who.sub)).map((r) => [r.id, r.result]));
   const fl = await flow(db, id, who as Who);
   const byJob = new Map<string, { url: string; title: string | null; stages: string[] }[]>();
@@ -178,7 +187,7 @@ export function reportOf(result: Record<string, unknown> | null): string {
 }
 
 export async function setArchived(db: Db, who: Identity, id: string, archived: boolean) {
-  const run = await ownRun(db, who, id);
+  const run = await ownRunOpen(db, who, id);
   if (!run) throw new NotFound(NO_RUN);
   const rows = await db.query<{ ok: boolean }>(
     archived ? `SELECT public.run_view_archive($1, $2::uuid) AS ok` : `SELECT public.run_view_unarchive($1, $2::uuid) AS ok`, [who.sub, id]);
@@ -197,7 +206,7 @@ const titleOf = (q: string) => {
 
 /** The run's report as a new document in the caller's own folder. Nothing but the document file and its own listing is written. */
 export async function reportAsDocument(db: Db, seam: DocSeam, who: Identity, id: string) {
-  const run = await ownRun(db, who, id);
+  const run = await ownRunOpen(db, who, id);
   if (!run) throw new NotFound(NO_RUN);
   if (!seam.createOwnDocument) throw new Unavailable("documents are not available here");
   const res = (await treeResults(db, id, who.sub)).find((r) => r.id === id)?.result ?? null;
