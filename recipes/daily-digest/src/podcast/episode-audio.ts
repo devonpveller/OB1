@@ -61,7 +61,7 @@ export async function recordLastEpisodeNotes(
 ): Promise<void> {
   if (!store || o.shared || o.private || o.notes === undefined || !o.episodeId) return;
   for (const p of team.presenters) {
-    const notes = lastEpisodeNotes(t.title, t.turns, p.id, o.notes === "digest" ? o.open : undefined);
+    const notes = lastEpisodeNotes(t.title, t.turns, p.id, o.notes === "digest" ? o.open : undefined, o.notes === "digest");
     if (notes === null) continue;
     try {
       await store.setLastEpisodeNotes(o.ownerSub, p.id, notes, o.episodeId, o.notes);

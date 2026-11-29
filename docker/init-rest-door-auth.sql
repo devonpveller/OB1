@@ -421,12 +421,14 @@ INSERT INTO _rda_door (role_name, kind, object, privs, slot) VALUES
   -- inlet_subject_ok (470's owner CHECK) reaches a writer through the CHECK generator below - a pure predicate.
   -- rwr-voices-last-episode (slot 770): the render service stores "notes from last episode" on the OWNER's own presenter row after
   -- an episode (PresenterStore.setLastEpisodeNotes: PATCH podcast_presenters?id=eq.&owner_sub=eq., return=minimal). UPDATE of
-  -- exactly those four columns (the filter reads id and owner_sub under the table SELECT above); no other column of the table.
+  -- exactly those six columns (the filter reads id and owner_sub under the table SELECT above); no other column of the table.
   -- Live: re-run this file after slot 770.
   ('ob_rest_podcast', 'column', 'podcast_presenters.last_episode_notes',    'UPDATE', 770),
   ('ob_rest_podcast', 'column', 'podcast_presenters.last_episode_notes_at', 'UPDATE', 770),
   ('ob_rest_podcast', 'column', 'podcast_presenters.last_episode_id',       'UPDATE', 770),
-  ('ob_rest_podcast', 'column', 'podcast_presenters.last_episode_kind',     'UPDATE', 770),
+  ('ob_rest_podcast', 'column', 'podcast_presenters.last_digest_notes',     'UPDATE', 770),   -- the daily digest's own slot
+  ('ob_rest_podcast', 'column', 'podcast_presenters.last_digest_notes_at',  'UPDATE', 770),
+  ('ob_rest_podcast', 'column', 'podcast_presenters.last_digest_id',        'UPDATE', 770),
 
 -- == the import scripts (google-activity-import, chatgpt-conversation-import: host CLIs the operator runs; slot 470) ====
   -- the token carries sub = the import's owner (mint -Import): slot 470's guard lets a door caller write only rows

@@ -59,9 +59,9 @@ const teamRow = (presenters: Record<string, unknown>[]) => [{
 
 Deno.test("the store reads the notes only of the caller's OWN presenters (a shared presenter of someone else's never carries them)", async () => {
   const rest = restWith(teamRow([
-    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "mine", last_episode_kind: "topic" },
-    { id: "pb", name: "Jamie", owner_sub: "someone-else", last_episode_notes: "theirs", last_episode_kind: "topic" },
-    { id: "pc", name: "Kim", last_episode_notes: "no owner on the row", last_episode_kind: "topic" },
+    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "mine" },
+    { id: "pb", name: "Jamie", owner_sub: "someone-else", last_episode_notes: "theirs" },
+    { id: "pc", name: "Kim", last_episode_notes: "no owner on the row" },
   ]));
   const t = (await new PresenterStore("http://rest.invalid", rest.f).team("me", "t1"))!;
   assertEquals(t.presenters.map((p) => p.lastEpisodeNotes), ["mine", undefined, undefined]);
@@ -152,29 +152,38 @@ Deno.test("voiceAndArchive stores the notes of a non-personal episode on the own
 
 // Operator 2026-11-29: digests MAY leave notes, but notes that came from a digest episode feed ONLY a later daily digest (private,
 // local model, never shareable). Notes record the kind of episode they came from; every other reader fails closed.
-Deno.test("the notes' kind decides who reads them: topic notes feed every reader, digest notes only the digest, an unknown kind nobody", async () => {
+
+Deno.test("two slots: topic notes feed every reader; the digest reads its own slot FIRST and then the topic notes; nobody else reads the digest slot", async () => {
   const rows = teamRow([
-    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "from a topic", last_episode_kind: "topic" },
-    { id: "pb", name: "Jamie", owner_sub: "me", last_episode_notes: "from a digest", last_episode_kind: "digest" },
-    { id: "pc", name: "Kim", owner_sub: "me", last_episode_notes: "kind unknown", last_episode_kind: "" },
-    { id: "pd", name: "Lee", owner_sub: "me", last_episode_notes: "no kind column at all" },
+    { id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "T-notes", last_digest_notes: "" },
+    { id: "pb", name: "Jamie", owner_sub: "me", last_episode_notes: "", last_digest_notes: "D-notes" },
+    { id: "pc", name: "Kim", owner_sub: "me", last_episode_notes: "T-both", last_digest_notes: "D-both" },
+    { id: "pd", name: "Lee", owner_sub: "me" },
+    { id: "pe", name: "Max", owner_sub: "someone-else", last_episode_notes: "theirs", last_digest_notes: "theirs-d" },
   ]);
   const read = async (opts?: { forDigest?: boolean }) =>
     (await new PresenterStore("http://rest.invalid", restWith(rows).f).team("me", "t1", opts))!.presenters.map((p) => p.lastEpisodeNotes);
-  assertEquals(await read(), ["from a topic", undefined, undefined, undefined], "a workbench render reads topic notes only");
-  assertEquals(await read({ forDigest: false }), ["from a topic", undefined, undefined, undefined]);
-  assertEquals(await read({ forDigest: true }), ["from a topic", "from a digest", undefined, undefined], "the digest reads topic and digest notes");
+  assertEquals(await read(), ["T-notes", undefined, "T-both", undefined, undefined], "a workbench render reads the topic slot only");
+  assertEquals(await read({ forDigest: false }), ["T-notes", undefined, "T-both", undefined, undefined]);
+  assertEquals(await read({ forDigest: true }), ["T-notes", "D-notes", "D-both / T-both", undefined, undefined], "the digest reads digest notes first, then topic notes");
+  const long = teamRow([{ id: "pa", name: "Alex", owner_sub: "me", last_episode_notes: "t".repeat(900), last_digest_notes: "d".repeat(500) }]);
+  const t = (await new PresenterStore("http://rest.invalid", restWith(long).f).team("me", "t1", { forDigest: true }))!;
+  assert(t.presenters[0].lastEpisodeNotes!.length <= 1000 && t.presenters[0].lastEpisodeNotes!.startsWith("d".repeat(500)), "together within 1000, digest first");
 });
 
-Deno.test("setLastEpisodeNotes stores the kind of episode with the notes, on the owner's row", async () => {
-  const bodies: unknown[] = [];
+Deno.test("setLastEpisodeNotes writes the digest slot for a digest and the topic slot for a topic, never the other", async () => {
+  const bodies: Record<string, unknown>[] = [];
   const f = ((_u: string | URL | Request, init?: RequestInit) => (bodies.push(JSON.parse(String(init?.body))), Promise.resolve(new Response(null, { status: 204 })))) as typeof fetch;
-  await new PresenterStore("http://rest.invalid", f).setLastEpisodeNotes("me", "pa", "text", "ep-1", "digest");
-  assertEquals((bodies[0] as Record<string, unknown>).last_episode_kind, "digest");
+  const st = new PresenterStore("http://rest.invalid", f);
+  await st.setLastEpisodeNotes("me", "pa", "text", "ep-1", "digest");
+  await st.setLastEpisodeNotes("me", "pa", "text", "ep-2", "topic");
+  assertEquals(Object.keys(bodies[0]).sort(), ["last_digest_id", "last_digest_notes", "last_digest_notes_at"]);
+  assertEquals(Object.keys(bodies[1]).sort(), ["last_episode_id", "last_episode_notes", "last_episode_notes_at"]);
   const writes: unknown[][] = [];
   const store = { setLastEpisodeNotes: (...a: unknown[]) => (writes.push(a), Promise.resolve()) } as unknown as PresenterStore;
   await recordLastEpisodeNotes(store, team(), { title: "Digest", turns: TURNS }, { ownerSub: "me", shared: false, episodeId: "ep-d", notes: "digest" }, () => {});
   assertEquals(writes.map((w) => w[4]), ["digest", "digest"]);
+  assert(String(writes[0][2]).length <= 500, "digest notes are cut at 500");
 });
 
 // Operator 2026-11-29 (context): digests leave evidence gaps; later digests research them. The digest's notes carry the still-open gaps'

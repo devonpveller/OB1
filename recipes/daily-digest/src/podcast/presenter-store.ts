@@ -15,10 +15,12 @@ export const CAST_FIELDS = ",role,focus,stance,tone,speaking_style,system_prompt
 
 // rwr-voices-last-episode (slot 770): the text cut from the presenter's previous episode, and the row's owner (it is attached only
 // when the row is the reader's own: a shared presenter of someone else's never feeds another person's script).
-export const NOTES_FIELDS = ",last_episode_notes,last_episode_kind,owner_sub";
+export const NOTES_FIELDS = ",last_episode_notes,last_digest_notes,owner_sub";
 
-/** What the notes came from. "topic" (shared-knowledge material) may feed any later episode of the owner's; "digest" (built from the owner's
- *  mail and links) feeds ONLY a later daily digest, which is private, written by the local model and never shareable. */
+/** What the notes came from, and so which slot they live in. "topic" (shared-knowledge material; last_episode_*) may feed any later episode of
+ *  the owner's; "digest" (built from the owner's mail and links; its OWN slot, last_digest_*) feeds ONLY a later daily digest, which is
+ *  private, written by the local model and never shareable. A topic episode never overwrites digest notes, so a digest's open gaps survive
+ *  an episode in between. */
 export type NotesKind = "topic" | "digest";
 
 /** The new fields of a presenter row, only those set (a row without them - slot 560 not applied - adds nothing). */
@@ -30,6 +32,16 @@ export function castFieldsOf(p: Row): Partial<Presenter> {
   };
   for (const k of Object.keys(out) as (keyof Presenter)[]) if (out[k] === undefined) delete out[k];
   return out;
+}
+
+/** The notes a reader gets from a presenter row: only the reader's OWN row; the topic slot for everyone; the digest slot (first) too for the digest.
+ *  Together at most 1000 characters (the digest slot is written at 500 at most). */
+function notesOf(p: Row, owner: string, forDigest: boolean): { lastEpisodeNotes?: string } {
+  if (p.owner_sub !== owner) return {};
+  const topic = typeof p.last_episode_notes === "string" ? p.last_episode_notes : "";
+  const digest = forDigest && typeof p.last_digest_notes === "string" ? p.last_digest_notes : "";
+  const both = digest && topic ? `${digest} / ${topic.slice(0, Math.max(0, 1000 - digest.length - 3))}` : (digest || topic);
+  return both ? { lastEpisodeNotes: both } : {};
 }
 
 export class PresenterStore {
@@ -53,8 +65,8 @@ export class PresenterStore {
   }
 
   /** A team of `owner` by id or name, with its presenters in speaking order and their voices. */
-  /** `forDigest`: the caller is the daily digest, so notes that came from a digest episode are readable too. Every other caller (a
-   *  workbench render, a migration) never gets them: fail closed. */
+  /** `forDigest`: the caller is the daily digest, so the digest slot is read too, FIRST, then the topic notes. Every other caller (a
+   *  workbench render, a migration) reads the topic slot only: fail closed. */
   async team(owner: string, idOrName: string, opts: { forDigest?: boolean } = {}): Promise<Team | null> {
     const q = encodeURIComponent(idOrName);
     const o = encodeURIComponent(owner);
@@ -93,8 +105,7 @@ export class PresenterStore {
           language: String(p.language ?? "en-US"),
           voice: { id: String(v.id), route: String(v.route), voice: String(v.voice), speed: Number(v.speed) },
           ...castFieldsOf(p),
-          ...(p.owner_sub === owner && typeof p.last_episode_notes === "string" && p.last_episode_notes !== "" &&
-              (p.last_episode_kind === "topic" || (opts.forDigest === true && p.last_episode_kind === "digest")) ? { lastEpisodeNotes: p.last_episode_notes } : {}),
+          ...notesOf(p, owner, opts.forDigest === true),
         };
       }),
     };
@@ -136,8 +147,12 @@ export class PresenterStore {
 
   /** rwr-voices-last-episode: keep `notes` on the OWNER's own presenter row (the owner_sub filter: never another person's row). */
   async setLastEpisodeNotes(owner: string, presenterId: string, notes: string, episodeId: string, kind: NotesKind): Promise<void> {
+    const at = new Date().toISOString();
+    const body = kind === "digest"
+      ? { last_digest_notes: notes, last_digest_notes_at: at, last_digest_id: episodeId }
+      : { last_episode_notes: notes, last_episode_notes_at: at, last_episode_id: episodeId };
     await this.#req("PATCH", `podcast_presenters?id=eq.${encodeURIComponent(presenterId)}&owner_sub=eq.${encodeURIComponent(owner)}`,
-      { last_episode_notes: notes, last_episode_notes_at: new Date().toISOString(), last_episode_id: episodeId, last_episode_kind: kind }, "return=minimal");
+      body, "return=minimal");
   }
 
   async recordEpisode(e: { ownerSub: string; shared: boolean; title: string; teamId: string; audioFormat: string; seconds: number; archiveDir: string; requestId?: string | null }): Promise<string> {

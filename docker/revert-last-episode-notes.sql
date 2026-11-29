@@ -12,7 +12,9 @@ ALTER TABLE public.podcast_presenters
     DROP COLUMN IF EXISTS last_episode_notes,
     DROP COLUMN IF EXISTS last_episode_notes_at,
     DROP COLUMN IF EXISTS last_episode_id,
-    DROP COLUMN IF EXISTS last_episode_kind;
+    DROP COLUMN IF EXISTS last_digest_notes,
+    DROP COLUMN IF EXISTS last_digest_notes_at,
+    DROP COLUMN IF EXISTS last_digest_id;
 
 COMMIT;
 NOTIFY pgrst, 'reload schema';

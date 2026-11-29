@@ -181,7 +181,8 @@ Deno.test("digest: a digest episode's notes reach the next digest's prompt and n
     const digestTeam = (await store.team(A, "ta", { forDigest: true }))!;
     await recordLastEpisodeNotes(store, digestTeam, { title: "Daily digest", turns: [{ presenterId: "pa", text: `a mail said ${DMARK}` }, { presenterId: "pb", text: "noted" }] },
       notesOpts({ ownerSub: A, shared: false, slug: "d", notes: "digest", notesOpen: ["Open gap about OPENGAP-4471"] }, "ep-digest"), () => {});
-    assert(String(w.presenters[0].last_episode_notes).includes(DMARK), "the digest left notes on A's presenter");
+    assert(String(w.presenters[0].last_digest_notes).includes(DMARK), "the digest left notes in A's presenter's digest slot");
+    assertEquals(w.presenters[0].last_episode_notes, "", "a digest never writes the topic slot");
     // 2. the NEXT DIGEST reads them (its team is read forDigest, exactly as link-enrich does)
     assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes(DMARK), "the next digest's cast block carries the digest notes");
     assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes("Still open from that episode: Open gap about OPENGAP-4471"), "the next digest's cast block names the still-open gap");
@@ -197,10 +198,20 @@ Deno.test("digest: a digest episode's notes reach the next digest's prompt and n
     assert(!prompts.at(-1)!.system.includes(DMARK), "A's topic script prompt carries the digest's marker");
     assert(!prompts.at(-1)!.system.includes("OPENGAP-4471"), "A's topic script prompt carries the digest's open-gap title");
     assert(!prompts.at(-1)!.system.includes("Notes from last episode"), "the topic episode read digest notes");
-    // 5. the topic episode's own notes (shared-knowledge material) now feed both a workbench episode and the next digest
-    assert(castBlock((await store.team(A, "ta"))!).includes("rates held steady"));
-    assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes("rates held steady"));
-    assert(!castBlock((await store.team(A, "ta", { forDigest: true }))!).includes(DMARK), "the digest's notes were replaced by the later episode's");
+    // 5. digest -> topic -> digest: the topic episode did not overwrite the digest's slot, so the NEXT digest still reads the open gap,
+    //    digest notes first, then the topic's own notes; a plain read gets the topic notes only
+    const next = castBlock((await store.team(A, "ta", { forDigest: true }))!);
+    assert(next.includes(DMARK) && next.includes("Still open from that episode: Open gap about OPENGAP-4471"), "the second digest still carries the first digest's open gap");
+    assert(next.includes("rates held steady"), "and the topic episode's notes");
+    assert(next.indexOf(DMARK) < next.indexOf("rates held steady"), "digest notes come first");
+    const plain = castBlock((await store.team(A, "ta"))!);
+    assert(plain.includes("rates held steady") && !plain.includes(DMARK) && !plain.includes("OPENGAP-4471"), "a workbench read gets the topic notes only");
+    // 6. each digest REPLACES the previous digest's notes; its open titles come from the current ledger, so a resolved gap drops off
+    await recordLastEpisodeNotes(store, (await store.team(A, "ta", { forDigest: true }))!, { title: "Daily digest 2", turns: [{ presenterId: "pa", text: "a second digest" }, { presenterId: "pb", text: "ok" }] },
+      notesOpts({ ownerSub: A, shared: false, slug: "d2", notes: "digest", notesOpen: [] }, "ep-digest-2"), () => {});
+    const after = castBlock((await store.team(A, "ta", { forDigest: true }))!);
+    assert(after.includes("a second digest") && !after.includes(DMARK) && !after.includes("OPENGAP-4471"), "the second digest replaced the first digest's notes (the resolved gap is gone)");
+    assert(after.includes("rates held steady"), "the topic notes are still there");
   } finally {
     await gw.close();
   }
