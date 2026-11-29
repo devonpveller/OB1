@@ -210,6 +210,9 @@ export async function writeStructuredNote(input: {
     ...(input.agent ? [`agent: ${JSON.stringify(input.agent)}`] : []),
     ...(input.chat ? [`chat: ${JSON.stringify(input.chat)}`] : []),
     `notebook: ${JSON.stringify(input.notebook)}`,
+    // rw-note-legacy-owner: the writer is recorded (the tag the stored slug ends in; never the raw subject), so a note names
+    // its writer in the file itself and the legacy migration can tell it from an untagged one
+    `writer: ${await writerTag(input.authorSub ?? "")}`,
     "tags: [note, ai]",
     "---",
     "",
