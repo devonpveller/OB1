@@ -467,6 +467,25 @@ try {
     Ok ($rt -match 'function DkLong \{ Lab-Docker \(Get-LabBuildTimeoutSec\)' -and $rt -notmatch 'function DkLong \{ Lab-Docker \d') "$rn builds under Get-LabBuildTimeoutSec"
   }
 
+  # ---- T9b (rw-lab-build-timeout): no runner hard-codes an image-build bound below the shared one ----------------------
+  Write-Host '[T9b] every run-*.ps1 builds under Get-LabBuildTimeoutSec'
+  Remove-Item Env:OB1_LAB_BUILD_TIMEOUT_SEC -ErrorAction SilentlyContinue
+  $sharedBound = Get-LabBuildTimeoutSec
+  $scanned = 0
+  foreach ($rf in @(Get-ChildItem -LiteralPath $here -Filter 'run-*.ps1' | Sort-Object Name)) {
+    $scanned++
+    $lowAt = @()
+    foreach ($ln in @(Get-Content -LiteralPath $rf.FullName)) {
+      # DkLong is the runners' image-build wrapper; a build sent straight to Lab-Docker is held to the same bound
+      if ($ln -match '^\s*function\s+DkLong' -or $ln -match "Lab-Docker\s+\d+\s+@?\(?'build'") {
+        $m = [regex]::Match($ln, 'Lab-Docker\s+(\d+)')
+        if ($m.Success -and ([int]$m.Groups[1].Value -lt $sharedBound)) { $lowAt += $ln.Trim() }
+      }
+    }
+    Ok ($lowAt.Count -eq 0) "$($rf.Name) passes no literal build bound below Get-LabBuildTimeoutSec ($sharedBound s)$(if ($lowAt.Count) { ': ' + $lowAt[0] })"
+  }
+  Ok ($scanned -ge 20) "the guard scanned every run-*.ps1 ($scanned files)"
+
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
   Write-Host '[T10] Get-LabTar'
   $gitUsr = 'C:\Program Files\Git\usr\bin'

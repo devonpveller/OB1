@@ -140,8 +140,10 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $script:rc = $p.ExitCode
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
+# rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker 2400 ([string[]]$args) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
 function Run-Detached([string]$name, [string[]]$extra) {
   $o = Dk run -d --name $name --label $label --network $net @extra
   if ($script:rc -ne 0) { Fail "$name did not start: $o"; return $false }

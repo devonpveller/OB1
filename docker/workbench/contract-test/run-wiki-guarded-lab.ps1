@@ -121,6 +121,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $script:rc = $p.ExitCode
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
+# rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Dk { Lab-Docker 300 ([string[]]$args) }
 $shimCases = @(@('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', 'n'), @('run', 'x:local'), @('compose', 'up'), @('build', '-t', 'x:local', '.'))
 Check (@($shimCases | Where-Object { Test-LabDockerArgs $_ }).Count -eq $shimCases.Count) 'the lab docker shim refuses every forbidden shape'
@@ -209,7 +211,7 @@ try {
   Check ($door.Door -eq 'auth' -and $door.Tokens.ContainsKey('WIKI') -and $door.Tokens.ContainsKey('VIEWER')) 'the REST door is the authenticated one (slot 450) with lab-minted WIKI and VIEWER tokens'
   if ($door.Door -ne 'auth') { throw 'rest door' }
   $script:tokWiki = $door.Tokens['WIKI']; $script:tokViewer = $door.Tokens['VIEWER']
-  $bo = Lab-Docker 1500 @('build', '--label', $label, '--build-arg', "OB1_SHA=$(if ($Red) { $BaseSha } else { $sha })", '--build-context', "recipes=$recCtx", '-t', $viewerTag, $viewerDir)
+  $bo = Lab-Docker (Get-LabBuildTimeoutSec) @('build', '--label', $label, '--build-arg', "OB1_SHA=$(if ($Red) { $BaseSha } else { $sha })", '--build-context', "recipes=$recCtx", '-t', $viewerTag, $viewerDir)
   Save 'build-viewer.log' (($bo -split "`n") | Select-Object -Last 80 | Out-String)
   Check ($script:rc -eq 0) "$viewerTag built from $(if ($Red) { "OB1 $BaseSha" } else { 'this tree' }) (its build gate runs the renderer's node tests)"
   if ($script:rc -ne 0) { throw 'build viewer' }
