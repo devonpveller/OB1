@@ -5,8 +5,8 @@
 // group one writer's notes again): the note's bytes do not change, ownership is the keyed path. Dry run by default;
 // the manifest is the recorded undo. SCRATCH vault and STUB wiki_pages only. The key is a FIXED TEST key, never a real one.
 import { assert, assertEquals, assertNotEquals, assertRejects } from "jsr:@std/assert@1";
-import { dirVault, isLegacyNote, migrateLegacyNotes, type NoteVault, stubWikiDb, undoMigration } from "./legacy-note-owner.ts";
-import { resolveLinkSlug, structuredNoteStoredSlug, writerTag } from "./structured-note-check.ts";
+import { dirVault, isLegacyNote, type Manifest, migrateLegacyNotes, type NoteVault, stubWikiDb, undoMigration, type WikiPort } from "./legacy-note-owner.ts";
+import { normalizeNoteOwnerKey, resolveLinkSlug, structuredNoteStoredSlug, writerTag } from "./structured-note-check.ts";
 
 const KEY = "test-note-owner-key-not-a-secret";
 const OP = "sub-operator";
@@ -158,9 +158,9 @@ Deno.test("Case 6: keyed notes, hub/README/index, frontmatter-less files and a t
     assertEquals([rep.assigned, rep.conflicts, rep.skippedNoFrontmatter], [0, 1, 1]);
     assertEquals(rep.skippedTagged, 2, "both already-keyed names");
     assertEquals(await snapshot(vault), before, "nothing moved, nothing overwritten");
-    assert(isLegacyNote(`${NB}/idea.md`, note("x")));
-    assert(!isLegacyNote(`${NB}/theirs-${tb}.md`, note("x")));
-    assert(!isLegacyNote("notes/nb/idea.md", note("x")), "person notes are not structured-note territory");
+    assert(await isLegacyNote(`${NB}/idea.md`, note("x"), OP, KEY));
+    assert(!(await isLegacyNote(`${NB}/theirs-${tb}.md`, note("x"), OP, KEY)));
+    assert(!(await isLegacyNote("notes/nb/idea.md", note("x"), OP, KEY)), "person notes are not structured-note territory");
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -242,6 +242,159 @@ Deno.test("Case 10: a legacy note whose keyed ROW name is already held is a conf
     const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
     assertEquals([rep.legacy, rep.conflicts, rep.assigned], [1, 1, 0]);
     assertEquals(await vault.exists(`${NB}/idea.md`), true);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+// ── fix round 1 (tester attempt 1: Cases 12-15) ──
+// a vault whose remove() fails on its Nth call, a wiki port that throws on the Nth rename / link rewrite
+function flaky(vault: NoteVault, o: { removeFailsAt?: number }): NoteVault {
+  let n = 0;
+  return { ...vault, remove: async (rel) => { if (++n === o.removeFailsAt) throw new Error("disk error"); return await vault.remove(rel); } };
+}
+function flakyDb(db: WikiPort, o: { renameFailsAt?: number; linksFailsAt?: number }): WikiPort {
+  let r = 0, l = 0;
+  return {
+    ...db,
+    renameSlug: async (a, b) => { if (++r === o.renameFailsAt) throw new Error("42501 permission denied"); return await db.renameSlug(a, b); },
+    rewriteLinks: async (a, b, c) => { if (++l === o.linksFailsAt) throw new Error("connection dropped"); return await db.rewriteLinks(a, b, c); },
+  };
+}
+const dbState = (db: { rows: Map<string, string[]> }) => JSON.stringify([...db.rows].sort());
+
+Deno.test("Case 12: a key with surrounding whitespace gives the SAME tag in the migration (library and CLI) as in the workbench (trimmed)", async () => {
+  assertEquals(normalizeNoteOwnerKey(`${KEY}\n`), KEY);
+  assertEquals(normalizeNoteOwnerKey(undefined), "");
+  const { root, vault } = await scratch({ [`${NB}/idea.md`]: note("idea") });
+  try {
+    const rep = await migrateLegacyNotes({ vault, db: stubWikiDb({}), subject: OP, key: `  ${KEY}\r\n`, apply: true });
+    assertEquals(rep.assigned, 1);
+    assertEquals(Object.keys(await snapshot(vault)), [await resavePath("idea")], "the workbench (trimmed key) re-saves onto the migrated file");
+    await assertRejects(() => migrateLegacyNotes({ vault, db: stubWikiDb({}), subject: OP, key: " \n", apply: true }));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+  const s2 = await scratch({ [`${NB}/idea.md`]: note("idea") });
+  try {
+    const cli = decodeURIComponent(new URL("../../migrate-legacy-note-owner.ts", import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+    const o = await new Deno.Command(Deno.execPath(), {
+      args: ["run", "--no-check", "--allow-read", "--allow-write", "--allow-env", cli, "--vault", s2.root, "--subject", OP, "--no-db", "--apply", "--manifest", `${s2.root}/m.json`],
+      env: { NOTE_OWNER_KEY: `${KEY}\n`, SystemRoot: Deno.env.get("SystemRoot") ?? "", PATH: Deno.env.get("PATH") ?? "" },
+      clearEnv: true, stdout: "piped", stderr: "piped",
+    }).output();
+    assert(o.success);
+    assertEquals(Object.keys(await snapshot(s2.vault)), [await resavePath("idea")], "CLI with a newline-terminated key lands where the workbench computes");
+  } finally {
+    await Deno.remove(s2.root, { recursive: true });
+  }
+});
+
+Deno.test("Case 13: a failure mid-apply leaves a manifest written BEFORE each move, and undo restores the half-done state fully", async () => {
+  const files = { [`${NB}/a.md`]: note("a", "see [[b]]"), [`${NB}/b.md`]: note("b"), [`${NB}/c.md`]: note("c") };
+  const rows = () => ({ [`${NB}/a`]: [`${NB}/b`], [`${NB}/b`]: [], [`${NB}/c`]: [`${NB}/b`] });
+  const faults: [string, (v: NoteVault, d: ReturnType<typeof stubWikiDb>) => { vault: NoteVault; db: WikiPort }][] = [
+    ["rename throws on the 2nd note (guard 42501)", (v, d) => ({ vault: v, db: flakyDb(d, { renameFailsAt: 2 }) })],
+    ["link rewrite throws on the 1st note", (v, d) => ({ vault: v, db: flakyDb(d, { linksFailsAt: 1 }) })],
+    ["file remove throws on the 2nd note (copy written, old file left)", (v, d) => ({ vault: flaky(v, { removeFailsAt: 2 }), db: d })],
+    ["rename throws on the 1st note", (v, d) => ({ vault: v, db: flakyDb(d, { renameFailsAt: 1 }) })],
+  ];
+  for (const [name, mk] of faults) {
+    const { root, vault } = await scratch(files);
+    try {
+      const before = await snapshot(vault);
+      const db = stubWikiDb(rows());
+      const dbBefore = dbState(db);
+      const seen: Manifest[] = [];
+      const p = mk(vault, db);
+      await assertRejects(() => migrateLegacyNotes({ vault: p.vault, db: p.db, subject: OP, key: KEY, apply: true, onManifest: async (m) => { seen.push(structuredClone(m)); } }), Error, undefined, name);
+      assert(seen.length > 0, `${name}: a manifest was written before the failure`);
+      const last = seen[seen.length - 1];
+      assert(!JSON.stringify(last).includes(KEY));
+      assertNotEquals(await snapshot(vault), before, `${name}: the state really is half done`);
+      await undoMigration({ vault, db, manifest: last });
+      assertEquals(await snapshot(vault), before, `${name}: undo restores every file`);
+      assertEquals(dbState(db), dbBefore, `${name}: undo restores every row and link`);
+      await undoMigration({ vault, db, manifest: last }); // undo twice is harmless
+      assertEquals(await snapshot(vault), before);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  }
+});
+
+Deno.test("Case 13b: the manifest is persisted BEFORE the first file move", async () => {
+  const { root, vault } = await scratch({ [`${NB}/a.md`]: note("a") });
+  try {
+    let filesAtFirstPersist: string[] = [];
+    let first = true;
+    await migrateLegacyNotes({ vault, db: stubWikiDb({}), subject: OP, key: KEY, apply: true, onManifest: async (m) => {
+      if (first) { first = false; filesAtFirstPersist = Object.keys(await snapshot(vault)); assertEquals(m.entries.length, 1); }
+    } });
+    assertEquals(filesAtFirstPersist, [`${NB}/a.md`], "nothing was moved when the entry was first written");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Case 14: an undo that refuses a note reverts none of that note's links (no dangling link); other notes still undone", async () => {
+  const { root, vault } = await scratch({ [`${NB}/idea.md`]: note("idea"), [`${NB}/hub.md`]: note("hub"), [`${NB}/plan.md`]: note("plan") });
+  try {
+    const legacy = `${NB}/idea`;
+    const db = stubWikiDb({ [legacy]: [], [`${NB}/hub`]: [legacy], [`${NB}/plan`]: [legacy] });
+    const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
+    const ti = await writerTag(OP, "idea", KEY);
+    const edited = `${NB}/idea-${ti}.md`;
+    await vault.write(edited, (await vault.read(edited)) + "operator edit\n");
+    const u = await undoMigration({ vault, db, manifest: rep.manifest! });
+    assertEquals(u.refused, [edited]);
+    assertEquals(u.restored, 2, "hub and plan are undone");
+    assert(db.rows.has(`${NB}/idea-${ti}`) && !db.rows.has(legacy), "the refused note keeps its migrated row");
+    for (const [slug, links] of db.rows) for (const l of links) assert(db.rows.has(l), `${slug} links ${l} which has no row (dangling)`);
+    assert(await vault.exists(`${NB}/hub.md`) && await vault.exists(`${NB}/plan.md`));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Case 14b: a refused note that is itself the linking row keeps its links pointing at restored notes", async () => {
+  const { root, vault } = await scratch({ [`${NB}/hub.md`]: note("hub"), [`${NB}/idea.md`]: note("idea") });
+  try {
+    const db = stubWikiDb({ [`${NB}/hub`]: [`${NB}/idea`], [`${NB}/idea`]: [] });
+    const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
+    const th = `${NB}/hub-${await writerTag(OP, "hub", KEY)}`;
+    await vault.write(`${th}.md`, "edited\n"); // hub refused; idea (a later entry) is restored
+    const u = await undoMigration({ vault, db, manifest: rep.manifest! });
+    assertEquals([u.restored, u.refused.length], [1, 1]);
+    assertEquals(db.rows.get(th), [`${NB}/idea`], "the refused hub row (renamed) still links the RESTORED idea");
+    for (const [slug, links] of db.rows) for (const l of links) assert(db.rows.has(l), `${slug} links ${l} which has no row`);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Case 15: a dated legacy title ending in 8 hex is not mistaken for a keyed note; skipped notes are listed by name with the reason; include migrates a confirmed one", async () => {
+  const tb = await writerTag("sub-B", "theirs", KEY);
+  const mine = await writerTag(OP, "mine", KEY);
+  const { root, vault } = await scratch({
+    [`${NB}/meeting-20261129.md`]: note("meeting"),
+    [`${NB}/mine-${mine}.md`]: note("mine"),
+    [`${NB}/theirs-${tb}.md`]: note("theirs"),
+    [`${NB}/nofm.md`]: "plain\n",
+  });
+  try {
+    const rep = await migrateLegacyNotes({ vault, db: stubWikiDb({}), subject: OP, key: KEY });
+    assertEquals([rep.legacy, rep.skippedAmbiguous], [0, 2], "the subject's own keyed note is verified; the two other 8-hex stems are ambiguous");
+    const names = Object.fromEntries(rep.skipped.map((s) => [s.path, s.reason]));
+    assert(names[`${NB}/meeting-20261129.md`]?.includes("8 hex"), "named, with the reason");
+    assert(names[`${NB}/theirs-${tb}.md`]?.includes("8 hex"));
+    assert(names[`${NB}/mine-${mine}.md`]?.includes("already"), "verified keyed note named too");
+    assert(names[`${NB}/nofm.md`]?.includes("frontmatter"));
+    const ap = await migrateLegacyNotes({ vault, db: stubWikiDb({}), subject: OP, key: KEY, apply: true, include: [`${NB}/meeting-20261129.md`] });
+    assertEquals(ap.assigned, 1);
+    const files = Object.keys(await snapshot(vault));
+    assert(files.includes(await resavePath("meeting-20261129")), "the owner's re-save path is the migrated file");
+    assert(files.includes(`${NB}/theirs-${tb}.md`), "another writer's note is never claimed without being named");
   } finally {
     await Deno.remove(root, { recursive: true });
   }

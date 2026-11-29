@@ -205,3 +205,7 @@ export async function writeGuardedStructuredNote(w: GuardedNoteWrite): Promise<v
     throw new StructuredNoteRefused(503, NOTE_CHECK_UNAVAILABLE);
   }
 }
+
+// The ONE reader of NOTE_OWNER_KEY: the workbench (src/config.ts) and the legacy-note migration both go through it, so a stray
+// space or trailing newline in the env value gives the same tag on both sides. Missing/non-string reads as "" (= not set).
+export const normalizeNoteOwnerKey = (raw: unknown): string => (typeof raw === "string" ? raw.trim() : "");
