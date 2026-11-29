@@ -493,7 +493,7 @@ Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a 
   const stalled = (async () => {
     let text = "";
     const buf = new Uint8Array(8192);
-    try { while (true) { const n = await conn.read(buf); if (n === null) break; text += new TextDecoder().decode(buf.subarray(0, n)); } } catch { /* reset */ }
+    try { while (true) { const n = await conn.read(buf); if (n === null) break; text += new TextDecoder().decode(buf.subarray(0, n)); if (text.includes('\r\n\r\n') && text.trimEnd().endsWith('}')) break; } } catch { /* reset */ }
     return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text };
   })();
   assert(await until(async () => (await tmpBytes()).files >= 1, 10_000), "the stalled piece started arriving");
@@ -511,8 +511,8 @@ Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a 
   // per session 2 (one held by the stalled body): never more than 2 files, never more than the limit's bytes (+ the stalled MiB)
   assert(peakFiles <= 2, `at most 2 temporary files at once, saw ${peakFiles}`);
   assert(peak <= 2 * PIECE16 + MB, `temporary bytes ${peak} passed the in-flight limit`);
-  // the deadline (8 s) cuts the stalled body: refused with a reason, its file and slot gone
-  const cut = await stalled;
+  // the deadline (8 s) cuts the stalled body (the answer is read as it arrives: the server keeps the half-sent request's connection open): refused with a reason, its file and slot gone
+  const cut = await Promise.race([stalled, new Promise<{ status: number; text: string }>((r) => setTimeout(() => r({ status: -2, text: "no answer within 40 s" }), 40_000))]);
   try { conn.close(); } catch { /* already closed */ }
   assertEquals(cut.status, 400, cut.text);
   assert(cut.text.includes("did not arrive"), cut.text);
