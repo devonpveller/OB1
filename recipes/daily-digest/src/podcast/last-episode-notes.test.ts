@@ -176,3 +176,25 @@ Deno.test("setLastEpisodeNotes stores the kind of episode with the notes, on the
   await recordLastEpisodeNotes(store, team(), { title: "Digest", turns: TURNS }, { ownerSub: "me", shared: false, episodeId: "ep-d", notes: "digest" }, () => {});
   assertEquals(writes.map((w) => w[4]), ["digest", "digest"]);
 });
+
+// Operator 2026-11-29 (context): digests leave evidence gaps; later digests research them. The digest's notes carry the still-open gaps'
+// SHORT TITLES (never mail sentences or claim text) so the next digest's presenters can say what was still open. Digest notes only.
+Deno.test("a digest's notes name its still-pending gap follow-ups by title, capped, one line; a topic's never do", async () => {
+  const withOpen = lastEpisodeNotes("Daily digest", TURNS, "pa", ["Fed rate path\nand more", "Housing starts", "Chip export rules", "Fourth one", "x".repeat(500)])!;
+  assertStringIncludes(withOpen, "Still open from that episode: Fed rate path and more; Housing starts; Chip export rules.");
+  assert(!withOpen.includes("Fourth one"), "capped at three titles");
+  assert(withOpen.length <= 800 && !/\n/.test(withOpen));
+  assertEquals(lastEpisodeNotes("T", TURNS, "pa", []), lastEpisodeNotes("T", TURNS, "pa"), "no open gaps: the notes are exactly as before");
+  const long = lastEpisodeNotes("T", [{ presenterId: "pa", text: "y".repeat(5000) }], "pa", ["A gap", "x".repeat(500)])!;
+  assert(long.length <= 800 && long.includes("Still open from that episode: A gap; "), "the open titles survive the cap, the turn text gives way");
+  const writes: unknown[][] = [];
+  const store = { setLastEpisodeNotes: (...a: unknown[]) => (writes.push(a), Promise.resolve()) } as unknown as PresenterStore;
+  const tr = { title: "Daily digest", turns: TURNS };
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "e1", notes: "digest", open: ["Gap one"] }, () => {});
+  assertStringIncludes(String(writes[0][2]), "Still open from that episode: Gap one.");
+  writes.length = 0;
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "e2", notes: "topic", open: ["Gap one"] }, () => {});
+  assert(!String(writes[0][2]).includes("Still open"), "a topic episode's notes never carry gap titles");
+  assertEquals(notesOpts({ ownerSub: "me", shared: false, slug: "s", notes: "digest", notesOpen: ["G"] }, "e").open, ["G"]);
+  assertEquals(notesOpts({ ownerSub: "me", shared: false, slug: "s", notes: "topic", notesOpen: ["G"] }, "e").open, undefined);
+});

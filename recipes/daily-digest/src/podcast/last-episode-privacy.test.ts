@@ -180,10 +180,11 @@ Deno.test("digest: a digest episode's notes reach the next digest's prompt and n
     // 1. A's daily digest is voiced (the path link-enrich takes: the request says notes: "digest")
     const digestTeam = (await store.team(A, "ta", { forDigest: true }))!;
     await recordLastEpisodeNotes(store, digestTeam, { title: "Daily digest", turns: [{ presenterId: "pa", text: `a mail said ${DMARK}` }, { presenterId: "pb", text: "noted" }] },
-      notesOpts({ ownerSub: A, shared: false, slug: "d", notes: "digest" }, "ep-digest"), () => {});
+      notesOpts({ ownerSub: A, shared: false, slug: "d", notes: "digest", notesOpen: ["Open gap about OPENGAP-4471"] }, "ep-digest"), () => {});
     assert(String(w.presenters[0].last_episode_notes).includes(DMARK), "the digest left notes on A's presenter");
     // 2. the NEXT DIGEST reads them (its team is read forDigest, exactly as link-enrich does)
     assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes(DMARK), "the next digest's cast block carries the digest notes");
+    assert(castBlock((await store.team(A, "ta", { forDigest: true }))!).includes("Still open from that episode: Open gap about OPENGAP-4471"), "the next digest's cast block names the still-open gap");
     // 3. nothing else reads them: a plain read (a workbench render, a migration) and B's team with A's shared presenter
     assert(!castBlock((await store.team(A, "ta"))!).includes(DMARK), "a non-digest read of A's own team carries the digest notes");
     assert(!castBlock((await store.team(B, "tb", { forDigest: true }))!).includes(DMARK), "B's digest read of A's shared presenter carries A's digest notes");
@@ -194,6 +195,7 @@ Deno.test("digest: a digest episode's notes reach the next digest's prompt and n
     for (let i = 0; i < 300 && w.requests.get(id)!.state === "rendering"; i++) await new Promise((r) => setTimeout(r, 10));
     assertEquals(w.requests.get(id)!.state, "done", String(w.requests.get(id)!.error));
     assert(!prompts.at(-1)!.system.includes(DMARK), "A's topic script prompt carries the digest's marker");
+    assert(!prompts.at(-1)!.system.includes("OPENGAP-4471"), "A's topic script prompt carries the digest's open-gap title");
     assert(!prompts.at(-1)!.system.includes("Notes from last episode"), "the topic episode read digest notes");
     // 5. the topic episode's own notes (shared-knowledge material) now feed both a workbench episode and the next digest
     assert(castBlock((await store.team(A, "ta"))!).includes("rates held steady"));
