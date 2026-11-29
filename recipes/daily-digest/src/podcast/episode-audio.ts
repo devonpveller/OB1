@@ -62,8 +62,10 @@ export async function recordLastEpisodeNotes(
     if (notes === null) continue;
     try {
       await store.setLastEpisodeNotes(o.ownerSub, p.id, notes, o.episodeId);
-    } catch {
-      log("[podcast-audio] notes from last episode were not stored");
+    } catch (e) {
+      // the HTTP status and nothing else of the error (a refused door write, 403, would otherwise be invisible); never episode text
+      const status = /^PostgREST [A-Z]+ [a-z_]+: (\d{3}) /.exec(String((e as Error)?.message ?? ""))?.[1];
+      log(`[podcast-audio] notes from last episode were not stored${status ? ` (${status})` : ""}`);
     }
   }
 }

@@ -114,3 +114,42 @@ Deno.test("FU1: a private idea episode leaves no notes on the presenter; the sam
     await gw.close();
   }
 });
+
+// B1 (review 1): the room transcript is the owner's own prompting (the workbench's share disclosure lists it as private), so
+// its turns must not become notes either: a topic episode that follows would quote them and say "nothing private".
+Deno.test("B1: a room-transcript episode leaves no notes; the next topic episode's prompt does not carry its text", async () => {
+  const w = world();
+  const TMARK = "PLANTED-TRANSCRIPT-5c2e08";
+  const prompts: { system: string; user: string }[] = [];
+  const gw = stubServer(async (req) => {
+    const body = await req.json() as { messages: { content: string }[] };
+    prompts.push({ system: body.messages[0].content, user: body.messages[1].content });
+    return Response.json({ choices: [{ message: { role: "assistant", content: "HOST A: rates held steady this week.\nHOST B: and that matters." }, finish_reason: "stop" }] });
+  });
+  try {
+    const store = new PresenterStore("http://rest.invalid", w.fetchFn);
+    const voice = async (t: Parameters<typeof recordLastEpisodeNotes>[2], team: Parameters<typeof recordLastEpisodeNotes>[1], req: Parameters<typeof notesOpts>[0]): Promise<Voiced> => {
+      await recordLastEpisodeNotes(store, team, t, notesOpts(req, "ep-x"), () => {});
+      return { dir: "", archiveId: "", episodeRowId: "ep-x", rendered: {} as Voiced["rendered"] };
+    };
+    const svc = new RenderService({
+      store, cache: {} as never, archive: {} as never, destination: (() => Promise.resolve({})) as never, ffmpeg: { bin: "none" }, concurrency: 1, restBase: "http://rest.invalid",
+      kinds: INPUT_KINDS, voice,
+      chat: makeScriptChat({ chatApiBase: `${gw.url}/v1`, chatModel: "local-large", apiKey: "sk-chat", label: "t", attempts: 1, retryDelayMs: 0, withholdBody: true }),
+    });
+    const go = async (n: number, input: unknown) => {
+      const id = UUID(n);
+      w.requests.set(id, { id, state: "queued", requester_sub: A, team_id: "ta", title: "T", input });
+      assertEquals((await svc.render({ request_id: id })).status, 202);
+      for (let i = 0; i < 300 && w.requests.get(id)!.state === "rendering"; i++) await new Promise((r) => setTimeout(r, 10));
+      assertEquals(w.requests.get(id)!.state, "done", String(w.requests.get(id)!.error));
+    };
+    await go(11, { transcript: { title: `Room ${TMARK}`, turns: [{ presenterId: "pa", text: `my own words ${TMARK}` }, { presenterId: "pb", text: "and a reply" }] } });
+    for (const p of w.presenters) assert(!String(p.last_episode_notes).includes(TMARK), `presenter ${p.id} holds the transcript marker`);
+    await go(12, { source: { kind: "topic", id: "x", title: "T", text: "the topic page text", items: [] } });
+    assert(!prompts.at(-1)!.system.includes(TMARK), "the topic script prompt carries the transcript's marker");
+    assert(!prompts.at(-1)!.system.includes("Notes from last episode"));
+  } finally {
+    await gw.close();
+  }
+});

@@ -45,6 +45,11 @@ export interface InputKind {
   personal: boolean;
   /** false = registered but not usable yet (discussion: waits for its store) */
   available: boolean;
+  /** rwr-voices-last-episode: an episode of this kind may leave "notes from last episode" on its presenters. An explicit allow-list
+   *  (absent = false, fail closed): notes go into every LATER script prompt, so only a kind whose share disclosure is empty (its
+   *  material is shared knowledge, today the topic) may feed them. Never a personal kind, never the room transcript (the owner's own
+   *  prompting: the workbench's disclosure lists it as private). */
+  notes?: boolean;
   toTranscript(input: InputMaterial, ctx: InputContext): Promise<RoomTranscript>;
 }
 
@@ -104,16 +109,16 @@ export async function scriptFromMaterial(
   return turnsFromHostScript(m.title, written, team);
 }
 
-function fromMaterial(id: string, label: string, personal: boolean, framing: string): InputKind {
+function fromMaterial(id: string, label: string, personal: boolean, framing: string, notes = false): InputKind {
   return {
-    id, label, personal, available: true,
+    id, label, personal, available: true, notes,
     toTranscript: (input, ctx) => scriptFromMaterial(input, ctx.team, ctx.chat, framing),
   };
 }
 
 export const INPUT_KINDS = new InputKindRegistry();
 INPUT_KINDS.register({
-  id: LEGACY_KIND, label: "a room transcript", personal: false, available: true,
+  id: LEGACY_KIND, label: "a room transcript", personal: true, available: true, // the owner's own prompting: private, as the workbench's disclosure has it (repo/podcasts.ts)
   toTranscript: (input) => {
     if (!input.transcript) return Promise.reject(new Error("the request's input is not a room transcript"));
     return Promise.resolve(input.transcript);
@@ -123,7 +128,7 @@ INPUT_KINDS.register(fromMaterial("run", "a research run", true, "the result of 
 INPUT_KINDS.register(fromMaterial("report", "a report", true, "a research report that belongs to the listener"));
 INPUT_KINDS.register(fromMaterial("document", "a document", true, "a document the listener wrote"));
 INPUT_KINDS.register(fromMaterial("idea", "an idea", true, "an idea of the listener's own"));
-INPUT_KINDS.register(fromMaterial("topic", "a topic", false, "a topic page from the shared knowledge base"));
+INPUT_KINDS.register(fromMaterial("topic", "a topic", false, "a topic page from the shared knowledge base", true)); // the ONLY kind that feeds presenter notes
 // registered, not usable: it waits for the discussion store (rwr-disc-store-api)
 INPUT_KINDS.register({
   id: "discussion", label: "a discussion", personal: true, available: false,

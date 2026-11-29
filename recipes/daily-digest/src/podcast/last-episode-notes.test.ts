@@ -105,6 +105,12 @@ Deno.test("after an episode: the owner's presenters with a turn get notes; a sha
   const bad = { setLastEpisodeNotes: () => Promise.reject(new Error("secret title Rates")) } as unknown as PresenterStore;
   await recordLastEpisodeNotes(bad, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, (m) => logs.push(m));
   assert(logs.length > 0 && logs.every((l) => !l.includes("Rates") && !l.includes("secret")), "the log line carries no text of the episode");
+  // FU3: a refused write shows its HTTP status and nothing else of the error (a 403 from the door: slot 450 not re-run after 770)
+  const refused: string[] = [];
+  const door = { setLastEpisodeNotes: () => Promise.reject(new Error("PostgREST PATCH podcast_presenters: 403 {\"message\":\"permission denied secret Rates\"}")) } as unknown as PresenterStore;
+  await recordLastEpisodeNotes(door, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, (m) => refused.push(m));
+  assertEquals(refused[0], "[podcast-audio] notes from last episode were not stored (403)");
+  assert(refused.every((l) => !l.includes("secret") && !l.includes("Rates")));
 });
 
 Deno.test("notesOpts: only a request that declares non-personal material and is not private records notes", () => {
