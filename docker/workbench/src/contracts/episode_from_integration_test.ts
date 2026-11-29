@@ -65,8 +65,12 @@ const noMarkers = (label: string, text: string, which: (keyof typeof M)[] = Obje
 };
 
 const W: Record<string, string> = {};
-async function setup() {
-  if (W.ready) return;
+// one setup for the whole file, run once: a failure is every case's one failure (never a duplicate key from a second run)
+let setupOnce: Promise<void> | undefined;
+function setup(): Promise<void> {
+  return (setupOnce ??= doSetup());
+}
+async function doSetup() {
   if (MARKER_OUT) await Deno.writeTextFile(MARKER_OUT, Object.values(M).join("\n") + "\n");
   for (const [who, sub] of [["a", A], ["b", B]] as const) {
     await sql(`INSERT INTO public.podcast_voice_links (id, owner_sub, route, voice) VALUES ($1, $2, 'local-tts', 'bm_george')`, [`epf-v-${who}-${RUN}`, sub]);
@@ -81,7 +85,7 @@ async function setup() {
   W.idea = crypto.randomUUID();
   await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, $2, $3, $4)`, [W.idea, `Idea ${M.title}`, `The idea text ${M.idea}`, A]);
   W.run = crypto.randomUUID();
-  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, caller, started_at, finished_at) VALUES ($1, 'done', 'workbench', $2, $3::jsonb, 'workbench', now(), now())`,
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, caller, started_at, finished_at) VALUES ($1, 'done', 'workspace', $2, $3::jsonb, 'workbench', now(), now())`,
     [W.run, `question ${M.run}`, JSON.stringify({ claims: [{ text: `claim ${M.claim}` }], cited_sources: [], gaps: [] })]);
   await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [W.run, A, `question ${M.run}`]);
   W.report = crypto.randomUUID();
@@ -337,7 +341,10 @@ t("E12: nothing of A's private material is on a shared surface: search, the shar
     for (const path of [`/search?q=${v}&limit=50`, `/podcasts?limit=200`, `/podcasts/requests?limit=200`]) {
       const r = await asB("GET", path);
       assert(r.status < 500, `${path}: ${r.status}`);
-      assert(!r.text.includes(v), `B's ${path} carries A's ${k} marker`);
+      // the search answer echoes the CALLER's own query (schemas/knowledge.ts Search.query), so the marker B typed is in its body:
+      // what must carry no marker is what the search FOUND (results), the whole body for every other path
+      const found = path.startsWith("/search") && r.json && Array.isArray(r.json.results) ? JSON.stringify(r.json.results) : r.text;
+      assert(!found.includes(v), `B's ${path} carries A's ${k} marker`);
     }
   }
   // the whole database, as shared tables: the markers' homes were checked in E2; here, the shared claim / source / thought / wiki stores

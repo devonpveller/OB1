@@ -33,6 +33,7 @@ param(
   [string]$Evidence = '',
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
+  [string]$CaddyImage = 'caddy:2-alpine',
   [switch]$Prebuilt,
   [switch]$KeepImages
 )
@@ -126,6 +127,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
+. (Join-Path $PSScriptRoot 'rest-door-lab.ps1') # the /rest/v1 door the renderer's REST client calls (Write-LabLegacyCaddyfile)
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
 
@@ -236,6 +238,9 @@ try {
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (DB role $($wbDb.role))"
   Check (Wait-Http "http://openbrain-postgrest:3000/" 60) 'PostgREST is up'
+  # the renderer's REST client calls <base>/rest/v1/...: front PostgREST with the door the other labs use (handle_path /rest/v1/*)
+  $null = Run-Detached "$P-rest" @('--network-alias', 'openbrain-rest', '-v', "$(Write-LabLegacyCaddyfile 'openbrain-postgrest:3000'):/etc/caddy/Caddyfile:ro", $CaddyImage)
+  Check (Wait-Http "http://openbrain-rest/healthz" 60) 'the REST door is up (/rest/v1 in front of PostgREST)'
 
   Write-Host '[3b] the podcast image (its test stage: ffmpeg + the gate that runs input-kinds.test.ts)'
   if ($Prebuilt) {
@@ -266,7 +271,7 @@ try {
   Write-Host '[5b] the render step: each kind voiced from its fixture (the podcast test image, real ffmpeg, a stub gateway)'
   Check (Test-Path (Join-Path $outDir 'world.json')) 'the integration test wrote the planted world'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
-    '-e', 'EPF_WORLD=/out/world.json', '-e', "EPF_WB_BASE=http://$P-wb:8000", '-e', "EPF_WB_KEY=$key", '-e', 'EPF_REST=http://openbrain-postgrest:3000', '-e', 'EPF_OUT=/out/render',
+    '-e', 'EPF_WORLD=/out/world.json', '-e', "EPF_WB_BASE=http://$P-wb:8000", '-e', "EPF_WB_KEY=$key", '-e', 'EPF_REST=http://openbrain-rest', '-e', 'EPF_OUT=/out/render',
     '-v', "${outDir}:/out", '-w', '/app', $podTestTag,
     'deno', 'test', '--allow-all', 'src/podcast/episode-from.e2e.test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
@@ -281,7 +286,7 @@ try {
   if (Test-Path $markerFile) { $markers = @((Get-Content $markerFile) | Where-Object { $_.Trim() }) }
   Check ($markers.Count -ge 7) "the integration test planted $($markers.Count) markers"
   $logHits = @()
-  foreach ($c in @("$P-wb", "$P-postgrest", $db, "$P-research", "$P-embed")) {
+  foreach ($c in @("$P-wb", "$P-postgrest", "$P-rest", $db, "$P-research", "$P-embed")) {
     $lg = Dk logs $c
     foreach ($mk in $markers) { if ($lg.Contains($mk)) { $logHits += "${c}:$mk" } }
   }
