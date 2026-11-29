@@ -270,6 +270,13 @@ t("R11 (review 1 R1) the default subject is never shown ANOTHER person's job by 
     await sql(`DELETE FROM public.research_prompts WHERE job_id = $1`, [job]); // no prompt row, a non-derived root
     if (stamp) {
       await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary, research_job_id) VALUES ($1::uuid, 1, $2, $3)`, [idea, `${marker}-rev`, job]);
+      // review 2 F1: the stamp may set refinery_id (then FOREIGN_IDEA alone would catch the job). Clear it if the database lets us, and
+      // assert the precondition that matters: the report-owner arm names another person's idea for this job, so it fires on its own.
+      try { await sql(`UPDATE public.research_jobs SET refinery_id = NULL WHERE id = $1`, [job]); } catch { /* refused: the arm below is still proved */ }
+      const ro = await sql<{ owner_sub: string }>(`SELECT owner_sub FROM public.research_job_report_owner($1::uuid)`, [job]);
+      assertEquals(ro.map((x) => x.owner_sub), [B], "(a) research_job_report_owner names bob's idea for this job (the arm under test)");
+      const rid = (await sql<{ refinery_id: string | null }>(`SELECT refinery_id::text AS refinery_id FROM public.research_jobs WHERE id = $1`, [job]))[0].refinery_id;
+      console.log(`R11 (a) refinery_id after the plant: ${rid === null ? "NULL (report-owner arm isolated)" : "set (the database stamps it; the report-owner assertion above is the isolation)"}`);
     }
     shapes.push({ name, job, marker });
   };
@@ -297,6 +304,42 @@ t("R11 (review 1 R1) the default subject is never shown ANOTHER person's job by 
   const docsAfter = (await get("GET", "/workbench/contract/documents?limit=200")).tx;
   for (const sh of shapes) assertEquals(seen.some((x) => x.includes(sh.marker)), false, `${sh.name}: the marker is in no response`);
   assertEquals(docsAfter, docsBefore, "no document was written");
+});
+
+t("R12 (review 2 R2) as the owner of the PROMPT: a run whose inlet document or idea is another person's, or whose report another person owns, is not listed, not counted, and is a 404 on detail, document, archive and unarchive; marker nowhere", async () => {
+  const ideaA = (await sql<{ id: string }>(`INSERT INTO public.ideas (title, owner_sub) VALUES ($1, $2) RETURNING id::text AS id`, [`R12 idea of ${A}`, A]))[0].id;
+  const before = await call(B, "GET", `${P}?view=all`);
+  assertEquals(before.status, 200, before.text);
+  const shapes: { name: string; job: string; marker: string }[] = [];
+  const plant = async (name: string, inlet: Record<string, string> | null, refinery: string | null, stamp: boolean) => {
+    const job = crypto.randomUUID();
+    const marker = `R12-${name}-${rnd()}`;
+    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, inlet_ref, refinery_id, started_at, finished_at)
+               VALUES ($1, 'done', 'owui', $2, '{"phase":"done"}', $3::jsonb, 'owui-tool', $4::jsonb, $5::uuid, now(), now())`,
+      [job, `${marker}-q`, JSON.stringify({ synthesis: `${marker}-report` }), inlet ? JSON.stringify(inlet) : null, refinery]);
+    await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3) ON CONFLICT DO NOTHING`, [job, B, `${marker}-q`]);
+    if (stamp) await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary, research_job_id) VALUES ($1::uuid, 7, $2, $3)`, [ideaA, `${marker}-rev`, job]);
+    shapes.push({ name, job, marker });
+  };
+  await plant("prompt-docinlet", { kind: "document", id: `documents/${A}/R12-${rnd()}.md` }, null, false); // inlet names alice's document
+  await plant("prompt-refinery", null, ideaA, false); // researches alice's idea
+  await plant("prompt-reportowner", null, null, true); // stamped by alice's idea revision: she owns its report
+  const seen: string[] = [];
+  const list = await call(B, "GET", `${P}?view=all`);
+  assertEquals(list.status, 200, list.text);
+  seen.push(list.text);
+  const docsBefore = (await call(B, "GET", "/workbench/contract/documents?limit=200")).text;
+  assertEquals(list.json.counts, before.json.counts, "the counts are unchanged by the three foreign-inlet runs (they are never counted)");
+  for (const sh of shapes) {
+    assertEquals(list.text.includes(sh.job) || list.text.includes(sh.marker), false, `${sh.name}: not listed`);
+    for (const [m, path] of [["GET", `${P}/${sh.job}`], ["POST", `${P}/${sh.job}/document`], ["POST", `${P}/${sh.job}/archive`], ["POST", `${P}/${sh.job}/unarchive`]] as [string, string][]) {
+      const r = await call(B, m, path);
+      seen.push(r.text);
+      assertEquals(r.status, 404, `${sh.name}: ${m} ${path.split("/").slice(-1)[0]}`);
+    }
+  }
+  for (const sh of shapes) assertEquals(seen.some((x) => x.includes(sh.marker)), false, `${sh.name}: the marker is in no response`);
+  assertEquals((await call(B, "GET", "/workbench/contract/documents?limit=200")).text, docsBefore, "no document was written");
 });
 
 t("R10 run_view_archive refuses, in SQL, a started run that is another person's (hand-back) and a derived run nobody here started", async () => {

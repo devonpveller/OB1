@@ -65,10 +65,11 @@ export const OWN_RUNS_SQL = `
      AND (EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id AND p.owner_sub = $1)
           OR EXISTS (SELECT 1 FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id)
           OR ($2::text IS NOT NULL AND $2::text = $1 AND j.request_kind <> 'derived'
-              AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)
-              -- ANOTHER person's job is theirs, even with no prompt row (never listed, never read): the codebase's one rule
-              -- (FOREIGN_JOB: refinery_id, report owner, refinery / document inlet), with no admin exemption
-              AND NOT ${FOREIGN_JOB("j", "$1", "$5")}))
+              AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)))
+     -- ANOTHER person's job is never theirs, whichever arm named it (their own prompt on a run whose inlet document or idea is
+     -- someone else's included): the codebase's one rule (FOREIGN_JOB), no admin exemption. A hand-back (derived) run is
+     -- never foreign by it (OWNERLESS_FOREIGN needs a non-derived job; the database refuses an inlet or idea on a derived one)
+     AND NOT ${FOREIGN_JOB("j", "$1", "$5")}
    ORDER BY j.created_at DESC, j.id
    LIMIT $4`;
 

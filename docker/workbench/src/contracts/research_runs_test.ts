@@ -11,7 +11,7 @@ import type { Identity } from "../middleware/identity.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
 import { FOREIGN_JOB } from "../documents/ownership.ts";
 import { OWN_QUERY } from "./repo/sessions.ts";
-import { countsOf, groupOf, listRuns, OWN_RUNS_SQL, reportAsDocument, reportOf, type RunRow, setArchived } from "./repo/research_runs.ts";
+import { countsOf, groupOf, listRuns, OWN_RUNS_SQL, reportAsDocument, reportOf, runDetail, type RunRow, setArchived } from "./repo/research_runs.ts";
 import { Conflict, NotFound } from "./repo/lifecycle.ts";
 
 const WHO: Identity = { sub: "user-a", actor: "user-a", name: "A", key: "user-a" };
@@ -68,9 +68,9 @@ Deno.test("fix round 1 (case 4): a run's question is read through OWN_QUERY, and
   const q = flat(OWN_QUERY("j", "$1", { sub: "", key: "" } as never, "$1"));
   assert(flat(OWN_RUNS_SQL).includes(`${q} AS question`), "the selected question IS the shared rule's text, not a copy");
   assert(!/j\.query/.test(OWN_RUNS_SQL.replace(q, "")), "no raw j.query outside the rule");
-  const ownerless = OWN_RUNS_SQL.slice(OWN_RUNS_SQL.indexOf("$2::text = $1"));
+  const ownerless = OWN_RUNS_SQL;
   // review 1 R1: the ownerless arm applies the codebase's ONE foreign-job rule (no admin exemption), not a narrower copy
-  assert(flat(ownerless).includes(`NOT ${flat(FOREIGN_JOB("j", "$1", "$5"))}`), "the ownerless arm is NOT FOREIGN_JOB(j, sub, key)");
+  assert(flat(ownerless).includes(`NOT ${flat(FOREIGN_JOB("j", "$1", "$5"))}`), "the WHERE is NOT FOREIGN_JOB(j, sub, key)");
   assert(/research_job_report_owner\(j\.id\)/.test(ownerless) && /inlet_ref ->> 'kind' = 'refinery'/.test(ownerless) && /user_document_listings/.test(ownerless), "report owner, refinery inlet and document inlet are all in it");
   assert(!/r\.query/.test(src("repo/research_runs.ts")), "the row shaper reads the already-filtered column");
 });
@@ -167,3 +167,37 @@ Deno.test({ ignore: !haveRepo, name: "slot 640: one table, four functions, ob_wo
   assert(nums.indexOf("640") > nums.indexOf("420") && nums.indexOf("640") > nums.indexOf("480") && nums.indexOf("640") > nums.indexOf("600"));
   assertEquals(nums.filter((n) => n === "640").length, 1);
 } });
+
+// review 2 R2: the prompt and hand-back arms are filtered by FOREIGN_JOB too, and the card's own foreign flag is a second guard
+// (defence in depth) that detail, document and archive all honour - removing either goes red here, without the lab.
+Deno.test("review 2 R2: FOREIGN_JOB filters the whole WHERE, and a foreign card is a 404 for detail, document, archive and unarchive", async () => {
+  const flat = (x: string) => x.replace(/\s+/g, " ");
+  const where = flat(OWN_RUNS_SQL.slice(OWN_RUNS_SQL.indexOf("WHERE j.parent_job_id IS NULL")));
+  const rule = `AND NOT ${flat(FOREIGN_JOB("j", "$1", "$5"))}`;
+  const at = where.indexOf(rule);
+  assert(at > where.indexOf("run_handbacks_of($1) hb WHERE hb.job_id = j.id)") && at > where.indexOf("p.owner_sub = $1"), "the rule comes after the prompt arm and the hand-back arm, over all of them");
+  const own = { id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null };
+  const mk = (foreign: boolean) => {
+    const db: Db = {
+      query: <T>(sql: string) => {
+        if (/run_view_(un)?archive/.test(sql)) return Promise.resolve([{ ok: true }] as T[]);
+        if (/FROM public\.research_jobs WHERE coalesce/.test(sql)) return Promise.resolve([{ id: "r", result: { synthesis: "FOREIGN-MARKER" } }] as T[]);
+        if (/AS foreign_/.test(sql)) return Promise.resolve([{ ...own, foreign_: foreign }] as T[]); // the sessions card's own read
+        return Promise.resolve([own] as T[]); // the ownership query lists it
+      },
+      tx: (fn) => fn(db),
+    };
+    return db;
+  };
+  const made: unknown[] = [];
+  const seam = { createOwnDocument: (i: unknown) => { made.push(i); return Promise.resolve({ path: "documents/user-a/x.md" }); } };
+  // the control: a card that is not foreign opens, so the 404s below come from the foreign flag alone
+  assertEquals((await reportAsDocument(mk(false), seam, WHO, "r")).path, "documents/user-a/x.md");
+  assertEquals(made.length, 1);
+  assert((await runDetail(mk(false), WHO, "r", "")) !== null, "the control: detail opens");
+  assertEquals(await runDetail(mk(true), WHO, "r", ""), null, "detail of a foreign card is null (404)");
+  await assertRejects(() => reportAsDocument(mk(true), seam, WHO, "r"), NotFound);
+  await assertRejects(() => setArchived(mk(true), WHO, "r", true), NotFound);
+  await assertRejects(() => setArchived(mk(true), WHO, "r", false), NotFound);
+  assertEquals(made.length, 1, "no document was made for a foreign card");
+});
