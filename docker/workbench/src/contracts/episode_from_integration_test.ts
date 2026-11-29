@@ -337,8 +337,10 @@ t("E11: an episode without a request (a daily or archived one) has no share path
 
 t("E12: nothing of A's private material is on a shared surface: search, the shared library, the workbench's answers to B", async () => {
   await setup();
+  // the `note` marker is not searched: that fixture note is an UNOWNED wiki_pages row inserted by SQL (it only proves "a note is not a
+  // topic", E6), so the shared search finds it by design - it is not private data this item moved. Every other marker is searched.
   for (const [k, v] of Object.entries(M)) {
-    for (const path of [`/search?q=${v}&limit=50`, `/podcasts?limit=200`, `/podcasts/requests?limit=200`]) {
+    for (const path of [...(k === "note" ? [] : [`/search?q=${v}&limit=50`]), `/podcasts?limit=200`, `/podcasts/requests?limit=200`]) {
       const r = await asB("GET", path);
       assert(r.status < 500, `${path}: ${r.status}`);
       // the search answer echoes the CALLER's own query (schemas/knowledge.ts Search.query), so the marker B typed is in its body:

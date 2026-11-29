@@ -109,9 +109,11 @@ Deno.test({
         assertEquals(ep.shared, false, `${kind}: starts private (shared = false)`);
         assertEquals(ep.request_id, id);
         assert(!Object.values(w.markers).some((m) => String(ep.title).includes(m)), `${kind}: the episode title is the chosen one`);
-        assert((await Deno.stat(`${ep.archive_dir}/episode.mp3`).catch(() => null))?.isFile ?? false, `${kind}: audio archived`);
-        const side = JSON.parse(await Deno.readTextFile(`${ep.archive_dir}/archive.json`).catch(() => "{}"));
-        if (side.shared !== undefined) assertEquals(side.shared, false, `${kind}: sidecar says private`);
+        // the archive entry: sidecar.json names its audio file (audio.<ext>); both are in the episode's directory
+        const side = JSON.parse(await Deno.readTextFile(`${ep.archive_dir}/sidecar.json`).catch(() => "{}"));
+        assert(side.audio?.file, `${kind}: the sidecar names the audio file`);
+        assert((await Deno.stat(`${ep.archive_dir}/${side.audio.file}`).catch(() => null))?.isFile ?? false, `${kind}: audio archived`);
+        assertEquals(side.shared, false, `${kind}: sidecar says private`);
         // the material reached the script writer (the gateway), and only there
         const prompts = calls.filter((c) => c.path === "/v1/chat/completions" && c.user.includes(kind === "topic" ? w.topicText : w.markers[kind === "document" ? "doc" : kind]));
         assert(prompts.length >= 1, `${kind}: the writer was given the material`);
