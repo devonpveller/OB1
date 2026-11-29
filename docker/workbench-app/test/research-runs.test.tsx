@@ -24,20 +24,24 @@ let dropFirst = false; // the next stream is closed by the "server" right after 
 
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
+// "Today" must not depend on the time of day (a run made an hour ago at 00:30 is yesterday's): a recent run is stamped `ms` ago, never
+// before the start of today (plus k seconds, which keeps their order), never in the future.
+const recent = (ms: number, k: number) => { const d = new Date(); d.setHours(0, 0, 0, 0); return Math.min(Date.now(), Math.max(Date.now() - ms, d.getTime() + k * 1000)); };
+
 function seed() {
   fake = createRunsFake();
   fake.state.sharedClaims.set("k1", "A shared claim about sensors.");
   const claims = [{ id: "k1" }, { id: "k-private" }]; // k-private has no shared row: the screen never lists or counts it
   RUN = fake.addRun({
-    owner: SUB.alice, question: "ALPHA how do the sensors compare?", topic: "sensors", document: "documents/u-alice/alpha-sensors-note.md", status: "done", report: REPORT,
+    owner: SUB.alice, question: "ALPHA how do the sensors compare?", topic: "sensors", document: "documents/u-alice/alpha-sensors-note.md", status: "done", report: REPORT, created: recent(3600_000, 1), finished: recent(1800_000, 2),
     sources: [{ url: "https://example.org/a", title: "Page A", stages: ["fetched", "admitted"] }], claims,
     nodes: [
       { id: "b1000000-0000-4000-8000-000000000001", kind: "steer", status: "done", query: "ALPHA focus on noise", sources: [{ url: "https://example.org/b" }], claims: [] },
       { id: "b1000000-0000-4000-8000-000000000002", kind: "gap", status: "done", query: "ALPHA gap: calibration", claims: [] },
     ],
   }).id;
-  LIVE = fake.addRun({ owner: SUB.alice, question: "ALPHA live question", topic: "power", status: "running", created: Date.now() - 600_000, step: "step-7" }).id;
-  fake.addRun({ owner: SUB.alice, question: "ALPHA waits in the queue", status: "queued", created: Date.now() - 300_000 });
+  LIVE = fake.addRun({ owner: SUB.alice, question: "ALPHA live question", topic: "power", status: "running", created: recent(600_000, 3), step: "step-7" }).id;
+  fake.addRun({ owner: SUB.alice, question: "ALPHA waits in the queue", status: "queued", created: recent(300_000, 4) });
   fake.addRun({ owner: SUB.alice, question: "ALPHA failed one", status: "error", created: Date.now() - 9 * 24 * 3600_000 });
   fake.addRun({ owner: SUB.bob, question: "BRAVO their question", topic: "bravo-topic", status: "done", report: "BRAVO-REPORT" }).id;
 }
@@ -125,6 +129,29 @@ describe("the list: state counts and the three groupings", () => {
     window.history.pushState({}, "", "/research");
     render(<App />);
     expect(await screen.findByTestId("runs-failed", undefined, { timeout: 3000 })).toBeTruthy();
+  });
+  it("fix round 3: Today is the calendar day, whatever the time of day (00:30 and 23:30)", () => {
+    const at = (day: number, h: number, m: number) => new Date(2026, 10, day, h, m, 0).getTime();
+    const iso = (t: number) => new Date(t).toISOString();
+    // 00:30: a run made an hour ago is YESTERDAY's - which is why a fixture must be pinned to the day, not to "an hour ago"
+    const early = at(25, 0, 30);
+    expect(dateBucket(iso(early - 3600_000), early).header).toBe("Yesterday");
+    expect(dateBucket(iso(at(25, 0, 0)), early).header).toBe("Today");
+    expect(dateBucket(iso(at(25, 0, 29)), early).header).toBe("Today");
+    expect(dateBucket(iso(at(24, 23, 59)), early).header).toBe("Yesterday");
+    expect(dateBucket(iso(early - 9 * 24 * 3600_000), early).header).toBe("Earlier");
+    // 23:30: the whole day so far is Today, the minute before midnight is Yesterday
+    const late = at(25, 23, 30);
+    expect(dateBucket(iso(late - 3600_000), late).header).toBe("Today");
+    expect(dateBucket(iso(at(25, 0, 0)), late).header).toBe("Today");
+    expect(dateBucket(iso(at(24, 23, 59)), late).header).toBe("Yesterday");
+    expect(dateBucket(iso(late - 9 * 24 * 3600_000), late).header).toBe("Earlier");
+    // the screen's grouping at both times: pinned runs land under Today
+    const row = (id: string, t: number): RunRow => ({ id, question: "q", topic: null, document: null, status: "done", group: "done", branches: 0, created_at: iso(t), finished_at: null, archived: false, archived_at: null } as RunRow);
+    for (const now of [early, late]) {
+      const g = groupRuns([row("a", at(25, 0, 0)), row("b", at(25, 0, 10)), row("old", now - 9 * 24 * 3600_000)], "date", now);
+      expect(g.map((x) => x.header)).toEqual(["Today", "Earlier"]);
+    }
   });
   it("pure grouping: date buckets and a document's name", () => {
     const now = Date.parse("2026-11-25T12:00:00");

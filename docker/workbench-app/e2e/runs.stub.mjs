@@ -15,11 +15,17 @@ const NAME = { alice: "Alice Lab", bob: "Bob Builder" };
 const SUB = { alice: "u-alice", bob: "u-bob" };
 const fake = createRunsFake();
 const ago = (ms) => Date.now() - ms;
+// "Today" must not depend on the time of day: a run made "an hour ago" at 00:30Z belongs to yesterday. A recent run is stamped
+// `ms` ago but never before the start of the current UTC day (plus k seconds, which keeps the order of the recent runs); the lab's
+// browser runs in UTC, so its "Today" begins at that same instant. Never in the future.
+const utcMidnight = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
+const recent = (ms, k) => Math.min(Date.now(), Math.max(Date.now() - ms, utcMidnight() + k * 1000));
 fake.state.sharedClaims.set("k1", "A shared claim about sensors.");
 fake.state.sharedClaims.set("k2", "ALPHA a second shared claim, with a very long unbroken token " + "x".repeat(200));
 const ids = {};
 ids.done = fake.addRun({
   owner: SUB.alice, question: "ALPHA how do the two sensors compare in noise, drift and price?", topic: "sensors", document: "documents/u-alice/alpha-sensors-note.md", status: "done",
+  created: recent(3600_000, 1), finished: recent(1800_000, 2),
   report: "ALPHA-REPORT-TEXT", sources: [{ url: "https://example.org/a-very-long-address/" + "p".repeat(200), title: "Page A", stages: ["fetched", "admitted"] }],
   claims: [{ id: "k1" }, { id: "k2" }, { id: "k-private" }], // k-private: a claim drawn from a private report - no row in the shared table
   nodes: [
@@ -27,10 +33,10 @@ ids.done = fake.addRun({
     { id: "b1000000-0000-4000-8000-000000000002", kind: "gap", status: "done", query: "ALPHA gap: calibration" },
   ],
 }).id;
-ids.live = fake.addRun({ owner: SUB.alice, question: "ALPHA live question about power draw", topic: "power", status: "running", created: ago(600_000), step: "step-7" }).id;
-ids.queued = fake.addRun({ owner: SUB.alice, question: "ALPHA waits in the queue", status: "queued", created: ago(300_000) }).id;
+ids.live = fake.addRun({ owner: SUB.alice, question: "ALPHA live question about power draw", topic: "power", status: "running", created: recent(600_000, 3), step: "step-7" }).id;
+ids.queued = fake.addRun({ owner: SUB.alice, question: "ALPHA waits in the queue", status: "queued", created: recent(300_000, 4) }).id;
 ids.failed = fake.addRun({ owner: SUB.alice, question: "ALPHA failed one", status: "error", created: ago(9 * 24 * 3600_000) }).id;
-ids.bob = fake.addRun({ owner: SUB.bob, question: "BRAVO their question", topic: "bravo-topic", status: "done", report: "BRAVO-REPORT" }).id;
+ids.bob = fake.addRun({ owner: SUB.bob, question: "BRAVO their question", topic: "bravo-topic", status: "done", report: "BRAVO-REPORT", created: recent(3600_000, 1), finished: recent(1800_000, 2) }).id;
 
 let mode = "alice";
 const log = [];
