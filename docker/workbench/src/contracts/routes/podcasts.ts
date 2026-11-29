@@ -9,7 +9,7 @@ import { createRoute, z } from "../deps.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import * as pod from "../repo/podcasts.ts";
 import { parseLimit } from "../logic/scope.ts";
-import { limit } from "../schemas/common.ts";
+import { limit, pathParam } from "../schemas/common.ts";
 import {
   Podcasts, Presenters, RenderRequest, RenderRequestBody, RenderRequests, PodcastPatchBody, PodcastPatchResult, ShareDisclosure, Teams,
 } from "../schemas/podcasts.ts";
@@ -102,7 +102,7 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "get", path: `${PREFIX}/podcasts/{id}/share-preview`, operationId: "podcastSharePreview", tags: T,
     summary: "what sharing this episode would make visible to other users (the owner's own episode only), and the digest that confirms it",
-    request: { params: z.object({ id: z.string().min(1).max(64).openapi({ example: "e7000000-0000-4000-8000-000000000001", description: "the episode (the caller's own: another user's reads as missing)" }) }) },
+    request: { params: z.object({ id: pathParam("id", "e7000000-0000-4000-8000-000000000001", "the episode (the caller's own: another user's reads as missing)") }) },
     responses: { 200: json(ShareDisclosure, EX.podcastShareDisclosure, "the sentence, the list, and the digest to confirm"), ...errors },
   }), async (c) => {
     try {
@@ -115,7 +115,7 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "patch", path: `${PREFIX}/podcasts/{id}`, operationId: "podcastPatch", tags: T,
     summary: "share the owner's episode with the other users (shared: true, with the share-preview's digest), or unshare it (shared: false)",
-    request: { params: z.object({ id: z.string().min(1).max(64).openapi({ example: "e7000000-0000-4000-8000-000000000001", description: "the episode (the caller's own: another user's reads as missing)" }) }), body: body(PodcastPatchBody, EX.podcastPatchBody) },
+    request: { params: z.object({ id: pathParam("id", "e7000000-0000-4000-8000-000000000001", "the episode (the caller's own: another user's reads as missing)") }), body: body(PodcastPatchBody, EX.podcastPatchBody) },
     responses: { 200: json(PodcastPatchResult, EX.podcastPatchResult, "shared or unshared"), ...errors },
   }), async (c) => {
     try {

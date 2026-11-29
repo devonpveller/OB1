@@ -195,3 +195,14 @@ Deno.test("X4 createRequest records the resolver's items on the request row", as
   assertEquals(input.source.items[0].type, "idea");
   assertEquals(input.source.items.length, 1 + CLAIMS_LISTED_MAX);
 });
+
+Deno.test("Dredd needs an example on the PARAMETER: every path parameter of the API description carries one (not only inside its schema)", async () => {
+  const doc = JSON.parse(await Deno.readTextFile(new URL("./generated/openapi.json", import.meta.url)));
+  const bad: string[] = [];
+  for (const [path, ops] of Object.entries(doc.paths as Record<string, Record<string, { parameters?: { in: string; name: string; example?: unknown; default?: unknown }[] }>>)) {
+    for (const [method, op] of Object.entries(ops)) {
+      for (const p of op.parameters ?? []) if (p.in === "path" && p.example === undefined && p.default === undefined) bad.push(`${method} ${path} {${p.name}}`);
+    }
+  }
+  assertEquals(bad, []);
+});

@@ -337,12 +337,17 @@ t("E11: an episode without a request (a daily or archived one) has no share path
 
 t("E12: nothing of A's private material is on a shared surface: search, the shared library, the workbench's answers to B", async () => {
   await setup();
-  // the `note` marker is not searched: that fixture note is an UNOWNED wiki_pages row inserted by SQL (it only proves "a note is not a
-  // topic", E6), so the shared search finds it by design - it is not private data this item moved. Every other marker is searched.
+  // the `note` marker IS searched, with one allowed hit: that fixture note is an UNOWNED wiki_pages row inserted by SQL (it only proves
+  // "a note is not a topic", E6), so shared search finds its OWN page by design. Any other hit for it is a leak.
   for (const [k, v] of Object.entries(M)) {
-    for (const path of [...(k === "note" ? [] : [`/search?q=${v}&limit=50`]), `/podcasts?limit=200`, `/podcasts/requests?limit=200`]) {
+    for (const path of [`/search?q=${v}&limit=50`, `/podcasts?limit=200`, `/podcasts/requests?limit=200`]) {
       const r = await asB("GET", path);
       assert(r.status < 500, `${path}: ${r.status}`);
+      if (k === "note" && path.startsWith("/search")) {
+        const hits: any[] = r.json && Array.isArray(r.json.results) ? r.json.results : [];
+        for (const h of hits) assert(h.kind === "page" && h.id === W.note, `B's note search found something other than the note's own page: ${h.kind} ${h.id}`);
+        continue;
+      }
       // the search answer echoes the CALLER's own query (schemas/knowledge.ts Search.query), so the marker B typed is in its body:
       // what must carry no marker is what the search FOUND (results), the whole body for every other path
       const found = path.startsWith("/search") && r.json && Array.isArray(r.json.results) ? JSON.stringify(r.json.results) : r.text;

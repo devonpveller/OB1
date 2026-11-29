@@ -14658,14 +14658,13 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
-              "example": "e7000000-0000-4000-8000-000000000001",
               "description": "the episode (the caller's own: another user's reads as missing)"
             },
             "required": true,
             "description": "the episode (the caller's own: another user's reads as missing)",
             "name": "id",
-            "in": "path"
+            "in": "path",
+            "example": "e7000000-0000-4000-8000-000000000001"
           }
         ],
         "responses": {
@@ -14764,14 +14763,13 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
-              "example": "e7000000-0000-4000-8000-000000000001",
               "description": "the episode (the caller's own: another user's reads as missing)"
             },
             "required": true,
             "description": "the episode (the caller's own: another user's reads as missing)",
             "name": "id",
-            "in": "path"
+            "in": "path",
+            "example": "e7000000-0000-4000-8000-000000000001"
           }
         ],
         "requestBody": {
