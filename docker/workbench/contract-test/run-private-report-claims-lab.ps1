@@ -301,6 +301,12 @@ try {
   Write-Host '[4] revert the chain''s 570 (the 390 model), plant, hash'
   # rw-570-hub-note-scope: slot 575 sits on 570 in the chain; its revert goes first (the documented revert order), so this
   # lab tests 570 alone (run-private-report-claims-scope-lab.ps1 tests 575)
+  # rw-claims-list-withheld: slot 665 sits on 660 and 570 in the chain; the documented revert order puts it first of all
+  $rv665f = Join-Path $dockerDir 'revert-private-report-claims-withheld-list.sql'
+  if (Test-Path $rv665f) {
+    $rv665 = Psql-File $rv665f 'revert the chain''s 665'
+    Check ($rv665.rc -eq 0) "the chain's slot 665 is reverted first (exit $($rv665.rc))"
+  }
   # rw-withheld-owner-view: slot 660 sits on 570 in the chain; the documented revert order puts it first
   $rv660f = Join-Path $dockerDir 'revert-private-report-claims-withheld.sql'
   if (Test-Path $rv660f) {
