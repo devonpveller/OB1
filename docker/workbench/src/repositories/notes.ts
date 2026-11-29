@@ -73,8 +73,8 @@ async function resolveLinks(rawLinks: string[]): Promise<string[]> {
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
 // identity). It is named to the database for this ONE statement (ob.page_author, set_config local): slot 570's wiki
 // guard refuses a note only when it carries its AUTHOR's own private-report claim, never another user's - so a note's
-// save (and its presence in search) never depends on whether someone else holds a sentence. Re-syncs with no author
-// (move, trash, restore, recover) name nobody and match nothing; a structured / AI note (writeStructuredNote) names its
+// save (and its presence in search) never depends on whether someone else holds a sentence. Every re-sync (move, trash, restore, folder
+// trash/restore, recover) now names the verified writer too (rw-note-door-guard), so the same author-scoped refusal applies; a structured / AI note (writeStructuredNote) names its
 // writer (rw-570-hub-note-scope, the operator's second ruling).
 // rw-note-write-guard (1): `strict` is the structured note's own write - the row's failure (the guard's 42501 above all)
 // is thrown, never swallowed (it used to be logged and the request answered 201 with the file left in the shared vault).
@@ -135,13 +135,42 @@ export async function writeNote(
   opts?: { commit?: boolean; author?: string; authorSub?: string | null },
 ): Promise<{ hash: string } | { conflict: true; current: string }> {
   const rel = notesRel(notePath);
+  // rw-note-door-guard: a PUT is a save door like the structured one. With the verified writer named, the note is
+  // checked BEFORE the vault file is written and again at the row write; a refusal puts the path back as it was and
+  // throws StructuredNoteRefused (422 / 503), which the route answers - never a 200 over a refused row.
+  if (opts?.authorSub != null) {
+    const authorSub = opts.authorSub;
+    return await withPathLock(rel, async () => {
+      const had = await vaultExists(rel);
+      const before = had ? await vaultRead(rel) : null;
+      if (ifMatch != null && before !== null) {
+        const current = await sha256(before);
+        if (current !== ifMatch) return { conflict: true as const, current };
+      }
+      const row = parseNoteRow(rel, content);
+      await writeGuardedStructuredNote({
+        views: structuredNoteViews({ slug: row.slug, title: row.title, body: row.body }, content),
+        ask: askNoteRefused(authorSub),
+        askAtWrite: askNoteRefused(authorSub),
+        writeFile: async () => { await vaultWrite(rel, content); },
+        writeRow: () => syncNoteRow(rel, content, authorSub, true),
+        undoFile: async () => {
+          if (!(await vaultExists(rel)) || (await vaultRead(rel)) !== content) return; // not ours any more: leave it
+          if (before !== null) await vaultWrite(rel, before);
+          else await vaultDelete(rel);
+        },
+      });
+      if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
+      return { hash: await sha256(content) };
+    });
+  }
   if (ifMatch != null && (await vaultExists(rel))) {
     const current = await sha256(await vaultRead(rel));
     if (current !== ifMatch) return { conflict: true, current };
   }
   await vaultWrite(rel, content);
   await syncNoteRow(rel, content, opts?.authorSub);
-  // Working-draft model (P4.7): autosave writes WITHOUT committing; only an
+// Working-draft model (P4.7): autosave writes WITHOUT committing; only an
   // explicit commit (Done / "commit now") records a git revision — authored by
   // the Authelia user. The compile catches any still-uncommitted notes.
   if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
@@ -350,6 +379,7 @@ export async function moveNote(
   toFolder: string,
   ifMatch?: string | null,
   author?: string,
+  authorSub?: string | null,
 ): Promise<
   | { from: string; to: string; hash: string }
   | { conflict: true; current: string }
@@ -376,7 +406,7 @@ export async function moveNote(
   // The row follows the file: without this, the live nav kept showing the note
   // at its OLD folder and never at the new one (2026-08-28 audit).
   await deleteNoteRow(fromRel);
-  await syncNoteRow(toRel, content);
+  await syncNoteRow(toRel, content, authorSub);
   return {
     from: fromRel.replace(/^notes\//, ""),
     to: toRel.replace(/^notes\//, ""),
@@ -430,12 +460,13 @@ async function listNoteMd(vaultDir: string, includeIndex = true): Promise<string
 export async function trashNote(
   notePath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ trashed: string } | { error: string; code: 404 }> {
   const rel = notesRel(notePath);
   if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
   const trashedContent = setTrashed(await vaultRead(rel), true, new Date().toISOString());
   await vaultWrite(rel, trashedContent);
-  await syncNoteRow(rel, trashedContent);
+  await syncNoteRow(rel, trashedContent, authorSub);
   await vaultCommitPath(rel, `notes: trash ${rel}`, author);
   return { trashed: rel.replace(/^notes\//, "") };
 }
@@ -444,12 +475,13 @@ export async function trashNote(
 export async function restoreNote(
   notePath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ restored: string } | { error: string; code: 404 }> {
   const rel = notesRel(notePath);
   if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
   const restoredContent = setTrashed(await vaultRead(rel), false);
   await vaultWrite(rel, restoredContent);
-  await syncNoteRow(rel, restoredContent);
+  await syncNoteRow(rel, restoredContent, authorSub);
   await vaultCommitPath(rel, `notes: restore ${rel}`, author);
   return { restored: rel.replace(/^notes\//, "") };
 }
@@ -458,6 +490,7 @@ export async function restoreNote(
 export async function trashFolder(
   folderPath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ trashed: string; count: number } | { error: string; code: 403 | 404 }> {
   const rel = safeFolderRel(folderPath);
   if (PROTECTED_FOLDERS.has(rel)) return { error: "this folder is protected and cannot be deleted", code: 403 };
@@ -468,7 +501,7 @@ export async function trashFolder(
   for (const f of files) {
     const c = setTrashed(await vaultRead(f), true, at);
     await vaultWrite(f, c);
-    await syncNoteRow(f, c);
+    await syncNoteRow(f, c, authorSub);
   }
   await vaultCommitPath(dir, `notes: trash folder ${rel} (and contents)`, author);
   return { trashed: rel, count: files.length };
@@ -478,6 +511,7 @@ export async function trashFolder(
 export async function restoreFolder(
   folderPath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ restored: string; count: number } | { error: string; code: 404 }> {
   const rel = safeFolderRel(folderPath);
   const dir = `notes/${rel}`;
@@ -486,7 +520,7 @@ export async function restoreFolder(
   for (const f of files) {
     const c = setTrashed(await vaultRead(f), false);
     await vaultWrite(f, c);
-    await syncNoteRow(f, c);
+    await syncNoteRow(f, c, authorSub);
   }
   await vaultCommitPath(dir, `notes: restore folder ${rel}`, author);
   return { restored: rel, count: files.length };
@@ -558,6 +592,7 @@ export async function recoverNote(
   notePath: string,
   fromCommit: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ recovered: string } | { error: string; code: 400 | 404 }> {
   const rel = notesRel(notePath);
   if (!/^[0-9a-fA-F]{7,40}$/.test(fromCommit)) return { error: "bad commit hash", code: 400 };
@@ -567,7 +602,7 @@ export async function recoverNote(
   if (content == null) return { error: "note not found at that revision", code: 404 };
   const recoveredContent = setTrashed(content, false);
   await vaultWrite(rel, recoveredContent);
-  await syncNoteRow(rel, recoveredContent);
+  await syncNoteRow(rel, recoveredContent, authorSub);
   await vaultCommitPath(rel, `notes: recover ${rel} @ ${fromCommit.slice(0, 8)}`, author);
   return { recovered: rel.replace(/^notes\//, "") };
 }
