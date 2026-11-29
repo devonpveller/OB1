@@ -18,7 +18,7 @@ ids.vMorgan = fake.seed.voice(A, { voice: "bm_george", speed: 1 });
 ids.vShared = fake.seed.voice(A, { voice: "af_bella", speed: 1.1 });
 ids.vBob = fake.seed.voice(B, { voice: "am_adam", speed: 1 });
 ids.morgan = fake.seed.presenter(A, {
-  name: "ALPHA Morgan", role: "host", personality: "Calm and precise", backstory: "ALPHA a researcher", voice_id: ids.vMorgan, notes: "ALPHA note: too formal last time",
+  name: "ALPHA Morgan", role: "host", personality: "Calm and precise", last_episode_notes: "ALPHA topic note: you said rates held", last_episode_notes_at: new Date().toISOString(), last_digest_notes: "ALPHA digest note: you said hello. Still open from that episode: Fed rate path.", last_digest_notes_at: new Date().toISOString(), backstory: "ALPHA a researcher", voice_id: ids.vMorgan, notes: "ALPHA note: too formal last time",
   grounded_in: [{ kind: "topic", ref: "retrieval", label: "retrieval" }, { kind: "source", ref: "s-1", label: "ALPHA private source", private: true }],
 });
 ids.sam = fake.seed.presenter(A, { name: "ALPHA Sam", role: "co-host", voice_id: ids.vShared });
