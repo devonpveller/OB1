@@ -1592,6 +1592,9 @@ services:
       UPLOAD_MAX_UNFINISHED_BYTES: ${UPLOAD_MAX_UNFINISHED_BYTES:-1073741824}
       UPLOAD_MAX_PIECE_BYTES: ${UPLOAD_MAX_PIECE_BYTES:-16777216}
       UPLOAD_ABANDON_HOURS: ${UPLOAD_ABANDON_HOURS:-24}
+      UPLOAD_MAX_INFLIGHT_SESSION: ${UPLOAD_MAX_INFLIGHT_SESSION:-2}
+      UPLOAD_MAX_INFLIGHT_PERSON: ${UPLOAD_MAX_INFLIGHT_PERSON:-4}
+      UPLOAD_PIECE_READ_MS: ${UPLOAD_PIECE_READ_MS:-120000}
       # research-workbench P6a: the export's reference resolver (src/export/resolver.ts) - canonical
       # metadata by persistent identifier from the KEYED OpenAlex API, Crossref's polite pool as the
       # fallback. SHIPPED INERT: with both values blank there is no resolver, and exporting a

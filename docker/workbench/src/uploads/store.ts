@@ -21,6 +21,12 @@ export class PieceInterrupted extends Error {
   }
 }
 
+export class PieceTimedOut extends Error {
+  constructor(public ms: number) {
+    super(`the piece did not arrive within ${ms} ms`);
+  }
+}
+
 export function uploadStore(root: string) {
   const dirOf = (id: string) => {
     if (!UUID.test(id)) throw new Error("not a session id");
@@ -47,8 +53,9 @@ export function uploadStore(root: string) {
   return {
     root,
     // Stream a request body to a temporary file in the session's directory; at most `max` bytes are accepted. Nothing is
-    // left behind on any failure (too large, the connection dropped, a write error).
-    async receive(id: string, body: ReadableStream<Uint8Array> | null, max: number): Promise<{ tmp: string; length: number }> {
+    // left behind on any failure (too large, the connection dropped, a write error, the deadline). `deadlineMs` (> 0) is the
+    // whole time the body may take: a body still open at that moment is cancelled (rw-upload-inflight-cap).
+    async receive(id: string, body: ReadableStream<Uint8Array> | null, max: number, deadlineMs = 0): Promise<{ tmp: string; length: number }> {
       const d = dirOf(id);
       await Deno.mkdir(d, { recursive: true });
       const tmp = `${d}/t-${crypto.randomUUID()}`;
@@ -58,21 +65,27 @@ export function uploadStore(root: string) {
       try {
         if (body) {
           const reader = body.getReader();
+          let timedOut = false;
+          const stop = deadlineMs > 0 ? setTimeout(() => { timedOut = true; reader.cancel().catch(() => {}); }, deadlineMs) : 0;
           try {
             while (true) {
               let r: ReadableStreamReadResult<Uint8Array>;
               try {
                 r = await reader.read();
               } catch {
-                throw new PieceInterrupted();
+                throw timedOut ? new PieceTimedOut(deadlineMs) : new PieceInterrupted();
               }
-              if (r.done) break;
+              if (r.done) {
+                if (timedOut) throw new PieceTimedOut(deadlineMs);
+                break;
+              }
               length += r.value.byteLength;
               if (length > max) throw new PieceTooLarge(max);
               let off = 0;
               while (off < r.value.byteLength) off += await f.write(r.value.subarray(off));
             }
           } finally {
+            if (stop) clearTimeout(stop);
             // released, not cancelled: a refusal's drain (drain.ts) then reads what is left of the body, bounded, so the client
             // gets the status and not a reset; a locked body would make that drain throw (fix round 2, D8)
             try { reader.releaseLock(); } catch { /* already released */ }

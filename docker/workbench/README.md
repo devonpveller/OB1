@@ -343,6 +343,9 @@ The bytes are files on the workbench's own volume `openbrain-uploads` (`UPLOAD_D
 never served by any route; the rows (`upload_sessions`, `upload_session_pieces`) are readable by `ob_workbench` alone. A
 finished upload's file is removed once its source is held; an upload untouched for `UPLOAD_ABANDON_HOURS` (24) is removed
 with its pieces by the sweep (every `UPLOAD_SWEEP_MS`, 10 min), as is any folder on the volume that is no upload's.
+Pieces still arriving are bounded (rw-upload-inflight-cap): at most `UPLOAD_MAX_INFLIGHT_SESSION` (2) per upload and `UPLOAD_MAX_INFLIGHT_PERSON` (4) per person, the
+extra one refused 409 "a piece is arriving already" before any byte is written; stored plus arriving bytes may not pass the unfinished limit plus one
+piece; a piece's body has `UPLOAD_PIECE_READ_MS` (120000) in all, then it is cut off (400) and its temporary file removed. The counters are in memory.
 Built on rw-body-size-stall and rw-upload-store-offthread: the piece route is on `middleware/body_limit.ts`'s route list
 (`UPLOAD_PIECE_ROUTES`: a piece has its own cap, `UPLOAD_MAX_PIECE_BYTES`, for `application/octet-stream` on that route only; the
 owner scope's exemption and the forwarder's upload path are checked against the same list), and the join and sha256 of the pieces

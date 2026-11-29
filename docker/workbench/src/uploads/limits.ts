@@ -4,6 +4,9 @@
 //   UPLOAD_MAX_PIECE_BYTES       16 MB    one PUT (the forwarder's upload cap is 100 MB; the app sends 8 MB pieces)
 //   UPLOAD_PIECE_BYTES           8 MB     the piece size the app is told to send
 //   UPLOAD_ABANDON_HOURS         24       a session not touched for this long is swept (its pieces and its row)
+//   UPLOAD_MAX_INFLIGHT_SESSION  2        pieces of ONE session arriving at once (rw-upload-inflight-cap); more get 409 before a byte is written
+//   UPLOAD_MAX_INFLIGHT_PERSON   4        pieces of ONE person arriving at once, across their sessions
+//   UPLOAD_PIECE_READ_MS         120000   the whole time one piece's body may take to arrive; a stalled piece is cut off at this
 //   UPLOAD_SWEEP_MS              600000   how often the sweep runs
 //   UPLOAD_DIR                   /uploads the workbench's own volume (compose: openbrain-uploads); no other service mounts it
 // Pure: no import of config.ts (the contract's module graph imports this file).
@@ -16,6 +19,9 @@ export interface UploadLimits {
   pieceBytes: number;
   abandonHours: number;
   sweepMs: number;
+  maxInflightSession: number;
+  maxInflightPerson: number;
+  pieceReadMs: number;
   dir: string;
 }
 
@@ -32,6 +38,9 @@ export function uploadLimits(env = (k: string) => Deno.env.get(k)): UploadLimits
     maxPieceBytes,
     pieceBytes: Math.min(num(env("UPLOAD_PIECE_BYTES"), 8 * MB, 1), maxPieceBytes),
     abandonHours: num(env("UPLOAD_ABANDON_HOURS"), 24, 0),
+    maxInflightSession: num(env("UPLOAD_MAX_INFLIGHT_SESSION"), 2, 1),
+    maxInflightPerson: num(env("UPLOAD_MAX_INFLIGHT_PERSON"), 4, 1),
+    pieceReadMs: num(env("UPLOAD_PIECE_READ_MS"), 120_000, 10),
     sweepMs: num(env("UPLOAD_SWEEP_MS"), 600_000, 100),
     dir: (env("UPLOAD_DIR") ?? "").trim() || "/uploads",
   };

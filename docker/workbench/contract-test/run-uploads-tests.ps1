@@ -24,7 +24,7 @@
 #      and its test stage
 #   4. the lab: database (chain + fixtures.sql; the workbench as ob_workbench), stub embedder, stub research service, stub
 #      extractor, PostgREST + the OB1 rest Caddy, ONE workbench with WORKSPACE_IDENTITY_HEADER=X-Test-Sub, the upload
-#      volume (a labelled docker volume at /uploads) and UPLOAD_SWEEP_MS=2000
+#      volume (a labelled docker volume at /uploads) and UPLOAD_SWEEP_MS=2000, UPLOAD_PIECE_READ_MS=8000 (U11, rw-upload-inflight-cap)
 #   5a. the uploads integration test (src/uploads/uploads_integration_test.ts U1-U9), with the upload volume mounted
 #   5b. slot 610: check-upload-sessions.sql PASS; the round trip on a SECOND database whose chain stops before 610 (the
 #       true pre-610 schema): dump, forward, forward again, revert, revert again, forward - every dump compared
@@ -268,12 +268,12 @@ try {
       '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://stub-extract:8000', '-e', 'WIKI_GIT_DIR=/wiki',
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_SERVICE_KEYS=svc=$svcKey",
-      '-e', 'UPLOAD_DIR=/uploads', '-e', 'UPLOAD_SWEEP_MS=2000',
+      '-e', 'UPLOAD_DIR=/uploads', '-e', 'UPLOAD_SWEEP_MS=2000', '-e', 'UPLOAD_PIECE_READ_MS=8000',
       '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro", '-v', "${vol}:/uploads")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
-  Write-Host "[5a] the uploads integration test (U1-U9; the large file is $BigMb MB)"
+  Write-Host "[5a] the uploads integration test (U1-U11; the large file is $BigMb MB)"
   $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads",
     '-e', "UPLOADS_TEST_BASE=http://$P-wb:8000", '-e', "UPLOADS_TEST_KEY=$key", '-e', "UPLOADS_TEST_SERVICE_KEY=$svcKey",
     '-e', 'UPLOADS_TEST_EXTRACT=http://stub-extract:8000', '-e', 'UPLOADS_TEST_DIR=/uploads', '-e', "UPLOADS_TEST_BIG_MB=$BigMb",

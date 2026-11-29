@@ -458,3 +458,61 @@ Deno.test({ ...opts, name: "U10: a bystander is not held while a 64 MB file's pi
   const got = ((await (await fetch(`${EXTRACT}/received`)).json()).files as { name: string; size: number; sha256: string }[]).filter((f) => f.name === name);
   assertEquals(got, [{ name, size, sha256: sha }], "the bytes the intake handed on are the file, byte for byte");
 }});
+
+// U11 (rw-upload-inflight-cap): many parallel 16 MiB pieces from ONE person, with a stalled slow body among them, cannot put more than
+// the in-flight limit on disk, and nothing is left behind. The workbench runs with the default limits (2 pieces per session, 4 per
+// person) and UPLOAD_PIECE_READ_MS=8000 (run-uploads-tests.ps1).
+async function tmpBytes(): Promise<{ bytes: number; files: number }> {
+  let bytes = 0, files = 0;
+  try {
+    for await (const d of Deno.readDir(DIR)) {
+      if (!d.isDirectory) continue;
+      for await (const f of Deno.readDir(`${DIR}/${d.name}`)) {
+        if (!f.name.startsWith("t-")) continue;
+        files++;
+        try { bytes += (await Deno.stat(`${DIR}/${d.name}/${f.name}`)).size; } catch { /* renamed or removed meanwhile */ }
+      }
+    }
+  } catch { /* none yet */ }
+  return { bytes, files };
+}
+Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a stalled body among them, stay within the in-flight limit and leave no temporary file", fn: async () => {
+  const C = `upl-cat-${rnd()}`;
+  const PIECE16 = 16 * MB;
+  const N = 8;
+  const size = (N + 4) * PIECE16;
+  const s = await start(C, `inflight-${rnd()}.pdf`, size, "0".repeat(64));
+  assertEquals(s.status, 201, s.text);
+  const id: string = s.json.id;
+  // a stalled body: 1 MiB, then nothing (it holds a slot until the read deadline cuts it)
+  let stallCtl!: ReadableStreamDefaultController<Uint8Array>;
+  const stalled = fetch(`${BASE}${U}/${id}/pieces?offset=0`, {
+    method: "PUT", headers: { "x-brain-key": KEY, [SUB]: C, "content-type": "application/octet-stream" },
+    body: new ReadableStream<Uint8Array>({ start(c) { stallCtl = c; c.enqueue(new Uint8Array(MB)); } }), duplex: "half",
+  } as RequestInit).then(async (r) => ({ status: r.status, text: await r.text() })).catch((e) => ({ status: -1, text: String(e) }));
+  assert(await until(async () => (await tmpBytes()).files >= 1, 10_000), "the stalled piece started arriving");
+  let peak = 0, peakFiles = 0, polling = true;
+  const poll = (async () => { while (polling) { const t = await tmpBytes(); peak = Math.max(peak, t.bytes); peakFiles = Math.max(peakFiles, t.files); await new Promise((r) => setTimeout(r, 15)); } })();
+  const body = new Uint8Array(PIECE16);
+  body.set(new TextEncoder().encode("%PDF-1.4\n"), 0); // the first piece's head is the intake's file rule
+  const res = await Promise.all(Array.from({ length: N }, (_, k) => put(C, id, (k + 1) * PIECE16, body)));
+  polling = false; await poll;
+  const codes = res.map((r) => r.status);
+  console.log(`U11 ${N} parallel 16 MiB pieces beside one stalled body: statuses ${codes.join(",")}; temp peak ${(peak / MB).toFixed(1)} MiB in ${peakFiles} file(s)`);
+  assert(codes.every((c) => c === 200 || c === 409), `only 200 or 409 expected, got ${codes}`);
+  assert(codes.includes(409), "some pieces were refused while the others arrived");
+  for (const r of res.filter((r) => r.status === 409)) assert(String(r.json.error).includes("a piece is arriving already"), r.text);
+  // per session 2 (one held by the stalled body): never more than 2 files, never more than the limit's bytes (+ the stalled MiB)
+  assert(peakFiles <= 2, `at most 2 temporary files at once, saw ${peakFiles}`);
+  assert(peak <= 2 * PIECE16 + MB, `temporary bytes ${peak} passed the in-flight limit`);
+  // the deadline (8 s) cuts the stalled body: refused with a reason, its file and slot gone
+  const cut = await stalled;
+  try { stallCtl.close(); } catch { /* already cancelled by the server's cut */ }
+  assertEquals(cut.status, 400, cut.text);
+  assert(cut.text.includes("did not arrive"), cut.text);
+  assert(await until(async () => (await tmpBytes()).files === 0, 10_000), "no temporary file is left");
+  const again = await put(C, id, 0, body);
+  assertEquals(again.status, 200, again.text); // the slots were released
+  assertEquals((await tmpBytes()).files, 0);
+  assertEquals((await call("DELETE", `${U}/${id}`, { as: C })).status, 200);
+}});
