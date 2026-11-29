@@ -1043,6 +1043,8 @@ export type PodcastPatchResult = {
   episode_id: string;
   shared: boolean;
   disclosed: number;
+  cloud_tagged: number;
+  cloud_untagged: number;
 };
 
 export type PodcastPresenter = {
@@ -1097,6 +1099,11 @@ export type PodcastShareDisclosure = {
   already_shared: boolean;
   text: string;
   would_share: Array<PodcastDisclosureItem>;
+  cloud: {
+    will_tag: number;
+    already_cloud: number;
+    unreachable: number;
+  };
   share_digest: string;
 };
 

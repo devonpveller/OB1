@@ -168,7 +168,7 @@ Deno.test("X3 the episode itself is in the list for a personal kind; a topic lis
   assertEquals((await disclosureItems(db, A, e)).map((i: DisclosureItem) => i.type), ["episode", "idea", "claim", "claim"]);
   const t = shareDb([], [{ id: R1, requester: A, input: { source: { kind: "topic", id: "x", title: "t", text: "x", items: [] } } }]);
   assertEquals(await disclosureItems(t.db, A, e), []);
-  assert(disclosureText("podcast", []).endsWith("[nothing private]"));
+  assert(disclosureText("podcast", []).includes("[nothing private]"));
 });
 
 Deno.test("X1 the idea resolver reads only the caller's own idea: another user's reads as missing", async () => {
