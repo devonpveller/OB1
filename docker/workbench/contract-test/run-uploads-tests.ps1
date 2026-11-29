@@ -278,7 +278,7 @@ try {
     '-e', "UPLOADS_TEST_BASE=http://$P-wb:8000", '-e', "UPLOADS_TEST_KEY=$key", '-e', "UPLOADS_TEST_SERVICE_KEY=$svcKey",
     '-e', 'UPLOADS_TEST_EXTRACT=http://stub-extract:8000', '-e', 'UPLOADS_TEST_DIR=/uploads', '-e', "UPLOADS_TEST_BIG_MB=$BigMb",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/uploads/uploads_integration_test.ts')
+    $wbTestTag, 'deno', 'test', '--no-check', '--allow-sys', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/uploads/uploads_integration_test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save 'uploads-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^U\d|error:|Assertion|=> |measured|timing' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|U\d (measured|timing)' }) { Write-Host "    $l" }
