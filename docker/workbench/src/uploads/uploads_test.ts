@@ -310,3 +310,22 @@ Deno.test("M21: every join worker is terminated by the client, and exits by itse
     await Deno.remove(root, { recursive: true });
   }
 });
+
+// fix round 2 (D9): the Dredd step must be able to RUN the upload operations. Its name filter once matched only the by-id names,
+// and the hooks skipped every by-id name, so Dredd passed 0 transactions while its own count check was green.
+Deno.test({ ignore: !haveRepo, name: "D9: the Dredd name filter selects start and list, and the hooks do not skip the by-id success transactions", fn: () => {
+  const ps = read("workbench/contract-test/run-uploads-tests.ps1");
+  const m = /\$upNames = .*?-match '(\^info: [^']+)'/.exec(ps);
+  assert(m, "the name filter is in run-uploads-tests.ps1");
+  const filter = new RegExp(m![1]);
+  const base = "/workbench/contract/uploads";
+  for (const n of [`${base} > start an upload > 201 > application/json`, `${base} > list > 200 > application/json`,
+    `${base}/{id} > one upload > 200 > application/json`, `${base}/{id}/pieces > one piece > 200 > application/json`,
+    `${base}/{id}/finish > join > 202 > application/json`]) assert(filter.test(`info: ${n}`), `selected: ${n}`);
+  assert(!filter.test("info: /workbench/contract/uploadsx > a > 200 > application/json"), "not a longer path");
+  assert(!filter.test("info: /workbench/contract/gaps > list > 200 > application/json"), "not another route");
+  const hooks = read("workbench/contract-test/dredd-hooks.js");
+  assert(!/UPLOAD_BY_ID/.test(hooks), "no skip rule for the by-id upload names");
+  assert(/seedUploadTransaction/.test(hooks) && /transaction\.fail/.test(hooks), "the by-id transactions are seeded, and a failed seed fails them");
+  assert(/ran -ge 6/.test(ps) && /\$ran/.test(ps), "the runner counts transactions that RAN");
+} });

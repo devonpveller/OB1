@@ -103,6 +103,24 @@ test("rwr-upload-sessions: PUT contract/uploads/<id>/pieces takes an 8 MB piece;
   }
 });
 
+test("rwr-upload-sessions fix round 2 (D10): the piece cap needs PUT + application/octet-stream + a uuid id; each narrowing alone keeps 1 MB", async () => {
+  const l = await lab();
+  try {
+    const id = "5e1d0c00-0000-4000-8000-000000000001";
+    const send = (method, path, ct, mb = 2) => fetch(`${l.front.url}${path}`, { method, body: Buffer.alloc(mb * 1024 * 1024 + 10, 120), headers: { origin: l.origin, ...(ct ? { "content-type": ct } : {}) } });
+    const piece = `/workbench/contract/uploads/${id}/pieces?offset=0`;
+    assert.equal((await send("PUT", piece, "application/octet-stream; charset=binary", 8)).status, 201, "a parameter on the type is still octet-stream");
+    for (const m of ["POST", "PATCH", "DELETE"]) assert.equal((await send(m, piece, "application/octet-stream")).status, 413, `${m} is not widened`);
+    assert.equal((await send("PUT", piece, "application/json")).status, 413, "a JSON PUT is not widened");
+    assert.equal((await send("PUT", piece, "")).status, 413, "a PUT with no type is not widened");
+    assert.equal((await send("PUT", "/workbench/contract/uploads/x/pieces", "application/octet-stream")).status, 413, "a non-uuid id is not widened");
+    assert.equal((await send("PUT", "/workbench/contract/uploads/x/pieces", "application/json", 1)).status, 413, "the workspace lab's case: 1 MB + 1 JSON PUT to uploads/x/pieces");
+    assert.equal((await send("PUT", `/workbench/contract/uploads/${id.toUpperCase()}/pieces`, "application/octet-stream")).status, 413, "an upper-case id is not the issued one");
+  } finally {
+    l.close();
+  }
+});
+
 test("off unless both WORKBENCH_URL and WORKBENCH_KEY are set", () => {
   assert.equal(proxyConfig({}), null);
   assert.equal(proxyConfig({ WORKBENCH_URL: "http://wb:8000" }), null);

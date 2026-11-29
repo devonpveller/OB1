@@ -6,7 +6,10 @@
 export async function drainBody(body: ReadableStream<Uint8Array> | null, max: number, ms = 20_000): Promise<number> {
   if (!body) return 0;
   let n = 0;
-  const reader = body.getReader();
+  // a body someone still holds (a reader never released) cannot be drained from here and must not turn a refusal into a 500
+  if (body.locked) return 0;
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try { reader = body.getReader(); } catch { return 0; }
   const stop = setTimeout(() => { reader.cancel().catch(() => {}); }, ms);
   try {
     while (n <= max) {

@@ -75,9 +75,15 @@ Deno.test("the piece route is on the one list the owner scope and the forwarder 
   // the forwarder (wiki-viewer) lets the same path through at its upload cap
   let src: string;
   try { src = await Deno.readTextFile(new URL("../../../wiki-viewer/lib/workbench-proxy.mjs", import.meta.url)); } catch { return; }
-  const up = /^const UPLOAD = (\/.*\/);$/m.exec(src);
+  // fix round 2 (D10): not the viewer's general UPLOAD list any more, but its own piece rule: the same exact path as the workbench's
+  const up = /^const UPLOAD_PIECE = (\/.*\/);$/m.exec(src);
   assert(up);
-  assert(new RegExp(up![1].slice(1, -1)).test(`/workbench/contract/uploads/${ID}/pieces?offset=8388608`));
+  const viewerRe = new RegExp(up![1].slice(1, -1));
+  assert(viewerRe.test(`/workbench/contract/uploads/${ID}/pieces?offset=8388608`));
+  assert(viewerRe.test(`/workbench/contract/uploads/${ID}/pieces`));
+  for (const p of ["/workbench/contract/uploads/x/pieces", `/workbench/contract/uploads/${ID.toUpperCase()}/pieces`, `/workbench/contract/uploads/${ID}/pieces/x`,
+    `/workbench/contract/uploads/${ID}/piecesx`, `/workbench/contract/uploads/${ID}/finish`]) assert(!viewerRe.test(p), `${p} is not a viewer piece path`);
+  assert(/PUT/.test(src.slice(src.indexOf("const pieceUpload"), src.indexOf("export function bodyCap"))) && /application\/octet-stream/.test(src), "the viewer's piece cap needs PUT and octet-stream");
 });
 
 Deno.test("the owner scope still searches a piece's path and query for a foreign document path", async () => {

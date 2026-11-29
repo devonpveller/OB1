@@ -73,7 +73,9 @@ export function uploadStore(root: string) {
               while (off < r.value.byteLength) off += await f.write(r.value.subarray(off));
             }
           } finally {
-            reader.cancel().catch(() => {});
+            // released, not cancelled: a refusal's drain (drain.ts) then reads what is left of the body, bounded, so the client
+            // gets the status and not a reset; a locked body would make that drain throw (fix round 2, D8)
+            try { reader.releaseLock(); } catch { /* already released */ }
           }
         }
         f.close();

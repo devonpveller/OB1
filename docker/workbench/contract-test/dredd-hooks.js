@@ -80,10 +80,68 @@ const IDEA_REST = /\/ideas\/\{id\}\/(archive|reopen)/;
 const SETTING_SHOWN = '/settings/refinery.dormancy_days';
 const SETTING_FIXTURE = '/settings/podcast.archive_destination';
 
-// 10. rwr-upload-sessions (slot 610): an upload by id is a per-user row the fixture does not seed (the caller's own or 404), and a
-//    piece's body is raw bytes; GET / DELETE /uploads/{id}, PUT /uploads/{id}/pieces and POST /uploads/{id}/finish are exercised by
-//    src/uploads/uploads_integration_test.ts (run-uploads-tests.ps1). Start and list are checked here.
-const UPLOAD_BY_ID = /\/uploads\/\{id\}/;
+// 10. rwr-upload-sessions (slot 610): every upload operation is CHECKED here (fix round 2, D9: the first two rounds skipped the
+//    by-id ones and the step passed with 0 transactions run). An upload by id is a per-user row the fixture does not seed, so the
+//    hook below SEEDS one through the real API as the transaction's own caller and points the transaction at it: status and
+//    cancel get an open upload, the piece gets an open upload and a PDF-shaped body, the finish gets a complete one and a refinery
+//    of the caller's. A seed that fails FAILS its transaction (transaction.fail), it is never skipped. The non-2xx documented
+//    shapes of these operations stay skipped (a request cannot make them; uploads_integration_test.ts refuses each).
+const UPLOAD_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-000000000001';
+const UPLOAD_OP = /^\/workbench\/contract\/uploads\/\{id\}(\/(pieces|finish))? > /;
+
+const headerOf = (t, n) => {
+  const h = (t.request && t.request.headers) || {};
+  const k = Object.keys(h).find((x) => x.toLowerCase() === n.toLowerCase());
+  return k ? h[k] : undefined;
+};
+async function seedCall(t, method, path, body) {
+  const origin = `${t.protocol || 'http:'}//${t.host}${t.port ? ':' + t.port : ''}`;
+  const headers = { 'x-brain-key': headerOf(t, 'x-brain-key') || '' };
+  const sub = headerOf(t, 'x-test-sub');
+  if (sub) headers['x-test-sub'] = sub;
+  if (typeof body === 'string') headers['content-type'] = 'application/octet-stream';
+  else if (body !== undefined) { headers['content-type'] = 'application/json'; body = JSON.stringify(body); }
+  const r = await fetch(origin + path, { method, headers, body });
+  const text = await r.text();
+  let json = {};
+  try { json = JSON.parse(text); } catch (e) { /* not json */ }
+  return { status: r.status, json, text };
+}
+// a PDF-shaped file of n ASCII bytes (the intake takes a PDF)
+const seedPdf = (n) => '%PDF-1.4' + String.fromCharCode(10) + 'x'.repeat(n - 9);
+const seedSha = (s) => require('crypto').createHash('sha256').update(s, 'latin1').digest('hex');
+async function seedUpload(t, bytes) {
+  const r = await seedCall(t, 'POST', '/workbench/contract/uploads', { filename: 'dredd-seed.pdf', size: bytes.length, sha256: seedSha(bytes) });
+  if (r.status !== 201) throw new Error(`seed: start answered ${r.status}: ${r.text.slice(0, 200)}`);
+  return r.json.id;
+}
+async function seedRefinery(t) {
+  const made = await seedCall(t, 'POST', '/workbench/documents', { title: `dredd uploads ${Date.now()}` });
+  if (made.status !== 201) throw new Error(`seed: document answered ${made.status}: ${made.text.slice(0, 200)}`);
+  const path = made.json.path;
+  const prop = await seedCall(t, 'POST', '/workbench/documents/property', { path, key: 'idea', value: 'dredd upload idea' });
+  if (prop.status >= 300) throw new Error(`seed: property answered ${prop.status}: ${prop.text.slice(0, 200)}`);
+  const st = await seedCall(t, 'POST', '/workbench/documents/refinery/start', { path });
+  if (st.status >= 300) throw new Error(`seed: refinery start answered ${st.status}: ${st.text.slice(0, 200)}`);
+  const s = await seedCall(t, 'GET', `/workbench/documents/state?path=${encodeURIComponent(path)}`);
+  if (!(s.json.refinery && s.json.refinery.id)) throw new Error(`seed: no refinery in the document state: ${s.text.slice(0, 200)}`);
+  return s.json.refinery.id;
+}
+async function seedUploadTransaction(t) {
+  const name = String(t.name || '');
+  const bytes = seedPdf(1024);
+  const id = await seedUpload(t, bytes);
+  if (/\/pieces > /.test(name)) {
+    t.request.body = bytes;
+    t.request.headers['Content-Type'] = 'application/octet-stream';
+  } else if (/\/finish > /.test(name)) {
+    const put = await seedCall(t, 'PUT', `/workbench/contract/uploads/${id}/pieces?offset=0`, bytes);
+    if (put.status !== 200) throw new Error(`seed: piece answered ${put.status}: ${put.text.slice(0, 200)}`);
+    t.request.body = JSON.stringify({ refinery_id: await seedRefinery(t) });
+  }
+  t.fullPath = String(t.fullPath || '').replace(UPLOAD_EXAMPLE_ID, id);
+  t.request.uri = String(t.request.uri || '').replace(UPLOAD_EXAMPLE_ID, id);
+}
 
 hooks.beforeEach((transaction, done) => {
   if (transaction.request && String(transaction.request.uri || '').endsWith(SETTING_SHOWN)) {
@@ -103,8 +161,14 @@ hooks.beforeEach((transaction, done) => {
     transaction.request.headers['X-Test-Sub'] = 'lab-caster-0001';
   }
   const code = String(transaction.expected && transaction.expected.statusCode);
-  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || UPLOAD_BY_ID.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction);
+  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction);
   done();
+});
+
+// seeds the by-id upload transactions that run (2xx); after the skip rule above, so a skipped one is never seeded
+hooks.beforeEach((transaction, done) => {
+  if (transaction.skip || !UPLOAD_OP.test(String(transaction.name || ''))) return done();
+  seedUploadTransaction(transaction).then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
 });
 
 hooks.beforeEachValidation((transaction, done) => {

@@ -28,7 +28,7 @@
 #   5a. the uploads integration test (src/uploads/uploads_integration_test.ts U1-U9), with the upload volume mounted
 #   5b. slot 610: check-upload-sessions.sql PASS; the round trip on a SECOND database whose chain stops before 610 (the
 #       true pre-610 schema): dump, forward, forward again, revert, revert again, forward - every dump compared
-#   5c. Dredd over the upload routes (start and list checked; the by-id ones skipped by dredd-hooks.js UPLOAD_BY_ID)
+#   5c. Dredd over the upload routes (all six operations checked; the hooks seed the by-id ones, D9)
 #   6. the evidence gate, then teardown and the leftover checks
 # It never touches the live stack. Exit 0 = every check passed (with -Red: every case FAILED).
 param(
@@ -345,10 +345,13 @@ try {
     $gen = Join-Path $wb 'src\contracts\generated'
     $names = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", $dreddTag, '/spec/openapi.json', "http://$P-wb:8000", '--names')
     # fix round 1 (D3): strip the ESC of Dredd's colour codes (the old pattern left it, so no name matched and the run was the WHOLE
-    # contract, 15 unrelated failures) and a trailing CR; the step is only valid with this item's operations selected
-    $upNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split '\r?\n') | Where-Object { $_ -match '^info: (/workbench/contract/uploads\S.*)$' } | ForEach-Object { $Matches[1].Trim() })
+    # contract, 15 unrelated failures) and a trailing CR; the step is only valid with this item's operations selected.
+    # fix round 2 (D9): the name is "/workbench/contract/uploads > start ..." (a space) or "/workbench/contract/uploads/{id}..." - the
+    # round 1 pattern (uploads then a non-space) dropped start and list, kept only the by-id ones, and the hooks skipped those: Dredd ran 0.
+    $upNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split '\r?\n') | Where-Object { $_ -match '^info: (/workbench/contract/uploads(?:[ /].*))$' } | ForEach-Object { $Matches[1].Trim() })
     Save 'dredd-upload-names.log' ($upNames -join "`n")
     Check ($upNames.Count -ge 12) "Dredd names: $($upNames.Count) transactions of the six upload operations selected (--only); an empty selection would run the whole contract"
+    Check (@($upNames | Where-Object { $_ -match '^/workbench/contract/uploads > .* > 201 ' }).Count -eq 1 -and @($upNames | Where-Object { $_ -match '^/workbench/contract/uploads > .* > 200 ' }).Count -eq 1) 'Dredd names include the start (201) and the list (200) of /workbench/contract/uploads'
     $onlyArgs = @(); foreach ($n in $upNames) { $onlyArgs += @('--only', $n) }
     $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", '-v', "${ct}:/ct:ro", $dreddTag,
         '/spec/openapi.json', "http://$P-wb:8000", '--header', "X-Brain-Key: $key", '--header', 'X-Test-Sub: lab-uploader-0001', '--hookfiles=/ct/dredd-hooks.js') + $onlyArgs)
@@ -356,7 +359,16 @@ try {
     Save 'dredd-uploads.log' $clean
     foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^(fail|error):|^\s+(expected|real|body)' } | Select-Object -First 40) { Write-Host "    $l" }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq 2) "Dredd over the upload routes: $($dm.Value) (start and list pass; the by-id ones are the integration test's)"
+    # fix round 2 (D9): what must hold is what RAN, not what was selected: the six operations' success transactions each passed
+    $ran = if ($dm.Success) { [int]$dm.Groups[1].Value + [int]$dm.Groups[2].Value + [int]$dm.Groups[3].Value } else { 0 }
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $ran -ge 6 -and [int]$dm.Groups[1].Value -eq $ran) "Dredd over the upload routes ran $ran transactions: $($dm.Value) (all six operations, by id included, passing; none failing or erroring)"
+    $pl = @(($clean -split '\r?\n') | Where-Object { $_ -match '^pass: ' })
+    foreach ($e in @(@('POST', 201, 'start', '^/workbench/contract/uploads(\?\S*)?(\s|$)'), @('GET', 200, 'list', '^/workbench/contract/uploads(\?\S*)?(\s|$)'),
+        @('GET', 200, 'status', '^/workbench/contract/uploads/[0-9a-f-]{36}(\s|$)'), @('PUT', 200, 'piece', '^/workbench/contract/uploads/[0-9a-f-]{36}/pieces'),
+        @('POST', 202, 'finish', '^/workbench/contract/uploads/[0-9a-f-]{36}/finish'), @('DELETE', 200, 'cancel', '^/workbench/contract/uploads/[0-9a-f-]{36}(\s|$)'))) {
+      $hit = @($pl | Where-Object { $_ -match "^pass: $($e[0]) \($($e[1])\) " } | Where-Object { ($_ -replace '^pass: \S+ \(\d+\) ', '') -match $e[3] })
+      Check ($hit.Count -ge 1) "Dredd passed the $($e[2]) transaction ($($e[0]) $($e[1]))"
+    }
   }
   Save 'workbench.log' (Dk logs --tail 200 "$P-wb")
 } catch {
