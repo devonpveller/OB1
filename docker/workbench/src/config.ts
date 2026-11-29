@@ -1,3 +1,5 @@
+import { normalizeNoteOwnerKey } from "./util/structured-note-check.ts";
+
 // Centralized env/config for openbrain-workbench. One place so handlers and
 // repositories don't each reach into Deno.env.
 
@@ -11,7 +13,7 @@ export const config = {
 
   // rw-note-slug-owner D-TAG (c): the DEDICATED key of a structured note's writer tag (HMAC; never WORKBENCH_KEY, which may
   // rotate). Never rotate it: every tagged path would move. Blank = structured-note saves are refused 503 (shipped inert).
-  noteOwnerKey: (Deno.env.get("NOTE_OWNER_KEY") ?? "").trim(),
+  noteOwnerKey: normalizeNoteOwnerKey(Deno.env.get("NOTE_OWNER_KEY")),
 
   // Direct Postgres (deno-postgres) for atomic multi-row writes (G8),
   // mirroring openbrain-suggestion-worker.

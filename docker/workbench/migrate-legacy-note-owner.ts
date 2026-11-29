@@ -8,6 +8,7 @@
 // nothing. --apply writes the manifest (the recorded undo) to --manifest (default ./legacy-note-owner.manifest.json).
 // The subject is never defaulted. --db touches the wiki_pages of the workbench's own database connection; run it only as
 // the deliberate live step, never in a test.
+import { normalizeNoteOwnerKey } from "./src/util/structured-note-check.ts";
 import { dirVault, type Manifest, migrateLegacyNotes, pgWikiDb, undoMigration, type WikiPort } from "./src/util/legacy-note-owner.ts";
 
 const a = Deno.args;
@@ -17,8 +18,8 @@ const vaultDir = val("--vault");
 if (!vaultDir) throw new Error("--vault <dir> is required");
 if (flag("--db") === flag("--no-db")) throw new Error("say --db (move the wiki_pages rows too) or --no-db (files only)");
 const undo = flag("--undo");
-const key = Deno.env.get("NOTE_OWNER_KEY") ?? "";
-if (!undo && !key.trim()) throw new Error("NOTE_OWNER_KEY is not set in the environment: refusing (it is the key the workbench derives note paths with)");
+const key = normalizeNoteOwnerKey(Deno.env.get("NOTE_OWNER_KEY")); // the same reader the workbench uses (src/config.ts)
+if (!undo && !key) throw new Error("NOTE_OWNER_KEY is not set in the environment: refusing (it is the key the workbench derives note paths with)");
 let db: WikiPort;
 if (flag("--db")) {
   const { query } = await import("./src/db/pool.ts");
@@ -38,12 +39,27 @@ if (undo) {
 } else {
   const subject = val("--subject");
   if (!subject) throw new Error("--subject <operator subject> is required (never guessed)");
-  const r = await migrateLegacyNotes({ vault, db, subject, key, apply: flag("--apply") });
-  const { manifest, ...counts } = r;
+  // --include <vault-relative .md path> (repeatable): a note whose stem ends in 8 hex but is not the subject's tag (a dated title)
+  // that the operator confirms is legacy. Without it such a note is only listed.
+  const include = a.flatMap((x, i) => (x === "--include" && a[i + 1] ? [a[i + 1]] : []));
+  // the manifest is (re)written BEFORE each note's move: a failure partway leaves the undo record on disk
+  const onManifest = flag("--apply") ? async (m: Manifest) => {
+    await Deno.writeTextFile(manifestPath + ".tmp", JSON.stringify(m, null, 1));
+    await Deno.rename(manifestPath + ".tmp", manifestPath);
+  } : undefined;
+  let r;
+  try {
+    r = await migrateLegacyNotes({ vault, db, subject, key, apply: flag("--apply"), include, onManifest });
+  } catch (e) {
+    if (flag("--apply")) console.error(`FAILED part way: ${(e as Error).message}
+the undo manifest so far is ${manifestPath}; run --undo ${manifestPath} (it handles a half-done note) before retrying`);
+    throw e;
+  }
+  const { manifest, skipped, ...counts } = r;
   console.log(JSON.stringify(counts));
+  for (const s of skipped) console.log(`skipped ${s.path}: ${s.reason}`);
   if (!r.apply) console.log(`dry run: ${r.wouldAssign} note(s) would be moved to the owner's keyed paths; nothing changed. Re-run with --apply.`);
   else if (manifest) {
-    await Deno.writeTextFile(manifestPath, JSON.stringify(manifest, null, 1));
     console.log(`moved ${r.assigned}; undo manifest: ${manifestPath}`);
     if (flag("--commit")) await git("add", "-A", "content/notebooks"), await git("commit", "-q", "-m", `legacy-note-owner: move ${r.assigned} legacy note(s) to the owner's keyed paths`);
   }
