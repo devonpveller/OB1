@@ -5,7 +5,7 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { castBlock, lastEpisodeNotes, type Team } from "./presenters.ts";
 import { PresenterStore } from "./presenter-store.ts";
-import { recordLastEpisodeNotes } from "./episode-audio.ts";
+import { notesOpts, recordLastEpisodeNotes } from "./episode-audio.ts";
 
 const voice = { id: "v", route: "local-tts", voice: "bm_george", speed: 1 };
 const team = (extra: Record<string, unknown> = {}): Team => ({
@@ -86,16 +86,28 @@ Deno.test("after an episode: the owner's presenters with a turn get notes; a sha
   const calls: unknown[][] = [];
   const store = { setLastEpisodeNotes: (...a: unknown[]) => (calls.push(a), Promise.resolve()) } as unknown as PresenterStore;
   const tr = { title: "Rates", turns: TURNS };
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1" }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, () => {});
   assertEquals(calls.map((c) => [c[0], c[1], c[3]]), [["me", "pa", "ep-1"], ["me", "pb", "ep-1"]]);
   assertStringIncludes(String(calls[0][2]), "Rates held steady");
   calls.length = 0;
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: true, episodeId: "ep-1" }, () => {});
-  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: null }, () => {});
-  await recordLastEpisodeNotes(null, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1" }, () => {});
+  // FU1: an episode from personal material (private), or one that did not declare its material non-personal (no `notes`: the
+  // daily digest, a migration), records nothing
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true, private: true }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1" }, () => {});
+  assertEquals(calls.length, 0);
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: true, episodeId: "ep-1", notes: true }, () => {});
+  await recordLastEpisodeNotes(store, team(), tr, { ownerSub: "me", shared: false, episodeId: null, notes: true }, () => {});
+  await recordLastEpisodeNotes(null, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, () => {});
   assertEquals(calls.length, 0);
   const logs: string[] = [];
   const bad = { setLastEpisodeNotes: () => Promise.reject(new Error("secret title Rates")) } as unknown as PresenterStore;
-  await recordLastEpisodeNotes(bad, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1" }, (m) => logs.push(m));
+  await recordLastEpisodeNotes(bad, team(), tr, { ownerSub: "me", shared: false, episodeId: "ep-1", notes: true }, (m) => logs.push(m));
   assert(logs.length > 0 && logs.every((l) => !l.includes("Rates") && !l.includes("secret")), "the log line carries no text of the episode");
+});
+
+Deno.test("notesOpts: only a request that declares non-personal material and is not private records notes", () => {
+  const base = { ownerSub: "me", shared: false, slug: "s" };
+  assertEquals(notesOpts(base, "e").notes, undefined);
+  assertEquals(notesOpts({ ...base, notes: true, private: true }, "e").private, true);
+  assertEquals(notesOpts({ ...base, notes: true }, "e").notes, true);
 });

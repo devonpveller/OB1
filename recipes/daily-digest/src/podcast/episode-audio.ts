@@ -28,6 +28,9 @@ export interface VoiceRequest {
   slug: string;
   /** rwr-episode-from: the episode starts from personal data - its title and text appear in no log line */
   private?: boolean;
+  /** rwr-voices-last-episode: the episode's material is not personal (a topic, a room transcript), so what the presenters said may
+   *  be kept as their "notes from last episode". Opt-in (fail closed): absent = no notes (the daily digest, a migration). */
+  notes?: boolean;
   meta?: Record<string, unknown>;
 }
 
@@ -42,13 +45,16 @@ function slugOf(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "episode";
 }
 
-/** rwr-voices-last-episode (slot 770): after an episode of the owner's own (not a shared one) is recorded, each presenter who spoke
- *  gets "notes from last episode" on their own row. Best-effort: a failure (or a database without slot 770) never costs the
+/** rwr-voices-last-episode (slot 770): after an episode is recorded, each presenter who spoke gets "notes from last episode" on
+ *  the OWNER's own row of that presenter (never another person's: the store filters on owner_sub, and reads only own rows).
+ *  Only an episode whose material is not personal records any (`notes` true and not `private`): the notes feed every later
+ *  script prompt, so notes cut from an idea, report, run or document would carry that text into an episode whose disclosure
+ *  says nothing private. Never a shared episode. Best-effort: a failure (or a database without slot 770) never costs the
  *  episode, and the log line carries nothing of the episode. */
 export async function recordLastEpisodeNotes(
-  store: PresenterStore | null, team: Team, t: RoomTranscript, o: { ownerSub: string; shared: boolean; episodeId: string | null }, log: (m: string) => void,
+  store: PresenterStore | null, team: Team, t: RoomTranscript, o: { ownerSub: string; shared: boolean; episodeId: string | null; private?: boolean; notes?: boolean }, log: (m: string) => void,
 ): Promise<void> {
-  if (!store || o.shared || !o.episodeId) return;
+  if (!store || o.shared || o.private || o.notes !== true || !o.episodeId) return;
   for (const p of team.presenters) {
     const notes = lastEpisodeNotes(t.title, t.turns, p.id);
     if (notes === null) continue;
@@ -58,6 +64,11 @@ export async function recordLastEpisodeNotes(
       log("[podcast-audio] notes from last episode were not stored");
     }
   }
+}
+
+/** What recordLastEpisodeNotes is told about one voiced request (one place, so the render path and a test's stand-in agree). */
+export function notesOpts(req: VoiceRequest, episodeId: string | null) {
+  return { ownerSub: req.ownerSub, shared: req.shared, episodeId, private: req.private, notes: req.notes };
 }
 
 export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceRequest, d: VoiceDeps): Promise<Voiced> {
@@ -91,7 +102,7 @@ export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceR
         seconds: rendered.seconds, archiveDir: dir, requestId: req.requestId ?? null,
       })
       : null;
-    await recordLastEpisodeNotes(d.store, team, t, { ownerSub: req.ownerSub, shared: req.shared, episodeId: episodeRowId }, log);
+    await recordLastEpisodeNotes(d.store, team, t, notesOpts(req, episodeRowId), log);
     log(`[podcast-audio] archived ${dir}${episodeRowId ? ` (episode ${episodeRowId})` : ""}`);
     return { dir, archiveId, episodeRowId, rendered };
   } finally {
