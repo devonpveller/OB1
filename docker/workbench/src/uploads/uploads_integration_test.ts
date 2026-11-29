@@ -561,9 +561,16 @@ Deno.test({ ...opts, name: "U12: 16 stalled chunked pieces from one person are a
   const all = Promise.all(Array.from({ length: 16 }, (_, k) => rawChunkedStall(C, id, k * 16 * MB).then((r) => ({ ...r, k }))));
   const bystander = await call("GET", U, { as: B });
   assertEquals(bystander.status, 200, bystander.text);
+  // review B1: ANOTHER person's chunked piece is not starved by C's held ones: it is held itself (400 at the deadline), never 409
+  const sb = await start(B, `chunked-b-${rnd()}.pdf`, 4 * 16 * MB, "0".repeat(64));
+  assertEquals(sb.status, 201, sb.text);
+  const otherP = await rawChunkedStall(B, sb.json.id as string, 0);
   const raced = await Promise.race([all, new Promise<null>((r) => setTimeout(() => r(null), 60_000))]);
   assert(raced, "some of the 16 chunked pieces were never answered within 60 s");
   raced.forEach((r) => r.close());
+  assertEquals(otherP.status, 400, `another person's chunked piece was refused while one person held their slots: ${otherP.text}`);
+  otherP.close();
+  await call("DELETE", `${U}/${sb.json.id}`, { as: B });
   const codes = raced.map((r) => r.status).sort();
   console.log(`U12 16 chunked stalled pieces: statuses ${codes.join(",")}; slowest answer ${Math.max(...raced.map((r) => r.ms)).toFixed(0)} ms`);
   assert(codes.every((c) => c === 400 || c === 409), `only 400 or 409 expected, got ${codes}`);
@@ -600,4 +607,74 @@ Deno.test({ ...opts, ignore: ignore || PHASE !== "after", name: "U13 (after the 
   const b = new Uint8Array(MB);
   assertEquals((await put("upl-eva-u13", id, MB, b)).status, 200);
   assertEquals((await call("DELETE", `${U}/${id}`, { as: "upl-eva-u13" })).status, 200);
+}});
+
+// U14 (rw-upload-inflight-cap fix round 2, review B1): pieces through the viewer's REAL forwarder code (wiki-viewer/lib/workbench-proxy.mjs,
+// mounted read-only at /vw by run-uploads-tests.ps1 and run here in-process, in front of the lab workbench): the forwarder used to drop a piece's
+// content-length, so every real piece reached the workbench chunked and the global chunked cap was the workbench's only cap.
+//   a) one person's stalled pieces (content-length, through the forwarder) reach the STORE (a t-* file is there: streamed, not buffered), are held
+//      to the per-session limit (2) and cut at the deadline with a 400; the others are 409
+//   b) ANOTHER person's piece is accepted meanwhile
+//   c) a 16 MiB piece through the forwarder arrives whole (200) and the temp dir is empty afterwards
+// This is the real forwarder code, not the openbrain-wiki container: the viewer image is not part of this lab.
+const VW = Deno.env.get("UPLOADS_TEST_FORWARDER") ?? "";
+Deno.test({ ...opts, ignore: ignore || !VW || PHASE === "after", name: "U14: pieces through the viewer's forwarder are streamed (not chunked): per-session limit, deadline, and another person is not starved", fn: async () => {
+  const { createServer } = await import("node:http");
+  const { proxyWorkbench, proxyConfig } = await import(`${VW}/workbench-proxy.mjs`);
+  const cfg = proxyConfig({ WORKBENCH_URL: BASE, WORKBENCH_KEY: KEY });
+  const front = createServer((req: unknown, res: unknown) => proxyWorkbench(req, res, cfg));
+  await new Promise<void>((r) => front.listen(0, "127.0.0.1", () => r()));
+  const FB = `http://127.0.0.1:${(front.address() as { port: number }).port}`;
+  try {
+    const D = `upl-dee-${rnd()}`, E = `upl-eve-${rnd()}`;
+    const mk = async (as: string) => {
+      const s = await start(as, `fwd-${rnd()}.pdf`, 8 * 16 * MB, "0".repeat(64));
+      assertEquals(s.status, 201, s.text);
+      return s.json.id as string;
+    };
+    const idD = await mk(D), idE = await mk(E);
+    // a raw stalled piece through the forwarder: content-length 16 MiB declared, 1 MiB sent, then silence
+    const stall = async (as: string, id: string, offset: number) => {
+      const u = new URL(FB);
+      const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port) });
+      const rn = "\r\n";
+      await conn.write(new TextEncoder().encode(`PUT ${U}/${id}/pieces?offset=${offset} HTTP/1.1${rn}Host: ${u.host}${rn}Origin: ${FB}${rn}${SUB}: ${as}${rn}` +
+        `content-type: application/octet-stream${rn}content-length: ${16 * MB}${rn}connection: close${rn}${rn}`));
+      await conn.write(new Uint8Array(MB));
+      let text = "";
+      const buf = new Uint8Array(8192);
+      const done = (async () => {
+        try {
+          while (true) {
+            const n = await conn.read(buf);
+            if (n === null) break;
+            text += new TextDecoder().decode(buf.subarray(0, n));
+            if (text.includes(rn + rn) && text.trimEnd().endsWith("}")) break;
+          }
+        } catch { /* reset */ }
+        return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text };
+      })();
+      return { done, close: () => { try { conn.close(); } catch { /* closed */ } } };
+    };
+    const held = await Promise.all([0, 1, 2, 3].map((k) => stall(D, idD, k * 16 * MB)));
+    assert(await until(async () => (await tmpBytes()).files >= 1, 10_000), "a piece through the forwarder never reached the store (it was buffered or lost)");
+    await new Promise((r) => setTimeout(r, 500));
+    // b) another person's piece, through the forwarder, while D's are held
+    const b = new Uint8Array(2000); b.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
+    const rE = await fetch(`${FB}${U}/${idE}/pieces?offset=0`, { method: "PUT", headers: { "content-type": "application/octet-stream", origin: FB, [SUB]: E }, body: b });
+    assertEquals(rE.status, 200, `another person's piece was refused while D's were held: ${await rE.text()}`);
+    const res = await Promise.all(held.map((h) => h.done));
+    held.forEach((h) => h.close());
+    const codes = res.map((r) => r.status).sort();
+    console.log(`U14 4 stalled pieces of one person through the forwarder: statuses ${codes.join(",")}; another person's piece 200`);
+    assert(codes.every((c) => c === 400 || c === 409), `only 400 or 409 expected, got ${codes}`);
+    assert(codes.filter((c) => c === 400).length >= 1 && codes.filter((c) => c === 400).length <= 2, `at most 2 held per session (400), got ${codes}`);
+    assertEquals((await tmpBytes()).files, 0);
+    // c) a whole 16 MiB piece through the forwarder
+    const big = new Uint8Array(16 * MB); big.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
+    const rb = await fetch(`${FB}${U}/${idD}/pieces?offset=0`, { method: "PUT", headers: { "content-type": "application/octet-stream", origin: FB, [SUB]: D }, body: big });
+    assertEquals(rb.status, 200, await rb.text());
+    assertEquals((await tmpBytes()).files, 0);
+    for (const [as, id] of [[D, idD], [E, idE]]) await call("DELETE", `${U}/${id}`, { as });
+  } finally { front.close(); }
 }});

@@ -16,20 +16,21 @@ const MB = 1024 * 1024;
 const opts = { sanitizeOps: false, sanitizeResources: false };
 const who = (sub: string): Identity => ({ sub, actor: sub, name: sub, key: sub });
 
-type Sessions = Record<string, { owner: string; size: number }>;
+type Sessions = Record<string, { owner: string; size: number; state?: string }>;
 
 // the two tables, as far as piece() reads them
 function fakeDb(sessions: Sessions, storedOverride?: () => number) {
   const pieces: { session: string; offset: number; length: number }[] = [];
   const rowOf = (id: string) => ({
-    id, filename: "f.pdf", size: String(sessions[id].size), sha256: "0".repeat(64), state: "open", reason: null, job_id: null,
+    id, filename: "f.pdf", size: String(sessions[id].size), sha256: "0".repeat(64), state: sessions[id].state ?? "open", reason: null, job_id: null,
     created_at: new Date(), updated_at: new Date(),
   });
   const db: Db = {
     query: (sql: string, p: unknown[] = []) => {
       const s = sql.replace(/\s+/g, " ");
       if (s.includes("sum(p.piece_length)")) {
-        const mine = pieces.filter((x) => sessions[x.session].owner === p[0]).reduce((a, x) => a + x.length, 0);
+        const onlyLive = s.includes("s.state IN ('open', 'finishing')");
+        const mine = pieces.filter((x) => sessions[x.session].owner === p[0] && (!onlyLive || ["open", "finishing"].includes(sessions[x.session].state ?? "open"))).reduce((a, x) => a + x.length, 0);
         return Promise.resolve([{ n: String(storedOverride ? storedOverride() : mine) }]) as never;
       }
       if (s.includes("FROM public.upload_sessions s WHERE s.id")) {
@@ -71,7 +72,7 @@ async function rig(sessions: Sessions, env: Record<string, string> = {}, storedO
     } catch { /* none */ }
     return out;
   };
-  return { s, dir, store, pieces: f.pieces, tmpFiles, close: () => Deno.remove(dir, { recursive: true }).catch(() => {}) };
+  return { s, dir, store, pieces: f.pieces, db: f.db, tmpFiles, close: () => Deno.remove(dir, { recursive: true }).catch(() => {}) };
 }
 // a body the test feeds by hand: push bytes, end it, or make it fail
 function gate() {
@@ -191,5 +192,29 @@ Deno.test("I5: a normal resumable upload is unchanged (sequential pieces, a rese
     assert(e.message.includes("overlaps"), e.message);
     assertEquals(await r.tmpFiles(), []);
     assertEquals(r.pieces.length, 2);
+  } finally { await r.close(); }
+});
+
+Deno.test("I6 (review B2): the piece rows of a FAILED upload do not count against the in-flight quota check", opts, async () => {
+  // the quota is 20 MB; bob has a failed 400 MB upload whose piece rows are still there (the files are gone); a new upload's piece must pass
+  const FAILED = "5e1d0c00-0000-4000-8000-0000000000f1";
+  const r = await rig({ [SA]: { owner: "bob", size: 100 * MB }, [FAILED]: { owner: "bob", size: 400 * MB, state: "failed" } },
+    { UPLOAD_MAX_UNFINISHED_BYTES: String(20 * MB), UPLOAD_MAX_PIECE_BYTES: String(16 * MB) });
+  try {
+    for (let k = 0; k < 25; k++) r.pieces.push({ session: FAILED, offset: k * 16 * MB, length: 16 * MB });
+    const v = await r.s.piece(who("bob"), SA, "0", String(MB), whole(MB));
+    assertEquals(v.received, MB);
+    // and a LIVE upload's rows still count: 20 MB stored in an open session leaves room for one more piece only
+    const r2 = await rig({ [SA]: { owner: "bob", size: 100 * MB }, [SB]: { owner: "bob", size: 100 * MB } },
+      { UPLOAD_MAX_UNFINISHED_BYTES: String(20 * MB), UPLOAD_MAX_PIECE_BYTES: String(16 * MB), UPLOAD_MAX_INFLIGHT_SESSION: "4", UPLOAD_MAX_INFLIGHT_PERSON: "4" });
+    try {
+      r2.pieces.push({ session: SB, offset: 0, length: 20 * MB });
+      const g = gate();
+      const p1 = r2.s.piece(who("bob"), SA, "0", undefined, g.stream);
+      g.push(100); await tick();
+      const e = await refusal(r2.s.piece(who("bob"), SA, String(16 * MB), undefined, whole(100)));
+      assertEquals(e.status, 409);
+      g.end(); await p1;
+    } finally { await r2.close(); }
   } finally { await r.close(); }
 });

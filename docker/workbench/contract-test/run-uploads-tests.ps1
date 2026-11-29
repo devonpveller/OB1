@@ -273,8 +273,8 @@ try {
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
-  Write-Host "[5a] the uploads integration test (U1-U13; the large file is $BigMb MB)"
-  $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads",
+  Write-Host "[5a] the uploads integration test (U1-U14; the large file is $BigMb MB)"
+  $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads", '-v', "$(Join-Path $dockerDir 'wiki-viewer/lib'):/vw:ro", '-e', 'UPLOADS_TEST_FORWARDER=/vw',
     '-e', "UPLOADS_TEST_BASE=http://$P-wb:8000", '-e', "UPLOADS_TEST_KEY=$key", '-e', "UPLOADS_TEST_SERVICE_KEY=$svcKey",
     '-e', 'UPLOADS_TEST_EXTRACT=http://stub-extract:8000', '-e', 'UPLOADS_TEST_DIR=/uploads', '-e', "UPLOADS_TEST_BIG_MB=$BigMb",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",

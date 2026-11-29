@@ -19209,7 +19209,7 @@
           "uploads"
         ],
         "summary": "one piece of the file, at its byte offset",
-        "description": "The body is the piece's raw bytes (application/octet-stream), at most max_piece_bytes and inside the file. A piece that overlaps one already received is refused (409); the same offset and length again replaces it (a resend after a dropped answer). A piece that did not arrive in full is not kept: GET the status and send it again.",
+        "description": "The body is the piece's raw bytes (application/octet-stream), at most max_piece_bytes and inside the file. A piece that overlaps one already received is refused (409); the same offset and length again replaces it (a resend after a dropped answer). A piece that did not arrive in full is not kept: GET the status and send it again. A piece is bounded while it arrives: at most UPLOAD_MAX_INFLIGHT_SESSION per upload and UPLOAD_MAX_INFLIGHT_PERSON per person at once (409 \"a piece is arriving already\", detail.inflight, before anything is written; send it again after a pause), and a piece's body has UPLOAD_PIECE_READ_MS in all (400 \"did not arrive within\", detail.timeout_ms; send it again). Send the piece with a Content-Length.",
         "parameters": [
           {
             "schema": {

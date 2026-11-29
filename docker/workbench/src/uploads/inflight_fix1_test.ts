@@ -19,7 +19,7 @@ const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function app() {
   const a = new Hono();
-  a.use("*", async (c, next) => { c.set("identity" as never, who as never); await next(); });
+  a.use("*", async (c, next) => { c.set("identity" as never, { ...who, sub: c.req.header("x-test-sub") ?? "bob" } as never); await next(); });
   a.use("/workbench/*", bodyLimit());
   a.all("/workbench/*", async (c) => c.json({ bytes: (await c.req.arrayBuffer()).byteLength }));
   return a;
@@ -30,7 +30,7 @@ function chunked() {
   const body = new ReadableStream<Uint8Array>({ start(x) { c = x; } });
   return {
     push: (n: number) => c.enqueue(new Uint8Array(n)), end: () => c.close(),
-    req: () => new Request(PIECE, { method: "PUT", headers: { "content-type": "application/octet-stream", "transfer-encoding": "chunked" }, body, duplex: "half" } as RequestInit),
+    req: (sub = "bob") => new Request(PIECE, { method: "PUT", headers: { "content-type": "application/octet-stream", "transfer-encoding": "chunked", "x-test-sub": sub }, body, duplex: "half" } as RequestInit),
   };
 }
 async function withEnv(env: Record<string, string>, f: () => Promise<void>) {
@@ -77,6 +77,50 @@ Deno.test("D1: a piece with a content-length is untouched by the chunked limit",
   await withEnv({ UPLOAD_MAX_CHUNKED_PIECES: "1" }, async () => {
     const r = await app().request(PIECE, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(2000) });
     assertEquals(r.status, 200);
+  });
+});
+
+Deno.test("B1 (review): one person's chunked pieces are held to the per-person limit; another person's piece is NOT refused meanwhile", opts, async () => {
+  await withEnv({ UPLOAD_PIECE_READ_MS: "5000", UPLOAD_MAX_CHUNKED_PIECES: "16", UPLOAD_MAX_INFLIGHT_PERSON: "2" }, async () => {
+    const a = app();
+    const held = [chunked(), chunked()];
+    const ps = held.map((h) => { const p = a.fetch(h.req("ann")); h.push(100); return p; });
+    await tick(50);
+    const third = chunked(); third.push(100); third.end();
+    const r3 = await a.fetch(third.req("ann"));
+    assertEquals(r3.status, 409);
+    const body = await r3.json();
+    assertEquals(body.detail, { inflight: true });
+    const other = chunked(); other.push(100); other.end();
+    assertEquals((await a.fetch(other.req("bea"))).status, 200, "another person's piece was refused while ann held her slots");
+    held.forEach((h) => h.end()); await Promise.all(ps);
+  });
+});
+
+Deno.test("B1 (review): the whole-workbench backstop still holds when many people each hold one", opts, async () => {
+  await withEnv({ UPLOAD_PIECE_READ_MS: "5000", UPLOAD_MAX_CHUNKED_PIECES: "2", UPLOAD_MAX_INFLIGHT_PERSON: "4" }, async () => {
+    const a = app();
+    const held = [chunked(), chunked()];
+    const ps = held.map((h, i) => { const p = a.fetch(h.req(`p${i}`)); h.push(100); return p; });
+    await tick(50);
+    const x = chunked(); x.push(100); x.end();
+    assertEquals((await a.fetch(x.req("p9"))).status, 409);
+    held.forEach((h) => h.end()); await Promise.all(ps);
+  });
+});
+
+Deno.test("FU-a (review): a body that cannot be read (already locked) does not leak a chunked slot", opts, async () => {
+  await withEnv({ UPLOAD_PIECE_READ_MS: "5000", UPLOAD_MAX_CHUNKED_PIECES: "2", UPLOAD_MAX_INFLIGHT_PERSON: "1" }, async () => {
+    const a = app();
+    for (let i = 0; i < 3; i++) {
+      const s = chunked(); const req = s.req("cat");
+      req.body!.getReader(); // locked: getReader() inside the middleware throws
+      s.push(10);
+      const r = await Promise.resolve(a.fetch(req)).catch(() => null);
+      assert(r === null || r.status >= 400);
+    }
+    const ok = chunked(); ok.push(10); ok.end();
+    assertEquals((await a.fetch(ok.req("cat"))).status, 200, "the slot leaked");
   });
 });
 

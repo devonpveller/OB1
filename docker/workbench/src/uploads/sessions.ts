@@ -157,7 +157,7 @@ export function uploadSessions(deps: UploadDeps) {
   const storedBytes = async (q: Db, sub: string) =>
     Number((await q.query<{ n: string }>(
       `SELECT coalesce(sum(p.piece_length), 0)::text AS n FROM public.upload_session_pieces p
-         JOIN public.upload_sessions s ON s.id = p.session_id WHERE s.owner_sub = $1`, [sub],
+         JOIN public.upload_sessions s ON s.id = p.session_id WHERE s.owner_sub = $1 AND s.state IN ('open', 'finishing')`, [sub],
     ))[0]?.n ?? 0);
 
   const piecesOf = async (q: Db, id: string): Promise<Piece[]> =>
@@ -442,10 +442,11 @@ export function uploadSessions(deps: UploadDeps) {
     // ── housekeeping ─────────────────────────────────────────────────────────────────────────────
     // at start: a finish the last process did not complete goes back to open (its half-joined file removed)
     async recoverOnStart(): Promise<number> {
-      const rows = await db.query<{ id: string }>(`UPDATE public.upload_sessions SET state = 'open' WHERE state = 'finishing' RETURNING id::text AS id`);
-      for (const r of rows) await store.dropAssembled(r.id);
+      // first, and without the database: a failing start-up query must not leave the t-* files (rw-upload-inflight-cap FU-c)
       const t = await store.dropTemps();
       if (t.files) console.log(`[uploads] ${t.files} piece(s) still arriving when the last process stopped removed, freeing ${t.bytes} bytes`);
+      const rows = await db.query<{ id: string }>(`UPDATE public.upload_sessions SET state = 'open' WHERE state = 'finishing' RETURNING id::text AS id`);
+      for (const r of rows) await store.dropAssembled(r.id);
       return rows.length;
     },
     // the sweep: every session untouched for the abandon window (and not an add job still running), and every directory
