@@ -100,6 +100,25 @@ export function uploadStore(root: string) {
         throw e;
       }
     },
+    // at start: every t-* file is a piece that was arriving when the last process stopped (no request of this process can own one),
+    // so none is valid; removed, answering how many and how many bytes (rw-upload-inflight-cap D2)
+    async dropTemps(): Promise<{ files: number; bytes: number }> {
+      let files = 0, bytes = 0;
+      try {
+        for await (const d of Deno.readDir(root)) {
+          if (!d.isDirectory || !UUID.test(d.name)) continue;
+          try {
+            for await (const f of Deno.readDir(`${root}/${d.name}`)) {
+              if (!f.isFile || !f.name.startsWith("t-")) continue;
+              const n = await sizeOf(`${root}/${d.name}/${f.name}`);
+              await Deno.remove(`${root}/${d.name}/${f.name}`).catch(() => {});
+              files++; bytes += Math.max(0, n);
+            }
+          } catch { /* the session's folder went meanwhile */ }
+        }
+      } catch { /* no volume directory yet */ }
+      return { files, bytes };
+    },
     async commit(id: string, tmp: string, offset: number) {
       await Deno.rename(tmp, `${dirOf(id)}/p-${offset}`);
     },

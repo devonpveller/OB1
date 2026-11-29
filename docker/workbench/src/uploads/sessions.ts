@@ -444,6 +444,8 @@ export function uploadSessions(deps: UploadDeps) {
     async recoverOnStart(): Promise<number> {
       const rows = await db.query<{ id: string }>(`UPDATE public.upload_sessions SET state = 'open' WHERE state = 'finishing' RETURNING id::text AS id`);
       for (const r of rows) await store.dropAssembled(r.id);
+      const t = await store.dropTemps();
+      if (t.files) console.log(`[uploads] ${t.files} piece(s) still arriving when the last process stopped removed, freeing ${t.bytes} bytes`);
       return rows.length;
     },
     // the sweep: every session untouched for the abandon window (and not an add job still running), and every directory

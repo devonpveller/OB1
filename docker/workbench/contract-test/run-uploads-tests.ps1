@@ -273,7 +273,7 @@ try {
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
-  Write-Host "[5a] the uploads integration test (U1-U11; the large file is $BigMb MB)"
+  Write-Host "[5a] the uploads integration test (U1-U13; the large file is $BigMb MB)"
   $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads",
     '-e', "UPLOADS_TEST_BASE=http://$P-wb:8000", '-e', "UPLOADS_TEST_KEY=$key", '-e', "UPLOADS_TEST_SERVICE_KEY=$svcKey",
     '-e', 'UPLOADS_TEST_EXTRACT=http://stub-extract:8000', '-e', 'UPLOADS_TEST_DIR=/uploads', '-e', "UPLOADS_TEST_BIG_MB=$BigMb",
@@ -285,6 +285,19 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 9) "RED: every upload case fails on the base $BaseSha ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 9) "the uploads integration test ($($sum.Value))" }
+  if (-not $Red) {
+    Write-Host '[5a2] a restart strands nothing: U13 planted a t-* file in a live session; the workbench restarts; the file is gone, the session stays (rw-upload-inflight-cap D2)'
+    $null = Dk restart -t 2 "$P-wb"
+    Check (($script:rc -eq 0) -and (Wait-Http "http://$P-wb:8000/health" 90)) "$P-wb restarted and is up"
+    $o = Lab-Docker 600 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads",
+      '-e', "UPLOADS_TEST_BASE=http://$P-wb:8000", '-e', "UPLOADS_TEST_KEY=$key", '-e', 'UPLOADS_TEST_DIR=/uploads', '-e', 'UPLOADS_TEST_PHASE=after',
+      '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+      $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/uploads/uploads_integration_test.ts')
+    $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+    Save 'uploads-after-restart.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion' }) -join "`n")
+    $sum2 = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+    Check ($sum2.Success -and $sum2.Groups[1].Value -eq 'ok' -and [int]$sum2.Groups[3].Value -eq 0 -and [int]$sum2.Groups[2].Value -ge 1) "U13 after the restart ($($sum2.Value))"
+  }
   $wlog = Dk logs --tail 400 "$P-wb"
   if (-not $Red) { Check ($wlog -match '\[uploads\] sweep removed \d+ abandoned upload\(s\) and \d+ orphan folder\(s\), freeing \d+ bytes') 'the workbench logged what its sweep removed and the bytes it freed' }
 

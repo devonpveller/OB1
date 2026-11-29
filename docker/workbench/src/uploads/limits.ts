@@ -6,6 +6,7 @@
 //   UPLOAD_ABANDON_HOURS         24       a session not touched for this long is swept (its pieces and its row)
 //   UPLOAD_MAX_INFLIGHT_SESSION  2        pieces of ONE session arriving at once (rw-upload-inflight-cap); more get 409 before a byte is written
 //   UPLOAD_MAX_INFLIGHT_PERSON   4        pieces of ONE person arriving at once, across their sessions
+//   UPLOAD_MAX_CHUNKED_PIECES    4        piece bodies WITHOUT a length buffered at once, in the whole workbench (middleware/body_limit.ts)
 //   UPLOAD_PIECE_READ_MS         120000   the whole time one piece's body may take to arrive; a stalled piece is cut off at this
 //   UPLOAD_SWEEP_MS              600000   how often the sweep runs
 //   UPLOAD_DIR                   /uploads the workbench's own volume (compose: openbrain-uploads); no other service mounts it
@@ -22,6 +23,7 @@ export interface UploadLimits {
   maxInflightSession: number;
   maxInflightPerson: number;
   pieceReadMs: number;
+  maxChunkedPieces: number;
   dir: string;
 }
 
@@ -40,6 +42,7 @@ export function uploadLimits(env = (k: string) => Deno.env.get(k)): UploadLimits
     abandonHours: num(env("UPLOAD_ABANDON_HOURS"), 24, 0),
     maxInflightSession: num(env("UPLOAD_MAX_INFLIGHT_SESSION"), 2, 1),
     maxInflightPerson: num(env("UPLOAD_MAX_INFLIGHT_PERSON"), 4, 1),
+    maxChunkedPieces: num(env("UPLOAD_MAX_CHUNKED_PIECES"), 4, 1),
     pieceReadMs: num(env("UPLOAD_PIECE_READ_MS"), 120_000, 10),
     sweepMs: num(env("UPLOAD_SWEEP_MS"), 600_000, 100),
     dir: (env("UPLOAD_DIR") ?? "").trim() || "/uploads",
