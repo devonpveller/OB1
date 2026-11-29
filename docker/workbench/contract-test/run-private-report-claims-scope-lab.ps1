@@ -75,6 +75,8 @@ $db = "$P-db"
 $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $rr = -join ((97..122) | Get-Random -Count 10 | ForEach-Object { [char]$_ })
+# rw-note-slug-owner D-TAG (c): a FIXED TEST key for the workbench's NOTE_OWNER_KEY (the structured-note writer tag is HMAC-SHA256(key, sub + NUL + base)); never a real key
+$noteKey = 'lab-note-owner-key-not-a-secret'
 $subA = "prcs-ay-$rr"; $subB = "prcs-bee-$rr"
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
 New-Item -ItemType Directory -Force $Evidence | Out-Null
@@ -413,7 +415,7 @@ try {
       $o = Dk run -d --name $wbName --label $label --network $net --network-alias $wbName -e 'PORT=8000' -e "WORKBENCH_KEY=$key" -e "DB_HOST=$db" `
         -e "DB_USER=$($wbDb.role)" -e "DB_PASSWORD=$($wbDb.pw)" -e 'OPEN_BRAIN_URL=http://unreachable.invalid' -e 'EMBEDDING_API_BASE=http://unreachable.invalid/v1' `
         -e 'EXTRACT_URL=http://unreachable.invalid' -e 'WIKI_GIT_DIR=/wiki' -e 'WIKI_ASSETS_DIR=/wiki/assets' -e 'CONTRACT_MOUNTS_ROOT=/mounts' `
-        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -e "WORKBENCH_TEST_FORCE_PRECHECK_FALSE=$force" -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $tag
+        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -e "NOTE_OWNER_KEY=$noteKey" -e "WORKBENCH_TEST_FORCE_PRECHECK_FALSE=$force" -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $tag
       if ($script:rc -ne 0) { Fail "${ph}: the workbench did not start: $o"; continue }
       $script:made.containers += $wbName
       $up = $false
@@ -499,9 +501,9 @@ try {
         if ($case[0] -in @('a_longnb', 'b_longnb')) { $nb += ('x' * 300) } elseif ($case[0] -eq 'a_longnb_ok') { $nb += ('x' * 50) }
         $tok = $nb
         # (7th element) text after the unique token in the notebook name: the notebook field carries the sentence's first words
-        $wtag = { param($sub) $h = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes("note-owner:$sub")); (($h[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
+        $wtag = { param($sub, $base) $h = New-Object System.Security.Cryptography.HMACSHA256 (,[System.Text.Encoding]::UTF8.GetBytes($noteKey)); $m = $h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("$sub$([char]0)$base")); (($m[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
         $c6 = if ($case.Count -gt 6) { $case[6] } else { '' }
-        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB }
+        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA $tok } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB $tok }
         if ($c6) { $nb = "$tok $c6" }
         $title = switch ($case[3]) { '@TOK' { $tok } '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '@NBNOTE' { "$nb-note" } '' { 'r5 note' } default { $case[3] } }
         $js = "const o = { notebook: Deno.env.get('R5_NB'), title: Deno.env.get('R5_TITLE'), content: Deno.env.get('R5_CONTENT'), source: 'user_note' }; if (Deno.env.get('R5_AGENT')) o.agent = Deno.env.get('R5_AGENT'); if (Deno.env.get('R5_CHAT')) o.chat = Deno.env.get('R5_CHAT'); if (Deno.env.get('R5_EXTRA')) Object.assign(o, JSON.parse(Deno.env.get('R5_EXTRA'))); const r = await fetch('http://${wbName}:8000/workbench/notes', { method: 'POST', headers: { 'content-type': 'application/json', 'x-brain-key': Deno.env.get('R5_KEY'), 'X-Test-Sub': Deno.env.get('R5_SUB') }, body: JSON.stringify(o) }); const t = await r.text(); console.log('R5STATUS=' + r.status); console.log('R5BODY=' + t.slice(0, 300));"
@@ -584,7 +586,7 @@ try {
     $hubPath = 'content/notebooks/([^/"]+)/\1\.md'
     CheckInh ($r5['red_tagnb_a'] -match '^status=201' -and $r5['red_tagnb_a_body'] -match $hubPath) "R5 RED (the tip, R1): a notebook named with the writer's own tag and a title = the name before it is stored AT THE HUB path: $($r5['red_tagnb_a_body'])"
     foreach ($w in @('a', 'b')) {
-      $wt = & $wtag $(if ($w -eq 'a') { $subA } else { $subB })
+      $wt = & $wtag $(if ($w -eq 'a') { $subA } else { $subB }) "prcr5greentagnb$w-note"
       Check ($r5["green_tagnb_$w"] -eq 'status=201 file=1 row=1' -and $r5["green_tagnb_${w}_body"] -match "content/notebooks/[^/`"]+/[^/`"]+-note-$wt\.md" -and $r5["green_tagnb_${w}_body"] -notmatch $hubPath) "R5 GREEN (R1): writer $w's tag-named notebook note is saved at <name>-note-<tag>, never the hub: $($r5["green_tagnb_$w"]) $($r5["green_tagnb_${w}_body"])"
     }
     # attempt 2 (F1): the writer's own sentence in a field that lands in the vault file's frontmatter

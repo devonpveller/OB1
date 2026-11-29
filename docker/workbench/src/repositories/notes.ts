@@ -62,18 +62,20 @@ async function resolveLinks(rawLinks: string[], authorSub?: string | null): Prom
   // rw-note-slug-owner round 1 (D3): a structured note's slug ends in its writer's tag, so a link also reaches the LINKING
   // writer's own tagged note (never another writer's: only this writer's tag is matched). At most three candidates per
   // link (exact, own tagged, legacy; shortest each); resolveLinkSlug makes the pick.
-  const tag = authorSub == null ? "" : await writerTag(authorSub);
+  // D-TAG (c): the tag is per (writer, link text): computed for each link. No key or no writer = "" (only exact and legacy apply).
+  const key = config.noteOwnerKey;
+  const tags = await Promise.all(raws.map(async (r) => (authorSub == null || !key ? "" : await writerTag(authorSub, r, key))));
   const rows = await query<{ raw: string; slug: string }>(
     `SELECT DISTINCT ON (t.raw, cat) t.raw, w.slug
-       FROM unnest($1::text[], $2::text[]) AS t(raw, pat)
-       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR ($3 <> '' AND w.slug LIKE '%/' || t.pat || '-' || $3)
-       CROSS JOIN LATERAL (SELECT CASE WHEN w.slug = t.raw THEN 0 WHEN $3 <> '' AND w.slug LIKE '%/' || t.pat || '-' || $3 THEN 1 ELSE 2 END AS cat) c
+       FROM unnest($1::text[], $2::text[], $3::text[]) AS t(raw, pat, tag)
+       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR (t.tag <> '' AND w.slug LIKE '%/' || t.pat || '-' || t.tag)
+       CROSS JOIN LATERAL (SELECT CASE WHEN w.slug = t.raw THEN 0 WHEN t.tag <> '' AND w.slug LIKE '%/' || t.pat || '-' || t.tag THEN 1 ELSE 2 END AS cat) c
       ORDER BY t.raw, cat, length(w.slug) ASC`,
-    [raws, raws.map(esc), tag],
+    [raws, raws.map(esc), tags],
   );
   const by = new Map<string, string[]>();
   for (const r of rows) by.set(r.raw, [...(by.get(r.raw) ?? []), r.slug]);
-  return raws.map((r) => resolveLinkSlug(r, by.get(r) ?? [], tag));
+  return raws.map((r, i) => resolveLinkSlug(r, by.get(r) ?? [], tags[i]));
 }
 
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
@@ -194,7 +196,7 @@ export async function writeStructuredNote(input: {
   // text, any user's claim): a title that slugifies to the notebook's own slug (any case or punctuation) is stored at
   // <nb>/<nb>-note instead. Decided from the slugs alone, never from the content, so the same request is stored at the
   // same path whatever its text - the hub shape can never answer differently for another user's sentence.
-  const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || "note", input.authorSub ?? "");
+  const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || "note", input.authorSub ?? "", config.noteOwnerKey);
   // rw-note-write-guard (3): a name whose slug makes a file name the OS rejects is refused 422 first, before any check
   // or write, from the slugs alone (the same answer for every user).
   assertNoteNamesFit(nbSlug, fileSlug);

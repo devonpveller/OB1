@@ -36,21 +36,30 @@ export function structuredNoteFileSlug(nbSlug: string, titleSlug: string): strin
 // same whether or not another user holds the name (no existence signal), and decided from the slugs and the writer
 // alone, never from either note's text. Notes already stored at the old (untagged) paths are not touched: they keep
 // reading and listing; only a new save by this route takes the tagged path.
-export async function writerTag(authorSub: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`note-owner:${authorSub}`));
-  return [...new Uint8Array(buf).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const NOTE_OWNER_KEY_MISSING = "structured notes are switched off: NOTE_OWNER_KEY is not set on the workbench (nothing was saved)";
+// D-TAG (c) (operator decision 2026-11-29): the tag is HMAC-SHA256(NOTE_OWNER_KEY, sub + NUL + the note's file-slug base), first
+// 8 hex. KEYED, so a known subject's tag cannot be computed (and so its authorship confirmed) without the key; and PER TITLE, so
+// one writer's notes carry unrelated tags and cannot be grouped. The same writer and base always give the same tag (an own re-save
+// replaces). `key` is the dedicated NOTE_OWNER_KEY (never WORKBENCH_KEY); empty or missing THROWS (503) - there is no unkeyed fallback.
+export async function writerTag(authorSub: string, base: string, key: string): Promise<string> {
+  if (typeof key !== "string" || key === "") throw new StructuredNoteRefused(503, NOTE_OWNER_KEY_MISSING);
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${authorSub}\0${base}`));
+  return [...new Uint8Array(mac).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-export async function structuredNoteStoredSlug(nbSlug: string, titleSlug: string, authorSub: string): Promise<string> {
-  // R1 (review 1): the hub rule is decided on the FINAL stored slug (base + "-" + tag), not on the base: a notebook whose
-  // name ends in the writer's own tag ("Foo <tag>") makes <title>-<tag> equal the notebook's slug, i.e. its hub. Whatever
-  // the tag function is, no stored slug may equal nbSlug: add "-note" before the tag until it differs.
-  const tag = await writerTag(authorSub);
+export async function structuredNoteStoredSlug(nbSlug: string, titleSlug: string, authorSub: string, key: string): Promise<string> {
+  // R1 (review 1): the hub rule is also decided on the FINAL stored slug (base + "-" + tag), not on the base alone: a notebook
+  // whose name ends in the writer's own tag ("Foo <tag>") makes <title>-<tag> equal the notebook's slug, i.e. its hub. Whatever
+  // the tag function is, no stored slug may equal nbSlug: add "-note" to the base (and re-tag it) until it differs.
   let base = structuredNoteFileSlug(nbSlug, titleSlug);
-  while (`${base}-${tag}` === nbSlug) base += "-note";
-  return `${base}-${tag}`;
+  for (;;) {
+    const slug = `${base}-${await writerTag(authorSub, base, key)}`;
+    if (slug !== nbSlug) return slug;
+    base += "-note";
+  }
 }
 // A [[link]] target among the candidate slugs the database returned: the exact slug, else the LINKING writer's own tagged
-// note (<raw>-<their tag>), else a legacy untagged note ending /<raw> (shortest first), else the raw text. Another writer's
+// note (<raw>-<their tag for THIS link: writerTag(sub, raw, key)>), else a legacy untagged note ending /<raw> (shortest first), else the raw text. Another writer's
 // tagged note is never picked (their tag is not ours), so the answer for one writer is the same whether or not anyone else
 // holds the name. `tag` is "" when the write names no writer (move, trash, restore): then only exact and legacy apply.
 export function resolveLinkSlug(raw: string, slugs: string[], tag: string): string {

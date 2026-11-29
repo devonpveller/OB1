@@ -9,6 +9,10 @@ export const config = {
   // the MCP_ACCESS_KEY value (plan §2.3) — supplied here as WORKBENCH_KEY.
   workbenchKey: Deno.env.get("WORKBENCH_KEY") || Deno.env.get("MCP_ACCESS_KEY") || "",
 
+  // rw-note-slug-owner D-TAG (c): the DEDICATED key of a structured note's writer tag (HMAC; never WORKBENCH_KEY, which may
+  // rotate). Never rotate it: every tagged path would move. Blank = structured-note saves are refused 503 (shipped inert).
+  noteOwnerKey: (Deno.env.get("NOTE_OWNER_KEY") ?? "").trim(),
+
   // Direct Postgres (deno-postgres) for atomic multi-row writes (G8),
   // mirroring openbrain-suggestion-worker.
   db: {
