@@ -4811,6 +4811,29 @@
             },
             "description": "every private or cloud-derived item another user would then see"
           },
+          "cloud": {
+            "type": "object",
+            "properties": {
+              "will_tag": {
+                "type": "integer",
+                "description": "inputs that sharing tags metadata.share = \"cloud\" (marker private)"
+              },
+              "already_cloud": {
+                "type": "integer",
+                "description": "inputs already tagged cloud: left alone, never removed by an unshare"
+              },
+              "unreachable": {
+                "type": "integer",
+                "description": "inputs whose record cannot carry the tag: listed as staying unreachable from cloud"
+              }
+            },
+            "required": [
+              "will_tag",
+              "already_cloud",
+              "unreachable"
+            ],
+            "description": "what sharing does to the inputs, counted from would_share"
+          },
           "share_digest": {
             "type": "string",
             "description": "fingerprint of exactly this list: send it with shared: true to confirm"
@@ -4821,6 +4844,7 @@
           "already_shared",
           "text",
           "would_share",
+          "cloud",
           "share_digest"
         ]
       },
@@ -4840,7 +4864,7 @@
           },
           "marker": {
             "type": "string",
-            "description": "private | cloud"
+            "description": "private (will be tagged cloud when shared) | cloud (already tagged) | unreachable (cannot carry the tag: stays unreachable from cloud)"
           }
         },
         "required": [
@@ -4865,12 +4889,22 @@
           "disclosed": {
             "type": "integer",
             "description": "how many items the confirmed list held (0 when unsharing)"
+          },
+          "cloud_tagged": {
+            "type": "integer",
+            "description": "inputs this share tagged cloud (0 when unsharing)"
+          },
+          "cloud_untagged": {
+            "type": "integer",
+            "description": "cloud tags this episode's share had added and the unshare took back (never one set before, or one another shared episode also added)"
           }
         },
         "required": [
           "episode_id",
           "shared",
-          "disclosed"
+          "disclosed",
+          "cloud_tagged",
+          "cloud_untagged"
         ]
       },
       "PodcastPatchBody": {
@@ -14622,13 +14656,13 @@
                 "example": {
                   "episode_id": "e7000000-0000-4000-8000-000000000001",
                   "already_shared": false,
-                  "text": "By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [episode: Fixture episode; idea: Fixture idea]",
+                  "text": "By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [episode: Fixture episode; idea: Fixture idea]. Sharing also marks every input it was made from as cloud-readable: these inputs become cloud-readable and may be read by a cloud provider once one is used, and text already sent cannot be recalled: [idea: Fixture idea]. Cannot carry the cloud tag, so they stay unreachable from cloud: [episode: Fixture episode]. Unsharing removes only the cloud tags this share added, never one you set elsewhere, and it cannot recall anything already sent to a cloud provider.",
                   "would_share": [
                     {
                       "type": "episode",
                       "id": "e7000000-0000-4000-8000-000000000001",
                       "label": "Fixture episode",
-                      "marker": "private"
+                      "marker": "unreachable"
                     },
                     {
                       "type": "idea",
@@ -14637,6 +14671,11 @@
                       "marker": "private"
                     }
                   ],
+                  "cloud": {
+                    "will_tag": 1,
+                    "already_cloud": 0,
+                    "unreachable": 1
+                  },
                   "share_digest": "0000000000000000000000000000000000000000000000000000000000000000"
                 },
                 "schema": {
@@ -14741,7 +14780,9 @@
                 "example": {
                   "episode_id": "e7000000-0000-4000-8000-000000000001",
                   "shared": false,
-                  "disclosed": 0
+                  "disclosed": 0,
+                  "cloud_tagged": 0,
+                  "cloud_untagged": 0
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PodcastPatchResult"

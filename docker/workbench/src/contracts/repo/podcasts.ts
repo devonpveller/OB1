@@ -7,7 +7,7 @@ import { Conflict, NotFound } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { BadRequest } from "../logic/scope.ts";
 import {
-  type DisclosureItem, disclosureHash, disclosureText, type FromRef, item, itemsOf, kindEntry, parseFrom,
+  type DisclosureItem, disclosureHash, disclosureText, type FromRef, isCloudTaggable, item, itemsOf, kindEntry, parseFrom,
 } from "../logic/episode_inputs.ts";
 import { type ResolveDeps, resolveFrom } from "./episode_inputs.ts";
 
@@ -132,7 +132,49 @@ async function ownEpisode(db: Db, sub: string, id: string): Promise<EpisodeRow> 
   return row;
 }
 
-/** Every private or cloud-derived item that becomes visible to another user if this episode is shared. */
+// -- the cloud tag (rwr-episode-cloud-tag; operator decision 2026-11-22, revised) ----------------------------------------
+// Sharing an episode marks every input it was made from metadata.share = "cloud" (slot 761's three functions: state, tag,
+// untag - the only writers, all owner-checked, all reachable from this file alone). What can carry the tag: an idea, a
+// private report and a claim of the owner's private store. Every other input (the episode itself, a run, a document, a
+// run's claim, a transcript) has no column: it is listed as staying unreachable from cloud, never dropped.
+// A share's tags are RECORDED (podcast_episode_cloud_tags), so unshare can take back exactly what this share added and
+// never a tag that was there before (the safer of the two behaviours the anchor allows).
+
+interface CloudRow { type: string; id: string; state?: string }
+
+// Slot 761 absent (42883) or not callable (42501): fail closed - nothing is tagged, every input is listed as unreachable.
+// In a savepoint, so the refusal never aborts the caller's transaction.
+async function cloudCall(db: Db, sql: string, args: unknown[]): Promise<CloudRow[] | null> {
+  return await db.tx(async (t) => {
+    await t.query("SAVEPOINT cloud_tag");
+    try {
+      const rows = await t.query<CloudRow>(sql, args);
+      await t.query("RELEASE SAVEPOINT cloud_tag");
+      return rows;
+    } catch (e) {
+      const code = (e as { fields?: { code?: string } }).fields?.code;
+      if (code !== "42883" && code !== "42501") throw e;
+      await t.query("ROLLBACK TO SAVEPOINT cloud_tag");
+      console.warn(`[podcasts] the cloud tag is not available (${code}): the share lists every input as unreachable from cloud`);
+      return null;
+    }
+  });
+}
+
+const taggableOf = (items: DisclosureItem[]) => items.filter((i) => isCloudTaggable(i.type)).map((i) => ({ type: i.type, id: i.id }));
+
+/** The recorded items with their markers as they stand NOW: tagged already (cloud), taggable (private) or unreachable. */
+async function withCloudMarkers(db: Db, sub: string, items: DisclosureItem[]): Promise<DisclosureItem[]> {
+  const want = taggableOf(items);
+  const rows = want.length ? await cloudCall(db, `SELECT item_type AS type, item_id AS id, state FROM public.episode_cloud_state($1, $2::jsonb)`, [sub, JSON.stringify(want)]) : [];
+  const state = new Map((rows ?? []).map((r) => [`${r.type}::${r.id}`, r.state]));
+  return items.map((i) => {
+    const st = isCloudTaggable(i.type) ? state.get(`${i.type}::${i.id}`) : undefined;
+    return { ...i, marker: st === "cloud" ? "cloud" : st === "private" ? "private" : "unreachable" };
+  });
+}
+
+/** Every item that becomes visible to another user if this episode is shared, each with what sharing does to it. */
 export async function disclosureItems(db: Db, sub: string, e: EpisodeRow): Promise<DisclosureItem[]> {
   const req = e.request_id
     ? (await db.query<{ input: unknown }>(`SELECT input FROM public.podcast_render_requests WHERE id = $1::uuid AND requester_sub = $2`, [e.request_id, sub]))[0]
@@ -144,8 +186,14 @@ export async function disclosureItems(db: Db, sub: string, e: EpisodeRow): Promi
   if (personal) out.push(item("episode", e.id, e.title));
   if (source) out.push(...itemsOf(req!.input));
   else if (req) out.push(item("transcript", e.request_id!, e.title)); // a room transcript: the owner's own prompting
-  return out;
+  return await withCloudMarkers(db, sub, out);
 }
+
+const counts = (items: DisclosureItem[]) => ({
+  will_tag: items.filter((i) => i.marker === "private").length,
+  already_cloud: items.filter((i) => i.marker === "cloud").length,
+  unreachable: items.filter((i) => i.marker === "unreachable").length,
+});
 
 // An episode with no render request (the daily digest's, made from the owner's email) has no recorded inputs to show, so
 // it cannot honestly be disclosed: it has no share path, as before this item. The owner can still unshare (a no-op).
@@ -158,7 +206,7 @@ export async function sharePreview(db: Db, sub: string, id: string) {
   const e = await ownEpisode(db, sub, id);
   assertShareable(e);
   const items = await disclosureItems(db, sub, e);
-  return { episode_id: e.id, already_shared: e.shared, text: disclosureText("podcast", items), would_share: items, share_digest: await disclosureHash(items) };
+  return { episode_id: e.id, already_shared: e.shared, text: disclosureText("podcast", items), would_share: items, cloud: counts(items), share_digest: await disclosureHash(items) };
 }
 
 // shared: true needs the digest of the list the owner was shown, and nothing less: a missing or stale digest is a 409 that
@@ -168,14 +216,28 @@ export async function setShared(db: Db, sub: string, id: string, shared: boolean
     const e = await ownEpisode(t, sub, id);
     if (!shared) {
       if (e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
-      return { episode_id: e.id, shared: false, disclosed: 0 };
+      // take back only the tags THIS episode's share added (its record); never one that was there before it, and never
+      // one another shared episode also added
+      const un = await cloudCall(t, `SELECT item_type AS type, item_id AS id FROM public.episode_cloud_untag($1, $2::uuid)`, [sub, e.id]);
+      return { episode_id: e.id, shared: false, disclosed: 0, cloud_tagged: 0, cloud_untagged: un?.length ?? 0 };
     }
     assertShareable(e);
     const items = await disclosureItems(t, sub, e);
     if (digest !== await disclosureHash(items)) {
       throw new Conflict("review what would be shared first: GET .../share-preview, then send its share_digest (this one is missing or out of date)", { needs: "share-preview" });
     }
+    // tag exactly the listed inputs that are not yet cloud, then prove it: the rows that changed are the list. A mismatch
+    // (a row moved since the list was read) refuses the share and, the transaction being rolled back, tags nothing.
+    const listed = items.filter((i) => i.marker === "private");
+    const tagged = listed.length
+      ? (await cloudCall(t, `SELECT item_type AS type, item_id AS id FROM public.episode_cloud_tag($1, $2::uuid, $3::jsonb)`, [sub, e.id, JSON.stringify(taggableOf(listed))])) ?? []
+      : [];
+    const key = (r: { type: string; id: string }) => `${r.type}::${r.id}`;
+    const want = new Set(listed.map(key));
+    if (tagged.length !== want.size || !tagged.every((r) => want.has(key(r)))) {
+      throw new Conflict("the inputs tagged cloud are not the inputs listed (one changed meanwhile): nothing was shared; read the preview again", { needs: "share-preview", code: "cloud-tag-mismatch" });
+    }
     if (!e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = true WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
-    return { episode_id: e.id, shared: true, disclosed: items.length };
+    return { episode_id: e.id, shared: true, disclosed: items.length, cloud_tagged: tagged.length, cloud_untagged: 0 };
   });
 }

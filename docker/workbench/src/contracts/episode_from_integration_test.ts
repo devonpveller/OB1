@@ -247,7 +247,7 @@ t("E7: an episode made from private material starts shared = false, is in no one
     assert(pv.json.text.startsWith("By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: ["), pv.json.text);
     const types = pv.json.would_share.map((i: any) => i.type);
     assert(types.includes("episode") && types.includes(kind), `${kind}: the list names the episode and the ${kind}: ${types}`);
-    assert(pv.json.would_share.every((i: any) => i.marker === "private" || i.marker === "cloud"));
+    assert(pv.json.would_share.every((i: any) => i.marker === "private" || i.marker === "cloud" || i.marker === "unreachable"));
     // everything recorded from the material is listed (nothing omitted)
     const recorded = (await sql<{ items: any[] }>(`SELECT input->'source'->'items' AS items FROM public.podcast_render_requests WHERE id = $1`, [W[`req-${kind}`]]))[0].items;
     for (const it of recorded) assert(pv.json.would_share.some((x: any) => x.type === it.type && x.id === it.id), `${kind}: recorded ${it.type} ${it.id} is in the list`);
