@@ -99,7 +99,7 @@ Deno.test("golden: the same teams read back through the store from slot-560 rows
     assertEquals(await systemPromptOf(read), GOLDEN[`system:${t.name}`]);
   }
   assert(rest.seen.every((u) => u.includes(CAST_FIELDS.slice(1))), "the store asked for the new columns");
-  assert(rest.seen.every((u) => !/notes|grounding/.test(u)), "the renderer never reads the owner's notes or grounded-in links");
+  assert(rest.seen.every((u) => !/[,(]notes|grounding/.test(u)), "the renderer never reads the owner's notes or grounded-in links");
 });
 
 Deno.test("a database without slot 560 (PostgREST 42703) is read as before, and renders the golden", async () => {
@@ -108,7 +108,7 @@ Deno.test("a database without slot 560 (PostgREST 42703) is read as before, and 
   const read = await new PresenterStore("http://rest.invalid", rest.fetch).team("lab-owner", m.teams[0].id);
   assert(read);
   assertEquals(castBlock(read), GOLDEN[`cast:${m.teams[0].name}`]);
-  assertEquals(rest.seen.length, 2, "one refused select, one select without the new columns");
+  assertEquals(rest.seen.length, 3, "two refused selects (with the 770 and the 560 columns), one without them");
 });
 
 Deno.test("another 400 is not mistaken for a missing column", async () => {

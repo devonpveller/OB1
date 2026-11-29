@@ -94,6 +94,8 @@ export const CastPresenter = z.object({
   system_prompt: z.string().openapi({ description: "new: the owner's own system prompt (used when system_prompt_mode is own)" }),
   system_prompt_mode: registryValue(REGISTRY.podcastPromptModes, "built", "built (from the fields; the default) or own (system_prompt)"),
   notes: z.string().nullable().openapi({ description: "the owner's own notes: null for anyone else" }),
+  last_episode_notes: z.string().nullable().openapi({ description: "rwr-voices-last-episode: text cut from the presenter's previous episode; null when there is none, and always null for anyone but the owner" }),
+  last_episode_notes_at: Iso.nullable().openapi({ description: "when those notes were written; null with them" }),
   voice: z.object({ id: z.string(), route: z.string(), voice: z.string(), speed: z.number() }),
   grounded_in: z.array(GroundingOut).openapi({ description: "in order; a private source link only to its owner" }),
   teams: z.array(z.object({ id: z.string(), name: z.string() })).openapi({ description: "the owner's teams it sits in: [] for anyone else" }),
@@ -131,7 +133,10 @@ const SHARE = {
   share_digest: z.string().min(1).max(128).optional().openapi({ description: "the digest of GET .../share-preview, read just before (a stale one is refused)" }),
 };
 export const CastPresenterCreate = z.object({ name: NAME, voice_id: ID, ...PRESENTER_WRITE }).strict().openapi("CastPresenterCreate");
-export const CastPresenterUpdate = z.object({ name: NAME.optional(), voice_id: ID.optional(), ...PRESENTER_WRITE, ...SHARE }).strict()
+export const CastPresenterUpdate = z.object({
+  name: NAME.optional(), voice_id: ID.optional(), ...PRESENTER_WRITE, ...SHARE,
+  last_episode_notes: z.string().max(0).optional().openapi({ description: "the empty text clears the notes from last episode (nothing else can be written: the episodes write them)" }),
+}).strict()
   .openapi("CastPresenterUpdate");
 
 // ── teams ─────────────────────────────────────────────────────────────────────────────────────
@@ -216,7 +221,7 @@ const voiceEx = { id: CX.voice, route: "local-tts", voice: "bm_george", speed: 1
 const presenterEx = {
   id: CX.presenter, name: "Fixture Morgan", personality: "Calm and precise", backstory: "A fixture researcher", language: "en-US",
   role: "host", focus: "retrieval contracts", stance: "sceptical of unsourced claims", tone: "warm", speaking_style: "short sentences",
-  system_prompt: "", system_prompt_mode: "built", notes: "fixture notes",
+  system_prompt: "", system_prompt_mode: "built", notes: "fixture notes", last_episode_notes: null, last_episode_notes_at: null,
   voice: { id: CX.voice, route: "local-tts", voice: "bm_george", speed: 1 },
   grounded_in: [{ kind: "source", ref: FX.sourceActive, label: "Active fixture source", private: false }, { kind: "topic", ref: "retrieval", label: "retrieval", private: false }],
   teams: [{ id: CX.team, name: "Fixture cast team" }], shared: false, mine: true, copied_from: null, origin: "operator", created_at: T, updated_at: T,
@@ -242,7 +247,7 @@ export const CASTX = {
     grounded_in: [{ kind: "topic", ref: "contracts" }],
   },
   presenterUpdate: { stance: "cautious", speaking_style: "asks before answering" },
-  presenterCopy: { ...presenterEx, id: "presenter-00000000-0000-4000-8000-000000000001", notes: "", teams: [], copied_from: CX.sharedPresenter },
+  presenterCopy: { ...presenterEx, id: "presenter-00000000-0000-4000-8000-000000000001", notes: "", last_episode_notes: null, last_episode_notes_at: null, teams: [], copied_from: CX.sharedPresenter },
   team: teamEx,
   teams: { teams: [teamEx], total: 1 },
   teamCreate: { name: "Dredd team", description: "made by the contract run", members: [CX.presenter], user_seat: 0 },
@@ -260,6 +265,6 @@ export const CASTX = {
       { label: "Fixture Morgan", detail: "the presenter: name, personality, backstory, language, role, focus, stance, tone, speaking style, its voice" },
       { label: "Active fixture source", detail: "a grounded-in source (a shared source)" }, { label: "retrieval", detail: "a grounded-in topic" },
     ],
-    blocked_by: [] as unknown[], never_shared: ["notes", "which of your teams it sits in"], share_digest: "0".repeat(64),
+    blocked_by: [] as unknown[], never_shared: ["notes", "notes from last episode", "which of your teams it sits in"], share_digest: "0".repeat(64),
   },
 };

@@ -171,7 +171,7 @@ t("C2: Q12 - a profile linking a private source cannot be shared until the link 
   assertEquals(pv0.status, 200, pv0.text);
   assertEquals([pv0.json.shareable, pv0.json.already_shared, pv0.json.blocked_by.map((x: any) => [x.ref, x.label])], [false, false, [[PRIV, M.privTitle]]]);
   assert(pv0.json.would_share.some((x: any) => x.label === M.topic) && pv0.json.would_share[0].detail.includes("stance"), "lists the topic and the fields set");
-  assertEquals(pv0.json.never_shared, ["notes", "which of your teams it sits in"]);
+  assertEquals(pv0.json.never_shared, ["notes", "notes from last episode", "which of your teams it sits in"]);
   assert(!JSON.stringify(pv0.json.would_share).includes(M.notes), "notes are never in what would be shared");
   // B: the preview of A's unshared row is the missing answer
   const bpv = await asB("GET", `/presenters/${W.presenter}/share-preview`);

@@ -8,7 +8,8 @@ import {
 } from "./schemas/cast.ts";
 import { buildDocument } from "./gen.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
-import { castError, NO_SUCH } from "./repo/cast.ts";
+import { castError, getPresenter, NO_SUCH, updatePresenter } from "./repo/cast.ts";
+import type { Db } from "./db.ts";
 import { Conflict } from "./repo/lifecycle.ts";
 import { BadRequest } from "./logic/scope.ts";
 
@@ -119,4 +120,51 @@ Deno.test("a database refusal becomes a fixed message: no row text, no value, re
 
 Deno.test("another user's row and a missing one share one message per kind", () => {
   assertEquals(NO_SUCH, { voice: "no such voice", presenter: "no such presenter", team: "no such team", format: "no such format", source: "no such source" });
+});
+
+// ---- rwr-voices-last-episode (slot 770): notes from last episode. Without a database: a recording Db.
+function recordingDb(rows: (sql: string) => unknown[]) {
+  const seen: { sql: string; args: unknown[] }[] = [];
+  const db: Db = {
+    query: (sql: string, args: unknown[] = []) => (seen.push({ sql, args }), Promise.resolve(rows(sql))),
+    tx: (fn: (d: Db) => Promise<unknown>) => fn(db),
+  } as unknown as Db;
+  return { db, seen };
+}
+const REG = {} as never;
+
+Deno.test("last-episode notes: only the owner's own read carries them (the SQL gates on the caller), and a row with none is null", async () => {
+  const { db, seen } = recordingDb(() => []);
+  await getPresenter(db, "caller", "p1");
+  const sql = seen[0].sql;
+  assert(/CASE WHEN p\.owner_sub = \$1 THEN NULLIF\(p\.last_episode_notes, ''\) END AS last_episode_notes/.test(sql), "notes gated on the owner");
+  assert(/CASE WHEN p\.owner_sub = \$1 AND p\.last_episode_notes <> '' THEN p\.last_episode_notes_at END AS last_episode_notes_at/.test(sql), "so is the time");
+});
+
+Deno.test("last-episode notes: the only write a person has is clearing - the body takes the empty text and nothing else", () => {
+  assertEquals(CastPresenterUpdate.safeParse({ last_episode_notes: "" }).success, true);
+  assertEquals(CastPresenterUpdate.safeParse({ last_episode_notes: "my own text" }).success, false);
+  assertEquals(CastPresenterCreate.safeParse({ name: "a", voice_id: "v", last_episode_notes: "" }).success, false, "no create takes it");
+});
+
+Deno.test("last-episode notes: clearing empties text, time and episode on the caller's own row", async () => {
+  const { db, seen } = recordingDb((sql) => (/FOR UPDATE/.test(sql) ? [{ id: "p1", owner_sub: "me", shared: false }] : []));
+  await updatePresenter(db, REG, "me", "p1", { last_episode_notes: "" });
+  const up = seen.find((q) => /^UPDATE public\.podcast_presenters/.test(q.sql.trim()))!;
+  assert(up, "an UPDATE ran");
+  assert(up.sql.includes("last_episode_notes = ''") && up.sql.includes("last_episode_notes_at = NULL") && up.sql.includes("last_episode_id = NULL"));
+  assertEquals(up.args, ["p1", "me"]);
+  assert(/WHERE id = \$1 AND owner_sub = \$2/.test(up.sql), "owner-scoped");
+});
+
+Deno.test("last-episode notes: someone else's presenter (shared or not) cannot be cleared by the caller and nothing is written", async () => {
+  const { db, seen } = recordingDb((sql) => (/FOR UPDATE/.test(sql) ? [{ id: "p1", owner_sub: "owner", shared: true }] : []));
+  let threw = false;
+  try {
+    await updatePresenter(db, REG, "caller", "p1", { last_episode_notes: "" });
+  } catch {
+    threw = true;
+  }
+  assert(threw);
+  assertEquals(seen.filter((q) => /^UPDATE/.test(q.sql.trim())).length, 0);
 });
