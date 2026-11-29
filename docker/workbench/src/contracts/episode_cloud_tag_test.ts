@@ -6,7 +6,6 @@
 //   C4 nothing unlisted / foreign   C5 kinds that cannot carry the tag are listed   C6 unshare: only what this share added
 //   C7 a mismatch refuses the share   C8 stale digest   C9 slot absent degrades honestly   C10 one door tags
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { disclosureHash, item } from "./logic/episode_inputs.ts";
 import { setShared, sharePreview } from "./repo/podcasts.ts";
 import type { Db } from "./db.ts";
@@ -268,13 +267,13 @@ Deno.test("C10 the digest covers the markers: the same list with a different mar
 
 Deno.test("C11 one door tags: the slot's tag function is called from the share step and nowhere else in the workbench source", async () => {
   const hits: string[] = [];
-  async function walk(dir: string) {
+  async function walk(dir: URL) {
     for await (const e of Deno.readDir(dir)) {
-      const p = `${dir}/${e.name}`;
+      const p = new URL(e.name + (e.isDirectory ? "/" : ""), dir);
       if (e.isDirectory) await walk(p);
-      else if (/\.ts$/.test(e.name) && !/_test\.ts$/.test(e.name) && /episode_cloud_tag\s*\(/.test(await Deno.readTextFile(p))) hits.push(p.replaceAll("\\", "/").replace(/^.*\/src\/+/, "src/"));
+      else if (/\.ts$/.test(e.name) && !/_test\.ts$/.test(e.name) && /episode_cloud_tag\s*\(/.test(await Deno.readTextFile(p))) hits.push(p.pathname.replace(/^.*\/src\/+/, "src/"));
     }
   }
-  await walk(fromFileUrl(new URL("..", import.meta.url)));
+  await walk(new URL("../", import.meta.url));
   assertEquals(hits, ["src/contracts/repo/podcasts.ts"]);
 });
