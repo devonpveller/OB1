@@ -29,6 +29,7 @@
 // / WIKI_GIT_DIR so src/app.ts can be imported to read its route table (it is never served here).
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
+import { citedByOf, sharedReadsDiffer } from "./isolation_sweep_shared.ts";
 
 const BASE = (Deno.env.get("SWEEP_BASE") ?? "").replace(/\/+$/, "");
 const VIEWER = (Deno.env.get("SWEEP_VIEWER") ?? "").replace(/\/+$/, "");
@@ -762,7 +763,9 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const a = await wb("GET", p);
     const b = await wb("GET", p, undefined, B);
     if (a.status !== b.status) sharedDiffs.push(`${p}: status ${a.status} vs ${b.status}`);
-    else if (a.text !== b.text) {
+    // cited_by is per-caller by design (it counts only the caller's own documents), so it is left out of the comparison;
+    // the per-caller check below judges it. Every other field must read alike.
+    else if (sharedReadsDiffer(a.text, b.text)) {
       // deno-lint-ignore no-explicit-any
       const rows = (t: any) => (Array.isArray(t?.results) ? t.results : Array.isArray(t?.sources) ? t.sources : []).map((r: any) => `${r.kind ?? ""}:${r.id ?? r.slug ?? ""}`);
       // rw-private-claim-reads: a PRIVATE-ONLY claim (marked, no shared synthesis: slot 570's definition) is not shared knowledge - its owner
@@ -776,6 +779,13 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
+  // cited_by is the caller's own: B's planted document cites FX_ACTIVE (A has none), so A reads 0 and B at least 1
+  {
+    const sp = `/workbench/contract/search?q=fixture`;
+    const ca = citedByOf((await wb("GET", sp)).json, "source", FX_ACTIVE), cb = citedByOf((await wb("GET", sp, undefined, B)).json, "source", FX_ACTIVE);
+    if (ca !== 0) sharedDiffs.push(`${sp}: cited_by for the fixture source as user A is ${ca} (want 0: A has no document citing it)`);
+    if (cb === null || cb < 1) sharedDiffs.push(`${sp}: cited_by for the fixture source as user B is ${cb} (want at least 1: B's own document cites it)`);
+  }
   assertEquals((await wb("GET", `/workbench/contract/search?q=fixture`)).status, 200, "shared search answers");
   // rw-boundary-core: a derived job's question is public - A reads it on its session (the positive control of the
   // reader rule: the zero above is not the reader hiding every question)
