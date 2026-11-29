@@ -122,7 +122,9 @@ async function plant() {
     [W.cPriv, `The guest answers about ${W.MARK} spending plans`, W.cLinked, `Budgets were discussed on the programme`]);
   await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $3, 'states'), ($2, $3, 'corroborates')`, [W.cPriv, W.cLinked, W.priv]);
   const copy = async (table: string, priv: string, where: string, arg: string) => {
-    const cols = (await colsOf(table)).join(", ");
+    // only the columns both tables have: a later slot (750's community_key) may add one to the shared table after 440 copied it
+    const privCols = new Set(await colsOf(priv));
+    const cols = (await colsOf(table)).filter((c) => privCols.has(c)).join(", ");
     await sql(`INSERT INTO public.${priv} (${cols}, inlet_owner_sub, inlet_batch) SELECT ${cols}, $1, $2 FROM public.${table} WHERE ${where} = $3`, [W.subA, W.batch, arg]);
   };
   await copy("sources", "inlet_private_sources", "id", W.priv);
