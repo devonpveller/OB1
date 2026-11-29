@@ -7,7 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
-import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writerTag, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
+import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, ownTaggedSlugs, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -60,22 +60,24 @@ async function resolveLinks(rawLinks: string[], authorSub?: string | null): Prom
   if (!raws.length) return [];
   const esc = (s: string) => s.replace(/([\\%_])/g, "\\$1");
   // rw-note-slug-owner round 1 (D3): a structured note's slug ends in its writer's tag, so a link also reaches the LINKING
-  // writer's own tagged note (never another writer's: only this writer's tag is matched). At most three candidates per
-  // link (exact, own tagged, legacy; shortest each); resolveLinkSlug makes the pick.
-  // D-TAG (c): the tag is per (writer, link text): computed for each link. No key or no writer = "" (only exact and legacy apply).
+  // writer's own tagged note (never another writer's: only this writer's tag is matched); resolveLinkSlug makes the pick.
+  // D-TAG (c) + F-T4: the tag is per (writer, notebook, link text). The database returns every slug shaped <raw>-<8 chars> (plus
+  // exact and legacy); ownTaggedSlugs keeps the ones whose suffix is the linking writer's tag for THAT candidate's own notebook.
+  // No key or no writer = none own (only exact and legacy apply).
   const key = config.noteOwnerKey;
-  const tags = await Promise.all(raws.map(async (r) => (authorSub == null || !key ? "" : await writerTag(authorSub, r, key))));
   const rows = await query<{ raw: string; slug: string }>(
-    `SELECT DISTINCT ON (t.raw, cat) t.raw, w.slug
-       FROM unnest($1::text[], $2::text[], $3::text[]) AS t(raw, pat, tag)
-       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR (t.tag <> '' AND w.slug LIKE '%/' || t.pat || '-' || t.tag)
-       CROSS JOIN LATERAL (SELECT CASE WHEN w.slug = t.raw THEN 0 WHEN t.tag <> '' AND w.slug LIKE '%/' || t.pat || '-' || t.tag THEN 1 ELSE 2 END AS cat) c
-      ORDER BY t.raw, cat, length(w.slug) ASC`,
-    [raws, raws.map(esc), tags],
+    `SELECT t.raw, w.slug
+       FROM unnest($1::text[], $2::text[]) AS t(raw, pat)
+       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR w.slug LIKE 'content/notebooks/%/' || t.pat || '-________'
+      ORDER BY t.raw, length(w.slug) ASC`,
+    [raws, raws.map(esc)],
   );
   const by = new Map<string, string[]>();
   for (const r of rows) by.set(r.raw, [...(by.get(r.raw) ?? []), r.slug]);
-  return raws.map((r, i) => resolveLinkSlug(r, by.get(r) ?? [], tags[i]));
+  return await Promise.all(raws.map(async (r) => {
+    const slugs = by.get(r) ?? [];
+    return resolveLinkSlug(r, slugs, await ownTaggedSlugs(authorSub, r, slugs, key));
+  }));
 }
 
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified

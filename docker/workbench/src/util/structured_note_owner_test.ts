@@ -67,36 +67,54 @@ Deno.test("writeStructuredNote builds its path through the owner rule", async ()
 // rw-note-slug-owner fix round 1 (D3, tester F4): a [[title]] link resolves to the LINKING writer's own tagged note, then to a
 // legacy (untagged) note, and never to another writer's tagged note - so link resolution tells a writer nothing about whom else
 // holds the name.
-import { resolveLinkSlug, writerTag } from "./structured-note-check.ts";
+import { ownTaggedSlugs, resolveLinkSlug, writerTag } from "./structured-note-check.ts";
+
+const own = (sub: string, raw: string, slugs: string[]) => ownTaggedSlugs(sub, raw, slugs, KEY);
 
 Deno.test("D3: a link resolves exact, then the linker's own tagged note, then a legacy note, else stays raw", async () => {
-  const ta = await writerTag("sub-A", "idea", KEY);
-  const tb = await writerTag("sub-B", "idea", KEY);
-  const own = `content/notebooks/nb/idea-${ta}`;
+  const ta = await writerTag("sub-A", "nb", "idea", KEY);
+  const tb = await writerTag("sub-B", "nb", "idea", KEY);
+  const mine = `content/notebooks/nb/idea-${ta}`;
   const theirs = `content/notebooks/nb/idea-${tb}`;
   const legacy = "content/notebooks/nb/idea";
-  assertEquals(resolveLinkSlug("idea", [legacy, own], ta), own, "own tagged beats legacy");
-  assertEquals(resolveLinkSlug("idea", [legacy], ta), legacy, "no own note: the legacy one");
-  assertEquals(resolveLinkSlug("idea", [own], ta), own);
-  assertEquals(resolveLinkSlug("idea", [], ta), "idea", "unresolvable stays raw");
-  assertEquals(resolveLinkSlug("content/notebooks/nb/idea", [legacy, own], ta), legacy, "an exact slug wins");
-  assertEquals(resolveLinkSlug("idea", [own, theirs], tb), theirs, "each writer reaches their own");
+  assertEquals(resolveLinkSlug("idea", [legacy, mine], await own("sub-A", "idea", [legacy, mine])), mine, "own tagged beats legacy");
+  assertEquals(resolveLinkSlug("idea", [legacy], await own("sub-A", "idea", [legacy])), legacy, "no own note: the legacy one");
+  assertEquals(resolveLinkSlug("idea", [mine], await own("sub-A", "idea", [mine])), mine);
+  assertEquals(resolveLinkSlug("idea", [], await own("sub-A", "idea", [])), "idea", "unresolvable stays raw");
+  assertEquals(resolveLinkSlug("content/notebooks/nb/idea", [legacy, mine], await own("sub-A", "content/notebooks/nb/idea", [legacy, mine])), legacy, "an exact slug wins");
+  assertEquals(resolveLinkSlug("idea", [mine, theirs], await own("sub-B", "idea", [mine, theirs])), theirs, "each writer reaches their own");
 });
 
 Deno.test("D3: no oracle - another writer's tagged note never changes what A's link resolves to", async () => {
-  const ta = await writerTag("sub-A", "idea", KEY);
-  const tb = await writerTag("sub-B", "idea", KEY);
+  const tb = await writerTag("sub-B", "nb", "idea", KEY);
   const theirs = `content/notebooks/nb/idea-${tb}`;
   const legacy = "content/notebooks/nb/idea";
   for (const mine of [[], [legacy]]) {
-    assertEquals(resolveLinkSlug("idea", [...mine, theirs], ta), resolveLinkSlug("idea", [...mine], ta), "B's note present or absent: same answer for A");
+    assertEquals(resolveLinkSlug("idea", [...mine, theirs], await own("sub-A", "idea", [...mine, theirs])), resolveLinkSlug("idea", [...mine], await own("sub-A", "idea", [...mine])), "B's note present or absent: same answer for A");
   }
-  assertEquals(resolveLinkSlug("idea", [theirs], ta), "idea", "only B holds the name: A's link stays raw, as if nobody held it");
+  assertEquals(resolveLinkSlug("idea", [theirs], await own("sub-A", "idea", [theirs])), "idea", "only B holds the name: A's link stays raw, as if nobody held it");
+});
+
+// F-T4: each link is checked against the suffix of the candidate's OWN notebook.
+Deno.test("F-T4: a link reaches the writer's own note in whichever notebook holds it, and never another writer's note there", async () => {
+  const mk = async (sub: string, nb: string) => `content/notebooks/${nb}/idea-${await writerTag(sub, nb, "idea", KEY)}`;
+  const aHealth = await mk("sub-A", "health"), aFin = await mk("sub-A", "finances");
+  const bHealth = await mk("sub-B", "health"), bFin = await mk("sub-B", "finances");
+  assert(!aHealth.endsWith(aFin.slice(-8)), "the two own notes carry different tags");
+  const all = [aHealth, aFin, bHealth, bFin];
+  assertEquals([...(await own("sub-A", "idea", all))].sort(), [aHealth, aFin].sort(), "both of A's, neither of B's");
+  assertEquals([...(await own("sub-B", "idea", all))].sort(), [bHealth, bFin].sort());
+  // a tag minted for another notebook does not match: A's finances tag on a health path is not A's note
+  const crossed = `content/notebooks/health/idea-${aFin.slice(-8)}`;
+  assertEquals((await own("sub-A", "idea", [crossed])).size, 0);
+  assertEquals((await own("sub-A", "idea", [aHealth, "idea-aaaaaaaa", "notes/x/idea-" + aHealth.slice(-8)])).size, 1, "a slug outside content/notebooks never counts");
+  assertEquals((await own(null as unknown as string, "idea", all)).size, 0, "no writer: none own");
+  assertEquals((await ownTaggedSlugs("sub-A", "idea", all, "")).size, 0, "no key: none own");
 });
 
 Deno.test("D3: the link resolver in notes.ts asks for the linker's tag and takes the pick from resolveLinkSlug", () => {
   const repo = Deno.readTextFileSync(new URL("../repositories/notes.ts", import.meta.url));
-  assert(repo.includes("resolveLinkSlug(") && repo.includes("writerTag(") && repo.includes("resolveLinks(rawLinks, authorSub)"), "syncNoteRow passes the writer; the pick is the tested rule");
+  assert(repo.includes("resolveLinkSlug(") && repo.includes("ownTaggedSlugs(") && repo.includes("resolveLinks(rawLinks, authorSub)"), "syncNoteRow passes the writer; the pick is the tested rule");
 });
 
 Deno.test("D2: a legacy untagged note is never rewritten by a tagged save (no writer can be proven for it)", () => {
@@ -106,68 +124,60 @@ Deno.test("D2: a legacy untagged note is never rewritten by a tagged save (no wr
   assert(!/vaultDelete\(\s*`content\/notebooks/.test(fn) && fn.includes("const rel = `content/notebooks/${nbSlug}/${fileSlug}.md`;"), "the only path a save touches is its own tagged one");
 });
 
-// R1 (review 1, fix round 2): the hub rule holds on the FINAL stored slug. A notebook named after the writer's own tag
-// ("foo-<tag>") with title "foo" used to store at <nb>/<nb> = the notebook's regenerable HUB. (D-TAG (c): the tag is per base.)
-Deno.test("R1: a tagged notebook never gets its hub path, whatever the title (final-slug rule)", async () => {
+// R1 (review 1, fix round 2): the hub rule holds on the FINAL stored slug. Since F-T4 the tag also depends on the notebook, so a
+// notebook "foo-<tag>" whose own tag is <tag> is a fixed point (about 1 in 2^32) that cannot be constructed; the guard loop is
+// kept, and these cases pin what can be shown: no stored slug is the notebook's slug, and every one ends in the tag for its
+// notebook and FINAL base.
+Deno.test("R1: no stored slug is the notebook's hub path, and each ends in the writer's tag for its notebook and final base", async () => {
   for (const sub of ["operator", "sub-A", "service:owui", ""]) {
-    const t = (b: string) => writerTag(sub, b, KEY);
-    for (const [nb, title, base] of [
-      [`foo-${await t("foo")}`, "foo", "foo"],
-      [`foo-${await t("foo")}`, `foo-${await t("foo")}`, `foo-${await t("foo")}-note`],
-      [`foo-note-${await t("foo-note")}`, "foo-note", "foo-note"],
-      [`x-${await t("x")}`, "x", "x"],
-    ]) {
+    for (const [nb, title] of [["foo", "foo"], ["foo-note", "foo-note"], ["foo", "foo-note"], ["x", "x"], ["foo", "bar"]]) {
       const slug = await structuredNoteStoredSlug(nb, title, sub, KEY);
       assertNotEquals(slug, nb, `${nb}/${title} by ${sub} must not be the hub`);
-      assert(slug.endsWith(`-${await t(slug.replace(/-[0-9a-f]{8}$/, ""))}`), "ends in the writer's tag for the final base");
-      void base;
+      const m = /^(.*)-([0-9a-f]{8})$/.exec(slug)!;
+      assertEquals(m[2], await writerTag(sub, nb, m[1], KEY), "tag = this writer, this notebook, the final base");
     }
-    // the plain collision: nb = <title>-<tag(title)> goes to <title>-note-<tag(title-note)>
-    const nb = `foo-${await t("foo")}`;
-    assertEquals(await structuredNoteStoredSlug(nb, "foo", sub, KEY), `foo-note-${await t("foo-note")}`);
   }
 });
 
 Deno.test("R1: the final-slug rule leaves every other shape unchanged and stays per writer", async () => {
-  const ta = await writerTag("sub-A", "idea", KEY);
+  const ta = await writerTag("sub-A", "nb", "idea", KEY);
   assertEquals(await structuredNoteStoredSlug("nb", "idea", "sub-A", KEY), `idea-${ta}`);
-  assertEquals(await structuredNoteStoredSlug("nb", "nb", "sub-A", KEY), `nb-note-${await writerTag("sub-A", "nb-note", KEY)}`);
-  const nb = `foo-${await writerTag("sub-A", "foo", KEY)}`;
-  assertNotEquals(await structuredNoteStoredSlug(nb, "foo", "sub-A", KEY), await structuredNoteStoredSlug(nb, "foo", "sub-B", KEY));
-  assertEquals(await structuredNoteStoredSlug(nb, "foo", "sub-A", KEY), await structuredNoteStoredSlug(nb, "foo", "sub-A", KEY));
+  assertEquals(await structuredNoteStoredSlug("nb", "nb", "sub-A", KEY), `nb-note-${await writerTag("sub-A", "nb", "nb-note", KEY)}`);
+  assertNotEquals(await structuredNoteStoredSlug("nb", "foo", "sub-A", KEY), await structuredNoteStoredSlug("nb", "foo", "sub-B", KEY));
+  assertEquals(await structuredNoteStoredSlug("nb", "foo", "sub-A", KEY), await structuredNoteStoredSlug("nb", "foo", "sub-A", KEY));
 });
 
-// D-TAG (c) (operator 2026-11-29): tag = HMAC-SHA256(NOTE_OWNER_KEY, sub + NUL + base), first 8 hex.
+// D-TAG (c) + F-T4 (operator 2026-11-29): tag = HMAC-SHA256(NOTE_OWNER_KEY, sub + NUL + notebook + NUL + base), first 8 hex.
 Deno.test("D-TAG c: stable - the same writer, base and key always give the same tag; it is 8 hex", async () => {
-  const a = await writerTag("sub-A", "idea", KEY);
-  assertEquals(await writerTag("sub-A", "idea", KEY), a);
+  const a = await writerTag("sub-A", "nb", "idea", KEY);
+  assertEquals(await writerTag("sub-A", "nb", "idea", KEY), a);
   assert(/^[0-9a-f]{8}$/.test(a));
-  // an independent computation of the stated formula (HMAC-SHA256, key, sub NUL base) matches
+  // an independent computation of the stated formula (HMAC-SHA256, key, sub NUL notebook NUL base) matches
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(KEY), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("sub-A\u0000idea")));
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("sub-A\u0000nb\u0000idea")));
   assertEquals(a, [...mac.slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join(""));
 });
 
 Deno.test("D-TAG c: no grouping - one writer's notes under different titles carry unrelated tags; two writers differ too", async () => {
   const titles = ["alpha", "beta", "gamma", "delta", "idea", "plan", "log", "todo"];
   const tags = new Set<string>();
-  for (const t of titles) tags.add(await writerTag("sub-A", t, KEY));
+  for (const t of titles) tags.add(await writerTag("sub-A", "nb", t, KEY));
   assertEquals(tags.size, titles.length, "every title gets its own tag for one writer (a shared suffix would group them)");
-  for (const t of titles) assertNotEquals(await writerTag("sub-A", t, KEY), await writerTag("sub-B", t, KEY));
+  for (const t of titles) assertNotEquals(await writerTag("sub-A", "nb", t, KEY), await writerTag("sub-B", "nb", t, KEY));
 });
 
 Deno.test("D-TAG c: no confirmation - a known subject's tag cannot be computed without the key (the old unkeyed sha256 does not match, nor another key)", async () => {
   const sha = async (x: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x))).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
   for (const sub of ["operator", "service:owui"]) {
-    const real = await writerTag(sub, "idea", KEY);
-    for (const guess of [await sha(`note-owner:${sub}`), await sha(sub), await sha(`${sub}\0idea`), await writerTag(sub, "idea", "another-key")]
+    const real = await writerTag(sub, "nb", "idea", KEY);
+    for (const guess of [await sha(`note-owner:${sub}`), await sha(sub), await sha(`${sub}\0idea`), await writerTag(sub, "nb", "idea", "another-key")]
       ) assertNotEquals(guess, real);
   }
 });
 
 Deno.test("D-TAG c: a missing or empty key REFUSES (503, names the variable); never an unkeyed fallback", async () => {
   for (const key of ["", undefined as unknown as string, null as unknown as string]) {
-    for (const call of [() => writerTag("sub-A", "idea", key), () => structuredNoteStoredSlug("nb", "idea", "sub-A", key)]) {
+    for (const call of [() => writerTag("sub-A", "nb", "idea", key), () => structuredNoteStoredSlug("nb", "idea", "sub-A", key)]) {
       let err: unknown;
       try { await call(); } catch (e) { err = e; }
       assert(err instanceof StructuredNoteRefused && err.status === 503 && err.message === NOTE_OWNER_KEY_MISSING && err.message.includes("NOTE_OWNER_KEY"));
@@ -179,5 +189,14 @@ Deno.test("D-TAG c: the config reads the dedicated NOTE_OWNER_KEY (not WORKBENCH
   const cfg = Deno.readTextFileSync(new URL("../config.ts", import.meta.url));
   assert(/noteOwnerKey:[^\n]*NOTE_OWNER_KEY/.test(cfg) && !/noteOwnerKey:[^\n]*WORKBENCH_KEY/.test(cfg));
   const repo = Deno.readTextFileSync(new URL("../repositories/notes.ts", import.meta.url));
-  assert(repo.includes("writerTag(authorSub, r, key)") && repo.includes("resolveLinkSlug(r, by.get(r) ?? [], tags[i])"));
+  assert(repo.includes("ownTaggedSlugs(authorSub, r, slugs, key)") && repo.includes("resolveLinkSlug(r, slugs,"));
+});
+
+// F-T4 option A (operator 2026-11-29): the notebook is in the tag. One writer, one title, two notebooks: two different suffixes,
+// so a reader of the shared index cannot link the two notes to one person.
+Deno.test("F-T4: the same writer and title in two notebooks get different suffixes (red before the notebook entered the tag)", async () => {
+  const a = await structuredNoteStoredSlug("health", "summary", "sub-A", KEY);
+  const b = await structuredNoteStoredSlug("finances", "summary", "sub-A", KEY);
+  assertNotEquals(a.slice(-8), b.slice(-8), "same writer + same title in two notebooks: the tag differs");
+  assertEquals(await structuredNoteStoredSlug("health", "summary", "sub-A", KEY), a, "still stable for the same notebook (a re-save replaces)");
 });
