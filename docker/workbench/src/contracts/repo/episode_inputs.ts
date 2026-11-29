@@ -20,6 +20,7 @@ import type { Identity } from "../../middleware/identity.ts";
 import { FOREIGN_JOB } from "../../documents/ownership.ts";
 import { CLAIMS_LISTED_MAX, type DisclosureItem, type FromRef, item, labelOf } from "../logic/episode_inputs.ts";
 import { ownPrivateReportClaims } from "./ideas.ts";
+import { OWN_QUERY } from "./sessions.ts";
 
 export interface Material {
   title: string;
@@ -71,13 +72,14 @@ const run: Resolver = async (d, who, id) => {
   if (!UUID.test(id)) return null;
   // the caller's own FINISHED run: a recorded prompt of theirs on the job or its root, or the refinery of their idea;
   // and not foreign by the one rule every job read uses (documents/ownership.ts FOREIGN_JOB)
-  const row = (await d.db.query<{ id: string; query: string; result: Record<string, unknown> | null }>(
-    `SELECT j.id::text AS id, j.query, j.result FROM public.research_jobs j
+  // the run's question is read through the one rule (OWN_QUERY, repo/sessions.ts), never as a bare column
+  const row = (await d.db.query<{ id: string; question: string; result: Record<string, unknown> | null }>(
+    `SELECT j.id::text AS id, ${OWN_QUERY("j", "$2", who, "$4")} AS question, j.result FROM public.research_jobs j
       WHERE j.id = $1::uuid AND j.status = 'done'
         AND NOT ${FOREIGN_JOB("j", "$2", "$3")}
         AND (EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id IN (j.id, COALESCE(j.root_job_id, j.id)) AND p.owner_sub = $2)
              OR EXISTS (SELECT 1 FROM public.ideas i WHERE i.id = j.refinery_id AND i.owner_sub = $2))`,
-    [id, who.sub, who.key],
+    [id, who.sub, who.key, who.actor ?? who.sub],
   ))[0];
   if (!row) return null;
   let result = row.result;
@@ -89,8 +91,8 @@ const run: Resolver = async (d, who, id) => {
   const claims = (Array.isArray(result?.claims) ? (result!.claims as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).filter(Boolean) : []).slice(0, CLAIMS_LISTED_MAX);
   const prose = ["synthesis", "prose_synthesis", "summary"].map((k) => result?.[k]).find((v) => typeof v === "string" && v) as string | undefined;
   const gaps = Array.isArray(result?.gaps) ? (result!.gaps as unknown[]).filter((g): g is string => typeof g === "string") : [];
-  const title = row.query ? labelOf(row.query) : "A research run";
-  const text = [row.query ? `Question: ${row.query}` : "", prose ?? "", ...claims.map((c) => `- ${c}`), gaps.length ? `Still open: ${gaps.join("; ")}` : ""].filter(Boolean).join("\n\n");
+  const title = row.question ? labelOf(row.question) : "A research run";
+  const text = [row.question ? `Question: ${row.question}` : "", prose ?? "", ...claims.map((c) => `- ${c}`), gaps.length ? `Still open: ${gaps.join("; ")}` : ""].filter(Boolean).join("\n\n");
   if (!text.trim()) return null; // nothing to talk about is the same as nothing there
   const items = [item("run", row.id, title), ...claims.map((c, i) => item("claim", `${row.id}#${i}`, c))];
   return { title, text: clip(text), items };

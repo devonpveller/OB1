@@ -48,7 +48,7 @@ Deno.test("D1 run: with 250 claims in the result every claim in the script is li
   const RUN = "22222222-2222-4222-8222-222222222222";
   const db: Db = {
     query: (sql: string) => {
-      if (/FROM public\.research_jobs/.test(sql)) return Promise.resolve([{ id: RUN, query: "q", result: { claims: claims.map((c) => ({ text: c.text })) } }] as never);
+      if (/FROM public\.research_jobs/.test(sql)) return Promise.resolve([{ id: RUN, question: "q", result: { claims: claims.map((c) => ({ text: c.text })) } }] as never);
       return Promise.resolve([] as never);
     },
     tx: (fn) => fn(db),
