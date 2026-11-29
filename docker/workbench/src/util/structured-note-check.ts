@@ -41,7 +41,13 @@ export async function writerTag(authorSub: string): Promise<string> {
   return [...new Uint8Array(buf).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 export async function structuredNoteStoredSlug(nbSlug: string, titleSlug: string, authorSub: string): Promise<string> {
-  return `${structuredNoteFileSlug(nbSlug, titleSlug)}-${await writerTag(authorSub)}`;
+  // R1 (review 1): the hub rule is decided on the FINAL stored slug (base + "-" + tag), not on the base: a notebook whose
+  // name ends in the writer's own tag ("Foo <tag>") makes <title>-<tag> equal the notebook's slug, i.e. its hub. Whatever
+  // the tag function is, no stored slug may equal nbSlug: add "-note" before the tag until it differs.
+  const tag = await writerTag(authorSub);
+  let base = structuredNoteFileSlug(nbSlug, titleSlug);
+  while (`${base}-${tag}` === nbSlug) base += "-note";
+  return `${base}-${tag}`;
 }
 // A [[link]] target among the candidate slugs the database returned: the exact slug, else the LINKING writer's own tagged
 // note (<raw>-<their tag>), else a legacy untagged note ending /<raw> (shortest first), else the raw text. Another writer's

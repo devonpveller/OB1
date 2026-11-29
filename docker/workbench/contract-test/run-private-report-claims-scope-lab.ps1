@@ -485,6 +485,10 @@ try {
         @('so_hub_b', $subB, 'Hub-titled text Y from B.', '@NB', '', ''),
         @('so_note_a', $subA, 'Note-titled text X from A.', '@NBNOTE', '', ''),
         @('so_note_b', $subB, 'Note-titled text Y from B.', '@NBNOTE', '', ''),
+        # rw-note-slug-owner R1 (review 1): a notebook whose name ENDS IN THE WRITER'S OWN TAG, with the title = the notebook name
+        # before the tag: <title>-<tag> would be the notebook's hub path. The 7th field '@TAGA' / '@TAGB' is that writer's tag.
+        @('tagnb_a', $subA, 'Tag-notebook text X from A.', '@TOK', '', '', '@TAGA'),
+        @('tagnb_b', $subB, 'Tag-notebook text Y from B.', '@TOK', '', '', '@TAGB'),
         # B's sentence in A's note saves, B's own is refused, with both writers on the shared name
         @('so_a_quotes_b', $subA, "Notes from a call. $t_b1 More notes.", 'quote', '', ''),
         @('so_b_quotes_own', $subB, "My summary. $t_b1", 'quote', '', ''))
@@ -495,8 +499,11 @@ try {
         if ($case[0] -in @('a_longnb', 'b_longnb')) { $nb += ('x' * 300) } elseif ($case[0] -eq 'a_longnb_ok') { $nb += ('x' * 50) }
         $tok = $nb
         # (7th element) text after the unique token in the notebook name: the notebook field carries the sentence's first words
-        if ($case.Count -gt 6 -and $case[6]) { $nb = "$tok $($case[6])" }
-        $title = switch ($case[3]) { '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '@NBNOTE' { "$nb-note" } '' { 'r5 note' } default { $case[3] } }
+        $wtag = { param($sub) $h = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes("note-owner:$sub")); (($h[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
+        $c6 = if ($case.Count -gt 6) { $case[6] } else { '' }
+        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB }
+        if ($c6) { $nb = "$tok $c6" }
+        $title = switch ($case[3]) { '@TOK' { $tok } '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '@NBNOTE' { "$nb-note" } '' { 'r5 note' } default { $case[3] } }
         $js = "const o = { notebook: Deno.env.get('R5_NB'), title: Deno.env.get('R5_TITLE'), content: Deno.env.get('R5_CONTENT'), source: 'user_note' }; if (Deno.env.get('R5_AGENT')) o.agent = Deno.env.get('R5_AGENT'); if (Deno.env.get('R5_CHAT')) o.chat = Deno.env.get('R5_CHAT'); if (Deno.env.get('R5_EXTRA')) Object.assign(o, JSON.parse(Deno.env.get('R5_EXTRA'))); const r = await fetch('http://${wbName}:8000/workbench/notes', { method: 'POST', headers: { 'content-type': 'application/json', 'x-brain-key': Deno.env.get('R5_KEY'), 'X-Test-Sub': Deno.env.get('R5_SUB') }, body: JSON.stringify(o) }); const t = await r.text(); console.log('R5STATUS=' + r.status); console.log('R5BODY=' + t.slice(0, 300));"
         $envs = @('-e', "R5_KEY=$key", '-e', "R5_SUB=$($case[1])", '-e', "R5_NB=$nb", '-e', "R5_TITLE=$title", '-e', "R5_CONTENT=$($case[2])")
         if ($case[4]) { $envs += @('-e', "R5_AGENT=$($case[4])") }
@@ -572,6 +579,14 @@ try {
     Check ($r5['green_so_b_quotes_own'] -match '^status=422' -and $r5['green_so_b_quotes_own_body'] -match [regex]::Escape($msg)) "R5 GREEN: B's own sentence is refused (422) on the shared name too: $($r5['green_so_b_quotes_own'])"
     Check ($r5['green_so_a_quotes_b'] -match '^status=201') "R5 GREEN: B's sentence in A's note saves on the shared name: $($r5['green_so_a_quotes_b'])"
     Check ($r5['green_so_b'] -match '^status=201' -and $oa -eq $ob -and $oa -match 'path=content/notebooks/NB/') "R5 GREEN (no oracle): B over A's name answers 201 with the same body keys and path shape as a name nobody holds: [$($r5['green_so_b_shape'])] vs [$($r5['green_a_clean_shape'])]"
+    # rw-note-slug-owner R1: notebook "<tok> <writer's tag>", title <tok>. RED (the tip): the note is stored AT THE NOTEBOOK'S HUB
+    # path (content/notebooks/X/X.md); GREEN: <tok>-note-<tag>, beside the hub, for each writer.
+    $hubPath = 'content/notebooks/([^/"]+)/\1\.md'
+    CheckInh ($r5['red_tagnb_a'] -match '^status=201' -and $r5['red_tagnb_a_body'] -match $hubPath) "R5 RED (the tip, R1): a notebook named with the writer's own tag and a title = the name before it is stored AT THE HUB path: $($r5['red_tagnb_a_body'])"
+    foreach ($w in @('a', 'b')) {
+      $wt = & $wtag $(if ($w -eq 'a') { $subA } else { $subB })
+      Check ($r5["green_tagnb_$w"] -eq 'status=201 file=1 row=1' -and $r5["green_tagnb_${w}_body"] -match "content/notebooks/[^/`"]+/[^/`"]+-note-$wt\.md" -and $r5["green_tagnb_${w}_body"] -notmatch $hubPath) "R5 GREEN (R1): writer $w's tag-named notebook note is saved at <name>-note-<tag>, never the hub: $($r5["green_tagnb_$w"]) $($r5["green_tagnb_${w}_body"])"
+    }
     # attempt 2 (F1): the writer's own sentence in a field that lands in the vault file's frontmatter
     foreach ($f in @('agent', 'chat')) {
       $k = "b_own_in_$f"

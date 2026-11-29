@@ -103,3 +103,25 @@ Deno.test("D2: a legacy untagged note is never rewritten by a tagged save (no wr
   const fn = w.slice(0, w.indexOf("\n}\n"));
   assert(!/vaultDelete\(\s*`content\/notebooks/.test(fn) && fn.includes("const rel = `content/notebooks/${nbSlug}/${fileSlug}.md`;"), "the only path a save touches is its own tagged one");
 });
+
+// R1 (review 1, fix round 2): the hub rule holds on the FINAL stored slug. A notebook named after the writer's own tag
+// ("foo-<tag>") with title "foo" used to store at <nb>/<nb> = the notebook's regenerable HUB.
+Deno.test("R1: a tagged notebook never gets its hub path, whatever the title (final-slug rule)", async () => {
+  for (const sub of ["operator", "sub-A", "service:owui", ""]) {
+    const tag = await writerTag(sub);
+    for (const [nb, title] of [[`foo-${tag}`, "foo"], [`foo-note-${tag}`, "foo"], [`foo-note-${tag}`, "foo-note"], [`foo-${tag}`, `foo-${tag}`], [tag, ""], [`x-${tag}`, "x"]]) {
+      const slug = await structuredNoteStoredSlug(nb, title, sub);
+      assertNotEquals(slug, nb, `${nb}/${title} by ${sub} must not be the hub`);
+      assert(slug.endsWith(`-${tag}`), "still ends in the writer tag");
+    }
+  }
+});
+
+Deno.test("R1: the final-slug rule leaves every other shape unchanged and stays per writer", async () => {
+  const ta = await writerTag("sub-A");
+  assertEquals(await structuredNoteStoredSlug("nb", "idea", "sub-A"), `idea-${ta}`);
+  assertEquals(await structuredNoteStoredSlug("nb", "nb", "sub-A"), `nb-note-${ta}`);
+  const nb = `foo-${ta}`;
+  assertNotEquals(await structuredNoteStoredSlug(nb, "foo", "sub-A"), await structuredNoteStoredSlug(nb, "foo", "sub-B"));
+  assertEquals(await structuredNoteStoredSlug(nb, "foo", "sub-A"), await structuredNoteStoredSlug(nb, "foo", "sub-A"));
+});
