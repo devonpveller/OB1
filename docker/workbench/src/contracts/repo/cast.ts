@@ -112,6 +112,8 @@ const PRESENTER_COLS = `p.id, p.name, p.personality, p.backstory, p.language, p.
   p.system_prompt, p.system_prompt_mode, CASE WHEN p.owner_sub = $1 THEN p.notes END AS notes,
   CASE WHEN p.owner_sub = $1 THEN NULLIF(p.last_episode_notes, '') END AS last_episode_notes,
   CASE WHEN p.owner_sub = $1 AND p.last_episode_notes <> '' THEN p.last_episode_notes_at END AS last_episode_notes_at,
+  CASE WHEN p.owner_sub = $1 THEN NULLIF(p.last_digest_notes, '') END AS last_digest_notes,
+  CASE WHEN p.owner_sub = $1 AND p.last_digest_notes <> '' THEN p.last_digest_notes_at END AS last_digest_notes_at,
   json_build_object('id', v.id, 'route', v.route, 'voice', v.voice, 'speed', round(v.speed::numeric, 3)) AS voice,
   COALESCE((SELECT json_agg(json_build_object('kind', g.kind, 'ref', g.ref, 'title', s.title, 'is_shared', s.id IS NOT NULL) ORDER BY g.position)
               FROM public.podcast_presenter_grounding g
@@ -328,7 +330,11 @@ export async function updatePresenter(db: Db, reg: RegistryReader, sub: string, 
     }
     // rwr-voices-last-episode: the owner can only CLEAR the stored notes (the episodes write them): the row is the caller's own
     // (writable above), and the next episode's script reads nothing of them
-    if (b.last_episode_notes === "") sets.push("last_episode_notes = ''", "last_episode_notes_at = NULL", "last_episode_id = NULL");
+    // ONE Clear removes both slots (the topic notes and the daily digest's own): the next digest would otherwise still read the digest's
+    if (b.last_episode_notes === "") {
+      sets.push("last_episode_notes = ''", "last_episode_notes_at = NULL", "last_episode_id = NULL");
+      sets.push("last_digest_notes = ''", "last_digest_notes_at = NULL", "last_digest_id = NULL");
+    }
     if (b.voice_id !== undefined) {
       args.push(b.voice_id);
       sets.push(`voice_link_id = $${args.length}`);
@@ -709,7 +715,7 @@ async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row) {
       else if (g.is_shared) would.push({ label: g.title ?? "", detail: "a grounded-in source (a shared source)" });
       else blocked.push({ ref: g.ref, label: (await privateSourceTitle(t, sub, g.ref)) ?? "(a private source)", detail: "a private source: remove the link first" });
     }
-    never = ["notes", "notes from last episode", "which of your teams it sits in"];
+    never = ["notes", "notes from last episode", "notes from the last daily digest", "which of your teams it sits in"];
   } else if (kind === "team") {
     would.push({ label: String(row.name), detail: "the team: name, description, speaking order, your seat" });
     const members = await t.query<{ id: string; name: string; shared: boolean }>(

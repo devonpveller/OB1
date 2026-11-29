@@ -180,6 +180,8 @@ export type CastPresenter = {
   notes: string | null;
   last_episode_notes: string | null;
   last_episode_notes_at: string | null;
+  last_digest_notes: string | null;
+  last_digest_notes_at: string | null;
   voice: {
     id: string;
     route: string;

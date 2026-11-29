@@ -25,7 +25,8 @@ ids.sam = fake.seed.presenter(A, { name: "ALPHA Sam", role: "co-host", voice_id:
 ids.alex = fake.seed.presenter(A, { name: "ALPHA Alex", role: "guest", voice_id: ids.vShared });
 // FU4 (review 1): a 400-character unbroken note from last episode, so the 400 px overflow check below meets it on this presenter
 ids.long = fake.seed.presenter(A, { name: "ALPHA " + LONG, role: LONG, backstory: LONG + " https://example.org/" + "a".repeat(200), voice_id: ids.vShared,
-  last_episode_notes: "Unbroken" + "y".repeat(392), last_episode_notes_at: new Date().toISOString() });
+  last_episode_notes: "Unbroken" + "y".repeat(392), last_episode_notes_at: new Date().toISOString(),
+  last_digest_notes: "Unbroken" + "z".repeat(392), last_digest_notes_at: new Date().toISOString() }); // the daily digest's own 400-character note too
 ids.bobP = fake.seed.presenter(B, { name: "BRAVO Bobbie", backstory: "BRAVO bob's", voice_id: ids.vBob, notes: "BRAVO notes" });
 ids.team = fake.seed.team(A, { name: "ALPHA Morning team", members: [ids.morgan, ids.sam], user_seat: 1, description: "The daily two" });
 ids.longTeam = fake.seed.team(A, { name: "ALPHA " + LONG, members: [ids.alex], user_seat: 0 });

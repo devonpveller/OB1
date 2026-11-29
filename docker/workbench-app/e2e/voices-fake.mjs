@@ -52,7 +52,7 @@ export function createFake({ now = () => Date.now() } = {}) {
     presenter: (sub, p) => {
       const r = {
         id: nid("presenter"), owner_sub: sub, name: "Presenter", personality: "", backstory: "", language: "en-US", role: "", focus: "", stance: "", tone: "",
-        speaking_style: "", system_prompt: "", system_prompt_mode: "built", notes: "", last_episode_notes: null, last_episode_notes_at: null, grounded_in: [], voice_id: null, shared: false, copied_from: null,
+        speaking_style: "", system_prompt: "", system_prompt_mode: "built", notes: "", last_episode_notes: null, last_episode_notes_at: null, last_digest_notes: null, last_digest_notes_at: null, grounded_in: [], voice_id: null, shared: false, copied_from: null,
         origin: "operator", created_at: iso(), updated_at: iso(), ...p,
       };
       t.presenters.set(r.id, r); return r.id;
@@ -80,6 +80,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       id: r.id, name: r.name, personality: r.personality, backstory: r.backstory, language: r.language, role: r.role, focus: r.focus, stance: r.stance, tone: r.tone,
       speaking_style: r.speaking_style, system_prompt: r.system_prompt, system_prompt_mode: r.system_prompt_mode, notes: r.notes,
       last_episode_notes: r.last_episode_notes || null, last_episode_notes_at: r.last_episode_notes ? r.last_episode_notes_at : null,
+      last_digest_notes: r.last_digest_notes || null, last_digest_notes_at: r.last_digest_notes ? r.last_digest_notes_at : null,
       voice: { id: v.id, route: v.route, voice: v.voice, speed: v.speed },
       grounded_in: r.grounded_in.map((g) => ({ kind: g.kind, ref: g.ref, label: g.label ?? g.ref, private: !!g.private })),
       teams: teamsOf(r), shared: r.shared, mine: true, copied_from: r.copied_from, origin: r.origin, created_at: r.created_at, updated_at: r.updated_at,
@@ -129,7 +130,8 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (nameTaken(t.presenters, sub, n, id)) return err(409, NAME_TAKEN);
     if (id) {
       for (const k of Object.keys(b)) if (k !== "grounded_in" && k !== "last_episode_notes") cur[k] = b[k];
-      if (b.last_episode_notes === "") { cur.last_episode_notes = null; cur.last_episode_notes_at = null; }
+      // one Clear removes both slots (the topic notes and the daily digest's)
+      if (b.last_episode_notes === "") { cur.last_episode_notes = null; cur.last_episode_notes_at = null; cur.last_digest_notes = null; cur.last_digest_notes_at = null; }
       if (b.grounded_in) cur.grounded_in = b.grounded_in.map((g) => ({ kind: g.kind, ref: g.ref, label: g.ref, private: false }));
       cur.updated_at = iso();
       return { status: 200, body: presenterView(cur) };

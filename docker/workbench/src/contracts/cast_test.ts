@@ -139,6 +139,9 @@ Deno.test("last-episode notes: only the owner's own read carries them (the SQL g
   const sql = seen[0].sql;
   assert(/CASE WHEN p\.owner_sub = \$1 THEN NULLIF\(p\.last_episode_notes, ''\) END AS last_episode_notes/.test(sql), "notes gated on the owner");
   assert(/CASE WHEN p\.owner_sub = \$1 AND p\.last_episode_notes <> '' THEN p\.last_episode_notes_at END AS last_episode_notes_at/.test(sql), "so is the time");
+  // the daily digest's own slot (operator 2026-11-29): the same gate, the same null for anyone but the owner
+  assert(/CASE WHEN p\.owner_sub = \$1 THEN NULLIF\(p\.last_digest_notes, ''\) END AS last_digest_notes/.test(sql), "digest notes gated on the owner");
+  assert(/CASE WHEN p\.owner_sub = \$1 AND p\.last_digest_notes <> '' THEN p\.last_digest_notes_at END AS last_digest_notes_at/.test(sql), "so is the digest time");
 });
 
 Deno.test("last-episode notes: the only write a person has is clearing - the body takes the empty text and nothing else", () => {
@@ -153,6 +156,8 @@ Deno.test("last-episode notes: clearing empties text, time and episode on the ca
   const up = seen.find((q) => /^UPDATE public\.podcast_presenters/.test(q.sql.trim()))!;
   assert(up, "an UPDATE ran");
   assert(up.sql.includes("last_episode_notes = ''") && up.sql.includes("last_episode_notes_at = NULL") && up.sql.includes("last_episode_id = NULL"));
+  // one Clear removes both slots: the digest's too, or the next digest would still read what the person cleared
+  assert(up.sql.includes("last_digest_notes = ''") && up.sql.includes("last_digest_notes_at = NULL") && up.sql.includes("last_digest_id = NULL"), "the digest slot is cleared with it");
   assertEquals(up.args, ["p1", "me"]);
   assert(/WHERE id = \$1 AND owner_sub = \$2/.test(up.sql), "owner-scoped");
 });

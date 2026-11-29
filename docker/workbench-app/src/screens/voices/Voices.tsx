@@ -358,13 +358,27 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
       {!isNew && (
         <div className="f last-ep" data-testid="last-episode">
           <span className="f-label">Notes from last episode</span>
-          {row!.lastNotes !== "" && !lastGone ? (
+          {(row!.lastNotes !== "" || row!.lastDigest !== "") && !lastGone ? (
             <>
-              <p className="last-ep-text" data-testid="last-episode-text">{row!.lastNotes}</p>
-              <span className="meta">
-                Written automatically from this presenter's part in their last episode{row!.lastNotesAt ? ", " + dayOf(row!.lastNotesAt) : ""}. Only you see this.
-                The next episode's script reads it; the next episode replaces it.
-              </span>
+              {row!.lastNotes !== "" && (
+                <>
+                  <p className="last-ep-text" data-testid="last-episode-text">{row!.lastNotes}</p>
+                  <span className="meta">
+                    Written automatically from this presenter's part in their last episode{row!.lastNotesAt ? ", " + dayOf(row!.lastNotesAt) : ""}. Only you see this.
+                    The next episode's script reads it; the next episode replaces it.
+                  </span>
+                </>
+              )}
+              {row!.lastDigest !== "" && (
+                <>
+                  <span className="f-label" data-testid="last-digest-label">From the last daily digest</span>
+                  <p className="last-ep-text" data-testid="last-digest-text">{row!.lastDigest}</p>
+                  <span className="meta" data-testid="last-digest-meta">
+                    Written automatically from this presenter's part in their last daily digest{row!.lastDigestAt ? ", " + dayOf(row!.lastDigestAt) : ""}. Only you see this.
+                    Only the next daily digest reads it (no other episode does), after which it is replaced by the next digest's notes.
+                  </span>
+                </>
+              )}
               <div><button type="button" data-testid="last-episode-clear" disabled={lastBusy} onClick={clearLast}>{lastBusy ? "Clearing..." : "Clear notes from last episode"}</button></div>
             </>
           ) : (

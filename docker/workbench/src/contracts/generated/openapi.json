@@ -8216,6 +8216,17 @@
             "example": "2026-10-17T12:00:00.000Z",
             "description": "when those notes were written; null with them"
           },
+          "last_digest_notes": {
+            "type": "string",
+            "nullable": true,
+            "description": "the presenter's notes from the last daily digest (their own slot: read only by a later daily digest); null when there is none, and always null for anyone but the owner"
+          },
+          "last_digest_notes_at": {
+            "type": "string",
+            "nullable": true,
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "when those digest notes were written; null with them"
+          },
           "voice": {
             "type": "object",
             "properties": {
@@ -8307,6 +8318,8 @@
           "notes",
           "last_episode_notes",
           "last_episode_notes_at",
+          "last_digest_notes",
+          "last_digest_notes_at",
           "voice",
           "grounded_in",
           "teams",
@@ -8540,7 +8553,7 @@
           "last_episode_notes": {
             "type": "string",
             "maxLength": 0,
-            "description": "the empty text clears the notes from last episode (nothing else can be written: the episodes write them)"
+            "description": "the empty text clears the notes from last episode AND the notes from the last daily digest (nothing else can be written: the episodes write them)"
           }
         },
         "additionalProperties": false
@@ -20768,6 +20781,8 @@
                       "notes": "fixture notes",
                       "last_episode_notes": null,
                       "last_episode_notes_at": null,
+                      "last_digest_notes": null,
+                      "last_digest_notes_at": null,
                       "voice": {
                         "id": "cast-fx-voice",
                         "route": "local-tts",
@@ -20923,6 +20938,8 @@
                   "notes": "fixture notes",
                   "last_episode_notes": null,
                   "last_episode_notes_at": null,
+                  "last_digest_notes": null,
+                  "last_digest_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -21062,6 +21079,8 @@
                   "notes": "fixture notes",
                   "last_episode_notes": null,
                   "last_episode_notes_at": null,
+                  "last_digest_notes": null,
+                  "last_digest_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -21218,6 +21237,8 @@
                   "notes": "fixture notes",
                   "last_episode_notes": null,
                   "last_episode_notes_at": null,
+                  "last_digest_notes": null,
+                  "last_digest_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -21459,6 +21480,8 @@
                   "notes": "",
                   "last_episode_notes": null,
                   "last_episode_notes_at": null,
+                  "last_digest_notes": null,
+                  "last_digest_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
