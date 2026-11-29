@@ -8078,6 +8078,17 @@
             "nullable": true,
             "description": "the owner's own notes: null for anyone else"
           },
+          "last_episode_notes": {
+            "type": "string",
+            "nullable": true,
+            "description": "rwr-voices-last-episode: text cut from the presenter's previous episode; null when there is none, and always null for anyone but the owner"
+          },
+          "last_episode_notes_at": {
+            "type": "string",
+            "nullable": true,
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "when those notes were written; null with them"
+          },
           "voice": {
             "type": "object",
             "properties": {
@@ -8167,6 +8178,8 @@
           "system_prompt",
           "system_prompt_mode",
           "notes",
+          "last_episode_notes",
+          "last_episode_notes_at",
           "voice",
           "grounded_in",
           "teams",
@@ -8396,6 +8409,11 @@
             "minLength": 1,
             "maxLength": 128,
             "description": "the digest of GET .../share-preview, read just before (a stale one is refused)"
+          },
+          "last_episode_notes": {
+            "type": "string",
+            "maxLength": 0,
+            "description": "the empty text clears the notes from last episode (nothing else can be written: the episodes write them)"
           }
         },
         "additionalProperties": false
@@ -20413,6 +20431,8 @@
                       "system_prompt": "",
                       "system_prompt_mode": "built",
                       "notes": "fixture notes",
+                      "last_episode_notes": null,
+                      "last_episode_notes_at": null,
                       "voice": {
                         "id": "cast-fx-voice",
                         "route": "local-tts",
@@ -20566,6 +20586,8 @@
                   "system_prompt": "",
                   "system_prompt_mode": "built",
                   "notes": "fixture notes",
+                  "last_episode_notes": null,
+                  "last_episode_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -20703,6 +20725,8 @@
                   "system_prompt": "",
                   "system_prompt_mode": "built",
                   "notes": "fixture notes",
+                  "last_episode_notes": null,
+                  "last_episode_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -20857,6 +20881,8 @@
                   "system_prompt": "",
                   "system_prompt_mode": "built",
                   "notes": "fixture notes",
+                  "last_episode_notes": null,
+                  "last_episode_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -21096,6 +21122,8 @@
                   "system_prompt": "",
                   "system_prompt_mode": "built",
                   "notes": "",
+                  "last_episode_notes": null,
+                  "last_episode_notes_at": null,
                   "voice": {
                     "id": "cast-fx-voice",
                     "route": "local-tts",
@@ -22676,6 +22704,7 @@
                   "blocked_by": [],
                   "never_shared": [
                     "notes",
+                    "notes from last episode",
                     "which of your teams it sits in"
                   ],
                   "share_digest": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -22797,6 +22826,7 @@
                   "blocked_by": [],
                   "never_shared": [
                     "notes",
+                    "notes from last episode",
                     "which of your teams it sits in"
                   ],
                   "share_digest": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -22918,6 +22948,7 @@
                   "blocked_by": [],
                   "never_shared": [
                     "notes",
+                    "notes from last episode",
                     "which of your teams it sits in"
                   ],
                   "share_digest": "0000000000000000000000000000000000000000000000000000000000000000"

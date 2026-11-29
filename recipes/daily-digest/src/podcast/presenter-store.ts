@@ -13,6 +13,10 @@ type Row = Record<string, unknown>;
 // grounded-in links, which no render uses.
 export const CAST_FIELDS = ",role,focus,stance,tone,speaking_style,system_prompt,system_prompt_mode";
 
+// rwr-voices-last-episode (slot 770): the text cut from the presenter's previous episode, and the row's owner (it is attached only
+// when the row is the reader's own: a shared presenter of someone else's never feeds another person's script).
+export const NOTES_FIELDS = ",last_episode_notes,owner_sub";
+
 /** The new fields of a presenter row, only those set (a row without them - slot 560 not applied - adds nothing). */
 export function castFieldsOf(p: Row): Partial<Presenter> {
   const s = (k: string) => (typeof p[k] === "string" && p[k] !== "" ? String(p[k]) : undefined);
@@ -57,12 +61,18 @@ export class PresenterStore {
       if (!rows.length) rows = await this.#req<Row[]>("GET", `podcast_teams?select=${s}&owner_sub=eq.${o}&name=eq.${q}`);
       return rows;
     };
+    const noColumn = (e: unknown) => /: 400 .*42703/s.test(String((e as Error)?.message ?? ""));
     let rows: Row[];
     try {
-      rows = await get(sel(CAST_FIELDS));
+      rows = await get(sel(CAST_FIELDS + NOTES_FIELDS));
     } catch (e) {
-      if (!/: 400 .*42703/s.test(String((e as Error)?.message ?? ""))) throw e;
-      rows = await get(sel(""));
+      if (!noColumn(e)) throw e;
+      try {
+        rows = await get(sel(CAST_FIELDS)); // slot 560 without 770
+      } catch (e2) {
+        if (!noColumn(e2)) throw e2;
+        rows = await get(sel(""));
+      }
     }
     const t = rows[0];
     if (!t) return null;
@@ -77,6 +87,7 @@ export class PresenterStore {
           language: String(p.language ?? "en-US"),
           voice: { id: String(v.id), route: String(v.route), voice: String(v.voice), speed: Number(v.speed) },
           ...castFieldsOf(p),
+          ...(p.owner_sub === owner && typeof p.last_episode_notes === "string" && p.last_episode_notes !== "" ? { lastEpisodeNotes: p.last_episode_notes } : {}),
         };
       }),
     };
@@ -114,6 +125,12 @@ export class PresenterStore {
   async setVoice(owner: string, voiceLinkId: string, voice: string): Promise<void> {
     await this.#req("PATCH", `podcast_voice_links?id=eq.${encodeURIComponent(voiceLinkId)}&owner_sub=eq.${encodeURIComponent(owner)}`,
       { voice, updated_at: new Date().toISOString() }, "return=minimal");
+  }
+
+  /** rwr-voices-last-episode: keep `notes` on the OWNER's own presenter row (the owner_sub filter: never another person's row). */
+  async setLastEpisodeNotes(owner: string, presenterId: string, notes: string, episodeId: string): Promise<void> {
+    await this.#req("PATCH", `podcast_presenters?id=eq.${encodeURIComponent(presenterId)}&owner_sub=eq.${encodeURIComponent(owner)}`,
+      { last_episode_notes: notes, last_episode_notes_at: new Date().toISOString(), last_episode_id: episodeId }, "return=minimal");
   }
 
   async recordEpisode(e: { ownerSub: string; shared: boolean; title: string; teamId: string; audioFormat: string; seconds: number; archiveDir: string; requestId?: string | null }): Promise<string> {

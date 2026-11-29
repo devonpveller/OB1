@@ -6,7 +6,7 @@
  */
 import { type ArchiveWriter } from "./archive.ts";
 import { encodePcm, type Ffmpeg, NATIVE_FORMAT } from "./ffmpeg.ts";
-import type { RoomTranscript, Team } from "./presenters.ts";
+import { lastEpisodeNotes, type RoomTranscript, type Team } from "./presenters.ts";
 import type { PresenterStore } from "./presenter-store.ts";
 import { type RenderedAudio, renderTranscript } from "./renderer.ts";
 import type { SegmentCache } from "./segment-cache.ts";
@@ -40,6 +40,24 @@ function slugOf(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "episode";
 }
 
+/** rwr-voices-last-episode (slot 770): after an episode of the owner's own (not a shared one) is recorded, each presenter who spoke
+ *  gets "notes from last episode" on their own row. Best-effort: a failure (or a database without slot 770) never costs the
+ *  episode, and the log line carries nothing of the episode. */
+export async function recordLastEpisodeNotes(
+  store: PresenterStore | null, team: Team, t: RoomTranscript, o: { ownerSub: string; shared: boolean; episodeId: string | null }, log: (m: string) => void,
+): Promise<void> {
+  if (!store || o.shared || !o.episodeId) return;
+  for (const p of team.presenters) {
+    const notes = lastEpisodeNotes(t.title, t.turns, p.id);
+    if (notes === null) continue;
+    try {
+      await store.setLastEpisodeNotes(o.ownerSub, p.id, notes, o.episodeId);
+    } catch {
+      log("[podcast-audio] notes from last episode were not stored");
+    }
+  }
+}
+
 export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceRequest, d: VoiceDeps): Promise<Voiced> {
   const log = d.log ?? ((m: string) => console.log(m));
   // round 2 (tester D3): a destination that is not usable refuses the render up front (no synthesis, no
@@ -71,6 +89,7 @@ export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceR
         seconds: rendered.seconds, archiveDir: dir, requestId: req.requestId ?? null,
       })
       : null;
+    await recordLastEpisodeNotes(d.store, team, t, { ownerSub: req.ownerSub, shared: req.shared, episodeId: episodeRowId }, log);
     log(`[podcast-audio] archived ${dir}${episodeRowId ? ` (episode ${episodeRowId})` : ""}`);
     return { dir, archiveId, episodeRowId, rendered };
   } finally {

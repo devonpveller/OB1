@@ -16,7 +16,7 @@ export type Voice = { id: string; route: string; voice: string; speed: number; u
 export type Grounding = { kind: string; ref: string; label: string; private: boolean };
 export type Presenter = {
   id: string; name: string; personality: string; backstory: string; language: string; role: string; focus: string; stance: string; tone: string;
-  speakingStyle: string; systemPrompt: string; promptMode: string; notes: string; voice: { id: string; route: string; voice: string; speed: number };
+  speakingStyle: string; systemPrompt: string; promptMode: string; notes: string; lastNotes: string; lastNotesAt: string; voice: { id: string; route: string; voice: string; speed: number };
   grounded: Grounding[]; teams: { id: string; name: string }[]; origin: string;
 };
 export type Team = { id: string; name: string; description: string; members: { presenterId: string; name: string }[]; userSeat: number; formats: { id: string; name: string }[]; origin: string };
@@ -67,7 +67,7 @@ export const mapVoice = (v: any): Voice => ({ id: str(v?.id), route: str(v?.rout
 export const mapPresenter = (p: any): Presenter => ({
   id: str(p?.id), name: str(p?.name), personality: str(p?.personality), backstory: str(p?.backstory), language: str(p?.language), role: str(p?.role), focus: str(p?.focus),
   stance: str(p?.stance), tone: str(p?.tone), speakingStyle: str(p?.speaking_style), systemPrompt: str(p?.system_prompt), promptMode: str(p?.system_prompt_mode) || "built",
-  notes: str(p?.notes), voice: { id: str(p?.voice?.id), route: str(p?.voice?.route), voice: str(p?.voice?.voice), speed: num(p?.voice?.speed, 1) },
+  notes: str(p?.notes), lastNotes: str(p?.last_episode_notes), lastNotesAt: str(p?.last_episode_notes_at), voice: { id: str(p?.voice?.id), route: str(p?.voice?.route), voice: str(p?.voice?.voice), speed: num(p?.voice?.speed, 1) },
   grounded: arr(p?.grounded_in).map((g: any) => ({ kind: str(g?.kind), ref: str(g?.ref), label: str(g?.label) || str(g?.ref), private: g?.private === true })),
   teams: pairs(p?.teams), origin: str(p?.origin),
 });
@@ -120,6 +120,8 @@ export const deleteVoice = (id: string) => write("DELETE", `${CAST}/voices/${enc
 
 export const createPresenter = (b: PresenterFields & { name: string; voice_id: string }) => write("POST", `${CAST}/presenters`, b, mapPresenter, "Could not create the presenter. Try again.", "Presenter created.");
 export const updatePresenter = (id: string, b: PresenterFields) => write("PATCH", `${CAST}/presenters/${enc(id)}`, b, mapPresenter, "Could not save the presenter. Try again.", "Saved.");
+// "Notes from last episode": the episodes write them, the owner can only clear them (the server takes the empty text and nothing else).
+export const clearLastEpisodeNotes = (id: string) => write("PATCH", `${CAST}/presenters/${enc(id)}`, { last_episode_notes: "" }, mapPresenter, "Could not clear the notes. Try again.", "Notes cleared.");
 export const deletePresenter = (id: string) => write("DELETE", `${CAST}/presenters/${enc(id)}`, undefined, () => undefined, "Could not delete the presenter. Try again.", "Presenter deleted.");
 
 export const createTeam = (b: { name: string; description?: string; members: string[]; user_seat: number }) => write("POST", `${CAST}/teams`, b, mapTeam, "Could not create the team. Try again.", "Team created.");
