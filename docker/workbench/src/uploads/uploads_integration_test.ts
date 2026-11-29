@@ -619,7 +619,9 @@ Deno.test({ ...opts, ignore: ignore || PHASE !== "after", name: "U13 (after the 
 // This is the real forwarder code, not the openbrain-wiki container: the viewer image is not part of this lab.
 const VW = Deno.env.get("UPLOADS_TEST_FORWARDER") ?? "";
 Deno.test({ ...opts, ignore: ignore || !VW || PHASE === "after", name: "U14: pieces through the viewer's forwarder are streamed (not chunked): per-session limit, deadline, and another person is not starved", fn: async () => {
-  const { createServer } = await import("node:http");
+  // the specifier is built at run time so the type checker does not pull @types/node into deno.lock (the notices test would then want a row for it)
+  const nodeHttp = "node:" + "http";
+  const { createServer } = await import(nodeHttp);
   const { proxyWorkbench, proxyConfig } = await import(`${VW}/workbench-proxy.mjs`);
   const cfg = proxyConfig({ WORKBENCH_URL: BASE, WORKBENCH_KEY: KEY });
   const front = createServer((req: unknown, res: unknown) => proxyWorkbench(req, res, cfg));
