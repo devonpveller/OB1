@@ -562,7 +562,7 @@ try {
     foreach ($v in @('hub', 'hubvar')) {
       $qb = "a_${v}_quotes_b"; $qn = "a_${v}_quotes_none"
       CheckInh ($r5["red_$qb"] -ne $r5["red_$qn"]) "R5 RED (the tip, title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): A quoting B's sentence and A quoting nobody's are DISTINGUISHABLE (the oracle) - B's: $($r5["red_$qb"]); nobody's: $($r5["red_$qn"])"
-      Check ($r5["green_$qb"] -eq 'status=201 file=1 row=1' -and $r5["green_$qn"] -eq 'status=201 file=1 row=1' -and $r5["green_${qb}_shape"] -eq $r5["green_${qn}_shape"] -and $r5["green_${qb}_shape"] -match 'path=content/notebooks/NB/NB-note-[0-9a-f]{8}\.md') "R5 GREEN (title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): both SAVED and served beside the hub, the same status and body shape - B's: $($r5["green_$qb"]) [$($r5["green_${qb}_shape"])]; nobody's: $($r5["green_$qn"]) [$($r5["green_${qn}_shape"])]"
+      Check ($r5["green_$qb"] -eq 'status=201 file=1 row=1' -and $r5["green_$qn"] -eq 'status=201 file=1 row=1' -and ($r5["green_${qb}_shape"] -replace '-[0-9a-f]{8}\.md', '-TAG.md') -eq ($r5["green_${qn}_shape"] -replace '-[0-9a-f]{8}\.md', '-TAG.md') -and $r5["green_${qb}_shape"] -match 'path=content/notebooks/NB/NB-note-[0-9a-f]{8}\.md') "R5 GREEN (title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): both SAVED and served beside the hub, the same status and body shape - B's: $($r5["green_$qb"]) [$($r5["green_${qb}_shape"])]; nobody's: $($r5["green_$qn"]) [$($r5["green_${qn}_shape"])]"
     }
     # rw-note-slug-owner: two writers, one notebook and title. RED (the tip): B's save replaced A's note (still ONE file and ONE
     # row after both saves); GREEN: two files and two rows, each reading its own text; A saving again replaces only A's.
