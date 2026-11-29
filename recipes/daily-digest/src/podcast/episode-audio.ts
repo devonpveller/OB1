@@ -18,6 +18,8 @@ export interface VoiceDeps {
   archive: ArchiveWriter;
   store: PresenterStore | null; // null = no episode row (the capture's lab replays, unit tests)
   log?: (m: string) => void;
+  /** the encoder (a test passes a stand-in: no ffmpeg needed to drive the whole voicing step); default encodePcm */
+  encode?: typeof encodePcm;
 }
 
 export interface VoiceRequest {
@@ -82,7 +84,7 @@ export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceR
   const tmp = await Deno.makeTempDir({ prefix: "podcast-render-" });
   try {
     const out = `${tmp}/episode.${NATIVE_FORMAT}`;
-    await encodePcm(d.ffmpeg, rendered.pcm, out, NATIVE_FORMAT);
+    await (d.encode ?? encodePcm)(d.ffmpeg, rendered.pcm, out, NATIVE_FORMAT);
     const audio = await Deno.readFile(out);
     const createdAt = new Date().toISOString();
     const archiveId = `${createdAt.slice(0, 10)}-${slugOf(req.slug)}-${crypto.randomUUID().slice(0, 8)}`;

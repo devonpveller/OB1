@@ -5,7 +5,9 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { castBlock, lastEpisodeNotes, type Team } from "./presenters.ts";
 import { PresenterStore } from "./presenter-store.ts";
-import { notesOpts, recordLastEpisodeNotes } from "./episode-audio.ts";
+import { notesOpts, recordLastEpisodeNotes, type VoiceRequest, voiceAndArchive } from "./episode-audio.ts";
+import { ArchiveWriter } from "./archive.ts";
+import { SegmentCache } from "./segment-cache.ts";
 
 const voice = { id: "v", route: "local-tts", voice: "bm_george", speed: 1 };
 const team = (extra: Record<string, unknown> = {}): Team => ({
@@ -110,4 +112,34 @@ Deno.test("notesOpts: only a request that declares non-personal material and is 
   assertEquals(notesOpts(base, "e").notes, undefined);
   assertEquals(notesOpts({ ...base, notes: true, private: true }, "e").private, true);
   assertEquals(notesOpts({ ...base, notes: true }, "e").notes, true);
+});
+
+// FU / tester D1 m3: the voicing step itself calls recordLastEpisodeNotes (dropping the call must be red WITHOUT the lab).
+// The whole of voiceAndArchive runs with a stand-in encoder (no ffmpeg), a real segment cache over a stub synthesiser and a real
+// archive writer on a temp directory; the store is a stand-in that records what the step asked it to write.
+Deno.test("voiceAndArchive stores the notes of a non-personal episode on the owner's presenters, and none for a private, shared or un-opted one", async () => {
+  const root = await Deno.makeTempDir({ prefix: "lastnotes-" });
+  try {
+    const writes: unknown[][] = [];
+    const store = {
+      recordEpisode: () => Promise.resolve("ep-77"),
+      setLastEpisodeNotes: (...a: unknown[]) => (writes.push(a), Promise.resolve()),
+    } as unknown as PresenterStore;
+    let n = 0;
+    const run = async (req: Partial<VoiceRequest>) => {
+      writes.length = 0;
+      await voiceAndArchive({ title: "Rates", turns: TURNS }, team(), { ownerSub: "me", shared: false, slug: `s${n}`, ...req }, {
+        cache: new SegmentCache(`${root}/cache`, () => Promise.resolve(new Uint8Array(4800))), concurrency: 1, ffmpeg: { bin: "none" },
+        archive: new ArchiveWriter(() => Promise.resolve({ path: `${root}/archive${n++}`, value: {}, version: 1, via: "path" })), store,
+        log: () => {}, encode: (_ff, _pcm, out) => Deno.writeFile(out, new Uint8Array([1, 2, 3])),
+      });
+      return writes.map((w) => [w[0], w[1], w[3]]);
+    };
+    assertEquals(await run({ notes: true }), [["me", "pa", "ep-77"], ["me", "pb", "ep-77"]]);
+    assertEquals(await run({}), [], "a request that did not opt in records none");
+    assertEquals(await run({ notes: true, private: true }), [], "a private episode records none");
+    assertEquals(await run({ notes: true, shared: true }), [], "a shared episode records none");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
 });

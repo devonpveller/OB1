@@ -176,8 +176,21 @@ async function casePositive() {
     ["gmail thoughts", "GET", `/thoughts?metadata->>gmail_id=eq.lab-gmail-1&limit=200${I ? "&" + ownerQ(S.owner) : ""}`],
     // rw-boundary-digest (slot 460): the loop-close stores the transcript on the owner's episode row (setTranscript)
     ...(cat.hasTranscript ? [["transcript", "PATCH", `/podcast_episodes?id=eq.${S.episodeId}&owner_sub=eq.${S.owner}&select=id`, { transcript: "lab transcript" }, { prefer: "return=representation" }]] : []),
+    // rwr-voices-last-episode (slot 770): the render service stores the notes on the owner's own presenter row, exactly as
+    // PresenterStore.setLastEpisodeNotes sends it (PATCH ?id=eq.&owner_sub=eq., return=minimal). AS ob_rest_podcast, with its token.
+    ...(cat.hasLastEpisode ? [["last-episode notes", "PATCH", `/podcast_presenters?id=eq.lab-presenter&owner_sub=eq.${S.owner}`,
+      { last_episode_notes: "In \"Lab\" you said: hello", last_episode_notes_at: new Date().toISOString(), last_episode_id: "lab-ep" }, { prefer: "return=minimal" }]] : []),
     ...(RED ? [] : [["setting", "POST", "/rpc/rest_setting_get", { p_key: "podcast.team" }]]),
   ]);
+  if (cat.hasLastEpisode) {
+    // the write landed on the owner's row, only on it, and the door role holds exactly those three columns
+    const got = await call(REST, "GET", "/podcast_presenters?id=eq.lab-presenter&select=last_episode_notes,last_episode_id", { token: T.PODCAST });
+    result("2-caller-PODCAST", okish(got) && got.json?.[0]?.last_episode_notes?.includes("you said: hello") && got.json[0].last_episode_id === "lab-ep", `PODCAST: the notes are on the owner's presenter row after the PATCH: ${got.status} ${got.text.slice(0, 120)}`);
+    const other = await call(REST, "PATCH", `/podcast_presenters?id=eq.lab-presenter&owner_sub=eq.${S.other}&select=id`, { token: T.PODCAST, body: { last_episode_notes: "x" }, headers: { prefer: "return=representation" } });
+    result("2-caller-PODCAST", okish(other) && Array.isArray(other.json) && other.json.length === 0, `PODCAST: a PATCH under another owner's filter changes no row: ${other.status} ${other.text.slice(0, 100)}`);
+    const name = await call(REST, "PATCH", "/podcast_presenters?id=eq.lab-presenter", { token: T.PODCAST, body: { name: "renamed" }, headers: { prefer: "return=minimal" } });
+    result("2-caller-PODCAST", !okish(name) && /42501|permission denied/i.test(name.text), `PODCAST: no other column of podcast_presenters is writable (name): ${name.status} ${name.text.slice(0, 100)}`);
+  }
   report("2-caller-PODCAST", "openbrain-podcast with its own token: every inventoried request answers 2xx");
   await asCaller("GMAIL_PULL", [
     ...(I ? [["mailbox owner", "POST", "/rpc/inlet_connection_owner", { p_id: "gmail" }]] : []),

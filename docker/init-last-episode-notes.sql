@@ -11,9 +11,13 @@
 -- writes it only under owner_sub = the episode's owner and reads it only where the row's owner is the one rendering. No model is
 -- asked for it (it is cut from the transcript), so nothing here adds an egress path or a key.
 -- Every default reads as "none", so every existing presenter renders exactly as before. No row is changed, moved or deleted.
--- Rights: the columns inherit slot 330's table rights (service_role ALL, RLS on); nothing is granted or revoked.
+-- Rights: the columns inherit slot 330's table rights (service_role ALL, RLS on); this file grants and revokes nothing itself. The podcast
+-- service writes through the REST door as ob_rest_podcast, which holds only SELECT on podcast_presenters: its UPDATE of exactly these
+-- three columns is a line in slot 450's door map (init-rest-door-auth.sql, "objects of LATER slots", slot 770). On a fresh volume the
+-- chain's last mount (990, 450 again) grants it. ON LIVE, RE-RUN init-rest-door-auth.sql (slot 450) AFTER THIS FILE: until it has run
+-- the podcast service's write is refused (permission denied) and no presenter gets notes. check-last-episode-notes.sql shows both.
 -- Idempotent (IF NOT EXISTS). Fresh-volume slot 770 (after 560); live: a fresh DB backup, then psql -f BEFORE the new workbench and
--- openbrain-podcast images (both fall back to the old columns while it is missing). Check: check-last-episode-notes.sql (read-only).
+-- openbrain-podcast images (both fall back to the old columns while it is missing), then init-rest-door-auth.sql again. Check: check-last-episode-notes.sql (read-only).
 -- Revert: put the previous workbench and podcast images back FIRST, then revert-last-episode-notes.sql (discards every stored note).
 -- ============================================================
 \set ON_ERROR_STOP on
