@@ -10,7 +10,7 @@ const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MENU = [
-  ["/", "Home", 0], ["/research", "Research", 3], ["/chat", "Chat", 4], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
+  ["/", "Home", 0], ["/research", "Research", null], ["/chat", "Chat", 4], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
   ["/podcasts", "Podcasts", 3], ["/cast", "Cast and voices", null], ["/library", "Library", null], ["/imports", "Imports", null], ["/removals", "Removals and trail", null],
   ["/cleanup", "Cleanup", null], ["/settings", "Settings", null],
 ];
@@ -80,7 +80,7 @@ for (let i = 0; i < 20 && !(await ev(`!!document.querySelector('[data-testid=doc
 ok((await ev(`!!document.querySelector('[data-testid=document]') && !document.querySelector('[data-testid=not-found]')`)), "a deep link /documents/abc opens the document screen (which says there is no such document), not No such screen");
 
 // ---- 2. counts equal the stub's fixture (alice: 2 sessions, 1 retry job of 3, 3 sources + 1 candidate with evidence)
-await go("/research"); // not Home: Home makes its own reads
+await go("/podcasts"); // not Home and not Research: those make their own reads
 let c = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid^=count-]')].map(e=>[e.dataset.testid,e.textContent]))`));
 ok(JSON.stringify(c) === JSON.stringify([["count-research", "2 running"], ["count-imports", "1 failed"], ["count-cleanup", "4 to review"]]), `counts as the reads: ${JSON.stringify(c)}`);
 const lg = await stub("/__log");
@@ -96,7 +96,7 @@ const HOME_READS = ["/workbench/contract/documents", "/workbench/documents/folde
 const REMOVALS_READS = ["/workbench/contract/trail", "/workbench/contract/cleanup/actions", "/workbench/documents/trail", "/workbench/contract/cleanup/dismissals", "/workbench/contract/registries/flag_reasons"]; // ...and Cleanup (rwr-cleanup): its first tab and the reasons' words (cleanup.e2e.mjs)
 // ...and the Cast and voices screen's own reads (rwr-voices: the run opens it by its menu entry; they are checked in voices.e2e.mjs)
 const CAST_READS = ["/workbench/contract/cast/voices", "/workbench/contract/cast/presenters", "/workbench/contract/cast/teams", "/workbench/contract/cast/formats"];
-const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p));
+const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p) && p !== "/workbench/contract/research/runs"); // ...and the Research screen's own read (checked in runs.e2e.mjs)
 ok(shellReads.join() === [...SIX, "/workbench/documents/file", "/workbench/documents/resolve", "/workbench/documents/state", "/workbench/settings"].sort().join(), `exactly those: the shell and the account read only the six and the four (the opaque id's resolve read is the deep link's): ${shellReads.join(", ")}`);
 
 // ---- 3. Ctrl+K opens, Esc closes, over every screen (real key events)
@@ -178,7 +178,7 @@ ok(b.av === "BB" && !/Alice/.test(b.body) && JSON.stringify(b.c) === JSON.string
 const heads = await stub("/__log");
 ok(heads.every((x) => !/alice|bob|operator|subject|user/i.test(x.url)), "no request URL names a person (the server decides who is asking)");
 // the HTTP cache must not have kept a read
-await go("/research");
+await go("/podcasts");
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
 const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url));
