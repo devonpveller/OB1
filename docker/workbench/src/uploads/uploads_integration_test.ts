@@ -484,12 +484,18 @@ Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a 
   const s = await start(C, `inflight-${rnd()}.pdf`, size, "0".repeat(64));
   assertEquals(s.status, 201, s.text);
   const id: string = s.json.id;
-  // a stalled body: 1 MiB, then nothing (it holds a slot until the read deadline cuts it)
-  let stallCtl!: ReadableStreamDefaultController<Uint8Array>;
-  const stalled = fetch(`${BASE}${U}/${id}/pieces?offset=0`, {
-    method: "PUT", headers: { "x-brain-key": KEY, [SUB]: C, "content-type": "application/octet-stream" },
-    body: new ReadableStream<Uint8Array>({ start(c) { stallCtl = c; c.enqueue(new Uint8Array(MB)); } }), duplex: "half",
-  } as RequestInit).then(async (r) => ({ status: r.status, text: await r.text() })).catch((e) => ({ status: -1, text: String(e) }));
+  // a stalled body over a raw connection: the head declares 16 MiB, 1 MiB is sent, then nothing (it holds a slot until the deadline)
+  const u = new URL(BASE);
+  const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port || 80) });
+  await conn.write(new TextEncoder().encode(`PUT ${U}/${id}/pieces?offset=0 HTTP/1.1\r\nHost: ${u.host}\r\nx-brain-key: ${KEY}\r\n${SUB}: ${C}\r\n` +
+    `content-type: application/octet-stream\r\ncontent-length: ${PIECE16}\r\nconnection: close\r\n\r\n`));
+  await conn.write(new Uint8Array(MB));
+  const stalled = (async () => {
+    let text = "";
+    const buf = new Uint8Array(8192);
+    try { while (true) { const n = await conn.read(buf); if (n === null) break; text += new TextDecoder().decode(buf.subarray(0, n)); } } catch { /* reset */ }
+    return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text };
+  })();
   assert(await until(async () => (await tmpBytes()).files >= 1, 10_000), "the stalled piece started arriving");
   let peak = 0, peakFiles = 0, polling = true;
   const poll = (async () => { while (polling) { const t = await tmpBytes(); peak = Math.max(peak, t.bytes); peakFiles = Math.max(peakFiles, t.files); await new Promise((r) => setTimeout(r, 15)); } })();
@@ -507,7 +513,7 @@ Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a 
   assert(peak <= 2 * PIECE16 + MB, `temporary bytes ${peak} passed the in-flight limit`);
   // the deadline (8 s) cuts the stalled body: refused with a reason, its file and slot gone
   const cut = await stalled;
-  try { stallCtl.close(); } catch { /* already cancelled by the server's cut */ }
+  try { conn.close(); } catch { /* already closed */ }
   assertEquals(cut.status, 400, cut.text);
   assert(cut.text.includes("did not arrive"), cut.text);
   assert(await until(async () => (await tmpBytes()).files === 0, 10_000), "no temporary file is left");
