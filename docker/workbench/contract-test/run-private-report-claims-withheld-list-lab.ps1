@@ -253,6 +253,7 @@ try {
   Check ($logs -match 'private report claims withheld list: 0 withheld claim\(s\) now listed for an owner \(0 owner-idea-claim triple\(s\)\)') 'on a fresh volume 665 finds no withheld claim (counts only)'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the production shape'
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c 'CREATE ROLE prcw_app NOLOGIN'
   $c0 = Psql-Lines $check570 'check570-fresh.log'; $s0 = Psql-Lines $check575 'check575-fresh.log'; $w0 = Psql-Lines $check660 'check660-fresh.log'; $l0 = Psql-Lines $check665 'check665-fresh.log'
   Check ($c0 -match 'check: OK') 'fresh chain: the 570 check says OK'
   Check ($s0 -match 'scope: OK') 'fresh chain: the 575 scope check says OK'
@@ -282,8 +283,9 @@ try {
   $r = Psql-File $init570 '570'
   Check ($r.rc -eq 0 -and $r.msg -match '1 claim\(s\) moved to their owner''s store' -and $r.msg -match '3 withheld \(no single owner\)') '570 moves k to A and withholds s, s2 (two owners) and n (no valid owner)'
   $r = Psql-File $init575 '575'; Check ($r.rc -eq 0) "575 applies (exit $($r.rc))"
+  $of570Live = Q $fnQ; Save 'of-idea-570-red.txt' $of570Live
   $r = Psql-File $init660 '660'; Check ($r.rc -eq 0) "660 applies (exit $($r.rc))"
-  Check ((Q $fnQ) -eq $of570Live) 'the claim list is 570''s'
+  Check ((Q $fnQ) -eq $of570Live) 'the claim list is still 570''s after 660'
   $hRed = Q $hashQ; Save 'hash-red.txt' $hRed
   Check-Probe (Probe-As 'su' 'probe-red-su.txt') $red 'RED as a superuser session (570''s list: the withheld two-owner sentence is missing from A''s and B''s lists)'
   Check-Probe (Probe-As 'app' 'probe-red-app.txt') $red 'RED as ob_app_memory'
@@ -391,7 +393,8 @@ SELECT 'rehearsal archive rows=' || (SELECT count(*) FROM public.private_report_
     Check ($r.rc -eq 0 -and $r.msg -match "$($RehearseWithheld + 2) withheld claim") "665 applies on the rehearsal copy ($($r.ms) ms; $($r.msg))"
     Check (@($locks | Where-Object { $_ -match 'ExclusiveLock' }).Count -eq 0) "665 holds no exclusive lock on a public table at this size ($($locks.Count) relation lock(s))"
     Check ((Q $hashQ) -eq $hR) '665 moved no row at this size'
-    $lat = Q "WITH t0 AS MATERIALIZED (SELECT clock_timestamp() AS t), q AS MATERIALIZED (SELECT count(*) AS n FROM public.private_report_claims_of_idea((SELECT v FROM public.lab_prcwl WHERE k = 'rix')::uuid, (SELECT v FROM public.lab_prcwl WHERE k = 'rx'))), t1 AS MATERIALIZED (SELECT clock_timestamp() AS t FROM q) SELECT (SELECT n FROM q) || ' rows, ' || round(extract(epoch FROM ((SELECT t FROM t1) - (SELECT t FROM t0))) * 1000)::text || ' ms'"
+    $lo = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "DO `$q`$ DECLARE t0 TIMESTAMPTZ := clock_timestamp(); n BIGINT; BEGIN SELECT count(*) INTO n FROM public.private_report_claims_of_idea((SELECT v FROM public.lab_prcwl WHERE k = 'rix')::uuid, (SELECT v FROM public.lab_prcwl WHERE k = 'rx')); RAISE NOTICE 'LAT % rows, % ms', n, round(extract(epoch FROM clock_timestamp() - t0) * 1000); END `$q`$"
+    $lat = if ($lo -match 'LAT (\d+ rows, \d+ ms)') { $Matches[1] } else { "no reading: $lo" }
     Save 'latency.txt' $lat
     Check ($lat -match "^$RehearseWithheld rows") "the claim list of an owner with $RehearseWithheld withheld claims: $lat"
     $l3 = Psql-Lines $check665 'check665-rehearsal.log'

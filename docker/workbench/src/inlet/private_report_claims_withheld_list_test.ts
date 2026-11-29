@@ -121,7 +121,7 @@ Deno.test("slot 665's revert puts 570's claim list back text for text; the check
   assert(rev.includes("tgname = 'trg_private_report_claims_wiki_guard'"), "the revert keys on 570 being installed (no stray function after a 570 revert)");
   assert(rev.includes("DROP FUNCTION IF EXISTS public.private_report_claims_of_idea(UUID, TEXT);"), "after a 570 revert the function is not left behind");
   for (const s of ["withheld-list: slot 665 in place=", "withheld-list: OK", "withheld-list: FAIL", "private_report_claims_withheld_of(p_sub)", "re-run 665",
-                   "'service_role', 'ob_app_memory', 'ob_workbench'", "SECURITY DEFINER=", "PUBLIC"]) {
+                   "ARRAY['ob_app_memory', 'ob_workbench', 'service_role']", "SECURITY DEFINER=", "PUBLIC"]) {
     assert(chk.includes(s), `the check says: ${s}`);
   }
 });
