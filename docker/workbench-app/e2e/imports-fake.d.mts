@@ -13,6 +13,8 @@ export function createFake(): {
   set(id: string, status: string, error?: string | null): any;
   jobs: Map<string, any>;
   uploads: Map<string, any>;
+  busy: { offset: number; times: number }[];
+  startFinishing(uploadId: string, polls: number, target?: Record<string, string>): void;
   docs: { owner: string; path: string; title: string; refinery: boolean }[];
   ideas: { owner: string; id: string; title: string; status: string }[];
   inlets: { owner: string; kind: string; created: number }[];

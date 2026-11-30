@@ -8,7 +8,7 @@
 //   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): the upload path itself
 // A job's `detail` carries what the screen shows; `detail.actions` says what the server would allow now.
 import { api, apiForm, ApiError } from "../../lib/api";
-import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT } from "../../lib/uploads";
+import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
 export const JOBS_LIMIT = 200; // the server's per-kind maximum (parseLimit(.., 50, 200))
@@ -159,8 +159,10 @@ export const cancelJob = (j: Job) => api("POST", jobPath(j, "cancel"));
 export type Landing = { kind: "doc"; path: string } | { kind: "idea"; id: string };
 export type AddInput = { link: string } | { file: File };
 // how long a dropped connection is retried on its own before the upload shows 'paused' (the tests set the delay to 0)
-export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000 };
-export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; onStart?: (id: string) => void };
+// ... and how recent a session's last piece must be for it to count as "being sent right now" by another window (the server stamps each
+// piece; a piece may take up to UPLOAD_PIECE_READ_MS = 120 s, so a minute and a half without one means nobody is sending it)
+export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000, activeMs: 90_000 };
+export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; adopt?: boolean; onStart?: (id: string) => void };
 export async function addOne(input: AddInput, landing: Landing, opts: AddOptions = {}): Promise<{ jobId: string }> {
   const where = landing.kind === "doc" ? { path: landing.path } : { refinery_id: landing.id };
   if ("file" in input) {
@@ -180,18 +182,23 @@ export async function addOne(input: AddInput, landing: Landing, opts: AddOptions
 }
 
 // ── uploads in pieces (the caller's own upload sessions: GET /workbench/contract/uploads) ─────────────────────
-export type UploadRow = { id: string; filename: string; size: number; received: number; state: string; reason: string };
+export type UploadRow = { id: string; filename: string; size: number; received: number; state: string; reason: string; updated: number };
 export async function readUploads(): Promise<UploadRow[]> {
   const { data } = await api("GET", "/workbench/contract/uploads");
   if (!data || !Array.isArray(data.uploads)) throw new Error("unexpected answer: no uploads");
-  return data.uploads.map((u: any) => ({ id: str(u?.id), filename: str(u?.filename), size: Number(u?.size) || 0, received: Number(u?.received) || 0, state: str(u?.state), reason: str(u?.reason) }));
+  return data.uploads.map((u: any) => ({ id: str(u?.id), filename: str(u?.filename), size: Number(u?.size) || 0, received: Number(u?.received) || 0, state: str(u?.state), reason: str(u?.reason), updated: time(u?.updated_at) }));
 }
 export const cancelUpload = (id: string) => api("DELETE", `/workbench/contract/uploads/${encodeURIComponent(id)}`);
 export const percentOf = (received: number, size: number) => (size > 0 ? Math.min(100, Math.floor((received / size) * 100)) : 0);
+// An open upload whose last piece arrived a moment ago is being sent by ANOTHER window right now: it is not "paused", and sending its
+// pieces from here too would send each twice (and make the first window's finish fail). Judged by the server's own stamp.
+export const beingSent = (r: { state: string; updated: number }, now = Date.now()) => r.state === "finishing" || (r.state === "open" && now - r.updated < UPLOAD_TUNING.activeMs);
 // an upload of this name and size that is already open (here or in another window): a second one is not started
 export const sameUpload = (rows: { filename: string; size: number }[], f: { name: string; size: number }) => rows.some((r) => r.filename === f.name && r.size === f.size);
 // a refusal the server explained (4xx other than "try again in a moment") ends the upload: nothing to resume
+// ... and neither does a failure on this machine (the file could not be read or hashed: nothing was sent)
 export const resumable = (e: unknown): boolean => {
+  if (e instanceof UploadLocalError) return false;
   if (!(e instanceof ApiError)) return !(e instanceof DOMException && e.name === "AbortError");
   const d = e.body?.detail as { inflight?: boolean; timeout_ms?: number } | undefined;
   return e.status === 0 || e.status >= 500 || (e.status === 409 && d?.inflight === true) || (e.status === 400 && typeof d?.timeout_ms === "number");

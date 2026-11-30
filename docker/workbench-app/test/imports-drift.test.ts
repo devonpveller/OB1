@@ -103,10 +103,15 @@ describe.skipIf(!haveUploads)("the upload limit, quota and refusals are the uplo
     expect(SINGLE_REQUEST_LIMIT).toBe(FILE_LIMIT_BYTES);
     expect(MB).toBe(1024 * 1024);
   });
+  it("src/lib/sha256.ts is the server's own sha256.ts (the same algorithm, byte for byte after its three header lines)", () => {
+    const ours = readFileSync(resolve(__dirname, "../src/lib/sha256.ts"), "utf8").replace(/\r\n/g, "\n");
+    const theirs = readFileSync(resolve(UPLOADS, "sha256.ts"), "utf8").replace(/\r\n/g, "\n");
+    expect(ours.split("\n").slice(3).join("\n")).toBe(theirs);
+  });
   it("the texts the fake answers with are in the upload session's source", () => {
     const s = sessions();
     expect(s).toContain(`NO_SUCH_UPLOAD = "${NO_SUCH_UPLOAD}"`);
     for (const t of ["the file is ${size} bytes; one upload is at most ${limits.maxFileBytes} bytes", "your unfinished uploads already come to ${used} bytes; with this one they would pass your limit of ${limits.maxUnfinishedBytes} bytes: finish or cancel one first",
-      "the file is not complete: ", "this upload is ${r.state}: it takes no more pieces", "the joined file's sha256 is ${joined.sha256}, not the ${r.sha256} declared: a piece was not the file's; start the upload again"]) expect(s, t).toContain(t);
+      "the file is not complete: ", "a piece is arriving already: wait for it to finish, then send this one again", "the piece is empty", "overlaps the piece already received at offset", "this upload is being finished already", "this upload is being finished; it can be cancelled once that ends", "this upload is finished: it is an add job now (cancel that from the queue)", "s SHA-256 as 64 hexadecimal characters", "this upload is ${r.state}: it takes no more pieces", "the joined file's sha256 is ${joined.sha256}, not the ${r.sha256} declared: a piece was not the file's; start the upload again"]) expect(s, t).toContain(t);
   });
 });

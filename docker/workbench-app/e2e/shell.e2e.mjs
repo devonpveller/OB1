@@ -96,7 +96,7 @@ const HOME_READS = ["/workbench/contract/documents", "/workbench/documents/folde
 const REMOVALS_READS = ["/workbench/contract/trail", "/workbench/contract/cleanup/actions", "/workbench/documents/trail", "/workbench/contract/cleanup/dismissals", "/workbench/contract/registries/flag_reasons"]; // ...and Cleanup (rwr-cleanup): its first tab and the reasons' words (cleanup.e2e.mjs)
 // ...and the Cast and voices screen's own reads (rwr-voices: the run opens it by its menu entry; they are checked in voices.e2e.mjs)
 const CAST_READS = ["/workbench/contract/cast/voices", "/workbench/contract/cast/presenters", "/workbench/contract/cast/teams", "/workbench/contract/cast/formats"];
-const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p) && p !== "/workbench/contract/research/runs"); // ...and the Research screen's own read (checked in runs.e2e.mjs)
+const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p) && p !== "/workbench/contract/research/runs" && p !== "/workbench/contract/uploads"); // ...and the Imports screen's own read of the caller's upload sessions (checked in imports.e2e.mjs), and the Research screen's own read (checked in runs.e2e.mjs)
 ok(shellReads.join() === [...SIX, "/workbench/documents/file", "/workbench/documents/resolve", "/workbench/documents/state", "/workbench/settings"].sort().join(), `exactly those: the shell and the account read only the six and the four (the opaque id's resolve read is the deep link's): ${shellReads.join(", ")}`);
 
 // ---- 3. Ctrl+K opens, Esc closes, over every screen (real key events)

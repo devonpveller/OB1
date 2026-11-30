@@ -4,6 +4,7 @@
 // lands (as POST /workbench/intake/add takes it). The server verifies size and SHA-256 and makes ONE add job.
 // The Imports screen sends a file above SINGLE_REQUEST_LIMIT through here.
 import { api, ApiError, putBytes } from "./api";
+import { Sha256 } from "./sha256";
 
 // the intake add route's own file limit (workbench src/intake/routes.ts maxFileBytes, 25 MB): a file at most this size goes
 // in one request; above it, in pieces
@@ -11,6 +12,9 @@ export const SINGLE_REQUEST_LIMIT = 25 * 1024 * 1024;
 export const needsPieces = (f: { size: number }) => f.size > SINGLE_REQUEST_LIMIT;
 
 const BASE = "/workbench/contract/uploads";
+const stopped = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
+};
 
 export interface UploadTarget {
   refinery_id?: string;
@@ -24,11 +28,37 @@ export interface UploadOptions extends UploadTarget {
   retryDelayMs?: number; // the first wait before a retry; doubles each time (default 1000)
   onStart?: (id: string) => void; // the upload's id once the server has it (so a caller can resume it after a drop)
   resumeId?: string; // an upload started earlier (this page reloaded): continue it instead of starting again
+  adopt?: boolean; // no id known (the answer to the start was lost): before starting, continue an open upload of the same name, size and sha256
 }
 
-async function sha256Hex(file: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+// A failure on THIS machine (the file cannot be read, the hash cannot be made): nothing was sent, so it is never a dropped connection
+// and Resume would not help. The screen shows its message and offers no Resume.
+export class UploadLocalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadLocalError";
+  }
+}
+
+const HASH_CHUNK = 8 * 1024 * 1024;
+const hex = (bytes: Uint8Array) => Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+// WebCrypto takes the whole file in one buffer; it exists only in a secure context (https, or localhost). The LAN door is plain http, so
+// there the same digest is made by the bundled pure-JS SHA-256 a chunk at a time (the page stays alive between chunks).
+export async function sha256Hex(file: Blob, signal?: AbortSignal): Promise<string> {
+  try {
+    if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+      return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())));
+    }
+    const h = new Sha256();
+    for (let at = 0; at < file.size; at += HASH_CHUNK) {
+      if (signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
+      h.update(new Uint8Array(await file.slice(at, Math.min(file.size, at + HASH_CHUNK)).arrayBuffer()));
+    }
+    return h.hex();
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new UploadLocalError("This file could not be read here, so it was not sent. Choose it again.");
+  }
 }
 
 // a refusal the server explained (4xx) ends the upload; a dropped connection or a 5xx is retried from the status
@@ -60,12 +90,23 @@ async function waitForFinish(url: string, delay0: number, signal?: AbortSignal):
 export async function uploadInPieces(file: File, opts: UploadOptions = {}): Promise<{ upload_id: string; job_id: string }> {
   const retries = opts.retries ?? 5;
   const delay0 = opts.retryDelayMs ?? 1000;
-  const limits = (await api("GET", BASE)).data.limits as { piece_bytes: number };
+  stopped(opts.signal); // a screen that is gone (another person is on the page) starts nothing
+  const listed = (await api("GET", BASE)).data;
+  const limits = listed.limits as { piece_bytes: number };
   const piece = Math.max(1, Number(limits?.piece_bytes) || 8 * 1024 * 1024);
   let id = opts.resumeId ?? "";
   if (!id) {
-    const started = await api("POST", BASE, { filename: file.name, size: file.size, sha256: await sha256Hex(file) });
-    id = String(started.data.id);
+    const sha = await sha256Hex(file, opts.signal);
+    stopped(opts.signal);
+    if (opts.adopt) {
+      // the answer to an earlier start was lost: that upload exists on the server, so continue it rather than make a second one
+      const mine = (Array.isArray(listed.uploads) ? listed.uploads : []).find((u: any) => u?.state === "open" && u.filename === file.name && Number(u.size) === file.size && String(u.sha256).toLowerCase() === sha);
+      if (mine) id = String(mine.id);
+    }
+    if (!id) {
+      const started = await api("POST", BASE, { filename: file.name, size: file.size, sha256: sha });
+      id = String(started.data.id);
+    }
   }
   opts.onStart?.(id);
   const url = `${BASE}/${encodeURIComponent(id)}`;
@@ -98,6 +139,7 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
   if (opts.content_type) target.content_type = opts.content_type;
   failures = 0;
   while (true) {
+    stopped(opts.signal);
     try {
       const done = await api("POST", `${url}/finish`, target);
       return { upload_id: id, job_id: String(done.data.job_id) };
