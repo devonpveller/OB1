@@ -36,7 +36,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
   "contracts/repo/ideas.ts": [
     ["c", "filtered", "producedOf: the idea's dossier claims; the marker branch is the OWNER's own report (idea owner only)"],
     ["c", "filtered", "contextGraph claim nodes: claimVisibleTo(owner)"],
-    ["c", "filtered", "withheldClaimRefs: the picked-up links and hidden set name a claim by id; the ones the claim owner may not see are dropped"],
+    ["c", "filtered", "keptClaimRefs: the picked-up links and hidden set name a claim by id; a refused caller keeps only a public.claims row visible with no owner (fail closed)"],
     ["cc", "filtered", "idea() report row: the count of the report's claims counts shared (mixed) claims only unless the caller is the D2 subject (rw-private-claim-d2-dossier)"],
   ],
   "contracts/repo/knowledge.ts": [

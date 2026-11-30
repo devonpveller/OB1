@@ -16,7 +16,10 @@ const A = "lab-owner-aaaa-0001";
 const B = "lab-bee-0002";
 const SRC = "d2000000-0000-4000-8000-000000000001";
 const IDEA = "d2000000-0000-4000-8000-0000000000e1";
-const PRIV = "d2000000-0000-4000-8000-0000000000c1";
+const PRIV = "d2000000-0000-4000-8000-0000000000c1";   // a private-only row of public.claims (the legacy shape)
+const STORE = "d2000000-0000-4000-8000-0000000000c2";  // a private-store claim: in inlet_private_claims, NO public.claims row (the live shape)
+const GHOST = "d2000000-0000-4000-8000-0000000000c3";  // a ref with no row anywhere (a withheld or deleted claim whose marker remains)
+const SHARED = "d2000000-0000-4000-8000-0000000000c4"; // a shared claim, a public.claims row visible to everyone
 
 type Call = { sql: string; args: unknown[] };
 const IDEA_ROW = /FROM public\.ideas i WHERE i\.id = \$1/;
@@ -32,9 +35,6 @@ function rig(cfg: PrivateViewConfig, who: Identity | undefined) {
           thread_root: null, last_job_id: null, dossier_source_id: null,
         }] as T[]);
       }
-      // Case 4 (tester attempt 1): a picked-up [[claim:<id>]] link and a hidden claim node, both naming A's private-only claim
-      if (/FROM public\.refinery_picked_links/.test(sql)) return Promise.resolve([{ kind: "claim", id: PRIV, pin: null, reference_id: null }, { kind: "page", id: "p1", pin: null, reference_id: null }] as T[]);
-      if (/FROM public\.refinery_hidden/.test(sql) && /node_kind, node_ref/.test(sql)) return Promise.resolve([{ node_kind: "claim", node_ref: PRIV, hidden_at: "" }, { node_kind: "page", node_ref: "p1", hidden_at: "" }] as T[]);
       return Promise.resolve([] as T[]);
     },
     tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db),
@@ -159,18 +159,24 @@ Deno.test("dossier: the route passes the D2 subject; idea() keeps the viewer's s
   assert(d.includes("WHERE i.id = $1 AND i.owner_sub = $2`, [id, owner]"), "the idea row is the viewer's");
 });
 
-// Case 4 (tester attempt 1): the picked-up links and the hidden set name a claim by id
-const WITHHELD = /c\.id::text = ANY\(\$1::text\[\]\)/;
+// Case 4 (tester attempt 1) and R1 (review 1): the picked-up links and the hidden set name claims by id. A refused caller keeps a
+// claim ref only when it is a public.claims row visible with no owner; the three private shapes are all dropped.
+const KEPT = /c\.id::text = ANY\(\$1::text\[\]\)/;
+const ALL = [PRIV, STORE, GHOST, SHARED];
 async function ideaAnswer(who: Identity, claimOwner: string | null) {
   const calls: Call[] = [];
   const db: Db = {
     query: <T>(sql: string, args: unknown[] = []) => {
       calls.push({ sql, args });
       if (IDEA_ROW.test(sql)) return Promise.resolve([{ id: IDEA, title: "t", status: "open", summary: "", current_revision: 1, created_at: "", updated_at: "", thread_root: null, last_job_id: null, dossier_source_id: null }] as T[]);
-      if (/FROM public\.refinery_picked_links/.test(sql)) return Promise.resolve([{ kind: "claim", id: PRIV, pin: null, reference_id: null }, { kind: "page", id: "p1", pin: null, reference_id: null }] as T[]);
-      if (/FROM public\.refinery_hidden/.test(sql) && /node_kind, node_ref/.test(sql)) return Promise.resolve([{ node_kind: "claim", node_ref: PRIV, hidden_at: "" }, { node_kind: "page", node_ref: "p1", hidden_at: "" }] as T[]);
-      // the real SQL withholds a private-only claim from a NULL claim owner and shows it to the owner
-      if (WITHHELD.test(sql)) return Promise.resolve((args[1] === null ? [{ id: PRIV }] : []) as T[]);
+      if (/FROM public\.refinery_picked_links/.test(sql)) {
+        return Promise.resolve([...ALL.map((id) => ({ kind: "claim", id, pin: null, reference_id: null })), { kind: "page", id: "p1", pin: null, reference_id: null }] as T[]);
+      }
+      if (/FROM public\.refinery_hidden/.test(sql) && /node_kind, node_ref/.test(sql)) {
+        return Promise.resolve([...ALL.map((id) => ({ node_kind: "claim", node_ref: id, hidden_at: "" })), { node_kind: "page", node_ref: "p1", hidden_at: "" }] as T[]);
+      }
+      // the real SQL returns only the refs that are public.claims rows visible with no owner: the shared one
+      if (KEPT.test(sql)) return Promise.resolve([{ id: SHARED }] as T[]);
       return Promise.resolve([] as T[]);
     },
     tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db),
@@ -179,25 +185,47 @@ async function ideaAnswer(who: Identity, claimOwner: string | null) {
   const r = await idea(db, IDEA, { sub: who.sub, key: who.key }, claimOwner);
   return { json: JSON.stringify(r), calls };
 }
+const count = (json: string, id: string) => (json.match(new RegExp(id, "g")) ?? []).length;
 
-Deno.test("dossier: a refused caller's answer names no withheld claim in context_graph.links or hidden; page entries stay", async () => {
+for (const [shape, id] of [["a private-only public.claims row", PRIV], ["a private-store claim with no public.claims row", STORE], ["a ref with no row at all", GHOST]] as const) {
+  Deno.test(`dossier: a refused caller's links and hidden set drop ${shape}`, async () => {
+    const r = await ideaAnswer(IMP, null);
+    assertEquals(count(r.json, id), 0, "the id is nowhere in the answer");
+  });
+}
+
+Deno.test("dossier: a refused caller keeps the shared claim and the page entries", async () => {
   const r = await ideaAnswer(IMP, null);
-  assert(!r.json.includes(PRIV), "no private claim id anywhere in the answer");
-  assert(r.json.includes('"p1"'), "page-kind entries stay");
-  assertEquals(r.calls.filter((c) => WITHHELD.test(c.sql)).length, 1);
+  assertEquals(count(r.json, SHARED), 2, "one link and one hidden entry");
+  assert(r.json.includes('"p1"'));
+  const k = r.calls.filter((c) => KEPT.test(c.sql));
+  assertEquals(k.length, 1);
+  assertEquals(k[0].args.length, 1, "the read binds no owner at all (NULL view)");
 });
 
-Deno.test("dossier: the owner still sees the claim in links and hidden", async () => {
+Deno.test("dossier: the owner keeps every claim ref of their own, with no filtering read", async () => {
   const r = await ideaAnswer(id({}), A);
-  assertEquals((r.json.match(new RegExp(PRIV, "g")) ?? []).length, 2, "one link and one hidden entry");
+  for (const c of ALL) assertEquals(count(r.json, c), 2, `${c}: one link and one hidden entry`);
+  assertEquals(r.calls.filter((c) => KEPT.test(c.sql)).length, 0);
 });
 
-Deno.test("dossier: the route binds the D2 subject in the withheld-claims read for every refused caller", async () => {
+Deno.test("dossier: the route never binds the raw subject into the claim-ref read", async () => {
   for (const [label, cfg, who] of REFUSED) {
     const calls = await rig(cfg, who).idea();
-    // the rig's picked links / hidden are empty, so no claim ref is read: the read is skipped, never bound to the raw subject
-    assertEquals(calls.filter((c) => WITHHELD.test(c.sql) && c.args[1] !== null).length, 0, `${label}: never the raw subject`);
+    assertEquals(calls.filter((c) => KEPT.test(c.sql) && c.args.length !== 1).length, 0, `${label}`);
   }
+});
+
+Deno.test("dossier: idea()'s claimOwner has no default; the report count's shared-only predicate is pinned", async () => {
+  const d = (await Deno.readTextFile(new URL("./repo/ideas.ts", import.meta.url))).replace(/\r\n/g, "\n");
+  assert(d.includes("viewerIn: IdeaViewer, claimOwner: string | null)"), "claimOwner is required");
+  assert(!/claimOwnerIn/.test(d), "no fallback to the raw subject");
+  assert(d.includes("AND ($3::text IS NOT NULL OR EXISTS (SELECT 1 FROM public.claims cc WHERE cc.id = pc.claim_id AND cc.synthesis_id IS NOT NULL))) AS claims"),
+    "a refused caller's report count is the shared claims only");
+  assert(d.includes("if (claimOwner !== null) return null;"), "the owner keeps their refs");
+  assert(d.includes("${claimVisibleTo(\"c\", null)}"), "a refused caller keeps only claims visible with no owner");
+  const s = (await Deno.readTextFile(new URL("../documents/seed.ts", import.meta.url))).replace(/\r\n/g, "\n");
+  assertEquals((s.match(/readIdea\(db, ideaId, who, who\.sub\)/g) ?? []).length, 2, "the seed names its claim owner");
 });
 
 // T6 (tester attempt 1): the guard that keeps sever / erase on the internal view
