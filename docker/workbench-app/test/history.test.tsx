@@ -1,0 +1,410 @@
+// The History tab of the document screen (rwr-doc-history), against the shared fakes: the documents back end (e2e/docs-fake.mjs) and
+// the versions back end (e2e/versions-fake.mjs), the same two the e2e stub runs; the versions fake copies the server's routes
+// (routes/documents_versions.ts, documents/versions.ts). One describe per acceptance item of the anchor.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { App } from "../src/App";
+import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
+import { ToastProvider } from "../src/shell/Toast";
+import { parseRoute } from "../src/lib/router";
+import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { resetState } from "../src/lib/state";
+import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
+import { createVersionsFake } from "../e2e/versions-fake.mjs";
+
+configure({ asyncUtilTimeout: 5000 });
+const NOW = Date.now();
+const docs = createFake({ now: () => NOW });
+const vers = createVersionsFake({ docs, now: () => NOW });
+let who: "alice" | "bob" = "alice";
+let bodies: { method: string; url: string; body: any; who: string }[] = [];
+let failVersions = false;
+let failRestore = false;
+const CPU = "documents/k-a/Hardware/cpu.md";
+const BRAVO = "documents/k-b/bravo.md";
+const href = (p: string) => "/documents/d/" + uid(p);
+const MARK = "PRIVATE-HISTORY-MARKER-4417";
+const fm = (t: string) => `---\ntitle: "ALPHA Upgrading the CPU"\n---\n${t}`;
+const V1 = "ALPHA body of the CPU plan.\nSecond line.";
+const V2 = "ALPHA body v2.\nSecond line.";
+const V3 = `ALPHA body v3 ${MARK}.\nSecond line.\nThird line.`;
+
+function stub() {
+  bodies = [];
+  setFetcher(async (u, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    bodies.push({ method, url: u, body, who });
+    const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
+    const path = u.split("?")[0];
+    const me = PEOPLE[who];
+    if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+    if (path === "/workbench/settings") return j({ settings: [] });
+    if (failVersions && path === "/workbench/documents/versions") return j({ error: "internal" }, 500);
+    if (failRestore && path === "/workbench/documents/restore-version") return j({ error: "internal" }, 500);
+    const v = vers.handle(who, method, u, body ?? {});
+    if (v) return j(v.body, v.status);
+    const r = docs.handle(who, method, u, body ?? {});
+    if (r) return j(r.body, r.status);
+    if (path === "/workbench/contract/gaps") return j({ gaps: [], total: 0, counts: { open: 0, researching: 0, covered: 0, dismissed: 0 } });
+    if (path === "/workbench/contract/documents/coverage") return j({ sessions: [] });
+    if (path === "/workbench/contract/sessions") return j({ sessions: [] });
+    if (path === "/workbench/intake/jobs") return j({ jobs: [] });
+    if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
+    if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
+    return j({ error: "not found" }, 404);
+  });
+}
+// a version made the way the app makes one: a save with commit=1 (the fake's PUT, with the right if_match)
+function commit(p: string, text: string, person: "alice" | "bob" = "alice") {
+  const g = docs.handle(person, "GET", `/workbench/documents/file?path=${encodeURIComponent(p)}`)!;
+  const r = docs.handle(person, "PUT", `/workbench/documents/file?path=${encodeURIComponent(p)}&commit=1`, { content: fm(text), if_match: g.body.hash })!;
+  expect(r.status).toBe(200);
+}
+function plantThree() { commit(CPU, V2); commit(CPU, V3); } // v1 is the planted file
+const view = () => EditorView.findFromDOM(screen.getByTestId("doc-editor").querySelector(".cm-editor") as HTMLElement)!;
+const editorText = () => view().state.doc.toString();
+const type = (text: string) => act(() => { view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: text } }); });
+const openDoc = async (p = CPU, tab = true) => {
+  window.history.pushState({}, "", href(p));
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v\d/));
+  if (tab) fireEvent.click(screen.getByTestId("dtab-history"));
+};
+const rowsOf = () => within(screen.getByTestId("hist-list")).getAllByRole("listitem").filter((r) => /^ver-\d+$/.test(r.getAttribute("data-testid") ?? ""));
+const ver = (n: number) => screen.getByTestId("ver-" + n);
+const writes = () => bodies.filter((b) => b.method !== "GET" && b.url.startsWith("/workbench/documents"));
+const restorePosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/restore-version");
+const snapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/snapshot");
+
+beforeEach(() => {
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false;
+  window.localStorage.clear(); window.sessionStorage.clear();
+  window.history.pushState({}, "", "/");
+  stub();
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe("the tab lists the versions newest first", () => {
+  it("shows version, when, what changed and the snapshot names; the newest is marked current; the tab is built", async () => {
+    plantThree();
+    vers.handle("alice", "POST", "/workbench/documents/snapshot", { path: CPU, name: "ALPHA before the review", version: 2 });
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    expect(screen.getByTestId("dpanel-history").textContent).not.toMatch(/not built yet/);
+    const rows = rowsOf();
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["ver-3", "ver-2", "ver-1"]);
+    expect(ver(3).textContent).toMatch(/current/i);
+    expect(ver(3).textContent).toMatch(/ago|just now|yesterday/);
+    expect(ver(3).textContent).toMatch(/edited/i);
+    expect(ver(1).textContent).toMatch(/created/i);
+    expect(ver(2).textContent).toContain("ALPHA before the review");
+    expect(ver(1).textContent).not.toContain("ALPHA before the review");
+    expect(screen.getByTestId("hist-total").textContent).toMatch(/3 versions/);
+    // the raw commit message names the path: it is never put on the screen
+    expect(screen.getByTestId("hist-panel").textContent).not.toMatch(/documents\/|k-a/);
+  });
+  it("older versions are read a page at a time", async () => {
+    const d = docs.db().docs.get(CPU)!;
+    for (let i = 1; i <= 129; i++) { d.history.push(`documents: edit ${CPU}`); d.blobs = { ...d.blobs, [d.history.length - 1]: fm(`ALPHA body ${i}`) }; }
+    d.raw = fm("ALPHA body 129"); d.committed = d.raw;
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    expect(rowsOf().length).toBe(100);
+    expect(screen.getByTestId("hist-total").textContent).toMatch(/130 versions/);
+    fireEvent.click(screen.getByTestId("hist-more"));
+    await waitFor(() => expect(rowsOf().length).toBe(130));
+    expect(screen.queryByTestId("hist-more")).toBeNull();
+    expect(bodies.some((b) => /versions\?.*before=31/.test(b.url))).toBe(true);
+  });
+  it("a read that fails says so and offers Try again; it never shows an empty list as if there were no history", async () => {
+    failVersions = true;
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-err")).toBeTruthy());
+    expect(screen.queryByTestId("hist-list")).toBeNull();
+    failVersions = false;
+    fireEvent.click(within(screen.getByTestId("hist-err")).getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+  });
+});
+
+describe("restore shows what will happen before it does it", () => {
+  it("the first press acts on nothing: it reads the comparison and explains; the second press restores as a new version", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    const before = writes().length;
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(restorePosts()).toEqual([]);
+    expect(writes().length).toBe(before); // not even a save
+    const t = screen.getByTestId("hist-preview").textContent!;
+    expect(t).toMatch(/v1/);
+    expect(t).toMatch(/Before restoring v1/);       // the snapshot that keeps today's text reachable (the server names it for the version asked for)
+    expect(t).toMatch(/new version/i);
+    expect(t).toMatch(/v4/);                        // what it becomes
+    expect(t).toMatch(/nothing is deleted|nothing is lost|history is kept/i);
+    expect(bodies.some((b) => /documents\/compare\?.*from=3.*to=1/.test(b.url))).toBe(true);
+    expect(editorText()).toBe(V3);                  // the text did not move
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    expect(restorePosts()[0].body).toEqual({ path: CPU, version: 1 });
+    await waitFor(() => expect(editorText()).toBe(V1));
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v4/));
+    await waitFor(() => expect(rowsOf().length).toBe(4));
+    expect(ver(4).textContent).toMatch(/current/i);
+    expect(ver(4).textContent).toMatch(/restored from v1/i);
+    expect(ver(3).textContent).toContain("Before restoring v1");
+    expect(screen.queryByTestId("hist-preview")).toBeNull();
+    // the editor holds the restored text under the new hash: a later save is not a conflict
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+    type(V1 + "\nmore");
+    fireEvent.click(screen.getByTestId("doc-save"));
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v5/));
+  });
+  it("Cancel closes the preview and nothing was written", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    const before = writes().length;
+    fireEvent.click(within(ver(2)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("hist-restore-cancel"));
+    expect(screen.queryByTestId("hist-preview")).toBeNull();
+    expect(writes().length).toBe(before);
+    expect(editorText()).toBe(V3);
+  });
+  it("one confirmation at a time, keyed to its version: while one is open the other Restore buttons wait, and the preview names its own version", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(2)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").getAttribute("data-target")).toBe("2");
+    expect((within(ver(1)).getByRole("button", { name: /^restore/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(ver(3)).queryByRole("button", { name: /^restore/i })).toBeNull(); // the current version has nothing to restore
+    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByTestId("hist-preview").length).toBe(1);
+  });
+  it("a version with the text the document has now says nothing would change and cannot be confirmed", async () => {
+    plantThree();
+    commit(CPU, V1); // v4 has v1's text
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/same text as now|nothing would change/i);
+    expect(screen.queryByTestId("hist-restore-ok")).toBeNull();
+    expect(restorePosts()).toEqual([]);
+  });
+  it("text typed in the box that is not a version yet is saved as one first, and the preview says so; nothing is lost", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA typed and not saved yet");
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first|v4/i);
+    const n = writes().length;
+    expect(restorePosts()).toEqual([]);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    const order = writes().slice(n).map((b) => b.method + " " + b.url.split("?")[0] + (b.url.includes("commit=1") ? " commit" : ""));
+    expect(order[0]).toBe("PUT /workbench/documents/file commit"); // the typed text became a version BEFORE the restore
+    expect(order[order.length - 1]).toBe("POST /workbench/documents/restore-version");
+    await waitFor(() => expect(editorText()).toBe(V1));
+    await waitFor(() => expect(rowsOf().length).toBe(5)); // v1 v2 v3, the typed text, the restore
+    expect(ver(4).textContent).toContain("Before restoring v1");
+  });
+  it("a refused restore says why in words and leaves the text and the list alone", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    failRestore = true;
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err")).toBeTruthy());
+    expect(screen.getByTestId("hist-err").textContent).toMatch(/not restored|nothing was changed/i);
+    expect(editorText()).toBe(V3);
+    expect(rowsOf().length).toBe(3);
+  });
+  it("a document trashed meanwhile is refused with the server's words, not a crash", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    docs.handle("alice", "POST", "/workbench/documents/trash", { path: CPU });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err")).toBeTruthy());
+    expect(screen.getByTestId("hist-err").textContent).toMatch(/no such document|There is no such document/i);
+  });
+});
+
+describe("Create version snapshot", () => {
+  it("names the newest version; the name is required and at most 120 characters; the box is cleared after", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    const add = screen.getByTestId("hist-snap-add") as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "x".repeat(121) } });
+    expect(add.disabled).toBe(true);
+    expect(screen.getByTestId("hist-panel").textContent).toMatch(/at most 120/);
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA ready for review" } });
+    expect(add.disabled).toBe(false);
+    fireEvent.click(add);
+    await waitFor(() => expect(snapPosts().length).toBe(1));
+    expect(snapPosts()[0].body).toEqual({ path: CPU, name: "ALPHA ready for review" });
+    await waitFor(() => expect(ver(3).textContent).toContain("ALPHA ready for review"));
+    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("");
+  });
+  it("text typed and not yet a version is saved first, so the snapshot is on what the person sees", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA typed text");
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA mark" } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(snapPosts().length).toBe(1));
+    const order = writes().map((b) => b.method + " " + (b.url.includes("commit=1") ? "commit" : b.url.split("?")[0]));
+    expect(order.indexOf("PUT commit")).toBeGreaterThan(-1);
+    expect(order.indexOf("PUT commit")).toBeLessThan(order.indexOf("POST /workbench/documents/snapshot"));
+    await waitFor(() => expect(ver(4).textContent).toContain("ALPHA mark"));
+  });
+  it("a refusal (a name the server rejects) is shown in the server's words and the draft stays", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "bad\u0001name" } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/needs a name of 1 to 120/));
+    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("bad\u0001name");
+  });
+});
+
+describe("proposed changes", () => {
+  it("the list waits for the changes back end: no section, no request, no number on the tab until it exists", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    expect(screen.queryByTestId("hist-changes")).toBeNull();
+    expect(bodies.some((b) => /documents\/changes|document_changes/.test(b.url))).toBe(false);
+    expect(screen.queryByTestId("dbadge-history")).toBeNull();
+  });
+});
+
+describe("two identities", () => {
+  it("bob sees only his own document's history; none of alice's versions, snapshots or marker, and asks for no path of hers", async () => {
+    plantThree();
+    vers.handle("alice", "POST", "/workbench/documents/snapshot", { path: CPU, name: `ALPHA ${MARK} snap` });
+    who = "bob";
+    await openDoc(BRAVO);
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    expect(rowsOf().length).toBe(1);
+    expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|ALPHA`));
+    expect(bodies.filter((b) => b.url.includes("/versions") || b.url.includes("/compare") || b.url.includes("/snapshot")).every((b) => !decodeURIComponent(b.url + JSON.stringify(b.body)).includes("k-a"))).toBe(true);
+  });
+  it("another person's path is the same answer as a missing one, in the tab's words as well", async () => {
+    plantThree();
+    who = "bob";
+    const r1 = vers.handle("bob", "GET", `/workbench/documents/versions?path=${encodeURIComponent(CPU)}`);
+    const r2 = vers.handle("bob", "GET", `/workbench/documents/versions?path=${encodeURIComponent("documents/k-b/none.md")}`);
+    expect(r1).toEqual(r2);
+    const s1 = vers.handle("bob", "POST", "/workbench/documents/restore-version", { path: CPU, version: 1 });
+    const s2 = vers.handle("bob", "POST", "/workbench/documents/restore-version", { path: "documents/k-b/none.md", version: 1 });
+    expect(s1).toEqual(s2);
+  });
+  it("when the person changes without a reload, the draft, the open preview and every message are gone, and nothing of alice is asked under bob", async () => {
+    plantThree();
+    vers.handle("alice", "POST", "/workbench/documents/snapshot", { path: CPU, name: `ALPHA ${MARK} snap` });
+    window.history.pushState({}, "", href(CPU));
+    const route = () => ({ route: parseRoute(window.location.pathname), params: { ref: uid(CPU) }, whoAnswered: true });
+    const ui = (subject: string) => <ToastProvider><DocumentScreen {...route()} subject={subject} /></ToastProvider>;
+    const r = render(ui("u-alice"));
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("dtab-history"));
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: `ALPHA ${MARK} draft` } });
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    who = "bob";
+    const n = bodies.length;
+    act(() => resetState());
+    r.rerender(ui("u-bob"));
+    await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
+    expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|ALPHA`));
+    expect(bodies.slice(n).some((b) => b.method !== "GET" && b.url.startsWith("/workbench/documents/"))).toBe(false);
+    expect(JSON.stringify(bodies.slice(n))).not.toContain(MARK);
+    expect(restorePosts()).toEqual([]);
+  });
+  it("a restore or a snapshot after a silent change of person sends nothing under the new session and says so", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    who = "bob"; // the session is bob's; this page has not been told
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/could not confirm that you are still/i));
+    expect(restorePosts()).toEqual([]);
+    fireEvent.click(screen.getByTestId("hist-restore-cancel"));
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA late" } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/could not confirm that you are still/i));
+    expect(snapPosts()).toEqual([]);
+  });
+});
+
+describe("nothing private in the browser or on shared surfaces", () => {
+  it("after reading, snapshotting and restoring, the browser holds no marker, no version text, and the page title is the app's", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: `ALPHA ${MARK} snap` } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(ver(3).textContent).toContain(MARK));
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(rowsOf().length).toBe(4));
+    const keep = (s: Storage) => Array.from({ length: s.length }, (_, i) => `${s.key(i)}=${s.getItem(s.key(i)!)}`).join("\n");
+    expect(keep(window.localStorage) + keep(window.sessionStorage)).not.toMatch(new RegExp(`${MARK}|ALPHA|snap|version`, "i"));
+    expect(document.title).not.toMatch(new RegExp(`${MARK}|ALPHA`));
+    const keys = bodies.filter((b) => b.method !== "GET" && b.url.startsWith("/workbench/settings")).map((b) => decodeURIComponent(b.url.split("/").pop()!));
+    expect(keys.filter((k) => !["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"].includes(k))).toEqual([]);
+  });
+  it("the tab's source keeps nothing in the browser and uses no select or datalist", () => {
+    const src = ["HistoryTab.tsx", "history-data.ts", "history.css"].map((f) => readFileSync(`src/screens/document-editor/${f}`, "utf8")).join("\n");
+    expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.title|<select|<datalist|document\.cookie/);
+  });
+  it("the panel holds no select or datalist when rendered", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(screen.getByTestId("hist-panel").querySelector("select, datalist")).toBeNull();
+  });
+});
+
+describe("the stylesheet", () => {
+  const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = readFileSync("src/screens/document-editor/history.css", "utf8");
+  const selectors = [...strip(css).matchAll(/(?:^|[}{;])\s*([^{}@;]+)\{/g)].flatMap((m) => m[1].split(",").map((s) => s.trim())).filter(Boolean);
+  it("every rule applies only inside .hist", () => {
+    expect(selectors.length).toBeGreaterThan(10);
+    expect(selectors.filter((s) => !/^\.hist(\s|$)/.test(s))).toEqual([]);
+  });
+  it("long names, rows and the comparison wrap, so nothing inside main is wider than main at 400 px", () => {
+    expect(css).toMatch(/\.hist \*\s*\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.hist \.hist-snap\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.hist \.hist-diff\s*\{[^}]*white-space:\s*pre-wrap/);
+    expect(css).toMatch(/\.hist \.hist-diff\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  });
+});
