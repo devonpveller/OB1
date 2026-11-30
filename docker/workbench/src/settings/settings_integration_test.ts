@@ -152,7 +152,9 @@ t("I3: the admin (the default subject, sign-in off) reads the shared tier; resea
   assertEquals(adm.status, 200, adm.text);
   const keys = adm.json.settings.map((s: { key: string }) => s.key);
   assert(keys.includes("podcast.archive_destination") && keys.includes("research.max_fetch") && keys.includes("curator.conflict_distance"), keys.join(","));
-  assert(adm.json.settings.filter((s: { section: string }) => s.section === "research").every((s: { editable: boolean }) => !s.editable), "research tuning read-only");
+  // research.community_allowed (slot 750, rwr-research-sources) is the one editable research key BY DESIGN: the operator's 2026-11-27
+  // decision lets an admin switch community sources off for everyone. Every other research key stays read-only.
+  assert(adm.json.settings.filter((s: { section: string; key: string }) => s.section === "research" && s.key !== "research.community_allowed").every((s: { editable: boolean }) => !s.editable), "research tuning read-only");
   assertEquals((await call("PUT", `${S}/admin/research.max_fetch`, { value: 99 }, ADMIN)).status, 409);
   assertEquals(await readFn(null, "research.max_fetch"), null);
   // the archive destination goes through the slot-230 store's own validation
