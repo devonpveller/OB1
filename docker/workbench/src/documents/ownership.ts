@@ -84,14 +84,20 @@ export const FOREIGN_HELD_TARGET = (src: string, sub: string) =>
 // (research_job_report_owner, slot 390: the idea's branch, its refinery, a revision stamped with the job, or the root
 // of its tree) - an idea job tied to its idea only by a revision stamp carries no refinery_id, and its result holds
 // the idea's private report. An idea job whose idea has no owner is no one's (foreign to all).
+// rw-research-run-steer: the part of the rule that says the job's RESEARCH is another person's idea or document (not its
+// prompt, not "no recorded owner"): the idea the job is for, the report owner, an idea or document inlet. The sessions and
+// flow reads answer "not found" for exactly this (operator 2026-11-29, option A), and FOREIGN_JOB carries the same text.
+export const PRIVATE_RESEARCH_OF_OTHER = (j: string, sub: string, key: string) =>
+  `(${FOREIGN_IDEA(`${j}.refinery_id`, sub)}
+     OR EXISTS (SELECT 1 FROM public.research_job_report_owner(${j}.id) own_f WHERE own_f.owner_sub IS DISTINCT FROM ${sub})
+     OR (${j}.inlet_ref ->> 'kind' = 'refinery' AND ${FOREIGN_IDEA(`${j}.inlet_ref ->> 'id'`, sub)})
+     OR ${FOREIGN_DOC(`${j}.inlet_ref ->> 'id'`, sub, key)})`;
+
 export const FOREIGN_JOB = (j: string, sub: string, key: string, adminSees = false) =>
   `(EXISTS (SELECT 1 FROM public.research_prompts own_p WHERE own_p.job_id IN (${j}.id, ${ROOT(j)}) AND own_p.owner_sub <> ${sub}
              AND NOT (own_p.owner_sub LIKE 'service:%' AND ${SERVICE_PROMPT_SHARED(j, sub)}))
      OR ${OWNERLESS_FOREIGN(j, sub, adminSees)}
-     OR ${FOREIGN_IDEA(`${j}.refinery_id`, sub)}
-     OR EXISTS (SELECT 1 FROM public.research_job_report_owner(${j}.id) own_f WHERE own_f.owner_sub IS DISTINCT FROM ${sub})
-     OR (${j}.inlet_ref ->> 'kind' = 'refinery' AND ${FOREIGN_IDEA(`${j}.inlet_ref ->> 'id'`, sub)})
-     OR ${FOREIGN_DOC(`${j}.inlet_ref ->> 'id'`, sub, key)})`;
+     OR ${PRIVATE_RESEARCH_OF_OTHER(j, sub, key)})`;
 
 // The same rule in code, for a path a route is handed (holders, diff-check, export, note-history).
 // Every path must be the viewer's own directory, or a pre-P2b documents/<file> (also its .trash /
