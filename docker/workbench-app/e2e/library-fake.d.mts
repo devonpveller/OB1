@@ -12,6 +12,17 @@ export const SRC_HELD_A: string;
 export const CLAIM_SHARED: string;
 export const CLAIM_PRIVATE_A: string;
 export const PRIVATE_MARKER: string;
+export const SRC_PRIVATE_A: string;
+export const PRIVATE_SRC_MARKER: string;
+export const HIDDEN_TEXT: string;
+export const CLAIM_TORQUE: string;
+export const CLAIM_CREEP: string;
+export const CLAIM_LOST: string;
+export const CLAIM_INLET_A: string;
+export const CLAIM_STAGE4: string;
+export const TEXT_1: string;
+export const TEXT_2: string;
+export const TEXT_PRIVATE: string;
 export function settingProblem(key: string, value: unknown): string | null;
 export type PendingRow = {
   id: string; owner: string; path: string; source_id: string | null; claim_id: string | null; section: string; quote: string; added_from: string; created_at: string;
@@ -22,6 +33,8 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   setLifecycle(id: string, lifecycle: string): void;
   erase(id: string): void;
   rename(id: string, title: string): void;
+  setUrl(id: string, url: string): void;
+  placedRecords(): { id: string; source_id: string; pinned_revision: number; scope: string; holder: string; selectors: { quote?: { exact: string; prefix: string; suffix: string }; position?: { start: number; end: number } } }[];
   pendingRows(): PendingRow[];
   account(person: string): Record<string, { value: unknown; version: number }>;
   plantAccount(person: string, key: string, value: unknown): void;

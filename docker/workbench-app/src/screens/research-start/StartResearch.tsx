@@ -20,7 +20,7 @@ import { useToast } from "../../shell/Toast";
 import { Link } from "../../shell/Link";
 import {
   DEPTHS, MAX_QUESTION, SOURCES, bodyOf, documentFromSearch, limitsText, needsAsk, previewResearch, readMyDocuments, readSourcesOptions,
-  readStartDefaults, refusalText, sameBody, sourcesText, startResearch, type Sources, type SourcesOptions,
+  questionFromSource, readSourceForQuestion, readStartDefaults, refusalText, sameBody, sourceFromSearch, sourcesText, startResearch, type Sources, type SourcesOptions,
   type DocChoice, type Depth, type PreviewOut, type StartBody,
 } from "./start-data";
 import "./start.css";
@@ -61,6 +61,11 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
   const [doc, setDoc] = useState<DocChoice | null>(null);
   const [docState, setDocState] = useState<DocState>(fromRef ? "checking" : "none");
   const [question, setQuestion] = useState("");
+  // "Find a second source" (rwr-source): ?source=<id> prefills the question from an ACTIVE shared source's title, once, and never over
+  // words the person has already typed. A source that cannot be read gives nothing and the note says so.
+  const srcId = useMemo(() => sourceFromSearch(search), [search]);
+  const [srcNote, setSrcNote] = useState<"none" | "checking" | "used" | "gone">(srcId ? "checking" : "none");
+  const typed = useRef(false);
   const [depth, setDepth] = useState<Depth>("standard");
   const [askOver, setAskOver] = useState<number | null>(null); // the person's "ask me before a run reads more than this many pages"
   const depthTouched = useRef(false); // a depth the person chose is never replaced by the default that arrives late
@@ -92,6 +97,19 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
     );
     return () => { on = false; };
   }, []);
+
+  useEffect(() => {
+    if (!srcId) return;
+    let on = true;
+    readSourceForQuestion(srcId).then(
+      (title) => {
+        if (!on) return;
+        if (title && !typed.current) { setQuestion(questionFromSource(title)); setSrcNote("used"); } else setSrcNote(title ? "used" : "gone");
+      },
+      () => { if (on) setSrcNote("gone"); },
+    );
+    return () => { on = false; };
+  }, [srcId]);
 
   // the prefilled document: read through the owner-scoped state and file routes. Not the person's own, trashed
   // and missing are one answer; the title is shown only when it is theirs and live.
@@ -178,13 +196,16 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
             <span className="fordoc-note">The report and its sources will be attached to it.</span>
           </ForDocumentBar>
         )}
+        {srcNote === "checking" && <p className="meta" role="status" data-testid="start-from-source">Opening the source...</p>}
+        {srcNote === "used" && <p className="meta" role="status" data-testid="start-from-source">Started from the source you were reading. Change the question as you like: nothing is sent until you have seen what would leave.</p>}
+        {srcNote === "gone" && <p className="note" role="status" data-testid="start-from-source">That source is not available, so nothing was prefilled.</p>}
         {docState === "checking" && <p className="meta" role="status" data-testid="doc-checking">Opening the document...</p>}
         {docState === "gone" && <p className="note" role="status" data-testid="doc-gone">That document is not available.</p>}
         {docState === "error" && <p className="note" role="alert" data-testid="doc-error">Could not open that document right now. You can still research without one.</p>}
 
         <div className="fld">
           <label className="lab" htmlFor={uid + "q"}>Your question</label>
-          <textarea id={uid + "q"} ref={qRef} rows={3} maxLength={MAX_QUESTION} value={question} onChange={(e) => setQuestion(e.target.value)}
+          <textarea id={uid + "q"} ref={qRef} rows={3} maxLength={MAX_QUESTION} value={question} onChange={(e) => { typed.current = true; setQuestion(e.target.value); }}
             placeholder="What do you want to find out?" data-testid="start-question" />
         </div>
 

@@ -34,3 +34,6 @@ e2e
 # the shared fake cast back end is used by the vitest suite too (test/voices.test.tsx)
 !e2e/voices-fake.mjs
 !e2e/voices-fake.d.mts
+# the reader derivations the Library fake uses (and test/source-drift.test.ts): test/source.test.tsx, source-model.test.ts
+!e2e/source-logic.mjs
+!e2e/source-logic.d.mts
