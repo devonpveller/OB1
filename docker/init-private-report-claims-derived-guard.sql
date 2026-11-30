@@ -1,5 +1,5 @@
 -- ============================================================
--- Slot (to be assigned by the coordinator; sorts after 660 and 665, before 990): a derived research question is refused when
+-- Slot 667 (sorts after 660, before 690; it does not depend on 665): a derived research question is refused when
 -- it carries a private-report sentence its requester is party to, including a sentence slot 660 WITHHELD because two owners
 -- held it (research-workbench-redesign rw-570-derived-question-guard; origin: rw-withheld-owner-view, coordinator ruling Q3).
 -- A FORWARD migration on top of slots 570 (init-private-report-claims.sql) and 660 (init-private-report-claims-withheld.sql):
@@ -21,7 +21,7 @@
 --     created. A 570 re-run puts 570's function back: RE-RUN THIS SLOT AFTER ANY 570 RE-RUN (the check says so).
 -- LOCKS: none on any public table - no table, column, constraint, index or trigger is created, altered or dropped (the
 -- trigger on research_handbacks stays as 570 made it); CREATE OR REPLACE FUNCTION locks only the function's catalog row.
--- Re-runnable (a second run is the same). ORDER: after 570 and 660. Fresh volume: initdb runs it after 660 / 665. Live:
+-- Re-runnable (a second run is the same). ORDER: after 570 and 660. Fresh volume: initdb runs it after 660. Live:
 -- psql -f AFTER 660, no window needed (no data moves). Revert: revert-private-report-claims-derived-guard.sql FIRST, before
 -- 660's, 575's and 570's. Check: check-private-report-claims-derived-guard.sql.
 -- ============================================================
