@@ -42,6 +42,12 @@ export async function notifications(db: Db, cls: string | null, since: string | 
         -- delivered' event would otherwise tie another user's idea to a derived job's SHARED report source
         AND (n.entity IS NULL OR NOT starts_with(n.entity, 'idea:')
              OR EXISTS (SELECT 1 FROM public.ideas i WHERE i.id::text = split_part(n.entity, ':', 2) AND i.owner_sub = $4))
+        -- rwr-notify-prefs (slot 720): a class this person switched off (the boolean key notify.<class>, stored false) is
+        -- not shown to THEM; nobody else's bell changes. Only a boolean key can hide anything, so a stored value on the
+        -- sign-in key (an enum of "on") never hides a sign-in event. The filter is inside the query, before the LIMIT.
+        AND NOT EXISTS (SELECT 1 FROM public.user_settings u JOIN public.settings_keys k ON k.key = u.key
+                         WHERE u.owner_sub = $4 AND u.key = 'notify.' || n.class
+                           AND k.tier = 'user' AND k.type = 'boolean' AND u.value = 'false'::jsonb)
       ORDER BY n.last_seen DESC LIMIT $3`,
     [cls, since, limit, who.sub, who.key],
   );
@@ -139,12 +145,9 @@ export async function writeSetting(db: Db, reg: RegistryReader, key: string, val
   const e = await reg.entry("settings", key);
   if (!e) throw new NotFound(`'${key}' is not a key of the settings registry`);
   const v = e.definition.type === "destination" ? validateDestination(value, mountsRoot, allowedMounts(e.definition)) : value;
-  await db.query(
-    `INSERT INTO public.contract_settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, version = public.contract_settings.version + 1,
-       updated_at = now(), updated_by = EXCLUDED.updated_by`,
-    [key, JSON.stringify(v), by],
-  );
+  // slot 730: the write goes through the logging writer, so the audit line names the admin who made it (it is the only
+  // way the log's "who" is set; a direct INSERT is logged as the database role)
+  await db.query(`SELECT public.admin_setting_write($1, $2, $3::jsonb)`, [by ?? "contract door", key, JSON.stringify(v)]);
   return await setting(db, reg, key, mountsRoot);
 }
 

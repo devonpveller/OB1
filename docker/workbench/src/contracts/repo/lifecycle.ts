@@ -9,10 +9,11 @@ import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
 import { tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
-import { FOREIGN_DOC, type Viewer } from "../../documents/ownership.ts";
+import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { ownsRef } from "./actions.ts";
+import { claimIdVisibleTo } from "./private_claims.ts";
 
 export class Conflict extends Error {
   constructor(message: string, public detail: Record<string, unknown> = {}) {
@@ -66,14 +67,27 @@ const SCOPED_DEPENDENCE = `
 // document_link, or a reference_record held by it - is still counted (it blocks erasure for everyone)
 // but its ref and detail are not selected: the SQL answers "another user's document" and nothing of
 // the path or title. `who` null is the internal view (sever / erase decide on it; never returned).
+// rw-held-record-residuals (F5b, the sibling of F5): a held source is private to its owner until admitted, so a
+// document_link from a document whose owner cannot see it (another user's [[source:<held id>]], a link to nothing
+// for that user) is not a connection at all - not counted, not shown. The same rule as locateLinks; a link to an
+// admitted source still counts from every user's document.
 const OWNED_DEPENDENCE = `
   SELECT d.kind,
-         CASE WHEN o.others THEN 'another-user-document:' || (row_number() OVER (ORDER BY d.ref))::text ELSE d.ref END AS ref,
-         CASE WHEN o.others THEN jsonb_build_object('owner', 'another user') ELSE d.detail END AS detail
+         CASE WHEN o.others THEN 'another-user-document:' || (row_number() OVER (ORDER BY d.ref))::text
+              WHEN o.privc THEN 'private-claim:' || (row_number() OVER (ORDER BY d.ref))::text ELSE d.ref END AS ref,
+         CASE WHEN o.others THEN jsonb_build_object('owner', 'another user')
+              -- rw-private-claim-reads: a private-report claim that is not the caller's is still COUNTED (it is a connection of the
+              -- source) but its id and text are not shown; the edge type stays, so claims_by_edge_type is unchanged
+              WHEN o.privc THEN jsonb_build_object('edge_type', d.detail -> 'edge_type', 'claim', 'a private claim')
+              ELSE d.detail END AS detail
     FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d
     CROSS JOIN LATERAL (SELECT $3::text IS NOT NULL AND (
         (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$3", "$4")})
-     OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$3", "$4")})) AS others) o
+     OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$3", "$4")})) AS others,
+      $3::text IS NOT NULL AND d.kind = 'claim_edge'
+        AND NOT ${claimIdVisibleTo("(d.detail ->> 'claim_id')::uuid", "$3")} AS privc) o
+   WHERE NOT ($3::text IS NOT NULL AND d.kind = 'document_link' AND EXISTS (
+           SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("$1::uuid", "hl.owner_sub")}))
    ORDER BY d.n`;
 
 export async function dependence(db: Db, reg: RegistryReader, id: string, f: MetadataFilter = null, who: Viewer | null = null) {
@@ -84,10 +98,11 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     [id, mf],
   );
   // a held source belongs to a refinery, which carries no metadata: never in scope under a filter
-  // (rw-p0-contract2 attempt 2; the same rule as sources.ts getHeld)
+  // (rw-p0-contract2 attempt 2; the same rule as sources.ts getHeld) and another user's held source is
+  // not here either: it answers as a missing id (rw-held-owner-scope; no caller = an internal read)
   const held = life[0] || mf !== null ? null : await db.query<{ id: string }>(
-    `SELECT id FROM public.held_sources WHERE id = $1`,
-    [id],
+    `SELECT id FROM public.held_sources WHERE id = $1 AND ($2::text IS NULL OR NOT ${FOREIGN_IDEA("refinery_id", "$2")})`,
+    [id, who?.sub ?? null],
   );
   const lifecycle = life[0]?.lifecycle ?? (held && held[0] ? "held" : null);
   const defs = kindDefs(await reg.entries("dependence_kinds"));

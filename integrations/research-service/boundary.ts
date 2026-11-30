@@ -41,6 +41,9 @@ export interface DerivedRequest {
   question: string;                 // <= 300 chars
   topic: string;                    // <= 80 chars
   links: string[];                  // canonical, anonymously fetched, public
+  /** rwr-research-sources attempt 2: where those links led after redirects (only when different); checked by the
+   *  start door, never stored */
+  final_links?: string[];
   purpose: Purpose;
   // round 2 (TF4): the evidence snapshot rides on the stamp - the run-time fetch uses a page only if its hash matches
   boundary: { version: string; lexicon: string; verdict_id: string; evidence: Array<{ url: string; sha256: string }> };
@@ -72,7 +75,8 @@ export interface OwnerView { candidate: string; failing: string[]; code: GateCod
 
 export interface BoundaryDeps {
   propose: (item: PersonalItem, evidence: Evidence) => Promise<string[]>;
-  fetchPublic: (url: string) => Promise<{ title: string; text: string } | null>;
+  /** finalUrl (rwr-research-sources attempt 2): where the link led after redirects, when it differs */
+  fetchPublic: (url: string) => Promise<{ title: string; text: string; finalUrl?: string } | null>;
   identity: (owner_sub: string) => Promise<string[]>;
   /** round 2 (TF6): the host's addresses (A + AAAA); a link whose host resolves to any private, loopback, link-local or
    *  reserved address (or does not resolve) is refused before its fetch (intake-fetch.ts judgeAddresses). */
@@ -131,6 +135,7 @@ export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, d
   // the public links: canonical, not on the private-host list, a public address, no id or identity in the path,
   // fetched anonymously with success (a snapshot)
   const pages: PublicPage[] = [];
+  const finalOf = new Map<string, string>();   // rwr-research-sources attempt 2: link -> where it led
   const seen = new Set<string>();
   for (const l of rawLinks) {
     const c = canonicalLink(l);
@@ -142,6 +147,7 @@ export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, d
     if (!got || !String(got.text ?? "").trim()) { record.links_dropped++; continue; }
     const title = String(got.title ?? ""), text = String(got.text ?? "");
     pages.push({ url: c.url, title, text, sha256: await sha256Hex(`${title}\n${text}`) });
+    if (got.finalUrl && got.finalUrl !== c.url) finalOf.set(c.url, String(got.finalUrl));
   }
   record.evidence = pages.map((p) => ({ url: p.url, sha256: p.sha256 }));
   if (purpose === "digest-article" && !pages.length) return refuse(rawLinks.length ? "link_not_public" : "no_public_evidence");
@@ -183,7 +189,7 @@ export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, d
     const verdict_id = await sha256Hex(canonicalJson(record));
     return {
       ok: true, record, verdict_id,
-      request: { question, topic, links: pages.map((p) => p.url), purpose, boundary: { version: BOUNDARY_VERSION, lexicon: lex.version, verdict_id, evidence: record.evidence } },
+      request: { question, topic, links: pages.map((p) => p.url), final_links: pages.flatMap((p) => finalOf.has(p.url) ? [finalOf.get(p.url)!] : []), purpose, boundary: { version: BOUNDARY_VERSION, lexicon: lex.version, verdict_id, evidence: record.evidence } },
     };
   }
   return refuse("no_candidate_passed", purpose === "idea-research" ? best : null);
@@ -267,7 +273,11 @@ export async function insertDerivedJob(c: Q, req: DerivedRequest, run: DerivedRu
 /** rw-boundary-digest (plan 09 2.5 P3/P5, slot 460): how a derived job RUNS - never what it is about. The digest's
  *  article keeps its article mode and its preliminary gap pass; a dry run writes nothing canonical; the caller's
  *  deadline means the engine never starts a job nobody waits for. Enumerated values, a boolean and a timestamp only. */
-export interface DerivedRun { mode?: "article"; gap_research?: "none" | "preliminary"; dry_run?: boolean; deadline_at?: string; depth?: DepthName }
+export interface DerivedRun {
+  mode?: "article"; gap_research?: "none" | "preliminary"; dry_run?: boolean; deadline_at?: string; depth?: DepthName;
+  /** rwr-research-sources (slot 750): which sources the run may read; absent = the caller did not choose (unchanged) */
+  sources?: "credible" | "community";
+}
 
 export function runOptions(run: DerivedRun, ceilings: Budget = runCeilings()): Record<string, unknown> {
   return {
@@ -278,6 +288,7 @@ export function runOptions(run: DerivedRun, ceilings: Budget = runCeilings()): R
     ...(run.gap_research ? { gap_research: run.gap_research } : {}),
     ...(run.dry_run === true ? { dry_run: true } : {}),
     ...(run.deadline_at ? { deadline_at: run.deadline_at } : {}),
+    ...(run.sources ? { sources: run.sources } : {}),
   };
 }
 
@@ -287,8 +298,8 @@ export function parseRun(v: unknown): { run: DerivedRun } | { error: string } {
   if (v === undefined || v === null) return { run: {} };
   if (typeof v !== "object" || Array.isArray(v)) return { error: "run is an object" };
   const r = v as Record<string, unknown>;
-  const extra = Object.keys(r).filter((k) => !["mode", "gap_research", "dry_run", "deadline_at", "depth"].includes(k));
-  if (extra.length) return { error: `run carries only mode, gap_research, dry_run, deadline_at, depth (not ${extra.join(", ").slice(0, 80)})` };
+  const extra = Object.keys(r).filter((k) => !["mode", "gap_research", "dry_run", "deadline_at", "depth", "sources"].includes(k));
+  if (extra.length) return { error: `run carries only mode, gap_research, dry_run, deadline_at, depth, sources (not ${extra.join(", ").slice(0, 80)})` };
   const run: DerivedRun = {};
   if (r.mode !== undefined) { if (r.mode !== "article") return { error: "run.mode is article" }; run.mode = "article"; }
   if (r.gap_research !== undefined) {
@@ -296,6 +307,10 @@ export function parseRun(v: unknown): { run: DerivedRun } | { error: string } {
     run.gap_research = r.gap_research;
   }
   if (r.dry_run !== undefined) { if (typeof r.dry_run !== "boolean") return { error: "run.dry_run is a boolean" }; if (r.dry_run) run.dry_run = true; }
+  if (r.sources !== undefined) {
+    if (r.sources !== "credible" && r.sources !== "community") return { error: "run.sources is credible or community" };
+    run.sources = r.sources;
+  }
   if (r.depth !== undefined) {
     if (typeof r.depth !== "string" || !DEPTH_NAMES.has(r.depth)) return { error: "run.depth is quick, standard or deep" };
     run.depth = r.depth as DepthName;

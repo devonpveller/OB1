@@ -10,6 +10,7 @@
 // WHO comes from the identity seam alone (identityOf: subject_sub; the OWUI inlet's on-behalf-of subject
 // is the seam's too, accepted only from Open WebUI's service key on the add - middleware/identity.ts).
 // A body never names a user. Every read and write is the subject's own (intake/repo.ts).
+import { INTAKE_MAX_FILE_BYTES } from "../middleware/body_limit.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Db } from "../contracts/db.ts";
@@ -20,6 +21,8 @@ import { type Identity, identityOf } from "../middleware/identity.ts";
 import { CONTENT_TYPE_LABELS, fileContentType, INTAKE_CONTENT_TYPES, isIntakeContentType } from "./content_types.ts";
 import { type Extract, runAdd } from "./pipeline.ts";
 import type { IntakeFetch } from "./research_fetch.ts";
+import { formOf, type UploadedFile } from "../util/multipart.ts";
+import { insertJobWithPayload } from "../util/upload_store.ts";
 import * as repo from "./repo.ts";
 
 export interface IntakeDeps {
@@ -53,7 +56,7 @@ async function refineriesOf(db: Db, sub: string) {
 export function intakeRouter(deps: IntakeDeps) {
   const r = new Hono();
   const db = deps.db;
-  const maxFile = deps.maxFileBytes ?? 25 * 1024 * 1024;
+  const maxFile = deps.maxFileBytes ?? INTAKE_MAX_FILE_BYTES;
   const kindOf = (c: Context) => str(c.req.param("kind"));
 
   r.get("/content-types", (c) => c.json({
@@ -95,8 +98,10 @@ export function intakeRouter(deps: IntakeDeps) {
     try {
       if (job.kind === "import" || job.kind === "add") {
         if (!repo.actionsOf(job.kind, job.status).actions.includes("retry")) return c.json({ error: `a ${job.status} ${job.kind} job cannot be retried` }, 409);
-        const moved = await db.query(
-          `UPDATE public.import_jobs SET status = 'queued', error = NULL, attempts = attempts + 1 WHERE id = $1 AND status IN ('failed', 'cancelled') RETURNING id`, [job.id]);
+        // rwr-imports-server-api: one retry only. The check on the row read above gives the reason; the same bound sits in the
+        // UPDATE so two retries sent together cannot both pass (the loser changes nothing and gets the "moved on" 409)
+        if (Number(job.detail.attempts ?? 1) >= repo.MAX_ATTEMPTS) return c.json({ error: repo.RETRIED_ALREADY }, 409);
+        const moved = await db.query(repo.RETRY_MOVE_SQL, [job.id, repo.MAX_ATTEMPTS]);
         if (!moved.length) return c.json({ error: "the job moved on before it could be retried" }, 409);
         if (job.kind === "add") runAdd({ db, rdeps: deps.rdeps, fetch: deps.fetch, extract: deps.extract }, job.id).catch(() => {});
         else deps.retryImport(job.id, who).catch(() => {});
@@ -115,12 +120,12 @@ export function intakeRouter(deps: IntakeDeps) {
     const who = await identityOf(c);
     const media = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
     let url = "", refineryId = "", path = "", declared = "";
-    let file: File | null = null;
+    let file: UploadedFile | null = null;
     if (media === "multipart/form-data") {
-      const form = await c.req.parseBody();
-      url = str(form["url"]).trim(); refineryId = str(form["refinery_id"]).trim(); path = str(form["path"]).trim();
-      declared = str(form["content_type"]).trim();
-      file = form["file"] instanceof File ? form["file"] as File : null;
+      const form = await formOf(c.req.raw); // parsed once, in a worker (util/multipart.ts)
+      url = str(form.fields["url"]).trim(); refineryId = str(form.fields["refinery_id"]).trim(); path = str(form.fields["path"]).trim();
+      declared = str(form.fields["content_type"]).trim();
+      file = form.file;
     } else {
       const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
       url = str(b.url).trim(); refineryId = str(b.refinery_id).trim(); path = str(b.path).trim(); declared = str(b.content_type).trim();
@@ -165,7 +170,7 @@ export function intakeRouter(deps: IntakeDeps) {
     let bytes: Uint8Array | null = null;
     if (file) {
       if (file.size > maxFile) return c.json({ error: `the file is larger than ${maxFile} bytes` }, 413);
-      bytes = new Uint8Array(await file.arrayBuffer());
+      bytes = file.bytes;
       const type = fileContentType(file.name, bytes);
       if (!type) return c.json({ error: "a file add is a PDF or a saved web page (a YouTube transcript is added by its link)", content_types: INTAKE_CONTENT_TYPES }, 415);
       if (declared && declared !== type) return c.json({ error: `this file is a ${CONTENT_TYPE_LABELS[type]}, not ${declared}` }, 415);
@@ -174,15 +179,14 @@ export function intakeRouter(deps: IntakeDeps) {
     if (url && !deps.fetch) {
       return c.json({ error: "the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)" }, 503);
     }
-    const job = await db.tx(async (t) => {
-      const row = (await t.query<{ id: string; status: string }>(
-        `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, refinery_id, doc_path, content_type)
-         VALUES ('queued', 'add', $1, $2, $3, $4, $5, $6, $7::uuid, $8, $9) RETURNING id::text AS id, status`,
-        [originOf(who), who.sub, who.actor, who.name, url || null, file?.name ?? null, refineryId ? refineryId.toLowerCase() : null, docPath, declared || null],
-      ))[0];
-      if (file && bytes) await t.query(`INSERT INTO public.import_job_payloads (job_id, filename, bytes) VALUES ($1, $2, $3)`, [row.id, file.name, bytes]);
-      return row;
-    });
+    const jobSql = `INSERT INTO public.import_jobs (status, mode, origin, owner_sub, actor_sub, actor_name, url, filename, refinery_id, doc_path, content_type)
+         VALUES ('queued', 'add', $1, $2, $3, $4, $5, $6, $7::uuid, $8, $9) RETURNING id::text AS id, status`;
+    const jobArgs = [originOf(who), who.sub, who.actor, who.name, url || null, file?.name ?? null, refineryId ? refineryId.toLowerCase() : null, docPath, declared || null];
+    // a file: the row and its bytes are saved together from the upload store's worker (rw-upload-store-offthread):
+    // encoding 25 MiB here would hold every other request for seconds
+    const job = file && bytes
+      ? await insertJobWithPayload<{ id: string; status: string }>(jobSql, jobArgs, file.name, bytes)
+      : (await db.query<{ id: string; status: string }>(jobSql, jobArgs))[0];
     runAdd({ db, rdeps: deps.rdeps, fetch: deps.fetch, extract: deps.extract }, job.id).catch((e) =>
       console.error(`[intake] add ${job.id}:`, (e as Error).message));
     return c.json({ job_id: job.id, kind: "add", status: job.status, origin: originOf(who) }, 202);

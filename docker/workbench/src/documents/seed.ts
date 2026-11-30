@@ -20,10 +20,10 @@ import { idea as readIdea } from "../contracts/repo/ideas.ts";
 import { placeReference } from "../contracts/repo/references.ts";
 import { chipText, transclusionText } from "./grammar.ts";
 import { syncListing } from "./listing.ts";
-import { createDocument, DocError } from "./repo.ts";
+import { commitLocked, createDocument, DocError } from "./repo.ts";
 import { HOLDER_KIND } from "./paths.ts";
 import type { Identity } from "../middleware/identity.ts";
-import { vaultCommitPath, vaultDelete, vaultRead, vaultWrite } from "../util/vault.ts";
+import { vaultDelete, vaultRead, vaultWrite } from "../util/vault.ts";
 
 const DOSSIER_OPENING = 600;
 
@@ -52,7 +52,7 @@ export async function seedFromIdea(db: Db, reg: RegistryReader, ideaId: string, 
   } catch (e) {
     if (made.path) {
       await vaultDelete(made.path).catch(() => {});
-      await vaultCommitPath(made.path, `documents: seed of ${made.path} rolled back`, who.name).catch(() => {});
+      await commitLocked(made.path, `documents: seed of ${made.path} rolled back`, who.name).catch(() => {});
     }
     throw e;
   }
@@ -89,8 +89,8 @@ async function seedUnderClaim(
     const text = (await db.query<{ content: string }>(`SELECT content FROM public.sources WHERE id = $1`, [idea.dossier.source_id]))[0]?.content ?? "";
     const exact = opening(text);
     const placed = exact
-      ? await placeReference(db, reg, { source_id: idea.dossier.source_id, exact, holder, by: "seed" })
-      : await placeReference(db, reg, { source_id: idea.dossier.source_id, holder, by: "seed" });
+      ? await placeReference(db, reg, { source_id: idea.dossier.source_id, exact, holder, by: "seed", who: null })
+      : await placeReference(db, reg, { source_id: idea.dossier.source_id, holder, by: "seed", who: null });
     parts.push("## Dossier\n", `**${esc(idea.dossier.title)}**`, "", exact ? transclusionText(placed.record.id, exact) : chipText(placed.record.id), "");
   }
   if (idea.sessions.length) {
@@ -107,7 +107,7 @@ async function seedUnderClaim(
       if (report?.synthesis_id) {
         const quoted = (report.content ?? "").includes(c.text);
         const placed = await placeReference(db, reg, {
-          source_id: report.synthesis_id, exact: quoted ? c.text : null, holder, by: "seed",
+          source_id: report.synthesis_id, exact: quoted ? c.text : null, holder, by: "seed", who: null,
         });
         chip = ` ${chipText(placed.record.id)}`;
       }
@@ -137,6 +137,6 @@ async function seedUnderClaim(
     }
   });
   const listed = await syncListing(db, reg, rel, content, who, "seed");
-  await vaultCommitPath(rel, `documents: seed ${rel} from idea ${idea.id}`, who.name);
+  await commitLocked(rel, `documents: seed ${rel} from idea ${idea.id}`, who.name);
   return { path: rel, refinery_id: idea.id, links: listed.links };
 }
