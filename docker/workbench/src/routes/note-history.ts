@@ -3,6 +3,7 @@
 // working-draft model as sources: edits write the file; a revision is COMMITTED
 // either by "commit now" here (authored = Authelia user) or by the next compile.
 // Separate routers (not under notes/:notePath{.+}, which would swallow these).
+import { withPathLock } from "../util/structured-note-check.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { safeRelPath } from "../util/paths.ts";
@@ -87,7 +88,7 @@ noteCommit.post("/", async (c) => {
   }
   const res = await vaultCommitPath("notes/", "notes: commit pending edits (compile)");
   // the structured notes under content/notebooks/ that are still uncommitted (the compile no longer commits them for us)
-  const nb = await vaultCommitPendingNotebookNotes("notes: commit pending notebook notes (compile)");
+  const nb = await vaultCommitPendingNotebookNotes("notes: commit pending notebook notes (compile)", withPathLock);
   return c.json({ committed: res.committed || nb.committed });
 });
 

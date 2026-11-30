@@ -276,10 +276,44 @@ Deno.test("compile-start pending commit: a person's uncommitted notebook note is
   await vlt.vaultWrite(note, "pending structured note\n");
   await vlt.vaultWrite(hub, "generated hub\n");
   const other = await stageOther(t);
-  assertEquals(await V.vaultCommitPendingNotebookNotes("notes: commit pending notebook notes (compile)"), { committed: true });
+  const locked: string[] = [];
+  const lock = <T>(p: string, fn: () => Promise<T>) => {
+    locked.push(p);
+    return fn();
+  };
+  assertEquals(await V.vaultCommitPendingNotebookNotes("notes: commit pending notebook notes (compile)", lock), { committed: true });
+  assertEquals(locked, [note], "each file is committed under its own write lock");
   assertEquals(await lastFiles(), [note]);
   await assertOtherStays(other);
   assert((await git("status", "--porcelain", "--", hub)).includes("??"), "the hub is still the compile's to commit");
   assertEquals(await V.vaultCommitPendingNotebookNotes("again"), { committed: false });
+  await commitAll("clear");
+});
+
+Deno.test("carried in from rw-note-write-guard review 1: a structured note's file on disk between its write and its undo is in no other request's commit", async () => {
+  const t = uid(), nb = `nbx-${t}`;
+  const inflight = `content/notebooks/${nb}/${nb}-note-ee55ff66.md`; // written, not yet committed or undone (a refused one is removed a moment later)
+  await vlt.vaultWrite(inflight, "THE WRITER'S OWN PRIVATE SENTENCE\n");
+  const mine = `notes/carry-${t}.md`, doc = `documents/user-a/carry-${t}.md`, doc2 = `documents/user-a/.trash/carry-${t}.md`;
+  await vlt.vaultWrite(mine, "another writer's note\n");
+  await vlt.vaultWrite(doc, "a document\n");
+  await vlt.vaultCommitPath(doc, "documents: create", "Alice");
+  const steps: [string, () => Promise<unknown>][] = [
+    ["vaultCommitPath", () => vlt.vaultCommitPath(mine, `notes: commit ${mine}`, "Bob")],
+    ["vaultCommitPath(notes/)", () => vlt.vaultCommitPath("notes/", "notes: commit pending edits (compile)")],
+    ["vaultCommitFiles", () => V.vaultCommitFiles([`notes/carry2-${t}.md`], "ai-note: write")],
+    ["gitMv", () => vlt.gitMv(doc, doc2, "documents: trash", "Alice")],
+    ["gitRm", () => vlt.gitRm(doc2, "documents: remove for good", "Alice")],
+    ["changes log", async () => (await import("./changeslog.ts")).logChange({ action: "retract", detail: t })],
+  ];
+  await vlt.vaultWrite(`notes/carry2-${t}.md`, "second note\n");
+  for (const [name, run] of steps) {
+    await run();
+    const all = (await git("log", "--name-only", "--format=", "-5")).split("\n");
+    assert(!all.includes(inflight), `${name}: the in-flight file is in no commit`);
+    assert(!(await git("log", "-p", "-5", "--format=")).includes("PRIVATE SENTENCE"), `${name}: its text is in no commit`);
+  }
+  assert((await git("status", "--porcelain", "--", inflight)).includes("??"), "and it is still there, uncommitted");
+  await vlt.vaultDelete(inflight);
   await commitAll("clear");
 });
