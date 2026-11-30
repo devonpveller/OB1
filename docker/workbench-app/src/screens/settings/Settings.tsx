@@ -9,6 +9,7 @@ import { Link } from "../../shell/Link";
 import { TagChip } from "./TagChip";
 import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
+import { Attention } from "./Attention";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import {
   HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, saveSetting, sectionsOf, show,
@@ -16,6 +17,7 @@ import {
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
 
+const ATTENTION_ID = "user-attention-tracking";
 type Mode = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Loaded };
 
 // the highest a number field takes: the registry's max, or the admin's ceiling when that is lower
@@ -342,7 +344,8 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   const yours: Section[] = data ? sectionsOf("user", data.user) : [];
   const admins: Section[] = data && data.admin ? sectionsOf("admin", data.shared) : [];
   const all = [...yours, ...admins];
-  const current = all.find((s) => s.id === sel) ?? all[0] ?? null;
+  const onAttention = sel === ATTENTION_ID && data !== null; // rwr-attention-api: a panel of the person's own, not a registry section
+  const current = onAttention ? null : all.find((s) => s.id === sel) ?? all[0] ?? null;
 
   return (
     <section className="screen settings" data-testid="settings" aria-labelledby="h-settings">
@@ -380,6 +383,9 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                   <button type="button" data-testid={"sec-" + s.id} aria-current={current?.id === s.id ? "page" : undefined} onClick={() => setSel(s.id)}>{s.title}</button>
                 </li>
               ))}
+              <li>
+                <button type="button" data-testid="sec-attention" aria-current={onAttention ? "page" : undefined} onClick={() => setSel(ATTENTION_ID)}>Attention</button>
+              </li>
             </ul>
             {admins.length > 0 && (
               <>
@@ -395,7 +401,12 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
             )}
           </nav>
           <div className="card spanel" data-testid="spanel" aria-labelledby="h-section">
-            {current ? (
+            {onAttention ? (
+              <>
+                <h2 id="h-section" data-testid="section-title">Attention</h2>
+                <Attention epoch={epoch} />
+              </>
+            ) : current ? (
               <>
                 <h2 id="h-section" data-testid="section-title">{current.title}</h2>
                 {current.tier === "admin" && <p className="meta">These settings are one value for everybody.</p>}

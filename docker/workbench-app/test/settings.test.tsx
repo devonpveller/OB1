@@ -111,7 +111,7 @@ describe("the frame: sections, legend, stance", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
     const nav = screen.getByTestId("snav");
     expect(within(nav).getByText("Yours")).toBeTruthy();
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "My ideas", "Daily digest and podcast"]);
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "My ideas", "Daily digest and podcast", "Attention"]);
     expect(screen.queryByTestId("admin-heading")).toBeNull();
     expect(screen.queryByText("Admin only")).toBeNull();
   });
@@ -121,7 +121,7 @@ describe("the frame: sections, legend, stance", () => {
     const nav = screen.getByTestId("snav");
     expect(within(nav).getByText("Admin only")).toBeTruthy();
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Start screen", "My ideas", "Daily digest and podcast", "Podcast archive", "Research and curator limits"]);
+      "Start screen", "My ideas", "Daily digest and podcast", "Attention", "Podcast archive", "Research and curator limits"]);
     await pick("Research and curator limits");
     expect(screen.getByTestId("section-title").textContent).toBe("Research and curator limits");
     // the research limits are one preset group with its own tag (no per-key number rows: rwr-settings-defaults)

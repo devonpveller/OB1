@@ -61,7 +61,7 @@ const A = await client();
 await A.scheme("light");
 await setMode("alice");
 await A.go("/settings");
-ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Notifications"]), "Yours sections: Start screen, Notifications");
+ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Notifications", "Attention"]), "Yours sections: Start screen, Notifications, Attention");
 await openNotifications(A);
 ok((await text(A, "[data-testid=section-title]")) === "Notifications", "the section is called Notifications");
 ok(JSON.stringify(await texts(A, "[data-testid=notifications] .s-label")) === JSON.stringify(["Events about your work", "Problems that need a fix", "The model did not perform", "Sign-in from a new device"]), "one row per kind, the sign-in row last");
