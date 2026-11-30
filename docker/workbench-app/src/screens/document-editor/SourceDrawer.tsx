@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
 import { readCited, type Cited } from "./editor-data";
 import { FlagForCleanup } from "../../components/flag/FlagForCleanup";
+import { SaveButtons } from "../../components/saved/SaveButtons";
 
 export type DrawerTarget = { kind: "reference" | "source"; id: string; n: number };
 type View = { s: "loading" } | { s: "missing" } | { s: "failed" } | { s: "ready"; c: Cited };
@@ -55,6 +56,16 @@ export function SourceDrawer({ target, onClose, docPath, subject }: { target: Dr
                 ))}
               </div>
             </>
+          )}
+          {subject && !view.c.held && (
+            <div className="drawer-saves" data-testid="drawer-saves">
+              {target.kind === "reference" && view.c.referenceId && (
+                <div><span className="meta">This reference</span><SaveButtons item={{ kind: "reference", id: view.c.referenceId }} subject={subject} what="this reference" /></div>
+              )}
+              {view.c.sourceId && (
+                <div><span className="meta">This source</span><SaveButtons item={{ kind: "source", id: view.c.sourceId }} subject={subject} what="this source" /></div>
+              )}
+            </div>
           )}
           {docPath && subject && !view.c.held && (
             <div className="drawer-flags" data-testid="drawer-flags">
