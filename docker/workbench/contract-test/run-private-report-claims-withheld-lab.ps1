@@ -68,6 +68,8 @@ $scratch = Join-Path $env:TEMP "$P-scratch"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 $vault = Join-Path $env:TEMP "$P-vault"
 $key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+# rw-note-slug-owner D-TAG (c): a FIXED TEST key for the workbench's NOTE_OWNER_KEY (without it every structured-note save answers 503); the same lab-only value as run-private-report-claims-scope-lab.ps1, never a real key
+$noteKey = 'lab-note-owner-key-not-a-secret'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $script:fail = 0
 $script:made = @{ net = $false; containers = @() }
@@ -340,7 +342,7 @@ try {
       $o = Dk run -d --name $wbName --label $label --network $net --network-alias $wbName -e 'PORT=8000' -e "WORKBENCH_KEY=$key" -e "DB_HOST=$db" `
         -e "DB_USER=$($wbDb.role)" -e "DB_PASSWORD=$($wbDb.pw)" -e 'OPEN_BRAIN_URL=http://unreachable.invalid' -e 'EMBEDDING_API_BASE=http://unreachable.invalid/v1' `
         -e 'EXTRACT_URL=http://unreachable.invalid' -e 'WIKI_GIT_DIR=/wiki' -e 'WIKI_ASSETS_DIR=/wiki/assets' -e 'CONTRACT_MOUNTS_ROOT=/mounts' `
-        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $WorkbenchTag
+        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -e "NOTE_OWNER_KEY=$noteKey" -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $WorkbenchTag
       if ($script:rc -ne 0) { Fail "${ph}: the workbench did not start: $o"; continue }
       $script:made.containers += $wbName
       $up = $false
