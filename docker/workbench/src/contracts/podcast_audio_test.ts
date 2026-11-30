@@ -13,7 +13,7 @@ import type { Db } from "./db.ts";
 import { AudioUnavailable, mediaTypeOf, parseRange, resolveEpisodeAudio, within } from "./logic/audio.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
 
-// ── the range rule ──────────────────────────────────────────────────────────────────────────
+// â”€â”€ the range rule â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 Deno.test("parseRange: one bytes range -> partial (inclusive end, clamped); none or not understood -> full; past the end -> unsatisfiable", () => {
   assertEquals(parseRange(undefined, 100), { kind: "full" });
   assertEquals(parseRange("", 100), { kind: "full" });
@@ -43,7 +43,7 @@ Deno.test("within: a sibling with the root as its prefix is not inside", () => {
   assert(!within("", "/x"));
 });
 
-// ── the archive on disk ─────────────────────────────────────────────────────────────────────
+// â”€â”€ the archive on disk â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const AUDIO_A = new TextEncoder().encode("ID3owner-a-private-audio-0123456789"); // 35 bytes
 const AUDIO_S = new TextEncoder().encode("ID3shared-audio-bytes");
 const SECRET = new TextEncoder().encode("OUTSIDE-THE-ARCHIVE-SECRET");
@@ -133,7 +133,7 @@ Deno.test("resolveEpisodeAudio: a stored path or a sidecar name that escapes the
   }
 });
 
-// ── the routes, behind the real identity seam (X-Test-Sub as the labs run it) ─────────────────
+// â”€â”€ the routes, behind the real identity seam (X-Test-Sub as the labs run it) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const A = "audio-user-a", B_ = "audio-user-b";
 const EP_A = "e7000000-0000-4000-8000-0000000000a1"; // A's, unshared
 const EP_S = "e7000000-0000-4000-8000-0000000000a2"; // A's, shared
@@ -180,11 +180,12 @@ function fakeDb(eps: Ep[], rqs: Rq[]): Db & { updates: number } {
   return d;
 }
 
-function served(lab: Lab, rqs?: Rq[]) {
+function served(lab: Lab, rqs?: Rq[], extra: Ep[] = []) {
   const eps: Ep[] = [
     { id: EP_A, owner_sub: A, shared: false, archive_dir: lab.dirA, audio_format: "mp3", origin: "render" },
     { id: EP_S, owner_sub: A, shared: true, archive_dir: lab.dirShared, audio_format: "mp3", origin: "render" },
     { id: EP_ESC, owner_sub: A, shared: true, archive_dir: `${lab.root}/podcast-archive/../../outside`, audio_format: "mp3", origin: "render" },
+    ...extra,
   ];
   const db = fakeDb(eps, rqs ?? [
     { id: RQ_FAILED, requester_sub: A, state: "failed", error: "boom" },
@@ -211,7 +212,7 @@ function served(lab: Lab, rqs?: Rq[]) {
     const bytes = new Uint8Array(await r.arrayBuffer());
     return { status: r.status, headers: r.headers, bytes, text: new TextDecoder().decode(bytes) };
   };
-  return { call, db };
+  return { call, db, front };
 }
 
 const has = (hay: Uint8Array, needle: Uint8Array) => new TextDecoder().decode(hay).includes(new TextDecoder().decode(needle));
@@ -362,7 +363,7 @@ Deno.test("retry: another user's request answers exactly as a missing one (statu
   }
 });
 
-// ── the production compose file ─────────────────────────────────────────────────────────────
+// â”€â”€ the production compose file â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 Deno.test("compose: the podcast archive reaches the workbench READ-ONLY, and no other service in this file mounts it", async () => {
   let text: string;
   try {
@@ -382,4 +383,111 @@ Deno.test("compose: the podcast archive reaches the workbench READ-ONLY, and no 
     if (m) svc = m[1];
   }
   assertEquals(svc, "openbrain-workbench");
+});
+
+// â”€â”€ R1: no request leaks an open file â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// A file larger than one 64 KiB read-ahead chunk, so a stream that is built and then dropped has
+// really opened and read the file. Deno.open and the file's close are counted around the requests.
+const BIG = new Uint8Array(300 * 1024).map((_, i) => i % 251);
+const EP_BIG = "e7000000-0000-4000-8000-0000000000b1";
+const EP_M4A = "e7000000-0000-4000-8000-0000000000b2";
+
+async function withOpenCounts<T>(fn: (c: { opened: number; closed: number }) => Promise<T>): Promise<T> {
+  const counts = { opened: 0, closed: 0 };
+  const realOpen = Deno.open;
+  // deno-lint-ignore no-explicit-any
+  (Deno as any).open = async (...a: Parameters<typeof Deno.open>) => {
+    const f = await realOpen(...a);
+    counts.opened++;
+    const realClose = f.close.bind(f);
+    let done = false;
+    f.close = () => {
+      if (!done) {
+        done = true;
+        counts.closed++;
+      }
+      realClose();
+    };
+    return f;
+  };
+  try {
+    return await fn(counts);
+  } finally {
+    // deno-lint-ignore no-explicit-any
+    (Deno as any).open = realOpen;
+  }
+}
+
+async function bigLab() {
+  const lab = await makeLab();
+  const dir = `${lab.root}/podcast-archive/renders/big`;
+  await episodeDir(dir, "audio.mp3", BIG);
+  const m4a = `${lab.root}/podcast-archive/renders/m4a`;
+  await episodeDir(m4a, "audio.m4a", AUDIO_A, "audio.m4a");
+  const extra: Ep[] = [
+    { id: EP_BIG, owner_sub: A, shared: false, archive_dir: dir, audio_format: "mp3", origin: "render" },
+    // the row says mp3 but the served file is audio.m4a (FU1)
+    { id: EP_M4A, owner_sub: A, shared: false, archive_dir: m4a, audio_format: "mp3", origin: "render" },
+  ];
+  return { lab, ...served(lab, undefined, extra) };
+}
+
+Deno.test("R1: N owner HEADs on a large file open no file, or close every one they open; a HEAD has the GET's headers and no body", async () => {
+  const { lab, call } = await bigLab();
+  try {
+    await withOpenCounts(async (c) => {
+      const get = await call("GET", `/podcasts/${EP_BIG}/audio`, { as: A });
+      assertEquals(get.bytes, BIG);
+      const base = { ...c };
+      assertEquals(base.opened, base.closed, "a full GET closes its file");
+      for (let i = 0; i < 20; i++) {
+        const head = await call("HEAD", `/podcasts/${EP_BIG}/audio`, { as: A });
+        assertEquals(head.status, 200);
+        assertEquals(head.bytes.length, 0);
+        assertEquals(head.headers.get("content-length"), String(BIG.length));
+        assertEquals(head.headers.get("content-type"), get.headers.get("content-type"));
+        assertEquals(head.headers.get("accept-ranges"), "bytes");
+      }
+      const ranged = await call("HEAD", `/podcasts/${EP_BIG}/audio`, { as: A, range: "bytes=10-19" });
+      assertEquals([ranged.status, ranged.headers.get("content-range"), ranged.headers.get("content-length")], [206, `bytes 10-19/${BIG.length}`, "10"]);
+      assertEquals(c.opened, c.closed, `after the HEADs: opened=${c.opened} closed=${c.closed}`);
+    });
+  } finally {
+    await Deno.remove(lab.base, { recursive: true });
+  }
+});
+
+Deno.test("R1: Range GETs close their file, and so does a GET the client cancels part-way", async () => {
+  const { lab, call, front } = await bigLab();
+  try {
+    await withOpenCounts(async (c) => {
+      const part = await call("GET", `/podcasts/${EP_BIG}/audio`, { as: A, range: "bytes=100000-200000" });
+      assertEquals([part.status, part.bytes.length], [206, 100001]);
+      assertEquals(part.bytes, BIG.subarray(100000, 200001));
+      const open = await front.request(`/workbench/contract/podcasts/${EP_BIG}/audio`, { headers: { "X-Test-Sub": A } });
+      const reader = open.body!.getReader();
+      const first = await reader.read();
+      assert(!first.done && first.value!.length > 0);
+      await reader.cancel();
+      const open2 = await front.request(`/workbench/contract/podcasts/${EP_BIG}/audio`, { headers: { "X-Test-Sub": A } });
+      await open2.body!.cancel(); // cancelled before one byte is read: no file may be opened late either
+      await new Promise((r) => setTimeout(r, 50));
+      assertEquals(c.opened, c.closed, `opened=${c.opened} closed=${c.closed}`);
+      assert(c.opened >= 2, "opened=${c.opened}");
+    });
+  } finally {
+    await Deno.remove(lab.base, { recursive: true });
+  }
+});
+
+Deno.test("FU1: the media type follows the served file, not audio_format on the row", async () => {
+  const { lab, call } = await bigLab();
+  try {
+    const r = await call("GET", `/podcasts/${EP_M4A}/audio`, { as: A });
+    assertEquals(r.status, 200);
+    assertEquals(r.headers.get("content-type"), "audio/mp4");
+    assertEquals(r.bytes, AUDIO_A);
+  } finally {
+    await Deno.remove(lab.base, { recursive: true });
+  }
 });

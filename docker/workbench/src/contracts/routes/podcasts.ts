@@ -42,38 +42,57 @@ export function handOff(deps: ContractDeps, requestId: string): void {
     .catch((e) => deps.log(`podcast render hand-off failed: ${e}`));
 }
 
-// The bytes [start, end] of a file, read as the client pulls them; the file is closed at the end,
-// on an error, or when the client goes away.
+// The bytes [start, end] of a file, read as the client pulls them. The file is opened on the FIRST
+// pull (highWaterMark 0: nothing is pulled until a reader asks), so a body nobody reads never opens
+// a file; it is closed at the end, on an error, or when the client goes away, including a cancel that
+// arrives while a read is in flight.
 function fileStream(path: string, start: number, end: number): ReadableStream<Uint8Array> {
   let f: Deno.FsFile | null = null;
+  let gone = false;
   let left = end - start + 1;
   const close = () => {
+    gone = true;
     try {
       f?.close();
     } catch { /* already closed */ }
     f = null;
   };
   return new ReadableStream<Uint8Array>({
-    async start() {
-      f = await Deno.open(path, { read: true });
-      if (start > 0) await f.seek(start, Deno.SeekMode.Start);
-    },
     async pull(ctl) {
-      const buf = new Uint8Array(Math.min(64 * 1024, Math.max(left, 0)));
-      const n = f && left > 0 ? await f.read(buf) : null;
-      if (!n) {
-        close();
-        ctl.close();
-        return;
+      try {
+        if (!f) {
+          const opened = await Deno.open(path, { read: true });
+          if (gone) {
+            opened.close();
+            return;
+          }
+          f = opened;
+          if (start > 0) await f.seek(start, Deno.SeekMode.Start);
+        }
+        const buf = new Uint8Array(Math.min(64 * 1024, Math.max(left, 0)));
+        const n = left > 0 ? await f.read(buf) : null;
+        if (gone) return;
+        if (!n) {
+          close();
+          ctl.close();
+          return;
+        }
+        left -= n;
+        ctl.enqueue(buf.subarray(0, n));
+      } catch (e) {
+        if (!gone) {
+          close();
+          ctl.error(e);
+        }
       }
-      left -= n;
-      ctl.enqueue(buf.subarray(0, n));
     },
     cancel() {
       close();
     },
-  });
+  }, { highWaterMark: 0 });
 }
+// The lower-case extension of a file path ("" when none).
+const extensionOf = (p: string): string => /\.([A-Za-z0-9]+)$/.exec(p)?.[1].toLowerCase() ?? "";
 
 const audioHeaders = (type: string): Record<string, string> => ({
   "content-type": type, "accept-ranges": "bytes", "cache-control": AUDIO_CACHE_CONTROL,
@@ -243,9 +262,12 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
         });
       }
       const [start, end, status] = range.kind === "partial" ? [range.start, range.end, 206] : [0, file.size - 1, 200];
-      const headers: Record<string, string> = { ...audioHeaders(mediaTypeOf(row.audio_format)), "content-length": String(Math.max(0, end - start + 1)) };
+      // The type is the served file's own (its extension), never the row's audio_format: the two can differ.
+      const headers: Record<string, string> = { ...audioHeaders(mediaTypeOf(extensionOf(file.path))), "content-length": String(Math.max(0, end - start + 1)) };
       if (status === 206) headers["content-range"] = `bytes ${start}-${end}/${file.size}`;
-      if (file.size === 0) return new Response(null, { status: 200, headers });
+      // HEAD gets the GET's headers and no body, and opens no file: a stream built for a body nobody
+      // reads would hold its file open (the framework drops the unread stream without cancelling it).
+      if (c.req.method === "HEAD" || file.size === 0) return new Response(null, { status, headers });
       return new Response(fileStream(file.path, start, end), { status, headers });
     } catch (e) {
       return fail(c, e);
