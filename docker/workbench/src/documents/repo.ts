@@ -20,17 +20,25 @@ import { postNotification } from "../contracts/repo/system.ts";
 import { config } from "../config.ts";
 import { identityConfig, type Identity, ownerKey } from "../middleware/identity.ts";
 import {
-  gitMv, gitRm, VaultNotFound, vaultCommitPath, vaultExists, vaultFileHistory, vaultFolderHistory, vaultGitShow, vaultLastCommitDate, vaultRead, vaultWrite,
+  gitMv, gitRm, MoveNotCommitted, VaultNotFound, vaultCommitPath, vaultExists, vaultFileHistory, vaultFolderHistory, vaultGitShow, vaultLastCommitDate, vaultRead, vaultWrite,
 } from "../util/vault.ts";
 import { safeJoin } from "../util/paths.ts";
 import { parseDocument, setFrontmatterField } from "./grammar.ts";
 import { expired, later, TRASH_KEEP_DAYS } from "./trash_age.ts";
 import { VAULT_GIT, withPathLock } from "./path_lock.ts";
 import { NIGHTLY_ACTOR, type TrailKind, writeTrail } from "./trail.ts";
-import { deleteListing, listingRow, type ListingRow, moveListing, syncListing } from "./listing.ts";
+import { deleteListing, listingById, listingRow, type ListingRow, moveListing, syncListing } from "./listing.ts";
 import {
   ARCHIVE, DOCUMENTS_ROOT, docRel, folderRel, inSubtree, isArchived, isTrashed, liveRel, rootOf, slugify, TRASH,
 } from "./paths.ts";
+
+// Every commit the documents API makes goes through the vault's git lock (the one gitMv and gitRm already take):
+// vaultCommitPath commits the WHOLE index, so a commit that runs between another operation's `git rm` / `git mv`
+// and its own commit sweeps that staged change in, and one commit then carries two owners' files
+// (rwr-doc-versions-api attempt 1). Taken here, never inside a path lock held by a caller that already holds this key.
+export function commitLocked(relPath: string, message: string, author?: string) {
+  return withPathLock(VAULT_GIT, () => vaultCommitPath(relPath, message, author));
+}
 
 export interface DocDeps {
   db: Db;
@@ -74,7 +82,7 @@ export interface ListingOutcome {
 
 // Update the listing after a file write; never throws. A failure is reported once: the caller's
 // response carries it, and one notification (deduplicated on the document) is posted.
-async function afterWrite(deps: DocDeps, rel: string, content: string, who: Identity): Promise<ListingOutcome> {
+export async function afterWrite(deps: DocDeps, rel: string, content: string, who: Identity): Promise<ListingOutcome> {
   try {
     await syncListing(deps.db, deps.reg, rel, content, who, who.name);
     return { ok: true };
@@ -108,7 +116,7 @@ export async function saveDocument(
   }
   await vaultWrite(rel, content);
   const listing = await afterWrite(deps, rel, content, who);
-  if (opts.commit) await vaultCommitPath(rel, `documents: edit ${rel}`, who.name);
+  if (opts.commit) await commitLocked(rel, `documents: edit ${rel}`, who.name);
   return { path: rel, hash: await sha256(content), listing };
 }
 
@@ -128,7 +136,7 @@ export async function createDocument(
   const content = newDocumentText(title, input.fields ?? {}, input.body ?? "");
   await vaultWrite(rel, content);
   const listing = await afterWrite(deps, rel, content, who);
-  await vaultCommitPath(rel, `documents: create ${rel}`, who.name);
+  await commitLocked(rel, `documents: create ${rel}`, who.name);
   return { path: rel, hash: await sha256(content), listing };
 }
 
@@ -168,7 +176,7 @@ export async function createFolder(path: string, who: Identity) {
   if (dir === rootOf(who)) throw new DocError("not a folder you can create", 400);
   if (await vaultExists(dir)) return { path: dir, created: false };
   await vaultWrite(`${dir}/.keep`, "");
-  await vaultCommitPath(`${dir}/.keep`, `documents: create folder ${dir}`, who.name);
+  await commitLocked(`${dir}/.keep`, `documents: create folder ${dir}`, who.name);
   return { path: dir, created: true };
 }
 
@@ -179,7 +187,7 @@ export async function deleteFolder(deps: DocDeps, path: string, who: Identity) {
   if (!(await vaultExists(dir))) throw new DocError("no such folder", 404);
   const files = await documentFiles(dir);
   for (const f of files) await moveTo(deps, f, inSubtree(f, TRASH, who), `documents: trash ${f} (folder ${dir})`, who);
-  await gitRm(`${dir}/.keep`, `documents: delete folder ${dir}`, who.name);
+  await withPathLock(VAULT_GIT, () => gitRm(`${dir}/.keep`, `documents: delete folder ${dir}`, who.name));
   try {
     await Deno.remove(safeJoin(config.vault.gitDir, dir), { recursive: true });
   } catch { /* already gone */ }
@@ -187,21 +195,48 @@ export async function deleteFolder(deps: DocDeps, path: string, who: Identity) {
 }
 
 // ── move, trash, restore, archive ─────────────────────────────────────────────────────────
-export async function moveTo(deps: DocDeps, from: string, to: string, message: string, who: Identity) {
+export async function moveTo(
+  deps: DocDeps, from: string, to: string, message: string, who: Identity, opts: { trail?: "restored" | "unarchived" } = {},
+) {
   // under the source path's lock: a removal of the same path (delete forever, empty trash, the nightly) and
   // a move out of it never interleave (rwr-docs-lifecycle-api round 2)
-  return await withPathLock(from, () => moveToLocked(deps, from, to, message, who));
+  return await withPathLock(from, () => moveToLocked(deps, from, to, message, who, opts.trail));
 }
 
-async function moveToLocked(deps: DocDeps, from: string, to: string, message: string, who: Identity) {
+async function moveToLocked(deps: DocDeps, from: string, to: string, message: string, who: Identity, trailKind?: "restored" | "unarchived") {
   await owned(deps.db, from, who);
   if (!(await vaultExists(from))) throw new DocError("no such document", 404);
   if (await vaultExists(to)) throw new DocError("a document with that name already exists there", 409);
-  await withPathLock(VAULT_GIT, () => gitMv(from, to, message, who.name));
+  try {
+    await withPathLock(VAULT_GIT, () => gitMv(from, to, message, who.name));
+  } catch (e) {
+    if (!(e instanceof MoveNotCommitted)) throw e;
+    // The move could not be committed (other writers kept committing in its window). UNDONE (`moved` false): nothing changed, the
+    // caller is told to try again (503). The undo itself FAILED (`moved` true, a held index.lock that outlasted its retries): the
+    // file really is at `to`, its rename staged and not yet committed, so the listing is made to follow the file (below) and the
+    // move is answered as done - never a listing that names the old path for a file that sits at the new one. The staged rename
+    // is committed by the next commit that takes the index; that is rw-vault-commit-scope's whole-tree-commit class.
+    if (!e.moved) throw new DocError("busy: another write is in progress, try again", 503);
+    console.error(`[documents] a move was left staged (its undo could not take the index lock); the listing follows the file: ${from} -> ${to}`);
+  }
+  // The listing follows the file first, in its own transaction. A document put back (restore, unarchive) then writes its
+  // one trail line AFTER that has committed, so a failing trail write (a table without the slot-510 re-run, a refused
+  // insert) can never roll the listing row back: the document id, its refinery link and its reference holders stay with
+  // the file. Only a move that really happened reaches here (404, 409 and a failing git mv throw above): no move, no line.
+  const row = trailKind ? await listingRow(deps.db, from).catch(() => null) : null;
   try {
     await moveListing(deps.db, from, to);
   } catch (e) {
     console.error(`[documents] listing move ${from} -> ${to} failed (the reconcile pass repairs it):`, (e as Error).message);
+  }
+  if (trailKind) {
+    try {
+      await writeTrail(deps.db, {
+        owner_sub: row?.owner_sub ?? who.sub, actor_sub: who.sub, kind: trailKind, document_id: row?.id ?? null, path: to, trashed_at: null,
+      });
+    } catch (e) {
+      console.error(`[documents] ${to} was put back (${trailKind}) but its trail line could not be written:`, (e as Error).message);
+    }
   }
   return to;
 }
@@ -226,7 +261,7 @@ export async function trashDocument(deps: DocDeps, path: string, who: Identity) 
 export async function restoreDocument(deps: DocDeps, path: string, who: Identity) {
   const from = await ownedPath(deps.db, path, who);
   if (!isTrashed(from) && !isArchived(from)) throw new DocError("not in the trash or the archive", 400);
-  return { restored: await moveTo(deps, from, liveRel(from), `documents: restore ${from}`, who) };
+  return { restored: await moveTo(deps, from, liveRel(from), `documents: restore ${from}`, who, { trail: "restored" }) };
 }
 
 export async function archiveDocument(deps: DocDeps, path: string, who: Identity) {
@@ -349,7 +384,7 @@ export async function recoverDocument(deps: DocDeps, path: string, from: string,
   const live = liveRel(rel);
   await vaultWrite(live, content);
   const listing = await afterWrite(deps, live, content, who);
-  await vaultCommitPath(live, `documents: recover ${live} @ ${from.slice(0, 8)}`, who.name);
+  await commitLocked(live, `documents: recover ${live} @ ${from.slice(0, 8)}`, who.name);
   return { recovered: live, hash: await sha256(content), listing };
 }
 
@@ -403,6 +438,14 @@ export async function reconcile(deps: DocDeps, who: Identity, opts: { legacyRoot
 
 // For a document that is open: whether it is listed, trashed or archived, whether it carries an idea,
 // and its refinery (with the "refinery archived" tag).
+// The opaque id of a document to its state, for the caller's OWN documents only. Another person's id, a deleted
+// one and a value that is no id at all answer the same 404 with the same words (never a way to tell them apart).
+export async function documentById(deps: DocDeps, id: string, who: Identity) {
+  const row = await listingById(deps.db, id);
+  if (!row || row.owner_sub !== who.sub) throw new DocError("no such document", 404);
+  return await documentState(deps, row.path, who);
+}
+
 export async function documentState(deps: DocDeps, path: string, who: Identity) {
   const rel = await ownedPath(deps.db, path, who);
   const row = await listingRow(deps.db, rel);
@@ -417,7 +460,7 @@ export async function documentState(deps: DocDeps, path: string, who: Identity) 
     if (r) refinery = { id: row.refinery_id, status: r.status, archived: !!r.archived_at };
   }
   return {
-    path: rel, listed: !!row, trashed: isTrashed(rel), archived: isArchived(rel), carries_idea: !!idea,
+    id: row?.id ?? null, path: rel, listed: !!row, trashed: isTrashed(rel), archived: isArchived(rel), carries_idea: !!idea,
     refinery, tags: refinery?.archived ? ["refinery archived"] : [],
   };
 }

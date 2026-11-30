@@ -156,7 +156,9 @@ export async function jobs(db: Db, state: string | null, kinds: string[], limit:
               jsonb_build_object('origin', origin,
                                  'query', CASE WHEN o.others THEN '' ELSE left(j.query, 200) END,
                                  'refinery_id', CASE WHEN o.others THEN NULL ELSE j.refinery_id END,
-                                 'phase', progress ->> 'phase', 'error', CASE WHEN o.others THEN NULL ELSE error END) AS detail
+                                 'phase', progress ->> 'phase', 'error', CASE WHEN o.others THEN NULL ELSE error END,
+                                 -- rwr-research-sources: the run's source mode (null = not chosen: an inlet other than Start)
+                                 'sources', j.options ->> 'sources') AS detail
          FROM public.research_jobs j CROSS JOIN LATERAL (SELECT ${FOREIGN_JOB("j", "$3", "$4", adminSeesOwnerless(who))}
                                                                 OR ${STEER_TEXT_HIDDEN("j", "$3", "$5", who)} AS others) o
         WHERE ($1::text IS NULL OR j.status = $1) ORDER BY j.created_at DESC LIMIT $2`,
@@ -180,10 +182,10 @@ export async function jobs(db: Db, state: string | null, kinds: string[], limit:
   if (want("held") && (state === null || state === "held")) {
     const rows = await db.query<{ id: string; created_at: string; updated_at: string; detail: Record<string, unknown> }>(
       `SELECT rus.source_id::text AS id, rus.added_at AS created_at, COALESCE(h.updated_at, rus.added_at) AS updated_at,
-              jsonb_build_object('refinery_id', CASE WHEN ${FOREIGN_IDEA("rus.refinery_id", "$2")} THEN NULL ELSE rus.refinery_id END,
-                                 'title', COALESCE(h.title, '')) AS detail
+              jsonb_build_object('refinery_id', rus.refinery_id, 'title', COALESCE(h.title, '')) AS detail
          FROM public.refinery_user_sources rus LEFT JOIN public.held_sources h ON h.id = rus.source_id
-        WHERE rus.status = 'held' ORDER BY rus.added_at DESC LIMIT $1`,
+        WHERE rus.status = 'held' AND NOT ${FOREIGN_IDEA("rus.refinery_id", "$2")}
+        ORDER BY rus.added_at DESC LIMIT $1`,
       [limit, who.sub],
     );
     out.push(...rows.map((r) => ({ kind: "held", status: "held", state: "current", ...r })));

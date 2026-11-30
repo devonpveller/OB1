@@ -139,6 +139,7 @@ function DanglingVolumes { @((Dk volume ls -q --filter dangling=true | Out-Strin
 $volBefore = DanglingVolumes
 $made = @{ net = $false; containers = @(); images = @(); smokeDir = $null }
 
+$script:wbRole = @{}
 function Start-Db([string]$name) {
   $o = Dk run -d --name $name --label $label --network $net -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain `
     -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
@@ -163,6 +164,10 @@ function Start-Db([string]$name) {
   # The production DB user shape: not a superuser, no BYPASSRLS, a member of service_role.
   $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
   Check ($script:rc -eq 0) "$name has ob_app_memory (non-superuser, service_role member)"
+  # the workbench logs in as ob_workbench, as compose does (slot 480; slot 600's inlet_connections_of is executable by it only)
+  $db = $name
+  . (Join-Path $ct 'ob-workbench-role.ps1')
+  $script:wbRole[$name] = Use-ObWorkbenchRole $appPw
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${name}:/tmp/fixtures.sql"
   # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the LAB switches 470's guards off
   # around this load only and on again right after (the migration has no escape hatch)
@@ -266,15 +271,25 @@ try {
   $made.images += $testTag
 
   # ---------------------------------------------------------------- 4. integration tests
-  Write-Host '[4] database A + src/contracts/integration_test.ts (as ob_app_memory)'
+  Write-Host '[4] database A: src/contracts/integration_test.ts as ob_workbench (the workbench login), src/contracts/library_integration_test.ts as ob_app_memory'
   if (-not (Start-Db $dbA)) { throw 'db A' }
-  # rwr-podcast-audio-api: the fixture podcast archive, READ-ONLY as in production, under the test's mounts root
-  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
+  # Each file runs as the role that does its work in production. integration_test.ts drives the workbench's routes, and
+  # contracts/repo/system.ts writes a setting through admin_setting_write, which slot 730 grants to ob_workbench only (the role Start-Db
+  # set up through ob-workbench-role.ps1). library_integration_test.ts also files a private report's claim (private_report_claim_file /
+  # _edge), a writer of the research service that slot 570's guard allows only to ob_app_memory (or a superuser): as ob_workbench it
+  # fails "private report claims: not for this caller". Neither file asserts anything about the role.
+  # rwr-podcast-audio-api: the fixture podcast archive, READ-ONLY as in production, under the test's mounts root (integration_test.ts's audio tests)
+  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)" `
     -v "$(Join-Path $ct 'podcast-archive'):/tmp/contract-mounts/podcast-archive:ro" `
-    -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts src/contracts/library_integration_test.ts
+    -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'integration-test.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
-  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "integration tests: $($sum.Value)"
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "integration tests (as $($script:wbRole[$dbA].role)): $($sum.Value)"
+  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
+    -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read src/contracts/library_integration_test.ts
+  Save 'library-integration-test.log' $o
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "library integration tests (as ob_app_memory): $($sum.Value)"
   # The triage listing's SQL (openbrain-mcp suggestion-list.ts) over database A (rw-p0b-purge-door,
   # T2-3): one active and one suppressed source; the :wt image's cached deps, offline.
   $k8sDir = Join-Path $ob1 'integrations\kubernetes-deployment'
@@ -326,7 +341,7 @@ try {
   $o = Dk run -d --name $embName --label $label --network $net -v "${ct}:/ct:ro" $tag deno run --allow-net /ct/stub-embed.ts
   if ($script:rc -eq 0) { $made.containers += $embName }
   $o = Dk run -d --name $wbName --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
-    -e "DB_HOST=$dbB" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
+    -e "DB_HOST=$dbB" -e "DB_USER=$($script:wbRole[$dbB].role)" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e OPEN_BRAIN_URL=http://unreachable.invalid `
     -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/tmp/wiki -e WIKI_ASSETS_DIR=/tmp/wiki/assets `
     -e CONTRACT_MOUNTS_ROOT=/mounts -e WORKSPACE_IDENTITY_HEADER=X-Test-Sub -v "$(Join-Path $ob1 'recipes'):/recipes:ro" `
     -v "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro" $tag
@@ -423,14 +438,24 @@ try {
   # isResearchStart skips exactly these two - they act through the research service, which this lab does not run)
   # Expected passing transactions = every 2xx or typed-501 response of every operation the hooks do not skip (Dredd
   # makes one transaction per response example, so an operation with a 200 and a 206 - rwr-podcast-audio-api - is two).
-  # Counted from the document, never a hard-coded +1: a skipped or missing transaction still fails this check.
-  $skipPath = @('/sessions/\{id\}/(steer|cancel)$', '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$',
-    '/private/(claims|jobs)/\{id\}$', '^/workbench/research(/preview)?$', '/flags/\{id\}$')  # flags: GET and PATCH (FLAG_BY_ID)
+  # Counted from the document, never a hard-coded +N: a skipped or missing transaction still fails this check.
+  # Each entry is a path pattern and, when only some of its operations are skipped, their methods.
+  $skipOps = @(
+    @{ re = '/sessions/\{id\}/(steer|cancel)$' },
+    @{ re = '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' },
+    @{ re = '/cleanup/dismissals/\{id\}$' },  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
+    @{ re = '/private/(claims|jobs)/\{id\}$' },  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID)
+    @{ re = '/documents/pending-refs/\{id\}(/place)?$' },  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js)
+    @{ re = '/cast/voices/\{id\}/sample$' },  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js)
+    @{ re = '^/workbench/research(/preview)?$' },  # rwr-research-start-api (isResearchStart in dredd-hooks.js)
+    @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
+    @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
+  )
   $expected = 0; $hookSkipped = 0
   foreach ($p in $docJson.paths.PSObject.Properties) {
-    $skip = $false
-    foreach ($re in $skipPath) { if ($p.Name -match $re) { $skip = $true } }
     foreach ($op in $p.Value.PSObject.Properties) {
+      $skip = $false
+      foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
       if ($skip) { $hookSkipped++; continue }
       $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
     }
@@ -541,7 +566,7 @@ try {
     Check ($script:rc -eq 0) "pre-change workbench $baseTag built from OB1 $BaseSha"
     if ($script:rc -eq 0) { $made.images += $baseTag }
     $o = Dk run -d --name $baseName --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
-      -e "DB_HOST=$dbB" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
+      -e "DB_HOST=$dbB" -e "DB_USER=$($script:wbRole[$dbB].role)" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e OPEN_BRAIN_URL=http://unreachable.invalid `
       -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/tmp/wiki -e WIKI_ASSETS_DIR=/tmp/wiki/assets `
       -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $baseTag
     if ($script:rc -eq 0) { $made.containers += $baseName }

@@ -12,7 +12,9 @@
 //                         proposal (P5b's mechanism), never outside a refinery
 //          -> held        (or failed with a fixed reason; or cancelled while queued / fetching / extracting)
 // The job row is the subject's (owner_sub = the identity seam's subject_sub); the source it holds is
-// shared knowledge in waiting (held is a quality gate, not privacy - 07-MULTI-USER).
+// PRIVATE to that user's idea until it is admitted (operator 2026-11-23, rw-held-owner-scope - this
+// supersedes the 10-28 "held is a quality gate, not privacy" ruling): no other user lists, reads, cites
+// or overwrites it, and an id that is not theirs answers exactly like one that does not exist.
 import type { Db } from "../contracts/db.ts";
 import type { RefineryDeps } from "../documents/refinery.ts";
 import * as refinery from "../documents/refinery.ts";
@@ -21,6 +23,7 @@ import { NotFound, Conflict } from "../contracts/repo/lifecycle.ts";
 import { type Identity, ownerKey } from "../middleware/identity.ts";
 import { fileContentType, type IntakeContentType, isIntakeContentType } from "./content_types.ts";
 import { type IntakeFetch, IntakeFetchError } from "./research_fetch.ts";
+import { readPayload } from "../util/upload_store.ts";
 
 export type Extract = (bytes: Uint8Array, filename: string) => Promise<{ markdown: string; title: string }>;
 
@@ -117,7 +120,8 @@ export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
         input = { title: got.title || job.url, content: got.text, url: job.url, content_type: got.content_type };
       }
     } else {
-      const p = (await db.query<{ filename: string; bytes: Uint8Array }>(`SELECT filename, bytes FROM public.import_job_payloads WHERE job_id = $1`, [jobId]))[0];
+      // read in the upload store's worker: deno-postgres decodes a bytea on the reading thread, ~3 s for 32 MiB
+      const p = await readPayload(jobId);
       if (!p) return void await fail("no_payload");
       const type = fileContentType(p.filename, p.bytes);
       if (!type) return void await fail("unsupported_type");

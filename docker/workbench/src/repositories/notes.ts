@@ -7,6 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
+import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteFileSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -16,6 +17,7 @@ import {
   gitRm,
   vaultCommit,
   vaultCommitPath,
+  vaultDelete,
   vaultExists,
   vaultFolderHistory,
   vaultGitShow,
@@ -68,17 +70,27 @@ async function resolveLinks(rawLinks: string[]): Promise<string[]> {
   return raws.map((r) => map.get(r) ?? r);
 }
 
-async function syncNoteRow(rel: string, content: string): Promise<void> {
+// rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
+// identity). It is named to the database for this ONE statement (ob.page_author, set_config local): slot 570's wiki
+// guard refuses a note only when it carries its AUTHOR's own private-report claim, never another user's - so a note's
+// save (and its presence in search) never depends on whether someone else holds a sentence. Re-syncs with no author
+// (move, trash, restore, recover) name nobody and match nothing; a structured / AI note (writeStructuredNote) names its
+// writer (rw-570-hub-note-scope, the operator's second ruling).
+// rw-note-write-guard (1): `strict` is the structured note's own write - the row's failure (the guard's 42501 above all)
+// is thrown, never swallowed (it used to be logged and the request answered 201 with the file left in the shared vault).
+async function syncNoteRow(rel: string, content: string, authorSub?: string | null, strict = false): Promise<void> {
   try {
     const { slug, title, body, tags, rawLinks } = parseNoteRow(rel, content);
     const links = await resolveLinks(rawLinks);
     await query(
-      `INSERT INTO wiki_pages (slug, page_class, title, body, tags, links, updated_at)
-       VALUES ($1, 'note', $2, $3, $4, $5, now())
+      `WITH who AS (SELECT set_config('ob.page_author', $6, true) AS a)
+       INSERT INTO wiki_pages (slug, page_class, title, body, tags, links, updated_at)
+       SELECT $1, 'note', $2, $3, $4, $5, now() FROM who
        ON CONFLICT (slug) DO UPDATE SET title = $2, body = $3, tags = $4, links = $5, updated_at = now()`,
-      [slug, title, body, JSON.stringify(tags), JSON.stringify(links)],
+      [slug, title, body, JSON.stringify(tags), JSON.stringify(links), authorSub ?? ""],
     );
   } catch (e) {
+    if (strict) throw e;
     console.error("[wiki-pages] note row sync failed (non-fatal):", (e as Error).message);
   }
   await syncNoteReferences(rel, content);
@@ -120,7 +132,7 @@ export async function writeNote(
   notePath: string,
   content: string,
   ifMatch?: string | null,
-  opts?: { commit?: boolean; author?: string },
+  opts?: { commit?: boolean; author?: string; authorSub?: string | null },
 ): Promise<{ hash: string } | { conflict: true; current: string }> {
   const rel = notesRel(notePath);
   if (ifMatch != null && (await vaultExists(rel))) {
@@ -128,12 +140,31 @@ export async function writeNote(
     if (current !== ifMatch) return { conflict: true, current };
   }
   await vaultWrite(rel, content);
-  await syncNoteRow(rel, content);
+  await syncNoteRow(rel, content, opts?.authorSub);
   // Working-draft model (P4.7): autosave writes WITHOUT committing; only an
   // explicit commit (Done / "commit now") records a git revision — authored by
   // the Authelia user. The compile catches any still-uncommitted notes.
   if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
   return { hash: await sha256(content) };
+}
+
+// rw-570-hub-note-scope R5: the structured-note check (util/structured-note-check.ts) asks the database this - the
+// wiki guard's author-only predicate for this writer (slot 575's private_report_claims_note_refused).
+export { StructuredNoteRefused } from "../util/structured-note-check.ts";
+// Test seam (the lab only; production never sets it): forces the PRE-check to answer "not refused" so the lab can prove
+// the check at the row write (askNoteRefused, never forced) catches a claim that appears in between.
+function askNoteRefusedPre(authorSub: string): (slug: string, title: string, body: string) => Promise<boolean | null> {
+  if (Deno.env.get("WORKBENCH_TEST_FORCE_PRECHECK_FALSE") === "1") return () => Promise.resolve(false);
+  return askNoteRefused(authorSub);
+}
+function askNoteRefused(authorSub: string): (slug: string, title: string, body: string) => Promise<boolean | null> {
+  return async (slug, title, body) => {
+    const r = await query<{ refused: boolean | null }>(
+      `SELECT public.private_report_claims_note_refused($1, $2, $3, $4) AS refused`,
+      [authorSub, slug, title, body],
+    );
+    return r[0]?.refused ?? null;
+  };
 }
 
 // Structured / AI-note hand-off (3.3/3.4): write into notes/<notebook-slug>/ with
@@ -146,9 +177,21 @@ export async function writeStructuredNote(input: {
   source?: "user_note" | "ai_note";
   agent?: string;
   chat?: string;
+  // round 2 (operator 2026-11-24): the writer (the request's verified identity) - the row's author for the wiki guard
+  authorSub?: string | null;
 }): Promise<{ path: string; hash: string }> {
+  // attempt 1 (tester): a 200,000-letter name took 85-118 s to refuse; the raw length is capped before any slug work
+  assertRawNoteNamesFit(input.notebook, input.title);
   const nbSlug = slugifyNotebook(input.notebook);
-  const fileSlug = slugifyNotebook(input.title) || "note";
+  // rw-570-hub-note-scope attempt 2 (tester defect): a structured note is NEVER stored at a shared regenerable path.
+  // content/notebooks/<nb>/<nb> is the notebook's HUB (the notebook synthesis owns it; the wiki guard judges it as shared
+  // text, any user's claim): a title that slugifies to the notebook's own slug (any case or punctuation) is stored at
+  // <nb>/<nb>-note instead. Decided from the slugs alone, never from the content, so the same request is stored at the
+  // same path whatever its text - the hub shape can never answer differently for another user's sentence.
+  const fileSlug = structuredNoteFileSlug(nbSlug, slugifyNotebook(input.title) || "note");
+  // rw-note-write-guard (3): a name whose slug makes a file name the OS rejects is refused 422 first, before any check
+  // or write, from the slugs alone (the same answer for every user).
+  assertNoteNamesFit(nbSlug, fileSlug);
   // Layout (operator-chosen): AI-generated content (from external inlets) lives
   // on the wiki/AI side under content/notebooks/<notebook>/ so it propagates;
   // user notes live under notes/notebooks/<notebook>/ (#4/#5). They never mix.
@@ -157,7 +200,7 @@ export async function writeStructuredNote(input: {
   const fm = [
     "---",
     `title: ${JSON.stringify(input.title)}`,
-    `source: ${input.source ?? "ai_note"}`,
+    `source: ${isNoteSource(input.source) ? input.source : "ai_note"}`,
     ...(input.agent ? [`agent: ${JSON.stringify(input.agent)}`] : []),
     ...(input.chat ? [`chat: ${JSON.stringify(input.chat)}`] : []),
     `notebook: ${JSON.stringify(input.notebook)}`,
@@ -166,9 +209,48 @@ export async function writeStructuredNote(input: {
     "",
   ].join("\n");
   const body = fm + input.content + "\n";
-  await vaultWrite(rel, body);
-  await syncNoteRow(rel, body);
-  await vaultCommit(`ai-note: write ${rel}`);
+  // rw-570-hub-note-scope R5 (operator 2026-11-24): this note goes to the SHARED wiki (content/notebooks/...), so one
+  // whose text carries one of its WRITER's own private-report claim sentences is refused BEFORE anything is written (no
+  // vault file, no wiki_pages row). The database judges the row exactly as slot 570's wiki guard does with the same
+  // author (slot 575's private_report_claims_note_refused); an unanswered check refuses too (fail closed).
+  // Round 2 (the operator's second ruling): only the WRITER's own private-report claims refuse the note; a sentence
+  // that is only in another user's report is saved and served (the row names its author, so the guard judges it
+  // author-only too - no refusal, no silent withhold, no existence signal).
+  // Attempt 2 (tester F1) + attempt 3 (tester Case 6): two views, refused when either carries the writer's own
+  // sentence - the ROW exactly as the guard will judge it (slug, title, body: a sentence split across title and
+  // content is caught as the guard would catch it) and the WHOLE file the vault would hold (the frontmatter's agent,
+  // chat and notebook lines too: the vault file is the shared page).
+  const row = parseNoteRow(rel, body);
+  // rw-note-write-guard (1)+(2): the views now include agent beside the content; the check is made again at the row
+  // write (never the test seam) and a refusal there - or the guard's own 42501 - removes the vault file (the path's
+  // previous content is put back when it had one) and fails the request 422 / 503: no row, no commit.
+  const views = structuredNoteViews({ slug: row.slug, title: row.title, body: row.body }, body, {
+    title: input.title,
+    agent: input.agent,
+    chat: input.chat,
+    notebook: input.notebook,
+    content: input.content,
+  });
+  // attempt 1 (tester, race R2): one writer at a time per path - read-previous, write, re-check, row, undo and commit are
+  // one critical section, so a refused write's undo can never take another request's saved file out; and the undo is
+  // compare-and-restore (it touches the path only while it still holds THIS request's bytes).
+  await withPathLock(rel, async () => {
+    const had = await vaultExists(rel);
+    const before = had ? await vaultRead(rel) : null;
+    await writeGuardedStructuredNote({
+      views,
+      ask: askNoteRefusedPre(input.authorSub ?? ""),
+      askAtWrite: askNoteRefused(input.authorSub ?? ""),
+      writeFile: async () => { await vaultWrite(rel, body); },
+      writeRow: () => syncNoteRow(rel, body, input.authorSub, true),
+      undoFile: async () => {
+        if (!(await vaultExists(rel)) || (await vaultRead(rel)) !== body) return; // not ours any more: leave it
+        if (before !== null) await vaultWrite(rel, before);
+        else await vaultDelete(rel);
+      },
+    });
+    await vaultCommit(`ai-note: write ${rel}`);
+  });
   return { path: rel, hash: await sha256(body) };
 }
 

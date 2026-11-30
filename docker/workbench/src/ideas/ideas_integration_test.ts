@@ -376,6 +376,52 @@ t("I9b: archiving a PROMOTED refinery and reopening it restores the promotion (t
   assertEquals((await ideaRow(id)).status, "promoted");
 });
 
+t("I9c (fix round 2): a PROMOTED refinery comes back 'promoted' through every route that reopens it - refinery open, start-refinery, the unarchive door - with one line each", async () => {
+  for (const route of ["open", "start", "unarchive"]) {
+    const id = await captured(sub(A), `promoted-${route} ${rnd()}`);
+    const s = await call("POST", "/workbench/documents/seed", { idea_id: id });
+    assertEquals(s.status, 201, s.text);
+    let path = s.json.path as string;
+    if (route === "unarchive") {
+      const ar = await call("POST", "/workbench/documents/archive", { path });
+      assertEquals(ar.status, 200, ar.text);
+      path = ar.json.archived as string;
+    } else {
+      assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).status, 200);
+    }
+    assertEquals((await ideaRow(id)).status, "archived", route);
+    const o = await call("POST", route === "unarchive" ? "/workbench/documents/unarchive" : `/workbench/documents/refinery/${route}`, { path });
+    assertEquals(o.status, 200, `${route}: ${o.text}`);
+    assertEquals((await ideaRow(id)).status, "promoted", `${route}: the state it was archived from`);
+    assertEquals((await reopenedFor(sub(A), id)).length, 1, `${route}: one line`);
+  }
+});
+
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+t("TX10 (race, from the attempt-2 tester): start-refinery racing an archived refinery - start||start, start||open, start||by-id, staggered - writes one line and says reopened once", async () => {
+  const bad: string[] = [];
+  const offs = [0, 0, 2, 5, 10, 20, 0, 3];
+  for (const kind of ["start-start", "start-open", "start-byid"]) {
+    for (let i = 0; i < 8; i++) {
+      const { path, id } = await docRefinery(A, `tx10 ${kind} ${rnd()}`);
+      assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).json.archived, true);
+      const startC = () => call("POST", "/workbench/documents/refinery/start", { path });
+      const other = kind === "start-start" ? startC : kind === "start-open"
+        ? () => call("POST", "/workbench/documents/refinery/open", { path }) : () => call("POST", `/workbench/ideas/${id}/reopen`, {});
+      const rs = await Promise.all([startC(), sleepMs(offs[i]).then(other)]);
+      const n = (await reopenedFor(sub(A), id)).length;
+      const trues = rs.filter((r) => r.status === 200 && r.json.reopened === true).length;
+      const byIdWon = kind === "start-byid" && rs[1].status === 200;
+      const okTrue = kind === "start-byid" ? trues + (byIdWon ? 1 : 0) === 1 : trues === 1;
+      if (n !== 1 || !okTrue || rs[0].status !== 200 || (kind !== "start-byid" && rs[1].status !== 200)) {
+        bad.push(`${kind} r${i}: ${n} lines ${rs.map((r) => `${r.status}/${r.json.reopened}`).join(" ")}`);
+      }
+      assertEquals((await ideaRow(id)).status !== "archived", true, "idea is open afterwards");
+    }
+  }
+  assertEquals(bad, []);
+});
+
 // ── acceptance 4: the user source list ───────────────────────────────────────────────────────────────────
 t("I10: every user-added source is listed with its fold status, scoped corroboration and found_via trail; a held one goes with no tombstone", async () => {
   const { path, id } = await docRefinery(A, `sources ${rnd()}`);
@@ -722,4 +768,747 @@ t("I18 (rw-boundary-ideas round 2): a 'dossier delivered' event (entity idea:<id
   // and the lane (no identity header): the shared default subject reads none of it either
   const lane = await read({});
   assertEquals(lane.text.includes(id), false, "the lane reads no event naming A's idea");
+});
+
+// ── rwr-idea-capture-api: POST /workbench/ideas - an idea written down in the workbench ───────────────────────────────
+// Each case maps to an acceptance line of the anchor (C1 privacy, C2/C3 the schedule, C4 the owner, C5 the research
+// path, C6 the two-identity sweep incl. counts and error bodies). Red before this item: the route does not exist (404).
+const capture = (b: unknown, who: Record<string, string> = A) => call("POST", "/workbench/ideas", b, who);
+const markerCount = async (m: string) => (await sql<{ n: number }>(
+  `SELECT ((SELECT count(*) FROM public.thoughts WHERE content LIKE '%' || $1 || '%' OR metadata::text LIKE '%' || $1 || '%')
+         + (SELECT count(*) FROM public.thought_entities WHERE evidence::text LIKE '%' || $1 || '%')
+         + (SELECT count(*) FROM public.sources WHERE content LIKE '%' || $1 || '%' OR title LIKE '%' || $1 || '%')
+         + (SELECT count(*) FROM public.source_chunks WHERE content LIKE '%' || $1 || '%'))::int AS n`, [m]))[0].n;
+
+t("C1 (acceptance 1): a captured idea is invisible to B, to shared search and to the ops corpus - planted marker", async () => {
+  const mk = { title: `CapTitle${rnd()}`, body: `CapBody${rnd()}` };
+  const r = await capture({ title: mk.title, summary: `my idea ${mk.body}` });
+  assertEquals(r.status, 201, r.text);
+  const id = r.json.idea_id as string;
+  assertEquals((await sql<{ owner_sub: string }>(`SELECT owner_sub FROM public.ideas WHERE id = $1`, [id]))[0].owner_sub, sub(A));
+  // the ops corpus (the shared thought corpus, its entity evidence) and the shared knowledge tables: no marker at all
+  for (const m of Object.values(mk)) assertEquals(await markerCount(m), 0, `a shared table carries ${m}`);
+  // the app role (the generic MCP lane) finds no thought of it either
+  for (const m of Object.values(mk)) {
+    assertEquals((await asApp<{ n: number }>(`SELECT count(*)::int AS n FROM public.thoughts WHERE content LIKE '%' || $1 || '%'`, [m]))[0].n, 0);
+  }
+  // shared search, as B and as A (the search reads shared knowledge only)
+  for (const who of [A, B]) {
+    for (const m of Object.values(mk)) {
+      const s = await call("GET", `/workbench/contract/search?q=${encodeURIComponent(m)}&kinds=page,claim,source`, undefined, who);
+      assertEquals(s.status, 200, s.text);
+      assert(!JSON.stringify(s.json.results ?? []).includes(m), `search results carry ${m}`);
+    }
+  }
+  // B: not in the ideas list, the idea by id, the bell, the sessions or jobs reads, the rooms
+  const reads = ["/workbench/contract/ideas?limit=200", `/workbench/contract/ideas/${id}`, "/workbench/contract/notifications",
+    "/workbench/contract/sessions", "/workbench/contract/jobs", "/workbench/jobs", "/workbench/rooms"];
+  for (const p of reads) {
+    const b = await call("GET", p, undefined, B);
+    for (const m of [id, ...Object.values(mk)]) assert(!b.text.includes(m), `B's ${p} carries ${m === id ? "the idea id" : m}`);
+  }
+  // A reads it back
+  const own = await idea(id);
+  assertEquals(own.status, 200, own.text);
+  assert(own.text.includes(mk.body) && own.text.includes(mk.title));
+});
+
+const handbacks = async (id: string) => await sql<{ state: string; purpose: string; owner_sub: string; inlet_revision: number }>(
+  `SELECT state, purpose, owner_sub, inlet_revision FROM public.research_handbacks WHERE inlet_kind = 'idea' AND inlet_id = $1`, [id]);
+
+t("C2 (acceptance 2): with no schedule (immediate, the default) research is queued at capture as a private hand-back on revision 1 (slot 580)", async () => {
+  const r = await capture({ summary: `immediate ${rnd()}` });
+  assertEquals(r.status, 201, r.text);
+  assertEquals([r.json.research.mode, r.json.research.queued, r.json.research.next_start], ["immediate", true, null]);
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_jobs WHERE refinery_id = $1`, [r.json.idea_id]))[0].n, 0, "no job before the boundary forms the question");
+  const hb = await handbacks(r.json.idea_id);
+  assertEquals(hb.map((h) => [h.state, h.purpose, h.owner_sub, h.inlet_revision]), [["pending", "idea-research", sub(A), 1]]);
+  assertEquals((await sql<{ h: string }>(`SELECT metadata->>'research_handback' AS h FROM public.idea_revisions WHERE idea_id = $1 AND revision = 1`, [r.json.idea_id]))[0].h !== null, true);
+});
+
+t("C3 (acceptance 2): a daily schedule holds research until the scheduled time, then the drain queues its hand-back once", async () => {
+  const C = { "X-Test-Sub": `ideas-c-${rnd()}` };
+  const at = new Date(Date.now() + 3 * 3600_000); // three hours from now, UTC
+  const hhmm = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+  const s = await call("PUT", "/workbench/idea-schedule", { mode: "daily", at_time: hhmm, tz: "UTC" }, C);
+  assertEquals(s.status, 200, s.text);
+  const r = await capture({ summary: `scheduled ${rnd()}` }, C);
+  assertEquals(r.status, 201, r.text);
+  assertEquals([r.json.research.mode, r.json.research.queued, r.json.research.job_id], ["daily", false, null]);
+  assertNotEquals(r.json.research.next_start, null);
+  const id = r.json.idea_id as string;
+  assertEquals((await handbacks(id)).length, 0, "nothing queued before the scheduled time");
+  await sql(`SELECT public.idea_schedule_drain(now())`);
+  assertEquals((await handbacks(id)).length, 0, "a drain before the time queues nothing");
+  await sql(`SELECT public.idea_schedule_drain($1::timestamptz + interval '1 minute')`, [r.json.research.next_start]);
+  assertEquals((await handbacks(id)).length, 1, "the drain after the time queues it");
+  await sql(`SELECT public.idea_schedule_drain($1::timestamptz + interval '2 minutes')`, [r.json.research.next_start]);
+  assertEquals((await handbacks(id)).length, 1, "once");
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_jobs WHERE refinery_id = $1`, [id]))[0].n, 0, "still no job: the boundary forms it");
+});
+
+t("C4 (acceptance 3): the idea is created only for the calling identity; a body naming another owner is refused and writes nothing", async () => {
+  const mk = `OwnerProbe${rnd()}`;
+  const before = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.ideas`))[0].n;
+  for (const f of ["owner_sub", "owner", "sub", "user", "actor_sub", "subject_sub"]) {
+    const r = await capture({ summary: `${mk} ${f}`, [f]: sub(B) });
+    assertEquals(r.status, 400, `${f}: ${r.text}`);
+  }
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.ideas`))[0].n, before, "no idea was written");
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.ideas WHERE summary LIKE '%' || $1 || '%'`, [mk]))[0].n, 0);
+  // the identity comes from the seam (the lab's header), never the body: A's call is A's idea, B's call is B's
+  const ra = await capture({ summary: `${mk} A` }), rb = await capture({ summary: `${mk} B` }, B);
+  const owners = await sql<{ id: string; owner_sub: string; actor_sub: string }>(
+    `SELECT id::text AS id, owner_sub, actor_sub FROM public.ideas WHERE id = ANY($1::uuid[])`, [[ra.json.idea_id, rb.json.idea_id]]);
+  assertEquals(new Map(owners.map((o) => [o.id, [o.owner_sub, o.actor_sub]])), new Map([[ra.json.idea_id, [sub(A), sub(A)]], [rb.json.idea_id, [sub(B), sub(B)]]]));
+});
+
+t("C5 (acceptance 4): its research goes through the one idea hand-back path (PD0b), exactly as capture_idea's - no job, no corpus thought", async () => {
+  const text = `queue path ${rnd()}`;
+  const viaRoute = await capture({ title: "Same", summary: text });
+  assertEquals(viaRoute.status, 201, viaRoute.text);
+  const viaMcp = await captured(sub(A), "Same", text);
+  const shape = async (id: string) => ({
+    hb: (await handbacks(id)).map((h) => [h.state, h.purpose, h.owner_sub, h.inlet_revision]),
+    jobs: (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_jobs WHERE refinery_id = $1`, [id]))[0].n,
+  });
+  const a = await shape(viaRoute.json.idea_id), b = await shape(viaMcp);
+  assertEquals(a, b, "the same hand-back, the same (zero) jobs");
+  assertEquals(a.hb.length, 1);
+  assertEquals(await markerCount(text), 0);
+});
+
+t("C6 (acceptance 5, two identities): B never learns of A's captured idea - lists, counts, nested fields, and a refusal identical to a missing row", async () => {
+  const listB = async () => await call("GET", "/workbench/contract/ideas?limit=200", undefined, B);
+  const before = await listB();
+  assertEquals(before.status, 200, before.text);
+  const mk = `TwoId${rnd()}`;
+  const r = await capture({ title: `T ${mk}`, summary: `S ${mk}` });
+  assertEquals(r.status, 201, r.text);
+  const id = r.json.idea_id as string;
+  const after = await listB();
+  assertEquals(after.json.ideas.length, before.json.ideas.length, "B's count does not move");
+  assertEquals(after.text, before.text, "B's list is byte-identical");
+  const missing = crypto.randomUUID();
+  for (const [m, p, b] of [
+    ["GET", "/workbench/contract/ideas/{}", undefined],
+    ["POST", "/workbench/ideas/{}/edit", { summary: "B was here" }],
+    ["POST", "/workbench/ideas/{}/research-now", {}],
+    ["PUT", "/workbench/ideas/{}/draft", { text: "B was here" }],
+    ["POST", "/workbench/idea-schedule/research-now/{}", {}],
+    ["POST", "/workbench/ideas/{}/archive", {}],
+    ["POST", "/workbench/ideas/{}/reopen", {}],
+  ] as const) {
+    const real = await call(m, p.replace("{}", id), b, B), none = await call(m, p.replace("{}", missing), b, B);
+    assertEquals([real.status, real.text], [none.status, none.text.replaceAll(missing, id)], `${m} ${p}: A's idea reads like a missing one`);
+    assert(!real.text.includes(mk));
+  }
+  // B's own capture answer carries nothing of A's
+  const rb = await capture({ summary: `B's own ${rnd()}` }, B);
+  assertEquals(rb.status, 201, rb.text);
+  assert(!rb.text.includes(id) && !rb.text.includes(mk));
+  assertEquals((await ideaRow(id)).current_revision, 1, "B's attempts changed nothing");
+});
+
+// ── rw-held-owner-scope (operator 2026-11-23): a held source is PRIVATE to its owner until admitted ────────
+// Two real identities (the lab's X-Test-Sub seam), a real database. A holds a source whose title, url and text
+// carry unique tokens; B, signed in as another user, gets exactly the answer a missing id gets on every route that
+// takes a held id (same status, same body, same error text), and nothing B receives anywhere carries A's tokens.
+// The owner's own reads still work, and B adding A's URL never touches A's row.
+const D = "/workbench/documents";
+const uid = rnd;
+t("rw-held-owner-scope: another user's held source answers exactly like a missing one on every route; the owner's reads still work", async () => {
+  const tok = () => uid().replace(/-/g, "");
+  const urlTok = `UrlTok${tok()}`;
+  const T = { title: `HeldTitleTok${tok()}`, url: `https://example.org/heldurl/${urlTok}`, body: `HeldBodyTok${tok()}` };
+  const content = `${T.body} first sentence of A's private held text. Second sentence stays private too.`;
+  const A = { "X-Test-Sub": `held-a-${uid()}` };
+  const Bh = { "X-Test-Sub": `held-b-${uid()}` };
+  const mk = async (h: Record<string, string>, title: string) => {
+    const made = await call("POST", D, { title, body: "", idea: `held scope idea ${uid()}` }, h);
+    assertEquals(made.status, 201, made.text);
+    const st = await call("POST", `${D}/refinery/start`, { path: made.json.path }, h);
+    assertEquals(st.status, 200, st.text);
+    return { path: made.json.path as string, rid: st.json.refinery_id as string };
+  };
+  const a = await mk(A, `Held A ${uid()}`);
+  const b = await mk(Bh, `Held B ${uid()}`);
+  const addA = await call("POST", `${D}/user-sources`, { path: a.path, title: T.title, url: T.url, content }, A);
+  assertEquals(addA.status, 201, addA.text);
+  const hid = addA.json.source.source_id as string;
+  const addB = await call("POST", `${D}/user-sources`, { path: b.path, title: `B own held ${uid()}`, content: "B's own held text to cite." }, Bh);
+  assertEquals(addB.status, 201, addB.text);
+  const bOwn = addB.json.source.source_id as string;
+  const heldRow = async () => (await sql(
+    `SELECT id::text AS id, refinery_id::text AS refinery_id, url, title, content, content_hash, revision, updated_at::text AS updated_at,
+            (SELECT count(*)::int FROM public.held_source_chunks c WHERE c.held_source_id = h.id) AS chunks
+       FROM public.held_sources h WHERE h.id = $1`, [hid],
+  ))[0];
+  const aBefore = JSON.stringify(await heldRow());
+
+  const seen: string[] = []; // every response B gets, searched for A's tokens
+  const hasTok = (s: string) => [T.title, urlTok, T.body].some((x) => s.includes(x));
+  const miss = crypto.randomUUID();
+  const norm = (s: string, id: string) => s.split(id).join("<ID>");
+  // B asks about `id` and about a missing id: the status and the body must be the same, character for character
+  // (the id the caller sent is the only thing allowed to differ)
+  const asMissing = async (label: string, run: (id: string) => Promise<{ status: number; text: string }>) => {
+    const real = await run(hid), none = await run(miss);
+    seen.push(real.text);
+    assertEquals(real.status, none.status, `${label}: status of a foreign held id vs a missing one: ${real.text}`);
+    assertEquals(norm(real.text, hid), norm(none.text, miss), `${label}: body of a foreign held id vs a missing one`);
+    assert(!hasTok(real.text), `${label}: carries A's text: ${real.text}`);
+  };
+  const C = "/workbench/contract";
+  const sel = { quote: { exact: T.body, prefix: "", suffix: " first sentence" }, position: { start: 0, end: T.body.length } };
+  await asMissing("GET /references/{id}", (id) => call("GET", `${C}/references/${id}`, undefined, Bh));
+  await asMissing("GET /chunks/{id}:0/context", (id) => call("GET", `${C}/chunks/${id}:0/context?window=3`, undefined, Bh));
+  await asMissing("GET /sources/{id}/quality", (id) => call("GET", `${C}/sources/${id}/quality`, undefined, Bh));
+  await asMissing("GET /sources/{id}/dependence", (id) => call("GET", `${C}/sources/${id}/dependence`, undefined, Bh));
+  await asMissing("POST /diff-check (bare pin)", (id) => call("POST", `${C}/diff-check`, { references: [{ source_id: id, revision: 1, chunk_idx: 0 }] }, Bh));
+  await asMissing("POST /contract/references (a reference to the held id)", (id) =>
+    call("POST", `${C}/references`, { source_id: id, provenance: "user", selectors: sel, holder: { kind: "user_document", ref: b.path } }, Bh));
+  await asMissing("POST /documents/references (whole source: the quote would come from A's text)", (id) =>
+    call("POST", `${D}/references`, { path: b.path, source_id: id, exact: "", form: "chip" }, Bh));
+  await asMissing("POST /documents/references (a quote: the substring oracle)", (id) =>
+    call("POST", `${D}/references`, { path: b.path, source_id: id, exact: T.body, form: "added" }, Bh));
+  await asMissing("GET /documents/user-sources/{id}/locate", (id) => call("GET", `${D}/user-sources/${id}/locate`, undefined, Bh));
+  await asMissing("POST /documents/user-sources/{id}/replace (a foreign id is never refetched or rewritten)", (id) =>
+    call("POST", `${D}/user-sources/${id}/replace`, { path: b.path, content: "B overwrites A" }, Bh));
+  await asMissing("DELETE /documents/user-sources/{id}", (id) =>
+    call("DELETE", `${D}/user-sources/${id}?refinery_id=${b.rid}`, undefined, Bh));
+  // the jobs list: A's held source is not in B's list (id, title and tokens absent); B's own is
+  const jobs = await call("GET", `${C}/jobs?kinds=held&limit=500`, undefined, Bh);
+  seen.push(jobs.text);
+  assertEquals(jobs.status, 200, jobs.text);
+  assert(!jobs.json.jobs.some((j: any) => j.id === hid), "B's held list names A's held source");
+  assert(jobs.json.jobs.some((j: any) => j.id === bOwn), "B's held list still names B's own");
+  assert(!hasTok(jobs.text) && !jobs.text.includes(hid), "B's held list carries A's id or text");
+  // a document of B's that LINKS A's held id places no reference record (a link to nothing stays a live link)
+  const cur = await call("GET", `${D}/file?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+  const linked = await call("PUT", `${D}/file?path=${encodeURIComponent(b.path)}`,
+    { content: `${cur.json.content}\nLinks to [[source:${hid}|a private source]].\n`, if_match: cur.json.hash }, Bh);
+  assertEquals(linked.status, 200, linked.text);
+  assertEquals((await sql(`SELECT 1 FROM public.reference_records WHERE source_id = $1`, [hid])).length, 0, "a reference record points at A's held source");
+  // a record that predates this fix (planted: B's document holds a record pointing at A's held id) shows nothing of A's
+  const rec = (await sql<{ id: string }>(
+    `INSERT INTO public.reference_records (source_id, scope, selectors, provenance, pinned_revision, chunk_idx, created_by)
+     VALUES ($1, 'source', '{"quote":{"exact":"x","prefix":"","suffix":""},"position":{"start":0,"end":1}}'::jsonb, 'user', 1, 0, 'planted') RETURNING id::text AS id`, [hid],
+  ))[0].id;
+  await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number)
+             VALUES ('user_document', $1, $2, $3, 'added', 0, 1)`, [b.path, rec, hid]);
+  try {
+    const viaRec = await call("GET", `${C}/references/${rec}`, undefined, Bh);
+    seen.push(viaRec.text);
+    assert(!hasTok(viaRec.text), `a record pointing at A's held id shows A's text: ${viaRec.text}`);
+    assertEquals(viaRec.json.held ?? null, null, `a record pointing at A's held id carries a held block: ${viaRec.text}`);
+    const diffRec = await call("POST", `${C}/diff-check`, { references: [{ reference_id: rec }] }, Bh);
+    seen.push(diffRec.text);
+    assertEquals(diffRec.json.results?.[0]?.lifecycle ?? null, null, `diff-check of that record names A's source state: ${diffRec.text}`);
+    const panel = await call("GET", `${D}/references?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+    seen.push(panel.text);
+    assertEquals(panel.status, 200, panel.text);
+    assert(!hasTok(panel.text), `the references list titles B's reference with A's title: ${panel.text}`);
+  } finally {
+    await sql(`DELETE FROM public.reference_holders WHERE reference_id = $1`, [rec]);
+    await sql(`DELETE FROM public.reference_records WHERE id = $1`, [rec]);
+  }
+
+  // dedupe: B adds A's URL: B gets a held row of B's own and A's row is untouched, byte for byte
+  // (B sent A's URL itself, so B's own row naturally carries it: this response is not searched for A's tokens)
+  const dup = await call("POST", `${D}/user-sources`, { path: b.path, title: `B's own take ${uid()}`, url: T.url, content: "B's different content for the same link" }, Bh);
+  assertEquals(dup.status, 201, dup.text);
+  assertNotEquals(dup.json.source.source_id, hid, "B was handed A's held id");
+  assert(!dup.json.deduped, "B's add was deduped onto A's row");
+  assertEquals(JSON.stringify(await heldRow()), aBefore, "A's held row changed after B added A's URL with other content");
+  assertEquals((await sql<{ r: string }>(`SELECT refinery_id::text AS r FROM public.held_sources WHERE id = $1`, [dup.json.source.source_id]))[0].r, b.rid, "the new row belongs to B's refinery");
+  // B adds the very same content under the same URL: still a row of B's own, A's untouched
+  const same = await call("POST", `${D}/user-sources`, { path: b.path, title: T.title, url: T.url, content }, Bh);
+  assertEquals(same.status, 201, same.text);
+  assertNotEquals(same.json.source.source_id, hid, "B was handed A's held id for identical content");
+  assertEquals(JSON.stringify(await heldRow()), aBefore, "A's held row changed after B added identical content");
+
+  // nothing B received on the routes above carries A's title, url or text
+  for (const s of seen) assert(!hasTok(s), `a response to B carries A's tokens: ${s.slice(0, 300)}`);
+
+  // the owner: A's own reads, citations and re-add still work
+  const ownRef = await call("GET", `${C}/references/${hid}`, undefined, A);
+  assertEquals(ownRef.status, 200, ownRef.text);
+  assertEquals(ownRef.json.held.title, T.title);
+  assertEquals(ownRef.json.held.url, T.url);
+  assert(ownRef.json.held.excerpt.includes(T.body), "the owner reads the excerpt");
+  assertEquals(ownRef.json.held.refinery_id, a.rid, "the owner reads which idea holds it");
+  const ownChunk = await call("GET", `${C}/chunks/${hid}:0/context`, undefined, A);
+  assertEquals(ownChunk.status, 200, ownChunk.text);
+  assert(ownChunk.json.chunks.some((c: any) => c.content.includes(T.body)), "the owner reads the chunk text");
+  assertEquals((await call("GET", `${C}/sources/${hid}/quality`, undefined, A)).status, 200);
+  const ownDep = await call("GET", `${C}/sources/${hid}/dependence`, undefined, A);
+  assertEquals([ownDep.status, ownDep.json.lifecycle], [200, "held"]);
+  const ownDiff = await call("POST", `${C}/diff-check`, { references: [{ source_id: hid, revision: 1, chunk_idx: 0 }] }, A);
+  assertEquals(ownDiff.json.results[0].lifecycle, "held", ownDiff.text);
+  const ownJobs = await call("GET", `${C}/jobs?kinds=held&limit=500`, undefined, A);
+  assert(ownJobs.json.jobs.some((j: any) => j.id === hid && j.detail.title === T.title), "the owner's held list names the source and its title");
+  const cite = await call("POST", `${D}/references`, { path: a.path, source_id: hid, exact: "", form: "chip" }, A);
+  assertEquals(cite.status, 201, cite.text);
+  const ownPanel = await call("GET", `${D}/references?path=${encodeURIComponent(a.path)}`, undefined, A);
+  assert(ownPanel.json.references.some((r: any) => r.source_id === hid && r.title === T.title), "the owner's panel titles it");
+  const again = await call("POST", `${D}/user-sources`, { path: a.path, title: T.title, url: T.url, content }, A);
+  assertEquals(again.status, 201, again.text);
+  assertEquals(again.json.source.source_id, hid, "the owner adding the same link again reuses the owner's own row");
+  assert(again.json.deduped, "an own re-add is still deduped");
+});
+
+// ── rw-held-owner-scope round 2 (tester F1/F2): a reference RECORD that targets another user's held source ──
+// The record carries the source id and a quote of the held text, so it is part of the held source: for any
+// other user it is a MISSING record on every path (read, diff-check, re-pin), whether the owner placed it through
+// the routes (a) or it predates the fix and was written straight into the table (b). The owner reads it as before (c).
+t("rw-held-owner-scope round 2: a reference record on another user's held source answers exactly like a missing record", async () => {
+  const tok = () => uid().replace(/-/g, "");
+  const body = `RecHeldTok${tok()}`;
+  const content = `${body} is the first private sentence of A's held text. A second private sentence.`;
+  const A = { "X-Test-Sub": `rec-a-${uid()}` };
+  const Bh = { "X-Test-Sub": `rec-b-${uid()}` };
+  const mk = async (h: Record<string, string>, title: string) => {
+    const made = await call("POST", D, { title, body: "", idea: `rec scope idea ${uid()}` }, h);
+    assertEquals(made.status, 201, made.text);
+    const st = await call("POST", `${D}/refinery/start`, { path: made.json.path }, h);
+    assertEquals(st.status, 200, st.text);
+    return { path: made.json.path as string, rid: st.json.refinery_id as string };
+  };
+  const a = await mk(A, `Rec A ${uid()}`);
+  const b = await mk(Bh, `Rec B ${uid()}`);
+  const add = await call("POST", `${D}/user-sources`, { path: a.path, title: `RecHeldTitle${tok()}`, content }, A);
+  assertEquals(add.status, 201, add.text);
+  const hid = add.json.source.source_id as string;
+  const C = "/workbench/contract";
+  const reads = (id: string) => [
+    ["GET /references/{id}", () => call("GET", `${C}/references/${id}`, undefined, Bh)],
+    ["POST /diff-check {reference_id}", () => call("POST", `${C}/diff-check`, { references: [{ reference_id: id }] }, Bh)],
+    ["POST /documents/references/{id}/repin", () => call("POST", `${D}/references/${id}/repin?path=${encodeURIComponent(b.path)}`, undefined, Bh)],
+  ] as [string, () => Promise<{ status: number; text: string }>][];
+  const norm = (s: string, id: string) => s.split(id).join("<ID>");
+  const sameAsMissing = async (what: string, id: string) => {
+    const miss = crypto.randomUUID();
+    const real = reads(id), none = reads(miss);
+    for (let i = 0; i < real.length; i++) {
+      const [label, run] = real[i];
+      const x = await run(), y = await none[i][1]();
+      assertEquals(x.status, y.status, `${what} ${label}: status ${x.status} vs a missing record's ${y.status}: ${x.text}`);
+      assertEquals(norm(x.text, id), norm(y.text, miss), `${what} ${label}: body differs from a missing record's`);
+      assert(!x.text.includes(body) && !x.text.includes(hid), `${what} ${label}: carries A's text or held id: ${x.text}`);
+    }
+  };
+  // (a) A cites A's own held source: a real record R
+  const cite = await call("POST", `${D}/references`, { path: a.path, source_id: hid, exact: body, form: "chip" }, A);
+  assertEquals(cite.status, 201, cite.text);
+  const R = cite.json.record.id as string;
+  assertEquals((await sql<{ e: string }>(`SELECT selectors #>> '{quote,exact}' AS e FROM public.reference_records WHERE id = $1`, [R]))[0].e, body, "the record carries A's quote");
+  await sameAsMissing("(a) A's real record,", R);
+  // (b) a record that predates the fix: B's own document, A's held id, A's text in the selectors
+  const legacy = (await sql<{ id: string }>(
+    `INSERT INTO public.reference_records (source_id, scope, selectors, provenance, pinned_revision, chunk_idx, created_by)
+     VALUES ($1, 'span', $2::jsonb, 'user', 1, 0, 'legacy') RETURNING id::text AS id`,
+    [hid, JSON.stringify({ quote: { exact: body, prefix: "", suffix: " is the first" }, position: { start: 0, end: body.length } })],
+  ))[0].id;
+  await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number)
+             VALUES ('user_document', $1, $2, $3, 'added', 0, 1)`, [b.path, legacy, hid]);
+  try {
+    await sameAsMissing("(b) a legacy record in B's document,", legacy);
+    const panel = await call("GET", `${D}/references?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+    assertEquals(panel.status, 200, panel.text);
+    assert(!panel.text.includes(body), `B's panel carries A's text: ${panel.text}`);
+  } finally {
+    await sql(`DELETE FROM public.reference_holders WHERE reference_id = $1`, [legacy]);
+    await sql(`DELETE FROM public.reference_records WHERE id = $1`, [legacy]);
+  }
+  // a chip of A's record pasted into B's document is not held there (the record is missing for B)
+  const cur = await call("GET", `${D}/file?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+  const pasted = await call("PUT", `${D}/file?path=${encodeURIComponent(b.path)}`,
+    { content: `${cur.json.content}\n[@ref:${R}]\n`, if_match: cur.json.hash }, Bh);
+  assert(pasted.status === 200 || pasted.status === 400 || pasted.status === 409, pasted.text);
+  assertEquals((await sql(`SELECT 1 FROM public.reference_holders WHERE reference_id = $1 AND holder_ref = $2`, [R, b.path])).length, 0, "B's document came to hold A's record");
+  // (c) the owner reads R as before
+  const own = await call("GET", `${C}/references/${R}`, undefined, A);
+  assertEquals(own.status, 200, own.text);
+  assertEquals(own.json.record.source_id, hid);
+  assertEquals(own.json.record.selectors.quote.exact, body);
+  assertEquals(own.json.held.refinery_id, a.rid);
+  const ownDiff = await call("POST", `${C}/diff-check`, { references: [{ reference_id: R }] }, A);
+  assertEquals([ownDiff.status, ownDiff.json.results[0].lifecycle], [200, "held"], ownDiff.text);
+});
+
+// -- rwr-idea-archive-api: archive / reopen an idea by its own id ------------------------------------------------
+const archivedFrom = async (id: string) =>
+  (await sql<{ a: Date | null; f: string | null }>(`SELECT archived_at AS a, archived_from AS f FROM public.refinery_state WHERE refinery_id = $1`, [id]))[0];
+
+t("AR1: a captured (doc-less) idea archives and reopens exactly as it was; its wording, revisions and runs are untouched", async () => {
+  const id = await captured(sub(A), `ar1 ${rnd()}`);
+  await sql(`UPDATE public.ideas SET status = 'dirty' WHERE id = $1`, [id]);
+  const revs = async () => JSON.stringify(await sql(`SELECT revision, summary, research_job_id FROM public.idea_revisions WHERE idea_id = $1 ORDER BY revision`, [id]));
+  const rev0 = await revs();
+  const row0 = await ideaRow(id);
+  const ar = await call("POST", `/workbench/ideas/${id}/archive`, {});
+  assertEquals([ar.status, ar.json], [200, { idea_id: id, status: "archived", archived: true }], ar.text);
+  assertEquals((await ideaRow(id)).status, "archived");
+  assertEquals((await archivedFrom(id))?.f, "dirty", "archived_from remembers the state");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {})).status, 409, "archive of an archived idea");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/edit`, { summary: "x" })).status, 409, "an archived idea takes no edit");
+  const re = await call("POST", `/workbench/ideas/${id}/reopen`, {});
+  assertEquals([re.status, re.json], [200, { idea_id: id, status: "dirty", archived: false }], re.text);
+  const row1 = await ideaRow(id);
+  assertEquals([row1.status, row1.title, row1.summary, row1.current_revision], [row0.status, row0.title, row0.summary, row0.current_revision]);
+  assertEquals(await revs(), rev0);
+  assertEquals((await archivedFrom(id))?.a, null);
+  assertEquals((await call("POST", `/workbench/ideas/${id}/reopen`, {})).status, 409, "reopen of an open idea");
+});
+
+t("AR2: a document-tethered idea archives by id the same way the document route does, and the document route sees it", async () => {
+  const { path, id } = await docRefinery(A, `ar2 ${rnd()}`);
+  const before = (await ideaRow(id)).status;
+  assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {})).status, 200);
+  assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).json.archived, true, "the document route agrees");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/reopen`, {})).status, 200);
+  assertEquals((await ideaRow(id)).status, before);
+});
+
+// -- rw-idea-reopen-trail: a reopen leaves ONE owner-scoped trail line (kind 'reopened', subject = the idea id, no text) ------
+const trailRows = (owner: string) => sql<Record<string, any>>(`SELECT * FROM public.user_document_trail WHERE owner_sub = $1 ORDER BY id`, [owner]);
+const rowJson = (r: unknown) => JSON.stringify(r, (_k, v) => (typeof v === "bigint" ? v.toString() : v)); // the id is a BIGINT
+const reopenedFor = async (owner: string, id: string) => (await trailRows(owner)).filter((r) => r.kind === "reopened" && r.idea_id === id);
+
+t("RT1: POST /ideas/{id}/reopen writes one line for the caller (actor = the caller, no idea text); a refused reopen writes none", async () => {
+  const MARK = `PLANTEDMARK${rnd()}`;
+  const id = await captured(sub(A), `${MARK} title`, `${MARK} statement`);
+  assertEquals((await call("POST", `/workbench/ideas/${id}/reopen`, {})).status, 409, "not archived");
+  assertEquals((await reopenedFor(sub(A), id)).length, 0, "a 409 writes no line");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {})).status, 200);
+  assertEquals((await reopenedFor(sub(A), id)).length, 0, "archive writes no reopened line");
+  // B: the same 404 as a missing idea, and no line anywhere
+  const missing = await call("POST", `/workbench/ideas/${crypto.randomUUID()}/reopen`, {}, B);
+  const foreign = await call("POST", `/workbench/ideas/${id}/reopen`, {}, B);
+  assertEquals([foreign.status, foreign.text], [missing.status, missing.text], "B reopening A's idea answers like a missing idea");
+  assertEquals(foreign.status, 404);
+  assertEquals((await reopenedFor(sub(A), id)).length + (await reopenedFor(sub(B), id)).length, 0, "no line in either trail");
+  assertEquals((await ideaRow(id)).status, "archived", "A's idea stays archived");
+  // A reopens: exactly one line
+  const ok = await call("POST", `/workbench/ideas/${id}/reopen`, {});
+  assertEquals(ok.status, 200, ok.text);
+  const lines = await reopenedFor(sub(A), id);
+  assertEquals(lines.length, 1);
+  assertEquals([lines[0].owner_sub, lines[0].actor_sub, lines[0].path, lines[0].document_id, lines[0].trashed_at], [sub(A), sub(A), null, null, null]);
+  assertEquals((await reopenedFor(sub(B), id)).length, 0);
+  assert(!rowJson(lines[0]).includes(MARK) && !ok.text.includes(MARK), "the planted marker is in neither the trail row nor the response");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/reopen`, {})).status, 409, "a second reopen is refused");
+  assertEquals((await reopenedFor(sub(A), id)).length, 1, "and writes no second line");
+  // the read: A sees the line (no marker), B's trail never shows A's lines
+  const ta = await call("GET", "/workbench/documents/trail?limit=500", undefined, A);
+  assertEquals(ta.status, 200, ta.text);
+  assert(ta.json.lines.some((l: any) => l.kind === "reopened" && l.idea_id === id && l.path === null), "A's trail shows it");
+  assert(!ta.text.includes(MARK), "the trail response carries no idea text");
+  const tb = await call("GET", "/workbench/documents/trail?limit=500", undefined, B);
+  assert(!tb.text.includes(id), "B's trail never shows A's line");
+});
+
+t("RT2: the refinery open writes one line when it reopens an archived refinery, none otherwise, none for another user", async () => {
+  const MARK = `PLANTEDMARK${rnd()}`;
+  const { path, id } = await docRefinery(A, `${MARK} rt2`);
+  assertEquals((await call("POST", "/workbench/documents/refinery/open", { path })).json.reopened, false);
+  assertEquals((await reopenedFor(sub(A), id)).length, 0, "opening an open refinery writes no line");
+  assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).json.archived, true);
+  const foreign = await call("POST", "/workbench/documents/refinery/open", { path }, B);
+  assert(foreign.status === 404, `B: ${foreign.status} ${foreign.text}`);
+  assertEquals((await reopenedFor(sub(A), id)).length + (await reopenedFor(sub(B), id)).length, 0, "B's refused open writes no line");
+  const o = await call("POST", "/workbench/documents/refinery/open", { path });
+  assertEquals([o.status, o.json.reopened], [200, true], o.text);
+  const lines = await reopenedFor(sub(A), id);
+  assertEquals(lines.length, 1);
+  assertEquals([lines[0].actor_sub, lines[0].path], [sub(A), null]);
+  assert(!rowJson(lines[0]).includes(MARK) && !o.text.includes(MARK), "no idea text in the row or the response");
+  assertEquals((await call("POST", "/workbench/documents/refinery/open", { path })).json.reopened, false);
+  assertEquals((await reopenedFor(sub(A), id)).length, 1, "a second open writes no second line");
+});
+
+t("RT4 (race, fix round 1): two concurrent refinery opens of an archived refinery write exactly one line; one answers reopened:true", async () => {
+  const bad: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const { path, id } = await docRefinery(A, `rt4 ${rnd()}`);
+    assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).json.archived, true);
+    const rs = await Promise.all([call("POST", "/workbench/documents/refinery/open", { path }), call("POST", "/workbench/documents/refinery/open", { path })]);
+    const n = (await reopenedFor(sub(A), id)).length;
+    const won = rs.filter((r) => r.status === 200 && r.json.reopened === true).length;
+    if (n !== 1 || won !== 1 || rs.some((r) => r.status !== 200)) bad.push(`round ${i}: ${n} lines, ${rs.map((r) => `${r.status}/${r.json.reopened}`).join(" ")}`);
+  }
+  assertEquals(bad, []);
+});
+
+t("RT5 (race, fix round 1): POST /ideas/{id}/reopen racing a refinery open writes exactly one line, and the loser says so", async () => {
+  const bad: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const { path, id } = await docRefinery(A, `rt5 ${rnd()}`);
+    assertEquals((await call("POST", "/workbench/documents/refinery/archive", { path })).json.archived, true);
+    const [byId, open] = await Promise.all([call("POST", `/workbench/ideas/${id}/reopen`, {}), call("POST", "/workbench/documents/refinery/open", { path })]);
+    const n = (await reopenedFor(sub(A), id)).length;
+    const byIdWon = byId.status === 200, openWon = open.status === 200 && open.json.reopened === true;
+    if (n !== 1 || byIdWon === openWon || (!byIdWon && byId.status !== 409) || open.status !== 200) {
+      bad.push(`round ${i}: ${n} lines, idea ${byId.status}, open ${open.status}/${open.json.reopened}`);
+    }
+  }
+  assertEquals(bad, []);
+});
+
+t("RT3: the table refuses a malformed reopened line (a path, a document id, no idea id) and a removal line with an idea id", async () => {
+  const bad = async (text: string, args: unknown[]) => {
+    try { await sql(text, args); return ""; } catch (e) { return String((e as { fields?: { code?: string } }).fields?.code ?? e); }
+  };
+  const ins = `INSERT INTO public.user_document_trail (owner_sub, actor_sub, kind, idea_id, path, document_id) VALUES ($1, $1, $2, $3, $4, $5)`;
+  assertEquals(await bad(ins, ["rt3", "reopened", crypto.randomUUID(), "documents/x/y.md", null]), "23514", "reopened with a path");
+  assertEquals(await bad(ins, ["rt3", "reopened", crypto.randomUUID(), null, crypto.randomUUID()]), "23514", "reopened with a document id");
+  assertEquals(await bad(ins, ["rt3", "reopened", null, null, null]), "23514", "reopened with no idea id");
+  assertEquals(await bad(ins, ["rt3", "restored", crypto.randomUUID(), "documents/x/y.md", null]), "23514", "a put-back line with an idea id");
+  assertEquals(await bad(ins, ["rt3", "restored", null, null, null]), "23514", "a put-back line with no path");
+  assertEquals((await trailRows("rt3")).length, 0);
+});
+
+t("AR3: scheduled research stops while the idea is archived; a reopened idea can be researched again", async () => {
+  const C = { "X-Test-Sub": `ideas-ar-${rnd()}` };
+  const at = new Date(Date.now() + 3 * 3600_000);
+  const hhmm = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+  assertEquals((await call("PUT", "/workbench/idea-schedule", { mode: "daily", at_time: hhmm, tz: "UTC" }, C)).status, 200);
+  const r = await call("POST", "/workbench/ideas", { summary: `ar3 ${rnd()}` }, C);
+  assertEquals(r.status, 201, r.text);
+  const id = r.json.idea_id as string;
+  assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {}, C)).status, 200);
+  await sql(`SELECT public.idea_schedule_drain($1::timestamptz + interval '1 minute')`, [r.json.research.next_start]);
+  assertEquals((await handbacks(id)).length, 0, "an archived idea is not queued by the scheduled drain");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/research-now`, {}, C)).status, 409, "nor by research now");
+  assertEquals((await call("POST", `/workbench/ideas/${id}/reopen`, {}, C)).status, 200);
+  assertEquals((await call("POST", `/workbench/ideas/${id}/research-now`, {}, C)).status, 202, "reopened: research now works again");
+});
+
+t("AR4 (two identities): B's archive and reopen of A's idea answer like a missing idea and change nothing", async () => {
+  const id = await captured(sub(A), `ar4 ${rnd()}`);
+  assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {})).status, 200);
+  const snap = async () => JSON.stringify([await ideaRow(id), await archivedFrom(id)]);
+  const before = await snap();
+  const missing = crypto.randomUUID();
+  for (const verb of ["archive", "reopen"]) {
+    const real = await call("POST", `/workbench/ideas/${id}/${verb}`, {}, B), none = await call("POST", `/workbench/ideas/${missing}/${verb}`, {}, B);
+    assertEquals([real.status, real.text], [none.status, none.text.replaceAll(missing, id)], verb);
+    assertEquals(real.status, 404);
+  }
+  assertEquals(await snap(), before, "B changed nothing");
+  const open = await captured(sub(A), `ar4b ${rnd()}`);
+  assertEquals((await call("POST", `/workbench/ideas/${open}/archive`, {}, B)).status, 404);
+  assertEquals((await ideaRow(open)).status !== "archived", true);
+});
+
+t("AR5: archive and reopen are user-only paths: a service key is 403 before the route runs", async () => {
+  const id = await captured(sub(A), `ar5 ${rnd()}`);
+  const svc = Deno.env.get("DOCS_TEST_SERVICE_KEY") ?? "";
+  if (!svc) { console.log("AR5: DOCS_TEST_SERVICE_KEY not set; the user-only path is pinned by the unit test"); return; }
+  for (const verb of ["archive", "reopen"]) {
+    const r = await fetch(`${BASE}/workbench/ideas/${id}/${verb}`, { method: "POST", headers: { "x-brain-key": svc, "content-type": "application/json" }, body: "{}" });
+    assertEquals(r.status, 403, verb);
+  }
+  assertEquals((await ideaRow(id)).status !== "archived", true);
+});
+// -- TESTER PROBES (t-riaa, rwr-idea-archive-api attempt 1; NOT part of the deliverable) --------------------------
+const tx = async (id: string) => (await sql<{ f: string | null; a: Date | null; ok: string | null; od: string | null }>(
+  `SELECT archived_from AS f, archived_at AS a, origin_kind AS ok, origin_document_id::text AS od FROM public.refinery_state WHERE refinery_id = $1`, [id]))[0];
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+t("XR1 (race): two simultaneous archives - exactly one 200 and one 409, archived_from is the real state", async () => {
+  const out: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const id = await captured(sub(A), `xr1 ${rnd()}`);
+    await sql(`UPDATE public.ideas SET status = 'dirty' WHERE id = $1`, [id]);
+    const [p, q] = await Promise.all([call("POST", `/workbench/ideas/${id}/archive`, {}), call("POST", `/workbench/ideas/${id}/archive`, {})]);
+    const st = [p.status, q.status].sort();
+    const s = await tx(id);
+    out.push(`${st.join("/")} from=${s?.f}`);
+    assertEquals(st, [200, 409], `iter ${i}: ${p.text} | ${q.text}`);
+    assertEquals(s?.f, "dirty", `iter ${i}`);
+  }
+  console.log("XR1", out.join("; "));
+});
+
+t("XR2 (race): two simultaneous reopens - exactly one 200 and one 409, status restored", async () => {
+  for (let i = 0; i < 10; i++) {
+    const id = await captured(sub(A), `xr2 ${rnd()}`);
+    await sql(`UPDATE public.ideas SET status = 'researched' WHERE id = $1`, [id]);
+    assertEquals((await call("POST", `/workbench/ideas/${id}/archive`, {})).status, 200);
+    const [p, q] = await Promise.all([call("POST", `/workbench/ideas/${id}/reopen`, {}), call("POST", `/workbench/ideas/${id}/reopen`, {})]);
+    assertEquals([p.status, q.status].sort(), [200, 409], `iter ${i}: ${p.text} | ${q.text}`);
+    assertEquals((await ideaRow(id)).status, "researched", `iter ${i}`);
+  }
+});
+
+// a reopen that waits on the row lock of an archive in flight: the archive's exact statements (archiveIdea), held open as
+// the app role, then the HTTP reopen, then COMMIT. Correct: reopen restores 'dirty' (what the archive recorded).
+async function reopenBehindHeldArchive(id: string, from: string) {
+  const c = await pool!.connect();
+  try {
+    await c.queryObject("BEGIN");
+    await c.queryObject(`SELECT status FROM public.ideas WHERE id = $1::uuid AND owner_sub = $2 FOR UPDATE`, [id, sub(A)]);
+    await c.queryObject(
+      `INSERT INTO public.refinery_state (refinery_id, archived_at, archived_from) VALUES ($1::uuid, now(), $2)
+       ON CONFLICT (refinery_id) DO UPDATE SET archived_at = now(), archived_from = EXCLUDED.archived_from`, [id, from]);
+    await c.queryObject(`UPDATE public.ideas SET status = 'archived', updated_at = now() WHERE id = $1::uuid`, [id]);
+    const pending = call("POST", `/workbench/ideas/${id}/reopen`, {});
+    await pause(1500);
+    await c.queryObject("COMMIT");
+    return await pending;
+  } finally {
+    c.release();
+  }
+}
+
+t("XR3 (race, deterministic): a reopen queued behind an in-flight archive restores what that archive recorded (doc-less)", async () => {
+  const id = await captured(sub(A), `xr3 ${rnd()}`);
+  await sql(`UPDATE public.ideas SET status = 'dirty' WHERE id = $1`, [id]);
+  const re = await reopenBehindHeldArchive(id, "dirty");
+  const row = await ideaRow(id), s = await tx(id);
+  console.log("XR3 reopen:", re.status, re.text, "final status:", row.status, "stamp:", JSON.stringify(s));
+  assertEquals(re.status, 200, re.text);
+  assertEquals(row.status, "dirty", "reopen must restore the state the archive recorded, not 'engaged'");
+});
+
+t("XR4 (race, deterministic): the same for a document-tethered idea (a refinery_state row already exists)", async () => {
+  const { id } = await docRefinery(A, `xr4 ${rnd()}`);
+  await sql(`UPDATE public.ideas SET status = 'researched' WHERE id = $1`, [id]);
+  const re = await reopenBehindHeldArchive(id, "researched");
+  const row = await ideaRow(id), s = await tx(id);
+  console.log("XR4 reopen:", re.status, re.text, "final status:", row.status, "stamp:", JSON.stringify(s));
+  assertEquals(re.status, 200, re.text);
+  assertEquals(row.status, "researched", "reopen must restore the state the archive recorded, not 'engaged'");
+});
+
+t("XR5 (race, natural): archive racing reopen never leaves a state the idea was never in", async () => {
+  const seen: string[] = [];
+  let bad = 0;
+  for (let i = 0; i < 25; i++) {
+    const id = await captured(sub(A), `xr5 ${rnd()}`);
+    await sql(`UPDATE public.ideas SET status = 'dirty' WHERE id = $1`, [id]);
+    const [a, r] = await Promise.all([call("POST", `/workbench/ideas/${id}/archive`, {}), call("POST", `/workbench/ideas/${id}/reopen`, {})]);
+    const st = (await ideaRow(id)).status;
+    seen.push(`${a.status}/${r.status}->${st}`);
+    if (!["dirty", "archived"].includes(st)) bad++;
+  }
+  console.log("XR5", seen.join(" "));
+  assertEquals(bad, 0, "a status the idea was never in");
+});
+
+// ── rw-held-record-residuals (reviewer F4-F6 of rw-held-owner-scope): what is left of a held source's privacy ─────
+// F4: the flag route is no existence oracle on a record of another user's held source (it answers like a missing
+// record). F5: another user's [[source:<A's held id>]] is a link to nothing for that user - it does not block A's
+// remove (no other_users_documents count) - while a link to an ADMITTED source still counts from every document.
+// F6: removing a held source takes its reference records with it, so none is read afterwards as "erased" with the
+// owner's quote by whoever holds the record id (A's own record, and a legacy record in B's document).
+async function residualSetup() {
+  const tok = () => uid().replace(/-/g, "");
+  const A = { "X-Test-Sub": `res-a-${uid()}` };
+  const Bh = { "X-Test-Sub": `res-b-${uid()}` };
+  const C = "/workbench/contract";
+  const mk = async (h: Record<string, string>, title: string) => {
+    const made = await call("POST", D, { title, body: "", idea: `residual idea ${uid()}` }, h);
+    assertEquals(made.status, 201, made.text);
+    const st = await call("POST", `${D}/refinery/start`, { path: made.json.path }, h);
+    assertEquals(st.status, 200, st.text);
+    return { path: made.json.path as string, rid: st.json.refinery_id as string };
+  };
+  const a = await mk(A, `Residual A ${uid()}`);
+  const b = await mk(Bh, `Residual B ${uid()}`);
+  const plant = async (label: string) => {
+    const T = { title: `ResTitle${label}${tok()}`, url: `https://example.org/res/ResUrl${label}${tok()}`, body: `ResBody${label}${tok()}` };
+    const add = await call("POST", `${D}/user-sources`, { path: a.path, title: T.title, url: T.url, content: `${T.body} opens A's private held text. More private text.` }, A);
+    assertEquals(add.status, 201, add.text);
+    const hid = add.json.source.source_id as string;
+    // A cites it (a chip): a real record whose selectors quote A's text
+    const cite = await call("POST", `${D}/references`, { path: a.path, source_id: hid, exact: T.body, form: "chip" }, A);
+    assertEquals(cite.status, 201, cite.text);
+    return { T, hid, R: cite.json.record.id as string };
+  };
+  const one = await plant("One"), two = await plant("Two");
+  const toks = [one, two].flatMap((x) => [x.T.title, x.T.url, x.T.body]);
+  const hasTok = (s: string) => toks.some((x) => s.includes(x));
+  const norm = (s: string, id: string) => s.split(id).join("<ID>");
+  const sameAsMissing = async (label: string, id: string, run: (id: string) => Promise<{ status: number; text: string }>) => {
+    const miss = crypto.randomUUID();
+    const x = await run(id), y = await run(miss);
+    assertEquals(x.status, y.status, `${label}: status ${x.status} vs a missing id's ${y.status}: ${x.text}`);
+    assertEquals(norm(x.text, id), norm(y.text, miss), `${label}: body differs from a missing id's`);
+    assert(!hasTok(x.text), `${label}: carries A's text: ${x.text}`);
+  };
+  const flag = (h: Record<string, string>, from: string) => (id: string) =>
+    call("POST", `${C}/flags`, { item_kind: "reference", item_id: id, reason: "wrong_claim", from: { kind: "document", ref: from } }, h);
+
+  return { A, Bh, C, a, b, one, two, hasTok, sameAsMissing, flag };
+}
+
+t("rw-held-record-residuals F4: flagging a record of another user's held source answers like a missing record", async () => {
+  const { A, Bh, a, b, one, sameAsMissing, flag } = await residualSetup();
+  // F4: B flags A's record: the answer a missing record gets, and no flag row is written for it
+  await sameAsMissing("F4 POST /contract/flags item_kind=reference (A's record, as B)", one.R, flag(Bh, b.path));
+  assertEquals((await sql(`SELECT 1 FROM public.user_flags WHERE item_id = $1 AND owner_sub = $2`, [one.R, sub(Bh)])).length, 0, "B's flag on A's record was written");
+  // the owner flags their own record as before
+  const ownFlag = await flag(A, a.path)(one.R);
+  assertEquals(ownFlag.status, 201, ownFlag.text);
+});
+
+t("rw-held-record-residuals F5: another user's link to a held source does not block the owner's remove; a link to an admitted source still counts", async () => {
+  const { A, Bh, a, b, one } = await residualSetup();
+  // F5: B links A's held id in B's document; A's remove is not blocked by it and names nothing of B's
+  const cur = await call("GET", `${D}/file?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+  const linked = await call("PUT", `${D}/file?path=${encodeURIComponent(b.path)}`,
+    { content: `${cur.json.content}\nB links [[source:${one.hid}|a private source]] and [[source:${FX.active}|a shared one]].\n`, if_match: cur.json.hash }, Bh);
+  assertEquals(linked.status, 200, linked.text);
+  const loc = await call("GET", `${D}/user-sources/${one.hid}/locate`, undefined, A);
+  assertEquals(loc.status, 200, loc.text);
+  assertEquals(loc.json.others, 0, `B's link to A's held source counts against A: ${loc.text}`);
+  // F5b (the sibling on the dependence route): A's own dependence read counts no connection from B's foreign link
+  const foreignLinks = (j: any) => (j.connections ?? []).filter((c: any) => c.kind === "document_link" && String(c.ref).startsWith("another-user-document")).length;
+  const dep = await call("GET", `/workbench/contract/sources/${one.hid}/dependence`, undefined, A);
+  assertEquals(dep.status, 200, dep.text);
+  assertEquals([dep.json.counts?.document_link ?? 0, foreignLinks(dep.json)], [0, 0], `F5b: B's link to A's held source is a connection in A's dependence: ${dep.text}`);
+  assert(!dep.text.includes(b.path), `A's dependence names B's document: ${dep.text}`);
+  // the control: B's link to an ADMITTED source is still a connection in A's dependence read
+  const depShared = await call("GET", `/workbench/contract/sources/${FX.active}/dependence`, undefined, A);
+  assertEquals(depShared.status, 200, depShared.text);
+  assert(foreignLinks(depShared.json) >= 1, `F5b control: B's link to a shared source is no longer a connection: ${depShared.text}`);
+  const rm1 = await call("DELETE", `${D}/user-sources/${one.hid}?refinery_id=${a.rid}`, undefined, A);
+  assertEquals(rm1.status, 200, `F5: A's remove is blocked by B's link to A's held source: ${rm1.text}`);
+  assert(!rm1.text.includes(b.path) && !rm1.text.includes("other_users_documents"), `A's remove names B's document: ${rm1.text}`);
+  // the control: a link to an ADMITTED source still counts from another user's document (B's link above)
+  const shared = await call("GET", `${D}/user-sources/${FX.active}/locate`, undefined, A);
+  assertEquals(shared.status, 200, shared.text);
+  assert(shared.json.others >= 1, `B's link to a shared source is no longer counted: ${shared.text}`);
+});
+
+t("rw-held-record-residuals F6: removing a held source leaves no record of it to be read as 'erased' with the owner's quote", async () => {
+  const { A, Bh, C, a, b, two, hasTok, sameAsMissing, flag } = await residualSetup();
+  // F6: a legacy record in B's document quoting A's second held source, written before rw-held-owner-scope
+  const legacy = (await sql<{ id: string }>(
+    `INSERT INTO public.reference_records (source_id, scope, selectors, provenance, pinned_revision, chunk_idx, created_by)
+     VALUES ($1, 'span', $2::jsonb, 'user', 1, 0, 'legacy') RETURNING id::text AS id`,
+    [two.hid, JSON.stringify({ quote: { exact: two.T.body, prefix: "", suffix: " opens" }, position: { start: 0, end: two.T.body.length } })],
+  ))[0].id;
+  await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number)
+             VALUES ('user_document', $1, $2, $3, 'added', 0, 1)`, [b.path, legacy, two.hid]);
+  const rm2 = await call("DELETE", `${D}/user-sources/${two.hid}?refinery_id=${a.rid}`, undefined, A);
+  assertEquals(rm2.status, 200, rm2.text);
+  for (const [what, id] of [["A's own record", two.R], ["the legacy record in B's document", legacy]]) {
+    await sameAsMissing(`F6 GET /contract/references/{${what}} after the remove, as B`, id, (x) => call("GET", `${C}/references/${x}`, undefined, Bh));
+    await sameAsMissing(`F6 POST /contract/diff-check {${what}} after the remove, as B`, id, (x) => call("POST", `${C}/diff-check`, { references: [{ reference_id: x }] }, Bh));
+    await sameAsMissing(`F6 POST /contract/flags {${what}} after the remove, as B`, id, flag(Bh, b.path));
+    // the owner removed it outright (no tombstone): for the owner too the record is gone, not an "erased" quote
+    await sameAsMissing(`F6 GET /contract/references/{${what}} after the remove, as the owner`, id, (x) => call("GET", `${C}/references/${x}`, undefined, A));
+  }
+  assertEquals((await sql(`SELECT 1 FROM public.reference_records WHERE source_id = ANY($1::uuid[])`, [[two.hid]])).length, 0, "a record of a removed held source survives");
+  // B's holder row keeps its place with no reference (the "resolved to no source" state); B's panel shows nothing of A's
+  const kept = await sql<{ r: string | null }>(`SELECT reference_id::text AS r FROM public.reference_holders WHERE holder_ref = $1 AND cited_ref = $2`, [b.path, two.hid]);
+  assertEquals(kept.map((k) => k.r), [null], "B's legacy holder row");
+  const panel = await call("GET", `${D}/references?path=${encodeURIComponent(b.path)}`, undefined, Bh);
+  assertEquals(panel.status, 200, panel.text);
+  assert(!hasTok(panel.text), `B's panel carries A's text: ${panel.text}`);
+  await sql(`DELETE FROM public.reference_holders WHERE holder_ref = $1 AND cited_ref = $2`, [b.path, two.hid]);
 });

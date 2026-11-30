@@ -4,13 +4,14 @@
 // screen. A read that fails says so (state "failed"); it never shows an invented number.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { docHref } from "../documents/docs-data";
 
 export type CardState<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
 
 export const SHOW = 5; // rows a card lists; the card title opens the screen with the rest
 export const WEEK_MS = 7 * 24 * 3600 * 1000;
 
-export type DocRow = { title: string; path: string; href: string; updated: string; refs: number };
+export type DocRow = { ref: string; title: string; path: string; href: string; updated: string; refs: number };
 export type SessionRow = { id: string; query: string; status: string; waiting: string; waitKind: string; branches: number; at: string };
 export type PodcastRow = { id: string; title: string; kind: "episode" | "request"; label: string; detail: string; at: string };
 export type IdeaRow = { id: string; title: string; status: string; at: string };
@@ -18,7 +19,6 @@ export type NewInLibrary = { sources: { id: string; title: string }[]; sourcesTo
 export type SessionsRead = { rows: SessionRow[]; capped: boolean };
 export const SESSIONS_LIMIT = 200; // the shell asks the same: the read is every user's sessions, newest first
 export type ClaimsWaiting = { total: number; samples: { id: string; text: string }[] };
-export type SearchHit = { kind: string; id: string; title: string; snippet: string };
 
 const arr = (x: unknown): any[] => (Array.isArray(x) ? x : []);
 // The list a read must hold. A 200 that is not the expected JSON (a login page, a wrong shape) is a FAILURE of
@@ -29,12 +29,19 @@ const listOf = (data: any, key: string): any[] => {
 };
 const time = (s: unknown) => { const t = Date.parse(String(s ?? "")); return Number.isFinite(t) ? t : 0; };
 
+// A document you can still write in: no `.trash` or `.archive` directory anywhere in its path
+// (documents/.trash/x.md, documents/<folder>/.archive/x.md). contract/documents lists every state.
+// TODO(rwr-docs-list merge): replace this with tabOf(path) === "active" from screens/documents/docs-data.ts.
+export const isActiveDocPath = (path: string): boolean =>
+  !path.split("/").slice(0, -1).some((seg) => seg === ".trash" || seg === ".archive");
+
 // contract/documents lists the signed-in subject's own documents (title, path, updated, outbound links).
 export async function readDocuments(): Promise<DocRow[]> {
   const { data } = await api("GET", "/workbench/contract/documents?limit=100");
   return listOf(data, "documents")
-    // the row link is built HERE: a path that cannot be encoded fails this read (the card says so), never the render
-    .map((d) => ({ title: String(d.title ?? ""), path: String(d.path ?? ""), href: "/documents/" + encodeURIComponent(String(d.path ?? "")), updated: String(d.updated ?? ""), refs: arr(d.outbound_links).length }))
+    .filter((d) => isActiveDocPath(String(d.path ?? "")))
+    // the row link is built HERE, from the listing's opaque id: never the path, the owner's folder key or the title
+    .map((d) => ({ ref: typeof d.id === "string" ? d.id : "", title: String(d.title ?? ""), path: String(d.path ?? ""), href: docHref(typeof d.id === "string" ? d.id : ""), updated: String(d.updated ?? ""), refs: arr(d.outbound_links).length }))
     .sort((a, b) => time(b.updated) - time(a.updated));
 }
 
@@ -106,11 +113,9 @@ export async function readClaimsWaiting(): Promise<ClaimsWaiting> {
   return { total: intOf(data.total, "total"), samples: claims.slice(0, 3).map((c) => ({ id: String(c.id), text: String(c.text ?? "") })) };
 }
 
-// The ask box, in phase 0: a library search (pages, claims and sources; never a user document).
-export async function runSearch(q: string): Promise<SearchHit[]> {
-  const { data } = await api("GET", "/workbench/contract/search?q=" + encodeURIComponent(q) + "&limit=10");
-  return listOf(data, "results").map((r) => ({ kind: String(r.kind), id: String(r.id), title: String(r.title ?? ""), snippet: String(r.snippet ?? "").replace(/<<\/?HL>>/g, "") }));
-}
+// The ask box (Home.tsx) lists at most this many hits per kind. It does not search here: it shows the shared picker's
+// results view (components/picker), the one caller of the search route.
+export const ASK_LIMIT = 10;
 
 // One read per card, its own state, a retry.
 export const READ_TIMEOUT_MS = 20000;

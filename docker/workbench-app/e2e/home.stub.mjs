@@ -17,9 +17,9 @@ const FOREIGN = card("s1", "running", "", false, 3, { kind: "branches", detail: 
 const PEOPLE = {
   alice: {
     documents: [
-      { title: "ALPHA older note", path: "documents/alpha-old.md", updated: ago(3 * D), outbound_links: [] },
-      { title: "ALPHA newest draft", path: "documents/alpha-new.md", updated: ago(2 * H), outbound_links: [{}, {}] },
-      { title: "ALPHA middle", path: "documents/alpha-mid.md", updated: ago(D), outbound_links: [{}] },
+      { id: "a0000000-0000-4000-8000-0000000000a1", title: "ALPHA older note", path: "documents/alpha-old.md", updated: ago(3 * D), outbound_links: [] },
+      { id: "a0000000-0000-4000-8000-0000000000a2", title: "ALPHA newest draft", path: "documents/alpha-new.md", updated: ago(2 * H), outbound_links: [{}, {}] },
+      { id: "a0000000-0000-4000-8000-0000000000a3", title: "ALPHA middle", path: "documents/alpha-mid.md", updated: ago(D), outbound_links: [{}] },
     ],
     ideas: [{ id: "i1", title: "ALPHA pantry idea", status: "researched", updated_at: ago(D) }],
     episodes: [{ id: "e1", title: "ALPHA digest episode", seconds: 840, shared: false, mine: true, created_at: ago(H) }],
@@ -33,7 +33,7 @@ const PEOPLE = {
     ],
   },
   bob: {
-    documents: [{ title: "BRAVO plan", path: "documents/bravo.md", updated: ago(H), outbound_links: [] }],
+    documents: [{ id: "b0000000-0000-4000-8000-0000000000b1", title: "BRAVO plan", path: "documents/bravo.md", updated: ago(H), outbound_links: [] }],
     ideas: [], episodes: [], requests: [],
     sessions: [card("s9", "running", "BRAVO own question", true, 1, { kind: "stage", detail: "plan" }), FOREIGN],
   },
@@ -104,6 +104,7 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
   if (p === "/workbench/contract/documents") return json({ documents: f.documents });
+  if (p === "/workbench/documents/folders") return json({ root: "documents", folders: [""] }); // the Documents screen (rwr-docs-list)
   if (p === "/workbench/contract/ideas") return json({ ideas: f.ideas });
   if (p === "/workbench/contract/podcasts") return mode === "broken" ? json({ error: "boom" }, 500) : json({ podcasts: f.episodes });
   if (p === "/workbench/contract/podcasts/requests") return json({ requests: f.requests });
