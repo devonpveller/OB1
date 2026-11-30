@@ -222,7 +222,9 @@ t("E6: a topic is shared knowledge: B may make an episode from it; a person's no
   const r = await asB("POST", "/podcasts/requests", { team_id: W.teamb, title: "Topic ep", from: { kind: "topic", id: W.topic } });
   assertEquals(r.status, 202, r.text);
   const row = (await sql<{ input: any }>(`SELECT input FROM public.podcast_render_requests WHERE id = $1`, [r.json.id]))[0];
-  assertEquals(row.input.source.items, [], "a topic holds nothing private to list");
+  // a topic holds nothing private, but its wiki page is the input: recorded as an item that stays unreachable from cloud
+  // (rwr-episode-cloud-tag: listed, never omitted; wiki_pages has no column to carry the tag)
+  assertEquals(row.input.source.items.map((i: any) => [i.type, i.id, i.marker]), [["topic", W.topic, "unreachable"]]);
   assert(row.input.source.text.includes(TOPIC_TEXT));
   const note = await asA("POST", "/podcasts/requests", { team_id: W.teama, title: "n", from: { kind: "topic", id: W.note } });
   assertEquals(note.status, 404, "a note is not a topic, not even A's own");
@@ -251,7 +253,7 @@ t("E7: an episode made from private material starts shared = false, is in no one
     assert(pv.json.text.startsWith("By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: ["), pv.json.text);
     const types = pv.json.would_share.map((i: any) => i.type);
     assert(types.includes("episode") && types.includes(kind), `${kind}: the list names the episode and the ${kind}: ${types}`);
-    assert(pv.json.would_share.every((i: any) => i.marker === "private" || i.marker === "cloud"));
+    assert(pv.json.would_share.every((i: any) => i.marker === "private" || i.marker === "cloud" || i.marker === "unreachable"));
     // everything recorded from the material is listed (nothing omitted)
     const recorded = (await sql<{ items: any[] }>(`SELECT input->'source'->'items' AS items FROM public.podcast_render_requests WHERE id = $1`, [W[`req-${kind}`]]))[0].items;
     for (const it of recorded) assert(pv.json.would_share.some((x: any) => x.type === it.type && x.id === it.id), `${kind}: recorded ${it.type} ${it.id} is in the list`);

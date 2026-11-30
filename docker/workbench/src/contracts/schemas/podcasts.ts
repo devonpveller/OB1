@@ -81,7 +81,7 @@ export const DisclosureItem = z.object({
   type: z.string().openapi({ example: "idea", description: "episode | run | report | document | idea | claim | source | quote | transcript" }),
   id: z.string(),
   label: z.string(),
-  marker: z.string().openapi({ description: "private | cloud" }),
+  marker: z.string().openapi({ description: "private (will be tagged cloud when shared) | cloud (already tagged) | unreachable (cannot carry the tag: stays unreachable from cloud)" }),
 }).openapi("PodcastDisclosureItem");
 
 export const ShareDisclosure = z.object({
@@ -89,6 +89,11 @@ export const ShareDisclosure = z.object({
   already_shared: z.boolean(),
   text: z.string().openapi({ description: "the sentence the owner reads, with the list in it" }),
   would_share: z.array(DisclosureItem).openapi({ description: "every private or cloud-derived item another user would then see" }),
+  cloud: z.object({
+    will_tag: z.number().int().openapi({ description: "inputs that sharing tags metadata.share = \"cloud\" (marker private)" }),
+    already_cloud: z.number().int().openapi({ description: "inputs already tagged cloud: left alone, never removed by an unshare" }),
+    unreachable: z.number().int().openapi({ description: "inputs whose record cannot carry the tag: listed as staying unreachable from cloud" }),
+  }).openapi({ description: "what sharing does to the inputs, counted from would_share" }),
   share_digest: z.string().openapi({ description: "fingerprint of exactly this list: send it with shared: true to confirm" }),
 }).openapi("PodcastShareDisclosure");
 
@@ -101,4 +106,6 @@ export const PodcastPatchResult = z.object({
   episode_id: uuid("e7000000-0000-4000-8000-000000000001"),
   shared: z.boolean(),
   disclosed: z.number().int().openapi({ description: "how many items the confirmed list held (0 when unsharing)" }),
+  cloud_tagged: z.number().int().openapi({ description: "inputs this share tagged cloud (0 when unsharing)" }),
+  cloud_untagged: z.number().int().openapi({ description: "cloud tags this episode's share had added and the unshare took back (never one set before, or one another shared episode also added)" }),
 }).openapi("PodcastPatchResult");

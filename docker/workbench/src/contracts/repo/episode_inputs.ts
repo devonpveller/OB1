@@ -106,14 +106,16 @@ const document: Resolver = async (d, who, id) => {
   return { title, text: clip(doc.content), items: [item("document", doc.path, title)] };
 };
 
-// a topic is shared knowledge (an entity or notebook page of the wiki): nothing private in it, so nothing to disclose.
+// a topic is shared knowledge (an entity or notebook page of the wiki): nothing private in it. Its page is still the input
+// the episode was made from, and wiki_pages has no metadata column to carry the cloud tag, so the page is recorded as an item
+// that stays unreachable from cloud (rwr-episode-cloud-tag, tester attempt 1 Case 11): listed, never omitted.
 // A person's note (class note) is theirs, not a topic; a page the privacy guards withheld has no row at all.
 const topic: Resolver = async (d, _who, id) => {
   const row = (await d.db.query<{ slug: string; title: string; body: string }>(
     `SELECT slug, title, body FROM public.wiki_pages WHERE slug = $1 AND page_class IN ('entity', 'notebook')`, [id],
   ))[0];
   if (!row || !row.body.trim()) return null;
-  return { title: row.title || row.slug, text: clip(row.body), items: [] };
+  return { title: row.title || row.slug, text: clip(row.body), items: [item("topic", row.slug, row.title || row.slug, "unreachable")] };
 };
 
 // the resolvers by kind: the registry's workbench half (logic/episode_inputs.ts KINDS names the same kinds, and
