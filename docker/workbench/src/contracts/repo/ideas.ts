@@ -304,11 +304,15 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwnerI
   // research_private_reports (slot 390), never a shared source; the latest one is the dossier's report
   const reportRow = (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
     `SELECT p.job_id::text AS job_id, p.title, p.content, p.metadata ->> 'prose_synthesis' AS prose, p.updated_at,
-            (SELECT count(*)::int FROM public.research_private_report_claims pc WHERE pc.report_id = p.id) AS claims
+            -- rw-private-claim-d2-dossier: the count of the report's claims is itself a signal that private claims exist, so a refused
+            -- caller ($3 NULL: not the D2 subject) is counted only the shared ones (a claim a shared synthesis also filed, "mixed")
+            (SELECT count(*)::int FROM public.research_private_report_claims pc
+              WHERE pc.report_id = p.id
+                AND ($3::text IS NOT NULL OR EXISTS (SELECT 1 FROM public.claims cc WHERE cc.id = pc.claim_id AND cc.synthesis_id IS NOT NULL))) AS claims
        FROM public.research_private_reports p
       WHERE p.idea_id = $1::uuid AND p.owner_sub = $2
       ORDER BY p.updated_at DESC LIMIT 1`,
-    [id, owner],
+    [id, owner, claimOwner],
   ))[0] ?? null;
   // rw-p8a4-ideas: the idea's ONE long-lived room (workspace_rooms, slot 340; owner = the idea's owner), its
   // accreting draft a field on it; the Mattermost thread (thread_root) is the room's inlet, linked, never a mirror
