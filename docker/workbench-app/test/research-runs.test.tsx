@@ -63,6 +63,7 @@ function streamBody(run: any, mine: boolean) {
 }
 
 function stub() {
+  priv.reset(); priv.dropAll("alice"); // alice has no private jobs here: the 210 the shared fake plants would make this file's timing depend on that list
   seed(); streams = 0; dropFirst = false; listDelay = 0;
   setFetcher(async (u, init) => {
     const url = new URL(u, "http://x");

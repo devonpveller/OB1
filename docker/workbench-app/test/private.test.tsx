@@ -13,7 +13,7 @@ import { titles } from "../src/lib/recent";
 import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
 import { createLibraryFake, SRC_PRIVATE_A, PRIVATE_MARKER } from "../e2e/library-fake.mjs";
 import { createRunsFake } from "../e2e/runs-fake.mjs";
-import { createPrivateFake, PRIV_MARK, BOB_MARK, PRIV_CLAIM_MIXED, PRIV_CLAIM_PRIVATE, PRIV_JOBS, SHARED_GROUNDING, CLAIM_ID, JOB_ID } from "../e2e/private-fake.mjs";
+import { createPrivateFake, PRIV_MARK, BOB_MARK, PRIV_CLAIM_MIXED, PRIV_CLAIM_PRIVATE, PRIV_JOBS, PRIV_POD, SHARED_GROUNDING, CLAIM_ID, JOB_ID } from "../e2e/private-fake.mjs";
 import { snippetParts, readAll, PAGE, type Page } from "../src/screens/library/private-data";
 
 type Person = "alice" | "bob" | "admin";
@@ -153,6 +153,31 @@ describe("paging: every private claim, across pages, each once", () => {
     await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("failed"), { timeout: 8000 });
     expect(Q("priv-claims-empty")).toBeNull();
   });
+  it("a FULL page whose `next` is missing, or is not a string, is not the end: the screen says it did not read to the end (claims and jobs)", async () => {
+    for (const [what, fix] of [["missing", (b: any) => { delete b.next; }], ["a number", (b: any) => { b.next = 42; }], ["undefined-like false", (b: any) => { b.next = false; }]] as const) {
+      await boot("/library/private");
+      override = (url) => {
+        if (!/\/private\/claims\?/.test(url)) return null;
+        const r = priv.handle("alice", "GET", url)!; fix(r.body);
+        return j(r.status, r.body);
+      };
+      cleanup(); clearRequestLog(); seen = []; render(<App />);
+      await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 8000 });
+      expect(claimIds().length, what).toBe(PAGE);
+      expect(T("priv-claims-partial").textContent, what).toMatch(/not read to the end/);
+      expect(claimPages().length, what).toBe(1);
+    }
+    await boot("/research");
+    override = (url) => {
+      if (!/private\/jobs\?/.test(url)) return null;
+      const r = priv.handle("alice", "GET", url)!; delete r.body.next;
+      return j(r.status, r.body);
+    };
+    cleanup(); clearRequestLog(); seen = []; render(<App />);
+    await waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("ok"), { timeout: 8000 });
+    expect(screen.getAllByTestId("pj-job").length).toBe(PAGE);
+    expect(T("pj-partial").textContent).toMatch(/not read to the end/);
+  });
   it("readAll itself: each id once, stops on null, stops on a repeated cursor", async () => {
     const mk = (ids: string[], next: string | null): Page<{ id: string }> => ({ rows: ids.map((id) => ({ id })), next, signIn: false });
     const seq = [mk(["a", "b"], "c1"), mk(["b", "c"], "c2"), mk(["d"], null)];
@@ -255,6 +280,49 @@ describe("what a private row offers", () => {
   });
 });
 
+describe("the fake follows the real routes (the tester's drift list)", () => {
+  const get = (url: string, person = "alice", method = "GET") => priv.handle(person, method, "/workbench/contract/private/" + url)!;
+  const hits = (q: string, extra = "") => get(`sources?q=${encodeURIComponent(q)}${extra}`).body.hits as { source_id: string; idx: number; snippet: string; kind: string }[];
+  it("text search: whole words, any order, title counts, no prefix", () => {
+    expect(hits("invoi").length).toBe(0); // no prefix match
+    expect(hits("quarter").length).toBe(0);
+    expect(hits("invoice quarterly", "&kind=podcast&limit=50").length).toBe(PRIV_POD); // any order
+    expect(hits("ice numb").length).toBe(0); // not a substring
+    expect(hits("podcast 7 quarterly").length).toBe(1); // words only in the TITLE and the chunk together
+    expect(hits("episode 7 quarterly", "&kind=podcast").length).toBe(1);
+  });
+  it("snippets: at most 30 words, a marker pair per matched word, none when only the title matched", () => {
+    const h = hits("quarterly invoice", "&kind=podcast")[0];
+    expect((h.snippet.match(/<<HL>>/g) ?? []).length).toBe(2);
+    expect((h.snippet.match(/<<\/HL>>/g) ?? []).length).toBe(2);
+    const title = hits("podcast alice", "&kind=podcast")[0]; // only in the title
+    expect(title.snippet).not.toMatch(/<<HL>>/);
+    expect(title.snippet.split(/\s+/).length).toBeLessThanOrEqual(30);
+  });
+  it("a moved source with no chunk is searched on its own body and answers idx -1; a source can be of kind other", () => {
+    const h = hits("gasket lorry");
+    expect(h.length).toBe(1);
+    expect(h[0].idx).toBe(-1);
+    expect(h[0].kind).toBe("other");
+    expect(h[0].snippet).toMatch(/<<HL>>gasket<<\/HL>>/);
+    expect(hits("gasket lorry", "&kind=email").length).toBe(0);
+  });
+  it("hits are ordered by rank, then newest, then id, then idx", () => {
+    const h = hits("mail 3 quarterly");
+    expect(h.map((x) => x.idx)).toEqual([0, 1]);
+    const all = hits("quarterly invoice", "&limit=50");
+    expect(all.length).toBe(50);
+  });
+  it("a limit that is not 1 to 4 digits is a 400; a service is the seam's 403; a non-GET is the framework's 404; the claims q is trimmed", () => {
+    for (const u of ["claims?limit=abc", "jobs?limit=-1", "sources?q=ab&limit=1.5", "claims?limit="]) expect(get(u).status, u).toBe(400);
+    expect(get("claims?limit=0").status).toBe(200); // clamped to 1, as the route does
+    expect(get("claims", "service").status).toBe(403);
+    expect(get("claims", "alice", "POST").status).toBe(404);
+    expect(get("claims", "alice", "POST").headers).toBeUndefined();
+    expect(get("claims?q=%20%20claim%207%3A%20").body.claims.length).toBeGreaterThan(0);
+  });
+});
+
 describe("moved email and podcast sources: searched inside the private view", () => {
   const search = async (words: string, kind?: string) => {
     fireEvent.change(T("priv-src-q"), { target: { value: words } });
@@ -284,12 +352,11 @@ describe("moved email and podcast sources: searched inside the private view", ()
     const two = screen.getAllByTestId("priv-src");
     expect(two.length).toBe(5);
     expect(two.every((r) => r.getAttribute("data-kind") === "email")).toBe(true);
-    // "invoice" is in two parts of five emails and in one part of the rest: the server answers a row per part, the page one row per source
-    await search("invoice", "email");
+    // the title counts in the search, so both parts of one email match; the server answers a row per part, the page one row per source
+    await search("mail 3 quarterly", "email");
     const mail = screen.getAllByTestId("priv-src");
-    expect(mail.length).toBe(40);
-    expect(new Set(mail.map((r) => r.getAttribute("data-id"))).size).toBe(40);
-    expect(mail.filter((r) => within(r).getAllByTestId("priv-snippet").length === 2).length).toBe(5);
+    expect(mail.length).toBe(1);
+    expect(within(mail[0]).getAllByTestId("priv-snippet").length).toBe(2);
     await search("talks about", "podcast");
     expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "podcast")).toBe(true);
     const asked = privReads().filter((r) => /private\/sources/.test(r.url)).map((r) => r.url);

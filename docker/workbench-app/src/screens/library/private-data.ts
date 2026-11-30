@@ -24,12 +24,14 @@ export type PrivClaim = {
 export type PrivHit = { source_id: string; title: string; kind: string; created_at: string; idx: number; snippet: string; score: number };
 export type PrivJob = { id: string; root_job_id: string | null; created_at: string; state: string; query: string | null };
 export type PrivJobText = { id: string; query: string | null; result: Record<string, unknown> | null; progress: Record<string, unknown> | null; error: string | null };
-export type Page<T> = { rows: T[]; next: string | null; signIn: boolean };
+// next: the cursor, null = the end, undefined = the answer's `next` was missing or not a string/null (the schema requires one of those)
+export type Page<T> = { rows: T[]; next: string | null | undefined; signIn: boolean };
 export type ReadAll<T> = { rows: T[]; complete: boolean; signIn: boolean };
 
 const str = (v: unknown, what: string): string => { if (typeof v !== "string") throw new Error("unexpected answer: " + what); return v; };
 const strOr = (v: unknown, d = ""): string => (typeof v === "string" ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const nextOf = (v: unknown): string | null | undefined => (typeof v === "string" ? v : v === null ? null : undefined);
 const recOrNull = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 function sourceRef(x: any): PrivSource {
@@ -66,13 +68,13 @@ export async function claimsPage(o: { q?: string; kind?: string; before?: string
   const { data } = await api("GET", `${BASE}/claims${qs({ q: o.q, kind: o.kind && o.kind !== "all" ? o.kind : undefined, before: o.before, limit: PAGE })}`);
   checkPrivate(data);
   if (!Array.isArray(data.claims)) throw new Error("unexpected answer: claims");
-  return { rows: data.claims.map(claimOf), next: strOrNull(data.next), signIn: data.sign_in_required === true };
+  return { rows: data.claims.map(claimOf), next: nextOf(data.next), signIn: data.sign_in_required === true };
 }
 export async function jobsPage(before: string | null): Promise<Page<PrivJob>> {
   const { data } = await api("GET", `${BASE}/jobs${qs({ before, limit: PAGE })}`);
   checkPrivate(data);
   if (!Array.isArray(data.jobs)) throw new Error("unexpected answer: jobs");
-  return { rows: data.jobs.map(jobOf), next: strOrNull(data.next), signIn: data.sign_in_required === true };
+  return { rows: data.jobs.map(jobOf), next: nextOf(data.next), signIn: data.sign_in_required === true };
 }
 
 /** One page after another until `next` is null. `onRows` is told the rows so far after every page (so the screen shows them as they
@@ -89,6 +91,7 @@ export async function readAll<T extends { id: string }>(
     signIn = signIn || pg.signIn;
     for (const r of pg.rows) if (!byId.has(r.id)) byId.set(r.id, r); // each row once, in the order the server sent them
     onRows([...byId.values()], signIn);
+    if (pg.next === undefined) break; // no usable `next` (missing or not a string): not the end, so the read is NOT complete
     if (pg.next === null) { complete = true; break; }
     if (cursors.has(pg.next)) break; // the server handed back a cursor it had given before: the end of what can be read
     cursors.add(pg.next);

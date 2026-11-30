@@ -13,6 +13,15 @@
 // Every answer is `Cache-Control: no-store, private` and says `private: true`. Whose: ONLY the caller's own rows. Anyone who is not a
 // planted owner - another person, a non-owner admin, a service - gets the EMPTY answer (a list) or the 404, with no count, exactly
 // as the server's privateEligible() gate does (sign-in off: no `sign_in_required` flag; opts.signIn turns it on).
+// Also copied (attempt 2, from the tester's drift list): the text search (init-owner-private-view.sql owner_private_source_text) is
+// websearch_to_tsquery('simple') over title + ' ' + chunk: WHOLE words (letters and digits), ANY order, all of them (AND), the title
+// counts, NO prefix match; a snippet is one fragment of at most 30 words with a marker pair around EACH matched word and none when only
+// the title matched; a moved source with no chunk is searched on its own body and answers idx -1; hits are ordered rank desc, created_at
+// desc, id, idx; `limit` must be 1 to 4 digits (else 400); a service caller is the seam's 403 first (person "service"); a non-GET is the
+// framework's own 404 (`{ error: "not found" }`, no cache header); the claims `q` is trimmed; a source can be of kind "other".
+// DELIBERATELY NOT copied: Postgres's tokenizer keeps e-mail addresses, URLs and hyphenated forms as extra tokens, and websearch syntax
+// (quoted phrases, `or`, a leading `-`) is read as plain words here; ts_rank is a stand-in (the number of query words found in the title
+// and the chunk) - only its ORDER matters to the page; ts_headline's choice of fragment is "from a few words before the first match".
 import { PEOPLE } from "./docs-fake.mjs";
 import { SRC_PRIVATE_A, PRIVATE_MARKER, PRIVATE_SRC_MARKER } from "./library-fake.mjs";
 
@@ -45,6 +54,17 @@ function cursorOf(raw) {
   const at = plain.slice(0, i), id = plain.slice(i + 1);
   if (i < 0 || !AT_RE.test(at) || !UUID.test(id)) return null;
   return { at, id };
+}
+const tokens = (t) => (String(t ?? "").toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
+const LIMIT_RE = /^[0-9]{1,4}$/;
+const bad = () => ({ status: 400, body: { error: "invalid request", detail: { issues: ["limit"] } }, headers: HEAD });
+// ts_headline stand-in: <= 30 words, a marker pair around each matched word, none when no word of the fragment matches
+function headline(body, want) {
+  const words = String(body ?? "").split(/\s+/).filter(Boolean);
+  const hit = (w) => tokens(w).some((t) => want.has(t));
+  const first = words.findIndex(hit);
+  const start = first < 0 ? 0 : Math.max(0, first - 5);
+  return words.slice(start, start + 30).map((w) => (hit(w) ? `<<HL>>${w}<</HL>>` : w)).join(" ");
 }
 const clamp = (raw, def, max) => Math.min(max, Math.max(1, parseInt(raw ?? "", 10) || def));
 const word = (raw, allowed, def) => (allowed.includes((raw ?? "").trim()) ? (raw ?? "").trim() : def);
@@ -85,11 +105,12 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
     for (let i = 1; i <= 3; i++) add(PEOPLE.bob.sub, "private", `${BOB_MARK} private claim ${i}`);
     // moved sources (email bodies and podcast transcripts)
     seq = 0;
-    const src = (owner, kind, title, bodies) => { seq++; msources.push({ id: MSRC_ID(seq), owner, kind, title, created_at: iso(t - seq * 60e3), bodies }); };
+    const src = (owner, kind, title, bodies, content = "") => { seq++; msources.push({ id: MSRC_ID(seq), owner, kind, title, created_at: iso(t - seq * 60e3), bodies, content }); };
     for (let i = 1; i <= PRIV_MAIL; i++) src(PEOPLE.alice.sub, "email", `${PRIV_MARK} mail ${i} quarterly invoice`, [`the quarterly invoice number ${i} is attached`, i <= 5 ? `second part: the invoice total for ${i}` : `ordinary closing words ${i}`]);
     for (let i = 1; i <= PRIV_POD; i++) src(PEOPLE.alice.sub, "podcast", `${PRIV_MARK} podcast ${i} quarterly invoice`, [`episode ${i} talks about the quarterly invoice at length`]);
     src(PEOPLE.bob.sub, "email", `${BOB_MARK} mail quarterly invoice`, ["bob's own quarterly invoice"]);
-    msources.push({ id: SRC_PRIVATE_A, owner: PEOPLE.alice.sub, kind: "email", title: `${PRIVATE_SRC_MARKER} inbox note`, created_at: iso(t - 5 * 60e3), bodies: ["The courier will leave the parcel with the neighbour. PRIVATE-NOTE-BODY stays with its owner."] });
+    src(PEOPLE.alice.sub, "other", `${PRIV_MARK} loose note`, [], "a loose note about the gasket lorry"); // kind other, NO chunk: searched on its own body, idx -1
+    msources.push({ id: SRC_PRIVATE_A, owner: PEOPLE.alice.sub, kind: "email", title: `${PRIVATE_SRC_MARKER} inbox note`, created_at: iso(t - 5 * 60e3), content: "", bodies: ["The courier will leave the parcel with the neighbour. PRIVATE-NOTE-BODY stays with its owner."] });
     // alice's seeded research jobs (a block shares a created_at too)
     for (let i = 1; i <= PRIV_JOBS; i++) {
       const a = iso(t - 86400e3 - Math.floor(i / 6) * 30e3);
@@ -114,7 +135,9 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
     const p = u.pathname;
     const PRE = "/workbench/contract/private/";
     if (!p.startsWith(PRE)) return null;
-    if (method !== "GET") return { status: 404, body: NOT_FOUND, headers: HEAD };
+    if (person === "service") return { status: 403, body: { error: "a service has no user front end; sign in as a user" } }; // the seam's USER_ONLY, before any route
+    if (method !== "GET") return { status: 404, body: NOT_FOUND }; // no such route: the framework's own 404, not the route's no-store one
+    for (const k of ["limit"]) { const v = u.searchParams.get(k); if (v !== null && !LIMIT_RE.test(v)) return bad(); }
     const sub = eligible(person);
     const rest = p.slice(PRE.length);
     const q = (k) => u.searchParams.get(k);
@@ -123,7 +146,7 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
       const n = clamp(q("limit") ?? undefined, 50, 200);
       const src = q("source_id");
       if (src && !UUID.test(src)) return ok({ claims: [], next: null });
-      const text = (q("q") ?? "").slice(0, 200).toLowerCase();
+      const text = (q("q") ?? "").trim().slice(0, 200).toLowerCase();
       const kind = word(q("kind") ?? undefined, ["all", "private", "mixed"], "all");
       const mine = claims.filter((c) => c.owner === sub && (kind === "all" || c.kind === kind) && (!text || c.text.toLowerCase().includes(text)) && (!src || c.private_sources.some((s) => s.id === src)));
       const pg = pageOf(mine, cursorOf(q("before") ?? undefined), n);
@@ -145,16 +168,20 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
       const n = clamp(q("limit") ?? undefined, 20, 50);
       if (text.length < 2) return ok({ mode, hits: [] });
       if (mode === "semantic") return { status: 503, body: { error: "search is not available" }, headers: HEAD };
-      const low = text.toLowerCase();
+      const want = new Set(tokens(text));
       const hits = [];
+      if (want.size === 0) return ok({ mode, hits: [] });
       for (const s of msources) {
         if (s.owner !== sub || (kind !== "all" && s.kind !== kind)) continue;
-        s.bodies.forEach((b, idx) => {
-          const i = b.toLowerCase().indexOf(low);
-          if (i >= 0) hits.push({ source_id: s.id, title: s.title, kind: s.kind, created_at: s.created_at, idx, snippet: `${b.slice(0, i)}<<HL>>${b.slice(i, i + text.length)}<</HL>>${b.slice(i + text.length)}`, score: 1 - idx * 0.1 });
-        });
+        const parts = s.bodies.length ? s.bodies.map((b, idx) => ({ b, idx })) : [{ b: s.content, idx: -1 }];
+        for (const { b, idx } of parts) {
+          const have = tokens(s.title + " " + b); // title + chunk: whole words, any order, all of them, no prefix
+          if (![...want].every((w) => have.includes(w))) continue;
+          const rank = have.filter((w) => want.has(w)).length;
+          hits.push({ source_id: s.id, title: s.title, kind: s.kind, created_at: s.created_at, idx, snippet: headline(b, want), score: rank });
+        }
       }
-      hits.sort((a, b) => b.score - a.score || (a.created_at < b.created_at ? 1 : -1));
+      hits.sort((a, b) => b.score - a.score || (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0) || (a.source_id < b.source_id ? -1 : a.source_id > b.source_id ? 1 : 0) || a.idx - b.idx);
       return ok({ mode, hits: hits.slice(0, n) });
     }
     if (rest === "jobs") {

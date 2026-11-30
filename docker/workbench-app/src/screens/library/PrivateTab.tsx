@@ -238,7 +238,7 @@ function SourceRow({ m }: { m: SourceMatch }) {
       </div>
       <p className="priv-text"><Link to={sourceHref(m.id)} data-testid="priv-open-source">{m.title || "Untitled source"}</Link></p>
       <ul className="priv-links">
-        {m.parts.map((p) => (
+        {m.parts.filter((p) => p.snippet.trim() !== "").map((p) => (
           <li key={p.idx} className="priv-snip" data-testid="priv-snippet">
             {snippetParts(p.snippet).map((s, i) => (s.hit ? <mark key={i}>{s.text}</mark> : <span key={i}>{s.text}</span>))}
           </li>
