@@ -25,6 +25,8 @@ function vault() {
   sh(d, "init", "-q", "-b", "main");
   sh(d, "config", "user.email", "wiki@lab.local");
   sh(d, "config", "user.name", "openbrain-wiki");
+  sh(d, "config", "gc.auto", "0"); // no detached housekeeping writing into the vault while a test removes it
+  sh(d, "config", "maintenance.auto", "false");
   put(d, "notes/README.md", "# Notes\n");
   put(d, "content/index.md", "index\n");
   put(d, "content/notebooks/nb1/nb1.md", "hub v1\n");

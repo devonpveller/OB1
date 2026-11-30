@@ -70,7 +70,7 @@ async function gitLockRetry(git, args, boundMs) {
       return await git(args);
     } catch (e) {
       const m = `${e?.stderr || ""} ${e?.message || ""}`;
-      if (!/index\.lock/.test(m) || Date.now() >= deadline) throw e;
+      if (!/index\.lock|cannot lock ref/.test(m) || Date.now() >= deadline) throw e;
       await sleep(Math.min(25 * 2 ** Math.min(n, 5), 400));
     }
   }
@@ -87,8 +87,19 @@ export async function commitGenerated(git, gitDir, message, { lockBoundMs = 8000
   await writeFile(listFile, paths.join("\0") + "\0");
   try {
     const from = [`--pathspec-from-file=${listFile}`, "--pathspec-file-nul"];
-    await gitLockRetry(git, ["--literal-pathspecs", "add", "-A", ...from], lockBoundMs);
-    await gitLockRetry(git, ["--literal-pathspecs", "commit", "-q", "-m", message, "--only", ...from], lockBoundMs);
+    // `git commit --only` of another process (the workbench commits notes and documents on this volume) reads the index and
+    // then locks it, so it can write back an index without what we staged a moment ago; our commit then fails with "pathspec
+    // ... did not match any file(s) known to git". Nothing was committed: stage again and retry, a few times.
+    for (let attempt = 0; ; attempt++) {
+      await gitLockRetry(git, ["--literal-pathspecs", "add", "-A", ...from], lockBoundMs);
+      try {
+        await gitLockRetry(git, ["--literal-pathspecs", "commit", "-q", "-m", message, "--only", ...from], lockBoundMs);
+        break;
+      } catch (e) {
+        if (attempt >= 8 || !/did not match any file/.test(`${e?.stderr || ""} ${e?.message || ""}`)) throw e;
+        await sleep(25 * (attempt + 1));
+      }
+    }
   } finally {
     await rm(listFile, { force: true }).catch(() => {});
   }
