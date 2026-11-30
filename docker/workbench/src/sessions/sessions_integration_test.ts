@@ -356,10 +356,13 @@ Deno.test({ name: "S7 another user's card carries no prompt, inlet, branch text 
   for (const leak of ["chat-alice-p4b", L.alicePath, L.idea]) assert(!all.text.includes(leak), `bob's list carries ${leak}`);
   const cards = new Map<string, any>((all.json.sessions as any[]).map((s) => [s.id, s]));
   for (const name of ["owui", "ws", "idea"]) {
+    if (name !== "owui") { // option A: alice's document / idea research is not in bob's list at all (no card, no id)
+      assert(!cards.has(L.jobs[name]) && !all.text.includes(L.jobs[name]), `${name}: a private run is absent from bob's list`);
+    }
     const c = cards.get(L.jobs[name]);
-    assert(c, `${name}: shared research is listed for bob`);
-    assertEquals([c.query, c.link, c.can_act, c.next_steering_point?.step_id ?? null], ["", null, false, null], `${name}: ${JSON.stringify(c)}`);
-    assert(c.tree.every((b: any) => b.query === "" && b.rooted_step_id === null), `${name}: branch text or step`);
+    if (name !== "owui") { /* checked absent above; its session reads are 404 below */ } else assert(c, `${name}: shared research is listed for bob`);
+    if (c) assertEquals([c.query, c.link, c.can_act, c.next_steering_point?.step_id ?? null], ["", null, false, null], `${name}: ${JSON.stringify(c)}`);
+    if (c) assert(c.tree.every((b: any) => b.query === "" && b.rooted_step_id === null), `${name}: branch text or step`);
     // rw-research-run-steer (operator 2026-11-29, option A): research formed from alice's DOCUMENT (ws) or IDEA (idea) is
     // "no session with this id" for bob, on the session, its flow and its stream - the same answer as a missing id. Alice's
     // plain OWUI question (owui) is shared research and stays open.
@@ -671,7 +674,7 @@ Deno.test({ name: "S16 rwr-shell-nav: `mine` is computed on the server from the 
 // hand-back (a table no app role reads), read through run_started_by - by the workbench's card and by the research service's
 // may-act check alike. Planted here the way the boundary writes it (research_runs_integration_test's shape).
 const hex64 = () => (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
-async function plantStarted(owner: string, kind: "chat" | "document" | "idea", purpose = "user-start", status = "running"): Promise<string> {
+async function plantStarted(owner: string, kind: "chat" | "document" | "idea" | "gmail" | "google_activity" | "brainstorm", purpose = "user-start", status = "running"): Promise<string> {
   const id = crypto.randomUUID();
   const terminal = status === "done" || status === "cancelled";
   await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, caller, request_kind, boundary, progress, started_at${terminal ? ", finished_at" : ""})
@@ -730,10 +733,15 @@ Deno.test({ name: "S18 rw-research-run-steer, option A: a run formed from anothe
   const idea = await plantStarted(sub("alice"), "idea", "idea-research");
   const doc = await plantStarted(sub("alice"), "document");
   const chat = await plantStarted(sub("alice"), "chat");
+  // coordinator 11-30: personal inlets are private too (Gmail, Google activity, brainstorm); digest research stays shared
+  const gmail = await plantStarted(sub("alice"), "gmail", "user-start");
+  const gact = await plantStarted(sub("alice"), "google_activity", "user-start");
+  const brain = await plantStarted(sub("alice"), "brainstorm", "brainstorm-gap");
+  const digest = await plantStarted(sub("alice"), "gmail", "digest-article");
   const a = await new Browser().signIn("alice"), bo = await new Browser().signIn("bob"), pr = await new Browser().signIn("prof"), ad = await new Browser().signIn("admin");
   const missing = await bo.req("GET", `${C}/sessions/${crypto.randomUUID()}`);
   assertEquals(missing.status, 404);
-  for (const [what, id] of [["idea", idea], ["document", doc]] as const) {
+  for (const [what, id] of [["idea", idea], ["document", doc], ["gmail", gmail], ["google_activity", gact], ["brainstorm", brain]] as const) {
     for (const [who, b] of [["bob", bo], ["prof (default subject)", pr], ["admin", ad]] as const) {
       for (const path of [`${C}/sessions/${id}`, `${C}/sessions/${id}/flow`, `${C}/sessions/${id}/stream`]) {
         const r = await b.req("GET", path);
@@ -742,6 +750,15 @@ Deno.test({ name: "S18 rw-research-run-steer, option A: a run formed from anothe
     }
     for (const path of [`${C}/sessions/${id}`, `${C}/sessions/${id}/flow`]) assertEquals((await a.req("GET", path)).status, 200, `the owner reads ${path}`);
   }
+  // the LIST: no card and no id of a private run for anyone but its owner; the owner and shared runs are listed
+  for (const [who, b] of [["bob", bo], ["prof", pr], ["admin", ad]] as const) {
+    const list = await b.req("GET", `${C}/sessions?limit=200`);
+    for (const id of [idea, doc, gmail, gact, brain]) assert(!list.text.includes(id), `${who}: the session list carries a private run's id`);
+    for (const id of [chat, digest]) assert(list.text.includes(id), `${who}: shared research (chat / digest) stays listed`);
+  }
+  const mine = await a.req("GET", `${C}/sessions?limit=200`);
+  for (const id of [idea, doc, gmail, gact, brain]) assert(mine.text.includes(id), "the owner's list carries their own private runs");
+  assertEquals((await bo.req("GET", `${C}/sessions/${digest}`)).status, 200, "digest research is shared");
   // shared research (a chat-started run, an OWUI question of alice's) stays open to bob
   for (const path of [`${C}/sessions/${chat}`, `${C}/sessions/${chat}/flow`, `${C}/sessions/${L.jobs.owui}`]) assertEquals((await bo.req("GET", path)).status, 200, `shared: ${path}`);
   // research of alice's idea, and of her document, formed through their own doors (not derived): the same 404

@@ -1,6 +1,6 @@
 -- ============================================================
--- Who started a research run (research-workbench-redesign rw-research-run-steer). SLOT: PROVISIONAL (compose mounts it as
--- 999-init-run-owner.sql until the coordinator assigns the number); it reads slot 420's research_handbacks and changes
+-- Who started a research run (research-workbench-redesign rw-research-run-steer). SLOT 780 (compose mounts it as
+-- 780-init-run-owner.sql); it reads slot 420's research_handbacks and changes
 -- none of it, and needs slot 480's ob_workbench role and the research service's ob_app_memory role to grant to.
 --
 -- Why: a run started from the Start dialog is a DERIVED job with no research_prompts row (slot 420: its question is public),
@@ -13,8 +13,9 @@
 --       the user-start hand-back of p_job's ROOT: 'mine' when p_sub started it, 'other' when someone else did, 'none' when
 --       the root has no user-start hand-back. It names no person and no id: the caller only learns whether it is theirs.
 --   * run_private_to_other(p_job, p_sub) -> boolean
---       the root's research was formed from someone else's IDEA or DOCUMENT (a hand-back of kind idea / document, any
---       purpose, owned by another person than p_sub). Reads of a session / its flow answer "not found" for it (operator
+--       the root's research was formed from someone else's personal inlet: an IDEA, DOCUMENT, Gmail item, Google activity item or
+--       BRAINSTORM (a hand-back of that kind, owned by another person than p_sub). Digest research (purposes digest-article,
+--       digest-gap) is general knowledge and stays shared. Reads of a session / its flow answer "not found" for it (operator
 --       decision 2026-11-29, option A).
 --   Both SECURITY DEFINER, search_path public, pg_temp; EXECUTE for ob_workbench and ob_app_memory only; no table right is granted.
 --
@@ -58,7 +59,8 @@ SET search_path = public, pg_temp
 AS $$
     SELECT p_job IS NOT NULL AND coalesce(btrim(p_sub), '') <> ''
        AND EXISTS (SELECT 1 FROM public.research_handbacks h
-                    WHERE h.inlet_kind IN ('idea', 'document') AND h.owner_sub <> p_sub
+                    WHERE h.inlet_kind IN ('idea', 'document', 'gmail', 'google_activity', 'brainstorm')
+                      AND h.purpose NOT IN ('digest-article', 'digest-gap') AND h.owner_sub <> p_sub
                       AND h.job_id = (SELECT coalesce(j.root_job_id, j.id) FROM public.research_jobs j WHERE j.id = p_job))
 $$;
 

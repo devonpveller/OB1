@@ -137,6 +137,8 @@ export interface Loaded {
   own: ReadonlySet<string>;
   // the root's recorded owner (null = none) - for the route's audit of an admin's act; never sent
   owner: string | null;
+  // option A: formed from another person's private inlet - the session list drops it (no card, no id)
+  privateOther: boolean;
 }
 
 // One job's card, as `who` may see it; null = no such job.
@@ -154,7 +156,7 @@ export async function card(db: Db, id: string, who: Who, owui: string): Promise<
     finished_at: j.finished_at, queue_position: j.queue_position, foreign: j.foreign_, idea_inlet: j.idea_inlet,
     can_act: canAct, mine: ownsSession(j.owner_sub, who, ownerlessOwner(), j.started), own_steers: own, branches: tree, events: ev,
   }, owui);
-  return { card: c, rootId: j.root_id, foreign: j.foreign_, view, own, owner: j.owner_sub };
+  return { card: c, rootId: j.root_id, foreign: j.foreign_, view, own, owner: j.owner_sub, privateOther: j.private_other };
 }
 
 // sessions(state): the root sessions that are running (queued or running, or with an open branch) -
@@ -172,7 +174,7 @@ export async function sessions(db: Db, state: string, limit: number, who: Who, o
   const out: Card[] = [];
   for (const { id } of ids) {
     const l = await card(db, id, who, owui);
-    if (l) out.push(l.card);
+    if (l && !l.privateOther) out.push(l.card); // option A: a non-owner cannot tell a private run exists
   }
   return { sessions: out };
 }
