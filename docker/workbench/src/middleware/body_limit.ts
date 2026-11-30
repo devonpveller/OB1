@@ -79,6 +79,12 @@ function warnUnreadable(route: string, bytes: number, e: unknown) {
   console.warn(`[workbench] body-limit: a request body could not be read (${route}, ${bytes} bytes counted): ${(e as Error)?.message ?? e}`);
 }
 
+// piece bodies with no usable length being buffered right now (rw-upload-inflight-cap D1)
+// counted per signed-in person (UPLOAD_MAX_INFLIGHT_PERSON, so one person cannot starve another) with a whole-workbench backstop
+// (UPLOAD_MAX_CHUNKED_PIECES) on the memory held
+let chunkedHeld = 0;
+const chunkedBy = new Map<string, number>();
+
 export function bodyLimit() {
   return async (c: Context, next: Next) => {
     if (!MUTATING(c.req.method)) return await next();
@@ -100,7 +106,25 @@ export function bodyLimit() {
     // rest of the chain the bytes read
     const stream = c.req.raw.body;
     if (!stream) return await next();
+    // rw-upload-inflight-cap D1: a piece sent without a length is held in memory until it is whole, BEFORE piece() takes its slot
+    // and starts its deadline. So here, for the piece route only: at most UPLOAD_MAX_CHUNKED_PIECES such bodies at once in the whole
+    // workbench (the extra one is a 409, its body drained, bounded), and each has the piece read deadline (a stalled one is a 400
+    // and its memory is freed). The slot is given back in the `finally`.
+    const isPiece = c.req.method === "PUT" && isUploadPieceRoute(seamPath(c));
+    let timedOut = false, stop: ReturnType<typeof setTimeout> | 0 = 0;
+    const sub = String((c.get("identity" as never) as { sub?: string } | undefined)?.sub ?? "");
+    if (isPiece) {
+      const lim = uploadLimits();
+      if (chunkedHeld >= lim.maxChunkedPieces || (chunkedBy.get(sub) ?? 0) >= lim.maxInflightPerson) {
+        await drainBody(stream, cap + 1024 * 1024);
+        return c.json({ error: "a piece is arriving already: wait for it to finish, then send this one again", detail: { inflight: true } }, 409, { "retry-after": "2" });
+      }
+    }
+    let held = false;
+    try {
+    if (isPiece) { chunkedHeld++; chunkedBy.set(sub, (chunkedBy.get(sub) ?? 0) + 1); held = true; }
     const reader = stream.getReader();
+    if (isPiece) stop = setTimeout(() => { timedOut = true; reader.cancel().catch(() => {}); }, uploadLimits().pieceReadMs);
     const chunks: Uint8Array[] = [];
     let n = 0;
     for (;;) {
@@ -108,6 +132,7 @@ export function bodyLimit() {
       try {
         part = await reader.read();
       } catch (e) {
+        if (timedOut) return c.json({ error: `the piece did not arrive within ${Math.round(uploadLimits().pieceReadMs / 1000)} s; send it again`, detail: { timeout_ms: uploadLimits().pieceReadMs } }, 400);
         // the body stream failed part-way: deno's own body reader (deno 2.3.3: "error reading a body from connection" on a fast
         // chunked body of about 3 MiB or more) or a dropped connection. Not a fault in this app, so not its 500; but it is logged
         // (once per 10 s: route and bytes counted so far, never the body), as the 500 was, so the signal is not lost
@@ -115,7 +140,10 @@ export function bodyLimit() {
         return c.json({ error: "the request body could not be read" }, 400);
       }
       const { done, value } = part;
-      if (done) break;
+      if (done) {
+        if (timedOut) return c.json({ error: `the piece did not arrive within ${Math.round(uploadLimits().pieceReadMs / 1000)} s; send it again`, detail: { timeout_ms: uploadLimits().pieceReadMs } }, 400);
+        break;
+      }
       n += value.byteLength;
       if (n > cap) {
         await reader.cancel().catch(() => {});
@@ -131,6 +159,14 @@ export function bodyLimit() {
     headers.delete("content-length");
     headers.delete("transfer-encoding");
     c.req.raw = new Request(c.req.raw, { body: bytes, headers });
+    } finally {
+      if (stop) clearTimeout(stop);
+      if (held) {
+        chunkedHeld--;
+        const k = (chunkedBy.get(sub) ?? 1) - 1;
+        if (k > 0) chunkedBy.set(sub, k); else chunkedBy.delete(sub);
+      }
+    }
     return await next();
   };
 }

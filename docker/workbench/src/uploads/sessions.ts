@@ -20,7 +20,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import type { UploadLimits } from "./limits.ts";
-import { PieceInterrupted, PieceTooLarge, type UploadStore } from "./store.ts";
+import { PieceInterrupted, PieceTimedOut, PieceTooLarge, type UploadStore } from "./store.ts";
 
 export const NO_SUCH_UPLOAD = "no such upload";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -132,6 +132,34 @@ export function uploadSessions(deps: UploadDeps) {
   const { db, store, limits } = deps;
   const ttlMs = limits.abandonHours * 3600_000;
 
+  // Pieces still arriving (rw-upload-inflight-cap): IN MEMORY, per process (a restart empties it and the temp files go with the
+  // process's requests: no row to leak). A slot is taken before the first byte is written and given back by the `finally` of piece().
+  const flightSession = new Map<string, number>();
+  const flightPerson = new Map<string, { n: number; bytes: number }>();
+  const takeSlot = (sub: string, id: string, bytes: number): (() => void) | null => {
+    const p = flightPerson.get(sub) ?? { n: 0, bytes: 0 };
+    const s = flightSession.get(id) ?? 0;
+    if (s >= limits.maxInflightSession || p.n >= limits.maxInflightPerson) return null;
+    flightSession.set(id, s + 1);
+    flightPerson.set(sub, { n: p.n + 1, bytes: p.bytes + bytes });
+    let freed = false;
+    return () => {
+      if (freed) return;
+      freed = true;
+      const k = (flightSession.get(id) ?? 1) - 1;
+      if (k > 0) flightSession.set(id, k); else flightSession.delete(id);
+      const q = flightPerson.get(sub);
+      if (!q) return;
+      if (q.n <= 1) flightPerson.delete(sub); else flightPerson.set(sub, { n: q.n - 1, bytes: Math.max(0, q.bytes - bytes) });
+    };
+  };
+  // piece bytes on the volume for one person: every piece row of theirs (a resend is a rename over, so it adds no row)
+  const storedBytes = async (q: Db, sub: string) =>
+    Number((await q.query<{ n: string }>(
+      `SELECT coalesce(sum(p.piece_length), 0)::text AS n FROM public.upload_session_pieces p
+         JOIN public.upload_sessions s ON s.id = p.session_id WHERE s.owner_sub = $1 AND s.state IN ('open', 'finishing')`, [sub],
+    ))[0]?.n ?? 0);
+
   const piecesOf = async (q: Db, id: string): Promise<Piece[]> =>
     (await q.query<{ o: string; l: string }>(
       `SELECT piece_offset::text AS o, piece_length::text AS l FROM public.upload_session_pieces WHERE session_id = $1::uuid ORDER BY piece_offset`, [id],
@@ -240,10 +268,26 @@ export function uploadSessions(deps: UploadDeps) {
           ? new UploadRefused(413, `a piece is at most ${limits.maxPieceBytes} bytes`, { limit: limits.maxPieceBytes })
           : new UploadRefused(416, `a piece of ${cl} bytes at offset ${offset} runs past the end of the file (it is ${r.size} bytes)`, { size: r.size });
       }
+      // a slot BEFORE any byte is written: the extra piece is refused here (the route drains its body, bounded)
+      const release = takeSlot(who.sub, r.id, max);
+      if (!release) throw new UploadRefused(409, "a piece is arriving already: wait for it to finish, then send this one again", { inflight: true });
+      try {
+        // bytes still arriving count with the bytes stored: never more than the quota plus one piece on disk (a legitimate
+        // piece is inside what start reserved, so it always passes)
+        const arriving = flightPerson.get(who.sub)?.bytes ?? max;
+        if (await storedBytes(db, who.sub) + arriving > limits.maxUnfinishedBytes + limits.maxPieceBytes) {
+          throw new UploadRefused(409, "a piece is arriving already: the pieces on their way would pass your limit; wait for them, then send this one again", { inflight: true });
+        }
+        return await receiveAndPlace(offset);
+      } finally {
+        release();
+      }
+      async function receiveAndPlace(offset: number): Promise<UploadView> {
       let got: { tmp: string; length: number };
       try {
-        got = await store.receive(r.id, body, max);
+        got = await store.receive(r.id, body, max, limits.pieceReadMs);
       } catch (e) {
+        if (e instanceof PieceTimedOut) throw new UploadRefused(400, `the piece did not arrive within ${Math.round(limits.pieceReadMs / 1000)} s; send it again`, { timeout_ms: limits.pieceReadMs });
         if (e instanceof PieceTooLarge) {
           throw max < limits.maxPieceBytes
             ? new UploadRefused(416, `the piece at offset ${offset} runs past the end of the file (it is ${r.size} bytes)`, { size: r.size })
@@ -295,6 +339,7 @@ export function uploadSessions(deps: UploadDeps) {
       } catch (e) {
         await store.discard(got.tmp);
         throw e;
+      }
       }
     },
 
@@ -397,6 +442,9 @@ export function uploadSessions(deps: UploadDeps) {
     // ── housekeeping ─────────────────────────────────────────────────────────────────────────────
     // at start: a finish the last process did not complete goes back to open (its half-joined file removed)
     async recoverOnStart(): Promise<number> {
+      // first, and without the database: a failing start-up query must not leave the t-* files (rw-upload-inflight-cap FU-c)
+      const t = await store.dropTemps();
+      if (t.files) console.log(`[uploads] ${t.files} piece(s) still arriving when the last process stopped removed, freeing ${t.bytes} bytes`);
       const rows = await db.query<{ id: string }>(`UPDATE public.upload_sessions SET state = 'open' WHERE state = 'finishing' RETURNING id::text AS id`);
       for (const r of rows) await store.dropAssembled(r.id);
       return rows.length;

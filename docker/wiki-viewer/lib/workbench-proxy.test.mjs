@@ -471,3 +471,25 @@ test("round 4: with a base path on WORKBENCH_URL an absolute Location is made re
     up.server.close(); front.server.close();
   }
 });
+
+test("rw-upload-inflight-cap (review B1): a piece's content-length reaches the workbench (so it is not chunked); other bodies are forwarded as before", async () => {
+  const framing = [];
+  const up = await serve(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    framing.push({ url: req.url, cl: req.headers["content-length"], te: req.headers["transfer-encoding"] });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  const cfg = proxyConfig({ WORKBENCH_URL: up.url, WORKBENCH_KEY: "k" });
+  const front = await serve((req, res) => proxyWorkbench(req, res, cfg));
+  try {
+    const id = "5e1d0c00-0000-4000-8000-000000000001";
+    const body = Buffer.alloc(300_000, 7);
+    const piece = `/workbench/contract/uploads/${id}/pieces?offset=0`;
+    assert.equal((await fetch(front.url + piece, { method: "PUT", headers: { "content-type": "application/octet-stream", origin: front.url }, body })).status, 200);
+    assert.equal((await fetch(front.url + "/workbench/documents/file?path=x", { method: "PUT", headers: { "content-type": "application/octet-stream", origin: front.url }, body: Buffer.alloc(1000) })).status, 200);
+    assert.deepEqual(framing[0], { url: piece, cl: String(body.length), te: undefined }, "the piece went upstream with its length and no chunking");
+    assert.equal(framing[1].cl, undefined, "another route keeps the old framing (no content-length passed)");
+    assert.equal(framing[1].te, "chunked");
+  } finally { up.server.close(); front.server.close(); }
+});

@@ -20,6 +20,7 @@
 //   U10 a bystander (another person's cheap read) is answered within 1 s while a 64 MB file's pieces are saved and while it is
 //      finished (joined and hashed in a worker); the stored bytes the extractor received are the file's (rw-upload-store-offthread's
 //      [5u] approach: a fresh connection per request, the worst wait measured)
+//   U11 / U13 rw-upload-inflight-cap: parallel and stalled pieces and a stranded t-* file across a restart (chunked and forwarder cases: fwd-lab, step 5a3)
 //   U9 a finish sent twice (and two at once) makes one job; a service key gets 403; no route serves a piece's bytes
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
@@ -39,7 +40,7 @@ const PIECE = 8 * MB;
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 10);
 const A = `upl-ann-${rnd()}`;
 const B = `upl-bob-${rnd()}`;
-const opts = { sanitizeOps: false, sanitizeResources: false, ignore };
+const opts = { sanitizeOps: false, sanitizeResources: false, ignore: ignore || Deno.env.get("UPLOADS_TEST_PHASE") === "after" };
 
 async function sql<T = Record<string, any>>(text: string, args: unknown[] = []): Promise<T[]> {
   const pool = new Pool({ hostname: HOST!, port: 5432, database: "openbrain", user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "" }, 1, true);
@@ -457,4 +458,98 @@ Deno.test({ ...opts, name: "U10: a bystander is not held while a 64 MB file's pi
   assertEquals(finishing.out.status, "held", JSON.stringify(finishing.out));
   const got = ((await (await fetch(`${EXTRACT}/received`)).json()).files as { name: string; size: number; sha256: string }[]).filter((f) => f.name === name);
   assertEquals(got, [{ name, size, sha256: sha }], "the bytes the intake handed on are the file, byte for byte");
+}});
+
+// U11 (rw-upload-inflight-cap): many parallel 16 MiB pieces from ONE person, with a stalled slow body among them, cannot put more than
+// the in-flight limit on disk, and nothing is left behind. The workbench runs with the default limits (2 pieces per session, 4 per
+// person) and UPLOAD_PIECE_READ_MS=8000 (run-uploads-tests.ps1).
+async function tmpBytes(): Promise<{ bytes: number; files: number }> {
+  let bytes = 0, files = 0;
+  try {
+    for await (const d of Deno.readDir(DIR)) {
+      if (!d.isDirectory) continue;
+      for await (const f of Deno.readDir(`${DIR}/${d.name}`)) {
+        if (!f.name.startsWith("t-")) continue;
+        files++;
+        try { bytes += (await Deno.stat(`${DIR}/${d.name}/${f.name}`)).size; } catch { /* renamed or removed meanwhile */ }
+      }
+    }
+  } catch { /* none yet */ }
+  return { bytes, files };
+}
+Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a stalled body among them, stay within the in-flight limit and leave no temporary file", fn: async () => {
+  const C = `upl-cat-${rnd()}`;
+  const PIECE16 = 16 * MB;
+  const N = 8;
+  const size = (N + 4) * PIECE16;
+  const s = await start(C, `inflight-${rnd()}.pdf`, size, "0".repeat(64));
+  assertEquals(s.status, 201, s.text);
+  const id: string = s.json.id;
+  // a stalled body over a raw connection: the head declares 16 MiB, 1 MiB is sent, then nothing (it holds a slot until the deadline)
+  const u = new URL(BASE);
+  const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port || 80) });
+  await conn.write(new TextEncoder().encode(`PUT ${U}/${id}/pieces?offset=0 HTTP/1.1\r\nHost: ${u.host}\r\nx-brain-key: ${KEY}\r\n${SUB}: ${C}\r\n` +
+    `content-type: application/octet-stream\r\ncontent-length: ${PIECE16}\r\nconnection: close\r\n\r\n`));
+  try { await conn.write(new Uint8Array(MB)); } catch { /* answered and closed first */ }
+  const stalled = (async () => {
+    let text = "";
+    const buf = new Uint8Array(8192);
+    try { while (true) { const n = await conn.read(buf); if (n === null) break; text += new TextDecoder().decode(buf.subarray(0, n)); if (text.includes('\r\n\r\n') && text.trimEnd().endsWith('}')) break; } } catch { /* reset */ }
+    return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text };
+  })();
+  assert(await until(async () => (await tmpBytes()).files >= 1, 10_000), "the stalled piece started arriving");
+  let peak = 0, peakFiles = 0, polling = true;
+  const poll = (async () => { while (polling) { const t = await tmpBytes(); peak = Math.max(peak, t.bytes); peakFiles = Math.max(peakFiles, t.files); await new Promise((r) => setTimeout(r, 15)); } })();
+  const body = new Uint8Array(PIECE16);
+  body.set(new TextEncoder().encode("%PDF-1.4\n"), 0); // the first piece's head is the intake's file rule
+  const res = await Promise.all(Array.from({ length: N }, (_, k) => put(C, id, (k + 1) * PIECE16, body)));
+  polling = false; await poll;
+  const codes = res.map((r) => r.status);
+  console.log(`U11 ${N} parallel 16 MiB pieces beside one stalled body: statuses ${codes.join(",")}; temp peak ${(peak / MB).toFixed(1)} MiB in ${peakFiles} file(s)`);
+  assert(codes.every((c) => c === 200 || c === 409), `only 200 or 409 expected, got ${codes}`);
+  assert(codes.includes(409), "some pieces were refused while the others arrived");
+  for (const r of res.filter((r) => r.status === 409)) assert(String(r.json.error).includes("a piece is arriving already"), r.text);
+  // per session 2 (one held by the stalled body): never more than 2 files, never more than the limit's bytes (+ the stalled MiB)
+  assert(peakFiles <= 2, `at most 2 temporary files at once, saw ${peakFiles}`);
+  assert(peak <= 2 * PIECE16 + MB, `temporary bytes ${peak} passed the in-flight limit`);
+  // the deadline (8 s) cuts the stalled body (the answer is read as it arrives: the server keeps the half-sent request's connection open): refused with a reason, its file and slot gone
+  const cut = await Promise.race([stalled, new Promise<{ status: number; text: string }>((r) => setTimeout(() => r({ status: -2, text: "no answer within 40 s" }), 40_000))]);
+  try { conn.close(); } catch { /* already closed */ }
+  assertEquals(cut.status, 400, cut.text);
+  assert(cut.text.includes("did not arrive"), cut.text);
+  assert(await until(async () => (await tmpBytes()).files === 0, 10_000), "no temporary file is left");
+  const again = await put(C, id, 0, body);
+  assertEquals(again.status, 200, again.text); // the slots were released
+  assertEquals((await tmpBytes()).files, 0);
+  assertEquals((await call("DELETE", `${U}/${id}`, { as: C })).status, 200);
+}});
+
+// U12 and U14 (chunked pieces, pieces through the viewer's forwarder) are NOT Deno tests any more (fix round 3): Deno 2.3.3 fails a raw chunked body part-way and
+// its node:http shim aborts a large upstream body write, so they were nondeterministic. They run as contract-test/fwd-lab/fwd-client.mjs S3 and S2 on REAL Node through the
+// viewer's real forwarder (run-uploads-tests.ps1 step 5a3).
+
+// U13 (fix round 1, D2): a t-* file in a LIVE session's folder is a piece that was arriving when a process stopped. Phase "plant" (the main run)
+// puts one in a fresh session's folder and writes the session id to <dir>/.u13; the runner restarts the workbench; phase "after" checks the
+// file is gone, the session and its piece survive, and a piece can still be sent.
+const PHASE = Deno.env.get("UPLOADS_TEST_PHASE") ?? "main";
+Deno.test({ ...opts, ignore: ignore || PHASE !== "main", name: "U13 (plant): a stranded t-* file sits in a live session's folder before the restart", fn: async () => {
+  const C = `upl-eva-u13`;
+  const s = await start(C, `strand-${rnd()}.pdf`, 3 * MB, "0".repeat(64));
+  assertEquals(s.status, 201, s.text);
+  const id: string = s.json.id;
+  const b = new Uint8Array(MB); b.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
+  assertEquals((await put(C, id, 0, b)).status, 200);
+  await Deno.writeFile(`${DIR}/${id}/t-stranded`, new Uint8Array(3 * MB));
+  await Deno.writeTextFile(`${DIR}/.u13`, id);
+  assert(await exists(`${DIR}/${id}/t-stranded`));
+}});
+Deno.test({ ...opts, ignore: ignore || PHASE !== "after", name: "U13 (after the restart): the stranded t-* file is gone; the session and its piece survive", fn: async () => {
+  const id = (await Deno.readTextFile(`${DIR}/.u13`)).trim();
+  assert(!(await exists(`${DIR}/${id}/t-stranded`)), "the stranded temp file survived the restart");
+  assert(await exists(`${DIR}/${id}/p-0`), "the stored piece was removed");
+  const st = await call("GET", `${U}/${id}`, { as: "upl-eva-u13" });
+  assertEquals([st.status, st.json.received], [200, MB], st.text);
+  const b = new Uint8Array(MB);
+  assertEquals((await put("upl-eva-u13", id, MB, b)).status, 200);
+  assertEquals((await call("DELETE", `${U}/${id}`, { as: "upl-eva-u13" })).status, 200);
 }});

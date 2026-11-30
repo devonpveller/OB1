@@ -7,7 +7,7 @@ import { needsPieces, SINGLE_REQUEST_LIMIT, uploadInPieces } from "../src/lib/up
 
 const ID = "5e1d0c00-0000-4000-8000-000000000001";
 
-function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError?: { status: number; error: string }; finishing?: { polls: number; end: "done" | "failed" } }) {
+function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; busyAt?: { offset: number; status: number; detail: Record<string, unknown>; times: number }; finishError?: { status: number; error: string }; finishing?: { polls: number; end: "done" | "failed" } }) {
   clearRequestLog();
   const got = new Map<number, number>();
   let size = 0, sha = "", finishes = 0;
@@ -48,6 +48,10 @@ function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError
       puts.push(off);
       expect((init!.headers as Record<string, string>)["content-type"]).toBe("application/octet-stream");
       const len = (init!.body as Blob).size;
+      if (opts.busyAt && opts.busyAt.offset === off && opts.busyAt.times > 0) {
+        opts.busyAt.times--;
+        return json({ error: "refused", detail: opts.busyAt.detail }, opts.busyAt.status);
+      }
       if (drops.has(off)) {
         drops.delete(off);
         throw new TypeError("network error: the connection dropped");
@@ -69,6 +73,18 @@ function fakeSessions(opts: { pieceBytes: number; dropAt?: number[]; finishError
 const fileOf = (n: number, name = "big.pdf") => new File([new Uint8Array(n).map((_, i) => i % 251)], name, { type: "application/pdf" });
 
 describe("uploadInPieces", () => {
+  it("rw-upload-inflight-cap: a 409 'a piece is arriving already' and a 400 'did not arrive within' are retried after a pause; another 409 or 400 still ends the upload", async () => {
+    for (const [status, detail] of [[409, { inflight: true }], [400, { timeout_ms: 120000 }]] as const) {
+      const srv = fakeSessions({ pieceBytes: 1000, busyAt: { offset: 1000, status, detail, times: 2 } });
+      const out = await uploadInPieces(fileOf(3000), { retryDelayMs: 0 });
+      expect(out.job_id).toBeTruthy();
+      expect(srv.puts).toEqual([0, 1000, 1000, 1000, 2000]);
+    }
+    const stuck = fakeSessions({ pieceBytes: 1000, busyAt: { offset: 1000, status: 409, detail: { overlaps: { offset: 0, length: 1 } }, times: 1 } });
+    await expect(uploadInPieces(fileOf(3000), { retryDelayMs: 0 })).rejects.toThrow();
+    expect(stuck.puts).toEqual([0, 1000]);
+  });
+
   it("sends the file in pieces, resumes from the status after a dropped connection, finishes once", async () => {
     const srv = fakeSessions({ pieceBytes: 1000, dropAt: [3000] });
     const f = fileOf(5500);

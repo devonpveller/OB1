@@ -31,7 +31,14 @@ async function sha256Hex(file: Blob): Promise<string> {
 }
 
 // a refusal the server explained (4xx) ends the upload; a dropped connection or a 5xx is retried from the status
-const retryable = (e: unknown) => !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+// rw-upload-inflight-cap (FU-e): two refusals say "try again in a moment" and are retried like a dropped connection: 409 "a piece is
+// arriving already" (detail.inflight) and 400 "the piece did not arrive within N s" (detail.timeout_ms)
+const retryLater = (e: unknown) => {
+  if (!(e instanceof ApiError)) return false;
+  const d = e.body?.detail as { inflight?: boolean; timeout_ms?: number } | undefined;
+  return (e.status === 409 && d?.inflight === true) || (e.status === 400 && typeof d?.timeout_ms === "number");
+};
+const retryable = (e: unknown) => !(e instanceof ApiError) || e.status === 0 || e.status >= 500 || retryLater(e);
 
 // D6: a finish sent again while the first is still joining the pieces is answered 409 "being finished already" (state
 // "finishing"): that is progress, not a failure. Wait on the status until it ends: done (the job) or failed (the reason).
