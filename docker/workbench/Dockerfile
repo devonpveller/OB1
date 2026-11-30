@@ -113,6 +113,11 @@ FROM app AS app-src
 RUN find src -name '*_test.ts' -delete && rm src/export/credentials_oracle.ts
 
 FROM app AS test
+# rw-note-legacy-owner: legacy_note_owner_test.ts spawns the migration CLI (../../migrate-legacy-note-owner.ts from
+# src/util/), which lives in the workbench root, outside src/. It is the operator's tool (run from the source tree
+# on the host with `deno run`), not a runtime file, so it is copied into THIS stage only: the app-src and runtime
+# stages never hold it, and the gate runs the real CLI rather than a stub.
+COPY migrate-legacy-note-owner.ts ./
 # poppler-utils (GPL): pdftoppm, pdftotext, pdffonts and pdfinfo, run as SEPARATE PROCESSES by the
 # export tests to read the PDFs back (glyph coverage, numbering, parity) - installed in base since P6b
 # (the verification gate rasterises with pdftoppm at runtime), so the test and runtime stages carry
