@@ -148,3 +148,24 @@ Deno.test("D2: t-* files left by a stopped process are removed at start; pieces 
     assertEquals(await store.dropTemps(), { files: 0, bytes: 0 }, "a second start finds nothing");
   } finally { await Deno.remove(dir, { recursive: true }).catch(() => {}); }
 });
+
+Deno.test("FU-c (review, tester attempt 3 M5): a database that refuses at start does not leave the t-* files", opts, async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const A = "5e1d0c00-0000-4000-8000-00000000000a";
+    await Deno.mkdir(`${dir}/${A}`, { recursive: true });
+    await Deno.writeFile(`${dir}/${A}/t-1`, new Uint8Array(1000));
+    await Deno.writeFile(`${dir}/${A}/p-0`, new Uint8Array(500));
+    const s = uploadSessions({
+      db: { query: () => Promise.reject(new Error("connection refused")), tx: () => Promise.reject(new Error("connection refused")) } as never,
+      store: uploadStore(dir), limits: uploadLimits((k) => (k === "UPLOAD_DIR" ? dir : undefined)),
+      intake: { target: () => Promise.resolve({ refineryId: null, docPath: null }), fileType: () => ({ type: "pdf" }), insertJob: () => Promise.resolve({ id: "j", status: "queued" }), run: () => {} },
+    });
+    let refused = false;
+    try { await s.recoverOnStart(); } catch { refused = true; } // main.ts logs "start-up recovery failed" and goes on
+    assert(refused, "the stand-in database must refuse");
+    const left: string[] = [];
+    for await (const e of Deno.readDir(`${dir}/${A}`)) left.push(e.name);
+    assertEquals(left.sort(), ["p-0"], "the t-* file survived a failing database at start");
+  } finally { await Deno.remove(dir, { recursive: true }).catch(() => {}); }
+});

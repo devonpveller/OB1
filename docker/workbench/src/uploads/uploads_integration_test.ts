@@ -20,7 +20,7 @@
 //   U10 a bystander (another person's cheap read) is answered within 1 s while a 64 MB file's pieces are saved and while it is
 //      finished (joined and hashed in a worker); the stored bytes the extractor received are the file's (rw-upload-store-offthread's
 //      [5u] approach: a fresh connection per request, the worst wait measured)
-//   U11 / U12 / U13 rw-upload-inflight-cap: parallel and stalled pieces (length-framed, chunked) and a stranded t-* file across a restart
+//   U11 / U13 rw-upload-inflight-cap: parallel and stalled pieces and a stranded t-* file across a restart (chunked and forwarder cases: fwd-lab, step 5a3)
 //   U9 a finish sent twice (and two at once) makes one job; a service key gets 403; no route serves a piece's bytes
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
@@ -524,70 +524,9 @@ Deno.test({ ...opts, name: "U11: parallel 16 MiB pieces from one person, with a 
   assertEquals((await call("DELETE", `${U}/${id}`, { as: C })).status, 200);
 }});
 
-// U12 (rw-upload-inflight-cap fix round 1, D1; the tester's attack A2): 16 piece bodies sent WITHOUT a length (transfer-encoding: chunked) by one
-// person, each 1 MiB then silence. The middleware buffers a chunked piece before piece() runs: at most UPLOAD_MAX_CHUNKED_PIECES (4, the whole
-// workbench) are held, each cut at UPLOAD_PIECE_READ_MS (8 s) with a 400; the others are refused 409 at once (their bodies drained, bounded).
-// Every one of the 16 is answered; the workbench still answers another person meanwhile.
-async function rawChunkedStall(as: string, id: string, offset: number): Promise<{ status: number; text: string; ms: number; close: () => void }> {
-  const u = new URL(BASE);
-  const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port || 80) });
-  const head = `PUT ${U}/${id}/pieces?offset=${offset} HTTP/1.1\r\nHost: ${u.host}\r\nx-brain-key: ${KEY}\r\n${SUB}: ${as}\r\n` +
-    `content-type: application/octet-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n`;
-  await conn.write(new TextEncoder().encode(head));
-  const chunk = new Uint8Array(256 * 1024);
-  try { // a refused piece (409) may be answered and closed while the body is still being sent: not a test failure
-    for (let i = 0; i < 4; i++) {
-      await conn.write(new TextEncoder().encode(`${chunk.length.toString(16)}\r\n`));
-      await conn.write(chunk);
-      await conn.write(new TextEncoder().encode("\r\n"));
-      await new Promise((r) => setTimeout(r, 25)); // paced: deno can fail a fast chunked body part-way (body_limit.ts warnUnreadable)
-    }
-  } catch { /* the server answered first */ }
-  const t0 = performance.now();
-  let text = "";
-  const buf = new Uint8Array(8192);
-  try {
-    while (true) {
-      const n = await conn.read(buf);
-      if (n === null) break;
-      text += new TextDecoder().decode(buf.subarray(0, n));
-      if (text.includes("\r\n\r\n") && text.trimEnd().endsWith("}")) break;
-    }
-  } catch { /* reset */ }
-  return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text, ms: performance.now() - t0, close: () => { try { conn.close(); } catch { /* closed */ } } };
-}
-Deno.test({ ...opts, name: "U12: 16 stalled chunked pieces from one person are all answered: 4 held and cut at the deadline (400), the rest 409; others unaffected", fn: async () => {
-  const C = `upl-dan-${rnd()}`;
-  const s = await start(C, `chunked-${rnd()}.pdf`, 20 * 16 * MB, "0".repeat(64));
-  assertEquals(s.status, 201, s.text);
-  const id: string = s.json.id;
-  const all = Promise.all(Array.from({ length: 16 }, (_, k) => rawChunkedStall(C, id, k * 16 * MB).then((r) => ({ ...r, k }))));
-  const bystander = await call("GET", U, { as: B });
-  assertEquals(bystander.status, 200, bystander.text);
-  // review B1: ANOTHER person's chunked piece is not starved by C's held ones: it is held itself (400 at the deadline), never 409
-  const sb = await start(B, `chunked-b-${rnd()}.pdf`, 4 * 16 * MB, "0".repeat(64));
-  assertEquals(sb.status, 201, sb.text);
-  const otherP = await rawChunkedStall(B, sb.json.id as string, 0);
-  const raced = await Promise.race([all, new Promise<null>((r) => setTimeout(() => r(null), 60_000))]);
-  assert(raced, "some of the 16 chunked pieces were never answered within 60 s");
-  raced.forEach((r) => r.close());
-  // held and cut (400) like the others; Deno 2.3.3 can also fail a chunked body part-way (body_limit.ts answers 400 "could not be read"): either way it was NOT refused 409
-  assert(otherP.status === 400, `another person's chunked piece was not held: ${otherP.status} ${otherP.text}`);
-  otherP.close();
-  await call("DELETE", `${U}/${sb.json.id}`, { as: B });
-  const codes = raced.map((r) => r.status).sort();
-  console.log(`U12 16 chunked stalled pieces: statuses ${codes.join(",")}; slowest answer ${Math.max(...raced.map((r) => r.ms)).toFixed(0)} ms`);
-  assert(codes.every((c) => c === 400 || c === 409), `only 400 or 409 expected, got ${codes}`);
-  assert(codes.filter((c) => c === 400).length >= 1 && codes.filter((c) => c === 400).length <= 4, `at most 4 held (400), got ${codes}`);
-  for (const r of raced.filter((r) => r.status === 400)) assert(r.text.includes("did not arrive") || r.text.includes("could not be read"), r.text);
-  assert(raced.some((r) => r.status === 400 && r.text.includes("did not arrive")), "no held piece was cut by the deadline");
-  assert(codes.filter((c) => c === 409).length >= 8, `most of the 16 are refused 409, got ${codes}`);
-  for (const r of raced.filter((r) => r.status === 409)) assert(r.text.includes("a piece is arriving already"), r.text);
-  assertEquals((await tmpBytes()).files, 0, "a chunked piece never reaches the store half-read");
-  const ok = await put(C, id, 0, (() => { const b = new Uint8Array(2000); b.set(new TextEncoder().encode("%PDF-1.4\n"), 0); return b; })());
-  assertEquals(ok.status, 200, ok.text); // and nothing is left held
-  assertEquals((await call("DELETE", `${U}/${id}`, { as: C })).status, 200);
-}});
+// U12 and U14 (chunked pieces, pieces through the viewer's forwarder) are NOT Deno tests any more (fix round 3): Deno 2.3.3 fails a raw chunked body part-way and
+// its node:http shim aborts a large upstream body write, so they were nondeterministic. They run as contract-test/fwd-lab/fwd-client.mjs S3 and S2 on REAL Node through the
+// viewer's real forwarder (run-uploads-tests.ps1 step 5a3).
 
 // U13 (fix round 1, D2): a t-* file in a LIVE session's folder is a piece that was arriving when a process stopped. Phase "plant" (the main run)
 // puts one in a fresh session's folder and writes the session id to <dir>/.u13; the runner restarts the workbench; phase "after" checks the
@@ -613,74 +552,4 @@ Deno.test({ ...opts, ignore: ignore || PHASE !== "after", name: "U13 (after the 
   const b = new Uint8Array(MB);
   assertEquals((await put("upl-eva-u13", id, MB, b)).status, 200);
   assertEquals((await call("DELETE", `${U}/${id}`, { as: "upl-eva-u13" })).status, 200);
-}});
-
-// U14 (rw-upload-inflight-cap fix round 2, review B1): pieces through the viewer's REAL forwarder code (wiki-viewer/lib/workbench-proxy.mjs,
-// mounted read-only at /vw by run-uploads-tests.ps1 and run here in-process, in front of the lab workbench): the forwarder used to drop a piece's
-// content-length, so every real piece reached the workbench chunked and the global chunked cap was the workbench's only cap.
-//   a) one person's stalled pieces (content-length, through the forwarder) reach the STORE (a t-* file is there: streamed, not buffered), are held
-//      to the per-session limit (2) and cut at the deadline with a 400; the others are 409
-//   b) ANOTHER person's piece is accepted meanwhile
-//   c) (dropped: see the note below) a whole piece through the forwarder
-// This is the real forwarder code, not the openbrain-wiki container: the viewer image is not part of this lab.
-const VW = Deno.env.get("UPLOADS_TEST_FORWARDER") ?? "";
-Deno.test({ ...opts, ignore: ignore || !VW || PHASE === "after", name: "U14: pieces through the viewer's forwarder are streamed (not chunked): per-session limit, deadline, and another person is not starved", fn: async () => {
-  // the specifier is built at run time so the type checker does not pull @types/node into deno.lock (the notices test would then want a row for it)
-  const nodeHttp = "node:" + "http";
-  const { createServer } = await import(nodeHttp);
-  const { proxyWorkbench, proxyConfig } = await import(`${VW}/workbench-proxy.mjs`);
-  const cfg = proxyConfig({ WORKBENCH_URL: BASE, WORKBENCH_KEY: KEY });
-  const front = createServer((req: unknown, res: unknown) => proxyWorkbench(req, res, cfg));
-  await new Promise<void>((r) => front.listen(0, "127.0.0.1", () => r()));
-  const FB = `http://127.0.0.1:${(front.address() as { port: number }).port}`;
-  const base = (await tmpBytes()).files; // U13 left a planted t-* file (its restart check runs later): count only this test's
-  try {
-    const D = `upl-dee-${rnd()}`, E = `upl-eve-${rnd()}`;
-    const mk = async (as: string) => {
-      const s = await start(as, `fwd-${rnd()}.pdf`, 8 * 16 * MB, "0".repeat(64));
-      assertEquals(s.status, 201, s.text);
-      return s.json.id as string;
-    };
-    const idD = await mk(D), idE = await mk(E);
-    // a raw stalled piece through the forwarder: content-length 16 MiB declared, 1 MiB sent, then silence
-    const stall = async (as: string, id: string, offset: number) => {
-      const u = new URL(FB);
-      const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port) });
-      const rn = "\r\n";
-      await conn.write(new TextEncoder().encode(`PUT ${U}/${id}/pieces?offset=${offset} HTTP/1.1${rn}Host: ${u.host}${rn}Origin: ${FB}${rn}${SUB}: ${as}${rn}` +
-        `content-type: application/octet-stream${rn}content-length: ${16 * MB}${rn}connection: close${rn}${rn}`));
-      await conn.write(new Uint8Array(MB));
-      let text = "";
-      const buf = new Uint8Array(8192);
-      const done = (async () => {
-        try {
-          while (true) {
-            const n = await conn.read(buf);
-            if (n === null) break;
-            text += new TextDecoder().decode(buf.subarray(0, n));
-            if (text.includes(rn + rn) && text.trimEnd().endsWith("}")) break;
-          }
-        } catch { /* reset */ }
-        return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? -1), text };
-      })();
-      return { done, close: () => { try { conn.close(); } catch { /* closed */ } } };
-    };
-    const held = await Promise.all([0, 1, 2, 3].map((k) => stall(D, idD, k * 16 * MB)));
-    assert(await until(async () => (await tmpBytes()).files > base, 10_000), "a piece through the forwarder never reached the store (it was buffered or lost)");
-    await new Promise((r) => setTimeout(r, 500));
-    // b) another person's piece, through the forwarder, while D's are held
-    const b = new Uint8Array(2000); b.set(new TextEncoder().encode("%PDF-1.4\n"), 0);
-    const rE = await fetch(`${FB}${U}/${idE}/pieces?offset=0`, { method: "PUT", headers: { "content-type": "application/octet-stream", origin: FB, [SUB]: E }, body: b });
-    assertEquals(rE.status, 200, `another person's piece was refused while D's were held: ${await rE.text()}`);
-    const res = await Promise.all(held.map((h) => h.done));
-    held.forEach((h) => h.close());
-    const codes = res.map((r) => r.status).sort();
-    console.log(`U14 4 stalled pieces of one person through the forwarder: statuses ${codes.join(",")}; another person's piece 200`);
-    assert(codes.every((c) => c === 400 || c === 409), `only 400 or 409 expected, got ${codes}`);
-    assert(codes.filter((c) => c === 400).length >= 1 && codes.filter((c) => c === 400).length <= 2, `at most 2 held per session (400), got ${codes}`);
-    { const t = await tmpBytes(); assertEquals(t.files, base, `temp files left beyond the planted one: ${t.files} files, ${t.bytes} bytes`); }
-    // (a whole 8 MiB piece through this in-process forwarder was tried and dropped: Deno's node:http shim aborts a large upstream body write - 'user body write aborted'
-    // - which real Node, where the forwarder runs, does not; the wiki-viewer node test covers a 300 KB piece's framing)
-    for (const [as, id] of [[D, idD], [E, idE]]) await call("DELETE", `${U}/${id}`, { as });
-  } finally { front.close(); }
 }});
