@@ -25,16 +25,21 @@ export type HistoryProps = {
   subject: string;
   settle: () => Promise<boolean>;          // the writing surface's own save as a version (true = nothing is left unsaved)
   unsaved: () => boolean;                  // the box holds text that is not a version yet
-  adopt: () => Promise<void>;              // put the document's text on disk (after a restore) into the box
+  adopt: () => Promise<"replaced" | "kept" | "gone">; // put the document's text on disk (after a restore) into the box, unless newer typing is there
   ifSamePerson: <T>(write: () => Promise<T> | T) => Promise<{ ran: true; value: T } | { ran: false }>;
 };
 
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this document. Nothing was sent.";
 type Read = { s: "loading" } | { s: "failed" } | { s: "ready" };
-type Preview = { target: number; unsaved: boolean; s: "loading" } | { target: number; unsaved: boolean; s: "failed"; msg: string } | { target: number; unsaved: boolean; s: "ready"; cmp: Compare };
+type Preview = { target: number; unsaved: boolean; box: boolean; s: "loading" } | { target: number; unsaved: boolean; box: boolean; s: "failed"; msg: string } | { target: number; unsaved: boolean; box: boolean; s: "ready"; cmp: Compare };
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function HistoryTab({ path, subject, settle, unsaved, adopt, ifSamePerson }: HistoryProps) {
+// keyed by the person and the document: another person (or document) starts from nothing - no draft, no open question, no message
+export function HistoryTab(props: HistoryProps) {
+  return <HistoryBody key={props.subject + "|" + props.path} {...props} />;
+}
+
+function HistoryBody({ path, subject, settle, unsaved, adopt, ifSamePerson }: HistoryProps) {
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -88,22 +93,29 @@ export function HistoryTab({ path, subject, settle, unsaved, adopt, ifSamePerson
     }
   };
 
-  // step one: read the comparison and say what will happen. Nothing is written.
-  const open = async (target: number) => {
-    if (preview || busy || current == null) return;
+  // step one: read the comparison and say what will happen. Nothing is written. The versions are read afresh each time, and the
+  // question is read again whenever the box's "not a version yet" state changes (typing, Save), so what it says is what a press does.
+  const prepare = async (target: number) => {
     const mine = ++pgen.current;
-    const willSave = pending || unsaved();
+    const box = unsaved();
     setErr(""); setNote("");
-    setPreview({ target, unsaved: willSave, s: "loading" });
+    setPreview({ target, unsaved: box, box, s: "loading" });
     try {
-      const cmp = await readCompare(path, current, target); // from the last version to the one asked for: + is what comes back, - what goes
+      const p = await readVersions(path);
       if (!alive.current || mine !== pgen.current) return;
-      setPreview({ target, unsaved: willSave, s: "ready", cmp });
+      setRows(p.versions); setTotal(p.total); setCurrent(p.current); setPending(p.unsaved); setNext(p.next);
+      if (p.current == null) throw new Error("no versions");
+      const willSave = p.unsaved || box;
+      const cmp = await readCompare(path, p.current, target); // from the last version to the one asked for: + is what comes back, - what goes
+      if (!alive.current || mine !== pgen.current) return;
+      setPreview({ target, unsaved: willSave, box, s: "ready", cmp });
     } catch (e) {
       if (!alive.current || mine !== pgen.current) return;
-      setPreview({ target, unsaved: willSave, s: "failed", msg: historyProblem(e, "compare") });
+      setPreview({ target, unsaved: box, box, s: "failed", msg: historyProblem(e, "compare") });
     }
   };
+  const open = (target: number) => { if (preview || busy || working.current) return; void prepare(target); };
+  useEffect(() => { if (preview && preview.s === "ready" && !busy && !working.current && unsaved() !== preview.box) void prepare(preview.target); });
   const cancel = () => {
     const t = preview?.target;
     pgen.current++;
@@ -135,22 +147,27 @@ export function HistoryTab({ path, subject, settle, unsaved, adopt, ifSamePerson
   // step two: do it
   const restore = async () => {
     const p = preview;
-    if (!p || p.s !== "ready" || (p.cmp.identical && !p.unsaved)) return;
+    if (!p || p.s !== "ready" || (p.cmp.identical && !p.unsaved) || working.current) return;
+    if (unsaved() !== p.box) { void prepare(p.target); return; } // the box changed since the question was read: read it again, do nothing yet
     const ok = await write(async () => {
       const r = await restoreTo(path, p.target);
-      if (alive.current) setPreview(null);
+      // from here on only this person, on this screen, may read or say anything: a person who changed meanwhile gets nothing of this
+      if (!alive.current || !(await ifSamePerson(() => true)).ran || !alive.current) return;
+      setPreview(null);
       if (r.restored) {
-        try { await adopt(); } catch {
+        let kept = false;
+        try { kept = (await adopt()) === "kept"; } catch {
           if (alive.current) setErr(`Restored as v${r.version}, but this page could not load the restored text. Reopen the document before you edit it.`);
         }
-        toastRef.current({ message: `Restored v${r.from} as v${r.version}.${r.snapshot ? ` The text before is kept as "${r.snapshot.name}".` : ""}` });
-      } else if (alive.current) setNote("That version has the same text as now: nothing was changed.");
+        if (!alive.current) return;
+        toastRef.current({ message: `Restored v${r.from} as v${r.version}.${r.snapshot ? ` The text before is kept as "${r.snapshot.name}".` : ""}${kept ? " You typed while it ran: your newer text is still in the box and is autosaved; Save makes it a version." : ""}` });
+      } else setNote("That version has the same text as now: nothing was changed.");
       await load();
     });
     void ok; // a refusal closes nothing by itself: the question stays so the person can cancel or try again
   };
 
-  const clean = name.trim();
+  const clean = name.trim().replace(/\s+/g, " "); // as the server's cleanName counts it
   const over = clean.length > NAME_MAX;
   const create = async () => {
     if (!clean || over || preview) return;
@@ -244,7 +261,7 @@ function PreviewBox({ p, current, busy, heading, onConfirm, onCancel }: {
             <li>The text the document has now (v{cur}) is kept as a snapshot named &quot;Before restoring v{t}&quot;, so you can come back to it.</li>
             <li>v{t}&apos;s text is written as a new version, v{cur + 1}. Nothing is deleted: every version stays in the list, and you can go back to v{cur} the same way.</li>
           </ol>
-          {p.cmp.identical ? <p className="meta">v{t} has the same text as the last saved version, so the restore itself would change nothing.</p> : (
+          {p.cmp.identical ? <p className="meta" data-testid="hist-box-replaced">v{t} has the same text as the last saved version, but the text in the box is not that version: restoring replaces it with v{t}&apos;s text (the box text is kept as v{cur}).</p> : (
             <>
               <p className="meta" data-testid="hist-counts">Compared with {p.unsaved ? `the last saved version, v${current}` : "now"}: {plural(p.cmp.removed, "line", "lines")} would be taken out, {plural(p.cmp.added, "line", "lines")} would come back.</p>
               <pre className="hist-diff" data-testid="hist-diff" aria-label={`What restoring v${t} changes`}>
