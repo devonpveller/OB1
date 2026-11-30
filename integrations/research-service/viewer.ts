@@ -124,7 +124,7 @@ export function sharedEvents(rows: Obj[]): Obj[] {
  *  workspace's key may assert (actorOf). An admin may act on a job a SERVICE owns (service:<caller>,
  *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not.
  *  rw-research-run-steer: a run started from the Start dialog is a derived job with no prompt row; its owner is the person
- *  its user-start hand-back names, read ONLY through public.run_started_by (slot 999 provisional: a table no app role reads;
+ *  its user-start hand-back names, read ONLY through public.run_started_by (slot 780: a table no app role reads;
  *  the workbench's card calls the same function). 'mine' acts; 'other' never does - not the default subject, not an admin. */
 export const MAY_ACT_SQL =
   `WITH r AS (SELECT coalesce(root_job_id, id) AS root FROM research_jobs WHERE id = $1::uuid),
