@@ -53,6 +53,20 @@ image, `openbrain-workbench-app`. Later items fill it in. Not a stack service ye
   headless-Chromium e2e with axe in an isolated lab: `e2e/run-e2e.ps1 -Image openbrain-workbench-app:wt-<id>
   -AxeJs <axe.min.js>` (an `--internal` network, a stub workbench, no plane lease needed).
 
+## Settings (item `rwr-settings-shell`)
+
+- `src/screens/settings/`: `Settings.tsx` (the frame), `settings-data.ts` (reads, versioned writes, the legend) and `settings.css`. `App.tsx` mounts it for `/settings` (one line); nothing else of the shell changed.
+- The frame: the privacy stance (no word about cloud until the cloud items land), the tags legend (Only you / Stays on this server / Sent to a cloud provider / Admin changes it for everyone), a section list (Yours, and Admin only when the SERVER says `admin: true`), and one row per setting: label, help, its tag (the registry row's `tag`, slot 550; a row without one says "No tag"), a control that saves as you go ("Saved"), and "Back to default". The app's own state keys (locked / last document, Recently viewed) are not offered as a form.
+- Reads: `GET /workbench/settings` (the caller's own user tier + `admin`), and only when that says admin, `GET /workbench/settings/admin`. A non-admin's page never requests the shared tier and the server would refuse it (403); nothing is hidden by CSS. Writes: `PUT /workbench/settings/:key {value, version}` (a stale version is refused 409 and the latest is shown), `DELETE ...?version=N` for Back to default. Nothing is kept in the browser.
+- Tests: `test/settings.test.tsx` (vitest) and `e2e/settings.e2e.mjs` (headless Chromium, `e2e/run-settings-e2e.ps1`, subnet 10.250.96.0/24): the wire for a non-admin, a value saved in one tab shown in a fresh one, two people, a stale save, axe light and dark.
+
+### Defaults and the research limits (item `rwr-settings-defaults`)
+
+- Sections of Yours: Research defaults (`research.*`), My ideas, Library (`library.*`, drawn as its own section whatever the registry's section says; hidden suggestions show a count and "Show them again", never the items) and the podcast keys. A key with a ceiling shows "Highest allowed: N" and the field refuses a value above it before sending, with the server's words (`numberProblem`).
+- Admin only, "Research and curator limits": `LimitsPanel` - each group a set of radio presets (no number, text or select input), "In force: <preset>" (or a custom setting), "Use the server's own values", and "Who changed what" (the append-only log). Every answer is guarded by the person epoch.
+- The Start research dialog reads `research.default_depth` (offered first, never replacing a depth you chose) and `research.ask_over_fetch` (when the preview's page budget is above it the note names both numbers and the button reads "Start anyway").
+- Tests: `test/settings-defaults.test.tsx`; the e2e `e2e/settings.e2e.mjs` covers the ceiling, presets, the log, 400 px.
+
 ## Home (item `rwr-home`)
 
 - `src/screens/home/`: `Home.tsx` (the ask box and six cards) and `home-data.ts` (one read per card, its own loading/failed/ok state, a Try again). `App.tsx` mounts it for `/`; nothing else of the shell changed.
@@ -129,3 +143,66 @@ The Connected inlets panel lists the person's own connections (kind and when) fr
 Tests: `test/imports.test.tsx` (vitest against `e2e/imports-fake.mjs`, a fake of the real routes that the e2e stub shares),
 `test/imports-drift.test.ts` (the fake against the server's source), `e2e/imports.e2e.mjs` run by `e2e/run-imports-e2e.ps1`
 (lab subnet 10.250.113.0/24).
+
+## Flag for cleanup (item `rwr-flag-buttons`)
+
+`src/components/flag/` is THE flag button: `<FlagForCleanup item from subject what/>` (`item` = `{kind: source|claim|reference, id}`,
+`from` = where it is flagged from, `{kind: document, ref: <vault path>}` or `{kind: source, ref: <source id>}`, `subject` = who is signed
+in). It opens a small dialog (one per open of the page, never modal) that says **Nothing changes until it is decided** (and that only the
+flagger and admins see the flag), offers exactly four reasons as radio buttons (Wrong claim, Low quality, Duplicate, Other: the keys of
+the `flag_reasons` registry; the mockup's Outdated and Broken link need two registry rows, a migration this item does not make) and an
+optional note (2000 characters, no control characters), then `POST /workbench/contract/flags`. A flag changes nothing about the item, so
+the done state is a line that links to Cleanup, kept in memory for that person, item and document until the page is left (closing and
+reopening the drawer shows it; no second flag); the toast names no title, note or id.
+
+- Mounted today in the citation drawer of the writing surface (`SourceDrawer`: "Flag this reference" for a `[n]` citation, "Flag this
+  source" for its source; a held source is not in the shared library and offers nothing). A claim view and the Source screen (Library,
+  phase 2) mount the same component. `flag-data.ts` also holds what Cleanup > Flagged by you needs: `readMyFlags()` (the caller's own list,
+  never `scope=all`) and `flagBackLink(from)` (a document by its opaque id, a source as `/library?source=<id>`).
+- The dialog, its draft and an answer still in flight belong to one person and one item: the state epoch (a different person on the page,
+  the shell calls `resetState()`) or a different item or origin remounts it, and the request is sent only if `whoami` still names the person
+  who opened it. Every refusal is one fixed sentence (a missing item and another person's are the same); the server's text is never shown.
+- Tests: `test/flag-buttons.test.tsx` and `e2e/flags.e2e.mjs` (`e2e/run-flags-e2e.ps1`, a free 10.250.9x.0/24 given as -Octet), both against ONE pair of
+  fakes, `e2e/flags-fake.mjs` (the flags routes and repo code) and `e2e/docs-fake.mjs`.
+- `/flag-harness.html` (dev-only, built only with `--build-arg FLAG_HARNESS=1`; the default image has none) lists the caller's own flags with the
+  link `flagBackLink` builds, as Cleanup > Flagged by you will; the e2e follows one. `e2e/run-flags-e2e.ps1 -Owner <id>` sets the harness owner label.
+- A document in a folder with a space or `& , ' ( ) #` in its name can be flagged from like any other (`rw-doc-path-spaces`): the route reads `from.ref`
+  whole. A refusal of the origin shows one sentence that names the document, not the reason or the note.
+
+## Removals and trail (item `rwr-removals`)
+
+- `src/screens/removals/`: `Removals.tsx` (the two tabs), `removals-data.ts` (every read and action, each to a route that already exists), `lost-stays.ts` (the "what is lost / what stays" text and the typed words). `routes.ts` gives `/removals` its `screen` (`RemovalsScreen`); nothing else of the shell changed.
+- **Removed tab:** sources by stage (hidden, cut loose) with by / why / depended on it, erased sources with their marker, connections cut, trashed and archived documents, archived ideas. **Show it again** (`POST sources/:id/restore`, `documents/restore`, `documents/unarchive`, `ideas/:id/reopen` by the idea's id, so an idea with no document reopens too; reopening an idea leaves no Trail line until the follow-up server item lands (operator exception, 2026-11-25)), **Lift the marker** (`POST contract/cleanup/tombstones/:id/lift`, only for who erased it or an admin: the screen asks `contract/tombstones/:id` `may_lift`), **Erase for good** (`POST contract/cleanup/sources/:id/erase`, typed `ERASE`, offered only when the list says `erase_allowed`), **Delete forever** (`POST documents/delete-forever`, typed `DELETE`, a trashed document only).
+- **Trail tab:** read only (no button, no text input; three radio-button filters, no <select>); one destructive confirmation is open at a time, the other destructive buttons are off while it is. The put-back lines of documents (restored, unarchived) are shown; a Hidden line is derived from the source's state now, so it goes when the source is shown again. Source lines are the shared trail (`contract/trail`); document lines are the caller's own (`documents/trail`). "You" is answered from the caller's own action log (`contract/cleanup/actions`): a shared line never names a person, so anyone else reads "Someone else".
+- Mapping the plan left open: "cut connections" = the trail's `severed` lines; "lift the marker" = lift the tombstone an erase leaves.
+- No count of a dependence kind a person can own (document links, references, reports) is shown; the row says only that something in private work still holds the source.
+- Tests: `test/removals.test.tsx`; `e2e/removals.e2e.mjs` with `e2e/removals.stub.mjs` via `e2e/run-removals-e2e.ps1` (same method as `run-e2e.ps1`). Both fakes copy the real routes' trail shapes (a lifted line has no tombstone_id column; restore clears the suppressed line and the restored line has no title; the document put-back lines are written), each with the server line cited.
+
+## Cleanup (item `rwr-cleanup`)
+
+- `src/screens/cleanup/`: `Cleanup.tsx` (four tabs, the cards, Review one at a time, Apply to all), `cleanup-data.ts` (every read and action), `cleanup.css`. Mounted at `/cleanup` by one `screen:` in `routes.ts`.
+- **Tabs:** Suggestions (empty until `rwr-cleanup-scan`: `readSuggestions()` returns nothing and asks the server for nothing), Flagged by you (the caller's OWN open flags, never `scope=all`; take a flag back), Ready to erase (sources the server's `erase_allowed` gate offers; Erase for good with a typed word, or Apply to all), Worth reopening (reopen candidates; Reopen = lift the marker, only for the person who erased it).
+- **Each card** says why it is here, what it affects, a preview and the reason kept. **Apply to all** sends ONE `process-all` with ONE reason for the whole batch and says so (before, in the panel, and in the result). **Review one at a time** walks a queue fixed at its start, records each decision (an action actually sent) and ends with a summary; a step that fails is not counted as decided.
+- **Not again for this** (`POST contract/cleanup/dismissals`, slot 710 `cleanup_dismissals`, per person, read only through the identity seam) hides a reopen candidate for that person only and survives a reload; the toast offers Undo (`DELETE .../dismissals/<id>`). A suggestion is dismissed with kind `suggestion` once the scan item lands.
+- **Reasons** for a flag are read from the server's `flag_reasons` registry (`GET contract/registries/flag_reasons`): no list of them in the app, so the six of `rwr-flag-reasons-six` show with no change here. A key the registry did not list reads as words; anything that is not a plain key reads "Another reason" and is never shown raw.
+- Rules kept (each has a test): a typed word is per target; one destructive confirmation open at a time, the others off; a write is sent only while the person who opened it is still signed in; one action per target at a time; a change of person drops every dialog, draft, review and toast; links back are `flagBackLink` (opaque id), never a path; no title in a toast, the page title or the browser's storage.
+- Tests: `test/cleanup.test.tsx` over `e2e/cleanup-fake.mjs` (with `flags-fake.mjs` and `docs-fake.mjs`); `e2e/cleanup.e2e.mjs` with `e2e/cleanup.stub.mjs` via `e2e/run-cleanup-e2e.ps1 -Octet <free /24>` (headless Chromium, axe light and dark, 400 px overflow). Server: `docker/workbench/src/contracts/dismissals_test.ts` (unit), `dismissals_integration_test.ts` and `contract-test/run-dismissals-tests.ps1` (DB lab; needs a lease).
+
+## Library shell (item `rwr-lib-shell`)
+
+- `src/screens/library/`: `Library.tsx` (the four tabs, the Recently viewed strip, a source or claim as its own tab), `library-data.ts` (the reads and the one write), `library.css` (every rule under `.library`). `src/lib/recent.ts` holds the strip's rules as pure functions and the in-memory title store. `routes.ts` gives `/library`, `/library/for-document`, `/library/saved` and `/library/insights` the screen; an item is `/library?source=<id>` or `?claim=<id>` (the form the flag buttons' back link already uses).
+- Discover, For my document, Saved and Insights are other items: each says plainly it is not built yet (with its phase) and has nothing to press. **Save all** is off with that reason until Saved exists.
+- **The strip** is the account's `library.recent` key (identifiers `{kind, id[, locked]}` only, newest first), kept through `lib/state.ts`: it follows the person to any browser and nothing is in browser storage. It shows the last 8 UNLOCKED chips plus any locked ones (at most 16 locked, so 8 + 16 = the registry's 24). The 9th opened evicts the oldest unlocked chip; a locked chip is never evicted and never closed in bulk. An item already in the strip keeps its place. Close one / left / right / others / all: the bulk ones ask first, the confirmation is keyed to its target and every other destructive button is off while it is open.
+- **A chip's title is never stored.** It is the title a search hit carried when the person opened the item, kept in memory for the person on the page (`titles` in `lib/recent.ts`, cleared when the person changes, never in the page title). The states of the strip's sources come from ONE `contract/source-states` request; a hidden, cut-loose, erased or no-longer-available source shows that state and not its title; a failed check shows "unknown". A held source is absent from that answer, so it reads as "no longer available" even for its owner (until the one-source read exists).
+- **Claims.** There is no read of one claim by id yet, and the shared search does not filter a claim drawn from someone's private report, so a claim enters the strip, and is offered for citing, only when this page read it for this person. Home's search results open a source as a tab; a claim hit still opens the Library.
+- **Add all** posts each citable chip (an active source, a claim this page read) to the locked document's to-place list (`contract/documents/pending-refs`, `added_from: library`); with no locked document it asks which one through the shared picker (`onlyKinds={["document"]}` over the caller's own live documents) and locks nothing. 409 "already waiting" is counted, not repeated; every chip that was not added is listed with its reason.
+- Subject change without a reload: the screen is keyed by the signed-in subject, so every dialog, confirmation, result and title of the previous person is gone.
+- Sends nothing to any model. Tests: `test/library.test.tsx` and `test/recent.test.ts` and `test/library-css-scope.test.ts`; `e2e/library.e2e.mjs` with `e2e/library.stub.mjs` via `e2e/run-library-e2e.ps1 -Octet <free /24>`. Both drive `e2e/library-fake.mjs` (settings keys, source-states, search, the to-place queue, each copying the real route with its source named in the file's header) over `e2e/docs-fake.mjs`.
+## Cast and voices (item `rwr-voices`)
+
+- `src/screens/voices/`: `Voices.tsx` (the screen: Presenters / Teams / Formats, each a list and an editor), `voices-data.ts` (reads, writes, the sample) and `voices.css` (every rule under `.voices`). `routes.ts` mounts it at `/cast` ("Cast and voices", in the menu after Podcasts); nothing else of the shell changed beyond the menu list in its tests.
+- Mine only: every list asks `scope=mine`; the shared pool, sharing, Generate and the audition are other items. Every field shown is one the server stores (`schemas/cast.ts`): no model route (phase J), no pitch control (a note says it is not available on the voice engine), and "Grounded in" is shown read-only and says the show does not use the links yet. The Untested marker is shown on every presenter because nothing can clear it before the audition item. Notes are the owner's own and the show does not read them: "Add notes to the profile" moves them into the backstory draft, saved only on Save.
+- Voice: a radio list of the Kokoro voices (a voice a presenter already has that is not in the list stays a choice) and a speed of 0.5 to 2. A voice link only one presenter uses is edited in place; one that other presenters share is split (a new link for this presenter), so the others keep their voice. A new presenter gets its own link first, and a failed presenter removes it again.
+- Play sample: `POST /workbench/contract/cast/voices/{id}/sample` (the workbench; owner-scoped; one fixed sentence; `audio/wav`, never cached). The workbench asks `openbrain-podcast` (`POST /sample`, the render hand-off's address and key), which voices the sentence through LiteLLM with its own `PODCAST_TTS_KEY`; no TTS key or address is in the workbench or the app, and `lib/api.ts` refuses anything that is not `/workbench/*`. An unsaved voice cannot be sampled ("Save to hear"). The page's CSP gained `media-src 'self' blob:` for the played blob. Blank `WORKBENCH_PODCAST_RENDER_URL` = samples are off (503, said in a sentence).
+- Destructive actions: a typed confirmation keyed to its row (`data-target`); while it is open Delete and New are off, and moving to another row drops it. Deleting a presenter also removes its own voice link unless another presenter uses it.
+- Tests: `test/voices.test.tsx` (vitest, the fake in `e2e/voices-fake.mjs`), `test/voices-drift.test.ts` (the fake against the server source), `test/voices-css-scope.test.ts`, and `e2e/voices.e2e.mjs` (headless Chromium: `e2e/run-voices-e2e.ps1`, subnet 10.250.96.0/24): own rows only, edits stored, a real sample played, two identities, a person switch, 400 px with nothing overflowing inside main, axe light and dark.

@@ -271,13 +271,23 @@ try {
   $made.images += $testTag
 
   # ---------------------------------------------------------------- 4. integration tests
-  Write-Host '[4] database A + src/contracts/integration_test.ts (as ob_app_memory)'
+  Write-Host '[4] database A: src/contracts/integration_test.ts as ob_workbench (the workbench login), src/contracts/library_integration_test.ts as ob_app_memory'
   if (-not (Start-Db $dbA)) { throw 'db A' }
-  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
-    -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts src/contracts/library_integration_test.ts
+  # Each file runs as the role that does its work in production. integration_test.ts drives the workbench's routes, and
+  # contracts/repo/system.ts writes a setting through admin_setting_write, which slot 730 grants to ob_workbench only (the role Start-Db
+  # set up through ob-workbench-role.ps1). library_integration_test.ts also files a private report's claim (private_report_claim_file /
+  # _edge), a writer of the research service that slot 570's guard allows only to ob_app_memory (or a superuser): as ob_workbench it
+  # fails "private report claims: not for this caller". Neither file asserts anything about the role.
+  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)" `
+    -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'integration-test.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
-  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "integration tests: $($sum.Value)"
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "integration tests (as $($script:wbRole[$dbA].role)): $($sum.Value)"
+  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
+    -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read src/contracts/library_integration_test.ts
+  Save 'library-integration-test.log' $o
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "library integration tests (as ob_app_memory): $($sum.Value)"
   # The triage listing's SQL (openbrain-mcp suggestion-list.ts) over database A (rw-p0b-purge-door,
   # T2-3): one active and one suppressed source; the :wt image's cached deps, offline.
   $k8sDir = Join-Path $ob1 'integrations\kubernetes-deployment'
@@ -422,8 +432,11 @@ try {
   # isResearchStart skips exactly these two - they act through the research service, which this lab does not run)
   $hookSkipped = @($docJson.paths.PSObject.Properties | Where-Object { $_.Name -match '/sessions/\{id\}/(steer|cancel)$' -or
     $_.Name -match '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' -or
+    $_.Name -match '/cleanup/dismissals/\{id\}$' -or  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
     $_.Name -match '/private/(claims|jobs)/\{id\}$' -or
-    $_.Name -match '^/workbench/research(/preview)?$' }).Count + 2  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID); rwr-flags-api: +2 = GET and PATCH /flags/{id} (FLAG_BY_ID; one path, two operations)
+    $_.Name -match '/documents/pending-refs/\{id\}(/place)?$' -or  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js): two operations
+    $_.Name -match '/cast/voices/\{id\}/sample$' -or  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js; run-cast-tests.ps1 checks it with a podcast stand-in): one operation
+    $_.Name -match '^/workbench/research(/preview)?$' }).Count + 2 + 5  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID); rwr-flags-api: +2 = GET and PATCH /flags/{id} (FLAG_BY_ID; one path, two operations); rwr-doc-gaps-api: +5 = POST /gaps, POST /gaps/research and GET, PATCH, DELETE /gaps/{id} (isGapSkipped in dredd-hooks.js; only the list GET is run)
   Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq ($ops - $hookSkipped)) "Dredd: $($dm.Value) (operations in the document: $ops; skipped by the hooks: $hookSkipped)"
 
   # ---------------------------------------------------------------- 6. eleven-router smoke
