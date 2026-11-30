@@ -108,7 +108,7 @@ function registerSourceReads(app: ContractApp, deps: ContractDeps) {
       if (input.holder && !(await ownsDocumentPaths(deps.db, documentPathsIn(input.holder.ref ?? ""), await identityOf(c)))) {
         return c.json({ error: "no such document" }, 404);
       }
-      return send(c, DiffCheck, await refs.diffCheck(deps.db, input, parseMetadataFilter(c.req.valid("query").metadata_filter)));
+      return send(c, DiffCheck, await refs.diffCheck(deps.db, input, parseMetadataFilter(c.req.valid("query").metadata_filter), await identityOf(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -153,7 +153,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const depth = Math.min(5, Math.max(1, Number(q.depth ?? 2) || 2));
       return send(c, Neighbours, await kn.neighbours(deps.db, q.id.replace(/^\/+|\/+$/g, ""), depth,
-        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter)));
+        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), (await identityOf(c)).sub));
     } catch (e) {
       return fail(c, e);
     }
@@ -178,6 +178,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
         thread_id: q.thread_id || null, source_id: q.source_id || null, synthesis_id: q.synthesis_id || null,
         status: q.status || null, q: q.q || null, limit: parseLimit(q.limit, 50, 200),
         evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter),
+        owner: (await identityOf(c)).sub,
       }));
     } catch (e) {
       return fail(c, e);
@@ -203,10 +204,14 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       // rw-p2b-workspace: a refinery's held sources are its owner's - another user's refinery scopes nothing
       const owner = (await identityOf(c)).sub;
       const refinery = q.refinery_id && await requireIdea(deps.db, q.refinery_id, owner).then(() => q.refinery_id, () => null);
-      return send(c, Search, await kn.search(deps.db, {
+      // rwr-picker round 3: a search answer can hold the caller's own held sources (and, later, own thoughts); the
+      // browser must not keep it in its HTTP cache (the URL is the same for whoever signs in next)
+      const res = send(c, Search, await kn.search(deps.db, {
         q: q.q.trim(), kinds: parseList(q.kinds), refinery_id: refinery || null, limit: parseLimit(q.limit, 25, 50),
-        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter),
+        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner,
       }));
+      if (res.status < 300) res.headers.set("Cache-Control", "no-store, private");
+      return res;
     } catch (e) {
       return fail(c, e);
     }

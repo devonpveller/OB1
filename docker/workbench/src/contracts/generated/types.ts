@@ -93,6 +93,242 @@ export type CardBranch = {
   created_at: string;
 };
 
+export type CastDeleted = {
+  id: string;
+  deleted: boolean;
+};
+
+export type CastFormat = {
+  id: string;
+  name: string;
+  description: string;
+  team_id: string;
+  team_name: string;
+  briefing: string;
+  segments: number;
+  language: string;
+  script_route: string;
+  kind: string; /** registry: podcast_format_kinds */
+  use_for: Array<string>;
+  is_default: boolean;
+  shared: boolean;
+  mine: boolean;
+  copied_from: string | null;
+  origin: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CastFormatCreate = {
+  name: string;
+  team_id: string;
+  description?: string;
+  briefing?: string;
+  segments?: number;
+  language?: string;
+  script_route?: string;
+  kind?: string; /** registry: podcast_format_kinds */
+  use_for?: Array<string>;
+  is_default?: boolean;
+};
+
+export type CastFormatUpdate = {
+  name?: string;
+  team_id?: string;
+  description?: string;
+  briefing?: string;
+  segments?: number;
+  language?: string;
+  script_route?: string;
+  kind?: string; /** registry: podcast_format_kinds */
+  use_for?: Array<string>;
+  is_default?: boolean;
+  shared?: boolean;
+  share_digest?: string;
+};
+
+export type CastFormats = {
+  formats: Array<CastFormat>;
+  total: number;
+};
+
+export type CastGrounding = {
+  kind: string; /** registry: podcast_grounding_kinds */
+  ref: string;
+  label: string;
+  private: boolean;
+};
+
+export type CastGroundingIn = {
+  kind: string; /** registry: podcast_grounding_kinds */
+  ref: string;
+};
+
+export type CastPresenter = {
+  id: string;
+  name: string;
+  personality: string;
+  backstory: string;
+  language: string;
+  role: string;
+  focus: string;
+  stance: string;
+  tone: string;
+  speaking_style: string;
+  system_prompt: string;
+  system_prompt_mode: string; /** registry: podcast_prompt_modes */
+  notes: string | null;
+  voice: {
+    id: string;
+    route: string;
+    voice: string;
+    speed: number;
+  };
+  grounded_in: Array<CastGrounding>;
+  teams: Array<{
+    id: string;
+    name: string;
+  }>;
+  shared: boolean;
+  mine: boolean;
+  copied_from: string | null;
+  origin: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CastPresenterCreate = {
+  name: string;
+  voice_id: string;
+  personality?: string;
+  backstory?: string;
+  language?: string;
+  role?: string;
+  focus?: string;
+  stance?: string;
+  tone?: string;
+  speaking_style?: string;
+  system_prompt?: string;
+  system_prompt_mode?: string; /** registry: podcast_prompt_modes */
+  notes?: string;
+  grounded_in?: Array<CastGroundingIn>;
+};
+
+export type CastPresenterUpdate = {
+  name?: string;
+  voice_id?: string;
+  personality?: string;
+  backstory?: string;
+  language?: string;
+  role?: string;
+  focus?: string;
+  stance?: string;
+  tone?: string;
+  speaking_style?: string;
+  system_prompt?: string;
+  system_prompt_mode?: string; /** registry: podcast_prompt_modes */
+  notes?: string;
+  grounded_in?: Array<CastGroundingIn>;
+  shared?: boolean;
+  share_digest?: string;
+};
+
+export type CastPresenters = {
+  presenters: Array<CastPresenter>;
+  total: number;
+};
+
+export type CastSharePreview = {
+  id: string;
+  already_shared: boolean;
+  shareable: boolean;
+  would_share: Array<{
+    label: string;
+    detail: string;
+  }>;
+  blocked_by: Array<{
+    ref: string;
+    label: string;
+    detail: string;
+  }>;
+  never_shared: Array<string>;
+  share_digest: string;
+};
+
+export type CastTeam = {
+  id: string;
+  name: string;
+  description: string;
+  members: Array<{
+    position: number;
+    presenter_id: string;
+    name: string;
+  }>;
+  user_seat: number;
+  seats: number;
+  formats: Array<{
+    id: string;
+    name: string;
+  }>;
+  shared: boolean;
+  mine: boolean;
+  copied_from: string | null;
+  origin: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CastTeamCreate = {
+  name: string;
+  description?: string;
+  members: Array<string>;
+  user_seat?: number;
+};
+
+export type CastTeamUpdate = {
+  name?: string;
+  description?: string;
+  members?: Array<string>;
+  user_seat?: number;
+  shared?: boolean;
+  share_digest?: string;
+};
+
+export type CastTeams = {
+  teams: Array<CastTeam>;
+  total: number;
+};
+
+export type CastVoice = {
+  id: string;
+  route: string;
+  voice: string;
+  speed: number;
+  used_by: Array<{
+    id: string;
+    name: string;
+  }>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CastVoiceCreate = {
+  route: string;
+  voice: string;
+  speed?: number;
+};
+
+export type CastVoiceUpdate = {
+  route?: string;
+  voice?: string;
+  speed?: number;
+};
+
+export type CastVoices = {
+  voices: Array<CastVoice>;
+  total: number;
+};
+
 export type ChunkContext = {
   chunk_id: string;
   source_id: string;
@@ -127,6 +363,8 @@ export type Claim = {
   verdict: string | null;
   corroborations: number;
   contradicted_by_newer: boolean;
+  community_only?: boolean | null;
+  community_consensus?: boolean | null;
 };
 
 export type ClaimSourceEdge = {
@@ -298,6 +536,27 @@ export type DiffCheckResult = {
   lifecycle: string | null; /** registry: source_states */
 };
 
+export type Dismissal = {
+  id: string;
+  kind: string; /** registry: dismissal_kinds */
+  ref: string;
+  created_at: string;
+};
+
+export type DismissalCreate = {
+  kind: string; /** registry: dismissal_kinds */
+  ref: string;
+};
+
+export type DismissalRemoved = {
+  id: string;
+};
+
+export type Dismissals = {
+  dismissals: Array<Dismissal>;
+  total: number;
+};
+
 export type DocumentCoverage = {
   path: string;
   computed_at: string;
@@ -313,6 +572,7 @@ export type DocumentLink = {
 };
 
 export type DocumentListing = {
+  id: string;
   title: string;
   path: string;
   updated: string;
@@ -403,6 +663,54 @@ export type Flow = {
       trail: Record<string, unknown>;
     }>;
   }>;
+};
+
+export type Gap = {
+  id: string;
+  path: string;
+  text: string;
+  origin: string; /** registry: gap_origins */
+  state: string; /** registry: gap_states */
+  job_id: string | null;
+  covered_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GapCreate = {
+  path: string;
+  text: string;
+  origin?: string; /** registry: gap_origins */
+};
+
+export type GapDeleted = {
+  id: string;
+  deleted: boolean;
+};
+
+export type GapResearch = {
+  ids: Array<string>;
+};
+
+export type GapResearchStarted = {
+  job_id: string;
+  gaps: Array<Gap>;
+};
+
+export type GapUpdate = {
+  text?: string;
+  state?: string; /** registry: gap_states */
+};
+
+export type Gaps = {
+  gaps: Array<Gap>;
+  total: number;
+  counts: {
+    open: number;
+    researching: number;
+    covered: number;
+    dismissed: number;
+  };
 };
 
 export type GraphLink = {
@@ -518,10 +826,35 @@ export type Idea = {
   refinery: Refinery;
 };
 
+export type IdeaCaptureRequest = {
+  summary: string;
+  title?: string | null;
+};
+
+export type IdeaCaptureResearch = {
+  mode: string;
+  queued: boolean;
+  job_id: string | null;
+  next_start: string | null;
+};
+
+export type IdeaCaptured = {
+  idea_id: string;
+  title: string;
+  status: string;
+  research: IdeaCaptureResearch;
+};
+
 export type IdeaDraft = {
   state: string;
   text: string;
   updated_at: string | null;
+};
+
+export type IdeaRest = {
+  idea_id: string;
+  status: string;
+  archived: boolean;
 };
 
 export type IdeaRevision = {
@@ -556,6 +889,16 @@ export type IdeaSummary = {
 
 export type Ideas = {
   ideas: Array<IdeaSummary>;
+};
+
+export type InletConnection = {
+  kind: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type InletConnections = {
+  connections: Array<InletConnection>;
 };
 
 export type Job = {
@@ -630,6 +973,47 @@ export type Notification = {
 
 export type Notifications = {
   notifications: Array<Notification>;
+};
+
+export type PendingRef = {
+  id: string;
+  path: string;
+  source_id: string | null;
+  claim_id: string | null;
+  section: string;
+  quote: string;
+  added_from: string;
+  created_at: string;
+};
+
+export type PendingRefCreate = {
+  path: string;
+  source_id?: string;
+  claim_id?: string;
+  section?: string;
+  quote?: string;
+  added_from: string;
+};
+
+export type PendingRefPlace = {
+  form?: string;
+};
+
+export type PendingRefPlaced = {
+  pending_ref_id: string;
+  form: string;
+  record: ReferenceRecord;
+  insert: string;
+};
+
+export type PendingRefRemoved = {
+  removed: string;
+};
+
+export type PendingRefs = {
+  path: string;
+  pending_refs: Array<PendingRef>;
+  total: number;
 };
 
 export type PodcastEpisode = {
@@ -1157,12 +1541,19 @@ export type ResearchStartDepth = {
   wall_ms: number;
 } | null;
 
+export type ResearchStartOptions = {
+  sources_default: string;
+  community_allowed: boolean;
+  reason: string | null;
+};
+
 export type ResearchStartPreview = {
   question: string | null;
   topic: string | null;
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   ok: boolean;
 };
 
@@ -1172,6 +1563,7 @@ export type ResearchStartRequest = {
   depth?: string;
   passages?: Array<string>;
   approved_question?: string;
+  sources?: string;
 };
 
 export type ResearchStarted = {
@@ -1180,6 +1572,7 @@ export type ResearchStarted = {
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   started: boolean;
   job_id: string | null;
 };
@@ -1207,6 +1600,11 @@ export type SearchHit = {
   state: string; /** registry: record_states */
   lifecycle: string | null; /** registry: source_states */
   page_class: string | null; /** registry: page_classes */
+  topics: Array<string>;
+  date: string | null;
+  quality: number | null;
+  cited_by: number | null;
+  author: string | null;
 };
 
 export type Session = {

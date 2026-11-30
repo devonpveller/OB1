@@ -36,6 +36,7 @@ const ACCOUNT = {
 const TOMBS = { alice: new Map(), bob: new Map(), default: new Map(), header: new Map() };
 const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
 const ver = (m, k) => ACCOUNT[m].get(k)?.version ?? TOMBS[m].get(k) ?? 0;
+const PLAN_ID = "e0000000-0000-4000-8000-0000000000e1";
 const DOCS = { "documents/k-7f3a/plan.md": "Alice plan" };
 let mode = "alice";
 const log = [];
@@ -69,9 +70,19 @@ http.createServer((req, res) => {
       return json({ key: k, value: b.value, version: n });
     });
   }
+  // the Documents screen's two reads (rwr-docs-list; its own e2e is docs.e2e.mjs): nothing listed in this lab
+  if (p === "/workbench/contract/documents") return json({ documents: [] });
+  // the Cast and voices screen (rwr-voices) is a real screen: empty lists so the shell run can open it (its own e2e is voices.e2e.mjs)
+  const cast = p.match(/^\/workbench\/contract\/cast\/(voices|presenters|teams|formats)$/);
+  if (cast) return json({ [cast[1]]: [], total: 0 });
+  if (p === "/workbench/documents/folders") return json({ root: "documents/k-7f3a", folders: [""] });
   if (p === "/workbench/documents/state") {
     const path = new URL(req.url, "http://x").searchParams.get("path");
-    return DOCS[path] && mode === "alice" ? json({ path, listed: true, trashed: false }) : json({ error: "no such document" }, 404);
+    return DOCS[path] && mode === "alice" ? json({ id: PLAN_ID, path, listed: true, trashed: false }) : json({ error: "no such document" }, 404);
+  }
+  if (p === "/workbench/documents/resolve") { // the owner's document by its opaque id; any other id is the one 404
+    const id = new URL(req.url, "http://x").searchParams.get("id");
+    return id === PLAN_ID && mode === "alice" ? json({ id, path: "documents/k-7f3a/plan.md", listed: true, trashed: false, archived: false }) : json({ error: "no such document" }, 404);
   }
   if (p === "/workbench/documents/file") {
     const path = new URL(req.url, "http://x").searchParams.get("path");
@@ -84,8 +95,18 @@ private body` }) : json({ error: "no such document" }, 404);
   if (p === "/workbench/workspace/whoami") return json(f.whoami);
   if (p === "/workbench/auth/me") return json(f.me);
   if (p === "/workbench/contract/sessions") return json({ sessions: [...Array.from({ length: f.sessions }, (_, i) => ({ id: "s" + i, mine: true, can_act: true })), ...Array.from({ length: f.foreign }, (_, i) => ({ id: "f" + i, mine: false, can_act: false }))] });
+  if (p === "/workbench/contract/ideas") return json({ ideas: [] }); // the Ideas screen (rwr-ideas): this lab has no ideas
   if (p === "/workbench/intake/jobs") return json({ jobs: f.jobs.map((a, i) => ({ id: "j" + i, detail: { actions: a } })) });
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: f.total });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: f.candidates.map((e) => ({ evidence: e ? [{}] : [] })) });
+  // the Removals screen (rwr-removals) is a real screen: empty answers so the shell run can open it (its own e2e is removals.e2e.mjs)
+  if (p === "/workbench/contract/trail") return json({ entries: [], leads: [] });
+  if (p === "/workbench/contract/cleanup/actions") return json({ actions: [] });
+  if (p === "/workbench/contract/documents") return json({ documents: [] });
+  if (p === "/workbench/contract/ideas") return json({ ideas: [] });
+  if (p === "/workbench/documents/trail") return json({ lines: [], total: 0 });
+  // the Cleanup screen (rwr-cleanup) is a real screen: empty answers so the shell run can open it (its own e2e is cleanup.e2e.mjs)
+  if (p === "/workbench/contract/cleanup/dismissals") return json({ dismissals: [], total: 0 });
+  if (p === "/workbench/contract/registries/flag_reasons") return json({ name: "flag_reasons", version: 1, owner: "lab", description: "", entries: [] });
   json({ error: "not found" }, 404);
 }).listen(9000, () => console.log("stub up"));

@@ -6,6 +6,8 @@ import type { Context } from "hono";
 import * as repo from "../repositories/notes.ts";
 import { publicError } from "../util/public-error.ts";
 import { changeAuthor } from "../identity/author.ts";
+import { isNoteSource } from "../util/structured-note-check.ts";
+import { identityOf } from "../middleware/identity.ts";
 
 export const notes = new Hono();
 
@@ -27,8 +29,27 @@ notes.post("/", async (c) => {
   if (!body?.notebook || !body?.title || body?.content == null) {
     return c.json({ error: "notebook, title, content are required" }, 400);
   }
-  const res = await repo.writeStructuredNote(body);
-  return c.json(res, 201);
+  // attempt 1 (tester): every field the shared vault file carries is a STRING; an array, number or object used to reach
+  // the check and answer 500 (or be written as text). Optional fields may be absent or null.
+  for (const k of ["notebook", "title", "content"] as const) {
+    if (typeof body[k] !== "string") return c.json({ error: `${k} must be a string` }, 400);
+  }
+  for (const k of ["agent", "chat"] as const) {
+    if (body[k] != null && typeof body[k] !== "string") return c.json({ error: `${k} must be a string` }, 400);
+  }
+  // `source` is written into the shared file's frontmatter: only the two fixed values, never free text (a newline in it
+  // would add lines or end the frontmatter). Absent or null = the default.
+  if (body.source != null && !isNoteSource(body.source)) return c.json({ error: "source must be user_note or ai_note" }, 400);
+  try {
+    // round 2: the writer is the request's verified identity (never a body field) - the row's author
+    const res = await repo.writeStructuredNote({ ...body, authorSub: (await identityOf(c)).sub });
+    return c.json(res, 201);
+  } catch (e) {
+    // rw-570-hub-note-scope R5: a note quoting a private report is refused (422), nothing written; an unanswered
+    // check is a 503, nothing written
+    if (e instanceof repo.StructuredNoteRefused) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
 });
 
 // ── Folder management (MUST be registered before the /:notePath wildcards below
@@ -195,7 +216,8 @@ notes.put("/:notePath{.+}", async (c) => {
   // it's a working-draft write (autosave) — committed later at the next compile.
   const commit = c.req.query("commit") === "1";
   try {
-    const res = await repo.writeNote(notePath, content, ifMatch, { commit, author: authorOf(c) });
+    // rw-private-report-claims-fix round 2 (A1): the writer's subject, for slot 570's note guard (own claims only)
+    const res = await repo.writeNote(notePath, content, ifMatch, { commit, author: authorOf(c), authorSub: (await identityOf(c)).sub });
     if ("conflict" in res) {
       return c.json({ error: "conflict", current_hash: res.current }, 409);
     }

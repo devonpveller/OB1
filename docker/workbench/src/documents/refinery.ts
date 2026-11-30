@@ -27,8 +27,10 @@ import { Conflict } from "../contracts/repo/lifecycle.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { vaultExists, vaultRead } from "../util/vault.ts";
 import { parseDocument } from "./grammar.ts";
+import { FOREIGN_HELD_TARGET, FOREIGN_IDEA } from "./ownership.ts";
 import { listingRow, type OutboundLink, syncListing } from "./listing.ts";
 import { DocError, ownedPath, readDocument } from "./repo.ts";
+import { writeReopened } from "./trail.ts";
 import { HOLDER_KIND } from "./paths.ts";
 import { gateErrorBody, isGateError } from "../fetch-gate/client.ts";
 
@@ -105,15 +107,30 @@ export async function reopenRefinery(deps: RefineryDeps, path: string, who: Iden
   const rel = await ownedPath(deps.db, path, who);
   const { refinery } = await tetheredRefinery(deps.db, rel);
   if (!refinery) throw new DocError("this document has no refinery; start one", 404);
+  let reopened = false;
   if (refinery.archived_at) {
-    await deps.db.tx(async (t) => {
-      await t.query(`UPDATE public.refinery_state SET archived_at = NULL, archived_from = NULL WHERE refinery_id = $1`, [refinery.id]);
-      await t.query(`UPDATE public.ideas SET status = $2, updated_at = now() WHERE id = $1`, [refinery.id, refinery.archived_from ?? "engaged"]);
+    // The archived state read above is an unlocked hint. The truth is decided here, under the idea row's lock (the same lock
+    // POST /ideas/{id}/reopen takes, so the two routes serialise): the conditional UPDATE returns a row only for the call that
+    // really cleared the stamp, and only that call sets the status and writes the line (rw-idea-reopen-trail, fix round 1).
+    reopened = await deps.db.tx(async (t) => {
+      await t.query(`SELECT 1 FROM public.ideas WHERE id = $1::uuid AND owner_sub = $2 FOR UPDATE`, [refinery.id, who.sub]);
+      // The stamp to restore is read BEFORE the UPDATE: an UPDATE's RETURNING gives the NEW row, where archived_from is already NULL.
+      const was = (await t.query<{ archived_from: string | null }>(
+        `SELECT archived_from FROM public.refinery_state WHERE refinery_id = $1::uuid`, [refinery.id]))[0]?.archived_from ?? null;
+      const cleared = await t.query(
+        `UPDATE public.refinery_state SET archived_at = NULL, archived_from = NULL
+          WHERE refinery_id = $1::uuid AND archived_at IS NOT NULL RETURNING refinery_id`,
+        [refinery.id],
+      );
+      if (!cleared.length) return false; // another call reopened it first: nothing to do, no line
+      await t.query(`UPDATE public.ideas SET status = $2, updated_at = now() WHERE id = $1`, [refinery.id, was ?? "engaged"]);
+      await writeReopened(t, who.sub, who.sub, refinery.id); // rw-idea-reopen-trail: only a refinery that really was archived
+      return true;
     });
   }
   // pick up what the document linked while the refinery rested
   const listed = await relist(deps, rel, who);
-  return { refinery_id: refinery.id, archived: false, reopened: !!refinery.archived_at, picked: listed?.links.length ?? 0 };
+  return { refinery_id: refinery.id, archived: false, reopened, picked: listed?.links.length ?? 0 };
 }
 
 // ── user sources ──────────────────────────────────────────────────────────────────────────
@@ -161,14 +178,19 @@ export async function locateLinks(db: Db, sourceId: string, who: Identity) {
   // round 3: only a source or held source is located; any other id (an idea's, a job's) is unknown
   // here - 404, not a 200 that echoes the id back
   const known = await db.query<{ n: number }>(
-    `SELECT 1 AS n FROM public.sources WHERE id::text = $1 UNION ALL SELECT 1 FROM public.held_sources WHERE id::text = $1 LIMIT 1`,
-    [sourceId],
+    `SELECT 1 AS n FROM public.sources WHERE id::text = $1 UNION ALL SELECT 1 FROM public.held_sources WHERE id::text = $1 AND NOT ${FOREIGN_IDEA("refinery_id", "$2")} LIMIT 1`,
+    [sourceId, who.sub],
   );
   if (!known.length) throw new DocError("no source or held source with this id", 404);
+  // rw-held-record-residuals (F5): only a document whose owner can SEE the source links it. Another user's
+  // [[source:<id>]] to a held source is a link to nothing for that user (held sources are private to their
+  // owner until admitted): it is neither located nor counted, so it never blocks the owner's remove. A link
+  // to an admitted (shared) source counts from every user's document, as before.
   const docs = await db.query<{ path: string; owner_sub: string }>(
-    `SELECT d.ref AS path, l.owner_sub FROM public.source_dependence($1::uuid) d
+    `SELECT d.ref AS path, l.owner_sub FROM (SELECT $1::uuid AS sid) s
+       CROSS JOIN LATERAL public.source_dependence(s.sid) d
        JOIN public.user_document_listings l ON l.path = d.ref
-      WHERE d.kind = 'document_link' ORDER BY d.ref`,
+      WHERE d.kind = 'document_link' AND NOT ${FOREIGN_HELD_TARGET("s.sid", "l.owner_sub")} ORDER BY d.ref`,
     [sourceId],
   );
   const refs = new Set((await db.query<{ id: string }>(
@@ -223,10 +245,10 @@ interface HeldHead {
   content_hash: string | null;
 }
 
-async function heldHead(db: Db, id: string): Promise<HeldHead | null> {
+async function heldHead(db: Db, id: string, who: Identity): Promise<HeldHead | null> {
   return (await db.query<HeldHead>(
-    `SELECT id::text AS id, refinery_id::text AS refinery_id, url, title, revision, content_hash FROM public.held_sources WHERE id = $1`,
-    [id],
+    `SELECT id::text AS id, refinery_id::text AS refinery_id, url, title, revision, content_hash FROM public.held_sources WHERE id = $1 AND NOT ${FOREIGN_IDEA("refinery_id", "$2")}`,
+    [id, who.sub],
   ))[0] ?? null;
 }
 
@@ -252,7 +274,7 @@ async function repinLinkRecord(deps: RefineryDeps, rel: string, sourceId: string
     }
     if (!doc.links.some((l) => l.kind === "source" && l.id === sourceId)) return null;
     const placed = await placeReference(t, deps.reg, {
-      source_id: sourceId, holder: { kind: HOLDER_KIND, ref: rel, origin: "cited" }, by: who.name,
+      source_id: sourceId, holder: { kind: HOLDER_KIND, ref: rel, origin: "cited" }, by: who.name, who,
     });
     return placed.record;
   });
@@ -266,7 +288,7 @@ export async function replaceUserSource(
   deps: RefineryDeps, path: string, sourceId: string, input: { title?: string; content?: string }, who: Identity,
 ) {
   const rel = await ownedPath(deps.db, path, who);
-  const h = await heldHead(deps.db, sourceId);
+  const h = await heldHead(deps.db, sourceId, who);
   if (!h) throw new DocError("replace is offered for a held user source only (a folded source cannot be replaced yet)", 409);
   if (h.url) {
     if (!deps.refetch) throw new DocError("no fetch path is configured for a refetch", 503);

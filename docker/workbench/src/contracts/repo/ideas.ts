@@ -10,8 +10,9 @@
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { tombstoneForUrl, tombstoneOut } from "./sources.ts";
-import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
+import { claimVisibleTo } from "./private_claims.ts";
 
 // review RV1 (rw-p8a4-ideas): who is reading. A bare owner subject is a viewer with no documents key - stricter, never
 // looser (FOREIGN_JOB then treats a document-inlet job as foreign).
@@ -213,7 +214,7 @@ const RESOLVED_LINKS = (alias: string) => `COALESCE((
 // The context graph: a subgraph over the knowledge graph - the sources and claims of the
 // refinery's sessions, its user sources, and every link picked up from its document. A link
 // carries a pin only where the document pinned it; hidden is read from refinery_hidden only.
-async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[]) {
+async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[], owner: string) {
   const hidden = new Set((await db.query<{ k: string }>(
     `SELECT node_kind || ':' || node_ref AS k FROM public.refinery_hidden WHERE refinery_id = $1`, [refineryId],
   )).map((r) => r.k));
@@ -234,8 +235,8 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
   const grounds = await db.query<{ claim_id: string; text: string; source_id: string }>(
     `SELECT c.id::text AS claim_id, left(c.text, 200) AS text, cs.source_id::text AS source_id
        FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-      WHERE cs.source_id::text = ANY($1::text[]) LIMIT 500`,
-    [ids],
+      WHERE cs.source_id::text = ANY($1::text[]) AND ${claimVisibleTo("c", "$2")} LIMIT 500`,
+    [ids, owner],
   );
   const nodes = [
     ...src.map((s) => ({ kind: "source", id: s.id, title: s.title, state: s.state })),
@@ -344,7 +345,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
         room: roomRow?.id ?? members.find((m) => m.member_kind === "room")?.member_ref ?? null,
         chats: chats.map((c) => c.id),
       },
-      context_graph: await contextGraph(db, id, sessionPoolIds, await pickedLinks(db, id, owner)),
+      context_graph: await contextGraph(db, id, sessionPoolIds, await pickedLinks(db, id, owner), owner),
       hidden: await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
         `SELECT node_kind, node_ref, hidden_at FROM public.refinery_hidden WHERE refinery_id = $1 ORDER BY hidden_at`, [id],
       ),
@@ -408,7 +409,7 @@ export async function addHeld(
   // the held source it matches (same URL, or for an upload the same title and type), validated like
   // any candidate (the tombstone check above); when the contents differ the match gets a new
   // revision. Another refinery lists the match as a member, never a second copy.
-  const match = opts.dedupe === false ? null : await sameHeld(db, req);
+  const match = opts.dedupe === false ? null : await sameHeld(db, req, opts.owner);
   if (match) return await dedupe(db, refineryId, match, req, chunk, embed, opts.viewer ?? opts.owner);
   const chunks = chunk(req.content);
   const vec = (v: number[]) => `[${v.join(",")}]`;
@@ -437,19 +438,23 @@ export async function addHeld(
   });
 }
 
-// "The same file added again ANYWHERE" (operator 20:09): held sources are shared knowledge in waiting
-// (held is a quality gate, not privacy - operator 2026-10-28), so the match is across every refinery.
-async function sameHeld(db: Db, req: HeldInput) {
+// "The same file added again" (operator 20:09): matched across the OWNER'S refineries only. A held source
+// is private to its owner until admitted (operator 2026-11-23, rw-held-owner-scope; this supersedes the
+// 10-28 "held is a quality gate, not privacy" ruling): another user's held row is never matched, so it is
+// never handed out as the answer and never rewritten - the second user gets a held row of their own.
+async function sameHeld(db: Db, req: HeldInput, owner: string) {
   const rows = req.url
     ? await db.query<{ id: string; refinery_id: string; content_hash: string | null }>(
       `SELECT id::text AS id, refinery_id::text AS refinery_id, content_hash FROM public.held_sources
-        WHERE url IS NOT NULL AND public.contract_url_norm(url) = public.contract_url_norm($1) ORDER BY created_at LIMIT 1`,
-      [req.url],
+        WHERE url IS NOT NULL AND public.contract_url_norm(url) = public.contract_url_norm($1)
+          AND NOT ${FOREIGN_IDEA("refinery_id", "$2")} ORDER BY created_at LIMIT 1`,
+      [req.url, owner],
     )
     : await db.query<{ id: string; refinery_id: string; content_hash: string | null }>(
       `SELECT id::text AS id, refinery_id::text AS refinery_id, content_hash FROM public.held_sources
-        WHERE url IS NULL AND lower(btrim(title)) = lower(btrim($1)) AND content_type = $2 ORDER BY created_at LIMIT 1`,
-      [req.title, req.content_type ?? "manual"],
+        WHERE url IS NULL AND lower(btrim(title)) = lower(btrim($1)) AND content_type = $2
+          AND NOT ${FOREIGN_IDEA("refinery_id", "$3")} ORDER BY created_at LIMIT 1`,
+      [req.title, req.content_type ?? "manual", owner],
     );
   return rows[0] ?? null;
 }
@@ -500,6 +505,12 @@ export async function reviseHeld(
 
 // Remove a held source: outright, no tombstone (D5's erasure begins at active). Refused while a
 // user document links it - the user resolves that in the document, by hand.
+// rw-held-record-residuals: only a document whose owner can SEE the held source counts (F5) - another user's
+// [[source:<id>]] is a link to nothing for that user (held sources are private to their owner until admitted), so
+// it neither blocks nor is reported. And the source goes with every reference record that points at it (F6):
+// a record is part of its held source (its selectors quote the owner's text), so none outlives it to be read as
+// "erased" with that quote by whoever holds the record id. A holder row left on such a record (another user's
+// legacy row, a note) keeps its place and number with no reference - the "resolved to no source" state.
 export async function removeHeld(db: Db, refineryId: string, sourceId: string, owner: string) {
   await requireIdea(db, refineryId, owner);
   return await db.tx(async (t) => {
@@ -514,8 +525,10 @@ export async function removeHeld(db: Db, refineryId: string, sourceId: string, o
       throw new NotFound("no held source with this id in this refinery");
     }
     const docs = await t.query<{ path: string }>(
-      `SELECT path FROM public.user_document_listings
-        WHERE outbound_links @> jsonb_build_array(jsonb_build_object('id', $1::text)) ORDER BY path`,
+      // qualified: inside the predicate an unqualified owner_sub would bind to its own ideas row
+      `SELECT udl.path FROM public.user_document_listings udl
+        WHERE udl.outbound_links @> jsonb_build_array(jsonb_build_object('id', $1::text))
+          AND NOT ${FOREIGN_HELD_TARGET("$1::text", "udl.owner_sub")} ORDER BY udl.path`,
       [sourceId],
     );
     if (docs.length) {
@@ -524,22 +537,27 @@ export async function removeHeld(db: Db, refineryId: string, sourceId: string, o
       });
     }
     await t.query(`DELETE FROM public.refinery_user_sources WHERE source_id = $1 AND refinery_id = $2`, [sourceId, refineryId]);
+    // the same uuid in public.sources is an admitted source (P3a): its records are shared and stay
+    const recs = `SELECT r.id FROM public.reference_records r WHERE r.source_id = $1
+                     AND NOT EXISTS (SELECT 1 FROM public.sources s WHERE s.id = $1)`;
+    await t.query(`UPDATE public.reference_holders SET reference_id = NULL WHERE reference_id IN (${recs})`, [sourceId]);
+    await t.query(`DELETE FROM public.reference_records WHERE id IN (${recs})`, [sourceId]);
     await t.query(`DELETE FROM public.held_sources WHERE id = $1`, [sourceId]);
     return { source_id: sourceId, removed: true, tombstoned: false };
   });
 }
 
-// D12: title, path, updated, outbound links. Nothing else is selected, so nothing else can leak.
+// D12: id, title, path, updated, outbound links. Nothing else is selected, so nothing else can leak.
 // User documents are per user (rw-p2b-workspace): only the requesting identity's are listed.
 export async function documents(db: Db, limit: number, owner: string) {
-  const rows = await db.query<{ title: string; path: string; updated: string; outbound_links: Link[] }>(
-    `SELECT d.title, d.path, d.updated_at AS updated, ${RESOLVED_LINKS("d")} AS outbound_links
+  const rows = await db.query<{ id: string; title: string; path: string; updated: string; outbound_links: Link[] }>(
+    `SELECT d.id::text AS id, d.title, d.path, d.updated_at AS updated, ${RESOLVED_LINKS("d")} AS outbound_links
        FROM public.user_document_listings d WHERE d.owner_sub = $2 ORDER BY d.updated_at DESC LIMIT $1`,
     [limit, owner],
   );
   return {
     documents: rows.map((r) => ({
-      title: r.title, path: r.path, updated: r.updated,
+      id: r.id, title: r.title, path: r.path, updated: r.updated,
       outbound_links: (r.outbound_links ?? []).map((l) => ({
         kind: l.kind, id: l.id, pin: l.pin ?? null, reference_id: l.reference_id ?? null,
       })),

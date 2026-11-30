@@ -639,6 +639,21 @@ without `ob_app_memory`. A shared synthesis that restated a private-report claim
 `count-private-report-claim-reuse.sql` counts them, read-only). Check: `check-private-report-claims.sql`; lab: `contract-test/run-private-report-claims-lab.ps1`; revert:
 `revert-private-report-claims.sql` (first, before 480 / 470 / 440 / 390).
 
+**Slot 575 narrows 570's note exemption and adds the fragment rule (rw-570-hub-note-scope; a forward slot, 570 as it ran).**
+A wiki page of class `note` is a person's note when its slug is under `notes/` or it is a structured note
+(`content/notebooks/<nb>/<note>`, written by `POST /workbench/notes` with its writer as the author): judged by its writer's
+own claims only (A1), so an existing AI note carrying another user's sentence is kept, served and not counted. The
+notebook's hub (`content/notebooks/<nb>/<nb>`) and the notebooks index keep the shared rule: withheld when they carry any
+private-report claim's text, and the rows 570 skipped are withheld. A structured note quoting its writer's own
+private-report sentence is refused (422, nothing written). A shared claim that a synthesis 570
+moved had filed, holding a fragment of a claim that synthesis restated, moves to that claim's owner (or is withheld), with
+any shared claim carrying the fragment's sentence. 570's gap guard treats a NULL kind as a non-matching kind. The check
+and count scripts judge the same way. Check: `check-private-report-claims-scope.sql`; lab:
+`contract-test/run-private-report-claims-scope-lab.ps1` (database only); revert: `revert-private-report-claims-scope.sql`
+FIRST, then 570's. Re-run 575 after any 570 re-run. Deploy order: 575 BEFORE the new workbench image (without 575's
+`private_report_claims_note_refused` the image's `POST /workbench/notes` fails closed with 503); on a 575 revert, put the
+previous workbench image back first (the same 503 otherwise).
+
 **Existing personal data is its owner's, and private (rw-inlet-owner, plan 08 PD1, slot 440, after 430).** `init-inlet-owner.sql`
 (run with `-v owner_sub=<WORKSPACE_DEFAULT_SUB>`; the subject is recorded once in `inlet_owner`) gives every thought an
 owner (`thoughts.user_id`; only that column changes), moves the email-body sources (url mail.google.com) and the podcast
@@ -708,6 +723,38 @@ key is a 409 until 490 runs). Rollback = the previous workbench image FIRST (the
 `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j2]` (the integration test over the real workbench and database: two identities, stale
 version, validation, the database guard, a trashed document) and `[5m2]` (the slot's init / revert cycle); both run under `-SettingsOnly`.
 
+### The tag on every settings key (rwr-settings-shell, slot 550)
+
+`init-settings-tags.sql` (slot 550; revert `revert-settings-tags.sql`) adds `settings_keys.tag`: who can see a key's value - `only_you`, `on_server`
+or `admin_all` (the new app's Settings screen draws it beside every setting). `cloud` ("Sent to a cloud provider") is refused by the column's CHECK on every key
+until phase 9 widens it. The column is nullable on purpose (slots 400 and 490 insert keys with ON CONFLICT DO UPDATE, which a NOT NULL column would refuse
+on a re-run); a key without a tag is what the catalog test (`settings_tags_integration_test.ts` T1) fails on, and the routes then report `tag: null`, which the
+screen shows as "No tag", never a guess. A later slot that adds a key sets its tag in its INSERT. Slots 400 and 490 are untouched. Routes: every setting the
+user and admin doors send now carries `tag`; and an admin key reached through the USER door (`PUT/DELETE /workbench/settings/:key`) answers a non-admin exactly as
+a key that does not exist (404), so trying names teaches nothing (an admin is still told where to go: 403). Order: forward = slots 400 + 490, a fresh DB backup,
+`init-settings-tags.sql`, then the new workbench image (it selects the column); rollback = the previous image FIRST, then `revert-settings-tags.sql`, before
+`revert-ui-state.sql` / `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j3]` (the tag catalog, the wire for a non-admin, two identities) and `[5m3]`
+(the slot's init / revert cycle); `[5n]` and `[5m]` revert it before 490 and put it back after.
+
+### Defaults and the admin research limits (rwr-settings-defaults, slot 730)
+
+`init-settings-defaults.sql` (slot 730; revert `revert-settings-defaults.sql`; check `check-settings-defaults.sql`) adds eight user keys (`research.default_depth`,
+`research.ask_over_fetch`, `library.how_far_out`, `library.recent_size`, `library.clear_on_signout`, `library.hidden_suggestions`, `podcast.default_format`,
+`podcast.episode_minutes`), a **user ceiling** (`settings_user_ceilings`: `research.ask_over_fetch` may not exceed the admin's pages-per-run limit; a trigger on
+`user_settings` refuses it and names the ceiling; the user list carries the ceiling NUMBER and its phrase, never the admin key), **fixed ranges** on the thirteen
+admin research / curator keys (`settings_keys.validation` min / max, enforced by a trigger on `contract_settings` whoever writes) and **presets**
+(`settings_limit_groups` / `_presets` / `_preset_values`: run size small / standard / large, judgement strict / standard / open, curator careful / standard / broad).
+The admin keys stay `editable = false`, so the per-key admin PUT stays closed: the only way in is `PUT /workbench/settings/admin/limits/:group {preset}` (body `{preset}`
+and nothing else), which calls `settings_limits_apply(actor, group, preset)` - one transaction, every value re-judged against its range, EXECUTE for `ob_workbench` alone.
+`DELETE .../limits/:group` takes the group's values away (the services use their env values again); `GET .../limits` lists the groups and the preset in force
+(`custom` when the stored values match none; nothing is rewritten); `GET .../limits/log` is the **append-only `settings_admin_audit` log** (who, what, old value, new
+value, the preset), written by a trigger on `contract_settings` so a change by any route or by psql is logged. Every one of these routes answers a non-admin exactly as
+`/admin/<anything>` does (403, the same words). Services read a limit through `public.setting_get(NULL, key)`: openbrain-research (`limits.ts`: the nine research keys, and the
+start door's ceilings) and the curator (`limits.ts`: its four keys); NULL keeps the env value. Order: forward = a fresh DB backup, `init-settings-defaults.sql` (after slots 400,
+480, 490, 550), then the new workbench image, then (a gated deploy) the research and curator images; rollback = the previous images FIRST, then `revert-settings-defaults.sql`
+(discards the audit log and the stored limits). Lab: `run-workspace-tests.ps1` `[5j4]` (the integration test: presets table-driven, ranges, audit log, non-admin, ceiling, two users) and
+`[5m4]` (init x2 / revert x2 / init, the catalog byte-for-byte); `[5n]` and `[5m]` revert it before 550 and put it back after.
+
 ## My private material (rw-owner-private-view, plan 08 PD-PV, slot 480)
 
 The owner's own private material, which slot 440 moved out of the shared tables: their private claims, the shared
@@ -729,3 +776,69 @@ jobs seeded with private material with the original question (through PD1's `inl
   fallback to the MCP key); blank = 503 "search is not available" and no embedding call.
 - The panel "My private material" keeps what it shows in its own state (nothing in localStorage) and has no cite,
   insert or share action.
+
+## Cast editing: presenters, voices, teams, formats (rwr-cast-edit-api, slot 560)
+
+A person's podcast cast, written through the contract: `GET|POST /workbench/contract/cast/{voices, presenters, teams, formats}`,
+`GET|PATCH|DELETE .../{kind}/{id}` and `POST .../{presenters, teams, formats}/{id}/copy`, `GET .../{presenters, teams, formats}/{id}/share-preview` (src/contracts/routes/cast.ts; the
+rules in repo/cast.ts). No `x-mcp-tool`; `USER_ONLY` (a service key gets 403; openbrain-podcast reads the model through its
+own REST door).
+
+- New presenter fields: role, focus, stance, tone, speaking style, system prompt (`system_prompt_mode` built | own), notes
+  (the owner's own: never shown to anyone else, never copied) and grounded-in links (`{kind: source | topic, ref}`; a source
+  is a shared source or one of the caller's own private sources). A team: up to 25 presenters in speaking order plus the
+  user's seat (`user_seat`, 26 seats at most). A format: `kind`, `use_for`, `is_default` (one per owner). Every kind is a
+  registry (`podcast_format_kinds`, `podcast_format_uses`, `podcast_prompt_modes`, `podcast_grounding_kinds`).
+- Who: the identity seam's subject. Another user's unshared row is "no such ..." (the same 404 as a missing id, in every
+  read, write and reference). Sharing (Q12): one shared pool every account sees (`scope=shared`); someone else's shared row
+  is read-only (403) and `.../copy` makes the caller's own copy (`copied_from`). A row is made private; sharing is its own step (the operator's rule of 2026-11-22: a share first shows what it shares): `GET .../share-preview` lists what every account would see, what blocks it and what never is shared, and `PATCH {shared: true, share_digest}` (nothing else in the body) confirms exactly that; a missing or stale digest is 409. A presenter that links a private source
+  cannot be shared until the link is removed (409 naming it); a team is shared only with every member shared, a format
+  only with its team shared.
+- Deletes: a presenter in a team, a voice voicing a presenter, a team with formats, episodes or render requests are
+  refused (409, naming them to the owner), so existing episodes keep their cast.
+- The renderer (recipes/daily-digest src/podcast presenters.ts castBlock, presenter-store.ts) reads the new fields where set
+  and ignores them where not: the cast block of a team with none set is byte-identical to before (cast-fields.test.ts, the
+  golden script captured before the change); on a database without slot 560 the store reads the old columns.
+- Not here: a per-presenter model route. Choosing a model per task is phase J (models, keys, egress), operator-gated; the
+  voice link's TTS route and the format's script route stay LiteLLM model names (a URL is refused).
+- Slot 560 (`init-cast.sql`): live order = a fresh DB backup, `psql -f init-cast.sql`, then the new workbench and
+  openbrain-podcast images; rollback = the previous images first, then `revert-cast.sql` (the schema dump afterwards is
+  byte-identical to the one before; it discards the new fields' values). `check-cast.sql` is the read-only check. Lab:
+  `contract-test/run-cast-tests.ps1` (two identities C1-C12, the marker sweep, the 560 round trip, Dredd over the cast routes).
+
+## Lab throughput: the contract-test runners (rw-lab-throughput)
+
+The disposable lab runners under `contract-test/` share `contract-test/lab-throughput.ps1`. Wired today:
+`run-docs-lifecycle-tests.ps1`, `run-identity-tests.ps1`, `run-panels-tests.ps1`, `run-room-tests.ps1`,
+`run-sessions-tests.ps1`, `run-trust-tests.ps1` and `run-workspace-tests.ps1`. The other runners keep their own builds
+until they adopt it; a new runner should start from `run-docs-lifecycle-tests.ps1`.
+
+- **The unit gate.** `WORKBENCH_TEST_GATE` defaults to `full`: the in-build `deno test` runs exactly as before, the
+  image gets the label `ai-stack.lab.gate=full` and the marker `/app/.test-gate-passed`. `skipped` skips the gate. It is
+  for a red-base or mutant image ONLY: the image gets the label `ai-stack.lab.gate=skipped` and the marker
+  `/app/.test-gate-skipped`. Any other value fails the build. Three things refuse a skipped image. A runner refuses
+  `-SkipGate` on a green or landing run, and `Assert-LabGreenImage` refuses a skipped image before a green or landing
+  run uses it. The lab shim refuses any `:local` tag. `scripts/stack/ob1-deploy.ps1` refuses a skipped image after
+  its build, before anything starts.
+- **`-WbMount 'src/<path>=<host file>'`** mounts one mutated source file, read-only, over the lab workbench's copy. A
+  mutant run then needs no build, because it reuses the green image of the same tree. The file must exist in the tree,
+  must not be a test, and must differ from the original.
+- **Image reuse.** Builds are tagged `<repo>:wt-tree-<tree12>-<args12>` and labelled `ai-stack.lab.tree` (the full OB1
+  tree hash) and `ai-stack.lab.args` (the build-args digest). A later run on the same tree with the same arguments
+  reuses the tag after checking both labels. A tag whose labels differ is rebuilt, never used. A dirty build context
+  is never keyed: it builds under `:wt-<id>` as before, and so does `-NoReuse`.
+- **The DB template.** The staged initdb chain is replayed once into a volume `ob1-dbtpl-<pin12>-<digest12>`. The
+  volume is labelled with the OB1 pin and the chain digest, which covers the file names, their contents and the
+  postgres image. Each lab clones that volume (`-NoDbTemplate` replays the chain instead). A label mismatch, or a
+  missing READY marker, forces a rebuild. The lab's own slot, revert and round-trip steps run on the clone as before.
+  `lab-dbtemplate.test.ps1` proves a clone's schema dump byte-identical to a replayed one.
+- **The sweep, once per landing.** Developer, mutant and red runs skip the isolation sweep by default, and each says so
+  on its `RUN MODE` line. `-Landing` always sweeps and refuses `-NoSweep`, `-Red`, `-Mutant`, `-WbMount` and
+  `-SkipGate`. `-Sweep` opts a developer run in.
+- **The build lease.** Every image build holds one slot of the ai-stack harness `build` class (`lease.ps1 -Class
+  build`, 2 slots). If both are taken it waits, polling once a minute. `OB1_LAB_BUILD_LEASE=off` skips the lease. A lab
+  test on prebuilt images takes `lease.ps1 -Class plane` (5 slots).
+- **The cache.** Reuse tags and templates stay between runs on purpose. `contract-test/lab-cache.ps1` lists them, and
+  `-Prune [-OlderThanHours N | -All]` removes them; the next run rebuilds what it needs.
+- **Proofs.** `lab-throughput.test.ps1` is hermetic (no docker). `lab-image-reuse.test.ps1` and
+  `lab-dbtemplate.test.ps1` use docker, with `--network none` only and labelled resources.

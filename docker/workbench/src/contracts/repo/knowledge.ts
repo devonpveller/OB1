@@ -8,6 +8,7 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
+import { claimVisibleTo } from "./private_claims.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -34,7 +35,7 @@ const PAGE_STATE = `CASE WHEN EXISTS (SELECT 1 FROM public.page_compile_marks m
                             WHERE m.page_ref = w.slug AND m.marked_at >= w.updated_at)
                          THEN 'pending_compile' ELSE 'current' END`;
 
-export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter) {
+export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null) {
   if (f) return { root: slug, depth, truncated: false, nodes: [], links: [] };
   const rows = await bounded(db, (t) =>
     t.query<{ slug: string; title: string; page_class: string; links: unknown; d: number; state: string; lifecycle: string | null; contested: boolean }>(
@@ -54,14 +55,14 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
               CASE WHEN w.slug ~ ${LEAF_RX} THEN ${LIFECYCLE_OF(LEAF_ID("w.slug"))} END AS lifecycle,
               CASE WHEN w.slug ~ ${LEAF_RX} THEN EXISTS (
                 SELECT 1 FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts'))
+                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts') AND ${claimVisibleTo("c", "$5")})
                    ELSE false END AS contested
          FROM public.wiki_pages w
          JOIN (SELECT slug, min(d) AS d FROM nbr GROUP BY slug) k ON k.slug = w.slug
         WHERE (cardinality($4::text[]) = 0 OR w.page_class = ANY($4::text[]) OR w.slug = $1)
         ORDER BY k.d ASC, w.slug ASC
         LIMIT $3`,
-      [slug, depth, limit, classes],
+      [slug, depth, limit, classes, viewer],
     )
   );
   const present = new Set(rows.map((r) => r.slug));
@@ -93,6 +94,8 @@ export interface ClaimsQuery {
   limit: number;
   evidenceOnly: boolean;
   filter: MetadataFilter;
+  /** the caller's subject: a claim of the caller's own private idea report is theirs to read; absent = none is */
+  owner?: string | null;
 }
 
 interface ClaimRow {
@@ -108,6 +111,8 @@ interface ClaimRow {
   edges: { edge_id: number; source_id: string; edge_type: string; lifecycle: string; title: string; url: string | null }[];
   corroborations: number;
   contradicted_by_newer: boolean;
+  community_only: boolean | null;
+  community_consensus: boolean | null;
 }
 
 // claims(scope, filter). An evidence-only caller sees only edges whose source is active; a claim
@@ -157,9 +162,15 @@ export async function claims(db: Db, q: ClaimsQuery) {
                       LEFT JOIN public.claims n ON n.id = x.parent_claim_id
                       LEFT JOIN public.sources xs ON xs.id = x.source_id
                      WHERE x.claim_id = c.id AND x.edge_type = 'contradicts'
-                       AND ((n.id IS NOT NULL AND n.status = 'active' AND n.created_at > c.created_at AND ($6::jsonb IS NULL OR n.metadata @> $6::jsonb))
+                       AND ((n.id IS NOT NULL AND n.status = 'active' AND n.created_at > c.created_at AND ($6::jsonb IS NULL OR n.metadata @> $6::jsonb)
+                            AND ${claimVisibleTo("n", "$8")})
                          OR (xs.id IS NOT NULL AND xs.retraction_committed_at IS NULL AND xs.created_at > c.created_at
-                             AND ($6::jsonb IS NULL OR xs.metadata @> $6::jsonb)))) AS contradicted_by_newer
+                             AND ($6::jsonb IS NULL OR xs.metadata @> $6::jsonb)))) AS contradicted_by_newer,
+            -- rwr-research-sources (slot 750): grounded only in community sources / two independent communities state
+            -- it. Over EVERY edge, so under a metadata filter (a scoped caller) they are null, never a fact about
+            -- out-of-scope sources.
+            CASE WHEN $6::jsonb IS NULL THEN public.claim_community_only(c.id) END AS community_only,
+            CASE WHEN $6::jsonb IS NULL THEN public.claim_community_consensus(c.id) END AS community_consensus
        FROM public.claims c
       WHERE ($1::uuid IS NULL OR (c.thread_id = $1 AND $6::jsonb IS NULL))
         AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM public.claim_sources x JOIN public.sources xs ON xs.id = x.source_id
@@ -170,9 +181,10 @@ export async function claims(db: Db, q: ClaimsQuery) {
         AND ($4::text IS NULL OR c.status = $4)
         AND ($5::text IS NULL OR c.text ILIKE '%' || $5 || '%')
         AND ($6::jsonb IS NULL OR c.metadata @> $6::jsonb)
+        AND ${claimVisibleTo("c", "$8")}
       ORDER BY c.confidence DESC, c.created_at DESC
       LIMIT $7`,
-    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit],
+    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null],
   );
   // rw-p3b-trust2 (review B1): research_jobs carry no metadata, so under a filter the verdict is null - no
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)
@@ -251,6 +263,8 @@ function shapeClaim(r: ClaimRow, evidenceOnly: boolean, verdicts: Map<string, st
     verdict: verdicts.get(r.id.toLowerCase()) ?? null,
     corroborations: Number(r.corroborations ?? 0),
     contradicted_by_newer: !!r.contradicted_by_newer,
+    community_only: typeof r.community_only === "boolean" ? r.community_only : null,
+    community_consensus: typeof r.community_consensus === "boolean" ? r.community_consensus : null,
   };
 }
 
@@ -261,9 +275,100 @@ export interface SearchQuery {
   limit: number;
   evidenceOnly: boolean;
   filter: MetadataFilter;
+  /** the caller's subject, for cited_by (the caller's own documents only); absent = cited_by is null */
+  owner?: string | null;
+  /** who reads claims as their own when `owner` is absent (cited_by stays off): link candidates pass the caller */
+  viewer?: string | null;
 }
 
-type Hit = { kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; page_class: string | null };
+type BaseHit = { kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; page_class: string | null };
+type Hit = BaseHit & {
+  topics?: string[]; date?: string | null; quality?: number | null; cited_by?: number | null; author?: string | null;
+};
+const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const strList = (v: unknown, max = 8): string[] =>
+  (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string" && x.trim() !== "").slice(0, max);
+const iso = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+const unit = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
+};
+
+// rwr-picker: the fields a list of hits filters and sorts on, read in ONE query per kind for the hits already
+// chosen (no change to which rows match or their order). Every field is shared knowledge EXCEPT cited_by, which
+// counts only the caller's own documents (user_document_listings.owner_sub = caller). Held sources (the caller's
+// own refinery) get a date only. Under a metadata filter (the cloud door) nothing outside the rows' own columns
+// is read: no thread name, no document count.
+async function enrich(db: Db, hits: Hit[], s: SearchQuery): Promise<Hit[]> {
+  const sources = hits.filter((h) => h.kind === "source" && h.lifecycle !== "held" && UUID_RX.test(h.id));
+  const held = hits.filter((h) => h.kind === "source" && h.lifecycle === "held" && UUID_RX.test(h.id));
+  const claims = hits.filter((h) => h.kind === "claim" && UUID_RX.test(h.id));
+  const pages = hits.filter((h) => h.kind === "page");
+  const by = new Map<string, Partial<Hit>>();
+  const key = (h: { kind: string; id: string }) => `${h.kind}:${h.id}`;
+  if (sources.length) {
+    const rows = await db.query<{ id: string; tags: string[] | null; created_at: unknown; author: unknown; score: unknown }>(
+      `SELECT x.id::text AS id, x.tags, x.created_at, x.metadata -> 'author' AS author, x.metadata #> '{credibility,score}' AS score
+         FROM public.sources x WHERE x.id = ANY($1::uuid[])`,
+      [sources.map((h) => h.id)],
+    );
+    for (const r of rows) {
+      by.set(`source:${r.id}`, {
+        topics: strList(r.tags), date: iso(r.created_at), quality: unit(r.score),
+        author: typeof r.author === "string" && r.author.trim() ? r.author.trim().slice(0, 200) : null,
+      });
+    }
+    if (s.owner && !s.filter) {
+      // a document in the caller's trash (documents/.trash/ or documents/<folder>/.trash/, slot 510) is not one of
+      // "your documents": the same exclusion as documents/candidates.ts (rwr-picker-r2 F3)
+      const cites = await db.query<{ id: string; n: number }>(
+        `SELECT lk ->> 'id' AS id, count(DISTINCT l.path)::int AS n
+           FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk
+          WHERE l.owner_sub = $2 AND lk ->> 'kind' = 'source' AND lk ->> 'id' = ANY($1::text[])
+            AND l.path !~ '^documents/([^./][^/]*/)?[.]trash/'
+          GROUP BY 1`,
+        [sources.map((h) => h.id), s.owner],
+      );
+      const n = new Map(cites.map((c) => [c.id, Number(c.n)]));
+      for (const h of sources) by.set(key(h), { ...by.get(key(h)), cited_by: n.get(h.id) ?? 0 });
+    }
+  }
+  if (held.length && s.refinery_id) {
+    const rows = await db.query<{ id: string; created_at: unknown }>(
+      `SELECT h.id::text AS id, h.created_at FROM public.held_sources h WHERE h.id = ANY($1::uuid[]) AND h.refinery_id = $2::uuid`,
+      [held.map((h) => h.id), s.refinery_id],
+    );
+    for (const r of rows) by.set(`source:${r.id}`, { date: iso(r.created_at) });
+  }
+  if (claims.length) {
+    const rows = await db.query<{ id: string; created_at: unknown; confidence: unknown; thread: string | null }>(
+      s.filter
+        ? `SELECT c.id::text AS id, c.created_at, c.confidence, NULL::text AS thread FROM public.claims c WHERE c.id = ANY($1::uuid[])`
+        : `SELECT c.id::text AS id, c.created_at, c.confidence, t.name AS thread
+             FROM public.claims c LEFT JOIN public.threads t ON t.id = c.thread_id WHERE c.id = ANY($1::uuid[])`,
+      [claims.map((h) => h.id)],
+    );
+    for (const r of rows) by.set(`claim:${r.id}`, { topics: r.thread ? [r.thread] : [], date: iso(r.created_at), quality: unit(r.confidence) });
+  }
+  if (pages.length) {
+    const rows = await db.query<{ slug: string; tags: unknown; updated_at: unknown }>(
+      `SELECT w.slug, w.tags, w.updated_at FROM public.wiki_pages w WHERE w.slug = ANY($1::text[])`,
+      [pages.map((h) => h.id)],
+    );
+    for (const r of rows) by.set(`page:${r.slug}`, { topics: strList(r.tags), date: iso(r.updated_at) });
+  }
+  return hits.map((h) => {
+    const e = by.get(key(h)) ?? {};
+    return {
+      ...h, topics: e.topics ?? [], date: e.date ?? null, quality: e.quality ?? null, cited_by: e.cited_by ?? null, author: e.author ?? null,
+    };
+  });
+}
+
 
 // search(query, kinds[], scope). Pages: the weighted tsvector (wiki_pages). Claims and sources:
 // ILIKE on text / title. User documents are never searched - their bodies are not in the
@@ -278,8 +383,9 @@ export async function search(db: Db, s: SearchQuery) {
       `SELECT 'claim' AS kind, c.id::text AS id, left(c.text, 120) AS title, left(c.text, 300) AS snippet,
               'current' AS state, NULL::text AS lifecycle, NULL::text AS page_class
          FROM public.claims c WHERE c.text ILIKE '%' || $1 || '%' AND ($3::jsonb IS NULL OR c.metadata @> $3::jsonb)
+          AND ${claimVisibleTo("c", "$4")}
         ORDER BY c.confidence DESC LIMIT $2`,
-      [s.q, s.limit, mf],
+      [s.q, s.limit, mf, s.owner ?? s.viewer ?? null],
     ));
   }
   if (want("source")) {
@@ -298,7 +404,7 @@ export async function search(db: Db, s: SearchQuery) {
     // out of scope whatever their own metadata says (rw-p0-contract2 attempt 2).
     if (s.refinery_id && !s.evidenceOnly && !s.filter) hits.push(...await searchHeld(db, s.q, s.refinery_id, s.limit, mf));
   }
-  return { query: s.q, kinds: s.kinds, scope: { refinery_id: s.refinery_id }, count: hits.length, results: hits };
+  return { query: s.q, kinds: s.kinds, scope: { refinery_id: s.refinery_id }, count: hits.length, results: await enrich(db, hits, s) };
 }
 
 async function searchPages(db: Db, q: string, limit: number): Promise<Hit[]> {
@@ -349,6 +455,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
          FROM public.research_jobs j WHERE j.finished_at IS NOT NULL
        UNION ALL
        SELECT c.created_at, 'claim_created', c.id::text, left(c.text, 120), NULL FROM public.claims c
+        WHERE ${claimVisibleTo("c", "$5")}
        UNION ALL
        SELECT te.created_at, 'trail', te.source_id::text, te.kind, te.source_id FROM public.source_trail_events te
      ) e
