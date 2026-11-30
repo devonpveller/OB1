@@ -19,20 +19,24 @@ const BRAVO = "documents/k-b/bravo.md";
 const A = PEOPLE.alice, B = PEOPLE.bob;
 const S1 = "5e550000-0000-4000-8000-000000000001", S2 = "5e550000-0000-4000-8000-000000000002", SB = "5e550000-0000-4000-8000-0000000000b1";
 const MARK = "PRIVATE-TOPIC-MARKER-5512";
-const SRC1 = "c0de0000-0000-4000-8000-000000000001", SRC2 = "c0de0000-0000-4000-8000-000000000002";
+const SRC1 = "c0de0000-0000-4000-8000-000000000001", SRC2 = "c0de0000-0000-4000-8000-000000000002", SRC3 = "c0de0000-0000-4000-8000-000000000003";
 const hub = (slug, title, links, extra = {}) => ({ centre: { slug, title, page_class: "entity", in_degree: 3, lifecycle: null }, seeds: links.map((l) => "content/source/" + l.id), links, sources: 4, thin: false, contested: false, contested_claims: [], why: ["4 source pages around the centre"], ...extra });
 const plant = () => {
   gaps.reset();
   gaps.plantSourceTitle(SRC1, `ZETA Heatsink Handbook ${MARK} ${"w".repeat(80)}`, A.sub);
   gaps.plantSourceTitle(SRC2, "ZETA Fan Curve Study", A.sub);
+  gaps.plantSourceTitle(SRC3, "ZETA Lone Source Title", A.sub);
   gaps.plantHubs(A, CPU, [
     hub("pages/cooling", `ZETA Cooling ${MARK}`, [{ kind: "source", id: SRC1 }, { kind: "source", id: SRC2 }], { thin: true, sources: 2, why: ["2 source page(s) around the centre (thin below 3)"] }),
     hub("pages/noise", "ZETA Acoustics", [{ kind: "claim", id: "d0000000-0000-4000-8000-000000000009" }], { contested: true }),
+    // the two shapes the real server makes (documents/hub.ts): a lone cited source is its OWN hub, titled by its id; a page link to a source leaf page
+    { centre: { slug: "content/source/" + SRC3, title: SRC3, page_class: null, in_degree: 0, lifecycle: null }, seeds: ["content/source/" + SRC3], links: [{ kind: "source", id: SRC3 }], sources: 1, thin: true, contested: false, contested_claims: [], why: [] },
+    hub("pages/misc", "ZETA Misc", [{ kind: "page", id: "content/source/" + SRC2 }]),
   ]);
   gaps.plantPage({ id: "pages/cooling", title: `ZETA Cooling ${MARK}`, links: ["pages/thermal-paste", "pages/noise", "pages/alpha-private"] });
   gaps.plantPage({ id: "pages/noise", title: "ZETA Acoustics", links: [] });
   gaps.plantPage({ id: "pages/thermal-paste", title: "ZETA Thermal Paste", links: [] });
-  gaps.plantPage({ id: "pages/alpha-private", title: `ALPHA private page ${MARK}`, owner_sub: A.sub, links: [] });
+  gaps.plantPage({ id: "pages/alpha-private", title: `ALPHA shared page ${MARK}`, links: [] });
   gaps.plantSession({ owner_sub: A.sub, path: CPU, id: S1, needs: [] });
   gaps.plantCard({ owner_sub: A.sub, id: S1, tree: [
     { id: "7a000000-0000-4000-8000-000000000001", branch_kind: "interhub", open: true, query: `How does "Heat pipes" relate to "Fan curves"?` },

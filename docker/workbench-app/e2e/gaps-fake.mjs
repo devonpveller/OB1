@@ -122,10 +122,10 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       }) } };
     }
     // GET /contract/neighbours?id=&depth=&limit= (repo/knowledge.ts neighbours): the root at distance 0, the pages it links or that link it at 1;
-    // a page that is another person's private page is not there for the caller
+    // no owner filter: the wiki is shared (the real neighbours() filters nothing by owner)
     if (p === "/workbench/contract/neighbours" && method === "GET" && pages.length) {
       const root = u.searchParams.get("id") ?? "";
-      const seen = (pg) => !pg.owner_sub || pg.owner_sub === who.sub;
+      const seen = () => true;
       const me = pages.find((x) => x.id === root && seen(x));
       const near = pages.filter((x) => seen(x) && x.id !== root && (me?.links?.includes(x.id) || x.links?.includes(root)));
       const node = (x, d) => ({ kind: "page", id: x.id, title: x.title, page_class: x.page_class ?? "entity", state: "current", distance: d, lifecycle: null, contested: false });

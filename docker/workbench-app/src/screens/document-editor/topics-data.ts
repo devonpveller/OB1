@@ -48,26 +48,48 @@ export async function readHubs(path: string): Promise<{ hubs: Hub[]; runs: strin
   return { hubs, runs };
 }
 
-// The words for each reference a topic was reached through: a source or report by its title; a page by its name; a claim by
-// the fact that it is a claim (its sources are what the topic is built from). A source that cannot be read (404) gets a plain
-// "a source you cannot open" - never the id's own words.
+const UUID_RX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const SOURCE_PREFIX = "content/source/";
+// a source's id when the link IS a source: kind source or report, or a page link to a source's leaf page (content/source/<id>)
+const sourceIdOf = (l: Link): string | null => {
+  if (l.kind === "source" || l.kind === "report") return l.id;
+  if (l.kind === "page" && l.id.startsWith(SOURCE_PREFIX) && UUID_RX.test(l.id)) return l.id.slice(SOURCE_PREFIX.length);
+  return null;
+};
+// a title that is only an id (the server titles a lone seed's own hub, and a page without a title, by the last part of its slug)
+export const isBareId = (t: string) => UUID_RX.test(t) && t.replace(UUID_RX, "").replace(/[\s/_.-]/g, "") === "";
+export const NEUTRAL_SOURCE = "a source you cited";
+
+// The words for each reference a topic was reached through: a source or report (or a page link to a source's leaf page) by its
+// title; a page by its name; a claim by the fact that it is a claim (its sources are what the topic is built from). A source
+// that cannot be read (404) gets a plain "a source you cannot open" - never the id's own words, never an id.
 export async function nameLinks(hubs: Hub[]): Promise<Map<string, Via>> {
   const out = new Map<string, Via>();
-  const need: Link[] = [];
+  const need: { v: Via; id: string }[] = [];
   for (const h of hubs) for (const l of h.links) {
     const key = l.kind + ":" + l.id;
     if (out.has(key)) continue;
-    if (l.kind === "source" || l.kind === "report") { out.set(key, { key, kind: l.kind, label: "" }); need.push(l); }
-    else if (l.kind === "claim") out.set(key, { key, kind: l.kind, label: "a claim you cite" });
-    else out.set(key, { key, kind: l.kind, label: l.id.split("/").pop() || l.id });
+    const sid = sourceIdOf(l);
+    const v: Via = { key, kind: l.kind, label: "" };
+    out.set(key, v);
+    if (sid) need.push({ v, id: sid });
+    else if (l.kind === "claim") v.label = "a claim you cite";
+    else { const tail = l.id.split("/").pop() || ""; v.label = tail && !isBareId(tail) ? tail : "a page you link to"; }
   }
-  await Promise.all(need.slice(0, TITLES_READ).map(async (l) => {
-    const v = out.get(l.kind + ":" + l.id)!;
-    try { v.label = (await readSourceTitle(l.id)) ?? "a source you cannot open"; } catch { v.label = "a source (its title could not be read)"; }
+  await Promise.all(need.slice(0, TITLES_READ).map(async ({ v, id }) => {
+    try { v.label = (await readSourceTitle(id)) ?? "a source you cannot open"; } catch { v.label = "a source (its title could not be read)"; }
   }));
-  for (const l of need.slice(TITLES_READ)) out.get(l.kind + ":" + l.id)!.label = "another source";
+  for (const { v } of need.slice(TITLES_READ)) v.label = "another source";
   for (const v of out.values()) if (!v.label) v.label = "a source";
   return out;
+}
+
+// What a topic is called: its centre's title, unless that is only an id (a lone cited source is its own topic); then the title
+// of the reference it was reached through, else a neutral label. Never an id.
+export function hubTitle(h: Hub, via: Map<string, Via>): string {
+  if (!isBareId(h.title)) return h.title;
+  const labels = [...new Set(h.links.map((l) => via.get(l.kind + ":" + l.id)?.label).filter((x): x is string => !!x && !isBareId(x)))];
+  return labels.length === 1 ? labels[0] : NEUTRAL_SOURCE;
 }
 
 // The pages next to each topic's centre that the document does not already touch. Distance 0 is the centre itself.
@@ -90,7 +112,8 @@ export async function readNearby(hubs: Hub[]): Promise<{ nearby: Nearby[]; unrea
       const id = str(x?.id);
       if (!id || touched.has(id) || seen.has(id) || (typeof x.distance === "number" && x.distance < 1) || n >= NEARBY_PER_TOPIC) continue;
       seen.add(id); n++;
-      nearby.push({ id, title: str(x.title) || id.split("/").pop() || id, from: h.title });
+      const t = str(x.title);
+      nearby.push({ id, title: t && !isBareId(t) ? t : "a source page", from: h.title });
     }
   }
   return { nearby, unread };
