@@ -357,11 +357,14 @@ Deno.test("compare: a different document that now sits at the old path is never 
   assertEquals((await v.versionsOf(p)).length, 1, "Y has its own single version");
 });
 
-// one commit that carries two owners' files: A's removal is staged (git rm), then B's create commits the WHOLE index
+// one commit that carries two owners' files: A's removal is staged (git rm), then B's create commits the WHOLE index.
+// rw-vault-commit-scope: vaultCommitPath no longer does that (it commits only its own path), but such commits are already in
+// the live vault and the versions walk must still withhold them, so the test plants one the way the old code made it: raw git.
 async function mixedCommit(aPath: string, bPath: string, bText: string) {
   await git("rm", "--quiet", "--", aPath); // A's delete-forever, staged, not yet committed
   await vlt.vaultWrite(bPath, bText);
-  await vlt.vaultCommitPath(bPath, `documents: create ${bPath}`, B.name); // the whole index: both owners' files in one commit
+  await git("add", "--", bPath);
+  await git("commit", "-q", `--author=${B.name} <${B.name}@notes.local>`, "-m", `documents: create ${bPath}`); // the whole index
 }
 
 Deno.test("a commit that carries two owners' files: B's new document does not inherit A's history, text or marker", async () => {

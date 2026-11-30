@@ -24,6 +24,9 @@ export function isValidatorMessage(e: unknown): boolean {
 // The message to answer for `e`: the validator's own text, or `fallback` (and the real one is logged,
 // once a minute per route - a client can cause these at will).
 export function publicError(e: unknown, fallback: string, where = "workbench"): string {
+  // rw-vault-commit-scope: "the vault's git index lock stayed held" is not the route's fixed failure (a 400 the caller cannot
+  // act on): it passes through every route's catch to the app's error handler, which answers 503 + Retry-After.
+  if ((e as { busy?: unknown } | null)?.busy === true && (e as Error).name === "VaultBusy") throw e;
   if (isValidatorMessage(e)) return String((e as Error).message);
   const m = String((e as Error)?.message ?? e);
   logRefusal(`${where}: ${fallback}`, `[${where}] ${fallback}: ${m}`);

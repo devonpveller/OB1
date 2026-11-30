@@ -16,7 +16,7 @@ import { markHolderRemoved, moveHolder, syncLegacyNote } from "../contracts/repo
 import {
   gitMv,
   gitRm,
-  vaultCommit,
+  vaultCommitFiles,
   vaultCommitPath,
   vaultDelete,
   vaultExists,
@@ -254,7 +254,7 @@ export async function writeStructuredNote(input: {
         else await vaultDelete(rel);
       },
     });
-    await vaultCommit(`ai-note: write ${rel}`);
+    await vaultCommitFiles([rel], `ai-note: write ${rel}`);
   });
   return { path: rel, hash: await sha256(body) };
 }
