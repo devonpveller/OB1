@@ -22,26 +22,14 @@ import { FX } from "../schemas/fixtures.ts";
 import { EX } from "../schemas/examples.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send, wire } from "./http.ts";
 import { requireIdea } from "../repo/ideas.ts";
-import { identityOf, seamIdentity } from "../../middleware/identity.ts";
-import { privateEligible, privateViewConfig } from "../../identity/private_view.ts";
+import { identityOf } from "../../middleware/identity.ts";
+import { claimOwnerOf } from "./claim_owner.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../../documents/ownership.ts";
 
 const T = ["retrieval contract (appendix)"];
 
 async function visible(deps: ContractDeps) {
   return evidenceVisibleStates(await deps.registry.entries("source_states"));
-}
-
-// rw-private-claim-d2: whose private-only claims a shared read may include. Rule D2 (identity/private_view.ts): only the
-// identity the seam resolved, signed in as itself (or the default identity with sign-in off) - never the raw subject, so an
-// admin impersonating the owner, an on-behalf caller (openbrain-mcp, Open WebUI), a service or no seam gets null: the
-// non-owner's answer, which says nothing about whether a private claim exists.
-function claimOwnerOf(deps: ContractDeps) {
-  const cfg = deps.privateView ?? privateViewConfig();
-  return (c: Parameters<typeof seamIdentity>[0]): string | null => {
-    const who = seamIdentity(c);
-    return privateEligible(who, cfg) ? who!.sub : null;
-  };
 }
 
 export function registerAppendix(app: ContractApp, deps: ContractDeps) {
