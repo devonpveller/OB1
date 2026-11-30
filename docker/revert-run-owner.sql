@@ -8,4 +8,5 @@ BEGIN;
 SET LOCAL lock_timeout = '10s';
 DROP FUNCTION IF EXISTS public.run_started_by(UUID, TEXT);
 DROP FUNCTION IF EXISTS public.run_private_to_other(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.run_owned_by(UUID, TEXT);
 COMMIT;

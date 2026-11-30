@@ -453,7 +453,7 @@ try {
   if (-not $Red) {
     # rw-research-run-steer: init-run-owner.sql (slot number provisional) round trip - forward twice (idempotent), revert twice, forward;
     # the functions and their grants compare equal after the second forward
-    $fnq = "select string_agg(p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-'), ';' order by p.proname) from pg_proc p where p.proname in ('run_started_by', 'run_private_to_other')"
+    $fnq = "select string_agg(p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-'), ';' order by p.proname) from pg_proc p where p.proname in ('run_started_by', 'run_private_to_other', 'run_owned_by')"
     foreach ($f in @('init-run-owner.sql', 'revert-run-owner.sql')) { $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/$f" }
     $steps = @(@('init', 'init-run-owner.sql'), @('init', 'init-run-owner.sql'), @('after-init', $null), @('revert', 'revert-run-owner.sql'), @('revert', 'revert-run-owner.sql'), @('after-revert', $null), @('init', 'init-run-owner.sql'), @('final', $null))
     $snap = @{}; $rtOk = $true

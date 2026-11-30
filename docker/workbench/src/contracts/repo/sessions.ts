@@ -2,7 +2,7 @@
 // metadata, so a metadata filter returns nothing (fail closed).
 import { importRows } from "../../intake/repo.ts";
 import type { Db } from "../db.ts";
-import { adminSeesOwnerless, FOREIGN_IDEA, FOREIGN_JOB, OWNERLESS_FOREIGN, PRIVATE_RESEARCH_OF_OTHER, SERVICE_PROMPT_SHARED, type Viewer } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_IDEA, FOREIGN_JOB, OWNERLESS_FOREIGN, PRIVATE_RUN_OF_OTHER, SERVICE_PROMPT_SHARED, type Viewer } from "../../documents/ownership.ts";
 // rw-p4b-sessions round 2: a steer branch's text (a person's words) reads as another user's for anyone
 // who may not act on its session and did not make the steer (sessions/repo.ts)
 import { STEER_TEXT_HIDDEN, type Who } from "../../sessions/repo.ts";
@@ -100,7 +100,7 @@ export async function session(db: Db, id: string, who: Viewer) {
             CASE WHEN o.others THEN NULL ELSE j.thread_id END AS thread_id,
             j.created_at, j.started_at, j.finished_at, CASE WHEN o.others THEN NULL ELSE j.error END AS error,
             -- rw-research-run-steer (operator 2026-11-29, option A): research formed from another person's idea or document
-            (${PRIVATE_RESEARCH_OF_OTHER("j", "$2", "$3")} OR public.run_private_to_other(coalesce(j.root_job_id, j.id), $2)) AS private_other
+            ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
        FROM public.research_jobs j CROSS JOIN LATERAL (SELECT ${FOREIGN_JOB("j", "$2", "$3", adminSeesOwnerless(who))}
                                                               OR ${STEER_TEXT_HIDDEN("j", "$2", "$4", who)} AS others) o
       WHERE j.id = $1`,
@@ -164,7 +164,8 @@ export async function jobs(db: Db, state: string | null, kinds: string[], limit:
                                  'sources', j.options ->> 'sources') AS detail
          FROM public.research_jobs j CROSS JOIN LATERAL (SELECT ${FOREIGN_JOB("j", "$3", "$4", adminSeesOwnerless(who))}
                                                                 OR ${STEER_TEXT_HIDDEN("j", "$3", "$5", who)} AS others) o
-        WHERE ($1::text IS NULL OR j.status = $1) ORDER BY j.created_at DESC LIMIT $2`,
+        WHERE ($1::text IS NULL OR j.status = $1) AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")}
+        ORDER BY j.created_at DESC LIMIT $2`,
       [state, limit, who.sub, who.key, (who as Who).actor ?? who.sub],
     );
     out.push(...rows.map((r) => ({ kind: "research", state: isTerminal(r.status) ? "current" : "loading", ...r })));
