@@ -876,11 +876,15 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const s2 = crypto.randomUUID(), sess = crypto.randomUUID(), job2 = crypto.randomUUID();
     await sql(`INSERT INTO public.sources (id, url, title, content, retraction_committed_at, suppression_reason) VALUES ($1, $2, 'sweep scoped source', 'x', now(), 'sweep')`,
       [s2, `https://example.org/sweep-scope/${s2}`]);
-    await sql(`INSERT INTO public.user_document_listings (path, title, outbound_links, owner_sub) VALUES ($1, 'sweep scoped doc', $2::jsonb, $3)`,
-      [`${bDir}/sweep-scope-${rnd()}.md`, JSON.stringify([{ kind: "source", id: s2 }]), bSub]);
-    await sql(`INSERT INTO public.sessions (id, origin_tool, query_text) VALUES ($1, 'manual', 'sweep scoped session')`, [sess]);
-    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, session_id) VALUES ($1, 'done', 'workspace', 'sweep scoped', 'workspace', $2)`, [job2, sess]);
+    // B's document is made through the API (a hand-inserted listing row has no file behind it; the vault's reconciler drops it)
+    const scopedDoc = await wb("POST", "/workbench/documents", { title: `sweep scoped doc ${rnd()}`, body: `Mine, [[source:${s2}|it]].` }, B);
+    assertEquals(scopedDoc.status, 201, scopedDoc.text);
+    // B's session in the LIVE shape: research_jobs.session_id is never written; the curator's 'filed' event ties it to B's job
+    await sql(`INSERT INTO public.sessions (id, origin_tool, query_text) VALUES ($1, 'owui', 'sweep scoped session')`, [sess]);
+    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller) VALUES ($1, 'done', 'workspace', 'sweep scoped', 'workspace')`, [job2]);
     await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'sweep scoped')`, [job2, bSub]);
+    await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload) VALUES ($1, $1, 'filed', 'due_process', $2::jsonb)`,
+      [job2, JSON.stringify({ synthesis_id: null, research_key: `sweep-scope-${job2}`, sources_written: 1, thread_id: null, session_id: sess })]);
     await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, s2]);
     for (const door of [BASE, VIEWER]) {
       calls++;
@@ -891,7 +895,8 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       }
     }
     const bRow = (await wb("GET", "/workbench/contract/cleanup/sources?limit=500", undefined, B)).json.sources?.find((x: any) => x.id === s2);
-    assertEquals([bRow?.counts.document_link, bRow?.counts.report_session], [1, 1], "B reads his own dependence on the shared source");
+    assertEquals([bRow?.counts.document_link, bRow?.counts.report_session], [1, 1],
+      `B reads his own dependence on the shared source (B's row: ${JSON.stringify(bRow)}; the database: ${JSON.stringify(await sql(`SELECT kind, ref FROM public.source_dependence($1)`, [s2]))})`);
     console.log(`sweep: GET cleanup/sources counts none of B's private dependence for A (both doors); B reads his own`);
   }
   await Deno.remove(`${VAULT}/${bDir}/${attachName}`).catch(() => {});
