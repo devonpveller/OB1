@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { TypedConfirm } from "../../shell/TypedConfirm";
 import {
-  createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
+  clearLastEpisodeNotes, createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
   FORMAT_USES, KOKORO_VOICES, MAX_SEATS, readFormats, readPresenters, readTeams, readVoices, SPEED_MAX, SPEED_MIN, updateFormat, updatePresenter, updateTeam,
   updateVoice, type Format, type Listed, type Presenter, type PresenterFields, type Result, type Team, type Voice,
 } from "./voices-data";
@@ -221,6 +221,9 @@ const FIELD_OF: Record<string, keyof PD> = {
   speaking_style: "speakingStyle", notes: "notes", system_prompt_mode: "promptMode", system_prompt: "systemPrompt",
 };
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+
 function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGone }: EditorProps<Presenter>) {
   const isNew = row === null;
   const base = pdOf(row);
@@ -228,9 +231,22 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(flash);
   const [error, setError] = useState("");
+  const [lastGone, setLastGone] = useState(false); // the notes from last episode were cleared here (the list is read again meanwhile)
+  const [lastBusy, setLastBusy] = useState(false);
+  const [lastError, setLastError] = useState("");
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const edit = (p: Partial<PD>) => { set(p); setSaved(false); setError(""); };
+  async function clearLast() {
+    if (!row || lastBusy) return;
+    setLastBusy(true); setLastError("");
+    const r = await clearLastEpisodeNotes(row.id);
+    if (!live.current) return;
+    setLastBusy(false);
+    if (!r.ok) { setLastError(r.message); return; }
+    setLastGone(true);
+    ctx.reload();
+  }
 
   const own = d.promptMode === "own";
   const speedOk = speedValid(d.speed);
@@ -338,6 +354,39 @@ function PresenterEditor({ row, ctx, flash, confirming, setConfirming, onSaved, 
             onClick={() => edit({ backstory: (d.backstory.trim() ? d.backstory.trimEnd() + "\n\n" : "") + d.notes.trim(), notes: "" })}>Add notes to the profile</button>
         )}
       </div>
+
+      {!isNew && (
+        <div className="f last-ep" data-testid="last-episode">
+          <span className="f-label">Notes from last episode</span>
+          {(row!.lastNotes !== "" || row!.lastDigest !== "") && !lastGone ? (
+            <>
+              {row!.lastNotes !== "" && (
+                <>
+                  <p className="last-ep-text" data-testid="last-episode-text">{row!.lastNotes}</p>
+                  <span className="meta">
+                    Written automatically from this presenter's part in their last episode{row!.lastNotesAt ? ", " + dayOf(row!.lastNotesAt) : ""}. Only you see this.
+                    The next episode's script reads it; the next episode replaces it.
+                  </span>
+                </>
+              )}
+              {row!.lastDigest !== "" && (
+                <>
+                  <span className="f-label" data-testid="last-digest-label">From the last daily digest</span>
+                  <p className="last-ep-text" data-testid="last-digest-text">{row!.lastDigest}</p>
+                  <span className="meta" data-testid="last-digest-meta">
+                    Written automatically from this presenter's part in their last daily digest{row!.lastDigestAt ? ", " + dayOf(row!.lastDigestAt) : ""}. Only you see this.
+                    Only the next daily digest reads it (no other episode does), after which it is replaced by the next digest's notes.
+                  </span>
+                </>
+              )}
+              <div><button type="button" data-testid="last-episode-clear" disabled={lastBusy} onClick={clearLast}>{lastBusy ? "Clearing..." : "Clear notes from last episode"}</button></div>
+            </>
+          ) : (
+            <span className="meta" data-testid="last-episode-empty">None yet. They are written after an episode this presenter takes part in.</span>
+          )}
+          {lastError && <span className="note-err" role="alert" data-testid="last-episode-error">{lastError}</span>}
+        </div>
+      )}
 
       <VoiceSection d={d} edit={edit} saved={base} voiceId={row?.voice.id ?? null} unsaved={voiceChanged} speedOk={speedOk} />
 

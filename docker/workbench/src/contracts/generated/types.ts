@@ -178,6 +178,10 @@ export type CastPresenter = {
   system_prompt: string;
   system_prompt_mode: string; /** registry: podcast_prompt_modes */
   notes: string | null;
+  last_episode_notes: string | null;
+  last_episode_notes_at: string | null;
+  last_digest_notes: string | null;
+  last_digest_notes_at: string | null;
   voice: {
     id: string;
     route: string;
@@ -231,6 +235,7 @@ export type CastPresenterUpdate = {
   grounded_in?: Array<CastGroundingIn>;
   shared?: boolean;
   share_digest?: string;
+  last_episode_notes?: string;
 };
 
 export type CastPresenters = {

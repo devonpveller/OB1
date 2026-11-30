@@ -81,6 +81,11 @@ async function doSetup() {
       [`epf-t-${who}-${RUN}`, `epf-p1-${who}-${RUN}`, `epf-p2-${who}-${RUN}`]);
     W[`team${who}`] = `epf-t-${who}-${RUN}`;
   }
+  // FU1 (rwr-voices-last-episode): B's second team uses A's presenter (the shared-pool case) with B's own second presenter
+  await sql(`INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ($1, $2, $3)`, [`epf-t-bs-${RUN}`, B, `team bs ${RUN}`]);
+  await sql(`INSERT INTO public.podcast_team_members (team_id, position, presenter_id) VALUES ($1, 0, $2), ($1, 1, $3)`,
+    [`epf-t-bs-${RUN}`, `epf-p1-a-${RUN}`, `epf-p2-b-${RUN}`]);
+  W.teambs = `epf-t-bs-${RUN}`;
   // A's idea (the text is the marker), A's finished run (A's prompt on it), A's private report, A's document, a topic page, A's note
   W.idea = crypto.randomUUID();
   await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, $2, $3, $4)`, [W.idea, `Idea ${M.title}`, `The idea text ${M.idea}`, A]);
@@ -133,14 +138,6 @@ t("E1: A makes a request from each of run, report, document, idea and topic; the
   assertEquals(list.status, 200);
   for (const kind of Object.keys(FROMS())) assert(list.json.requests.some((x: any) => x.id === W[`req-${kind}`]), `${kind} request is in A's list`);
   noMarkers("A's request list", list.text);
-  // the planted world, for the render lab step (the podcast image renders these queued requests)
-  const out = Deno.env.get("EPF_WORLD_OUT");
-  if (out) {
-    await Deno.writeTextFile(out, JSON.stringify({
-      A, B, teamA: W.teama, teamB: W.teamb, topicText: TOPIC_TEXT, markers: M,
-      requests: { idea: W["req-idea"], run: W["req-run"], report: W["req-report"], document: W["req-document"], topic: W["req-topic"] },
-    }));
-  }
 });
 
 t("E2: the material is recorded on the request row (A's own, private) and in no other table beyond its source; never on a shared row", async () => {
@@ -362,4 +359,20 @@ t("E12: nothing of A's private material is on a shared surface: search, the shar
     for (const shared of ["sources", "source_chunks", "claims", "thoughts", "wiki_pages", "threads", "podcast_episodes"]) assert(!hit.includes(shared), `${k} marker is in shared table ${shared}`);
   }
   assertNotEquals(await tablesWith(M.idea), [], "(control: the idea marker is found where it should be)");
+});
+
+// the planted world for the render lab step. LAST, so B's own topic request (the FU1 case: B's team holds A's presenter) is not in B's list while E3 checks it is empty.
+t("E13: the render step's world: B's topic request with A's presenter in the team is queued", async () => {
+  await setup();
+  const bs = await asB("POST", "/podcasts/requests", { team_id: W.teambs, title: `Topic B ${RUN}`, from: { kind: "topic", id: W.topic } });
+  assertEquals(bs.status, 202, bs.text);
+  W["req-topicBShared"] = bs.json.id;
+  // the planted world, for the render lab step (the podcast image renders these queued requests)
+  const out = Deno.env.get("EPF_WORLD_OUT");
+  if (out) {
+    await Deno.writeTextFile(out, JSON.stringify({
+      A, B, teamA: W.teama, teamB: W.teamb, topicText: TOPIC_TEXT, markers: M,
+      requests: { idea: W["req-idea"], run: W["req-run"], report: W["req-report"], document: W["req-document"], topic: W["req-topic"], topicBShared: W["req-topicBShared"] },
+    }));
+  }
 });

@@ -361,6 +361,8 @@ const gapCandidates: GapCandidate[] = [];
 const resolvedFollowUps: ResolvedFollowUp[] = [];
 // Dives still running at email time — "digging deeper overnight".
 const pendingFollowUpQuestions: string[] = [];
+// The titles of every gap follow-up still pending after this run (the ledger's entries): the digest keeps them in its notes from last episode.
+let pendingGapTitles: string[] = [];
 
 /** Attach a same-night dive synthesis to its owning item's segment. */
 function attachDiveToItem(label: string, url: string, dive: string): boolean {
@@ -886,6 +888,7 @@ async function runGapDives(ledgerRes: LedgerResolution) {
 
   if (toSubmit.length === 0) {
     await saveLedger(LEDGER_PATH, { entries: newEntries });
+    pendingGapTitles = newEntries.map((e) => e.title);
     if (newEntries.length) console.log(`[gap-dive] no new dives; ledger carries ${newEntries.length}.`);
     return;
   }
@@ -926,6 +929,7 @@ async function runGapDives(ledgerRes: LedgerResolution) {
     }
   }
   await saveLedger(LEDGER_PATH, { entries: newEntries });
+  pendingGapTitles = newEntries.map((e) => e.title);
   console.log(`[gap-dive] done. resolved=${resolvedFollowUps.length} pending=${pendingFollowUpQuestions.length} ledger=${newEntries.length}.`);
 }
 
@@ -1027,7 +1031,7 @@ async function loadTeam(): Promise<Team | null> {
     return null;
   }
   try {
-    const t = await presenterStore.team(RUN_OWNER, teamName);
+    const t = await presenterStore.team(RUN_OWNER, teamName, { forDigest: true }); // the digest reads digest-sourced notes too (private, local model, never shared)
     if (!t) console.warn(`[link-enrich] no team "${teamName}" in the presenter model: no audio is voiced.`);
     return t;
   } catch (err) {
@@ -1055,7 +1059,7 @@ async function generateAudio(ep: Episode, team: Team | null): Promise<Voiced | n
       const suffix = attempt > 1 ? ` (attempt ${attempt}/${AUDIO_ATTEMPTS})` : "";
       console.log(`[link-enrich] 🔊 voicing ${transcript.turns.length} turn(s) with team "${team.name}" (episode ${ep.name})${suffix}…`);
       const v = await voiceAndArchive(transcript, team, {
-        ownerSub: RUN_OWNER, requesterSub: RUN_OWNER, shared: false, slug: ep.name,
+        ownerSub: RUN_OWNER, requesterSub: RUN_OWNER, shared: false, slug: ep.name, notes: "digest", notesOpen: pendingGapTitles,
         meta: { source: "daily-digest", episode: ep.name, episode_number: ep.number, commit: COMMIT },
       }, { cache: segmentCache, concurrency: TTS_CONCURRENCY, ffmpeg: { bin: FFMPEG_BIN }, archive: archiveWriter, store: presenterStore });
       return { done: true, value: v };
