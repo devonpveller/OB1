@@ -7,6 +7,9 @@ e2e
 # the shared fake documents back end is used by the vitest suite too (test/documents.test.tsx)
 !e2e/docs-fake.mjs
 !e2e/docs-fake.d.mts
+# ... and the runs fake (test/research-runs.test.tsx)
+!e2e/runs-fake.mjs
+!e2e/runs-fake.d.mts
 # the shared fake intake back end is used by the vitest suite too (test/imports.test.tsx)
 !e2e/imports-fake.mjs
 !e2e/imports-fake.d.mts
@@ -19,3 +22,15 @@ e2e
 # the shared fake Cleanup back end is used by the vitest suite too (test/cleanup.test.tsx)
 !e2e/cleanup-fake.mjs
 !e2e/cleanup-fake.d.mts
+# the shared fake Library back end is used by the vitest suite too (test/library.test.tsx)
+!e2e/library-fake.mjs
+!e2e/library-fake.d.mts
+# the shared fake references back end is used by the vitest suite too (test/doc-refs.test.tsx)
+!e2e/refs-fake.mjs
+!e2e/refs-fake.d.mts
+# the shared fake gaps back end is used by the vitest suite too (test/coverage.test.tsx)
+!e2e/gaps-fake.mjs
+!e2e/gaps-fake.d.mts
+# the shared fake cast back end is used by the vitest suite too (test/voices.test.tsx)
+!e2e/voices-fake.mjs
+!e2e/voices-fake.d.mts

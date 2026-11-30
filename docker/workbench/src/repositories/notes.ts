@@ -7,6 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
+import { putNote } from "../util/note-put.ts";
 import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, ownTaggedSlugs, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
@@ -83,8 +84,8 @@ async function resolveLinks(rawLinks: string[], authorSub?: string | null): Prom
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
 // identity). It is named to the database for this ONE statement (ob.page_author, set_config local): slot 570's wiki
 // guard refuses a note only when it carries its AUTHOR's own private-report claim, never another user's - so a note's
-// save (and its presence in search) never depends on whether someone else holds a sentence. Re-syncs with no author
-// (move, trash, restore, recover) name nobody and match nothing; a structured / AI note (writeStructuredNote) names its
+// save (and its presence in search) never depends on whether someone else holds a sentence. Every re-sync (move, trash, restore, folder
+// trash/restore, recover) now names the verified writer too (rw-note-door-guard), so the same author-scoped refusal applies; a structured / AI note (writeStructuredNote) names its
 // writer (rw-570-hub-note-scope, the operator's second ruling).
 // rw-note-write-guard (1): `strict` is the structured note's own write - the row's failure (the guard's 42501 above all)
 // is thrown, never swallowed (it used to be logged and the request answered 201 with the file left in the shared vault).
@@ -144,18 +145,12 @@ export async function writeNote(
   ifMatch?: string | null,
   opts?: { commit?: boolean; author?: string; authorSub?: string | null },
 ): Promise<{ hash: string } | { conflict: true; current: string }> {
-  const rel = notesRel(notePath);
-  if (ifMatch != null && (await vaultExists(rel))) {
-    const current = await sha256(await vaultRead(rel));
-    if (current !== ifMatch) return { conflict: true, current };
-  }
-  await vaultWrite(rel, content);
-  await syncNoteRow(rel, content, opts?.authorSub);
-  // Working-draft model (P4.7): autosave writes WITHOUT committing; only an
-  // explicit commit (Done / "commit now") records a git revision — authored by
-  // the Authelia user. The compile catches any still-uncommitted notes.
-  if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
-  return { hash: await sha256(content) };
+  // rw-note-door-guard: the PUT door's sequence lives in util/note-put.ts (testable without the database); here it gets
+  // the real vault, row sync and refusal question.
+  return await putNote(
+    { exists: vaultExists, read: vaultRead, write: vaultWrite, del: vaultDelete, commitPath: vaultCommitPath, sha256, ask: askNoteRefused, syncRow: syncNoteRow },
+    notesRel(notePath), content, ifMatch, opts,
+  );
 }
 
 // rw-570-hub-note-scope R5: the structured-note check (util/structured-note-check.ts) asks the database this - the
@@ -360,6 +355,7 @@ export async function moveNote(
   toFolder: string,
   ifMatch?: string | null,
   author?: string,
+  authorSub?: string | null,
 ): Promise<
   | { from: string; to: string; hash: string }
   | { conflict: true; current: string }
@@ -386,7 +382,7 @@ export async function moveNote(
   // The row follows the file: without this, the live nav kept showing the note
   // at its OLD folder and never at the new one (2026-08-28 audit).
   await deleteNoteRow(fromRel);
-  await syncNoteRow(toRel, content);
+  await syncNoteRow(toRel, content, authorSub);
   return {
     from: fromRel.replace(/^notes\//, ""),
     to: toRel.replace(/^notes\//, ""),
@@ -440,12 +436,13 @@ async function listNoteMd(vaultDir: string, includeIndex = true): Promise<string
 export async function trashNote(
   notePath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ trashed: string } | { error: string; code: 404 }> {
   const rel = notesRel(notePath);
   if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
   const trashedContent = setTrashed(await vaultRead(rel), true, new Date().toISOString());
   await vaultWrite(rel, trashedContent);
-  await syncNoteRow(rel, trashedContent);
+  await syncNoteRow(rel, trashedContent, authorSub);
   await vaultCommitPath(rel, `notes: trash ${rel}`, author);
   return { trashed: rel.replace(/^notes\//, "") };
 }
@@ -454,12 +451,13 @@ export async function trashNote(
 export async function restoreNote(
   notePath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ restored: string } | { error: string; code: 404 }> {
   const rel = notesRel(notePath);
   if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
   const restoredContent = setTrashed(await vaultRead(rel), false);
   await vaultWrite(rel, restoredContent);
-  await syncNoteRow(rel, restoredContent);
+  await syncNoteRow(rel, restoredContent, authorSub);
   await vaultCommitPath(rel, `notes: restore ${rel}`, author);
   return { restored: rel.replace(/^notes\//, "") };
 }
@@ -468,6 +466,7 @@ export async function restoreNote(
 export async function trashFolder(
   folderPath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ trashed: string; count: number } | { error: string; code: 403 | 404 }> {
   const rel = safeFolderRel(folderPath);
   if (PROTECTED_FOLDERS.has(rel)) return { error: "this folder is protected and cannot be deleted", code: 403 };
@@ -478,7 +477,7 @@ export async function trashFolder(
   for (const f of files) {
     const c = setTrashed(await vaultRead(f), true, at);
     await vaultWrite(f, c);
-    await syncNoteRow(f, c);
+    await syncNoteRow(f, c, authorSub);
   }
   await vaultCommitPath(dir, `notes: trash folder ${rel} (and contents)`, author);
   return { trashed: rel, count: files.length };
@@ -488,6 +487,7 @@ export async function trashFolder(
 export async function restoreFolder(
   folderPath: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ restored: string; count: number } | { error: string; code: 404 }> {
   const rel = safeFolderRel(folderPath);
   const dir = `notes/${rel}`;
@@ -496,7 +496,7 @@ export async function restoreFolder(
   for (const f of files) {
     const c = setTrashed(await vaultRead(f), false);
     await vaultWrite(f, c);
-    await syncNoteRow(f, c);
+    await syncNoteRow(f, c, authorSub);
   }
   await vaultCommitPath(dir, `notes: restore folder ${rel}`, author);
   return { restored: rel, count: files.length };
@@ -568,6 +568,7 @@ export async function recoverNote(
   notePath: string,
   fromCommit: string,
   author?: string,
+  authorSub?: string | null,
 ): Promise<{ recovered: string } | { error: string; code: 400 | 404 }> {
   const rel = notesRel(notePath);
   if (!/^[0-9a-fA-F]{7,40}$/.test(fromCommit)) return { error: "bad commit hash", code: 400 };
@@ -577,7 +578,7 @@ export async function recoverNote(
   if (content == null) return { error: "note not found at that revision", code: 404 };
   const recoveredContent = setTrashed(content, false);
   await vaultWrite(rel, recoveredContent);
-  await syncNoteRow(rel, recoveredContent);
+  await syncNoteRow(rel, recoveredContent, authorSub);
   await vaultCommitPath(rel, `notes: recover ${rel} @ ${fromCommit.slice(0, 8)}`, author);
   return { recovered: rel.replace(/^notes\//, "") };
 }

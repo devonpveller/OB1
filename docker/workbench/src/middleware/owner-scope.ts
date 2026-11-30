@@ -23,6 +23,8 @@
 import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { identityOf, type Identity, seamPath } from "./identity.ts";
+import { FORM_TEXT_MAX_CHARS, isUploadPieceRoute, isUploadRoute } from "./body_limit.ts";
+import { formOf, multipartSizeOf } from "../util/multipart.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../documents/ownership.ts";
 
 const OTHER = "(another user's document)";
@@ -36,6 +38,8 @@ const textFieldsFor = (route: string) => PENDING_REFS.test(route) ? TEXT_FIELDS_
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 // the documents API's own URL prefixes are routes, not vault paths
 const ROUTE_PREFIX = /^\/workbench\/(?:documents|contract\/documents)(?=\/|$)/;
+// rwr-upload-sessions: the one route whose body is a file's bytes (see requestStrings)
+export const UPLOAD_PIECE = { test: isUploadPieceRoute }; // the route list lives in body_limit.ts (UPLOAD_PIECE_ROUTES)
 
 export { documentPathsIn };
 
@@ -50,7 +54,7 @@ function stringsOf(v: unknown, out: string[], key = "", fields: Set<string> = TE
 }
 
 class BodyRefused extends Error {
-  constructor(readonly status: 400 | 415, msg: string) { super(msg); }
+  constructor(readonly status: 400 | 413 | 415, msg: string) { super(msg); }
 }
 
 const MUTATING = (m: string) => !["GET", "HEAD", "OPTIONS"].includes(m);
@@ -66,6 +70,36 @@ async function requestStrings(c: Context): Promise<string[]> {
   for (const vs of Object.values(c.req.queries())) out.push(...vs);
   if (!MUTATING(c.req.method)) return out;
   const media = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  // rwr-upload-sessions: a piece of an upload is a file's raw bytes (up to 16 MB), streamed to the caller's own session
+  // and never read as a path or text by any route: exactly PUT .../uploads/<uuid>/pieces with application/octet-stream
+  // is not buffered here (its path and query above are still searched). Any other type there still gets the JSON rule.
+  if (c.req.method === "PUT" && media === "application/octet-stream" && UPLOAD_PIECE.test(route)) return out;
+  const isForm = media === "multipart/form-data" || media === "application/x-www-form-urlencoded";
+  // rw-body-size-stall (D2) + rw-upload-store-offthread: a form body is NEVER read as text (that decoded the whole file into
+  // a string). Only its text fields (never a file part) are scanned, and only up to FORM_TEXT_MAX_CHARS of them.
+  // On an upload route (body_limit.ts UPLOAD_ROUTES) a multipart body is read ONCE and parsed in a worker (util/multipart.ts
+  // formOf), and the route reuses that same parse: the owner scope CONSUMES the body there, so a handler on those routes
+  // must read it with formOf, never c.req.parseBody / arrayBuffer. Any other form is parsed from a clone (small: the 4 MiB
+  // general cap), the body stays whole for its route.
+  if (isForm && !route.startsWith("/workbench/contract/")) {
+    if (c.req.raw.body === null) return out; // no body at all
+    let entries: Iterable<[string, unknown]>;
+    if (media === "multipart/form-data" && isUploadRoute(route)) {
+      if (!(await multipartSizeOf(c.req.raw))) return out;
+      try { entries = (await formOf(c.req.raw)).entries; } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    } else {
+      try { entries = (await c.req.raw.clone().formData()).entries(); } catch { throw new BodyRefused(400, "the form body cannot be read"); }
+    }
+    let chars = 0;
+    const skip = textFieldsFor(route);
+    for (const [k, v] of entries) {
+      if (typeof v !== "string" || skip.has(k)) continue;
+      chars += k.length + v.length;
+      if (chars > FORM_TEXT_MAX_CHARS) throw new BodyRefused(413, `the form's text fields are too large (at most ${FORM_TEXT_MAX_CHARS} characters)`);
+      out.push(v);
+    }
+    return out;
+  }
   const raw = await c.req.raw.clone().text();
   if (!raw.length) return out;
   const isJson = media === "application/json" || media.endsWith("+json");
@@ -78,10 +112,6 @@ async function requestStrings(c: Context): Promise<string[]> {
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new BodyRefused(400, "the body is not valid JSON"); }
     stringsOf(parsed, out, "", textFieldsFor(route));
-  } else if (media === "multipart/form-data" || media === "application/x-www-form-urlencoded") {
-    try {
-      for (const [k, v] of (await c.req.raw.clone().formData()).entries()) if (typeof v === "string" && !textFieldsFor(route).has(k)) out.push(v);
-    } catch { throw new BodyRefused(400, "the form body cannot be read"); }
   }
   // any other type outside the contract API is a document's or note's text (a note save): not a path
   return out;

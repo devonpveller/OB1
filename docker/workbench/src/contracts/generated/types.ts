@@ -178,6 +178,10 @@ export type CastPresenter = {
   system_prompt: string;
   system_prompt_mode: string; /** registry: podcast_prompt_modes */
   notes: string | null;
+  last_episode_notes: string | null;
+  last_episode_notes_at: string | null;
+  last_digest_notes: string | null;
+  last_digest_notes_at: string | null;
   voice: {
     id: string;
     route: string;
@@ -231,6 +235,7 @@ export type CastPresenterUpdate = {
   grounded_in?: Array<CastGroundingIn>;
   shared?: boolean;
   share_digest?: string;
+  last_episode_notes?: string;
 };
 
 export type CastPresenters = {
@@ -363,6 +368,8 @@ export type Claim = {
   verdict: string | null;
   corroborations: number;
   contradicted_by_newer: boolean;
+  community_only?: boolean | null;
+  community_consensus?: boolean | null;
 };
 
 export type ClaimSourceEdge = {
@@ -1014,6 +1021,13 @@ export type PendingRefs = {
   total: number;
 };
 
+export type PodcastDisclosureItem = {
+  type: string;
+  id: string;
+  label: string;
+  marker: string;
+};
+
 export type PodcastEpisode = {
   id: string;
   title: string;
@@ -1023,6 +1037,19 @@ export type PodcastEpisode = {
   shared: boolean;
   mine: boolean;
   created_at: string;
+};
+
+export type PodcastPatchBody = {
+  shared: boolean;
+  share_digest?: string;
+};
+
+export type PodcastPatchResult = {
+  episode_id: string;
+  shared: boolean;
+  disclosed: number;
+  cloud_tagged: number;
+  cloud_untagged: number;
 };
 
 export type PodcastPresenter = {
@@ -1054,18 +1081,35 @@ export type PodcastRenderRequest = {
 export type PodcastRenderRequestBody = {
   team_id: string;
   title: string;
-  transcript: {
+  transcript?: {
     title: string;
     turns: Array<{
       presenterId: string;
       text: string;
     }>;
   };
+  from?: {
+    kind: string;
+    id: string;
+  };
   refinery_id?: string;
 };
 
 export type PodcastRenderRequests = {
   requests: Array<PodcastRenderRequest>;
+};
+
+export type PodcastShareDisclosure = {
+  episode_id: string;
+  already_shared: boolean;
+  text: string;
+  would_share: Array<PodcastDisclosureItem>;
+  cloud: {
+    will_tag: number;
+    already_cloud: number;
+    unreachable: number;
+  };
+  share_digest: string;
 };
 
 export type PodcastTeam = {
@@ -1249,6 +1293,35 @@ export type QualitySource = {
   amount: number | null;
   claim: string | null;
 };
+
+export type ReaderChunk = {
+  idx: number;
+  chunk_id: string;
+  section: string | null;
+  content: string;
+  claims: Array<ReaderClaim>;
+};
+
+export type ReaderClaim = {
+  claim_id: string;
+  text: string;
+  edge_type: string; /** registry: claim_edge_types */
+  epistemic_tag: string;
+  status: string;
+  span: ReaderSpan;
+  overlap: number | null;
+};
+
+export type ReaderSection = {
+  name: string;
+  level: number;
+  first_chunk_idx: number | null;
+};
+
+export type ReaderSpan = {
+  start: number;
+  end: number;
+} | null;
 
 export type RecentSource = {
   id: string;
@@ -1526,6 +1599,82 @@ export type ReportCredibility = {
   statement: string;
 };
 
+export type ResearchRunArchived = {
+  id: string;
+  archived: boolean;
+  archived_at: string | null;
+};
+
+export type ResearchRunClaim = {
+  id: string;
+  text: string;
+};
+
+export type ResearchRunCounts = {
+  running: number;
+  queued: number;
+  done: number;
+  stopped: number;
+  archived: number;
+  total: number;
+};
+
+export type ResearchRunDetail = {
+  run: ResearchRunRow;
+  can_act: boolean;
+  running: boolean;
+  next_steering_point: {
+    step_id: string | null;
+    phase: string;
+  } | null;
+  nodes: Array<ResearchRunNode>;
+};
+
+export type ResearchRunDocument = {
+  path: string;
+  title: string;
+};
+
+export type ResearchRunList = {
+  runs: Array<ResearchRunRow>;
+  counts: ResearchRunCounts;
+};
+
+export type ResearchRunNode = {
+  id: string;
+  parent_job_id: string | null;
+  branch_kind: string;
+  status: string; /** registry: job_states */
+  open: boolean;
+  pending: boolean;
+  rooted_step_id: string | null;
+  query: string;
+  created_at: string;
+  sources: Array<ResearchRunSource>;
+  claims: Array<ResearchRunClaim>;
+  has_report: boolean;
+};
+
+export type ResearchRunRow = {
+  id: string;
+  question: string;
+  topic: string | null;
+  document: string | null;
+  status: string;
+  group: string;
+  branches: number;
+  created_at: string;
+  finished_at: string | null;
+  archived: boolean;
+  archived_at: string | null;
+};
+
+export type ResearchRunSource = {
+  url: string;
+  title: string | null;
+  stages: Array<string>;
+};
+
 export type ResearchStartAttach = {
   kind: string;
   path?: string;
@@ -1539,12 +1688,19 @@ export type ResearchStartDepth = {
   wall_ms: number;
 } | null;
 
+export type ResearchStartOptions = {
+  sources_default: string;
+  community_allowed: boolean;
+  reason: string | null;
+};
+
 export type ResearchStartPreview = {
   question: string | null;
   topic: string | null;
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   ok: boolean;
 };
 
@@ -1554,6 +1710,7 @@ export type ResearchStartRequest = {
   depth?: string;
   passages?: Array<string>;
   approved_question?: string;
+  sources?: string;
 };
 
 export type ResearchStarted = {
@@ -1562,6 +1719,7 @@ export type ResearchStarted = {
   links: Array<string>;
   depth: ResearchStartDepth;
   refusal: string | null;
+  sources: string | null;
   started: boolean;
   job_id: string | null;
 };
@@ -1729,6 +1887,20 @@ export type SeverResult = {
   blocking: number;
 };
 
+export type SourceReader = {
+  source_id: string;
+  state: string; /** registry: record_states */
+  state_detail: Record<string, unknown>;
+  lifecycle: string | null; /** registry: source_states */
+  revision: number | null;
+  private: boolean;
+  title: string;
+  url: string | null;
+  sections: Array<ReaderSection>;
+  chunks: Array<ReaderChunk>;
+  unplaced_claims: Array<ReaderClaim>;
+};
+
 export type SourceStateRow = {
   id: string;
   url: string | null;
@@ -1845,6 +2017,65 @@ export type TrailEntry = {
   at: string;
   counts_as_evidence: boolean;
   lifecycle: string; /** registry: source_states */
+};
+
+export type Upload = {
+  id: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  state: string;
+  received: number;
+  next_offset: number;
+  missing: Array<UploadRange>;
+  missing_ranges: number;
+  pieces: number;
+  reason: string | null;
+  job_id: string | null;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+};
+
+export type UploadCancelled = {
+  id: string;
+  cancelled: boolean;
+};
+
+export type UploadFinish = {
+  refinery_id?: string;
+  path?: string;
+  content_type?: string;
+};
+
+export type UploadFinished = {
+  upload: Upload;
+  job_id: string;
+};
+
+export type UploadLimits = {
+  max_file_bytes: number;
+  max_unfinished_bytes: number;
+  max_piece_bytes: number;
+  piece_bytes: number;
+  abandon_hours: number;
+};
+
+export type UploadList = {
+  uploads: Array<Upload>;
+  unfinished_bytes: number;
+  limits: UploadLimits;
+};
+
+export type UploadRange = {
+  offset: number;
+  length: number;
+};
+
+export type UploadStart = {
+  filename: string;
+  size: number;
+  sha256: string;
 };
 
 export type UserSource = {

@@ -86,6 +86,41 @@ test("rwr-intake-upload-cap: POST /workbench/intake/add takes 5 MB and 20 MB; ev
   }
 });
 
+test("rwr-upload-sessions: PUT contract/uploads/<id>/pieces takes an 8 MB piece; the other upload routes keep 1 MB", async () => {
+  const l = await lab();
+  try {
+    const id = "5e1d0c00-0000-4000-8000-000000000001";
+    const send = (method, path, mb) => fetch(`${l.front.url}${path}`, { method, body: Buffer.alloc(mb * 1024 * 1024 + 10, 120), headers: { origin: l.origin, "content-type": "application/octet-stream" } });
+    assert.equal((await send("PUT", `/workbench/contract/uploads/${id}/pieces?offset=0`, 8)).status, 201);
+    assert.equal((await send("PUT", `/workbench/contract/uploads/${id}/pieces`, 8)).status, 201);
+    for (const p of [`/workbench/contract/uploads`, `/workbench/contract/uploads/${id}`, `/workbench/contract/uploads/${id}/finish`,
+      `/workbench/contract/uploads/${id}/pieces/x`, `/workbench/contract/uploads/${id}/piecesx`, `/workbench/contract/other/${id}/pieces`]) {
+      assert.equal((await send("POST", p, 2)).status, 413, `${p} is not widened`);
+    }
+    assert.ok(l.seen.some((x) => x.url === `/workbench/contract/uploads/${id}/pieces?offset=0` && x.bytes === 8 * 1024 * 1024 + 10));
+  } finally {
+    l.close();
+  }
+});
+
+test("rwr-upload-sessions fix round 2 (D10): the piece cap needs PUT + application/octet-stream + a uuid id; each narrowing alone keeps 1 MB", async () => {
+  const l = await lab();
+  try {
+    const id = "5e1d0c00-0000-4000-8000-000000000001";
+    const send = (method, path, ct, mb = 2) => fetch(`${l.front.url}${path}`, { method, body: Buffer.alloc(mb * 1024 * 1024 + 10, 120), headers: { origin: l.origin, ...(ct ? { "content-type": ct } : {}) } });
+    const piece = `/workbench/contract/uploads/${id}/pieces?offset=0`;
+    assert.equal((await send("PUT", piece, "application/octet-stream; charset=binary", 8)).status, 201, "a parameter on the type is still octet-stream");
+    for (const m of ["POST", "PATCH", "DELETE"]) assert.equal((await send(m, piece, "application/octet-stream")).status, 413, `${m} is not widened`);
+    assert.equal((await send("PUT", piece, "application/json")).status, 413, "a JSON PUT is not widened");
+    assert.equal((await send("PUT", piece, "")).status, 413, "a PUT with no type is not widened");
+    assert.equal((await send("PUT", "/workbench/contract/uploads/x/pieces", "application/octet-stream")).status, 413, "a non-uuid id is not widened");
+    assert.equal((await send("PUT", "/workbench/contract/uploads/x/pieces", "application/json", 1)).status, 413, "the workspace lab's case: 1 MB + 1 JSON PUT to uploads/x/pieces");
+    assert.equal((await send("PUT", `/workbench/contract/uploads/${id.toUpperCase()}/pieces`, "application/octet-stream")).status, 413, "an upper-case id is not the issued one");
+  } finally {
+    l.close();
+  }
+});
+
 test("off unless both WORKBENCH_URL and WORKBENCH_KEY are set", () => {
   assert.equal(proxyConfig({}), null);
   assert.equal(proxyConfig({ WORKBENCH_URL: "http://wb:8000" }), null);
@@ -435,4 +470,26 @@ test("round 4: with a base path on WORKBENCH_URL an absolute Location is made re
   } finally {
     up.server.close(); front.server.close();
   }
+});
+
+test("rw-upload-inflight-cap (review B1): a piece's content-length reaches the workbench (so it is not chunked); other bodies are forwarded as before", async () => {
+  const framing = [];
+  const up = await serve(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    framing.push({ url: req.url, cl: req.headers["content-length"], te: req.headers["transfer-encoding"] });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  const cfg = proxyConfig({ WORKBENCH_URL: up.url, WORKBENCH_KEY: "k" });
+  const front = await serve((req, res) => proxyWorkbench(req, res, cfg));
+  try {
+    const id = "5e1d0c00-0000-4000-8000-000000000001";
+    const body = Buffer.alloc(300_000, 7);
+    const piece = `/workbench/contract/uploads/${id}/pieces?offset=0`;
+    assert.equal((await fetch(front.url + piece, { method: "PUT", headers: { "content-type": "application/octet-stream", origin: front.url }, body })).status, 200);
+    assert.equal((await fetch(front.url + "/workbench/documents/file?path=x", { method: "PUT", headers: { "content-type": "application/octet-stream", origin: front.url }, body: Buffer.alloc(1000) })).status, 200);
+    assert.deepEqual(framing[0], { url: piece, cl: String(body.length), te: undefined }, "the piece went upstream with its length and no chunking");
+    assert.equal(framing[1].cl, undefined, "another route keeps the old framing (no content-length passed)");
+    assert.equal(framing[1].te, "chunked");
+  } finally { up.server.close(); front.server.close(); }
 });

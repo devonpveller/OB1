@@ -38,6 +38,9 @@ export interface Presenter {
   speakingStyle?: string;
   systemPrompt?: string;
   systemPromptMode?: string; // "built" (default: the line is built from the fields) | "own" (systemPrompt is the line)
+  // rwr-voices-last-episode (slot 770): text cut from this presenter's previous episode, stored on the owner's own row; set
+  // only when the row is the reader's own (presenter-store.ts) and "" or absent once the owner cleared it.
+  lastEpisodeNotes?: string;
 }
 
 export interface Team {
@@ -122,14 +125,32 @@ export function castFields(p: Presenter): string {
   return parts.map(([k, v]) => [k, oneLine(v)]).filter(([, v]) => v).map(([k, v]) => ` ${k}: ${v}`).join("");
 }
 
+const lastNotes = (p: Presenter) => (oneLine(p.lastEpisodeNotes) ? ` Notes from last episode: ${oneLine(p.lastEpisodeNotes)}` : "");
+
+const NOTES_TURNS = 3, NOTES_TURN_CHARS = 200, NOTES_MAX = 800, DIGEST_NOTES_MAX = 500, OPEN_MAX = 3, OPEN_CHARS = 80;
+const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…");
+
+/** rwr-voices-last-episode: the plain text kept for a presenter after an episode, cut (not generated) from the presenter's own
+ *  turns: the title and the first few turns, one line, at most NOTES_MAX characters. null when the presenter did not speak
+ *  (the notes already stored stay). No model is asked: nothing here leaves the host. */
+/** `open`: the SHORT TITLES (at most three, 80 characters each) of the gap follow-ups the episode left pending: a digest's continuity ("what was
+ *  still open"), kept after the turn text, which gives way to them under the cap. Titles only: never mail sentences or claim text. */
+export function lastEpisodeNotes(title: string, turns: Turn[], presenterId: string, open: string[] = [], digest = false): string | null {
+  const mine = turns.map((t) => (t.presenterId === presenterId ? oneLine(t.text) : "")).filter(Boolean).slice(0, NOTES_TURNS);
+  if (!mine.length) return null;
+  const titles = open.map((t) => clip(oneLine(t), OPEN_CHARS)).filter(Boolean).slice(0, OPEN_MAX);
+  const tail = titles.length ? ` Still open from that episode: ${titles.join("; ")}.` : "";
+  return clip(`In "${clip(oneLine(title), 120)}" you said: ${mine.map((t) => clip(t, NOTES_TURN_CHARS)).join(" / ")}`, (digest ? DIGEST_NOTES_MAX : NOTES_MAX) - tail.length) + tail;
+}
+
 /** The cast block the script prompt carries: who each HOST label is and how they talk. A presenter whose system prompt
  *  is its owner's own ("own", with text) is described by that text; otherwise the line is built from the fields, the
  *  rwr-cast-edit-api ones appended only where set (a presenter with none set reads exactly as before). */
 export function castBlock(team: Team): string {
   const lines = team.presenters.map((p, i) => {
     const own = p.systemPromptMode === "own" ? oneLine(p.systemPrompt) : "";
-    if (own) return `${hostLabel(i)} is ${p.name}. ${own}`;
-    return `${hostLabel(i)} is ${p.name}.${p.backstory ? ` Background: ${p.backstory}` : ""}${p.personality ? ` Personality: ${p.personality}` : ""}${castFields(p)}`;
+    if (own) return `${hostLabel(i)} is ${p.name}. ${own}${lastNotes(p)}`;
+    return `${hostLabel(i)} is ${p.name}.${p.backstory ? ` Background: ${p.backstory}` : ""}${p.personality ? ` Personality: ${p.personality}` : ""}${castFields(p)}${lastNotes(p)}`;
   });
   return `THE CAST (write each host in their own voice; keep the "HOST A:" style labels):\n${lines.join("\n")}`;
 }

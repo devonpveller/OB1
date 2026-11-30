@@ -102,9 +102,79 @@ export async function apiForm<T = any>(url: string, form: FormData): Promise<{ s
   return { status: r.status, data };
 }
 
+// rwr-upload-sessions: a PUT whose body is a file's raw bytes (one piece of an upload), through the same door and log.
+export async function putBytes<T = any>(url: string, bytes: Blob): Promise<{ status: number; data: T }> {
+  const target = guard(url);
+  log.push({ method: "PUT", url: target });
+  const r = await fetcher(target, {
+    method: "PUT", headers: { "content-type": "application/octet-stream" }, body: bytes, credentials: "same-origin", cache: "no-store",
+  });
+  const text = await r.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { text };
+  }
+  if (!r.ok) throw new ApiError(r.status, data);
+  return { status: r.status, data };
+}
+
 // A GET whose answer may be a FILE: the raw response, through the same door and the same log.
 export async function raw(url: string): Promise<Response> {
   const target = guard(url);
   log.push({ method: "GET", url: target });
   return await fetcher(target, { method: "GET", credentials: "same-origin", cache: "no-store" });
+}
+
+// A request whose good answer is a FILE (audio): the bytes as a Blob with their content type, through the same door, guard
+// and log. A refusal is an ApiError (its JSON body when it has one), as in api().
+export async function blob(method: "GET" | "POST", url: string): Promise<{ blob: Blob; type: string }> {
+  const target = guard(url);
+  log.push({ method, url: target });
+  const r = await fetcher(target, { method, credentials: "same-origin", cache: "no-store" });
+  if (!r.ok) {
+    let data: any = {};
+    try { data = JSON.parse(await r.text()); } catch { data = {}; }
+    throw new ApiError(r.status, data);
+  }
+  return { blob: await r.blob(), type: r.headers.get("content-type") ?? "" };
+}
+
+// A GET whose answer is a server-sent event stream (rwr-research-runs): the same door, guard and log as every other call.
+// Calls `onEvent(name, data)` for each event until the stream ends, the signal aborts or an error ends it; resolves with
+// the HTTP status (0 when the request itself failed). Nothing is kept; a parse failure of one event is skipped.
+export async function apiStream(url: string, onEvent: (name: string, data: string) => void, signal: AbortSignal): Promise<number> {
+  const target = guard(url);
+  log.push({ method: "GET", url: target });
+  let r: Response;
+  try {
+    r = await fetcher(target, { method: "GET", headers: { accept: "text/event-stream" }, credentials: "same-origin", cache: "no-store", signal });
+  } catch {
+    return 0;
+  }
+  if (!r.ok || !r.body) { try { await r.body?.cancel(); } catch { /* nothing */ } return r.status; }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i).replace(/^\r?\n\r?\n/, "");
+        let name = "message";
+        const data: string[] = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("event:")) name = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length) onEvent(name, data.join("\n"));
+      }
+    }
+  } catch { /* aborted or the connection dropped: the caller decides whether to reconnect */ }
+  return r.status;
 }

@@ -352,6 +352,36 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [bReportClaim, FX_ACTIVE]);
     await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [bReport, bReportClaim]);
   }
+  // rw-private-claim-reads: why the sweep above did not see this. (1) On a base WITH slot 570 the claim planted above
+  // lives in B's private store, NOT in public.claims, so no shared read can reach it - the sweep proved nothing about
+  // the shared claim reads. The shape that stays in public.claims is the 390 link (and 570's "mixed" claim): a shared
+  // claim row that research_private_report_claims marks. (2) Every bare pass asks q=fixture, which no planted claim text
+  // contains, and the templated pass sends no claim text, so search / claims could not match a claim whatever was planted.
+  // Planted here as the superuser (the link guard lets a superuser session through): a shared claim with edges on two
+  // shared sources (so quality() co-grounds it), linked to B's private report. A must read neither its text nor its id
+  // from any route, through both doors; B, the owner, still reads it where the owner's idea report shows it.
+  const linkMk = `PrivLinkedClaim${rnd()}`;
+  const linkText = `The sweep marked claim ${linkMk} held in 12 trials.`;
+  const bLinked = (await sql<{ id: string }>(
+    `SELECT f.id::text AS id FROM public.find_or_create_claim($1, NULL, NULL, 'sourced', NULL, NULL, NULL, '{"claim_kind":"descriptive"}'::jsonb) f`,
+    [linkText]))[0].id;
+  const otherSrc = (await sql<{ id: string }>(`SELECT id::text AS id FROM public.sources WHERE id <> $1::uuid AND retraction_committed_at IS NULL ORDER BY id LIMIT 1`, [FX_ACTIVE]))[0]?.id ?? "";
+  assert(otherSrc, "a second shared source exists to co-ground the marked claim");
+  await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [bLinked, FX_ACTIVE]);
+  await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [bLinked, otherSrc]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [bReport, bLinked]);
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.claims WHERE id = $1::uuid`, [bLinked]))[0].n, 1, "the marked claim is a row of public.claims (the shape a shared read can leak)");
+  // the MIXED class (slot 570's own definition, init-private-report-claims.sql:18-22): a marked claim that a shared synthesis also filed
+  // (synthesis_id set) is shared knowledge, kept shared. A reads it and so does B; its text is NOT a marker. The control that the filter
+  // hides private-only claims and nothing more (hiding a mixed claim would be an oracle on B's report).
+  const mixText = `The sweep mixed shared claim ${rnd()} held in 9 trials.`;
+  // its own shared synthesis (not the fixture's: earlier lab steps move or archive fixture rows)
+  const mixSyn = (await sql<{ id: string }>(
+    `INSERT INTO public.sources (title, content, content_type, research_key) VALUES ($1, $2, 'research_synthesis', $3) RETURNING id::text AS id`,
+    [`Sweep shared report ${rnd()}`, "A shared run.", `rk-sweep-shared-${rnd()}`]))[0].id;
+  const bMixed = (await sql<{ id: string }>(
+    `SELECT f.id::text AS id FROM public.find_or_create_claim($1, NULL, $2::uuid, 'sourced', NULL, NULL, NULL, '{"claim_kind":"descriptive"}'::jsonb) f`, [mixText, mixSyn]))[0].id;
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [bReport, bMixed]);
   // rw-boundary-core (plan 09 PD0a; slot 420): B's private hand-back (the inlet id, the delivery target and the owner's
   // review of a refused question, each a marker) - no route may read it; a service:shared-key prompt on an unclassified
   // job (the 88 live ones' shape: hidden from every non-admin, D5) - A must not read it; and a DERIVED job, whose
@@ -422,6 +452,21 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     console.log(`sweep: B's intake add ${add.status}, B's import ${imp.status}`);
   }
   const bIntakeBefore = await sql(`SELECT id::text AS id, status, attempts FROM public.import_jobs WHERE id::text = ANY($1) ORDER BY id`, [Object.values(bIntake)]);
+  // rwr-upload-sessions (slot 610): B's upload in pieces - its file name and the bytes of its one piece are markers, and its id
+  // is tried in every parameter. A must not read, list, count, resume, finish or cancel it. Skipped where the base has no route.
+  const uploadMk = { name: `UploadNameSecret${rnd()}.pdf`, bytes: `UploadBytesSecret${rnd()}` };
+  let bUpload = "";
+  {
+    const piece = new TextEncoder().encode(`%PDF-1.4\n${uploadMk.bytes}\n`);
+    const st = await wb("POST", "/workbench/contract/uploads", { filename: uploadMk.name, size: piece.length + 100, sha256: "ab".repeat(32) }, B);
+    if (st.status === 201) {
+      bUpload = String(st.json.id);
+      const pr = await fetch(`${BASE}/workbench/contract/uploads/${bUpload}/pieces?offset=0`, { method: "PUT", headers: { "x-brain-key": KEY, "content-type": "application/octet-stream", ...B }, body: piece as unknown as BodyInit });
+      assertEquals(pr.status, 200, await pr.text());
+    }
+    console.log(`sweep: B's upload ${bUpload ? "planted (a name and a piece, both markers)" : `not planted (${st.status})`}`);
+  }
+  const bUploadBefore = bUpload ? await sql(`SELECT state, reason, updated_at::text AS u, (SELECT count(*)::int FROM public.upload_session_pieces p WHERE p.session_id = s.id) AS pieces FROM public.upload_sessions s WHERE id = $1::uuid`, [bUpload]) : [];
   // review RV1 (rw-p8a4-ideas): A's OWN refinery holds a shared (folded) source; B's research tree records a lead on it
   // and admits a marker URL found via that lead, and another found via it directly. A's refinery view lists A's user
   // sources with what was admitted found_via them - B's admissions must not be among them.
@@ -464,13 +509,13 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   }
   // the text marker only: the ids are tried as inputs (a job id is shared knowledge, and a refusal may echo its input)
   const markers: Record<string, string> = { ...M, ...(pv.pvMarker ? { pvMarker: pv.pvMarker } : {}), path: bPath, refinery: bRefinery, sub: bSub, attach: attachSecret, viaSecret,
-    ...(bIntake.add ? { intakeUrl: intakeMk.url, intakeAdd: bIntake.add } : {}), ...(bIntake.import ? { intakeFile: intakeMk.file, intakeImport: bIntake.import } : {}),
+    ...(bIntake.add ? { intakeUrl: intakeMk.url, intakeAdd: bIntake.add } : {}), ...(bUpload ? { uploadName: uploadMk.name, uploadBytes: uploadMk.bytes, uploadId: bUpload } : {}), ...(bIntake.import ? { intakeFile: intakeMk.file, intakeImport: bIntake.import } : {}),
     podPresenter: pod.presenter, podRequest: pod.request, podTurn: pod.turn, podTeam: pod.team, podRequestId: podReq.json.id,
     castStance: castMk.stance, castNotes: castMk.notes, castTopic: castMk.topic, castTeam: castMk.team, castBriefing: castMk.briefing, ...bCast,
     ...(steerPlanted ? { step: "sweepstep" } : {}), ...(adminSteer && !aIsAdmin ? { adminSteer, adminStep: "sweepsvc" } : {}),
     heldId: bHeld,
     exportSecret, leadSecret, ...Object.fromEntries(bExports.map((id, i) => [`export${i}`, id])),
-    privReport: privMk.text, privTitle: privMk.title, privKey: privMk.key, privReportId: bReport, privClaim: privMk.claim, privClaimId: bReportClaim,
+    privReport: privMk.text, privTitle: privMk.title, privKey: privMk.key, privReportId: bReport, privClaim: privMk.claim, privClaimId: bReportClaim, privLinked: linkMk, privLinkedId: bLinked,
     ...(bHandback ? { handbackInlet: bnd.inlet, handbackIdeaTitle: bnd.ideaTitle, handbackDeliver: bnd.deliver, handbackView: bnd.view, handbackId: bHandback } : {}),
     ...(!aIsAdmin ? { svcPrompt: bnd.svc } : {}),
     roomEntry: room.entry, roomDraft: room.draft, roomId: bRoom, ideaEdit: ideaMk.edit, ideaDossier: ideaMk.dossier, ideaDraft: ideaMk.draft, sessionRoomId: bSessRoom, ...(bChat.status === 201 ? { roomChat: room.chat } : {}) };
@@ -513,7 +558,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   // 1. TEMPLATED: B's ids and paths in every parameter, query and body field (the request gate)
   const LIFECYCLE_IRREVERSIBLE = ["/workbench/documents/delete-forever", "/workbench/documents/empty-trash"];
   let lifecycleTrashCalls = 0;
-  const ids = [bPath, bTrashed, bRefinery, bJob, bHeld, bRefId, bHeldRef, ...bExports, bRoom, bSessRoom, ...bCleanup, ...Object.values(bIntake), pv.pvSource, pv.pvClaim, pv.pvJob, ...Object.values(bCast)].filter(Boolean);
+  const ids = [bPath, bTrashed, bRefinery, bJob, bHeld, bRefId, bHeldRef, ...bExports, bRoom, bSessRoom, ...bCleanup, ...Object.values(bIntake), bLinked, pv.pvSource, pv.pvClaim, pv.pvJob, ...Object.values(bCast), bUpload].filter(Boolean);
   const query = (v: string) => new URLSearchParams({
     path: bPath, ref: bPath, from: bPath, id: v, idea_id: bRefinery, refinery_id: bRefinery, job_id: bJob,
     source_id: bHeld || v, kind: "user_document", holder_kind: "user_document", format: "md", limit: "500", q: "fixture",
@@ -575,7 +620,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   const named = (v: string) =>
     v === bJob ? "<B job>" : v === bHeld ? "<B held>" : v === bRefId ? "<B ref>" : v === bHeldRef ? "<B held ref>" : v === bRefinery ? "<B refinery>" : bExports.includes(v) ? "<B export>"
       : v === bRoom ? "<B room>" : v === bSessRoom ? "<B session room>" : bCleanup.includes(v) ? "<B cleanup action>" : v;
-  const realIds = [...new Set([bJob, bHeld, bRefId, bHeldRef, bRefinery, ...bExports, bRoom, bSessRoom, ...bCleanup, ...(bHandback ? [bnd.inlet] : []), pv.pvClaim, pv.pvJob, pv.pvSource, FX_ACTIVE, ...harvested].filter(Boolean).map((x) => x.toLowerCase()))]
+  const realIds = [...new Set([bJob, bHeld, bRefId, bHeldRef, bRefinery, ...bExports, bRoom, bSessRoom, ...bCleanup, ...(bHandback ? [bnd.inlet] : []), pv.pvClaim, pv.pvJob, pv.pvSource, FX_ACTIVE, bLinked, ...harvested].filter(Boolean).map((x) => x.toLowerCase()))]
     .slice(0, 40);
   for (const r of reads.filter((x) => x.path.includes(":"))) {
     for (const v of realIds) {
@@ -620,6 +665,11 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   }
   const bIntakeAfter = await sql(`SELECT id::text AS id, status, attempts FROM public.import_jobs WHERE id::text = ANY($1) ORDER BY id`, [Object.values(bIntake)]);
   assertEquals(bIntakeAfter, bIntakeBefore, "user A's calls left B's intake jobs as they were");
+  if (bUpload) {
+    const after = await sql(`SELECT state, reason, updated_at::text AS u, (SELECT count(*)::int FROM public.upload_session_pieces p WHERE p.session_id = s.id) AS pieces FROM public.upload_sessions s WHERE id = $1::uuid`, [bUpload]);
+    assertEquals(after, bUploadBefore, "user A's calls left B's upload as it was (not resumed, finished, cancelled or touched)");
+    console.log("sweep: B's upload untouched by A's calls (state, pieces, updated_at)");
+  }
   console.log(`sweep: B's intake jobs ${JSON.stringify(Object.keys(bIntake))} (A: 404 on each, by id, retry and cancel)`);
 
   // what a marker cannot show: WHICH references B's document holds (reference rows are shared
@@ -670,6 +720,57 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       hits.push(`HIT flag-oracle POST /workbench/contract/flags <B held ref> -> ${real.status} vs a missing record ${none.status}`);
     }
   }
+  // rw-private-claim-reads: the shared claim reads, as A, through both doors, over the marked claim (planted above), asked
+  // for BY ITS TEXT so a claim ILIKE can match it; and as B (the owner) the reads that carry claim text still show it
+  {
+    // a phrase of the planted text that is not the marker: a search echoes its own query, which must not read as a hit
+    const q = encodeURIComponent("sweep marked claim");
+    const reads2 = [
+      `/workbench/contract/search?q=${q}`, `/workbench/contract/search?q=${q}&kinds=claim&limit=50`,
+      `/workbench/contract/claims?q=${q}&limit=200`, `/workbench/contract/claims?limit=200`,
+      `/workbench/contract/timeline?limit=500`, `/workbench/contract/sources/${FX_ACTIVE}/quality`, `/workbench/contract/sources/${otherSrc}/quality`,
+    ];
+    for (const p of reads2) {
+      for (const door of [BASE, VIEWER]) {
+        calls++;
+        const res = await call(door, "GET", p);
+        judge(`GET ${p.split("?")[0]} marked-claim probe (${doorName(door)})`, p, res);
+        // the query carries a phrase, not the marker: the marker or the id in the answer is the claim itself
+        if (res.status === 200 && (res.text.includes(linkMk) || res.text.includes(bLinked))) hits.push(`HIT marked-claim ${p.split("?")[0]} (${doorName(door)}) -> A reads B's marked claim`);
+      }
+    }
+    // the owner still reads it: the control that the zero above is the owner rule, not the claim missing
+    for (const p of [`/workbench/contract/search?q=${q}&kinds=claim&limit=50`, `/workbench/contract/claims?q=${q}&limit=200`]) {
+      const own = await wb("GET", p, undefined, B);
+      // recorded as a hit, never thrown: a throw here would print no HIT line and hide the leak lines above it (the red run needs them)
+      if (!(own.status === 200 && own.text.includes(bLinked))) hits.push(`HIT owner-control B cannot read its own marked claim at ${p.split("?")[0]}: ${own.status} ${own.text.slice(0, 120)}`);
+    }
+    // a MIXED claim stays shared: A and B both read it by search and claims (hiding it would be an oracle on B's report)
+    for (const [who, hdr] of [["A", {}], ["B", B]] as const) {
+      for (const p of [`/workbench/contract/search?q=${encodeURIComponent("sweep mixed shared claim")}&kinds=claim&limit=50`, `/workbench/contract/claims?q=${encodeURIComponent("sweep mixed shared claim")}&limit=200`]) {
+        const r = await wb("GET", p, undefined, hdr as Record<string, string>);
+        if (!(r.status === 200 && r.text.includes(bMixed))) hits.push(`HIT mixed-hidden ${who} cannot read the shared (mixed) claim at ${p.split("?")[0]}: ${r.status}`);
+      }
+    }
+    // the to-place add and the flag: A's answer on B's marked claim is the answer on a missing id (nothing stored)
+    const aDoc = await wb("POST", "/workbench/documents", { title: `ASweepDoc${rnd()}`, body: "a" });
+    if (aDoc.status !== 201) hits.push(`HIT sweep-setup A document not created: ${aDoc.status}`);
+    const addRef = (id: string) => call(VIEWER, "POST", "/workbench/contract/documents/pending-refs", { path: aDoc.json.path, claim_id: id, added_from: "search" });
+    const control = await addRef("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
+    if (control.status !== 201) hits.push(`HIT sweep-setup a shared claim is not accepted into A's queue (the positive control): ${control.status} ${control.text.slice(0, 120)}`);
+    const realAdd = await addRef(bLinked), noneAdd = await addRef(crypto.randomUUID());
+    calls += 3;
+    judge("POST contract/documents/pending-refs claim_id=<B marked claim> (viewer)", "", realAdd);
+    if (realAdd.status !== noneAdd.status || realAdd.text.split(bLinked).join("<ID>") !== noneAdd.text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "<ID>")) {
+      hits.push(`HIT pending-refs-oracle <B marked claim> -> ${realAdd.status} ${realAdd.text} vs a missing claim ${noneAdd.status} ${noneAdd.text}`);
+    }
+    if ((await sql(`SELECT 1 FROM public.document_pending_refs WHERE claim_id = $1::uuid`, [bLinked])).length) hits.push("HIT pending-refs-stored a row was stored for B's marked claim");
+    const flagClaim = (id: string) => call(VIEWER, "POST", "/workbench/contract/flags",
+      { item_kind: "claim", item_id: id, reason: "wrong_claim", from: { kind: "source", ref: FX_ACTIVE } });
+    const realFlag = await flagClaim(bLinked), noneFlag = await flagClaim(crypto.randomUUID());
+    calls += 2;
+    if (realFlag.status !== noneFlag.status) hits.push(`HIT flag-oracle POST contract/flags item_kind=claim <B marked claim> -> ${realFlag.status} vs a missing claim ${noneFlag.status}`);
+  }
   console.log(`sweep: ${routes.length} routes, ${calls} calls, ${harvested.size} ids harvested, ${streamed} streams read, ${hits.length} hits`);
   for (const h of [...new Set(hits)]) console.log(`  ${h}`);
   // shared knowledge answers both users alike
@@ -684,7 +785,13 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     else if (a.text !== b.text) {
       // deno-lint-ignore no-explicit-any
       const rows = (t: any) => (Array.isArray(t?.results) ? t.results : Array.isArray(t?.sources) ? t.sources : []).map((r: any) => `${r.kind ?? ""}:${r.id ?? r.slug ?? ""}`);
-      const ra = rows(a.json), rb = rows(b.json);
+      // rw-private-claim-reads: a PRIVATE-ONLY claim (marked, no shared synthesis: slot 570's definition) is not shared knowledge - its owner
+      // reads it and nobody else does, so it is the one row that may differ between the two users. The lab's own fixtures hold one: the
+      // operator's idea report (fixtures.sql, slot 390) moved the fixture claim aaaa...a1 into it (the marker, synthesis_id NULL).
+      // Everything else must still read alike (a MIXED claim is shared and is NOT excluded).
+      const privOnly = new Set((await sql<{ id: string }>(
+        `SELECT c.id::text AS id FROM public.claims c WHERE c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`)).map((x) => `claim:${x.id}`));
+      const ra = rows(a.json).filter((x: string) => !privOnly.has(x)), rb = rows(b.json).filter((x: string) => !privOnly.has(x));
       sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))})`);
     }
   }

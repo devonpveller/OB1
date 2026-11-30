@@ -324,6 +324,43 @@ Deploy: `psql -f init-intake-queue.sql` BEFORE the new image (revert: `revert-in
 image with `POST /intake/fetch`; for the OWUI inlet, `owui=<key>` in `WORKSPACE_SERVICE_KEYS` and that key in the
 tool's `service_key` valve.
 
+### Upload sessions (rwr-upload-sessions, slot 610)
+
+A file above the add's own 25 MB goes up in pieces (`src/uploads/`, routes in `src/contracts/routes/uploads.ts`; the app's
+client is `workbench-app/src/lib/uploads.ts`). User-only (a service key gets 403); another person's upload is 404 `no such
+upload`, exactly as a missing one.
+
+| Route | What |
+|---|---|
+| `POST /workbench/contract/uploads` | start: `{filename, size, sha256}`; 413 over `UPLOAD_MAX_FILE_BYTES` (500 MB), 409 when the caller's unfinished uploads would pass `UPLOAD_MAX_UNFINISHED_BYTES` (1 GB) |
+| `GET /workbench/contract/uploads` | the caller's uploads, `unfinished_bytes` and the limits |
+| `GET /workbench/contract/uploads/{id}` | status: `received`, `next_offset` (where to resume), `missing`, `reason` |
+| `PUT /workbench/contract/uploads/{id}/pieces?offset=N` | one piece, raw bytes (`application/octet-stream`), at most `UPLOAD_MAX_PIECE_BYTES` (16 MB; the app sends 8 MB); an overlap is 409, a piece outside the file 416; the same offset and length again replaces it |
+| `POST /workbench/contract/uploads/{id}/finish` | `{refinery_id \| path, content_type?}`: missing bytes 409 (stays open); size or sha256 mismatch or a damaged piece 422 (fails, pieces removed); else ONE add job (202), whose file the add reads from the session |
+| `DELETE /workbench/contract/uploads/{id}` | cancel: the upload and its pieces are removed |
+
+The bytes are files on the workbench's own volume `openbrain-uploads` (`UPLOAD_DIR=/uploads`), never in the database and
+never served by any route; the rows (`upload_sessions`, `upload_session_pieces`) are readable by `ob_workbench` alone. A
+finished upload's file is removed once its source is held; an upload untouched for `UPLOAD_ABANDON_HOURS` (24) is removed
+with its pieces by the sweep (every `UPLOAD_SWEEP_MS`, 10 min), as is any folder on the volume that is no upload's.
+Pieces still arriving are bounded (rw-upload-inflight-cap): at most `UPLOAD_MAX_INFLIGHT_SESSION` (2) per upload and `UPLOAD_MAX_INFLIGHT_PERSON` (4) per person, the
+extra one refused 409 "a piece is arriving already" before any byte is written; stored plus arriving bytes may not pass the unfinished limit plus one
+piece; a piece's body has `UPLOAD_PIECE_READ_MS` (120000) in all, then it is cut off (400) and its temporary file removed. A piece sent without a length (chunked) is buffered whole before the route runs, so for those the same limit is kept in `body_limit.ts`: `UPLOAD_MAX_INFLIGHT_PERSON` per person and `UPLOAD_MAX_CHUNKED_PIECES` (16) in the whole workbench as a backstop on memory; the viewer's forwarder passes a piece's `content-length` so real pieces are not chunked. The counters are in memory.
+Built on rw-body-size-stall and rw-upload-store-offthread: the piece route is on `middleware/body_limit.ts`'s route list
+(`UPLOAD_PIECE_ROUTES`: a piece has its own cap, `UPLOAD_MAX_PIECE_BYTES`, for `application/octet-stream` on that route only; the
+owner scope's exemption and the forwarder's upload path are checked against the same list), and the join and sha256 of the pieces
+at the finish run in a worker (`src/uploads/assemble_*.ts`), as an upload's save does (`util/upload_store*.ts`), so a bystander is
+not held while a large file is joined (lab case U10 measures it). A piece is written to the volume as it streams in (async file
+writes, nothing on the request thread beyond the byte copy).
+"Unfinished" means what is parked on the volume: open and finishing uploads, and finished ones whose add job has not held its
+source (their verified file waits for the add's retry until it is held or the 24 h sweep removes it). A finish whose add cannot
+be written ends the upload FAILED (file removed, quota freed). A refused piece's body is read (bounded) and dropped before the
+answer, so a client reads the status and reason, not a reset. The piece cap is PUT only, on the exact lower-case path.
+Lab: `contract-test/run-uploads-tests.ps1`; no-lease unit check over a throwaway `--network none` Postgres with the real slot:
+`contract-test/run-uploads-db-unit.ps1`. Deploy: `psql -f init-upload-sessions.sql` (after 480) BEFORE the new workbench
+image, then `check-upload-sessions.sql`; the viewer and the app image carry the forwarder's piece cap. Revert: the previous
+images, then `revert-upload-sessions.sql`.
+
 ## The retrieval contract (research-workbench P0)
 
 `src/contracts/` is the typed retrieval contract every panel and MCP client reads the
@@ -653,6 +690,18 @@ and count scripts judge the same way. Check: `check-private-report-claims-scope.
 FIRST, then 570's. Re-run 575 after any 570 re-run. Deploy order: 575 BEFORE the new workbench image (without 575's
 `private_report_claims_note_refused` the image's `POST /workbench/notes` fails closed with 503); on a 575 revert, put the
 previous workbench image back first (the same 503 otherwise).
+
+**Slot 660 keeps a withheld two-owner claim its owners' own sentence (rw-withheld-owner-view; a forward slot on 570).**
+A claim 570 withheld because two users' private reports both hold it is in nobody's store, so 570's author-only check
+(`private_report_claims_own_text_shows`, asked by the wiki guard and by 575's `private_report_claims_note_refused`) refused
+neither owner. 660 has it read the subject's store and the withheld claims one of the subject's OWN private reports links
+(`private_report_claims_withheld_of`, granted to nobody; 570 keeps a withheld claim's links): each owner's note quoting it is
+refused (a structured note 422; a `notes/...` row refused by the guard), a third user's note saves exactly as a sentence
+nobody holds would. A withheld claim no valid owner's report links refuses nobody. No row moves and no table is locked; no
+image change. Check: `check-private-report-claims-withheld.sql`; tests: `src/inlet/private_report_claims_withheld_test.ts`,
+`contract-test/run-private-report-claims-withheld-unit.ps1` (stub schema, `--network none`, no lease) and
+`contract-test/run-private-report-claims-withheld-lab.ps1` (the chain, the HTTP door, the live-size rehearsal); revert:
+`revert-private-report-claims-withheld.sql` FIRST, then 575's, then 570's. Re-run 660 after any 570 re-run.
 
 **Existing personal data is its owner's, and private (rw-inlet-owner, plan 08 PD1, slot 440, after 430).** `init-inlet-owner.sql`
 (run with `-v owner_sub=<WORKSPACE_DEFAULT_SUB>`; the subject is recorded once in `inlet_owner`) gives every thought an

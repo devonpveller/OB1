@@ -24,6 +24,8 @@ export interface ContractDeps {
   // P7a: where a render request is handed to openbrain-podcast (POST {"request_id"}); "" = inert
   podcastRenderUrl?: string;
   podcastRenderKey?: string; // sent as X-Brain-Key to the render service (WORKBENCH_KEY)
+  // rwr-voices: a few seconds of one voice link, voiced by openbrain-podcast (logic/sample.ts); absent = the stated 503
+  sampleVoice?: (v: { route: string; voice: string; speed: number }) => Promise<Uint8Array>;
   // rw-owner-private-view: the private search's query embedder (the workbench's own key, no fallback); null = off
   privateEmbed?: ((text: string) => Promise<number[]>) | null;
   // rw-owner-private-view: who may see the private views (the identity mode; identity/private_view.ts)
@@ -31,11 +33,16 @@ export interface ContractDeps {
   // rwr-research-start-api: the signed-in owner's document (documents/repo.ts readDocument), or null for another
   // user's / a missing one. Injected by src/app.ts, never imported here: documents/repo.ts pulls config.ts (DB_* read
   // at import) into the contract's module graph (see repo/trust.ts ownedDocument). Absent = every document is null.
+  // rwr-research-runs: a new document in the signed-in owner's own folder (documents/repo.ts createDocument), injected the same way
+  createOwnDocument?: (input: { title: string; body: string; fields: Record<string, string> }, who: import("../../middleware/identity.ts").Identity) => Promise<{ path: string }>;
   readOwnDocument?: (path: string, who: import("../../middleware/identity.ts").Identity) => Promise<{ path: string; content: string } | null>;
   // rwr-doc-gaps-api: queue ONE gap-kind research run for a document of the signed-in owner, through the existing
   // research path (documents/refinery.ts queueResearch, local model, the workspace caller key). Injected by src/app.ts
   // for the same reason as readOwnDocument; absent = the stated 503.
   queueGapResearch?: (path: string, query: string, who: import("../../middleware/identity.ts").Identity) => Promise<{ job_id: string }>;
+  // rwr-upload-sessions: the caller's upload sessions (src/uploads/sessions.ts), built by src/app.ts with the intake add path
+  // injected; absent = the upload routes answer 503
+  uploads?: import("../../uploads/sessions.ts").UploadSessions;
 }
 
 export const PREFIX = "/workbench/contract";

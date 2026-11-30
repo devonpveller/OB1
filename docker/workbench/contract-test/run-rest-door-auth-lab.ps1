@@ -103,8 +103,10 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $script:rc = $p.ExitCode
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
+# rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker 1800 ([string[]]$args) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
 $shimCases = @(@('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', 'n'),
   @('run', 'openbrain-workbench:local'), @('compose', 'up'), @('build', '-t', 'x:wt-a', '.'), @('run', '--publish=1:1', 'x'))
 $shimRefused = @($shimCases | Where-Object { Test-LabDockerArgs $_ }).Count
@@ -316,6 +318,7 @@ SELECT json_build_object(
                   'workspace_users', 'workspace_impersonation', 'refinery_user_sources', 'idea_thought_archive', 'idea_wiki_archive',
                   'admin_audit', 'held_sources']))),
   'hasTranscript', EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.podcast_episodes') AND attname = 'transcript' AND NOT attisdropped),
+  'hasLastEpisode', EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.podcast_presenters') AND attname = 'last_episode_notes' AND NOT attisdropped),
   'has470', to_regclass('public.inlet_connections') IS NOT NULL,
   'settingKeys', (SELECT COALESCE(json_agg(json_build_object('key', key, 'tier', tier) ORDER BY key), '[]') FROM public.settings_keys),
   'allowed', (SELECT COALESCE(json_object_agg(d.rolname, json_build_object(

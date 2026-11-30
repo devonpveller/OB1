@@ -98,7 +98,7 @@ notes.post("/move", async (c) => {
   const ifMatch = body?.if_match ?? c.req.header("If-Match") ?? null;
   if (!from.trim()) return c.json({ error: "from is required" }, 400);
   try {
-    const res = await repo.moveNote(from, toFolder, ifMatch, authorOf(c));
+    const res = await repo.moveNote(from, toFolder, ifMatch, authorOf(c), (await identityOf(c)).sub);
     if ("conflict" in res) return c.json({ error: "conflict", current_hash: res.current }, 409);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
@@ -115,7 +115,7 @@ notes.delete("/folders", async (c) => {
   const path = (body?.path ?? "").toString();
   if (!path.trim()) return c.json({ error: "path is required" }, 400);
   try {
-    const res = await repo.trashFolder(path, authorOf(c));
+    const res = await repo.trashFolder(path, authorOf(c), (await identityOf(c)).sub);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
@@ -140,7 +140,7 @@ notes.post("/folders/restore", async (c) => {
   const path = (body?.path ?? "").toString();
   if (!path.trim()) return c.json({ error: "path is required" }, 400);
   try {
-    const res = await repo.restoreFolder(path, authorOf(c));
+    const res = await repo.restoreFolder(path, authorOf(c), (await identityOf(c)).sub);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
@@ -152,7 +152,7 @@ notes.post("/folders/restore", async (c) => {
 // trash card + nightly cleanup live on top of this.
 notes.delete("/:notePath{.+}", async (c) => {
   try {
-    const res = await repo.trashNote(c.req.param("notePath"), authorOf(c));
+    const res = await repo.trashNote(c.req.param("notePath"), authorOf(c), (await identityOf(c)).sub);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
@@ -163,7 +163,7 @@ notes.delete("/:notePath{.+}", async (c) => {
 // POST /workbench/notes/<path>/restore — un-trash a note (clears the flag).
 notes.post("/:notePath{.+}/restore", async (c) => {
   try {
-    const res = await repo.restoreNote(c.req.param("notePath"), authorOf(c));
+    const res = await repo.restoreNote(c.req.param("notePath"), authorOf(c), (await identityOf(c)).sub);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
@@ -178,7 +178,7 @@ notes.post("/:notePath{.+}/recover", async (c) => {
   const from = (body?.from ?? "").toString();
   if (!from.trim()) return c.json({ error: "from (commit) is required" }, 400);
   try {
-    const res = await repo.recoverNote(c.req.param("notePath"), from, authorOf(c));
+    const res = await repo.recoverNote(c.req.param("notePath"), from, authorOf(c), (await identityOf(c)).sub);
     if ("error" in res) return c.json({ error: res.error }, res.code);
     return c.json(res);
   } catch (e) {
@@ -223,6 +223,8 @@ notes.put("/:notePath{.+}", async (c) => {
     }
     return c.json(res);
   } catch (e) {
+    // rw-note-door-guard: the save door's own answer (422 quotes a private report / 503 unanswered), never a 200
+    if (e instanceof repo.StructuredNoteRefused) return c.json({ error: e.message }, e.status);
     return c.json({ error: publicError(e, "the note could not be written", "notes") }, 400);
   }
 });

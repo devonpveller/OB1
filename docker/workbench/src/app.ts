@@ -40,13 +40,18 @@ import { requireKey } from "./middleware/auth.ts";
 import { identitySeam, seamDeps } from "./middleware/identity.ts";
 import { authRouter } from "./routes/auth.ts";
 import { ownerScope } from "./middleware/owner-scope.ts";
+import { bodyLimit } from "./middleware/body_limit.ts";
 import { internalError } from "./middleware/errors.ts";
 import { health } from "./routes/health.ts";
 import { notebooks } from "./routes/notebooks.ts";
 import { notes } from "./routes/notes.ts";
 import { sources, sourceCommit } from "./routes/sources.ts";
 import { imports, jobsRouter, retryImport, callExtract } from "./routes/import.ts";
-import { intakeRouter } from "./intake/routes.ts";
+import { addTarget, fileTypeOf, insertAddJob, intakeRouter } from "./intake/routes.ts";
+import { runAdd } from "./intake/pipeline.ts";
+import { uploadLimits } from "./uploads/limits.ts";
+import { uploadStore } from "./uploads/store.ts";
+import { uploadSessions } from "./uploads/sessions.ts";
 import { researchIntakeFetch } from "./intake/research_fetch.ts";
 import { grounding } from "./routes/grounding.ts";
 import { exporter } from "./routes/export.ts";
@@ -60,6 +65,7 @@ import { graph } from "./routes/graph.ts";
 import { nav } from "./routes/nav.ts";
 import { documentsRouter, workspaceRouter } from "./routes/documents.ts";
 import { documentsLifecycleRouter } from "./routes/documents_lifecycle.ts";
+import { documentsVersionsRouter } from "./routes/documents_versions.ts";
 import { ideaScheduleRouter } from "./routes/idea-schedule.ts";
 import { roomsRouter } from "./routes/rooms.ts";
 import { ideasRouter } from "./ideas/routes.ts";
@@ -67,12 +73,13 @@ import { settingsRouter } from "./settings/routes.ts";
 import { refetchClient, researchClient } from "./documents/clients.ts";
 import { createContractApp, openApiDocument } from "./contracts/app.ts";
 import { contractDeps } from "./contracts/wiring.ts";
-import { DocError, readDocument } from "./documents/repo.ts";
+import { createDocument, DocError, readDocument } from "./documents/repo.ts";
 import * as refinery from "./documents/refinery.ts";
 import { Conflict, NotFound } from "./contracts/repo/lifecycle.ts";
 import { ResearchUnavailable } from "./contracts/repo/gaps.ts";
 import type { Identity } from "./middleware/identity.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
+import { INTAKE_CONTENT_TYPES, isIntakeContentType } from "./intake/content_types.ts";
 
 // deno-postgres returns BIGINT columns (e.g. entities.id, thoughts.id) as JS
 // BigInt, which JSON.stringify cannot serialize → every response carrying one
@@ -98,6 +105,11 @@ app.route("/workbench/health", health);
 const cbase = contractDeps();
 const cdeps = {
   ...cbase,
+  // rwr-research-runs: "open the report as a document" writes ONE new document in the caller's own folder
+  createOwnDocument: async (input: { title: string; body: string; fields: Record<string, string> }, who: Identity) => {
+    const d = await createDocument({ db: cbase.db, reg: cbase.registry }, { title: input.title, body: input.body, fields: input.fields }, who);
+    return { path: d.path };
+  },
   readOwnDocument: async (path: string, who: Identity) => {
     try {
       const d = await readDocument({ db: cbase.db, reg: cbase.registry }, path, who);
@@ -121,9 +133,39 @@ const cdeps = {
     }
   },
 };
-const contract = createContractApp(cdeps);
 // research-workbench P2b: the documents API shares the contract's database seam and registry reader.
 export const docDeps = { db: cdeps.db, reg: cdeps.registry, embed: cdeps.embed, chunk: cdeps.chunk, research: researchClient(), refetch: refetchClient() };
+// rwr-upload-sessions: the caller's large-file uploads in pieces, on the workbench's own volume (UPLOAD_DIR), handed to the
+// intake add path below (the same target, type and job write as POST /workbench/intake/add) once complete and verified
+const intakeFetch = researchIntakeFetch();
+const intakeExtract = async (bytes: Uint8Array, filename: string) => {
+  const ex = await callExtract(bytes, filename);
+  return { markdown: ex.markdown, title: ex.title };
+};
+export const uploadCfg = uploadLimits();
+export const uploads = uploadSessions({
+  db: cdeps.db, store: uploadStore(uploadCfg.dir), limits: uploadCfg,
+  intake: {
+    target: async (who, t) => {
+      const where = await addTarget(cdeps.db, who, t.refinery_id, t.path);
+      if ("refusal" in where) return where.refusal;
+      if (t.content_type && !isIntakeContentType(t.content_type)) {
+        return { status: 415, body: { error: `not a declared content type: ${t.content_type}`, content_types: INTAKE_CONTENT_TYPES } };
+      }
+      return where;
+    },
+    fileType: (name, head, declared) => {
+      const r = fileTypeOf(name, head, declared);
+      return "refusal" in r ? r.refusal : r;
+    },
+    insertJob: (t, who, f) => insertAddJob(t, who, { url: null, filename: f.filename, refineryId: f.refineryId, docPath: f.docPath, declared: f.declared }),
+    run: (jobId) => {
+      runAdd({ db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, extract: intakeExtract, uploads: uploads.payloads }, jobId).catch((e) =>
+        console.error(`[uploads] add ${jobId}:`, (e as Error).message));
+    },
+  },
+});
+const contract = createContractApp({ ...cdeps, uploads });
 const contractDoc = openApiDocument(contract);
 app.get("/openapi.json", (c) => c.json(contractDoc));
 
@@ -143,6 +185,8 @@ app.use("/workbench/*", identitySeam(seam));
 // round 2 (tester attempt 1 F1-F6): the owner scope - every request naming a documents/ path must be
 // the caller's own, and every JSON response is walked for another user's document or refinery id
 // (src/middleware/owner-scope.ts). Before every router, so no route can skip it.
+// rw-body-size-stall: the body cap runs first, so an oversized write is answered 413 before anything reads it.
+app.use("/workbench/*", bodyLimit());
 app.use("/workbench/*", ownerScope(cdeps.db));
 
 // Resource sub-routers (prefix-inclusive). Added per phase.
@@ -156,11 +200,7 @@ app.route("/workbench/jobs", jobsRouter(cdeps.db)); // P5 (rw-p5a-intake: the su
 // entity queues, their retry and cancel, and the one add path (the panel's general and contextual adds and
 // the OWUI inlet); a link is fetched through the research service's proxy-bound fetch only
 app.route("/workbench/intake", intakeRouter({
-  db: cdeps.db, rdeps: docDeps, fetch: researchIntakeFetch(), retryImport,
-  extract: async (bytes, filename) => {
-    const ex = await callExtract(bytes, filename);
-    return { markdown: ex.markdown, title: ex.title };
-  },
+  db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, retryImport, extract: intakeExtract, uploads: uploads.payloads,
 }));
 app.route("/workbench/grounding", grounding); // P6
 app.route("/workbench/export", exporter); // P3.5 — pandoc note export
@@ -172,6 +212,7 @@ app.route("/workbench/search", search); // wiki-dynamic-index P3 — DB-backed w
 app.route("/workbench/graph", graph); // wiki-dynamic-index — page-scoped graph neighbourhood
 app.route("/workbench/nav", nav); // research-workbench P1b — the explorer, one folder at a time (forwards to the viewer)
 app.route("/workbench/documents", documentsLifecycleRouter(docDeps)); // rwr-docs-lifecycle-api — unarchive, delete forever, empty trash, the removal trail (literal paths, before the wildcard-free documents router)
+app.route("/workbench/documents", documentsVersionsRouter(docDeps)); // rwr-doc-versions-api - numbered versions, named snapshots, restore a version, compare (literal paths)
 app.route("/workbench/documents", documentsRouter(docDeps)); // research-workbench P2b — user documents (D12)
 app.route("/workbench/workspace", workspaceRouter(cdeps.db)); // research-workbench P2b — the bell's acknowledgement
 app.route("/workbench/idea-schedule", ideaScheduleRouter(cdeps.db)); // rw-idea-schedule - when research on my ideas starts; research now

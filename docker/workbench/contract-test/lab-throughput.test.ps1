@@ -425,7 +425,11 @@ try {
   $curText = [System.IO.File]::ReadAllText((Join-Path $wbDir 'Dockerfile')) -replace "`r", ''
   $baseGate = ([regex]'(?m)^RUN deno test ([^\n]*?) \\\n  && touch /app/\.test-gate-passed').Match(($baseText -replace "`r", ''))
   $curGate = ([regex]'(?m)^      full\) deno test ([^\n]*?) \\\n        && touch /app/\.test-gate-passed ;;').Match($curText)
-  Ok ($baseGate.Success -and $curGate.Success -and $baseGate.Groups[1].Value -eq $curGate.Groups[1].Value) 'the full branch runs byte-for-byte the deno test command of 57cc0eef (same files, same flags)'
+  # V4 integration: rwr-upload-sessions adds src/uploads/ to the gate. A directory ADDED to the gate (a src/ path the base did
+  # not list) is allowed; every base file and flag must still be there, in order, and nothing is removed or changed.
+  $baseToks = @($baseGate.Groups[1].Value -split '\s+' | Where-Object { $_ }); $curToks = @($curGate.Groups[1].Value -split '\s+' | Where-Object { $_ })
+  $curSansAdded = @($curToks | Where-Object { ($baseToks -contains $_) -or ($_ -notmatch '^src/') })
+  Ok ($baseGate.Success -and $curGate.Success -and (($baseToks -join ' ') -eq ($curSansAdded -join ' '))) 'the full branch runs the deno test command of 57cc0eef (same files, same flags; a src/ directory ADDED to the gate is allowed)'
   Ok ($curText -match '(?m)^ARG WORKBENCH_TEST_GATE=full$' -and @([regex]::Matches($curText, '(?m)^LABEL ai-stack\.lab\.gate="\$\{WORKBENCH_TEST_GATE\}"$')).Count -eq 2) 'the default is full and both the test and runtime stages carry the label'
   Ok ($curText -match '\*\) echo "WORKBENCH_TEST_GATE must be full or skipped') 'any other value fails the build'
 
@@ -466,6 +470,25 @@ try {
     $rt = [System.IO.File]::ReadAllText((Join-Path $here $rn))
     Ok ($rt -match 'function DkLong \{ Lab-Docker \(Get-LabBuildTimeoutSec\)' -and $rt -notmatch 'function DkLong \{ Lab-Docker \d') "$rn builds under Get-LabBuildTimeoutSec"
   }
+
+  # ---- T9b (rw-lab-build-timeout): no runner hard-codes an image-build bound below the shared one ----------------------
+  Write-Host '[T9b] every run-*.ps1 builds under Get-LabBuildTimeoutSec'
+  Remove-Item Env:OB1_LAB_BUILD_TIMEOUT_SEC -ErrorAction SilentlyContinue
+  $sharedBound = Get-LabBuildTimeoutSec
+  $scanned = 0
+  foreach ($rf in @(Get-ChildItem -LiteralPath $here -Filter 'run-*.ps1' | Sort-Object Name)) {
+    $scanned++
+    $lowAt = @()
+    foreach ($ln in @(Get-Content -LiteralPath $rf.FullName)) {
+      # DkLong is the runners' image-build wrapper; a build sent straight to Lab-Docker is held to the same bound
+      if ($ln -match '^\s*function\s+DkLong' -or $ln -match "Lab-Docker\s+\d+\s+@?\(?'build'") {
+        $m = [regex]::Match($ln, 'Lab-Docker\s+(\d+)')
+        if ($m.Success -and ([int]$m.Groups[1].Value -lt $sharedBound)) { $lowAt += $ln.Trim() }
+      }
+    }
+    Ok ($lowAt.Count -eq 0) "$($rf.Name) passes no literal build bound below Get-LabBuildTimeoutSec ($sharedBound s)$(if ($lowAt.Count) { ': ' + $lowAt[0] })"
+  }
+  Ok ($scanned -ge 20) "the guard scanned every run-*.ps1 ($scanned files)"
 
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
   Write-Host '[T10] Get-LabTar'

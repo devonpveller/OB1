@@ -128,4 +128,18 @@ export const EX = {
     status: "not_implemented", operation, lands_in: landsIn,
     message: `${operation} is part of the contract; its backing lands in ${landsIn}`,
   }),
+  // rwr-episode-from: written by hand in the served shape
+  podcastShareDisclosure: {
+    episode_id: "e7000000-0000-4000-8000-000000000001", already_shared: false,
+    text: "By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [episode: Fixture episode; transcript: Fixture episode; idea: Fixture idea]. Sharing also marks every input it was made from as cloud-readable: these inputs become cloud-readable and may be read by a cloud provider once one is used, and text already sent cannot be recalled: [idea: Fixture idea]. Cannot carry the cloud tag, so they stay unreachable from cloud: [episode: Fixture episode; transcript: Fixture episode]. Unsharing removes only the cloud tags this share added, never one you set elsewhere, and it cannot recall anything already sent to a cloud provider.",
+    would_share: [
+      { type: "episode", id: "e7000000-0000-4000-8000-000000000001", label: "Fixture episode", marker: "unreachable" },
+      { type: "transcript", id: "e8000000-0000-4000-8000-000000000001", label: "Fixture episode", marker: "unreachable" },
+      { type: "idea", id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", label: "Fixture idea", marker: "private" },
+    ],
+    cloud: { will_tag: 1, already_cloud: 0, unreachable: 2 },
+    share_digest: "0000000000000000000000000000000000000000000000000000000000000000",
+  },
+  podcastPatchBody: { shared: false },
+  podcastPatchResult: { episode_id: "e7000000-0000-4000-8000-000000000001", shared: false, disclosed: 0, cloud_tagged: 0, cloud_untagged: 0 },
 };

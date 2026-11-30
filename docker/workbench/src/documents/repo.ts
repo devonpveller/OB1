@@ -20,7 +20,7 @@ import { postNotification } from "../contracts/repo/system.ts";
 import { config } from "../config.ts";
 import { identityConfig, type Identity, ownerKey } from "../middleware/identity.ts";
 import {
-  gitMv, gitRm, VaultNotFound, vaultCommitPath, vaultExists, vaultFileHistory, vaultFolderHistory, vaultGitShow, vaultLastCommitDate, vaultRead, vaultWrite,
+  gitMv, gitRm, MoveNotCommitted, VaultNotFound, vaultCommitPath, vaultExists, vaultFileHistory, vaultFolderHistory, vaultGitShow, vaultLastCommitDate, vaultRead, vaultWrite,
 } from "../util/vault.ts";
 import { safeJoin } from "../util/paths.ts";
 import { parseDocument, setFrontmatterField } from "./grammar.ts";
@@ -31,6 +31,14 @@ import { deleteListing, listingById, listingRow, type ListingRow, moveListing, s
 import {
   ARCHIVE, DOCUMENTS_ROOT, docRel, folderRel, inSubtree, isArchived, isTrashed, liveRel, rootOf, slugify, TRASH,
 } from "./paths.ts";
+
+// Every commit the documents API makes goes through the vault's git lock (the one gitMv and gitRm already take):
+// vaultCommitPath commits the WHOLE index, so a commit that runs between another operation's `git rm` / `git mv`
+// and its own commit sweeps that staged change in, and one commit then carries two owners' files
+// (rwr-doc-versions-api attempt 1). Taken here, never inside a path lock held by a caller that already holds this key.
+export function commitLocked(relPath: string, message: string, author?: string) {
+  return withPathLock(VAULT_GIT, () => vaultCommitPath(relPath, message, author));
+}
 
 export interface DocDeps {
   db: Db;
@@ -74,7 +82,7 @@ export interface ListingOutcome {
 
 // Update the listing after a file write; never throws. A failure is reported once: the caller's
 // response carries it, and one notification (deduplicated on the document) is posted.
-async function afterWrite(deps: DocDeps, rel: string, content: string, who: Identity): Promise<ListingOutcome> {
+export async function afterWrite(deps: DocDeps, rel: string, content: string, who: Identity): Promise<ListingOutcome> {
   try {
     await syncListing(deps.db, deps.reg, rel, content, who, who.name);
     return { ok: true };
@@ -108,7 +116,7 @@ export async function saveDocument(
   }
   await vaultWrite(rel, content);
   const listing = await afterWrite(deps, rel, content, who);
-  if (opts.commit) await vaultCommitPath(rel, `documents: edit ${rel}`, who.name);
+  if (opts.commit) await commitLocked(rel, `documents: edit ${rel}`, who.name);
   return { path: rel, hash: await sha256(content), listing };
 }
 
@@ -128,7 +136,7 @@ export async function createDocument(
   const content = newDocumentText(title, input.fields ?? {}, input.body ?? "");
   await vaultWrite(rel, content);
   const listing = await afterWrite(deps, rel, content, who);
-  await vaultCommitPath(rel, `documents: create ${rel}`, who.name);
+  await commitLocked(rel, `documents: create ${rel}`, who.name);
   return { path: rel, hash: await sha256(content), listing };
 }
 
@@ -168,7 +176,7 @@ export async function createFolder(path: string, who: Identity) {
   if (dir === rootOf(who)) throw new DocError("not a folder you can create", 400);
   if (await vaultExists(dir)) return { path: dir, created: false };
   await vaultWrite(`${dir}/.keep`, "");
-  await vaultCommitPath(`${dir}/.keep`, `documents: create folder ${dir}`, who.name);
+  await commitLocked(`${dir}/.keep`, `documents: create folder ${dir}`, who.name);
   return { path: dir, created: true };
 }
 
@@ -179,7 +187,7 @@ export async function deleteFolder(deps: DocDeps, path: string, who: Identity) {
   if (!(await vaultExists(dir))) throw new DocError("no such folder", 404);
   const files = await documentFiles(dir);
   for (const f of files) await moveTo(deps, f, inSubtree(f, TRASH, who), `documents: trash ${f} (folder ${dir})`, who);
-  await gitRm(`${dir}/.keep`, `documents: delete folder ${dir}`, who.name);
+  await withPathLock(VAULT_GIT, () => gitRm(`${dir}/.keep`, `documents: delete folder ${dir}`, who.name));
   try {
     await Deno.remove(safeJoin(config.vault.gitDir, dir), { recursive: true });
   } catch { /* already gone */ }
@@ -199,7 +207,18 @@ async function moveToLocked(deps: DocDeps, from: string, to: string, message: st
   await owned(deps.db, from, who);
   if (!(await vaultExists(from))) throw new DocError("no such document", 404);
   if (await vaultExists(to)) throw new DocError("a document with that name already exists there", 409);
-  await withPathLock(VAULT_GIT, () => gitMv(from, to, message, who.name));
+  try {
+    await withPathLock(VAULT_GIT, () => gitMv(from, to, message, who.name));
+  } catch (e) {
+    if (!(e instanceof MoveNotCommitted)) throw e;
+    // The move could not be committed (other writers kept committing in its window). UNDONE (`moved` false): nothing changed, the
+    // caller is told to try again (503). The undo itself FAILED (`moved` true, a held index.lock that outlasted its retries): the
+    // file really is at `to`, its rename staged and not yet committed, so the listing is made to follow the file (below) and the
+    // move is answered as done - never a listing that names the old path for a file that sits at the new one. The staged rename
+    // is committed by the next commit that takes the index; that is rw-vault-commit-scope's whole-tree-commit class.
+    if (!e.moved) throw new DocError("busy: another write is in progress, try again", 503);
+    console.error(`[documents] a move was left staged (its undo could not take the index lock); the listing follows the file: ${from} -> ${to}`);
+  }
   // The listing follows the file first, in its own transaction. A document put back (restore, unarchive) then writes its
   // one trail line AFTER that has committed, so a failing trail write (a table without the slot-510 re-run, a refused
   // insert) can never roll the listing row back: the document id, its refinery link and its reference holders stay with
@@ -365,7 +384,7 @@ export async function recoverDocument(deps: DocDeps, path: string, from: string,
   const live = liveRel(rel);
   await vaultWrite(live, content);
   const listing = await afterWrite(deps, live, content, who);
-  await vaultCommitPath(live, `documents: recover ${live} @ ${from.slice(0, 8)}`, who.name);
+  await commitLocked(live, `documents: recover ${live} @ ${from.slice(0, 8)}`, who.name);
   return { recovered: live, hash: await sha256(content), listing };
 }
 

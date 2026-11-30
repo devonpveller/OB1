@@ -43,7 +43,12 @@ const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-au
 // stays dropped as before (cfg.strip).
 const FORGEABLE = /^(remote-|x-remote-|x-forwarded-|x-real-ip$|forwarded$|x-original-|x-auth-request-)/;
 // rwr-intake-upload-cap: intake/add (exactly) joins the upload paths; the intake route's own 25 MB check is the real limit
+// rwr-upload-sessions: a piece of an upload session (PUT contract/uploads/<id>/pieces); the workbench's own 16 MB piece
+// limit (UPLOAD_MAX_PIECE_BYTES) is the real one, the app sends 8 MB
 const UPLOAD = /^\/workbench\/(import(\/|$|\?)|sources\/[^/]+\/replace-from-upload|intake\/add(\?|$))/;
+// fix round 2 (D10): the piece route lifts the cap only for what the workbench's own door (body_limit.ts capFor) lifts it for:
+// PUT, application/octet-stream, and a uuid session id. Anything else to that path keeps the 1 MB.
+const UPLOAD_PIECE = /^\/workbench\/contract\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/pieces(\?|$)/;
 const MB = 1024 * 1024;
 
 const list = (v) => String(v || "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -87,8 +92,13 @@ export function refuse(req, cfg) {
   return null;
 }
 
-export function bodyCap(path) {
-  return UPLOAD.test(path) ? 100 * MB : 1 * MB;
+// a piece of an upload session lifts the cap only as the workbench's own door does (body_limit.ts): PUT + octet-stream + a uuid id
+const pieceUpload = (path, method, contentType) => UPLOAD_PIECE.test(path) && String(method).toUpperCase() === "PUT" &&
+  String(contentType || "").split(";")[0].trim().toLowerCase() === "application/octet-stream";
+
+export function bodyCap(path, method = "", contentType = "") {
+  if (UPLOAD.test(path) || pieceUpload(path, method, contentType)) return 100 * MB;
+  return 1 * MB;
 }
 
 // rwr-app-scaffold round 2: the path the forwarder may send on. The request target is judged BEFORE it is
@@ -167,7 +177,7 @@ export function proxyWorkbench(req, res, cfg) {
     res.end(JSON.stringify({ error: `refused: ${bad}` }));
     return;
   }
-  const cap = bodyCap(req.url || "");
+  const cap = bodyCap(req.url || "", req.method, req.headers["content-type"]);
   const declared = Number(req.headers["content-length"] || 0);
   if (declared > cap) {
     req.resume();
@@ -180,6 +190,14 @@ export function proxyWorkbench(req, res, cfg) {
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && !cfg.strip?.has(k) && !FORGEABLE.test(k)) headers[k] = v;
   headers["x-brain-key"] = cfg.key;
   headers["x-forwarded-proto"] = "https";
+  // rw-upload-inflight-cap (review B1): the length of an upload PIECE passes (content-length is in HOP, so every forwarded body went
+  // upstream chunked). With it the workbench frames the piece by its length: no buffering, the read deadline and the per-session
+  // and per-person slots apply as designed. Only when the client sent a plain length and no Transfer-Encoding (the body is framed by
+  // that length); `declared` is already checked against the cap above.
+  if (pieceUpload(req.url || "", req.method, req.headers["content-type"]) && req.headers["transfer-encoding"] === undefined &&
+      /^\d+$/.test(String(req.headers["content-length"] ?? "")) && declared > 0) {
+    headers["content-length"] = String(declared);
+  }
   const lib = target.protocol === "https:" ? https : http;
   const up = lib.request(target, { method: req.method, headers, timeout: 600_000 }, (r) => {
     const out = {};
