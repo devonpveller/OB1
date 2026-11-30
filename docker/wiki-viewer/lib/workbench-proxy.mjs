@@ -190,6 +190,14 @@ export function proxyWorkbench(req, res, cfg) {
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && !cfg.strip?.has(k) && !FORGEABLE.test(k)) headers[k] = v;
   headers["x-brain-key"] = cfg.key;
   headers["x-forwarded-proto"] = "https";
+  // rw-upload-inflight-cap (review B1): the length of an upload PIECE passes (content-length is in HOP, so every forwarded body went
+  // upstream chunked). With it the workbench frames the piece by its length: no buffering, the read deadline and the per-session
+  // and per-person slots apply as designed. Only when the client sent a plain length and no Transfer-Encoding (the body is framed by
+  // that length); `declared` is already checked against the cap above.
+  if (pieceUpload(req.url || "", req.method, req.headers["content-type"]) && req.headers["transfer-encoding"] === undefined &&
+      /^\d+$/.test(String(req.headers["content-length"] ?? "")) && declared > 0) {
+    headers["content-length"] = String(declared);
+  }
   const lib = target.protocol === "https:" ? https : http;
   const up = lib.request(target, { method: req.method, headers, timeout: 600_000 }, (r) => {
     const out = {};
