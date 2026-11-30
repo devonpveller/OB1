@@ -59,6 +59,8 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
   let seq = 0;
   let jobSeq = 0;
   let sessions = []; // planted research sessions (owner_sub, path, id, status, created_at, needs, gaps)
+  // rwr-doc-topics: planted hub contexts (owner_sub, path, hubs), session cards (owner_sub, id, tree), wiki pages and source titles
+  let hubsOf = [], cards = [], pages = [], titles = new Map();
   let queue = "ok";  // "ok" | "off" (the research service is not configured: 503) | "fail" (queueing throws: 500, the gaps stay open)
   const runs = new Map(); // job id -> { status: running|done|error|cancelled, covers: Set(gap id) }
   const gapId = () => `9a900000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
@@ -98,7 +100,8 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       const norm = path.replace(/\\/g, "/");
       if (!owns(who, norm)) return NO_DOC;
       const list = sessions.filter((s) => s.owner_sub === who.sub && s.path === norm).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
-      return { status: 200, body: { path: norm, computed_at: iso(), hubs: [], sessions: list.map((s) => ({ id: s.id, status: s.status, created_at: s.created_at, by_status: byStatus(s.needs), credibility: "not scored" })) } };
+      const planted = hubsOf.find((h) => h.owner_sub === who.sub && h.path === norm);
+      return { status: 200, body: { path: norm, computed_at: iso(), hubs: planted ? planted.hubs.map((h) => ({ ...h })) : [], sessions: list.map((s) => ({ id: s.id, status: s.status, created_at: s.created_at, by_status: byStatus(s.needs), credibility: "not scored" })) } };
     }
     if ((p === "/workbench/contract/documents/pending-refs" || p === "/workbench/documents/references") && method === "GET") {
       const path = u.searchParams.get("path");
@@ -108,6 +111,30 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       return p === "/workbench/documents/references"
         ? { status: 200, body: { path: norm, style: "ieee", references: [], listed: [] } }
         : { status: 200, body: { path: norm, pending_refs: [], total: 0 } };
+    }
+    // rwr-doc-topics (routes/sessions.ts + repo/sessions.ts card): every running session as a card, and another user's carries no
+    // question text and is not `mine` (07-MULTI-USER). Answered only when cards were planted (the shell's own read is empty otherwise).
+    if (p === "/workbench/contract/sessions" && method === "GET" && cards.length) {
+      return { status: 200, body: { sessions: cards.map((c) => {
+        const own = c.owner_sub === who.sub;
+        return { id: c.id, status: "done", mine: own, can_act: own, query: own ? (c.query ?? "") : "",
+          tree: c.tree.map((b) => ({ id: b.id, parent_job_id: c.id, branch_kind: b.branch_kind, status: b.open ? "queued" : "done", open: !!b.open, pending: false, rooted_step_id: null, query: own ? b.query : "", created_at: iso() })) };
+      }) } };
+    }
+    // GET /contract/neighbours?id=&depth=&limit= (repo/knowledge.ts neighbours): the root at distance 0, the pages it links or that link it at 1;
+    // a page that is another person's private page is not there for the caller
+    if (p === "/workbench/contract/neighbours" && method === "GET" && pages.length) {
+      const root = u.searchParams.get("id") ?? "";
+      const seen = (pg) => !pg.owner_sub || pg.owner_sub === who.sub;
+      const me = pages.find((x) => x.id === root && seen(x));
+      const near = pages.filter((x) => seen(x) && x.id !== root && (me?.links?.includes(x.id) || x.links?.includes(root)));
+      const node = (x, d) => ({ kind: "page", id: x.id, title: x.title, page_class: x.page_class ?? "entity", state: "current", distance: d, lifecycle: null, contested: false });
+      return { status: 200, body: { root, depth: 1, truncated: false, nodes: [...(me ? [node(me, 0)] : []), ...near.map((x) => node(x, 1))], links: [] } };
+    }
+    const rm = /^\/workbench\/contract\/references\/([^/]+)$/.exec(p);
+    if (rm && method === "GET" && titles.has(decodeURIComponent(rm[1]))) {
+      const t = titles.get(decodeURIComponent(rm[1]));
+      return t.owner_sub && t.owner_sub !== who.sub ? { status: 404, body: { error: "no such reference or source" } } : { status: 200, body: { source: { id: rm[1], title: t.title }, held: null, record: null, version: 1, state: "current" } };
     }
     const sm = /^\/workbench\/contract\/sessions\/([^/]+)\/coverage$/.exec(p);
     if (sm && method === "GET") {
@@ -212,11 +239,15 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
   }
   return {
     handle,
-    reset() { rows = []; seq = 0; jobSeq = 0; sessions = []; queue = "ok"; runs.clear(); },
+    reset() { rows = []; seq = 0; jobSeq = 0; sessions = []; hubsOf = []; cards = []; pages = []; titles = new Map(); queue = "ok"; runs.clear(); },
     rows: () => rows,
     setQueue(v) { queue = v; },
     // a run that ended: the gaps it covered rotate out on the owner's next read; the others go back to open
     finishRun(job, { covers = [], status = "done" } = {}) { runs.set(job, { status, covers: new Set(covers) }); },
+    plantHubs(owner, path, hubs) { hubsOf.push({ owner_sub: owner.sub, path, hubs }); },
+    plantCard(c) { cards.push(c); },
+    plantPage(pg) { pages.push(pg); },
+    plantSourceTitle(id, title, owner_sub) { titles.set(id, { title, owner_sub }); },
     plantSession(s) { sessions.push({ status: "done", created_at: iso(), gaps: [], needs: [], ...s }); },
     plantGap(owner, g) {
       const at = iso();

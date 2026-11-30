@@ -459,8 +459,8 @@ describe("the tab strip", () => {
   it("other tabs still say they are not built yet; Coverage is built and its panel is the tab's own", async () => {
     await openDoc(CPU, false);
     const strip = screen.getByTestId("in-this-doc");
-    fireEvent.click(within(strip).getByRole("tab", { name: "Topics" }));
-    expect(within(strip).getByRole("tabpanel").textContent).toMatch(/Topics is not built yet/);
+    fireEvent.click(within(strip).getByRole("tab", { name: "Refine" }));
+    expect(within(strip).getByRole("tabpanel").textContent).toMatch(/Refine is not built yet/);
     fireEvent.click(within(strip).getByRole("tab", { name: /Coverage/ }));
     expect(within(strip).getByRole("tabpanel").textContent).not.toMatch(/not built yet/);
   });
