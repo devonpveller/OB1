@@ -1,0 +1,27 @@
+/* The History tab (rwr-doc-history). Every rule applies only inside .hist; colours come from the shared tokens (light and dark).
+   Nothing is wider than the side panel: names and the comparison wrap anywhere, rows wrap, the box is as wide as its card (400 px rule). */
+.hist { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hist * { min-width: 0; }
+.hist .hist-sec { display: flex; flex-direction: column; gap: 8px; }
+.hist .hist-h { margin: 0; font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.hist textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); font: inherit; }
+.hist .hist-over { color: var(--danger); }
+.hist .hist-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.hist .hist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hist .hist-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.hist .hist-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.hist .hist-what { overflow-wrap: anywhere; }
+.hist .hist-snaps { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.hist .hist-snap { max-width: 100%; box-sizing: border-box; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-2); font-size: 12px; overflow-wrap: anywhere; word-break: break-word; }
+.hist .hist-confirm { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--amber-soft); border: 1px solid var(--amber-line); color: var(--amber-text); }
+.hist .hist-confirm .btn { background: var(--panel); color: var(--fg); }
+.hist .hist-ph { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.hist .hist-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.hist .hist-diff { margin: 0; padding: 6px 8px; max-height: 240px; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.hist .hist-dl { display: block; }
+.hist .hist-add { background: var(--accent-soft); }
+.hist .hist-del { background: var(--danger-soft); }
+.hist .btn.sm { height: 28px; padding: 0 10px; white-space: normal; }
+.hist .danger-line { border-color: var(--danger); color: var(--danger); }
+.hist .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
+.hist .meta { overflow-wrap: anywhere; }

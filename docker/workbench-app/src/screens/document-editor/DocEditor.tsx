@@ -32,6 +32,7 @@ import { ReferencesTab } from "./ReferencesTab";
 import { locatePassage, rememberPlace, startOfSelection } from "./coverage-data";
 import { CoverageTab, useCoverage } from "./CoverageTab";
 import { TopicsTab } from "./TopicsTab";
+import { HistoryTab } from "./HistoryTab";
 import { SourceDrawer, type DrawerTarget } from "./SourceDrawer";
 
 type Load = { s: "loading" } | { s: "gone" } | { s: "failed" } | { s: "ready"; doc: Loaded };
@@ -295,6 +296,27 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     }
   };
 
+  // rwr-doc-history: what the History tab needs of this surface. A restore or a snapshot first makes the box's own text a version (and
+  // never over a conflict: the other copy is untouched until the person decides); after a restore the box takes the file's new text.
+  const settleForHistory = useCallback(async (): Promise<boolean> => {
+    if (conflicted.current) return false;
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    return await save(true);
+  }, [save]);
+  const unsavedForHistory = useCallback(() => dirty.current || uncommitted.current, []);
+  const adoptRestored = useCallback(async () => {
+    const other = await loadDocument(path);
+    front.current = other.front; body.current = other.body; hash.current = other.hash;
+    dirty.current = false; uncommitted.current = false; conflicted.current = false;
+    const v = view.current;
+    replacing.current = true;
+    try { if (v) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: other.body } }); }
+    finally { replacing.current = false; }
+    if (!alive.current) return;
+    setStatus("saved"); setError(""); setNote("");
+    readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); } }, () => {});
+  }, [path]);
+
   const here = locked?.id === path;
   const toggleLock = async () => {
     setLockErr("");
@@ -380,7 +402,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} /> }} badges={{ coverage: cov.open }} />
+        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab key={subject + "|" + path} path={path} subject={subject} settle={settleForHistory} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
       </div>
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>
