@@ -16,6 +16,7 @@ const A = "lab-owner-aaaa-0001";
 const B = "lab-bee-0002";
 const SRC = "d2000000-0000-4000-8000-000000000001";
 const IDEA = "d2000000-0000-4000-8000-0000000000e1";
+const PRIV = "d2000000-0000-4000-8000-0000000000c1";
 
 type Call = { sql: string; args: unknown[] };
 const IDEA_ROW = /FROM public\.ideas i WHERE i\.id = \$1/;
@@ -31,6 +32,9 @@ function rig(cfg: PrivateViewConfig, who: Identity | undefined) {
           thread_root: null, last_job_id: null, dossier_source_id: null,
         }] as T[]);
       }
+      // Case 4 (tester attempt 1): a picked-up [[claim:<id>]] link and a hidden claim node, both naming A's private-only claim
+      if (/FROM public\.refinery_picked_links/.test(sql)) return Promise.resolve([{ kind: "claim", id: PRIV, pin: null, reference_id: null }, { kind: "page", id: "p1", pin: null, reference_id: null }] as T[]);
+      if (/FROM public\.refinery_hidden/.test(sql) && /node_kind, node_ref/.test(sql)) return Promise.resolve([{ node_kind: "claim", node_ref: PRIV, hidden_at: "" }, { node_kind: "page", node_ref: "p1", hidden_at: "" }] as T[]);
       return Promise.resolve([] as T[]);
     },
     tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db),
@@ -153,4 +157,54 @@ Deno.test("dossier: the route passes the D2 subject; idea() keeps the viewer's s
   assert(d.includes("ownPrivateReportClaims(db, ideaId, claimOwner)"), "the private-store read takes the claim owner");
   assert(!/ownPrivateReportClaims\(db, ideaId, owner\)/.test(d), "no private-store read binds the raw owner");
   assert(d.includes("WHERE i.id = $1 AND i.owner_sub = $2`, [id, owner]"), "the idea row is the viewer's");
+});
+
+// Case 4 (tester attempt 1): the picked-up links and the hidden set name a claim by id
+const WITHHELD = /c\.id::text = ANY\(\$1::text\[\]\)/;
+async function ideaAnswer(who: Identity, claimOwner: string | null) {
+  const calls: Call[] = [];
+  const db: Db = {
+    query: <T>(sql: string, args: unknown[] = []) => {
+      calls.push({ sql, args });
+      if (IDEA_ROW.test(sql)) return Promise.resolve([{ id: IDEA, title: "t", status: "open", summary: "", current_revision: 1, created_at: "", updated_at: "", thread_root: null, last_job_id: null, dossier_source_id: null }] as T[]);
+      if (/FROM public\.refinery_picked_links/.test(sql)) return Promise.resolve([{ kind: "claim", id: PRIV, pin: null, reference_id: null }, { kind: "page", id: "p1", pin: null, reference_id: null }] as T[]);
+      if (/FROM public\.refinery_hidden/.test(sql) && /node_kind, node_ref/.test(sql)) return Promise.resolve([{ node_kind: "claim", node_ref: PRIV, hidden_at: "" }, { node_kind: "page", node_ref: "p1", hidden_at: "" }] as T[]);
+      // the real SQL withholds a private-only claim from a NULL claim owner and shows it to the owner
+      if (WITHHELD.test(sql)) return Promise.resolve((args[1] === null ? [{ id: PRIV }] : []) as T[]);
+      return Promise.resolve([] as T[]);
+    },
+    tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db),
+  };
+  const { idea } = await import("./repo/ideas.ts");
+  const r = await idea(db, IDEA, { sub: who.sub, key: who.key }, claimOwner);
+  return { json: JSON.stringify(r), calls };
+}
+
+Deno.test("dossier: a refused caller's answer names no withheld claim in context_graph.links or hidden; page entries stay", async () => {
+  const r = await ideaAnswer(IMP, null);
+  assert(!r.json.includes(PRIV), "no private claim id anywhere in the answer");
+  assert(r.json.includes('"p1"'), "page-kind entries stay");
+  assertEquals(r.calls.filter((c) => WITHHELD.test(c.sql)).length, 1);
+});
+
+Deno.test("dossier: the owner still sees the claim in links and hidden", async () => {
+  const r = await ideaAnswer(id({}), A);
+  assertEquals((r.json.match(new RegExp(PRIV, "g")) ?? []).length, 2, "one link and one hidden entry");
+});
+
+Deno.test("dossier: the route binds the D2 subject in the withheld-claims read for every refused caller", async () => {
+  for (const [label, cfg, who] of REFUSED) {
+    const calls = await rig(cfg, who).idea();
+    // the rig's picked links / hidden are empty, so no claim ref is read: the read is skipped, never bound to the raw subject
+    assertEquals(calls.filter((c) => WITHHELD.test(c.sql) && c.args[1] !== null).length, 0, `${label}: never the raw subject`);
+  }
+});
+
+// T6 (tester attempt 1): the guard that keeps sever / erase on the internal view
+Deno.test("dependence: the privc guard `$3::text IS NOT NULL AND` stays, so a NULL viewer (sever / erase) is the internal view", async () => {
+  const l = (await Deno.readTextFile(new URL("./repo/lifecycle.ts", import.meta.url))).replace(/\r\n/g, "\n");
+  const i = l.indexOf("const OWNED_DEPENDENCE");
+  const body = l.slice(i, l.indexOf("export async function dependence(", i));
+  assert(/\$3::text IS NOT NULL AND d\.kind = 'claim_edge'\s+AND NOT \$\{claimIdVisibleTo/.test(body), "privc is false for a NULL $3");
+  assert(/\$3::text IS NOT NULL AND \(\s+\(d\.kind = 'document_link'/.test(body), "others is false for a NULL $3");
 });
