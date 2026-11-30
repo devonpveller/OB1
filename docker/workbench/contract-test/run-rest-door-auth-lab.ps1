@@ -318,6 +318,7 @@ SELECT json_build_object(
                   'workspace_users', 'workspace_impersonation', 'refinery_user_sources', 'idea_thought_archive', 'idea_wiki_archive',
                   'admin_audit', 'held_sources']))),
   'hasTranscript', EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.podcast_episodes') AND attname = 'transcript' AND NOT attisdropped),
+  'hasLastEpisode', EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.podcast_presenters') AND attname = 'last_episode_notes' AND NOT attisdropped),
   'has470', to_regclass('public.inlet_connections') IS NOT NULL,
   'settingKeys', (SELECT COALESCE(json_agg(json_build_object('key', key, 'tier', tier) ORDER BY key), '[]') FROM public.settings_keys),
   'allowed', (SELECT COALESCE(json_object_agg(d.rolname, json_build_object(

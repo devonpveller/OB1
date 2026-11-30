@@ -119,6 +119,25 @@ Deno.test({
         assert(prompts.length >= 1, `${kind}: the writer was given the material`);
       }
 
+      // FU1 (rwr-voices-last-episode): "notes from last episode" never carry an episode made from personal material into a later
+      // prompt. A's topic ran after A's idea, run, report and document with the same presenters; B's topic ran with A's presenter.
+      const bs = await svc.render({ request_id: w.requests.topicBShared });
+      assertEquals(bs.status, 202, JSON.stringify(bs.body));
+      let bsRow: Record<string, any> = {};
+      for (let i = 0; i < 120; i++) {
+        bsRow = (await rest(`podcast_render_requests?id=eq.${w.requests.topicBShared}&select=state,error`))[0];
+        if (bsRow.state === "done" || bsRow.state === "failed") break;
+        await new Promise((ok) => setTimeout(ok, 500));
+      }
+      assertEquals(bsRow.state, "done", `B's topic rendered: ${bsRow.error}`);
+      const chats = calls.filter((c) => c.path === "/v1/chat/completions");
+      assert(chats.length >= 6);
+      for (const c of chats) for (const [k, m] of Object.entries(w.markers)) assert(!c.system.includes(m), `a script prompt's cast block carries A's ${k} marker`);
+      const stored = await rest(`podcast_presenters?select=id,last_episode_notes`);
+      assert(Array.isArray(stored) && stored.length > 0, "slot 770 columns are readable");
+      for (const p of stored) for (const m of Object.values(w.markers)) assert(!String(p.last_episode_notes ?? "").includes(m), `presenter ${p.id} holds a marker as notes`);
+      assert(stored.some((p) => String(p.last_episode_notes ?? "").includes("Today we look at")), "A's topic episode did leave notes (the feature works for non-personal material)");
+
       // the gateway: every call carried a virtual key, nothing else was contacted
       assert(calls.length > 0 && calls.every((c) => /^Bearer sk-/.test(c.auth)), "every gateway call carries a LiteLLM virtual key");
       assert([...hosts].every((h) => h === new URL(gw.url).host || h === new URL(WB).host || h === new URL(REST).host), `only the lab's hosts were contacted: ${[...hosts].join(", ")}`);

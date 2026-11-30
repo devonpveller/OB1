@@ -212,3 +212,27 @@ Deno.test("voiceAndArchive: a private episode's title is in no log line (the lin
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }
 });
+
+// FU5 (review 1): the podcast registry and the workbench's KINDS both say which kinds are personal; the share disclosure uses the
+// workbench's, the renderer's privacy uses this one. They must agree for every kind, the room transcript included (the
+// workbench treats a request with no `source` as personal: repo/podcasts.ts). Reads the workbench's source: ignored where that
+// tree is not present (the podcast image's build context is this recipe only; the repo's own test run has both).
+Deno.test({
+  name: "FU5: the podcast registry and the workbench's kinds agree on which kinds are personal, for every kind",
+  ignore: !(await Deno.stat(new URL("../../../../docker/workbench/src/contracts/logic/episode_inputs.ts", import.meta.url)).then(() => true).catch(() => false)),
+  fn: async () => {
+    const src = await Deno.readTextFile(new URL("../../../../docker/workbench/src/contracts/logic/episode_inputs.ts", import.meta.url));
+    const wb = new Map([...src.matchAll(/\{ id: "([a-z]+)", personal: (true|false), available: (true|false) \}/g)].map((m) => [m[1], m[2] === "true"]));
+    assert(wb.size >= 6, `parsed the workbench's kinds: ${[...wb.keys()]}`);
+    wb.set("transcript", true); // a request with no `source`: the owner's own prompting, personal on the workbench side
+    assertEquals([...INPUT_KINDS.ids()].sort(), [...wb.keys()].sort(), "the same set of kinds on both sides");
+    for (const id of INPUT_KINDS.ids()) assertEquals(INPUT_KINDS.get(id)!.personal, wb.get(id), `${id}: personal agrees`);
+  },
+});
+
+Deno.test("notes from last episode: only the topic kind feeds them, and never a personal kind or the room transcript", () => {
+  const eligible = INPUT_KINDS.ids().filter((id) => INPUT_KINDS.get(id)!.notes !== undefined);
+  assertEquals(eligible, ["topic"]);
+  for (const id of eligible) assertEquals(INPUT_KINDS.get(id)!.personal, false);
+  assertEquals(INPUT_KINDS.get("transcript")!.notes, undefined);
+});

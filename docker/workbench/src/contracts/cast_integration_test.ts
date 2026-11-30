@@ -171,7 +171,7 @@ t("C2: Q12 - a profile linking a private source cannot be shared until the link 
   assertEquals(pv0.status, 200, pv0.text);
   assertEquals([pv0.json.shareable, pv0.json.already_shared, pv0.json.blocked_by.map((x: any) => [x.ref, x.label])], [false, false, [[PRIV, M.privTitle]]]);
   assert(pv0.json.would_share.some((x: any) => x.label === M.topic) && pv0.json.would_share[0].detail.includes("stance"), "lists the topic and the fields set");
-  assertEquals(pv0.json.never_shared, ["notes", "which of your teams it sits in"]);
+  assertEquals(pv0.json.never_shared, ["notes", "notes from last episode", "notes from the last daily digest", "which of your teams it sits in"]);
   assert(!JSON.stringify(pv0.json.would_share).includes(M.notes), "notes are never in what would be shared");
   // B: the preview of A's unshared row is the missing answer
   const bpv = await asB("GET", `/presenters/${W.presenter}/share-preview`);
@@ -777,6 +777,56 @@ Deno.test({
     await svc.arrayBuffer();
     assert(svc.status >= 400, `a service key has no cast: ${svc.status}`);
     assertEquals((await podcastCalls()).length, n);
+  },
+});
+
+Deno.test({
+  name: "C19: notes from the last daily digest (their own slot) - the owner sees them, nobody else sees anything of them, one Clear removes both slots and the digest's next prompt carries nothing of them (real PostgREST)",
+  ignore: ignore || !REST || !RECIPES, sanitizeOps: false, sanitizeResources: false,
+  fn: async () => {
+    await setup();
+    const storeMod = await import(`file://${RECIPES}/daily-digest/src/podcast/presenter-store.ts`);
+    const pres = await import(`file://${RECIPES}/daily-digest/src/podcast/presenters.ts`);
+    const store = new storeMod.PresenterStore("http://rest.invalid",
+      ((u: string | URL | Request, init?: RequestInit) => fetch(String(u).replace("http://rest.invalid/rest/v1", REST), init)) as typeof fetch);
+    const DM = `DIGESTNOTE-${RUN}-a91c`, GAP = `OPENGAP-${RUN}-77e2`, TM = `TOPICNOTE-${RUN}-3b50`;
+    const pr = await asA("POST", "/presenters", { name: `Digest Notes ${RUN}`, voice_id: W.voice });
+    assertEquals(pr.status, 201, pr.text);
+    const tm = await asA("POST", "/teams", { name: `digest-notes-team-${RUN}`, members: [pr.json.id] });
+    assertEquals(tm.status, 201, tm.text);
+    await sql(`UPDATE public.podcast_presenters SET shared = true, last_episode_notes = $2, last_episode_notes_at = now(), last_episode_id = 'ep-t',
+                      last_digest_notes = $3, last_digest_notes_at = now(), last_digest_id = 'ep-d' WHERE id = $1`,
+      [pr.json.id, `topic: ${TM}`, `digest: ${DM}. Still open from that episode: ${GAP}.`]);
+    // the owner sees both, each under its own field
+    const own = await asA("GET", `/presenters/${pr.json.id}`);
+    assertEquals(own.status, 200, own.text);
+    assert(own.json.last_digest_notes.includes(DM) && own.json.last_digest_notes.includes(GAP), "the owner reads the digest notes");
+    assert(own.json.last_digest_notes_at, "with their time");
+    assert(own.json.last_episode_notes.includes(TM));
+    // another person reads the SHARED presenter: nothing of either slot, in the row, the list, a count or an error
+    const other = await asB("GET", `/presenters/${pr.json.id}`);
+    assertEquals(other.status, 200, other.text);
+    assertEquals([other.json.last_digest_notes, other.json.last_digest_notes_at, other.json.last_episode_notes, other.json.last_episode_notes_at], [null, null, null, null]);
+    for (const path of ["/presenters?scope=shared", "/presenters?scope=mine"]) {
+      const l = await asB("GET", path);
+      assert(!l.text.includes(DM) && !l.text.includes(GAP) && !l.text.includes(TM), `${path}: B's list carries none of the notes`);
+    }
+    const bClear = await asB("PATCH", `/presenters/${pr.json.id}`, { last_episode_notes: "" });
+    assert(bClear.status >= 400 && !bClear.text.includes(DM), `B cannot clear A's notes: ${bClear.status}`);
+    assertEquals((await sql(`SELECT last_digest_notes FROM public.podcast_presenters WHERE id = $1`, [pr.json.id]))[0].last_digest_notes.includes(DM), true, "B's refused clear changed nothing");
+    // the digest's own read (the podcast store, forDigest) carries the notes, the open gap first; a plain read only the topic notes
+    const dig = pres.castBlock(await store.team(A, tm.json.id, { forDigest: true }));
+    assert(dig.includes(DM) && dig.includes(GAP) && dig.indexOf(DM) < dig.indexOf(TM), "the digest reads its notes first, then the topic's");
+    const plain = pres.castBlock(await store.team(A, tm.json.id));
+    assert(plain.includes(TM) && !plain.includes(DM) && !plain.includes(GAP), "any other reader never gets the digest slot");
+    // one Clear removes both slots; the next digest carries none of them
+    const clr = await asA("PATCH", `/presenters/${pr.json.id}`, { last_episode_notes: "" });
+    assertEquals(clr.status, 200, clr.text);
+    assertEquals([clr.json.last_digest_notes, clr.json.last_digest_notes_at, clr.json.last_episode_notes, clr.json.last_episode_notes_at], [null, null, null, null]);
+    const row = (await sql(`SELECT last_digest_notes, last_digest_notes_at, last_digest_id, last_episode_notes, last_episode_id FROM public.podcast_presenters WHERE id = $1`, [pr.json.id]))[0];
+    assertEquals([row.last_digest_notes, row.last_digest_notes_at, row.last_digest_id, row.last_episode_notes, row.last_episode_id], ["", null, null, "", null]);
+    const after = pres.castBlock(await store.team(A, tm.json.id, { forDigest: true }));
+    assert(!after.includes(DM) && !after.includes(GAP) && !after.includes(TM) && !after.includes("Notes from last episode"), "the next digest's prompt carries nothing of the cleared notes");
   },
 });
 

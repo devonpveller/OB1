@@ -16,6 +16,8 @@ let fake = createFake();
 let who: Who = "alice";
 let ids: Record<string, string> = {};
 const MARK_A = "ALPHA-PLANTED-9f3c", MARK_B = "BRAVO-PLANTED-71d2";
+const LAST_A = "ALPHA-LAST-4e1b", LAST_B = "BRAVO-LAST-c07a";
+const DIG_A = "ALPHA-DIGEST-5d21", GAP_A = "ALPHA-GAP-90ac", DIG_B = "BRAVO-DIGEST-e47f";
 
 function seed() {
   fake = createFake();
@@ -24,10 +26,10 @@ function seed() {
   ids.vMorgan = fake.seed.voice(A, { voice: "bm_george", speed: 1 });
   ids.vShared = fake.seed.voice(A, { voice: "af_bella", speed: 1.1 });
   ids.vBob = fake.seed.voice(B, { voice: "am_adam", speed: 1 });
-  ids.morgan = fake.seed.presenter(A, { name: "Morgan", role: "host", personality: "Calm and precise", backstory: `${MARK_A} a researcher`, voice_id: ids.vMorgan, notes: `${MARK_A} note: too formal last time`, grounded_in: [{ kind: "topic", ref: "retrieval", label: "retrieval" }, { kind: "source", ref: "s-1", label: "A private source of mine", private: true }] });
+  ids.morgan = fake.seed.presenter(A, { name: "Morgan", role: "host", personality: "Calm and precise", backstory: `${MARK_A} a researcher`, voice_id: ids.vMorgan, notes: `${MARK_A} note: too formal last time`, last_episode_notes: `In "Rates" you said: ${LAST_A} rates held`, last_episode_notes_at: "2026-11-27T09:30:00.000Z", last_digest_notes: `Digest: ${DIG_A} said hello. Still open from that episode: ${GAP_A}.`, last_digest_notes_at: "2026-11-28T06:00:00.000Z", grounded_in: [{ kind: "topic", ref: "retrieval", label: "retrieval" }, { kind: "source", ref: "s-1", label: "A private source of mine", private: true }] });
   ids.sam = fake.seed.presenter(A, { name: "Sam", role: "co-host", voice_id: ids.vShared });
   ids.alex = fake.seed.presenter(A, { name: "Alex", role: "guest", voice_id: ids.vShared });
-  ids.bobP = fake.seed.presenter(B, { name: "Bobbie", backstory: `${MARK_B} bob's`, voice_id: ids.vBob, notes: `${MARK_B} notes` });
+  ids.bobP = fake.seed.presenter(B, { name: "Bobbie", backstory: `${MARK_B} bob's`, voice_id: ids.vBob, notes: `${MARK_B} notes`, last_episode_notes: `${LAST_B} bob's episode`, last_episode_notes_at: "2026-11-27T09:30:00.000Z", last_digest_notes: `${DIG_B} bob's digest`, last_digest_notes_at: "2026-11-28T06:00:00.000Z" });
   ids.team = fake.seed.team(A, { name: "Morning team", members: [ids.morgan, ids.sam], user_seat: 1, description: "The daily two" });
   ids.bobTeam = fake.seed.team(B, { name: "Bob's team", members: [ids.bobP], user_seat: 0 });
   ids.fmt = fake.seed.format(A, { name: "Daily brief", team_id: ids.team, kind: "briefing", use_for: ["daily"], is_default: true, briefing: "Run through the points." });
@@ -307,6 +309,101 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await screen.findByTestId("saved");
     expect(fake.t.presenters.get(ids.morgan).notes).toBe("");
     expect(fake.t.presenters.get(ids.morgan).backstory).toMatch(/too formal last time/);
+  });
+  it("shows the notes from last episode as stored text with its date, and says so when there are none; the show side is described plainly", async () => {
+    await open();
+    await pick("Morgan");
+    const box = screen.getByTestId("last-episode");
+    expect(box.textContent).toMatch(/Notes from last episode/);
+    expect(within(box).getByTestId("last-episode-text").textContent).toBe(`In "Rates" you said: ${LAST_A} rates held`);
+    expect(box.textContent).toMatch(/27 Nov 2026|Nov 27, 2026|2026/);
+    expect(box.textContent).toMatch(/next episode/i);
+    expect(within(box).getByTestId("last-episode-clear")).toBeTruthy();
+    await pick("Sam");
+    expect(screen.getByTestId("last-episode-empty").textContent).toMatch(/none yet/i);
+    expect(screen.queryByTestId("last-episode-clear")).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+  it("Clear removes the notes with one write to this presenter, keeps an unsaved draft, and they stay gone after the list is read again", async () => {
+    await open();
+    await pick("Morgan");
+    type("Tone", "unsent tone");
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.queryByTestId("last-episode-text")).toBeNull());
+    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
+    expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("unsent tone");
+    expect(fake.t.presenters.get(ids.morgan).tone).not.toBe("unsent tone");
+    await pick("Sam"); await pick("Morgan");
+    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(LAST_A);
+  });
+  it("shows the notes from the last daily digest under their own label, with their date, owner-only wording and the same Clear", async () => {
+    await open();
+    await pick("Morgan");
+    const box = screen.getByTestId("last-episode");
+    expect(box.textContent).toMatch(/From the last daily digest/);
+    expect(within(box).getByTestId("last-digest-text").textContent).toBe(`Digest: ${DIG_A} said hello. Still open from that episode: ${GAP_A}.`);
+    expect(within(box).getByTestId("last-episode-text").textContent).toContain(LAST_A);
+    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/28 Nov 2026|Nov 28, 2026|2026/);
+    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/only you see this/i);
+    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/daily digest/i);
+    expect(within(box).getAllByTestId("last-episode-clear").length).toBe(1);
+    await pick("Sam");
+    expect(screen.queryByTestId("last-digest-text")).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+  it("one Clear removes both the topic notes and the digest notes with one write, and neither comes back after the list is read again", async () => {
+    await open();
+    await pick("Morgan");
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.queryByTestId("last-digest-text")).toBeNull());
+    expect(screen.queryByTestId("last-episode-text")).toBeNull();
+    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    expect(fake.t.presenters.get(ids.morgan).last_digest_notes).toBeNull();
+    expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
+    await pick("Sam"); await pick("Morgan");
+    expect(document.body.textContent).not.toContain(DIG_A);
+    expect(document.body.textContent).not.toContain(GAP_A);
+  });
+  it("a digest note alone (no topic notes) is shown and cleared too", async () => {
+    fake.t.presenters.get(ids.sam).last_digest_notes = `Digest only ${DIG_A}`;
+    fake.t.presenters.get(ids.sam).last_digest_notes_at = "2026-11-28T06:00:00.000Z";
+    await open();
+    await pick("Alex"); await pick("Sam");
+    expect(screen.getByTestId("last-digest-text").textContent).toContain("Digest only");
+    expect(screen.queryByTestId("last-episode-text")).toBeNull();
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await waitFor(() => expect(screen.queryByTestId("last-digest-text")).toBeNull());
+    expect(fake.t.presenters.get(ids.sam).last_digest_notes).toBeNull();
+  });
+  it("a Clear that fails says so in a sentence and the notes stay on screen", async () => {
+    await open();
+    await pick("Morgan");
+    fake.t.presenters.delete(ids.morgan);
+    fireEvent.click(screen.getByTestId("last-episode-clear"));
+    await screen.findByTestId("last-episode-error");
+    expect(screen.getByTestId("last-episode-error").textContent).toMatch(/not available/i);
+  });
+  it("the notes are the owner's alone: another person's screen never carries them, and a person switch drops them", async () => {
+    const view = render(<ToastProvider><Voices subject="u-alice" whoAnswered /></ToastProvider>);
+    await waitFor(() => expect(rowNames().length).toBe(3));
+    await pick("Morgan");
+    expect(document.body.textContent).toContain(LAST_A);
+    expect(document.body.textContent).not.toContain(LAST_B);
+    expect(document.body.textContent).toContain(DIG_A);
+    expect(document.body.textContent).not.toContain(DIG_B);
+    who = "bob";
+    resetState();
+    view.rerender(<ToastProvider><Voices subject="u-bob" whoAnswered /></ToastProvider>);
+    await waitFor(() => expect(rowNames()).toEqual(["Bobbie"]));
+    expect(document.body.textContent).not.toContain(LAST_A);
+    expect(document.body.textContent).toContain(LAST_B);
+    expect(document.body.textContent).not.toContain(DIG_A);
+    expect(document.body.textContent).not.toContain(GAP_A);
+    expect(document.body.textContent).toContain(DIG_B);
   });
   it("a new presenter gets its own voice link first, then the presenter; a failed presenter leaves no voice behind", async () => {
     await open();

@@ -158,7 +158,10 @@ ok(!(await ev(`!!document.querySelector('[data-testid=typed-confirm]')`)) && (aw
 await viewport(400, 800); await go("/cast");
 await overflow("400 px: presenters list");
 await clickRow("ALPHA Morgan"); await sleep(300); await overflow("400 px: a presenter open");
-await clickRow("ALPHA " + "Unbroken" + "x".repeat(200)); await sleep(300); await overflow("400 px: the longest presenter open");
+await clickRow("ALPHA " + "Unbroken" + "x".repeat(200)); await sleep(300);
+ok((await ev(`document.querySelector("[data-testid=last-episode-text]")?.textContent.length`)) === 400, "400 px: the 400-character note from last episode is on screen");
+ok((await ev(`document.querySelector("[data-testid=last-digest-text]")?.textContent.length`)) === 400, "400 px: the 400-character note from the last daily digest is on screen");
+await overflow("400 px: the longest presenter open");
 await tab("teams"); await overflow("400 px: teams list"); await clickRow("ALPHA Morning team"); await sleep(300); await overflow("400 px: a team open");
 await tab("formats"); await overflow("400 px: formats list"); await clickRow("ALPHA Daily brief"); await sleep(300); await overflow("400 px: a format open");
 await scheme("dark"); await axe("dark, 400 px, a format open"); await scheme("light");
