@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { commitGenerated, generatedChanges, isPersonNote, parseStatusZ } from "./compile-commit.mjs";
 
 const pexec = promisify(execFile);
+// git may still be running its detached `gc --auto` in the vault when a test ends (Linux: ENOTEMPTY on .git): retry the removal
+const cleanup = (d) => rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 const sh = (d, ...a) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" });
 function put(d, rel, text) {
   mkdirSync(dirname(join(d, rel)), { recursive: true });
@@ -77,7 +79,7 @@ test("the compile commit lists no note path and nothing outside what it generate
     const before = sh(d, "rev-parse", "HEAD");
     assert.equal((await commitGenerated(gitFor(d), d, "again")).committed, false);
     assert.equal(sh(d, "rev-parse", "HEAD"), before);
-  } finally { rmSync(d, { recursive: true, force: true }); }
+  } finally { cleanup(d); }
 });
 
 test("the RECOVERY commit is the same function: a recipe that wrote and threw leaves a person's note out", async () => {
@@ -90,7 +92,7 @@ test("the RECOVERY commit is the same function: a recipe that wrote and threw le
     assert.equal(r.committed, true);
     assert.deepEqual(headFiles(d), ["content/person/partial.md"]);
     assert.deepEqual(await generatedChanges(gitFor(d), d), [], "nothing generated is left dirty");
-  } finally { rmSync(d, { recursive: true, force: true }); }
+  } finally { cleanup(d); }
 });
 
 test("a staged untracking of an old ledger (ensureRepo's `git rm --cached`, file still on disk) is left staged and does not break the commit", async () => {
@@ -106,7 +108,7 @@ test("a staged untracking of an old ledger (ensureRepo's `git rm --cached`, file
     assert.equal(r.committed, true);
     assert.deepEqual(headFiles(d), ["content/person/ada.md"]);
     assert.deepEqual(staged(d), ["content/.unsynced-rows.json"], "the untracking stays staged");
-  } finally { rmSync(d, { recursive: true, force: true }); }
+  } finally { cleanup(d); }
 });
 
 test("the next pull --rebase (with --autostash) still succeeds while a person's note and a draft sit uncommitted", async () => {
@@ -134,7 +136,7 @@ test("the next pull --rebase (with --autostash) still succeeds while a person's 
     assert.match(readFileSync(join(d, "notes/notebooks/nb1/mine.md"), "utf8"), /uncommitted/);
     assert.match(readFileSync(join(d, "documents/bob.md"), "utf8"), /draft/);
     assert.deepEqual(headFiles(d), ["content/person/ada.md"]);
-  } finally { for (const x of [d, remote, other]) rmSync(x, { recursive: true, force: true }); }
+  } finally { for (const x of [d, remote, other]) cleanup(x); }
 });
 
 test("wiki-service.mjs: both compile commits go through commitGenerated; only the initial-repo commit still adds everything", () => {
