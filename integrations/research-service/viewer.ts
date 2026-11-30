@@ -122,12 +122,17 @@ export function sharedEvents(rows: Obj[]): Obj[] {
  *  subject. Anyone else is answered as if the job did not exist. */
 /* rw-p4b-sessions (operator 2026-10-30, option "Admins"): $4 = the actor is an admin, which only the
  *  workspace's key may assert (actorOf). An admin may act on a job a SERVICE owns (service:<caller>,
- *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not. */
+ *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not.
+ *  rw-research-run-steer: a run started from the Start dialog is a derived job with no prompt row; its owner is the person
+ *  its user-start hand-back names, read ONLY through public.run_started_by (slot 999 provisional: a table no app role reads;
+ *  the workbench's card calls the same function). 'mine' acts; 'other' never does - not the default subject, not an admin. */
 export const MAY_ACT_SQL =
   `WITH r AS (SELECT coalesce(root_job_id, id) AS root FROM research_jobs WHERE id = $1::uuid),
-        o AS (SELECT p.owner_sub FROM research_prompts p JOIN r ON p.job_id = r.root)
+        o AS (SELECT p.owner_sub FROM research_prompts p JOIN r ON p.job_id = r.root),
+        s AS (SELECT public.run_started_by(r.root, $2) AS st FROM r)
    SELECT EXISTS (SELECT 1 FROM r) AND CASE WHEN EXISTS (SELECT 1 FROM o)
                                             THEN EXISTS (SELECT 1 FROM o WHERE o.owner_sub = $2 OR ($4::boolean AND o.owner_sub LIKE 'service:%'))
+                                            WHEN (SELECT st FROM s) <> 'none' THEN (SELECT st FROM s) = 'mine'
                                             ELSE ($3 <> '' AND $2 = $3) END AS ok`;
 
 /**

@@ -58,7 +58,7 @@ Deno.test("the list asks the database for the identity seam's subject only, thro
   assertEquals((await listRuns(db, WHO, "active", 200)).runs.map((r) => r.id), ["a"]);
   assertEquals((await listRuns(db, WHO, "archived", 200)).runs.map((r) => r.id), ["b"]);
   // the ownership rule: prompt owner, the hand-back owner, or the ownerless default subject - and nothing else
-  assert(/p\.owner_sub = \$1/.test(OWN_RUNS_SQL) && /run_handbacks_of\(\$1\)/.test(OWN_RUNS_SQL) && /\$2::text = \$1/.test(OWN_RUNS_SQL));
+  assert(/p\.owner_sub = \$1/.test(OWN_RUNS_SQL) && /run_started_by\(j\.id, \$1\) = 'mine'/.test(OWN_RUNS_SQL) && !/EXISTS \(SELECT 1 FROM public\.run_handbacks_of/.test(OWN_RUNS_SQL) && /\$2::text = \$1/.test(OWN_RUNS_SQL));
   assert(/request_kind <> 'derived'/.test(OWN_RUNS_SQL), "an ownerless claim never takes a derived run");
   assert(!/FROM public\.research_run_views/.test(OWN_RUNS_SQL + src("repo/research_runs.ts")), "the table is reached through slot 640's functions only");
 });
@@ -175,7 +175,7 @@ Deno.test("review 2 R2: FOREIGN_JOB filters the whole WHERE, and a foreign card 
   const where = flat(OWN_RUNS_SQL.slice(OWN_RUNS_SQL.indexOf("WHERE j.parent_job_id IS NULL")));
   const rule = `AND NOT ${flat(FOREIGN_JOB("j", "$1", "$5"))}`;
   const at = where.indexOf(rule);
-  assert(at > where.indexOf("run_handbacks_of($1) hb WHERE hb.job_id = j.id)") && at > where.indexOf("p.owner_sub = $1"), "the rule comes after the prompt arm and the hand-back arm, over all of them");
+  assert(at > where.indexOf("run_started_by(j.id, $1)") && at > where.indexOf("p.owner_sub = $1"), "the rule comes after the prompt arm and the hand-back arm, over all of them");
   const own = { id: "r", status: "done", question: "q", topic: null, created_at: new Date(), finished_at: null, branches: 0, open_branches: 0, document: null, archived_at: null };
   const mk = (foreign: boolean) => {
     const db: Db = {
