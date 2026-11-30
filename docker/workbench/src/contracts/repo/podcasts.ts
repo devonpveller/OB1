@@ -157,7 +157,7 @@ async function cloudCall(db: Db, sql: string, args: unknown[], onRefused?: (code
       if (code !== "42883" && code !== "42501") throw e;
       await t.query("ROLLBACK TO SAVEPOINT cloud_tag");
       console.warn(`[podcasts] the cloud tag is not available (${code}): the share lists every input as unreachable from cloud`);
-      onRefused?.(String(code));
+      if (code === "42501") onRefused?.(code); // a refused grant is a failure to report; 42883 (slot absent) is not (see setShared)
       return null;
     }
   });
@@ -246,7 +246,7 @@ export async function setShared(db: Db, sub: string, id: string, shared: boolean
   // The unshare stands (taking visibility away is never held back), but a refused untag must not pass for success: the tags
   // this share added are still on the rows, against what the disclosure promised. Said after the unshare committed.
   if (untagRefused) {
-    throw new Conflict(`the episode is no longer shared, but the cloud tags it added could not be taken back (the cloud tag functions refused the call: ${untagRefused}); they stay on the inputs until the database grant is restored`, { code: "cloud-untag-failed" });
+    throw new Conflict(`the episode is no longer shared, but the cloud tags it added could not be taken back (the database refused the call to the cloud tag function: permission denied, ${untagRefused}); they stay on the inputs until the grant on it is restored`, { code: "cloud-untag-failed" });
   }
   return res;
 }

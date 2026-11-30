@@ -312,6 +312,10 @@ Deno.test("C5b every available kind's inputs appear in the cloud lists (a topic'
     for (const i of m.items) assert(pv.would_share.some((w) => w.type === i.type && w.id === i.id), `${k.id}: ${i.type} ${i.id} is in the cloud lists`);
     assertEquals(pv.cloud.will_tag + pv.cloud.already_cloud + pv.cloud.unreachable, pv.would_share.length, `${k.id}: every listed item is counted`);
     assert(!pv.text.includes("nothing private"), `${k.id}: the sentence does not say there is nothing`);
+    // (attempt 2, Check 14) the sentence must not contradict the lists: never "No input needs the cloud tag" while inputs are listed
+    assert(!pv.text.includes("No input needs"), `${k.id}: the sentence does not say no input needs the tag while it lists inputs: ${pv.text}`);
+    if (pv.cloud.will_tag > 0) assert(pv.text.includes("become cloud-readable"), `${k.id}: says the inputs become cloud-readable`);
+    else if (pv.cloud.already_cloud === 0) assert(pv.text.includes("None of these inputs can carry the cloud tag, so none is changed; they stay unreachable from cloud"), `${k.id}: says none can carry the tag: ${pv.text}`);
     walked.push(k.id);
   }
   assertEquals(walked.sort(), KINDS.filter((x) => x.available).map((x) => x.id).sort());
@@ -343,4 +347,38 @@ Deno.test("C12b a share with the same refusal keeps its behaviour: nothing tagge
   const { res } = await shareNow(fakeDb(s));
   assertEquals(res.shared, true);
   assertEquals(res.cloud_tagged, 3);
+});
+
+// C13 (attempt 2, Check 14): the sentence in every mix of the three lists, and for a room transcript (episode + transcript only)
+Deno.test("C13 the sentence agrees with the lists in every mix (all unreachable, all cloud, mixed, nothing)", async () => {
+  const { disclosureText } = await import("./logic/episode_inputs.ts");
+  const u = item("run", "r", "a run", "unreachable");
+  const c = item("idea", "i", "an idea", "cloud");
+  const p = item("idea", "j", "another idea", "private");
+  const allU = disclosureText("podcast", [u, item("transcript", "t", "tr", "unreachable")]);
+  assert(!allU.includes("No input needs") && allU.includes("None of these inputs can carry the cloud tag, so none is changed; they stay unreachable from cloud"), allU);
+  const allC = disclosureText("podcast", [c]);
+  assert(allC.includes("already cloud") && !allC.includes("None of these inputs can carry"), allC);
+  const mixed = disclosureText("podcast", [u, c]);
+  assert(mixed.includes("already cloud") && mixed.includes("cannot carry") || mixed.includes("Cannot carry"), mixed);
+  assert(!mixed.includes("No input needs the cloud tag: none is changed"), mixed);
+  assert(disclosureText("podcast", [u, p]).includes("become cloud-readable"));
+  assert(disclosureText("podcast", []).includes("No input needs the cloud tag"));
+});
+
+// C14 (attempt 2): slot 761 absent or reverted (42883) at unshare is a no-op, not a failure: nothing could have been recorded
+// (the record table goes with the functions), so there is nothing to take back and nothing to blame on a grant.
+Deno.test("C14 unshare with slot 761 absent answers 200 and unshared; only a refused grant (42501) is surfaced, and truthfully", async () => {
+  const s = base();
+  const db = fakeDb(s);
+  await shareNow(db);
+  s.absent = true;
+  const res = await setShared(db, A, E1, false, undefined);
+  assertEquals(res.shared, false);
+  assertEquals(res.cloud_untagged, 0);
+  assertEquals(s.eps[0].shared, false);
+  s.absent = false; s.denyUntag = true;
+  await setShared(db, A, E1, true, (await sharePreview(db, A, E1)).share_digest);
+  const err = await assertRejects(() => setShared(db, A, E1, false, undefined));
+  assert((err as Error).message.includes("permission denied") && !(err as Error).message.includes("42883"), (err as Error).message);
 });

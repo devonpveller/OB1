@@ -95,7 +95,13 @@ export function disclosureText(what: "podcast" | "discussion", items: Disclosure
     `By sharing this ${what}, you'll be sharing the following private information to the users who have access to this server: [${all}]`,
     will
       ? `Sharing also marks every input it was made from as cloud-readable: these inputs become cloud-readable and may be read by a cloud provider once one is used, and text already sent cannot be recalled: [${will}]`
-      : "No input needs the cloud tag: none is changed",
+      : !items.length
+        ? "No input needs the cloud tag: none is changed"
+        : !already
+          ? "None of these inputs can carry the cloud tag, so none is changed; they stay unreachable from cloud"
+          : !stuck
+            ? "No input needs the cloud tag: they are already cloud, none is changed"
+            : "No input needs the cloud tag changed: some are already cloud and the rest cannot carry it, so none is changed",
   ];
   if (already) parts.push(`Already cloud: [${already}]`);
   if (stuck) parts.push(`Cannot carry the cloud tag, so they stay unreachable from cloud: [${stuck}]`);
