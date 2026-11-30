@@ -124,6 +124,8 @@ Deno.test("dossier: the owner signed in binds their own subject on the private-s
   const graph = calls.filter((c) => /LIMIT 500/.test(c.sql) && /FROM public\.claim_sources cs/.test(c.sql));
   assertEquals(graph[0].args[1], A);
   assertEquals(calls.find((c) => IDEA_ROW.test(c.sql))!.args[1], A, "the idea row is the viewer's");
+  const report = calls.find((c) => /FROM public\.research_private_reports p/.test(c.sql))!;
+  assertEquals([report.args[1], report.args[2]], [A, A], "the report's claim count binds the D2 subject beside the owner");
 });
 
 Deno.test("dossier: every refused caller reads no private-store claim and binds a NULL claim owner, the idea row stays the viewer's", async () => {
@@ -136,6 +138,8 @@ Deno.test("dossier: every refused caller reads no private-store claim and binds 
     const graph = calls.filter((c) => /LIMIT 500/.test(c.sql) && /FROM public\.claim_sources cs/.test(c.sql));
     assertEquals(graph[0].args[1], null, `${label}: the context graph's claim owner is null`);
     assertEquals(calls.find((c) => IDEA_ROW.test(c.sql))!.args[1], who!.sub, `${label}: the idea row is the viewer's own`);
+    const report = calls.find((c) => /FROM public\.research_private_reports p/.test(c.sql))!;
+    assertEquals([report.args[1], report.args[2]], [who!.sub, null], `${label}: the report row is the viewer's, its claim count counts shared claims only`);
   }
 });
 
@@ -145,6 +149,7 @@ Deno.test("dossier: the route passes the D2 subject; idea() keeps the viewer's s
   const d = (await Deno.readTextFile(new URL("./repo/ideas.ts", import.meta.url))).replace(/\r\n/g, "\n");
   assert(d.includes("[sessionIds, dossierId, ideaId, claimOwner]"), "producedOf binds the claim owner");
   assert(d.includes("[ids, claimOwner]"), "contextGraph binds the claim owner");
+  assert(d.includes("[id, owner, claimOwner],"), "the report's claim count binds the claim owner");
   assert(d.includes("ownPrivateReportClaims(db, ideaId, claimOwner)"), "the private-store read takes the claim owner");
   assert(!/ownPrivateReportClaims\(db, ideaId, owner\)/.test(d), "no private-store read binds the raw owner");
   assert(d.includes("WHERE i.id = $1 AND i.owner_sub = $2`, [id, owner]"), "the idea row is the viewer's");
