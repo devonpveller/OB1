@@ -23,7 +23,7 @@
 import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { identityOf, type Identity, seamPath } from "./identity.ts";
-import { FORM_TEXT_MAX_CHARS, isUploadRoute } from "./body_limit.ts";
+import { FORM_TEXT_MAX_CHARS, isUploadPieceRoute, isUploadRoute } from "./body_limit.ts";
 import { formOf, multipartSizeOf } from "../util/multipart.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../documents/ownership.ts";
 
@@ -38,6 +38,8 @@ const textFieldsFor = (route: string) => PENDING_REFS.test(route) ? TEXT_FIELDS_
 const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 // the documents API's own URL prefixes are routes, not vault paths
 const ROUTE_PREFIX = /^\/workbench\/(?:documents|contract\/documents)(?=\/|$)/;
+// rwr-upload-sessions: the one route whose body is a file's bytes (see requestStrings)
+export const UPLOAD_PIECE = { test: isUploadPieceRoute }; // the route list lives in body_limit.ts (UPLOAD_PIECE_ROUTES)
 
 export { documentPathsIn };
 
@@ -68,6 +70,10 @@ async function requestStrings(c: Context): Promise<string[]> {
   for (const vs of Object.values(c.req.queries())) out.push(...vs);
   if (!MUTATING(c.req.method)) return out;
   const media = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  // rwr-upload-sessions: a piece of an upload is a file's raw bytes (up to 16 MB), streamed to the caller's own session
+  // and never read as a path or text by any route: exactly PUT .../uploads/<uuid>/pieces with application/octet-stream
+  // is not buffered here (its path and query above are still searched). Any other type there still gets the JSON rule.
+  if (c.req.method === "PUT" && media === "application/octet-stream" && UPLOAD_PIECE.test(route)) return out;
   const isForm = media === "multipart/form-data" || media === "application/x-www-form-urlencoded";
   // rw-body-size-stall (D2) + rw-upload-store-offthread: a form body is NEVER read as text (that decoded the whole file into
   // a string). Only its text fields (never a file part) are scanned, and only up to FORM_TEXT_MAX_CHARS of them.

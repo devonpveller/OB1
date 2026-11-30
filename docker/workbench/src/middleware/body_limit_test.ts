@@ -110,7 +110,7 @@ Deno.test("F3 parity: the viewer's own upload list and caps (workbench-proxy.mjs
   try { src = await Deno.readTextFile(new URL("../../../wiki-viewer/lib/workbench-proxy.mjs", import.meta.url)); } catch { return; } // no wiki-viewer beside the workbench (an image stage)
   const MB = 1024 * 1024;
   assertEquals(src.match(/^const MB = (.*);$/m)?.[1], "1024 * 1024");
-  const cap = /export function bodyCap\(path\) \{\s*return UPLOAD\.test\(path\) \? (\d+) \* MB : (\d+) \* MB;/.exec(src);
+  const cap = /export function bodyCap\(path, method = "", contentType = ""\) \{\s*if \(UPLOAD\.test\(path\) \|\| pieceUpload\(path, method, contentType\)\) return (\d+) \* MB;\s*return (\d+) \* MB;/.exec(src);
   assert(cap, "bodyCap has the expected shape");
   assertEquals(Number(cap![1]) * MB, VIEWER_UPLOAD_CAP);
   assertEquals(Number(cap![2]) * MB, VIEWER_CAP);

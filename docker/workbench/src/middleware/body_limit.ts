@@ -19,6 +19,8 @@
 // The cap is on the BODY bytes of a write (POST, PUT, PATCH, DELETE, anything but GET/HEAD/OPTIONS); a read has none.
 import type { Context, Next } from "hono";
 import { seamPath } from "./identity.ts";
+import { uploadLimits } from "../uploads/limits.ts";
+import { drainBody } from "../uploads/drain.ts";
 
 export const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -40,6 +42,15 @@ export const UPLOAD_ROUTES: RegExp[] = [
   /^\/workbench\/sources\/[^/]+\/replace-from-upload\/?$/,
 ];
 
+// rwr-upload-sessions: the ONE route whose body is a piece of a large upload (raw bytes, application/octet-stream, about 8 MB).
+// Its cap is the upload limits' piece cap (UPLOAD_MAX_PIECE_BYTES, 16 MiB default), not the 4 MiB general one and not the
+// 32 MiB multipart one; the owner scope does not read it as text, and the route streams it to the session's own file.
+// Exact and case-sensitive: the lower-case uuid the server issued, nothing before or after.
+export const UPLOAD_PIECE_ROUTES: RegExp[] = [
+  /^\/workbench\/contract\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/pieces$/,
+];
+export const isUploadPieceRoute = (route: string) => UPLOAD_PIECE_ROUTES.some((r) => r.test(route));
+
 const MUTATING = (m: string) => !["GET", "HEAD", "OPTIONS"].includes(m);
 
 function envBytes(name: string, dflt: number): number {
@@ -49,8 +60,11 @@ function envBytes(name: string, dflt: number): number {
 export const maxBodyBytes = () => envBytes("WORKBENCH_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES);
 export const maxUploadBytes = () => envBytes("WORKBENCH_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES);
 
-export function capFor(route: string, contentType: string): number {
+export function capFor(route: string, contentType: string, method = ""): number {
   const media = contentType.split(";")[0].trim().toLowerCase();
+  // the piece cap is for PUT of application/octet-stream on the exact piece path, and nothing else (the owner scope's exemption is
+  // the same three conditions): a POST, PATCH or DELETE there keeps the general cap and is read like any other body
+  if (method === "PUT" && media === "application/octet-stream" && isUploadPieceRoute(route)) return uploadLimits().maxPieceBytes;
   return media === "multipart/form-data" && isUploadRoute(route) ? maxUploadBytes() : maxBodyBytes();
 }
 
@@ -68,14 +82,18 @@ function warnUnreadable(route: string, bytes: number, e: unknown) {
 export function bodyLimit() {
   return async (c: Context, next: Next) => {
     if (!MUTATING(c.req.method)) return await next();
-    const cap = capFor(seamPath(c), c.req.header("content-type") ?? "");
+    const cap = capFor(seamPath(c), c.req.header("content-type") ?? "", c.req.method);
     const declared = c.req.header("content-length");
     // A length is trusted ONLY when the body is framed by it. With a Transfer-Encoding header the server frames the body by
     // the encoding and still hands the app a Content-Length (`Content-Length: 10` + `Transfer-Encoding: chunked` let 64 MiB
     // through, tester attempt 1 D1), so then the header means nothing: the stream is counted.
     if (declared !== undefined && /^\s*\d+\s*$/.test(declared) && c.req.header("transfer-encoding") === undefined) {
       // the server frames the body by this length, so it cannot carry more than it says
-      if (Number(declared) > cap) return tooLarge(c, cap);
+      if (Number(declared) > cap) {
+        // a piece over its cap: read (bounded) and drop the body first, so the client reads the 413 and not a reset (D1)
+        if (c.req.method === "PUT" && isUploadPieceRoute(seamPath(c))) await drainBody(c.req.raw.body, cap + 1024 * 1024);
+        return tooLarge(c, cap);
+      }
       return await next();
     }
     // no usable length (chunked, or a length that does not frame it): count as it arrives, stop at the cap, and hand the

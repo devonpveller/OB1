@@ -469,6 +469,8 @@ try {
   # cleanup_integration_test.ts exercises them in run-workspace-tests.ps1) - the same five paths, counted here
   # rwr-research-start-api: POST /workbench/research and /workbench/research/preview (one operation each; dredd-hooks.js
   # isResearchStart skips exactly these two - they act through the research service, which this lab does not run)
+  # rwr-upload-sessions (fix round 2, D9): nothing of /uploads is skipped by the hooks any more (their by-id transactions are seeded and run),
+  # so no term for it below; the six operations count as run
   $hookSkipped = @($docJson.paths.PSObject.Properties | Where-Object { $_.Name -match '/sessions/\{id\}/(steer|cancel)$' -or
     $_.Name -match '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' -or
     $_.Name -match '/cleanup/dismissals/\{id\}$' -or  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
