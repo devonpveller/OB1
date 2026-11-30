@@ -18,7 +18,7 @@ export const DOC_TABS: TabDef[] = [
   { id: "export", label: "Export", will: "Download the document as PDF, Word or Markdown, with the citation check." },
 ];
 
-export function InThisDoc({ tabs = DOC_TABS }: { tabs?: TabDef[] }) {
+export function InThisDoc({ tabs = DOC_TABS, panels, badges }: { tabs?: TabDef[]; panels?: Partial<Record<TabId, ReactNode>>; badges?: Partial<Record<TabId, number | null>> }) {
   const [on, setOn] = useState<TabId>(tabs[0].id);
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const move = (e: KeyboardEvent, i: number) => {
@@ -37,11 +37,11 @@ export function InThisDoc({ tabs = DOC_TABS }: { tabs?: TabDef[] }) {
         {tabs.map((t, i) => (
           <button key={t.id} type="button" role="tab" id={`dt-${t.id}`} aria-selected={t.id === cur.id} aria-controls={`dp-${t.id}`}
             tabIndex={t.id === cur.id ? 0 : -1} className={"tab" + (t.id === cur.id ? " tabon" : "")} data-testid={`dtab-${t.id}`}
-            ref={(el) => { refs.current[t.id] = el; }} onClick={() => setOn(t.id)} onKeyDown={(e) => move(e, i)}>{t.label}</button>
+            ref={(el) => { refs.current[t.id] = el; }} onClick={() => setOn(t.id)} onKeyDown={(e) => move(e, i)}>{t.label}{badges?.[t.id] ? <>{" "}<span className="count" data-testid={`dbadge-${t.id}`}>{badges[t.id]}</span></> : null}</button>
         ))}
       </div>
       <div role="tabpanel" id={`dp-${cur.id}`} aria-labelledby={`dt-${cur.id}`} tabIndex={0} className="doc-panel" data-testid={`dpanel-${cur.id}`}>
-        {cur.panel ?? (
+        {panels?.[cur.id] ?? cur.panel ?? (
           <>
             <p className="soon-line">{cur.label} is not built yet.</p>
             <p className="meta">{cur.will} It arrives in a later step; nothing here needs your attention now.</p>
