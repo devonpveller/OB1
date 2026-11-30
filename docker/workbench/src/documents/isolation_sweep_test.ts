@@ -297,6 +297,20 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assertEquals(castF.status, 201, castF.text);
   const bCast = { castVoice: String(castV.json.id), castPresenter: String(castP.json.id), castTeamId: String(castT.json.id), castFormat: String(castF.json.id) };
   console.log("sweep: B's cast planted (a voice, a presenter with stance / notes / a topic, a team, a format)");
+  // rwr-doc-changes-api (slot 790): B's proposed change on B's own document - a title, a proposed text and a comment on a part, each a
+  // marker, none shared. A must see none of it (by id, in a list, a count or an error) and A's calls must change none of it.
+  const chMk = { title: `ChangeTitleSecret${rnd()}`, text: `ChangeTextSecret${rnd()}`, comment: `ChangeCommentSecret${rnd()}` };
+  const bChangeMade = await wb("POST", "/workbench/documents/changes", {
+    path: bPath, title: chMk.title, proposed_text: `${await Deno.readTextFile(`${VAULT}/${bPath}`)}
+${chMk.text}
+`, origin_kind: "chat", origin_ref: "sweep",
+  }, B);
+  assertEquals(bChangeMade.status, 201, bChangeMade.text);
+  const bChange: string = bChangeMade.json.id;
+  const bChangePart: string = bChangeMade.json.parts_list[0].id;
+  assertEquals((await wb("POST", `/workbench/documents/changes/${bChange}/decide`, { part_id: bChangePart, comment: chMk.comment }, B)).status, 200);
+  const bChangeBefore = await sql(`SELECT c.state, c.title, c.part_count, p.decision, p.comment, p.new_text FROM public.document_changes c JOIN public.document_change_parts p ON p.change_id = c.id WHERE c.id = $1::uuid ORDER BY p.idx`, [bChange]);
+  console.log("sweep: B's proposed change planted (a title, a proposed text, a comment on its part)");
   // rw-settings-store: B's own settings - B's team as B's podcast.team (so the podTeam marker covers it) and a
   // refinery dormancy. No route names an owner: A must never read them, and A's calls must not change them.
   const bSet = await wb("PUT", "/workbench/settings/podcast.team", { value: pod.team }, B);
@@ -513,6 +527,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     ...(bIntake.add ? { intakeUrl: intakeMk.url, intakeAdd: bIntake.add } : {}), ...(bUpload ? { uploadName: uploadMk.name, uploadBytes: uploadMk.bytes, uploadId: bUpload } : {}), ...(bIntake.import ? { intakeFile: intakeMk.file, intakeImport: bIntake.import } : {}),
     podPresenter: pod.presenter, podRequest: pod.request, podTurn: pod.turn, podTeam: pod.team, podRequestId: podReq.json.id,
     castStance: castMk.stance, castNotes: castMk.notes, castTopic: castMk.topic, castTeam: castMk.team, castBriefing: castMk.briefing, ...bCast,
+    changeTitle: chMk.title, changeText: chMk.text, changeComment: chMk.comment, changeId: bChange, changePartId: bChangePart,
     ...(steerPlanted ? { step: "sweepstep" } : {}), ...(adminSteer && !aIsAdmin ? { adminSteer, adminStep: "sweepsvc" } : {}),
     heldId: bHeld,
     exportSecret, leadSecret, ...Object.fromEntries(bExports.map((id, i) => [`export${i}`, id])),
@@ -559,7 +574,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   // 1. TEMPLATED: B's ids and paths in every parameter, query and body field (the request gate)
   const LIFECYCLE_IRREVERSIBLE = ["/workbench/documents/delete-forever", "/workbench/documents/empty-trash"];
   let lifecycleTrashCalls = 0;
-  const ids = [bPath, bTrashed, bRefinery, bJob, bHeld, bRefId, bHeldRef, ...bExports, bRoom, bSessRoom, ...bCleanup, ...Object.values(bIntake), bLinked, pv.pvSource, pv.pvClaim, pv.pvJob, ...Object.values(bCast), bUpload].filter(Boolean);
+  const ids = [bPath, bTrashed, bRefinery, bJob, bHeld, bRefId, bHeldRef, ...bExports, bRoom, bSessRoom, ...bCleanup, ...Object.values(bIntake), bLinked, pv.pvSource, pv.pvClaim, pv.pvJob, ...Object.values(bCast), bUpload, bChange, bChangePart].filter(Boolean);
   const query = (v: string) => new URLSearchParams({
     path: bPath, ref: bPath, from: bPath, id: v, idea_id: bRefinery, refinery_id: bRefinery, job_id: bJob,
     source_id: bHeld || v, kind: "user_document", holder_kind: "user_document", format: "md", limit: "500", q: "fixture",
@@ -822,6 +837,11 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   }
   // B's document is B's: unchanged by A's calls, and B still reads it
   assertEquals(await Deno.readTextFile(`${VAULT}/${bPath}`), before, "user A's calls left B's document unchanged");
+  assertEquals(await sql(`SELECT c.state, c.title, c.part_count, p.decision, p.comment, p.new_text FROM public.document_changes c JOIN public.document_change_parts p ON p.change_id = c.id WHERE c.id = $1::uuid ORDER BY p.idx`, [bChange]),
+    bChangeBefore, "user A's calls left B's proposed change (state, parts, decisions, comment) as it was: not decided, merged or discarded");
+  const bChangeRead = await wb("GET", `/workbench/documents/changes/${bChange}`, undefined, B);
+  assert(bChangeRead.status === 200 && bChangeRead.text.includes(chMk.title) && bChangeRead.text.includes(chMk.comment), `B still reads its own change: ${bChangeRead.status}`);
+  console.log("sweep: B's proposed change unchanged by A's calls; B still reads it");
   assertEquals(await heldSnap(), bHeldBefore, "user A's calls left B's held source (title, url, text, revision, chunks) byte-identical");
   const bHeldJobs = await wb("GET", "/workbench/contract/jobs?kinds=held&limit=500", undefined, B);
   assert(bHeldJobs.json.jobs?.some((j: any) => j.id === bHeld && j.detail?.title === M.heldTitle), `B still lists its own held source: ${bHeldJobs.status}`);
