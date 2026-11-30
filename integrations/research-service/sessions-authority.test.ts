@@ -48,6 +48,15 @@ Deno.test("P4b actorOf: any other key naming an actor or an admin is refused 403
   assert("error" in r && r.status === 400, JSON.stringify(r));
 });
 
+Deno.test("rw-research-run-steer MAY_ACT_SQL: a started or private-inlet run is its owner's alone (run_owned_by), and a non-owner of a private run never acts", () => {
+  const q = MAY_ACT_SQL.replace(/\s+/g, " ");
+  assert(q.includes("public.run_owned_by(r.root, $2)"), q);
+  assert(q.includes("= 'mine'"), "owned by someone: only the owner acts");
+  assert(q.includes("public.run_private_to_other(r.root, $2) AS pv") && q.includes("AND NOT (SELECT pv FROM s)"), "a private run is acted on by its owner alone, whatever the prompt rows say");
+  assert(q.indexOf("run_owned_by") < q.indexOf("ELSE ($3 <> '' AND $2 = $3)"), "the ownerless default-subject arm comes last");
+  assert(q.includes("$4::boolean AND o.owner_sub LIKE 'service:%'"), "the admin clause is still tied to a service owner");
+});
+
 Deno.test("P4b MAY_ACT_SQL: an admin acts on a service's job only; a user's job stays owner-only", () => {
   assert(MAY_ACT_SQL.includes("$4"), "the admin flag is a bound parameter");
   // the admin clause is tied to a service owner, never to any owner

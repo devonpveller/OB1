@@ -93,6 +93,12 @@ export const PRIVATE_RESEARCH_OF_OTHER = (j: string, sub: string, key: string) =
      OR (${j}.inlet_ref ->> 'kind' = 'refinery' AND ${FOREIGN_IDEA(`${j}.inlet_ref ->> 'id'`, sub)})
      OR ${FOREIGN_DOC(`${j}.inlet_ref ->> 'id'`, sub, key)})`;
 
+// rw-research-run-steer: the run (its ROOT) is another person's private research - the job-level arms above, or a hand-back of an idea /
+// document / Gmail / Google activity / brainstorm inlet owned by someone else (run_private_to_other, slot 780). ONE predicate for every
+// read that names, lists or opens a run: option A says a non-owner cannot tell it exists. No admin exemption.
+export const PRIVATE_RUN_OF_OTHER = (j: string, sub: string, key: string) =>
+  `(${PRIVATE_RESEARCH_OF_OTHER(j, sub, key)} OR public.run_private_to_other(${ROOT(j)}, ${sub}))`;
+
 export const FOREIGN_JOB = (j: string, sub: string, key: string, adminSees = false) =>
   `(EXISTS (SELECT 1 FROM public.research_prompts own_p WHERE own_p.job_id IN (${j}.id, ${ROOT(j)}) AND own_p.owner_sub <> ${sub}
              AND NOT (own_p.owner_sub LIKE 'service:%' AND ${SERVICE_PROMPT_SHARED(j, sub)}))

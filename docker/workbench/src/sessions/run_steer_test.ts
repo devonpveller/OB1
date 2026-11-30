@@ -8,7 +8,9 @@ import { session } from "../contracts/repo/sessions.ts";
 import { FOREIGN_JOB, PRIVATE_RESEARCH_OF_OTHER } from "../documents/ownership.ts";
 import { mayActOn, ownsSession } from "./cards.ts";
 import { card, flow, sessions } from "./repo.ts";
-import { MAY_ACT_SQL } from "../../../../integrations/research-service/viewer.ts";
+import { jobs } from "../contracts/repo/sessions.ts";
+import { timeline } from "../contracts/repo/knowledge.ts";
+import { sessionCoverage } from "../contracts/repo/trust.ts";
 
 const flat = (s: string) => s.replace(/\s+/g, " ");
 const alice = { sub: "alice" }, bob = { sub: "bob" }, prof = { sub: "prof" }, admin = { sub: "boss" };
@@ -36,14 +38,6 @@ Deno.test("ownsSession: the starter owns a started run; the default subject does
   assertEquals(ownsSession(null, prof, "prof", "none"), true);
   assertEquals(ownsSession(null, prof, "prof"), true);
   assertEquals(ownsSession("alice", alice, "prof", "other"), true);
-});
-
-Deno.test("the research service's MAY_ACT_SQL reads the owner of a started run through run_started_by, before the ownerless rule", () => {
-  const q = flat(MAY_ACT_SQL);
-  assert(q.includes("public.run_started_by("), q);
-  assert(q.includes("= 'mine'"), "a started run is acted on by its starter only");
-  assert(q.indexOf("run_started_by") < q.indexOf("ELSE ($3 <> '' AND $2 = $3)"), "the ownerless default-subject arm comes last");
-  assert(q.includes("$4::boolean AND o.owner_sub LIKE 'service:%'"), "the admin clause is still tied to a service owner");
 });
 
 Deno.test("PRIVATE_RESEARCH_OF_OTHER is the idea / document part of FOREIGN_JOB (one rule, not a copy)", () => {
@@ -74,11 +68,11 @@ function fakeDb(o: { foreign?: boolean; privateOther?: boolean; started?: string
   return { db, seen };
 }
 
-Deno.test("the card's job read asks run_started_by and run_private_to_other, once, for the viewer", async () => {
+Deno.test("the card's job read asks run_owned_by and run_private_to_other, once, for the viewer", async () => {
   const f = fakeDb({});
   await card(f.db, "j1", { sub: "alice", key: "alice" } as never, "").catch(() => null);
   const job = f.seen.find((s) => s.includes("AS foreign_")) ?? "";
-  assert(job.includes("public.run_started_by(coalesce(j.root_job_id, j.id), $2) AS started"), job);
+  assert(job.includes("public.run_owned_by(coalesce(j.root_job_id, j.id), $2) AS started"), job);
   assert(job.includes("AS private_other") && job.includes("public.run_private_to_other("), job);
   assert(job.includes(flat(PRIVATE_RESEARCH_OF_OTHER("j", "$2", "$3"))), "the document / idea arms are the shared rule");
 });
@@ -111,4 +105,43 @@ Deno.test("slot 780: run_private_to_other covers idea, document, gmail, google_a
   assert(sql.includes("h.inlet_kind IN ('idea', 'document', 'gmail', 'google_activity', 'brainstorm')"), sql);
   assert(sql.includes("h.purpose NOT IN ('digest-article', 'digest-gap')"), "digest research is general knowledge");
   assert(!/'chat'/.test(sql.slice(sql.indexOf("run_private_to_other(p_job UUID"))), "a chat-started run stays shared research");
+});
+
+// every read that names or lists a run id carries the private rule (option A: a non-owner cannot tell a private run exists)
+function recorder() {
+  const seen: string[] = [];
+  const db: Db = { query: <T>(sql: string) => { seen.push(flat(sql)); return Promise.resolve([] as T[]); }, tx: (fn) => fn(db) };
+  return { db, seen };
+}
+const PRIV_ARM = "public.run_private_to_other(";
+
+Deno.test("S21 the session list filters private runs IN SQL, before LIMIT (a short or empty page is a signal)", async () => {
+  const r = recorder();
+  await sessions(r.db, "running", 1, { sub: "bob", key: "bob" } as never, "");
+  const q = r.seen.find((x) => x.includes("WHERE j.parent_job_id IS NULL")) ?? "";
+  assert(q.includes(PRIV_ARM) && q.includes(flat(PRIVATE_RESEARCH_OF_OTHER("j", "$3", "$4"))), q);
+  assert(q.indexOf(PRIV_ARM) < q.indexOf("LIMIT $2"), "the private rule comes before LIMIT");
+});
+
+Deno.test("S22 GET /jobs (contract_jobs), GET /timeline and GET /sessions/{id}/coverage carry the private rule", async () => {
+  const j = recorder();
+  await jobs(j.db, null, ["research"], 50, { sub: "bob", key: "bob" } as never);
+  const jq = j.seen.find((x) => x.includes("FROM public.research_jobs j")) ?? "";
+  assert(jq.includes(PRIV_ARM) && jq.indexOf(PRIV_ARM) < jq.indexOf("LIMIT $2"), jq);
+  const t = recorder();
+  await timeline(t.db, null, null, null, 50, null, { sub: "bob", key: "bob" } as never);
+  const tq = t.seen.find((x) => x.includes("session_started")) ?? "";
+  assertEquals(tq.split(PRIV_ARM).length - 1, 2, "both session_started and session_finished are filtered");
+  const c = recorder();
+  await sessionCoverage(c.db, crypto.randomUUID(), { sub: "bob", key: "bob" });
+  const cq = c.seen.find((x) => x.includes("research_jobs")) ?? "";
+  assert(cq.includes(PRIV_ARM) || cq.includes(flat(PRIVATE_RESEARCH_OF_OTHER("j", "$2", "$3"))), cq);
+});
+
+Deno.test("S24 a non-owner's card of a private run says can_act false, so steer and cancel answer the missing-id 404", async () => {
+  Deno.env.set("WORKSPACE_DEFAULT_SUB", "prof"); // the ownerless rule WOULD let prof act
+  const f = fakeDb({ privateOther: true, started: "none" });
+  const l = await card(f.db, "j1", { sub: "prof", key: "prof" } as never, "");
+  assertEquals(l?.card.can_act, false, "even where the ownerless rule would let the default subject act");
+  assertEquals(l?.privateOther, true);
 });

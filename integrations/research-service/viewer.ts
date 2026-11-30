@@ -124,13 +124,13 @@ export function sharedEvents(rows: Obj[]): Obj[] {
  *  workspace's key may assert (actorOf). An admin may act on a job a SERVICE owns (service:<caller>,
  *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not.
  *  rw-research-run-steer: a run started from the Start dialog is a derived job with no prompt row; its owner is the person
- *  its user-start hand-back names, read ONLY through public.run_started_by (slot 780: a table no app role reads;
+ *  its user-start hand-back names, read ONLY through public.run_owned_by (and a private run of someone else's inlet is never acted on: run_private_to_other) (slot 780: a table no app role reads;
  *  the workbench's card calls the same function). 'mine' acts; 'other' never does - not the default subject, not an admin. */
 export const MAY_ACT_SQL =
   `WITH r AS (SELECT coalesce(root_job_id, id) AS root FROM research_jobs WHERE id = $1::uuid),
         o AS (SELECT p.owner_sub FROM research_prompts p JOIN r ON p.job_id = r.root),
-        s AS (SELECT public.run_started_by(r.root, $2) AS st FROM r)
-   SELECT EXISTS (SELECT 1 FROM r) AND CASE WHEN EXISTS (SELECT 1 FROM o)
+        s AS (SELECT public.run_owned_by(r.root, $2) AS st, public.run_private_to_other(r.root, $2) AS pv FROM r)
+   SELECT EXISTS (SELECT 1 FROM r) AND NOT (SELECT pv FROM s) AND CASE WHEN EXISTS (SELECT 1 FROM o)
                                             THEN EXISTS (SELECT 1 FROM o WHERE o.owner_sub = $2 OR ($4::boolean AND o.owner_sub LIKE 'service:%'))
                                             WHEN (SELECT st FROM s) <> 'none' THEN (SELECT st FROM s) = 'mine'
                                             ELSE ($3 <> '' AND $2 = $3) END AS ok`;

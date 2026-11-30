@@ -13,7 +13,7 @@
 // session is 404 (FOREIGN_JOB, documents/ownership.ts), another user's document is 404 (ownedPath),
 // and a document lists only the subject's own sessions. Nothing here reads a caller-supplied user.
 import type { Db } from "../db.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, type Viewer } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, PRIVATE_RUN_OF_OTHER, type Viewer } from "../../documents/ownership.ts";
 import { hubContext } from "../../documents/hub.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
@@ -213,7 +213,7 @@ function gapsOf(v: unknown): string[] {
 // rule and the steer-text rule) - never the stored j.anchor copy and never a raw .query column.
 const JOB_COLS = (who: string, key: string, admin: boolean, viewer: Who, actor: string) => `
   j.id::text AS id, j.status, j.created_at,
-  ${FOREIGN_JOB("j", who, key, admin)} AS others,
+  (${FOREIGN_JOB("j", who, key, admin)} OR ${PRIVATE_RUN_OF_OTHER("j", who, key)}) AS others,
   j.result -> 'needs_status' AS needs_status, j.result -> 'gaps' AS gaps,
   COALESCE(j.topic_estimate, r.topic_estimate) AS topic_estimate,
   (j.parent_job_id IS NOT NULL) AS is_branch,
