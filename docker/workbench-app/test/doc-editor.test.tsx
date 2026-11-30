@@ -345,7 +345,7 @@ describe("the In this doc tab strip", () => {
     const strip = screen.getByTestId("in-this-doc");
     expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]);
     expect(DOC_TABS.length).toBe(7);
-    for (const t of DOC_TABS.filter((x) => x.id !== "references" && x.id !== "coverage")) { // References is built (rwr-doc-refs, test/doc-refs.test.tsx); Coverage is built (rwr-doc-coverage, test/coverage.test.tsx)
+    for (const t of DOC_TABS.filter((x) => x.id !== "references" && x.id !== "coverage" && x.id !== "topics")) { // References is built (rwr-doc-refs, test/doc-refs.test.tsx); Coverage is built (rwr-doc-coverage, test/coverage.test.tsx); Topics is built (rwr-doc-topics, test/topics.test.tsx)
       fireEvent.click(within(strip).getByRole("tab", { name: t.label }));
       const panel = within(strip).getByRole("tabpanel");
       expect(panel.textContent).toMatch(new RegExp(`${t.label} is not built yet`));
