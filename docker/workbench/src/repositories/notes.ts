@@ -7,7 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
-import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteFileSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
+import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, ownTaggedSlugs, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
@@ -55,19 +55,29 @@ function notesRel(notePath: string): string {
 // every hand-written link — the operator's "3 nodes local, 2 fullscreen"
 // inconsistency (2026-08-28). Unresolvable targets are kept raw: harmless to
 // the graph (no matching node) and self-healing if the page appears later.
-async function resolveLinks(rawLinks: string[]): Promise<string[]> {
+async function resolveLinks(rawLinks: string[], authorSub?: string | null): Promise<string[]> {
   const raws = rawLinks.filter((l) => typeof l === "string" && l.length > 0).slice(0, 200);
   if (!raws.length) return [];
   const esc = (s: string) => s.replace(/([\\%_])/g, "\\$1");
+  // rw-note-slug-owner round 1 (D3): a structured note's slug ends in its writer's tag, so a link also reaches the LINKING
+  // writer's own tagged note (never another writer's: only this writer's tag is matched); resolveLinkSlug makes the pick.
+  // D-TAG (c) + F-T4: the tag is per (writer, notebook, link text). The database returns every slug shaped <raw>-<8 chars> (plus
+  // exact and legacy); ownTaggedSlugs keeps the ones whose suffix is the linking writer's tag for THAT candidate's own notebook.
+  // No key or no writer = none own (only exact and legacy apply).
+  const key = config.noteOwnerKey;
   const rows = await query<{ raw: string; slug: string }>(
-    `SELECT DISTINCT ON (t.raw) t.raw, w.slug
+    `SELECT t.raw, w.slug
        FROM unnest($1::text[], $2::text[]) AS t(raw, pat)
-       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat
-      ORDER BY t.raw, (w.slug = t.raw) DESC, length(w.slug) ASC`,
+       JOIN wiki_pages w ON w.slug = t.raw OR w.slug LIKE '%/' || t.pat OR w.slug LIKE 'content/notebooks/%/' || t.pat || '-________'
+      ORDER BY t.raw, length(w.slug) ASC`,
     [raws, raws.map(esc)],
   );
-  const map = new Map(rows.map((r) => [r.raw, r.slug]));
-  return raws.map((r) => map.get(r) ?? r);
+  const by = new Map<string, string[]>();
+  for (const r of rows) by.set(r.raw, [...(by.get(r.raw) ?? []), r.slug]);
+  return await Promise.all(raws.map(async (r) => {
+    const slugs = by.get(r) ?? [];
+    return resolveLinkSlug(r, slugs, await ownTaggedSlugs(authorSub, r, slugs, key));
+  }));
 }
 
 // rw-private-report-claims-fix round 2 (A1): `authorSub` is the subject who wrote the note (the PUT's verified
@@ -81,7 +91,7 @@ async function resolveLinks(rawLinks: string[]): Promise<string[]> {
 async function syncNoteRow(rel: string, content: string, authorSub?: string | null, strict = false): Promise<void> {
   try {
     const { slug, title, body, tags, rawLinks } = parseNoteRow(rel, content);
-    const links = await resolveLinks(rawLinks);
+    const links = await resolveLinks(rawLinks, authorSub);
     await query(
       `WITH who AS (SELECT set_config('ob.page_author', $6, true) AS a)
        INSERT INTO wiki_pages (slug, page_class, title, body, tags, links, updated_at)
@@ -188,7 +198,7 @@ export async function writeStructuredNote(input: {
   // text, any user's claim): a title that slugifies to the notebook's own slug (any case or punctuation) is stored at
   // <nb>/<nb>-note instead. Decided from the slugs alone, never from the content, so the same request is stored at the
   // same path whatever its text - the hub shape can never answer differently for another user's sentence.
-  const fileSlug = structuredNoteFileSlug(nbSlug, slugifyNotebook(input.title) || "note");
+  const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || "note", input.authorSub ?? "", config.noteOwnerKey);
   // rw-note-write-guard (3): a name whose slug makes a file name the OS rejects is refused 422 first, before any check
   // or write, from the slugs alone (the same answer for every user).
   assertNoteNamesFit(nbSlug, fileSlug);

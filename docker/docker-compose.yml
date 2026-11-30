@@ -1519,6 +1519,9 @@ services:
       PORT: "8000"
       # the viewer's /workbench forwarder injects this as X-Brain-Key; reuse MCP_ACCESS_KEY.
       WORKBENCH_KEY: ${MCP_ACCESS_KEY}
+      # rw-note-slug-owner D-TAG (c): the DEDICATED HMAC key of a structured note's writer tag. Never rotate it, never reuse
+      # WORKBENCH_KEY. SHIPPED INERT: blank = POST /workbench/notes answers 503 and names this variable.
+      NOTE_OWNER_KEY: ${NOTE_OWNER_KEY:-}
       # research-workbench P3a: the D5 admission gate's debunked / credibility reopen paths score
       # a returning URL with the research service's D15 model (one implementation). Unset or
       # unreachable = "score unavailable", and those paths refuse (P0's behaviour).
