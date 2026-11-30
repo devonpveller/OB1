@@ -114,4 +114,9 @@ reviewed-upstream: b44c4ea0f2d9c47858eefb6df382ebe97ba80502
 # screen_verdict in run-wiki-guarded-lab.ps1 (round 1's, already reviewed as b44c4ea; defeb8a's own diff names no
 # screen_verdict) and this file's own b44c4ea entry; nothing of the list above changes.
 reviewed-upstream: defeb8a02c439af9c8c73b6c4f3ac8387e028ae2
+# rwr-upload-sessions in the V4 integration (2026-11-30): reviewed. Not upstream - the fork's own work/rwr-upload-sessions (33c07f4)
+# merged into work/v4-int (the merge's second parent). The hits are uploads/sessions.ts and uploads_integration_test.ts CALLING the
+# intake module through deps.intake (fileType, target, insertJob, run) and asserting metadata.intake.upload; the item's tester and
+# reviewer (review 1 OK) read them. It changes no intake file, column, schema or role of the list above.
+reviewed-upstream: 33c07f4774ff8b7fc672fd6f2d72ab04c9874e9a
 ```
