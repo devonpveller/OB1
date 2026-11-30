@@ -22,13 +22,26 @@ import { FX } from "../schemas/fixtures.ts";
 import { EX } from "../schemas/examples.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send, wire } from "./http.ts";
 import { requireIdea } from "../repo/ideas.ts";
-import { identityOf } from "../../middleware/identity.ts";
+import { identityOf, seamIdentity } from "../../middleware/identity.ts";
+import { privateEligible, privateViewConfig } from "../../identity/private_view.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../../documents/ownership.ts";
 
 const T = ["retrieval contract (appendix)"];
 
 async function visible(deps: ContractDeps) {
   return evidenceVisibleStates(await deps.registry.entries("source_states"));
+}
+
+// rw-private-claim-d2: whose private-only claims a shared read may include. Rule D2 (identity/private_view.ts): only the
+// identity the seam resolved, signed in as itself (or the default identity with sign-in off) - never the raw subject, so an
+// admin impersonating the owner, an on-behalf caller (openbrain-mcp, Open WebUI), a service or no seam gets null: the
+// non-owner's answer, which says nothing about whether a private claim exists.
+function claimOwnerOf(deps: ContractDeps) {
+  const cfg = deps.privateView ?? privateViewConfig();
+  return (c: Parameters<typeof seamIdentity>[0]): string | null => {
+    const who = seamIdentity(c);
+    return privateEligible(who, cfg) ? who!.sub : null;
+  };
 }
 
 export function registerAppendix(app: ContractApp, deps: ContractDeps) {
@@ -39,6 +52,7 @@ export function registerAppendix(app: ContractApp, deps: ContractDeps) {
 }
 
 function registerSourceReads(app: ContractApp, deps: ContractDeps) {
+  const claimOwner = claimOwnerOf(deps);
   op(app, createRoute({
     method: "get", path: `${PREFIX}/references/{id}`, operationId: "reference", tags: T,
     summary: "reference(id, version?) - a reference record read at its pin (P2a), or a source in any lifecycle state, typed",
@@ -125,7 +139,7 @@ function registerSourceReads(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(Quality, EX.quality, "factors and score, version-stamped"), ...errors },
   }), async (c) => {
     try {
-      const r = await src.quality(deps.db, deps.registry, c.req.valid("param").id, parseMetadataFilter(c.req.valid("query").metadata_filter), await identityOf(c));
+      const r = await src.quality(deps.db, deps.registry, c.req.valid("param").id, parseMetadataFilter(c.req.valid("query").metadata_filter), await identityOf(c), claimOwner(c));
       if (!r) return c.json({ error: "no source with this id" }, 404);
       return send(c, Quality, r);
     } catch (e) {
@@ -135,6 +149,7 @@ function registerSourceReads(app: ContractApp, deps: ContractDeps) {
 }
 
 function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
+  const claimOwner = claimOwnerOf(deps);
   op(app, createRoute({
     method: "get", path: `${PREFIX}/neighbours`, operationId: "neighbours", tags: T,
     summary: "neighbours(id, kinds[], depth, limit) - the page graph around a page", "x-appendix-call": "neighbours",
@@ -153,7 +168,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const depth = Math.min(5, Math.max(1, Number(q.depth ?? 2) || 2));
       return send(c, Neighbours, await kn.neighbours(deps.db, q.id.replace(/^\/+|\/+$/g, ""), depth,
-        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), (await identityOf(c)).sub));
+        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -178,7 +193,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
         thread_id: q.thread_id || null, source_id: q.source_id || null, synthesis_id: q.synthesis_id || null,
         status: q.status || null, q: q.q || null, limit: parseLimit(q.limit, 50, 200),
         evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter),
-        owner: (await identityOf(c)).sub,
+        owner: claimOwner(c),
       }));
     } catch (e) {
       return fail(c, e);
@@ -208,7 +223,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       // browser must not keep it in its HTTP cache (the URL is the same for whoever signs in next)
       const res = send(c, Search, await kn.search(deps.db, {
         q: q.q.trim(), kinds: parseList(q.kinds), refinery_id: refinery || null, limit: parseLimit(q.limit, 25, 50),
-        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner,
+        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner, claimOwner: claimOwner(c),
       }));
       if (res.status < 300) res.headers.set("Cache-Control", "no-store, private");
       return res;
@@ -232,7 +247,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
     try {
       const q = c.req.valid("query");
       return send(c, Timeline, await kn.timeline(deps.db, q.from || null, q.to || null, q.source_id || null,
-        parseLimit(q.limit, 100, 500), parseMetadataFilter(q.metadata_filter), await identityOf(c)));
+        parseLimit(q.limit, 100, 500), parseMetadataFilter(q.metadata_filter), await identityOf(c), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }

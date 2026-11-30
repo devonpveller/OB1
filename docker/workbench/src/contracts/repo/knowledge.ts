@@ -277,6 +277,9 @@ export interface SearchQuery {
   filter: MetadataFilter;
   /** the caller's subject, for cited_by (the caller's own documents only); absent = cited_by is null */
   owner?: string | null;
+  /** rw-private-claim-d2: whose private-only claims the claim hits may include - the D2 subject (identity/private_view.ts),
+   *  or null for none. When the key is ABSENT the claim hits fall back to owner/viewer (link candidates, documents/candidates.ts). */
+  claimOwner?: string | null;
   /** who reads claims as their own when `owner` is absent (cited_by stays off): link candidates pass the caller */
   viewer?: string | null;
 }
@@ -385,7 +388,7 @@ export async function search(db: Db, s: SearchQuery) {
          FROM public.claims c WHERE c.text ILIKE '%' || $1 || '%' AND ($3::jsonb IS NULL OR c.metadata @> $3::jsonb)
           AND ${claimVisibleTo("c", "$4")}
         ORDER BY c.confidence DESC LIMIT $2`,
-      [s.q, s.limit, mf, s.owner ?? s.viewer ?? null],
+      [s.q, s.limit, mf, "claimOwner" in s ? s.claimOwner ?? null : s.owner ?? s.viewer ?? null],
     ));
   }
   if (want("source")) {
@@ -441,7 +444,8 @@ async function searchHeld(db: Db, q: string, refineryId: string, limit: number, 
 // `who`: the caller (rw-p2b-workspace round 2, F3): a session started from the workspace shows its
 // typed prompt to its owner only, as sessions() does; rw-p4b-sessions round 3: and a steer's text only to
 // its actor and to who may act on the session (OWN_QUERY's one rule, contracts/repo/sessions.ts).
-export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" }) {
+export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
+  claimOwner: string | null = null) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
   const events = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
     `SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
@@ -455,14 +459,14 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
          FROM public.research_jobs j WHERE j.finished_at IS NOT NULL
        UNION ALL
        SELECT c.created_at, 'claim_created', c.id::text, left(c.text, 120), NULL FROM public.claims c
-        WHERE ${claimVisibleTo("c", "$5")}
+        WHERE ${claimVisibleTo("c", "$7")}
        UNION ALL
        SELECT te.created_at, 'trail', te.source_id::text, te.kind, te.source_id FROM public.source_trail_events te
      ) e
      WHERE ($1::timestamptz IS NULL OR e.at >= $1) AND ($2::timestamptz IS NULL OR e.at <= $2)
        AND ($3::uuid IS NULL OR e.sid = $3)
      ORDER BY e.at DESC LIMIT $4`,
-    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub],
+    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner],
   );
   return {
     from, to,
