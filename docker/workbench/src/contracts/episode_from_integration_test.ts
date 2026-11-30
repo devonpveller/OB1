@@ -222,7 +222,9 @@ t("E6: a topic is shared knowledge: B may make an episode from it; a person's no
   const r = await asB("POST", "/podcasts/requests", { team_id: W.teamb, title: "Topic ep", from: { kind: "topic", id: W.topic } });
   assertEquals(r.status, 202, r.text);
   const row = (await sql<{ input: any }>(`SELECT input FROM public.podcast_render_requests WHERE id = $1`, [r.json.id]))[0];
-  assertEquals(row.input.source.items, [], "a topic holds nothing private to list");
+  // a topic holds nothing private, but its wiki page is the input: recorded as an item that stays unreachable from cloud
+  // (rwr-episode-cloud-tag: listed, never omitted; wiki_pages has no column to carry the tag)
+  assertEquals(row.input.source.items.map((i: any) => [i.type, i.id, i.marker]), [["topic", W.topic, "unreachable"]]);
   assert(row.input.source.text.includes(TOPIC_TEXT));
   const note = await asA("POST", "/podcasts/requests", { team_id: W.teama, title: "n", from: { kind: "topic", id: W.note } });
   assertEquals(note.status, 404, "a note is not a topic, not even A's own");
