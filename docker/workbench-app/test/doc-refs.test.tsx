@@ -532,7 +532,7 @@ describe("house rules", () => {
   });
   it("only the References tab changed in the shared tab bar: the other tabs are still placeholders", async () => {
     await openDoc();
-    fireEvent.click(screen.getByTestId("dtab-topics"));
-    expect(screen.getByTestId("dpanel-topics").textContent).toMatch(/Topics is not built yet/);
+    fireEvent.click(screen.getByTestId("dtab-refine"));
+    expect(screen.getByTestId("dpanel-refine").textContent).toMatch(/Refine is not built yet/);
   });
 });

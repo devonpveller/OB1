@@ -44,7 +44,7 @@ export async function readGaps(path: string): Promise<GapList> {
   return { gaps: data.gaps, total: Number.isFinite(+data.total) ? +data.total : data.gaps.length, counts: { open: +c.open || 0, researching: +c.researching || 0, covered: +c.covered || 0, dismissed: +c.dismissed || 0 } };
 }
 
-export async function addGap(path: string, text: string, origin: "user" | "selection" | "research"): Promise<Gap> {
+export async function addGap(path: string, text: string, origin: "user" | "selection" | "research" | "topic"): Promise<Gap> {
   const { data } = await api<any>("POST", "/workbench/contract/gaps", { path, text, origin });
   if (!isGap(data)) throw new Error("unexpected answer");
   return data;
