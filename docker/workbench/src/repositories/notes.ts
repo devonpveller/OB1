@@ -7,6 +7,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 // @ts-ignore — plain .mjs from the /recipes bind-mount.
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
+import { putNote } from "../util/note-put.ts";
 import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, structuredNoteFileSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
@@ -134,47 +135,12 @@ export async function writeNote(
   ifMatch?: string | null,
   opts?: { commit?: boolean; author?: string; authorSub?: string | null },
 ): Promise<{ hash: string } | { conflict: true; current: string }> {
-  const rel = notesRel(notePath);
-  // rw-note-door-guard: a PUT is a save door like the structured one. With the verified writer named, the note is
-  // checked BEFORE the vault file is written and again at the row write; a refusal puts the path back as it was and
-  // throws StructuredNoteRefused (422 / 503), which the route answers - never a 200 over a refused row.
-  if (opts?.authorSub != null) {
-    const authorSub = opts.authorSub;
-    return await withPathLock(rel, async () => {
-      const had = await vaultExists(rel);
-      const before = had ? await vaultRead(rel) : null;
-      if (ifMatch != null && before !== null) {
-        const current = await sha256(before);
-        if (current !== ifMatch) return { conflict: true as const, current };
-      }
-      const row = parseNoteRow(rel, content);
-      await writeGuardedStructuredNote({
-        views: structuredNoteViews({ slug: row.slug, title: row.title, body: row.body }, content),
-        ask: askNoteRefused(authorSub),
-        askAtWrite: askNoteRefused(authorSub),
-        writeFile: async () => { await vaultWrite(rel, content); },
-        writeRow: () => syncNoteRow(rel, content, authorSub, true),
-        undoFile: async () => {
-          if (!(await vaultExists(rel)) || (await vaultRead(rel)) !== content) return; // not ours any more: leave it
-          if (before !== null) await vaultWrite(rel, before);
-          else await vaultDelete(rel);
-        },
-      });
-      if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
-      return { hash: await sha256(content) };
-    });
-  }
-  if (ifMatch != null && (await vaultExists(rel))) {
-    const current = await sha256(await vaultRead(rel));
-    if (current !== ifMatch) return { conflict: true, current };
-  }
-  await vaultWrite(rel, content);
-  await syncNoteRow(rel, content, opts?.authorSub);
-// Working-draft model (P4.7): autosave writes WITHOUT committing; only an
-  // explicit commit (Done / "commit now") records a git revision — authored by
-  // the Authelia user. The compile catches any still-uncommitted notes.
-  if (opts?.commit) await vaultCommitPath(rel, `notes: edit ${rel}`, opts.author);
-  return { hash: await sha256(content) };
+  // rw-note-door-guard: the PUT door's sequence lives in util/note-put.ts (testable without the database); here it gets
+  // the real vault, row sync and refusal question.
+  return await putNote(
+    { exists: vaultExists, read: vaultRead, write: vaultWrite, del: vaultDelete, commitPath: vaultCommitPath, sha256, ask: askNoteRefused, syncRow: syncNoteRow },
+    notesRel(notePath), content, ifMatch, opts,
+  );
 }
 
 // rw-570-hub-note-scope R5: the structured-note check (util/structured-note-check.ts) asks the database this - the
