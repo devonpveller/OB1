@@ -338,12 +338,14 @@ export type PickerResultsProps = {
   /** wraps a row's content in the screen's own link (the screen decides where a hit goes); the private marker is
    *  drawn by the picker beside it, never handed to the screen */
   open: (item: PickerItem, content: ReactNode) => ReactNode;
+  /** an optional control drawn BESIDE a row (the Save buttons): it is given the item and decides for itself whether it applies */
+  extra?: (item: PickerItem) => ReactNode;
   /** prefix for the empty / failed lines' test ids: `${testId}-none`, `${testId}-failed` */
   testId?: string;
   debounceMs?: number;
 };
 
-export function PickerResults({ query, scope = LIB, limit, label, open, testId = "picker-results", debounceMs = 0 }: PickerResultsProps) {
+export function PickerResults({ query, scope = LIB, limit, label, open, extra, testId = "picker-results", debounceMs = 0 }: PickerResultsProps) {
   const found = useLibrarySearch(query, scope, { limit, debounceMs });
   const q = query.trim();
   if (q.length < MIN_QUERY) return null;
@@ -364,6 +366,7 @@ export function PickerResults({ query, scope = LIB, limit, label, open, testId =
             </>)}
             {/* the picker's own marker, BESIDE what the screen renders: a screen cannot drop it (rwr-picker-r2 F2) */}
             <PrivateTag item={i} testId="private-tag" />
+            {extra?.(i)}
           </li>
         );
       })}

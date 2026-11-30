@@ -10,11 +10,13 @@
 //   GET  /__db                            the to-place rows (all owners), both accounts, and the planted ids
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
+import { createSavedFake } from "./saved-fake.mjs";
 import { createLibraryFake, SRC, SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } from "./library-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const docs = createFake();
 const lib = createLibraryFake({ docs });
+const saved = createSavedFake();
 let mode = "alice";
 let log = [];
 
@@ -32,7 +34,7 @@ http.createServer((req, res) => {
       return json({ pending: lib.pendingRows(), accounts: { alice: lib.account("alice"), bob: lib.account("bob") },
         ids: { SRC: Array.from({ length: 12 }, (_, i) => SRC(i + 1)), SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } });
     }
-    if (p === "/__reset") { docs.reset(); lib.reset(); log = []; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -51,7 +53,7 @@ http.createServer((req, res) => {
     if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
     if (p === "/workbench/contract/library/recent") return json({ sources: [], total: 0 });
     if (p === "/workbench/contract/library/waiting-claims") return json({ claims: [], total: 0 });
-    const r = lib.handle(mode, req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
+    const r = lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status, r.headers);
     json({ error: "not found" }, 404);
   });
