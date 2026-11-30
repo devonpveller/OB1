@@ -312,7 +312,7 @@ export async function chunkContext(
 interface CredRow { family: string | null; score: number | null; is_primary: boolean | null; basis: string | null; kind: string | null; total: number | null; model: string }
 interface QSourceRow { source_id: string; title: string; url: string | null; family: string | null; relation: string; amount: number | null; claim: string | null }
 
-export async function quality(db: Db, reg: RegistryReader, id: string, f: MetadataFilter, who: Viewer) {
+export async function quality(db: Db, reg: RegistryReader, id: string, f: MetadataFilter, who: Viewer, claimOwner: string | null = null) {
   const s = await getSource(db, id, f);
   const userTerm = termDef((await reg.entry("credibility_terms", "user_provided"))?.definition);
   if (!s) {
@@ -355,7 +355,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             AND ($2::jsonb IS NULL OR cl.metadata @> $2::jsonb) AND ${claimVisibleTo("cl", "$3")}
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type IN ('states', 'corroborates')`,
-    [id, mf, who.sub],
+    [id, mf, claimOwner],
   );
   const contradicted = await db.query<QSourceRow>(
     `SELECT DISTINCT ON (o.id) o.id AS source_id, o.title, o.url, oc.family,
@@ -382,7 +382,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type <> 'contradicts'`,
-    [id, mf, who.sub],
+    [id, mf, claimOwner],
   );
   // attempt 4 (tester near-miss: a history row's labels were served verbatim, so a writer could put any
   // text there): claim_kind is served only when it is a claim_kinds registry key, model_version only
