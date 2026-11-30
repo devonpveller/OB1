@@ -28,9 +28,16 @@ export function kindEntry(id: string): InputKindEntry | undefined {
   return KINDS.find((k) => k.id === id);
 }
 
-/** The marker an item carries: `private` = only its owner can see it today; `cloud` = derived through a cloud route
- *  (none exists yet; the marker is here so the list is complete the day one does). */
-export type ItemMarker = "private" | "cloud";
+/** The marker an item carries at the share step (rwr-episode-cloud-tag; decision 2026-11-22, revised):
+ *  `private`     = it can carry the cloud tag and does not yet: sharing tags it (metadata.share = "cloud");
+ *  `cloud`       = already tagged cloud: sharing leaves it alone (and unsharing never removes it);
+ *  `unreachable` = this kind of record has no column to carry the tag (or no such row of the owner): it stays unreachable
+ *                  from cloud. Listed, never dropped. A request records its items as `private`; the share step recomputes. */
+export type ItemMarker = "private" | "cloud" | "unreachable";
+
+/** The kinds of item whose row carries a metadata column and so can be tagged. Everything else is `unreachable`. */
+export const CLOUD_TAGGABLE: readonly string[] = ["idea", "report", "claim"];
+export const isCloudTaggable = (type: string): boolean => CLOUD_TAGGABLE.includes(type);
 
 /** One thing that would become visible to other users if the episode were shared. */
 export interface DisclosureItem {
@@ -74,10 +81,32 @@ export function parseFrom(raw: unknown): FromRef {
   return { kind: o.kind, id: o.id.trim() };
 }
 
-/** The sentence the owner reads before sharing (the operator's words, decision 2026-11-22). */
+/** The sentence the owner reads before sharing: the operator's words (decision 2026-11-22) with the list in it, then what
+ *  the cloud tag does. Every item is listed; the ones to be tagged, the ones already cloud and the ones that cannot carry the
+ *  tag are each named in full. */
 export function disclosureText(what: "podcast" | "discussion", items: DisclosureItem[]): string {
-  const list = items.length ? items.map((i) => `${i.type}: ${i.label}${i.marker === "cloud" ? " (cloud-derived)" : ""}`).join("; ") : "nothing private";
-  return `By sharing this ${what}, you'll be sharing the following private information to the users who have access to this server: [${list}]`;
+  const name = (i: DisclosureItem) => `${i.type}: ${i.label}`;
+  const all = items.length ? items.map(name).join("; ") : "nothing private";
+  const by = (m: ItemMarker) => items.filter((i) => i.marker === m).map(name).join("; ");
+  const will = by("private");
+  const already = by("cloud");
+  const stuck = by("unreachable");
+  const parts = [
+    `By sharing this ${what}, you'll be sharing the following private information to the users who have access to this server: [${all}]`,
+    will
+      ? `Sharing also marks every input it was made from as cloud-readable: these inputs become cloud-readable and may be read by a cloud provider once one is used, and text already sent cannot be recalled: [${will}]`
+      : !items.length
+        ? "No input needs the cloud tag: none is changed"
+        : !already
+          ? "None of these inputs can carry the cloud tag, so none is changed; they stay unreachable from cloud"
+          : !stuck
+            ? "No input needs the cloud tag: they are already cloud, none is changed"
+            : "No input needs the cloud tag changed: some are already cloud and the rest cannot carry it, so none is changed",
+  ];
+  if (already) parts.push(`Already cloud: [${already}]`);
+  if (stuck) parts.push(`Cannot carry the cloud tag, so they stay unreachable from cloud: [${stuck}]`);
+  parts.push("Unsharing removes only the cloud tags this share added, never one you set elsewhere, and it cannot recall anything already sent to a cloud provider");
+  return `${parts.join(". ")}.`;
 }
 
 /** A fingerprint of exactly the list the owner was shown. Confirming sends it back; a list that has changed since
@@ -96,7 +125,7 @@ export function itemsOf(input: unknown): DisclosureItem[] {
   const out: DisclosureItem[] = [];
   for (const r of raw) {
     const o = r as Record<string, unknown>;
-    if (o && typeof o.type === "string" && typeof o.id === "string" && typeof o.label === "string" && (o.marker === "private" || o.marker === "cloud")) {
+    if (o && typeof o.type === "string" && typeof o.id === "string" && typeof o.label === "string" && (o.marker === "private" || o.marker === "cloud" || o.marker === "unreachable")) {
       out.push({ type: o.type, id: o.id, label: o.label, marker: o.marker });
     }
   }

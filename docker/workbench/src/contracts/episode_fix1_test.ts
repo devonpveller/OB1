@@ -162,13 +162,13 @@ Deno.test("X2 a non-owner can neither preview, share nor unshare: one NotFound a
   assertEquals(eps[0].shared, true);
 });
 
-Deno.test("X3 the episode itself is in the list for a personal kind; a topic lists nothing private; X4 the request's items are in it", async () => {
+Deno.test("X3 the episode itself is in the list for a personal kind; a topic lists only its page (unreachable from cloud, no episode item); X4 the request's items are in it", async () => {
   const { db } = shareDb([], [{ id: R1, requester: A, input: ideaInput(2) }]);
   const e = { id: E1, title: "Ep", shared: false, request_id: R1 };
   assertEquals((await disclosureItems(db, A, e)).map((i: DisclosureItem) => i.type), ["episode", "idea", "claim", "claim"]);
-  const t = shareDb([], [{ id: R1, requester: A, input: { source: { kind: "topic", id: "x", title: "t", text: "x", items: [] } } }]);
-  assertEquals(await disclosureItems(t.db, A, e), []);
-  assert(disclosureText("podcast", []).endsWith("[nothing private]"));
+  const t = shareDb([], [{ id: R1, requester: A, input: { source: { kind: "topic", id: "x", title: "t", text: "x", items: [{ type: "topic", id: "x", label: "t", marker: "unreachable" }] } } }]);
+  assertEquals((await disclosureItems(t.db, A, e)).map((i: DisclosureItem) => [i.type, i.marker]), [["topic", "unreachable"]]);
+  assert(disclosureText("podcast", []).includes("[nothing private]"));
 });
 
 Deno.test("X1 the idea resolver reads only the caller's own idea: another user's reads as missing", async () => {

@@ -34,16 +34,17 @@ Deno.test("parseFrom: a kind of the registry and one id; anything else is a 400,
   }
 });
 
-Deno.test("the disclosure sentence is the operator's words with the list in it; an empty list says nothing private", () => {
-  const items: DisclosureItem[] = [item("idea", "i1", "My idea"), item("claim", "c1", "A claim\nover two lines", "cloud")];
-  assertEquals(
-    disclosureText("podcast", items),
-    "By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [idea: My idea; claim: A claim over two lines (cloud-derived)]",
-  );
-  assertEquals(
-    disclosureText("podcast", []),
-    "By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [nothing private]",
-  );
+Deno.test("the disclosure sentence is the operator's words with the list in it, then what the cloud tag does; an empty list says nothing private", () => {
+  const items: DisclosureItem[] = [item("idea", "i1", "My idea"), item("claim", "c1", "A claim\nover two lines", "cloud"), item("run", "j1", "A run", "unreachable")];
+  const t = disclosureText("podcast", items);
+  assert(t.startsWith("By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [idea: My idea; claim: A claim over two lines; run: A run]"));
+  assert(t.includes("these inputs become cloud-readable") && t.includes("[idea: My idea]"), "the to-tag list");
+  assert(t.includes("Already cloud: [claim: A claim over two lines]"));
+  assert(t.includes("stay unreachable from cloud: [run: A run]"));
+  assert(t.includes("Unsharing removes only the cloud tags this share added"));
+  const none = disclosureText("podcast", []);
+  assert(none.startsWith("By sharing this podcast, you'll be sharing the following private information to the users who have access to this server: [nothing private]"));
+  assert(none.includes("No input needs the cloud tag"));
   assertEquals(disclosureText("discussion", []).startsWith("By sharing this discussion, "), true);
 });
 
