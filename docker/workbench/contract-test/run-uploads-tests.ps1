@@ -289,9 +289,9 @@ try {
   if (-not $Red) {
     Write-Host '[5a3] pieces through the viewer''s REAL forwarder on REAL Node (rw-upload-inflight-cap B1; S1 whole 16 MiB pieces, S2 two people stalling with a length, S3 chunked = the old U12)'
     $fwdN = "$P-fwd"
-    $null = Dk run -d --name $fwdN --label $label --network $net --network-alias $fwdN -v "$(Join-Path $dockerDir 'wiki-viewer/lib'):/vw:ro" -v "$(Join-Path $ct 'fwd-lab'):/fw:ro" `
-      -e "WORKBENCH_URL=http://$P-wb:8000" -e "WORKBENCH_KEY=$key" -e "WIKI_VIEWER_ALLOWED_HOSTS=$fwdN" $nodeTag node /fw/fwd-server.mjs
-    Check (($script:rc -eq 0) -and (Wait-Http "http://${fwdN}:8080/" 60)) "the real forwarder is up on node ($nodeTag)"
+    $started = Run-Detached $fwdN @('--network-alias', $fwdN, '-v', "$(Join-Path $dockerDir 'wiki-viewer/lib'):/vw:ro", '-v', "$(Join-Path $ct 'fwd-lab'):/fw:ro",
+      '-e', "WORKBENCH_URL=http://$P-wb:8000", '-e', "WORKBENCH_KEY=$key", '-e', "WIKI_VIEWER_ALLOWED_HOSTS=$fwdN", $nodeTag, 'node', '/fw/fwd-server.mjs')
+    Check ($started -and (Wait-Http "http://${fwdN}:8080/" 60)) "the real forwarder is up on node ($nodeTag)"
     $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vol}:/uploads", '-v', "$(Join-Path $ct 'fwd-lab'):/fw:ro",
       '-e', "FWD=http://${fwdN}:8080", '-e', "WB=http://$P-wb:8000", '-e', "KEY=$key", '-e', 'SCEN=S1,S2,S3', $nodeTag, 'node', '/fw/fwd-client.mjs')
     $cleanF = ($o -replace '\x1b\[[0-9;]*m', '')
