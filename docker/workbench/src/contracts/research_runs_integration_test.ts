@@ -137,6 +137,9 @@ t("R2 detail: the owner reads the tree and the node details; another person (or 
   assertEquals(missing.status, 404);
   assertEquals(leaks(foreign, M_PROMPT, M_REPORT, M_STEER, M_PRIV_CLAIM), []);
   assertEquals((await call(C, "GET", `${P}/${JA2}`)).status, 404);
+  // rw-research-run-steer: the person who started a run (JA2: a started run, no prompt row) may act on it - the Research screen's
+  // Steer and Stop read this flag; it was false for anyone but the default subject
+  assertEquals((await call(A, "GET", `${P}/${JA2}`)).json.can_act, true, "A's detail of A's own started run offers Steer and Stop");
 });
 
 t("R3 the claim count never includes a private-report claim, for the owner or anyone", async () => {
