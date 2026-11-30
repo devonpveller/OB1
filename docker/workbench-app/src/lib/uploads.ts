@@ -78,8 +78,9 @@ const beingFinished = (e: unknown) =>
 
 async function waitForFinish(url: string, delay0: number, signal?: AbortSignal): Promise<string> {
   for (let wait = Math.max(0, delay0); ; wait = Math.min(wait * 2 || 250, 5000)) {
-    if (signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
+    stopped(signal);
     await new Promise((r) => setTimeout(r, wait));
+    stopped(signal); // after every await, before the next request
     const st = (await api("GET", url)).data;
     if (st.state === "done" && st.job_id) return String(st.job_id);
     if (st.state === "failed") throw new Error(String(st.reason || "the upload failed"));
@@ -92,6 +93,7 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
   const delay0 = opts.retryDelayMs ?? 1000;
   stopped(opts.signal); // a screen that is gone (another person is on the page) starts nothing
   const listed = (await api("GET", BASE)).data;
+  stopped(opts.signal);
   const limits = listed.limits as { piece_bytes: number };
   const piece = Math.max(1, Number(limits?.piece_bytes) || 8 * 1024 * 1024);
   let id = opts.resumeId ?? "";
@@ -106,6 +108,8 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
     if (!id) {
       const started = await api("POST", BASE, { filename: file.name, size: file.size, sha256: sha });
       id = String(started.data.id);
+      opts.onStart?.(id); // told BEFORE any further request, so a stop right after still leaves the id with the caller
+      stopped(opts.signal);
     }
   }
   opts.onStart?.(id);
@@ -114,22 +118,28 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
   let next = 0;
   let resync = true;
   while (true) {
-    if (opts.signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
+    stopped(opts.signal);
     try {
       if (resync) {
         const st = (await api("GET", url)).data;
+        stopped(opts.signal); // after the status read, before the piece: a person switch in between must send nothing
         next = Number(st.next_offset);
         opts.onProgress?.(Number(st.received), file.size);
         resync = false;
       }
       if (next >= file.size) break;
       const st = (await putBytes(`${url}/pieces?offset=${next}`, file.slice(next, Math.min(file.size, next + piece)))).data;
+      stopped(opts.signal);
       next = Number(st.next_offset);
       opts.onProgress?.(Number(st.received), file.size);
       failures = 0;
     } catch (e) {
+      if (opts.signal?.aborted) throw new DOMException("the upload was stopped", "AbortError"); // a stop is never retried
+      // another window finished this very upload while this one was still sending: it is done, not a failure; the finish below answers its job
+      if (e instanceof ApiError && e.status === 409 && (e.body?.detail as { state?: string } | undefined)?.state === "done") break;
       if (!retryable(e) || ++failures > retries) throw e;
       await new Promise((r) => setTimeout(r, delay0 * 2 ** (failures - 1)));
+      stopped(opts.signal);
       resync = true; // what arrived is what the server says arrived
     }
   }
@@ -146,6 +156,7 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
     } catch (e) {
       // a finish resent after a dropped answer gets the same job back (the server is idempotent there); one resent while the
       // first is still joining waits for it
+      if (opts.signal?.aborted) throw new DOMException("the upload was stopped", "AbortError");
       if (beingFinished(e)) return { upload_id: id, job_id: await waitForFinish(url, delay0, opts.signal) };
       if (!retryable(e) || ++failures > retries) throw e;
       await new Promise((r) => setTimeout(r, delay0 * 2 ** (failures - 1)));

@@ -352,6 +352,22 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     expect(document.documentElement.outerHTML).not.toContain(MARK);
   }, 30000);
 
+  it("X10: the switch happens while the status read of the NEW session is on its way: nothing is sent as bob afterwards (the read-then-piece step)", async () => {
+    const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
+    await openFormIn();
+    pick(big(26));
+    gate("GET " + UP + "/{id}");
+    fireEvent.click(screen.getByTestId("add-submit"));
+    await waitFor(() => expect(sent.some((x) => x.method === "GET" && /\/uploads\/[0-9a-f-]{36}$/.test(x.path))).toBe(true), { timeout: 15000 });
+    who = "bob";
+    rerender(<Imports subject="u-bob" whoAnswered />);
+    await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
+    gates.get("GET " + UP + "/{id}")?.r(); gates.delete("GET " + UP + "/{id}");
+    await settle(500);
+    const touches = sent.filter((x) => x.who === "u-bob" && x.path.startsWith(UP + "/")).map((x) => x.method + " " + x.path.replace(/[0-9a-f-]{36}/, "{id}") + (x.offset !== undefined ? "@" + x.offset / MB : ""));
+    expect(touches).toEqual([]);
+  }, 30000);
+
   it("X2: the switch happens while a piece is in flight: nothing more is sent, bob's page never shows her name, M7 (no abort on unmount) dies here", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
     await openFormIn();
@@ -367,6 +383,26 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     expect(sent.filter((x) => x.who === "u-bob" && x.path.startsWith(UP + "/"))).toEqual([]);
     expect(document.documentElement.outerHTML).not.toContain(MARK);
     expect([...fake.jobs.values()].filter((j) => j.owner === "u-bob" && j.filename === MARK)).toHaveLength(0);
+  }, 30000);
+});
+
+describe("another window finishes the upload first (attempt 2, optional)", () => {
+  it("the window that loses the race says the upload finished, not 'Not uploaded: this upload is done'", async () => {
+    let release!: () => void;
+    hold = { offset: 8 * MB, gate: new Promise<void>((r) => { release = r; }) };
+    await openForm();
+    pick(big(26));
+    fireEvent.click(screen.getByTestId("add-submit"));
+    await waitFor(() => expect(stored).toEqual([0]), { timeout: 15000 }); // the first piece is in; the second is held
+    const id = [...fake.uploads.keys()][0];
+    for (const off of [8, 16, 24]) fake.handle({ who: "u-alice", method: "PUT", path: `${UP}/${id}/pieces`, query: { offset: String(off * MB) }, bytes: { length: Math.min(8 * MB, 26 * MB - off * MB), head: "x" } });
+    const fin = fake.handle({ who: "u-alice", method: "POST", path: `${UP}/${id}/finish`, json: { path: "documents/k-a/alpha-plan.md" } })!;
+    expect(fin.body, "finish").toMatchObject({ job_id: expect.any(String) });
+    release();
+    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 15000 });
+    expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
+    expect(mine()).toHaveLength(1);
+    expect(screen.queryByText(/Not uploaded/)).toBeNull();
   }, 30000);
 });
 
