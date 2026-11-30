@@ -8,6 +8,7 @@
 //   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): the upload path itself
 // A job's `detail` carries what the screen shows; `detail.actions` says what the server would allow now.
 import { api, apiForm, ApiError } from "../../lib/api";
+import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
 export const JOBS_LIMIT = 200; // the server's per-kind maximum (parseLimit(.., 50, 200))
@@ -17,6 +18,10 @@ export const WEEK_MS = 7 * 24 * 3600 * 1000;
 // forwarder already passes intake/add as an upload path (rwr-intake-upload-cap, wiki-viewer/lib/workbench-proxy.mjs), so
 // the route's own 25 MB check is the real limit; any refusal is shown as the server says it (ApiError body.error).
 export const FILE_LIMIT_BYTES = 25 * 1024 * 1024;
+// rw-upload-sessions-imports: above FILE_LIMIT_BYTES a file goes up in pieces (lib/uploads.ts, upload sessions) and the limit is the
+// upload session's own: one file at most 500 MB (workbench/src/uploads/limits.ts maxFileBytes). test/imports-drift.test.ts reads it.
+export const UPLOAD_LIMIT_BYTES = 500 * 1024 * 1024;
+export { SINGLE_REQUEST_LIMIT };
 
 export type Inlet = { kind: string; since: string };
 export async function readInlets(): Promise<Inlet[]> {
@@ -153,9 +158,17 @@ export const cancelJob = (j: Job) => api("POST", jobPath(j, "cancel"));
 
 export type Landing = { kind: "doc"; path: string } | { kind: "idea"; id: string };
 export type AddInput = { link: string } | { file: File };
-export async function addOne(input: AddInput, landing: Landing): Promise<{ jobId: string }> {
+// how long a dropped connection is retried on its own before the upload shows 'paused' (the tests set the delay to 0)
+export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000 };
+export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; onStart?: (id: string) => void };
+export async function addOne(input: AddInput, landing: Landing, opts: AddOptions = {}): Promise<{ jobId: string }> {
   const where = landing.kind === "doc" ? { path: landing.path } : { refinery_id: landing.id };
   if ("file" in input) {
+    // a file over one request's limit goes up in pieces: ONE upload session, which becomes ONE add job on finish
+    if (needsPieces(input.file)) {
+      const done = await uploadInPieces(input.file, { retries: UPLOAD_TUNING.retries, retryDelayMs: UPLOAD_TUNING.retryDelayMs, ...where, ...opts });
+      return { jobId: str(done.job_id) };
+    }
     const form = new FormData();
     form.append("file", input.file);
     for (const [k, v] of Object.entries(where)) form.append(k, v);
@@ -165,6 +178,24 @@ export async function addOne(input: AddInput, landing: Landing): Promise<{ jobId
   const { data } = await api("POST", "/workbench/intake/add", { url: input.link, ...where });
   return { jobId: str(data?.job_id) };
 }
+
+// ── uploads in pieces (the caller's own upload sessions: GET /workbench/contract/uploads) ─────────────────────
+export type UploadRow = { id: string; filename: string; size: number; received: number; state: string; reason: string };
+export async function readUploads(): Promise<UploadRow[]> {
+  const { data } = await api("GET", "/workbench/contract/uploads");
+  if (!data || !Array.isArray(data.uploads)) throw new Error("unexpected answer: no uploads");
+  return data.uploads.map((u: any) => ({ id: str(u?.id), filename: str(u?.filename), size: Number(u?.size) || 0, received: Number(u?.received) || 0, state: str(u?.state), reason: str(u?.reason) }));
+}
+export const cancelUpload = (id: string) => api("DELETE", `/workbench/contract/uploads/${encodeURIComponent(id)}`);
+export const percentOf = (received: number, size: number) => (size > 0 ? Math.min(100, Math.floor((received / size) * 100)) : 0);
+// an upload of this name and size that is already open (here or in another window): a second one is not started
+export const sameUpload = (rows: { filename: string; size: number }[], f: { name: string; size: number }) => rows.some((r) => r.filename === f.name && r.size === f.size);
+// a refusal the server explained (4xx other than "try again in a moment") ends the upload: nothing to resume
+export const resumable = (e: unknown): boolean => {
+  if (!(e instanceof ApiError)) return !(e instanceof DOMException && e.name === "AbortError");
+  const d = e.body?.detail as { inflight?: boolean; timeout_ms?: number } | undefined;
+  return e.status === 0 || e.status >= 500 || (e.status === 409 && d?.inflight === true) || (e.status === 400 && typeof d?.timeout_ms === "number");
+};
 
 // The link, checked the way the server checks it (intake/routes.ts: "the link must be an http or https address").
 export function linkProblem(s: string): string | null {
@@ -177,7 +208,7 @@ export function linkProblem(s: string): string | null {
 export const FILE_TYPES = /\.(pdf|html?|xhtml)$/i;
 export function fileProblem(f: File): string | null {
   if (!FILE_TYPES.test(f.name)) return "A file is a PDF or a saved web page. Other kinds can't be read yet.";
-  if (f.size > FILE_LIMIT_BYTES) return `This file is over ${FILE_LIMIT_BYTES / 1024 / 1024} MB, which is the most that can be added here. Add its link instead if it has one.`;
+  if (f.size > UPLOAD_LIMIT_BYTES) return `This file is over ${UPLOAD_LIMIT_BYTES / 1024 / 1024} MB, which is the most that can be added here. Add its link instead if it has one.`;
   return null;
 }
 

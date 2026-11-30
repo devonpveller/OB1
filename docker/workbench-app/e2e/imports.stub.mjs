@@ -44,19 +44,20 @@ http.createServer(async (req, res) => {
     fake.set(j.id, m[3], u.searchParams.get("error"));
     return json({ ok: true });
   }
-  const raw = req.method === "POST" ? await body(req) : Buffer.alloc(0);
-  let j = {}, form = null;
+  const raw = req.method === "POST" || req.method === "PUT" ? await body(req) : Buffer.alloc(0);
+  let j = {}, form = null, bytes = null;
   const ct = req.headers["content-type"] || "";
   if (raw.length && ct.startsWith("multipart/form-data")) {
     form = {};
     const fd = await new Request("http://x", { method: "POST", headers: { "content-type": ct }, body: raw }).formData();
     for (const [k, v] of fd.entries()) form[k] = typeof v === "string" ? v : { name: v.name, head: (await v.text()).slice(0, 512) };
-  } else if (raw.length) j = JSON.parse(raw.toString("utf8"));
+  } else if (raw.length && req.method === "PUT") bytes = { length: raw.length, head: raw.subarray(0, 512).toString("latin1") };
+  else if (raw.length) j = JSON.parse(raw.toString("utf8"));
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, keys: Object.keys(form ?? j) });
   if (p === "/workbench/settings" && req.method === "GET") return json({ admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: null, version: 0 })) });
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
   if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: SUB[mode], name: NAME[mode] });
-  const r = fake.handle({ who: SUB[mode], method: req.method, path: p, query: Object.fromEntries(u.searchParams), json: j, form });
+  const r = fake.handle({ who: SUB[mode], method: req.method, path: p, query: Object.fromEntries(u.searchParams), json: j, form, bytes });
   if (r) return json(r.body, r.status);
   if (p === "/workbench/contract/sessions") return json({ sessions: [] });
   if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });

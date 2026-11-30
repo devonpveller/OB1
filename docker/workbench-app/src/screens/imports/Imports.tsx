@@ -8,13 +8,20 @@ import { getLockedDocument } from "../../lib/state";
 import type { ScreenProps } from "../../routes";
 import { ago } from "../home/home-data";
 import {
-  addOne, canCancel, inletName, readInlets, canRetry, cancelJob, FILE_LIMIT_BYTES, fileProblem, FILTERS, fromOf, hrefOfPath, isActive, JOBS_LIMIT, landedIn, linkProblem, passes,
+  addOne, cancelUpload, canCancel, inletName, percentOf, readUploads, resumable, sameUpload, UPLOAD_LIMIT_BYTES, type Landing, type UploadRow, readInlets, canRetry, cancelJob, fileProblem, FILTERS, fromOf, hrefOfPath, isActive, JOBS_LIMIT, landedIn, linkProblem, passes,
   readJobs, readLandings, reasonOf, retriedAlready, retryJob, statusOf, stepsOf, titleOf, weekOf, whoSees, isPrivate,
   type Filter, type Inlet, type Job, type JobsRead, type LandingOption,
 } from "./imports-data";
+import { needsPieces } from "../../lib/uploads";
 import "./imports.css";
 
 const POLL_MS = 4000;
+// A big file being sent in pieces from THIS window. It lives in this screen's memory only (never storage, a URL or the
+// console): the file stays here so a dropped connection resumes without choosing it again.
+type Transfer = {
+  key: string; file: File; landing: Landing; resumeId: string; received: number;
+  state: "uploading" | "paused" | "failed"; reason: string;
+};
 type Read = { state: "loading" } | { state: "failed" } | { state: "ok"; data: JobsRead };
 
 // Imports is drawn for ONE known subject, as Home is: the body lives under a key made of the last known subject, so a
@@ -43,16 +50,60 @@ function ImportsBody() {
   const [panel, setPanel] = useState<"details" | "origins">("details");
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState("");
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [sessions, setSessions] = useState<UploadRow[]>([]);
+  const [resuming, setResuming] = useState<UploadRow | null>(null);
   const live = useRef(true);
+  const stops = useRef(new Map<string, AbortController>());
+
+  const loadSessions = useCallback(() => {
+    readUploads().then((rows) => { if (live.current) setSessions(rows.filter((r) => r.state === "open" || r.state === "finishing")); }, () => { /* a convenience read: a failed one shows no extra rows */ });
+  }, []);
 
   const load = useCallback((quiet = false) => {
     if (!quiet) setRead((r) => (r.state === "ok" ? r : { state: "loading" }));
     readJobs().then((data) => { if (live.current) setRead({ state: "ok", data }); }, () => { if (live.current) setRead((r) => (quiet && r.state === "ok" ? r : { state: "failed" })); });
-  }, []);
-  useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [load]);
+    loadSessions();
+  }, [loadSessions]);
+  useEffect(() => { live.current = true; load(); const s = stops.current; return () => { live.current = false; s.forEach((c) => c.abort()); s.clear(); }; }, [load]);
+
+  const patch = (key: string, f: Partial<Transfer>) => setTransfers((t) => t.map((x) => (x.key === key ? { ...x, ...f } : x)));
+  // Send (or continue) one big file. The server makes ONE add job when it finishes. A refusal it explained ends the upload with
+  // its own text (nothing is kept); a dropped connection pauses it and Resume continues from what the server holds.
+  const send = useCallback(async (key: string, file: File, landing: Landing, resumeId: string) => {
+    const ctl = new AbortController();
+    stops.current.set(key, ctl);
+    try {
+      await addOne({ file }, landing, {
+        resumeId: resumeId || undefined, signal: ctl.signal, onStart: (id) => { if (live.current) patch(key, { resumeId: id }); },
+        onProgress: (received) => { if (live.current) patch(key, { received, state: "uploading", reason: "" }); },
+      });
+      if (!live.current) return;
+      setTransfers((t) => t.filter((x) => x.key !== key));
+      setNote("Added. It is queued; its status is in the list.");
+      load();
+    } catch (e) {
+      if (!live.current || ctl.signal.aborted) return;
+      if (resumable(e)) patch(key, { state: "paused", reason: "The connection dropped. Your file is not lost: Resume carries on where it stopped." });
+      else {
+        patch(key, { state: "failed", reason: reasonOf(e, "That did not work. Try again in a moment.") });
+        loadSessions();
+      }
+    } finally {
+      stops.current.delete(key);
+    }
+  }, [load, loadSessions]);
+  const startTransfer = (file: File, landing: Landing, resumeId = "") => {
+    const key = "t" + Date.now() + Math.random().toString(36).slice(2, 8);
+    setTransfers((t) => [...t, { key, file, landing, resumeId, received: 0, state: "uploading", reason: "" }]);
+    setNote("Uploading. You can keep using this page; its progress is in the list.");
+    void send(key, file, landing, resumeId);
+  };
+  const resume = (t: Transfer) => { patch(t.key, { state: "uploading", reason: "" }); void send(t.key, t.file, t.landing, t.resumeId); };
+  const dismiss = (t: Transfer) => setTransfers((x) => x.filter((y) => y.key !== t.key));
 
   const jobs = read.state === "ok" ? read.data.jobs : [];
-  const anyActive = jobs.some(isActive);
+  const anyActive = jobs.some(isActive) || sessions.length > 0;
   useEffect(() => {
     if (!anyActive) return;
     const h = setInterval(() => load(true), POLL_MS);
@@ -90,7 +141,42 @@ function ImportsBody() {
 
       <p role="status" className={note ? "imp-note" : "sr-only"} data-testid="imp-note">{note}</p>
 
-      {adding && <AddForm onClose={() => setAdding(false)} onAdded={(m) => { setAdding(false); setFilter("all"); setNote(m); load(); }} />}
+      {adding && <AddForm resumeOf={resuming} knownUploads={[...sessions, ...transfers.map((t) => ({ filename: t.file.name, size: t.file.size }))]} onClose={() => { setAdding(false); setResuming(null); }}
+        onBig={(file, landing, resumeId) => { setAdding(false); setResuming(null); setFilter("all"); startTransfer(file, landing, resumeId); }}
+        onAdded={(m) => { setAdding(false); setResuming(null); setFilter("all"); setNote(m); load(); }} />}
+
+      {!adding && (transfers.length > 0 || sessions.some((r) => !transfers.some((t) => t.file.name === r.filename && t.file.size === r.size))) && (
+        <section className="card" aria-labelledby="imp-up-h" data-testid="imp-uploads">
+          <h2 id="imp-up-h" className="imp-lab">Uploading big files</h2>
+          <ul className="imp-list">
+            {transfers.map((t) => {
+              const pct = percentOf(t.received, t.file.size);
+              return (
+                <li key={t.key} className="imp-row" data-testid="imp-upload">
+                  <span className="imp-what"><span className="row-title" data-testid="imp-upload-title">{t.file.name}</span></span>
+                  <span><span className={"imp-pill " + (t.state === "uploading" ? "run" : t.state === "paused" ? "wait" : "fail")} data-testid="imp-upload-state">
+                    {t.state === "uploading" ? `Uploading ${pct}%` : t.state === "paused" ? `Upload paused at ${pct}%` : "Not uploaded"}</span></span>
+                  {t.reason && <span className="meta" data-testid="imp-upload-why">{t.reason}</span>}
+                  <span className="imp-actions">
+                    {t.state === "paused" && <button type="button" className="btn pri" onClick={() => resume(t)} data-testid="imp-upload-resume">Resume</button>}
+                    {t.state === "failed" && <button type="button" className="btn" onClick={() => dismiss(t)} data-testid="imp-upload-dismiss">Dismiss</button>}
+                  </span>
+                </li>
+              );
+            })}
+            {sessions.filter((r) => !transfers.some((t) => t.file.name === r.filename && t.file.size === r.size)).map((r) => (
+              <li key={r.id} className="imp-row" data-testid="imp-upload-other">
+                <span className="imp-what"><span className="row-title" data-testid="imp-upload-title">{r.filename}</span></span>
+                <span><span className="imp-pill wait" data-testid="imp-upload-state">{r.state === "finishing" ? "Finishing" : `Upload paused at ${percentOf(r.received, r.size)}%`}</span></span>
+                <span className="imp-actions">
+                  {r.state === "open" && <button type="button" className="btn pri" onClick={() => { setResuming(r); setAdding(true); }} data-testid="imp-upload-resume-file">Resume with the file</button>}
+                  {r.state === "open" && <button type="button" className="btn" onClick={() => { void cancelUpload(r.id).then(() => loadSessions(), () => loadSessions()); }} data-testid="imp-upload-remove">Remove</button>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {!adding && (
         <section className="card imp-list-card" aria-labelledby="imp-list-h">
@@ -232,9 +318,12 @@ function Inlets({ jobs, ok }: { jobs: Job[]; ok: boolean }) {
 }
 
 // ── One link or file ────────────────────────────────────────────────────────────────────────────────────────────
-function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (message: string) => void }) {
+function AddForm({ onClose, onAdded, onBig, resumeOf, knownUploads }: {
+  onClose: () => void; onAdded: (message: string) => void; onBig: (file: File, landing: Landing, resumeId: string) => void;
+  resumeOf: UploadRow | null; knownUploads: { filename: string; size: number }[];
+}) {
   const id = useId();
-  const [mode, setMode] = useState<"link" | "file">("link");
+  const [mode, setMode] = useState<"link" | "file">(resumeOf ? "file" : "link");
   const [link, setLink] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [lands, setLands] = useState<{ docs: LandingOption[]; ideas: LandingOption[] } | null>(null);
@@ -262,6 +351,16 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (message:
     if (p) return setProblem(p);
     const target = all.find((o) => o.key === where);
     if (!target) return setProblem("Choose where it lands: one of your documents or ideas.");
+    if (mode === "file" && file && needsPieces(file)) {
+      if (resumeOf && (file.name !== resumeOf.filename || file.size !== resumeOf.size)) return setProblem(`To resume this upload, choose the same file you started (${resumeOf.filename}).`);
+      if (!resumeOf) {
+        // another window may have started the same file: look again now, so a second upload is never begun
+        const fresh = await readUploads().catch(() => [] as UploadRow[]);
+        if (sameUpload([...knownUploads, ...fresh.filter((r) => r.state === "open" || r.state === "finishing")], { name: file.name, size: file.size })) return setProblem("This file is already being uploaded (or is paused). Resume it from the list instead of adding it again.");
+      }
+      setProblem("");
+      return onBig(file, target.landing, resumeOf?.id ?? "");
+    }
     setProblem(""); setBusy(true);
     try {
       await addOne(mode === "link" ? { link: link.trim() } : { file: file! }, target.landing);
@@ -287,7 +386,7 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (message:
           </div>
         ) : (
           <div className="imp-field">
-            <label htmlFor={id + "f"}>File (a PDF or a saved web page, up to {FILE_LIMIT_BYTES / 1024 / 1024} MB)</label>
+            <label htmlFor={id + "f"}>{resumeOf ? `Choose ${resumeOf.filename} again to continue its upload` : `File (a PDF or a saved web page, up to ${UPLOAD_LIMIT_BYTES / 1024 / 1024} MB)`}</label>
             <input id={id + "f"} type="file" accept=".pdf,.html,.htm,.xhtml,application/pdf,text/html" onChange={(e) => setFile(e.target.files?.[0] ?? null)} data-testid="add-file" />
           </div>
         )}

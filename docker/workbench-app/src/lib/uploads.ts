@@ -22,6 +22,7 @@ export interface UploadOptions extends UploadTarget {
   signal?: AbortSignal;
   retries?: number; // consecutive failed attempts tolerated before giving up (default 5)
   retryDelayMs?: number; // the first wait before a retry; doubles each time (default 1000)
+  onStart?: (id: string) => void; // the upload's id once the server has it (so a caller can resume it after a drop)
   resumeId?: string; // an upload started earlier (this page reloaded): continue it instead of starting again
 }
 
@@ -66,6 +67,7 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
     const started = await api("POST", BASE, { filename: file.name, size: file.size, sha256: await sha256Hex(file) });
     id = String(started.data.id);
   }
+  opts.onStart?.(id);
   const url = `${BASE}/${encodeURIComponent(id)}`;
   let failures = 0;
   let next = 0;

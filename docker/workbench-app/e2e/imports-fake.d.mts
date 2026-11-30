@@ -3,12 +3,16 @@ export const CANCELLABLE: string[];
 export const KINDS: string[];
 export const MAX_ATTEMPTS: number;
 export const RETRIED_ALREADY: string;
+export const MB: number;
+export const UPLOAD_LIMITS: { max_file_bytes: number; max_unfinished_bytes: number; max_piece_bytes: number; piece_bytes: number; abandon_hours: number };
+export const NO_SUCH_UPLOAD: string;
 export function actionsOf(status: string): { actions: string[]; primary: string };
 export function createFake(): {
-  handle(req: { who: string; method: string; path: string; query?: Record<string, string>; json?: any; form?: any }): { status: number; body: any } | null;
+  handle(req: { who: string; method: string; path: string; query?: Record<string, string>; json?: any; form?: any; bytes?: { length: number; head: string } | null }): { status: number; body: any } | null;
   seed(owner: string, fields?: Record<string, any>): any;
   set(id: string, status: string, error?: string | null): any;
   jobs: Map<string, any>;
+  uploads: Map<string, any>;
   docs: { owner: string; path: string; title: string; refinery: boolean }[];
   ideas: { owner: string; id: string; title: string; status: string }[];
   inlets: { owner: string; kind: string; created: number }[];

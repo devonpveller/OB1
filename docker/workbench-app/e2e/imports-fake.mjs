@@ -23,8 +23,17 @@ export function actionsOf(status) {
   return { actions: [], primary: "open" };
 }
 
+// rw-upload-sessions-imports: the upload-session routes (workbench/src/uploads/sessions.ts, contracts/routes/uploads.ts) as far as the
+// Imports screen meets them: the caller's own sessions (another person's is the same 404 as a missing one), the 500 MB file limit,
+// the 1 GB unfinished quota, the type rule at the first piece, the finish that makes ONE add job.
+export const MB = 1024 * 1024;
+export const UPLOAD_LIMITS = { max_file_bytes: 500 * MB, max_unfinished_bytes: 1024 * MB, max_piece_bytes: 16 * MB, piece_bytes: 8 * MB, abandon_hours: 24 };
+export const NO_SUCH_UPLOAD = "no such upload";
+const UP = "/workbench/contract/uploads";
+
 export function createFake() {
   let n = 0;
+  const uploads = new Map(); // id -> { owner, filename, size, sha256, state, reason, job_id, pieces: Map<offset,{length,head}>, created }
   const jobs = new Map();
   const docs = []; // { owner, path, title, refinery: bool }
   const ideas = []; // { owner, id, title, status }
@@ -57,9 +66,69 @@ export function createFake() {
   // the test's own control of the pipeline (the real one runs in the server): move a job along
   const set = (jid, status, error = null) => touch(jobs.get(jid), { status, error });
 
-  function handle({ who, method, path, query = {}, json = {}, form = null }) {
+  const received = (u) => [...u.pieces.values()].reduce((a, p) => a + p.length, 0);
+  const nextOffset = (u) => { let at = 0; const offs = new Map([...u.pieces.entries()].map(([o, p]) => [Number(o), p.length])); while (offs.has(at)) at += offs.get(at); return Math.min(at, u.size); };
+  const uview = (u) => ({ id: u.id, filename: u.filename, size: u.size, sha256: u.sha256, state: u.state, received: received(u), next_offset: nextOffset(u), missing: [], missing_ranges: 0,
+    pieces: u.pieces.size, reason: u.reason, job_id: u.job_id, created_at: iso(u.created), updated_at: iso(u.created), expires_at: iso(u.created + 24 * 3600 * 1000) });
+  const unfinished = (who) => [...uploads.values()].filter((u) => u.owner === who && (u.state === "open" || u.state === "finishing")).reduce((a, u) => a + u.size, 0);
+  const myUpload = (who, uid) => { const u = UUID.test(uid) ? uploads.get(String(uid).toLowerCase()) : null; return u && u.owner === who ? u : null; };
+
+  function handleUpload({ who, method, path, query, json, bytes }) {
+    let m;
+    if (path === UP && method === "GET") {
+      return { status: 200, body: { uploads: [...uploads.values()].filter((u) => u.owner === who).sort((a, b) => b.created - a.created).map(uview), unfinished_bytes: unfinished(who), limits: UPLOAD_LIMITS } };
+    }
+    if (path === UP && method === "POST") {
+      const size = json.size, filename = str(json.filename).trim();
+      if (!filename) return { status: 400, body: { error: "the file name is required: one name of at most 255 characters, no folder and no control character" } };
+      if (!Number.isSafeInteger(size) || size <= 0) return { status: 400, body: { error: "size is the file's length in bytes (a whole number above 0)" } };
+      if (size > UPLOAD_LIMITS.max_file_bytes) return { status: 413, body: { error: `the file is ${size} bytes; one upload is at most ${UPLOAD_LIMITS.max_file_bytes} bytes`, detail: { limit: UPLOAD_LIMITS.max_file_bytes } } };
+      const used = unfinished(who);
+      if (used + size > UPLOAD_LIMITS.max_unfinished_bytes) {
+        return { status: 409, body: { error: `your unfinished uploads already come to ${used} bytes; with this one they would pass your limit of ${UPLOAD_LIMITS.max_unfinished_bytes} bytes: finish or cancel one first`, detail: { unfinished_bytes: used, limit: UPLOAD_LIMITS.max_unfinished_bytes } } };
+      }
+      const u = { id: id(), owner: who, filename, size, sha256: str(json.sha256).toLowerCase(), state: "open", reason: null, job_id: null, pieces: new Map(), created: Date.now() };
+      uploads.set(u.id, u);
+      return { status: 201, body: uview(u) };
+    }
+    if ((m = path.match(/^\/workbench\/contract\/uploads\/([^/]+)(\/pieces|\/finish)?$/))) {
+      const u = myUpload(who, decodeURIComponent(m[1]));
+      if (!u) return { status: 404, body: { error: NO_SUCH_UPLOAD } };
+      if (!m[2] && method === "GET") return { status: 200, body: uview(u) };
+      if (!m[2] && method === "DELETE") { uploads.delete(u.id); return { status: 200, body: { id: u.id, cancelled: true } }; }
+      if (m[2] === "/pieces" && method === "PUT") {
+        if (u.state !== "open") return { status: 409, body: { error: `this upload is ${u.state}: it takes no more pieces`, detail: { state: u.state } } };
+        const off = Number(query.offset);
+        if (!Number.isInteger(off) || off < 0) return { status: 400, body: { error: "offset is the piece's first byte in the file (a whole number from 0)" } };
+        if (off >= u.size) return { status: 416, body: { error: `offset ${off} is outside the file (it is ${u.size} bytes)` } };
+        if (off === 0) { // the intake's type rule over the first bytes
+          const head = str(bytes?.head).trimStart().toLowerCase(), name = u.filename.toLowerCase();
+          const ok = head.startsWith("%pdf-") || (/\.(html?|xhtml)$/.test(name) && head.startsWith("<"));
+          if (!ok) { u.state = "failed"; u.reason = "a file add is a PDF or a saved web page (a YouTube transcript is added by its link)"; u.pieces.clear(); return { status: 415, body: { error: u.reason, detail: { content_types: ["web_article", "pdf", "youtube_transcript"] } } }; }
+        }
+        u.pieces.set(off, { length: bytes?.length ?? 0, head: str(bytes?.head) });
+        u.created = Date.now();
+        return { status: 200, body: uview(u) };
+      }
+      if (m[2] === "/finish" && method === "POST") {
+        if (u.state === "done") return { status: 202, body: { upload: uview(u), job_id: u.job_id } };
+        if (u.state !== "open") return { status: 409, body: { error: `this upload ${u.state}: ${u.reason ?? "it cannot be finished"}`, detail: { state: u.state } } };
+        if (received(u) < u.size) return { status: 409, body: { error: `the file is not complete: ${u.size - received(u)} of its ${u.size} bytes have not arrived; send them, then finish again` } };
+        if (u.corrupt) { u.state = "failed"; u.reason = `the joined file's sha256 is ${"0".repeat(64)}, not the ${u.sha256} declared: a piece was not the file's; start the upload again`; u.pieces.clear(); return { status: 422, body: { error: u.reason } }; }
+        const first = u.pieces.get(0);
+        const r = handle({ who, method: "POST", path: "/workbench/intake/add", form: { file: { name: u.filename, head: first?.head ?? "" }, ...(json.path ? { path: json.path } : {}), ...(json.refinery_id ? { refinery_id: json.refinery_id } : {}) } });
+        if (r.status !== 202) return { status: r.status, body: r.body };
+        u.state = "done"; u.job_id = r.body.job_id; u.pieces.clear();
+        return { status: 202, body: { upload: uview(u), job_id: u.job_id } };
+      }
+    }
+    return null;
+  }
+
+  function handle({ who, method, path, query = {}, json = {}, form = null, bytes = null }) {
     log.push({ who, method, path });
     let m;
+    if (path === UP || path.startsWith(UP + "/")) return handleUpload({ who, method, path, query, json, bytes });
     if (method === "GET" && path === "/workbench/intake/jobs") {
       const kinds = str(query.kinds).split(",").map((k) => k.trim()).filter(Boolean);
       const bad = kinds.filter((k) => !KINDS.includes(k));
@@ -137,5 +206,5 @@ export function createFake() {
     }
     return null;
   }
-  return { handle, seed, set, jobs, docs, ideas, inlets, log, shape };
+  return { handle, seed, set, jobs, docs, ideas, inlets, log, shape, uploads };
 }
