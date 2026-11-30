@@ -124,10 +124,20 @@ export function isNotebookHubPath(rel: string): boolean {
   return p.length === 4 && p[0] === "content" && p[1] === "notebooks" && p[3] === `${p[2]}.md`;
 }
 
-export async function vaultCommitPendingNotebookNotes(message: string): Promise<{ committed: boolean }> {
+// Each file is committed on its OWN, inside `lock(path, ...)` (the caller passes the structured note's per-path write lock): a
+// structured note that is mid-write (its file is on disk until the pre-commit check passes or the undo removes it) is waited
+// for, never committed half-way, and a refused one that the undo removed has nothing left to commit.
+export async function vaultCommitPendingNotebookNotes(
+  message: string,
+  lock: <T>(path: string, fn: () => Promise<T>) => Promise<T> = (_p, fn) => fn(),
+): Promise<{ committed: boolean }> {
   const st = await git(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "content/notebooks/"]);
   const paths = [...new Set(st.out.split("\0").filter(Boolean).map((e) => e.slice(3)))].filter((p) => !isNotebookHubPath(p));
-  return await vaultCommitFiles(paths, message);
+  let committed = false;
+  for (const p of paths) {
+    if ((await lock(p, () => vaultCommitFiles([p], message))).committed) committed = true;
+  }
+  return { committed };
 }
 
 // `git commit --only -- <paths>` with the bounded lock retry; throws on a real failure. Call inside withVaultGit.
