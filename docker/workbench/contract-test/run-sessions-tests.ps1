@@ -451,6 +451,23 @@ try {
   }
 
   if (-not $Red) {
+    # rw-research-run-steer: init-run-owner.sql (slot number provisional) round trip - forward twice (idempotent), revert twice, forward;
+    # the functions and their grants compare equal after the second forward
+    $fnq = "select string_agg(p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-'), ';' order by p.proname) from pg_proc p where p.proname in ('run_started_by', 'run_private_to_other')"
+    foreach ($f in @('init-run-owner.sql', 'revert-run-owner.sql')) { $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/$f" }
+    $steps = @(@('init', 'init-run-owner.sql'), @('init', 'init-run-owner.sql'), @('after-init', $null), @('revert', 'revert-run-owner.sql'), @('revert', 'revert-run-owner.sql'), @('after-revert', $null), @('init', 'init-run-owner.sql'), @('final', $null))
+    $snap = @{}; $rtOk = $true
+    foreach ($st in $steps) {
+      if ($st[1]) { $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f "/tmp/$($st[1])"; if ($script:rc -ne 0 -or $o -cmatch 'ERROR:') { $rtOk = $false; Write-Host "    $($st[0]) $($st[1]): $o" } }
+      else { $snap[$st[0]] = (Dk exec $db psql -U postgres -d openbrain -tAc $fnq).Trim() }
+    }
+    Save 'run-owner-roundtrip.log' ($snap | Out-String)
+    Check ($rtOk) 'init-run-owner.sql / revert-run-owner.sql: init x2, revert x2, init all ran without an error'
+    Check ($snap['after-revert'] -eq '') 'the reverted database has neither function'
+    Check ($snap['after-init'] -match 'run_started_by' -and $snap['after-init'] -match 'run_private_to_other' -and $snap['after-init'] -eq $snap['final']) 'the forward schema and grants are byte-identical after revert and re-init'
+  }
+
+  if (-not $Red) {
     # the revert: actor_sub and the idea-owner trigger go, the steers stay, the steer stub row is active again
     $null = Dk cp (Join-Path $dockerDir 'revert-research-sessions.sql') "${db}:/tmp/revert-research-sessions.sql"
     $steers = (Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from research_steers").Trim()

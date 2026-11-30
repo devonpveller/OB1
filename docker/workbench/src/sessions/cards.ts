@@ -196,8 +196,12 @@ export function redactEvents(rows: EventRow[], view: EventView, ownSteers: Reado
 
 // ── authority ──────────────────────────────────────────────────────────────────────────────────
 // owner: the root's research_prompts.owner_sub (null = no recorded owner); ownerless: who owns those.
-export function mayActOn(owner: string | null, who: { sub: string }, ownerless: string | null, admin: boolean): boolean {
-  if (owner === null) return ownerless !== null && ownerless === who.sub;
+// rw-research-run-steer: `started` = run_started_by (slot 999 provisional, the ONE owner read of a Start-dialog run, shared
+// with the research service's MAY_ACT_SQL): a started run has no prompt row, and its owner is the person who started it -
+// never the default subject, never an admin. 'none' (no started record) is the rule as it was.
+export type Started = "mine" | "other" | "none";
+export function mayActOn(owner: string | null, who: { sub: string }, ownerless: string | null, admin: boolean, started: Started = "none"): boolean {
+  if (owner === null) return started !== "none" ? started === "mine" : ownerless !== null && ownerless === who.sub;
   if (owner === who.sub) return true;
   return admin && owner.startsWith("service:");
 }
@@ -215,8 +219,8 @@ export function adminOf(
 
 // rwr-shell-nav: the viewer OWNS the session: the root's recorded owner is the viewer, or it has none and
 // the viewer is the ownerless owner (the default subject). Unlike mayActOn, an admin never "owns" a service's.
-export const ownsSession = (owner: string | null, who: { sub: string }, ownerless: string | null): boolean =>
-  owner === null ? ownerless !== null && ownerless === who.sub : owner === who.sub;
+export const ownsSession = (owner: string | null, who: { sub: string }, ownerless: string | null, started: Started = "none"): boolean =>
+  owner === null ? (started !== "none" ? started === "mine" : ownerless !== null && ownerless === who.sub) : owner === who.sub;
 
 // ── the card ───────────────────────────────────────────────────────────────────────────────────
 export const CARD_KEYS = [
