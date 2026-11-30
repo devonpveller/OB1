@@ -85,12 +85,16 @@ const OWNED_DEPENDENCE = `
         (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$3", "$4")})
      OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$3", "$4")})) AS others,
       $3::text IS NOT NULL AND d.kind = 'claim_edge'
-        AND NOT ${claimIdVisibleTo("(d.detail ->> 'claim_id')::uuid", "$3")} AS privc) o
+        AND NOT ${claimIdVisibleTo("(d.detail ->> 'claim_id')::uuid", "$5")} AS privc) o
    WHERE NOT ($3::text IS NOT NULL AND d.kind = 'document_link' AND EXISTS (
            SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("$1::uuid", "hl.owner_sub")}))
    ORDER BY d.n`;
 
-export async function dependence(db: Db, reg: RegistryReader, id: string, f: MetadataFilter = null, who: Viewer | null = null) {
+export async function dependence(db: Db, reg: RegistryReader, id: string, f: MetadataFilter = null, who: Viewer | null = null,
+  // rw-private-claim-d2-dossier: whose private-only claims `who` may see - the D2 subject. Its OWN parameter ($5), never
+  // $3: $3 NULL is the internal (unmasked) view, so binding the D2 subject there would fail open for every refused caller.
+  // Default null = fail closed (a non-owner's answer); only the caller that knows the D2 subject passes one.
+  claimOwner: string | null = null) {
   const mf = f ? JSON.stringify(f) : null;
   const life = await db.query<{ lifecycle: string }>(
     `SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS lifecycle FROM public.sources
@@ -110,7 +114,7 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     // out of scope: nothing about it, not even its connection count
     return { source_id: id, lifecycle, ...aggregateDependence([], defs), erase_allowed: false };
   }
-  const rows = await db.query<DependenceRow>(OWNED_DEPENDENCE, [id, mf, who?.sub ?? null, who?.key ?? null]);
+  const rows = await db.query<DependenceRow>(OWNED_DEPENDENCE, [id, mf, who?.sub ?? null, who?.key ?? null, claimOwner]);
   const agg = aggregateDependence(rows, defs);
   return { source_id: id, lifecycle, ...agg, erase_allowed: mf === null && lifecycle === "unlinked" && agg.blocking === 0 };
 }

@@ -13,11 +13,13 @@ import { FX } from "../schemas/fixtures.ts";
 import { EX } from "../schemas/examples.ts";
 import { authorOf, body, type ContractApp, type ContractDeps, errors, op, fail, json, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { claimOwnerOf } from "./claim_owner.ts";
 
 const T = ["ideas and the idea refinery (D17)"];
 const ideaParam = z.object({ id: pathParam("id", FX.idea, "idea (refinery) id") });
 
 export function registerRefinery(app: ContractApp, deps: ContractDeps) {
+  const claimOwner = claimOwnerOf(deps);
   op(app, createRoute({
     method: "get", path: `${PREFIX}/ideas`, operationId: "ideas", tags: T, summary: "ideas() - every idea, newest first",
     "x-mcp-tool": "contract_ideas",
@@ -44,7 +46,7 @@ export function registerRefinery(app: ContractApp, deps: ContractDeps) {
       if (blocksMetadataless(parseMetadataFilter(c.req.valid("query").metadata_filter))) {
         return c.json({ error: "not found in scope" }, 404);
       }
-      const r = await ideas.idea(deps.db, c.req.valid("param").id, await identityOf(c)); // review RV1: the viewer, not just its subject
+      const r = await ideas.idea(deps.db, c.req.valid("param").id, await identityOf(c), claimOwner(c)); // review RV1: the viewer; claims by the D2 subject (rw-private-claim-d2-dossier)
       if (!r) return c.json({ error: "no idea with this id" }, 404);
       return send(c, Idea, r);
     } catch (e) {

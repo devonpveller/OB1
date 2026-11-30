@@ -12,6 +12,7 @@ import { FX } from "../schemas/fixtures.ts";
 import { EX } from "../schemas/examples.ts";
 import { body, type ContractApp, type ContractDeps, errors, op, fail, json, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { claimOwnerOf } from "./claim_owner.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import { ACTION_REF, recordAction, signedIn } from "../repo/actions.ts";
 
@@ -19,6 +20,7 @@ const T = ["source lifecycle (D5)"];
 const idParam = (example: string) => z.object({ id: pathParam("id", example, "source id") });
 
 export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
+  const claimOwner = claimOwnerOf(deps);
   op(app, createRoute({
     method: "get", path: `${PREFIX}/sources/{id}/dependence`, operationId: "dependence", tags: T,
     summary: "dependence(id) - every connection of a source, counted and listed", "x-mcp-tool": "contract_dependence",
@@ -31,7 +33,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const f = parseMetadataFilter(c.req.valid("query").metadata_filter);
-      const d = await lc.dependence(deps.db, deps.registry, c.req.valid("param").id, f, await identityOf(c));
+      const d = await lc.dependence(deps.db, deps.registry, c.req.valid("param").id, f, await identityOf(c), claimOwner(c));
       if (d.lifecycle === null) {
         return c.json({ error: f ? "not found in scope" : "no source or held source with this id" }, 404);
       }
