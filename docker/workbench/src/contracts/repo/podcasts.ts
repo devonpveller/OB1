@@ -144,7 +144,8 @@ interface CloudRow { type: string; id: string; state?: string }
 
 // Slot 761 absent (42883) or not callable (42501): fail closed - nothing is tagged, every input is listed as unreachable.
 // In a savepoint, so the refusal never aborts the caller's transaction.
-async function cloudCall(db: Db, sql: string, args: unknown[]): Promise<CloudRow[] | null> {
+// `onRefused` is told the code when the call was refused: the untag path uses it to surface a refusal (see setShared).
+async function cloudCall(db: Db, sql: string, args: unknown[], onRefused?: (code: string) => void): Promise<CloudRow[] | null> {
   return await db.tx(async (t) => {
     await t.query("SAVEPOINT cloud_tag");
     try {
@@ -156,6 +157,7 @@ async function cloudCall(db: Db, sql: string, args: unknown[]): Promise<CloudRow
       if (code !== "42883" && code !== "42501") throw e;
       await t.query("ROLLBACK TO SAVEPOINT cloud_tag");
       console.warn(`[podcasts] the cloud tag is not available (${code}): the share lists every input as unreachable from cloud`);
+      onRefused?.(String(code));
       return null;
     }
   });
@@ -212,13 +214,14 @@ export async function sharePreview(db: Db, sub: string, id: string) {
 // shared: true needs the digest of the list the owner was shown, and nothing less: a missing or stale digest is a 409 that
 // says to read the preview again. shared: false needs none (it only takes visibility away).
 export async function setShared(db: Db, sub: string, id: string, shared: boolean, digest: string | undefined) {
-  return await db.tx(async (t) => {
+  let untagRefused = "";
+  const res = await db.tx(async (t) => {
     const e = await ownEpisode(t, sub, id);
     if (!shared) {
       if (e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
       // take back only the tags THIS episode's share added (its record); never one that was there before it, and never
       // one another shared episode also added
-      const un = await cloudCall(t, `SELECT item_type AS type, item_id AS id FROM public.episode_cloud_untag($1, $2::uuid)`, [sub, e.id]);
+      const un = await cloudCall(t, `SELECT item_type AS type, item_id AS id FROM public.episode_cloud_untag($1, $2::uuid)`, [sub, e.id], (code) => { untagRefused = code; });
       return { episode_id: e.id, shared: false, disclosed: 0, cloud_tagged: 0, cloud_untagged: un?.length ?? 0 };
     }
     assertShareable(e);
@@ -240,4 +243,10 @@ export async function setShared(db: Db, sub: string, id: string, shared: boolean
     if (!e.shared) await t.query(`UPDATE public.podcast_episodes SET shared = true WHERE id = $1::uuid AND owner_sub = $2`, [e.id, sub]);
     return { episode_id: e.id, shared: true, disclosed: items.length, cloud_tagged: tagged.length, cloud_untagged: 0 };
   });
+  // The unshare stands (taking visibility away is never held back), but a refused untag must not pass for success: the tags
+  // this share added are still on the rows, against what the disclosure promised. Said after the unshare committed.
+  if (untagRefused) {
+    throw new Conflict(`the episode is no longer shared, but the cloud tags it added could not be taken back (the cloud tag functions refused the call: ${untagRefused}); they stay on the inputs until the database grant is restored`, { code: "cloud-untag-failed" });
+  }
+  return res;
 }

@@ -25,13 +25,14 @@ UNION ALL SELECT 'every record belongs to the owner of the episode it names',
        (SELECT count(*) = 0 FROM public.podcast_episode_cloud_tags t JOIN public.podcast_episodes e ON e.id = t.episode_id WHERE e.owner_sub <> t.owner_sub)
 UNION ALL SELECT 'no record is held by an episode that is not shared (an unshare takes them back)',
        (SELECT count(*) = 0 FROM public.podcast_episode_cloud_tags t JOIN public.podcast_episodes e ON e.id = t.episode_id WHERE NOT e.shared)
-UNION ALL SELECT 'every record names a row that still exists for that owner',
+-- NOT rules (they would false-alarm on live data): a record whose row has since lost its tag (the owner cleared it by hand) or
+-- whose row is gone (the input was deleted) is a legitimate state. Such a record is stale, harmless, and removed by that
+-- episode's unshare; this check reports no `f` for it.
+UNION ALL SELECT 'no record names a row that belongs to another owner (a record is only ever written for the owner''s own row)',
        (SELECT count(*) = 0 FROM public.podcast_episode_cloud_tags t
-         WHERE NOT ((t.kind = 'idea' AND EXISTS (SELECT 1 FROM public.ideas s WHERE s.id = t.row_id AND s.owner_sub = t.owner_sub))
-                 OR (t.kind = 'report' AND EXISTS (SELECT 1 FROM public.research_private_reports s WHERE s.id = t.row_id AND s.owner_sub = t.owner_sub))
-                 OR (t.kind = 'claim' AND EXISTS (SELECT 1 FROM public.inlet_private_claims s WHERE s.id = t.row_id AND s.inlet_owner_sub = t.owner_sub))))
-UNION ALL SELECT 'every recorded row still carries the cloud tag (a record without a tag is stale)',
-       (SELECT count(*) = 0 FROM public.podcast_episode_cloud_tags t
-         WHERE NOT ((t.kind = 'idea' AND EXISTS (SELECT 1 FROM public.ideas s WHERE s.id = t.row_id AND s.metadata ->> 'share' = 'cloud'))
-                 OR (t.kind = 'report' AND EXISTS (SELECT 1 FROM public.research_private_reports s WHERE s.id = t.row_id AND s.metadata ->> 'share' = 'cloud'))
-                 OR (t.kind = 'claim' AND EXISTS (SELECT 1 FROM public.inlet_private_claims s WHERE s.id = t.row_id AND s.metadata ->> 'share' = 'cloud'))));
+         WHERE (t.kind = 'idea' AND EXISTS (SELECT 1 FROM public.ideas s WHERE s.id = t.row_id AND s.owner_sub IS DISTINCT FROM t.owner_sub))
+            OR (t.kind = 'report' AND EXISTS (SELECT 1 FROM public.research_private_reports s WHERE s.id = t.row_id AND s.owner_sub IS DISTINCT FROM t.owner_sub))
+            OR (t.kind = 'claim' AND EXISTS (SELECT 1 FROM public.inlet_private_claims s WHERE s.id = t.row_id AND s.inlet_owner_sub IS DISTINCT FROM t.owner_sub)))
+UNION ALL SELECT 'no row is recorded by two different owners',
+       (SELECT count(*) = 0 FROM public.podcast_episode_cloud_tags a JOIN public.podcast_episode_cloud_tags b
+          ON a.kind = b.kind AND a.row_id = b.row_id AND a.owner_sub <> b.owner_sub);

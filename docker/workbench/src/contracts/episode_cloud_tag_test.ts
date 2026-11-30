@@ -6,7 +6,8 @@
 //   C4 nothing unlisted / foreign   C5 kinds that cannot carry the tag are listed   C6 unshare: only what this share added
 //   C7 a mismatch refuses the share   C8 stale digest   C9 slot absent degrades honestly   C10 one door tags
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { disclosureHash, item } from "./logic/episode_inputs.ts";
+import { disclosureHash, item, KINDS } from "./logic/episode_inputs.ts";
+import { resolveFrom } from "./repo/episode_inputs.ts";
 import { setShared, sharePreview } from "./repo/podcasts.ts";
 import type { Db } from "./db.ts";
 
@@ -32,6 +33,8 @@ interface Store {
   records: { episode: string; kind: string; id: string }[];
   /** simulate slot 761 absent (42883) */
   absent?: boolean;
+  /** simulate a lost grant on the untag function only (42501) */
+  denyUntag?: boolean;
   /** simulate a row changing between the state read and the tag (the tag function skips it) */
   skipTag?: string;
   tagCalls: number;
@@ -48,6 +51,9 @@ function fakeDb(s: Store): Db {
     query: (sql: string, args: unknown[] = []) => {
       if (/episode_cloud_(state|tag|untag)/.test(sql) && s.absent) {
         return Promise.reject(Object.assign(new Error("function does not exist"), { fields: { code: "42883" } }));
+      }
+      if (/episode_cloud_untag/.test(sql) && s.denyUntag) {
+        return Promise.reject(Object.assign(new Error("permission denied for function episode_cloud_untag"), { fields: { code: "42501" } }));
       }
       if (/episode_cloud_state/.test(sql)) {
         const items = JSON.parse(String(args[1])) as { type: string; id: string }[];
@@ -276,4 +282,65 @@ Deno.test("C11 one door tags: the slot's tag function is called from the share s
   }
   await walk(new URL("../", import.meta.url));
   assertEquals(hits, ["src/contracts/repo/podcasts.ts"]);
+});
+
+// C5b (the plan's Case 5, widened after tester attempt 1, Case 11): EVERY available kind in the registry is walked - resolved by
+// its real resolver, recorded on a request, shared - and each item its material came from must be in the cloud lists. A kind
+// whose input is a row with no metadata column (a topic's wiki page) is listed as staying unreachable, never omitted. A new
+// kind added to KINDS without being walked here fails the last assertion.
+Deno.test("C5b every available kind's inputs appear in the cloud lists (a topic's page is listed as unreachable)", async () => {
+  const RUN = "22222222-2222-4222-8222-222222222222";
+  const who = { sub: A, actor: A, name: "A", key: "k" };
+  const rdb: Db = {
+    query: (sql: string) => {
+      if (/FROM public\.research_jobs/.test(sql)) return Promise.resolve([{ id: RUN, question: "q?", result: { claims: [{ text: "a run claim" }] } }] as never);
+      if (/FROM public\.ideas/.test(sql)) return Promise.resolve([{ id: IDEA, title: "My idea", summary: "summary" }] as never);
+      if (/FROM public\.research_private_reports/.test(sql)) return Promise.resolve([{ id: REP, idea_id: null, title: "My report", content: "body" }] as never);
+      if (/FROM public\.wiki_pages/.test(sql)) return Promise.resolve([{ slug: "content/tool/t", title: "A topic page", body: "topic body" }] as never);
+      return Promise.resolve([] as never);
+    },
+    tx: (fn) => fn(rdb),
+  };
+  const ids: Record<string, string> = { idea: IDEA, report: REP, run: RUN, document: "documents/a/x.md", topic: "content/tool/t" };
+  const walked: string[] = [];
+  for (const k of KINDS.filter((x) => x.available)) {
+    const m = await resolveFrom({ db: rdb, readOwnDocument: () => Promise.resolve({ path: "documents/a/x.md", content: "# Doc body" }) }, who, { kind: k.id, id: ids[k.id] });
+    assert(m, `${k.id}: the resolver finds its input`);
+    assert(m.items.length > 0, `${k.id}: the material records at least one item (its input)`);
+    const s = store({ eps: [{ id: E1, owner: A, shared: false, title: "Ep", request_id: R1 }], reqs: [{ id: R1, requester: A, input: { source: { kind: k.id, id: ids[k.id], title: "T", text: "x", items: m.items } } }] });
+    const pv = await sharePreview(fakeDb(s), A, E1);
+    for (const i of m.items) assert(pv.would_share.some((w) => w.type === i.type && w.id === i.id), `${k.id}: ${i.type} ${i.id} is in the cloud lists`);
+    assertEquals(pv.cloud.will_tag + pv.cloud.already_cloud + pv.cloud.unreachable, pv.would_share.length, `${k.id}: every listed item is counted`);
+    assert(!pv.text.includes("nothing private"), `${k.id}: the sentence does not say there is nothing`);
+    walked.push(k.id);
+  }
+  assertEquals(walked.sort(), KINDS.filter((x) => x.available).map((x) => x.id).sort());
+  // the topic's page, specifically: listed, not tagged, said to stay unreachable
+  const t = await resolveFrom({ db: rdb }, who, { kind: "topic", id: "content/tool/t" });
+  const s = store({ eps: [{ id: E1, owner: A, shared: false, title: "Ep", request_id: R1 }], reqs: [{ id: R1, requester: A, input: { source: { kind: "topic", id: "content/tool/t", title: "T", text: "x", items: t!.items } } }] });
+  const pv = await sharePreview(fakeDb(s), A, E1);
+  assertEquals(pv.would_share.map((w) => [w.type, w.id, w.marker]), [["topic", "content/tool/t", "unreachable"]]);
+  assert(pv.text.includes("stay unreachable from cloud: [topic: A topic page]"));
+});
+
+// C12 (tester attempt 1, F4): a lost grant on the untag function must not leave the tags silently. The unshare itself still
+// happens (taking visibility away is never held back), and the owner is told, in a 409 with a code, that the tags stayed.
+Deno.test("C12 unshare with the untag function refused: the episode is unshared and the failure is surfaced, not swallowed", async () => {
+  const s = base();
+  const db = fakeDb(s);
+  await shareNow(db);
+  assertEquals(s.eps[0].shared, true);
+  s.denyUntag = true;
+  const err = await assertRejects(() => setShared(db, A, E1, false, undefined));
+  assertEquals((err as { detail?: { code?: string } }).detail?.code, "cloud-untag-failed");
+  assert((err as Error).message.includes("could not be taken back"));
+  assertEquals(s.eps[0].shared, false, "the unshare is not held back");
+  assertEquals(s.rows.filter((r) => r.share === "cloud").length, 3, "(control) the tags did stay");
+});
+
+Deno.test("C12b a share with the same refusal keeps its behaviour: nothing tagged, every input unreachable, the share goes on", async () => {
+  const s = base({ denyUntag: true });
+  const { res } = await shareNow(fakeDb(s));
+  assertEquals(res.shared, true);
+  assertEquals(res.cloud_tagged, 3);
 });

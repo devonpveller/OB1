@@ -18,6 +18,11 @@ END $$;
 
 GRANT EXECUTE ON FUNCTION c9h.ok(BOOLEAN, TEXT), c9h.refused(TEXT, TEXT) TO PUBLIC;
 
+-- the claims below are copied from a row of public.claims: if the lab's fixtures left none, seed one (a missing row would plant
+-- no claim and every claim assertion would fail with a message about a count, not about this)
+INSERT INTO public.claims (text, content_hash) SELECT 'C9 seed claim', md5('c9-seed') WHERE NOT EXISTS (SELECT 1 FROM public.claims);
+SELECT c9h.ok(EXISTS (SELECT 1 FROM public.claims), 'public.claims has a row to copy the private claims from');
+
 -- plant
 INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub) VALUES
   ('c9000000-0000-4000-8000-0000000000a1', 'C9 A idea', 'x', 'new', 1, 'c9-a', 'c9-a'),
@@ -81,3 +86,27 @@ RESET ROLE;
 SELECT c9h.ok((SELECT metadata ->> 'share' FROM public.inlet_private_claims WHERE id = 'c9000000-0000-4000-8000-0000000000a3') = 'cloud', 'the claim that was cloud before the share keeps its tag');
 SELECT c9h.ok(NOT (SELECT metadata ? 'share' FROM public.ideas WHERE id = 'c9000000-0000-4000-8000-0000000000a1'), 'A idea tag removed');
 SELECT c9h.ok((SELECT count(*) FROM public.podcast_episode_cloud_tags WHERE episode_id = 'c9000000-0000-4000-8000-0000000000e1') = 0, 'records removed with the unshare');
+
+-- share-path rollback on a real database: the tag function's writes (the metadata tag AND the record) live in the caller's
+-- transaction, so a share refused after tagging (setShared's cloud-tag-mismatch is thrown inside that transaction) leaves
+-- nothing behind. Here the real function runs inside BEGIN ... ROLLBACK.
+BEGIN;
+SET LOCAL ROLE ob_workbench;
+SELECT c9h.ok((SELECT count(*) FROM public.episode_cloud_tag('c9-a', 'c9000000-0000-4000-8000-0000000000e1',
+  '[{"type":"idea","id":"c9000000-0000-4000-8000-0000000000a1"}]'::jsonb)) = 1, 'inside the transaction the idea is tagged and recorded');
+RESET ROLE;
+SELECT c9h.ok((SELECT metadata ->> 'share' FROM public.ideas WHERE id = 'c9000000-0000-4000-8000-0000000000a1') = 'cloud', '(control) the tag is visible inside the transaction');
+ROLLBACK;
+SELECT c9h.ok(NOT (SELECT metadata ? 'share' FROM public.ideas WHERE id = 'c9000000-0000-4000-8000-0000000000a1'), 'after ROLLBACK the idea is not tagged');
+SELECT c9h.ok((SELECT count(*) FROM public.podcast_episode_cloud_tags WHERE episode_id = 'c9000000-0000-4000-8000-0000000000e1') = 0, 'after ROLLBACK no record was left');
+
+-- stale records are a legitimate state and the check file must not call them wrong: share again, then the owner clears a tag by
+-- hand and deletes an input. The runner runs check-episode-cloud-tag.sql right after this file, with the episode still shared.
+SET ROLE ob_workbench;
+SELECT c9h.ok((SELECT count(*) FROM public.episode_cloud_tag('c9-a', 'c9000000-0000-4000-8000-0000000000e1',
+  '[{"type":"idea","id":"c9000000-0000-4000-8000-0000000000a1"},{"type":"report","id":"c9000000-0000-4000-8000-0000000000a4"}]'::jsonb)) = 2, 'a second share tags the idea and the report again');
+RESET ROLE;
+UPDATE public.podcast_episodes SET shared = true WHERE id = 'c9000000-0000-4000-8000-0000000000e1';
+UPDATE public.ideas SET metadata = metadata - 'share' WHERE id = 'c9000000-0000-4000-8000-0000000000a1';
+DELETE FROM public.research_private_reports WHERE id = 'c9000000-0000-4000-8000-0000000000a4';
+SELECT c9h.ok((SELECT count(*) FROM public.podcast_episode_cloud_tags WHERE episode_id = 'c9000000-0000-4000-8000-0000000000e1') = 2, 'two stale records stand (one tag cleared by hand, one input deleted)');
