@@ -58,6 +58,8 @@ import {
 import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
 import { sweepStaged } from "./lib/staged-sweep.mjs";
+// rw-vault-commit-scope: the compile commits only what it generates, never a person's note or anything anyone staged
+import { commitGenerated } from "./lib/compile-commit.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -281,7 +283,7 @@ async function gitPullRebase() {
     );
     if (!refs.trim()) return { ok: true, fresh: true };
     await pexec(
-      "git", ["-C", WIKI_GIT_DIR, "rebase", `origin/${GIT_BRANCH}`], gitEnv,
+      "git", ["-C", WIKI_GIT_DIR, "rebase", "--autostash", `origin/${GIT_BRANCH}`], gitEnv,
     );
     return { ok: true };
   } catch (e) {
@@ -1172,15 +1174,10 @@ async function compile(reason) {
       );
     }
 
-    // Commit only if the compile changed something.
-    await git(["add", "-A"]);
-    const { stdout: status } = await git(["status", "--porcelain"]);
-    let committed = false;
-    if (status.trim()) {
-      const ts = new Date().toISOString();
-      await git(["commit", "-q", "-m", `wiki compile ${ts} (${reason}) — ${tail}`]);
-      committed = true;
-    }
+    // Commit only if the compile changed something - and only what the compile generated (lib/compile-commit.mjs): a
+    // person's note, a document draft or a file someone else staged is not in this commit.
+    const ts = new Date().toISOString();
+    const { committed } = await commitGenerated(git, WIKI_GIT_DIR, `wiki compile ${ts} (${reason}) — ${tail}`);
     // Push when there's a new commit (or always, if a remote is set, to
     // recover from a prior failed push). Push failure never fails the
     // compile — the local commit (D16) is still the source of truth.
@@ -1242,13 +1239,11 @@ async function compile(reason) {
     // (otherwise: throw → unstaged files → rebase blocked → loop forever).
     let recoveryCommitted = false;
     try {
-      await git(["add", "-A"]);
-      const { stdout: status } = await git(["status", "--porcelain"]);
-      if (status.trim()) {
-        const ts = new Date().toISOString();
-        await git(["commit", "-q", "-m",
-          `wiki compile RECOVERY ${ts} — partial work after error: ${msg.slice(0, 200)}`,
-        ]);
+      // The same rule as the compile's own commit: its generated paths only, never a person's note.
+      const ts = new Date().toISOString();
+      const r = await commitGenerated(git, WIKI_GIT_DIR,
+        `wiki compile RECOVERY ${ts} — partial work after error: ${msg.slice(0, 200)}`);
+      if (r.committed) {
         recoveryCommitted = true;
         if (GIT_REMOTE) await gitPush().catch(() => {});
       }

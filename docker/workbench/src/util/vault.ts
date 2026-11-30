@@ -18,6 +18,51 @@ export async function git(args: string[]): Promise<{ ok: boolean; out: string; e
   return { ok: success, out: dec.decode(stdout), err: dec.decode(stderr) };
 }
 
+// rw-vault-commit-scope. Every git step that WRITES the vault's index (add, mv, rm, commit) goes through two things:
+//  1. ONE in-process queue (`withVaultGit`): the notes paths, the documents API and the changes log all share it, so two
+//     requests of this process never interleave their add / commit steps. (documents/repo.ts takes its own VAULT_GIT lock
+//     around some of these calls; that one is always taken FIRST and this one is the innermost, so they cannot deadlock.)
+//  2. A BOUNDED retry on `index.lock`, with backoff: the wiki service is a second process on the same volume and no
+//     in-process lock can see it. A lock still held at the end of the bound throws VaultBusy (answered 503), never a bare 500.
+// And every commit names its own paths (`git commit --only -- <paths>`, after `git add -- <paths>`): whatever anyone else
+// has staged stays staged and never rides in this request's commit under this request's author and subject.
+const vaultGitQueue: { tail: Promise<unknown> } = { tail: Promise.resolve() };
+
+export function withVaultGit<T>(fn: () => Promise<T>): Promise<T> {
+  const run = vaultGitQueue.tail.then(fn, fn);
+  vaultGitQueue.tail = run.catch(() => {});
+  return run;
+}
+
+// A git step could not get the vault's index lock inside the retry bound. The caller answers 503 (middleware/errors.ts).
+export class VaultBusy extends Error {
+  readonly busy = true;
+  override name = "VaultBusy";
+  constructor(readonly step: string) {
+    super(`the vault is busy (git index lock held); ${step} did not run, try again shortly`);
+  }
+}
+
+// The bound, in ms (env VAULT_GIT_LOCK_BOUND_MS, read at each call so a test can shorten it). Default 8 s.
+function lockBoundMs(): number {
+  const raw = Deno.env.get("VAULT_GIT_LOCK_BOUND_MS");
+  const n = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(n) && n >= 0 ? n : 8000;
+}
+
+// One git step that takes the index lock, retried with backoff while another process holds it. Any other failure is returned
+// to the caller as before (ok false); a lock still held when the bound is spent throws VaultBusy.
+export async function gitLocked(args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
+  const deadline = Date.now() + lockBoundMs();
+  for (let n = 0;; n++) {
+    const r = await git(args);
+    if (r.ok || !/index\.lock/.test(r.err)) return r;
+    if (Date.now() >= deadline) throw new VaultBusy(`git ${args.find((a) => !a.startsWith("-")) ?? "step"}`);
+    const wait = Math.min(25 * 2 ** Math.min(n, 5), 400) + Math.floor(Math.random() * 25);
+    await new Promise((res) => setTimeout(res, Math.max(0, Math.min(wait, deadline - Date.now()))));
+  }
+}
+
 // Ensure the vault is a git repo the workbench can commit to (notes + Changes
 // log). Idempotent — `git init` is a no-op on an existing repo, and we only set
 // a default identity if none exists, so this never disturbs the wiki-service's
@@ -42,28 +87,56 @@ export async function vaultRead(relPath: string): Promise<string> {
   return await Deno.readTextFile(safeJoin(config.vault.gitDir, relPath));
 }
 
-// Commit ONLY the given path (a note, or a dir like "notes/") if it has staged
-// changes, optionally attributing the commit to `author` (the Authelia user, for
-// note "commit now" / Done). P4.7-style working-draft model for notes: writes
-// don't commit; this does. Retries once on the wiki-service's index lock.
+// Commit ONLY the given path (a note, or a dir like "notes/") if it has changes, optionally attributing the commit to
+// `author` (the Authelia user, for note "commit now" / Done). P4.7-style working-draft model for notes: writes don't commit;
+// this does. The commit names its path (`--only`), so a file anyone else staged stays staged and out of it.
 export async function vaultCommitPath(
   relPath: string,
   message: string,
   author?: string,
 ): Promise<{ committed: boolean }> {
-  await git(["add", relPath]);
-  const status = await git(["status", "--porcelain", relPath]);
-  if (!status.out.trim()) return { committed: false };
-  const args = ["commit", "-q"];
+  return await vaultCommitFiles([relPath], message, author);
+}
+
+// Commit exactly these paths (files or directories), if any of them has a change. The shared body of vaultCommitPath and of
+// the two callers that used the whole-vault commit (a structured note's write, the changes log).
+export async function vaultCommitFiles(
+  relPaths: string[],
+  message: string,
+  author?: string,
+): Promise<{ committed: boolean }> {
+  if (!relPaths.length) return { committed: false };
+  return await withVaultGit(async () => {
+    await gitLocked(["--literal-pathspecs", "add", "--", ...relPaths]);
+    const status = await git(["--literal-pathspecs", "status", "--porcelain", "--", ...relPaths]);
+    if (!status.out.trim()) return { committed: false };
+    await commitOnly(relPaths, message, author);
+    return { committed: true };
+  });
+}
+
+// The structured notes a person wrote that are not committed yet (a write that answered 503 because the index lock stayed held,
+// or one in flight): files under content/notebooks/ that are NOT a notebook's hub page (content/notebooks/<nb>/<nb>.md, which
+// the wiki compile writes and commits itself). The compile-start call (POST /workbench/note-commit with no path) commits them,
+// because the compile no longer sweeps them into its own commit (docker/wiki-service/lib/compile-commit.mjs).
+export function isNotebookHubPath(rel: string): boolean {
+  const p = rel.split("/");
+  return p.length === 4 && p[0] === "content" && p[1] === "notebooks" && p[3] === `${p[2]}.md`;
+}
+
+export async function vaultCommitPendingNotebookNotes(message: string): Promise<{ committed: boolean }> {
+  const st = await git(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "content/notebooks/"]);
+  const paths = [...new Set(st.out.split("\0").filter(Boolean).map((e) => e.slice(3)))].filter((p) => !isNotebookHubPath(p));
+  return await vaultCommitFiles(paths, message);
+}
+
+// `git commit --only -- <paths>` with the bounded lock retry; throws on a real failure. Call inside withVaultGit.
+async function commitOnly(relPaths: string[], message: string, author?: string): Promise<void> {
+  const args = ["--literal-pathspecs", "commit", "-q"];
   if (author) args.push(`--author=${author} <${author}@notes.local>`);
-  args.push("-m", message);
-  let res = await git(args);
-  if (!res.ok && /index\.lock/.test(res.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    res = await git(args);
-  }
+  args.push("-m", message, "--only", "--", ...relPaths);
+  const res = await gitLocked(args);
   if (!res.ok) throw new Error(`git commit failed: ${res.err.slice(0, 300)}`);
-  return { committed: true };
 }
 
 // File content at a specific commit (for revert) — `git show <hash>:<path>`.
@@ -175,7 +248,16 @@ export async function vaultDelete(relPath: string): Promise<void> {
 // (never-committed); git still detects the rename by content at diff time, so
 // `log --follow` history survives. Creates the destination's parent dir first;
 // retries once on the wiki-service's index lock (same volume).
-export async function gitMv(
+export function gitMv(
+  fromRel: string,
+  toRel: string,
+  message: string,
+  author?: string,
+): Promise<{ committed: boolean }> {
+  return withVaultGit(() => gitMvLocked(fromRel, toRel, message, author));
+}
+
+async function gitMvLocked(
   fromRel: string,
   toRel: string,
   message: string,
@@ -185,11 +267,7 @@ export async function gitMv(
   const absTo = safeJoin(config.vault.gitDir, toRel);
   await Deno.mkdir(absTo.slice(0, absTo.lastIndexOf("/")), { recursive: true });
 
-  let mv = await git(["mv", fromRel, toRel]);
-  if (!mv.ok && /index\.lock/.test(mv.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    mv = await git(["mv", fromRel, toRel]);
-  }
+  const mv = await gitLocked(["mv", fromRel, toRel]);
   // The commit below is limited to this move's own paths (git commit --only): a file that anyone else has staged (a whole-tree
   // `git add -A` of a note write, the wiki compile, a hand-staged change) stays staged and never rides in this commit under this
   // move's subject. `from` is a pathspec only when git knew it (a plain-renamed untracked draft was never in the index).
@@ -201,7 +279,7 @@ export async function gitMv(
       // there is nothing in the index to clean up (and `git add` of a now-deleted
       // untracked pathspec errors and stages nothing).
       await Deno.rename(absFrom, absTo);
-      await git(["add", "--", toRel]);
+      await gitLocked(["--literal-pathspecs", "add", "--", toRel]);
     } else {
       throw new Error(`git mv failed: ${mv.err.slice(0, 300)}`);
     }
@@ -240,16 +318,7 @@ export async function gitMv(
 
   // An untracked draft that git mv could not move (never in the index, so no history to lose): a commit limited to its new path
   // (`git commit --only`), so a file that anyone else has staged still never rides in it.
-  const args = ["commit", "-q"];
-  if (author) args.push(`--author=${author} <${author}@notes.local>`);
-  args.push("-m", message, "--", ...paths);
-  const cargs = ["--literal-pathspecs", ...args];
-  let res = await git(cargs);
-  if (!res.ok && /index\.lock/.test(res.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    res = await git(cargs);
-  }
-  if (!res.ok) throw new Error(`git commit failed: ${res.err.slice(0, 300)}`);
+  await commitOnly(paths, message, author);
   return { committed: true };
 }
 
@@ -304,25 +373,17 @@ async function renameCommit(fromRel: string, toRel: string, message: string, aut
   }
 }
 
-// Commit whatever is currently staged under `pathspec` (if anything), optionally
-// authored. Lock-retry like the other commit helpers. Used by the delete ops,
-// where `git rm` has already staged the removal.
+// Commit whatever is currently staged under `pathspec` (if anything), optionally authored, and ONLY that pathspec
+// (`--only`): another request's staged file never rides in. Used by the delete ops, where `git rm` has already staged the
+// removal. Call inside withVaultGit.
 async function commitIfStaged(
   pathspec: string,
   message: string,
   author?: string,
 ): Promise<{ committed: boolean }> {
-  const staged = await git(["diff", "--cached", "--name-only", "--", pathspec]);
+  const staged = await git(["--literal-pathspecs", "diff", "--cached", "--name-only", "--", pathspec]);
   if (!staged.out.trim()) return { committed: false };
-  const args = ["commit", "-q"];
-  if (author) args.push(`--author=${author} <${author}@notes.local>`);
-  args.push("-m", message);
-  let res = await git(args);
-  if (!res.ok && /index\.lock/.test(res.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    res = await git(args);
-  }
-  if (!res.ok) throw new Error(`git commit failed: ${res.err.slice(0, 300)}`);
+  await commitOnly([pathspec], message, author);
   return { committed: true };
 }
 
@@ -337,17 +398,22 @@ export class VaultNotFound extends Error {
   }
 }
 
-export async function gitRm(
+export function gitRm(
   relPath: string,
   message: string,
   author?: string,
   opts: { strict?: boolean } = {},
 ): Promise<{ committed: boolean }> {
-  let rm = await git(["rm", "--quiet", "--", relPath]);
-  if (!rm.ok && /index\.lock/.test(rm.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    rm = await git(["rm", "--quiet", "--", relPath]);
-  }
+  return withVaultGit(() => gitRmLocked(relPath, message, author, opts));
+}
+
+async function gitRmLocked(
+  relPath: string,
+  message: string,
+  author?: string,
+  opts: { strict?: boolean } = {},
+): Promise<{ committed: boolean }> {
+  const rm = await gitLocked(["--literal-pathspecs", "rm", "--quiet", "--", relPath]);
   if (!rm.ok) {
     if (/did not match|not under version control/i.test(rm.err)) {
       try {
@@ -366,30 +432,16 @@ export async function gitRm(
 // Delete a folder and ALL its contents: `git rm -r` the tracked files (recorded
 // for recovery), then remove the directory (sweeping any untracked drafts), then
 // commit. `--ignore-unmatch` so a folder of only-untracked files doesn't error.
-export async function gitRmRecursive(
+export function gitRmRecursive(
   relPath: string,
   message: string,
   author?: string,
 ): Promise<{ committed: boolean }> {
-  await git(["rm", "-r", "--quiet", "--ignore-unmatch", "--", relPath]);
-  try {
-    await Deno.remove(safeJoin(config.vault.gitDir, relPath), { recursive: true });
-  } catch { /* already gone */ }
-  return await commitIfStaged(relPath, message, author);
-}
-
-// Commit the working tree if (and only if) something changed. Best-effort: a
-// failure is surfaced but never corrupts state. Retries once on an index lock
-// (the wiki-service may be mid-commit on the same volume).
-export async function vaultCommit(message: string): Promise<{ committed: boolean }> {
-  await git(["add", "-A"]);
-  const status = await git(["status", "--porcelain"]);
-  if (!status.out.trim()) return { committed: false };
-  let res = await git(["commit", "-q", "-m", message]);
-  if (!res.ok && /index\.lock/.test(res.err)) {
-    await new Promise((r) => setTimeout(r, 500));
-    res = await git(["commit", "-q", "-m", message]);
-  }
-  if (!res.ok) throw new Error(`git commit failed: ${res.err.slice(0, 300)}`);
-  return { committed: true };
+  return withVaultGit(async () => {
+    await gitLocked(["--literal-pathspecs", "rm", "-r", "--quiet", "--ignore-unmatch", "--", relPath]);
+    try {
+      await Deno.remove(safeJoin(config.vault.gitDir, relPath), { recursive: true });
+    } catch { /* already gone */ }
+    return await commitIfStaged(relPath, message, author);
+  });
 }
