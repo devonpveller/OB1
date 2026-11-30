@@ -1,0 +1,9 @@
+/* The star and "Save for reading" buttons (rwr-saved). Every rule is under .svb (test/saved-css-scope.test.ts). The group wraps, so it
+   never pushes the page sideways at 400 px. */
+.svb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; }
+.svb .btn { cursor: pointer; min-height: 36px; height: auto; max-width: 100%; white-space: normal; text-align: center; }
+.svb .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
+.svb .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.svb .svb-line { margin: 0; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.svb .svb-problem { margin: 0; flex-basis: 100%; color: var(--danger); background: var(--danger-soft); border-radius: 6px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.svb .btn:focus-visible, .svb a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

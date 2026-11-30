@@ -24,6 +24,9 @@ import {
   OUTCOME_WHY, STATE_TEXT, addToPlace, chipLabel, isOpenable, itemUrl, readSourceStates, searchMyDocuments, stateOf, whyNotCitable,
   type AddOutcome, type ChipState,
 } from "./library-data";
+import { Saved } from "../saved/Saved";
+import { saveItem } from "../saved/saved-data";
+import { SaveButtons } from "../../components/saved/SaveButtons";
 import "./library.css";
 
 type TabId = "discover" | "fordoc" | "saved" | "insights";
@@ -80,7 +83,7 @@ type Result = { title: string; added: number; already: number; notAdded: Skipped
 // the exact chips a confirmation named, frozen when it was asked: "yes" closes these and nothing else
 type Confirm = { scope: CloseScope; target: string; keys: string[]; n: number };
 
-function LibraryFor({ route }: ScreenProps) {
+function LibraryFor({ route, subject }: ScreenProps) {
   const recent = useSyncExternalStore(subscribeState, getRecent);
   const loaded = useSyncExternalStore(subscribeState, isAccountLoaded);
   const loading = useSyncExternalStore(subscribeState, isLoadingState);
@@ -106,6 +109,8 @@ function LibraryFor({ route }: ScreenProps) {
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [lockNote, setLockNote] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const inflight = useRef(0);
   const head = useRef<HTMLHeadingElement>(null);
   const cancelBtn = useRef<HTMLButtonElement>(null);
@@ -215,6 +220,22 @@ function LibraryFor({ route }: ScreenProps) {
     void done.then(() => setLockNote(refused ?? null)); // and the last time it was applied (to the server's list) decides
   };
 
+  // ── Save all: every source and claim in the strip goes to the reading list (one save each; a refusal is counted, not shown) ──
+  const savable = recent.filter((r) => r.kind === "source" || r.kind === "claim");
+  const saveAll = async () => {
+    if (saving || savable.length === 0) return;
+    const epoch = stateEpoch();
+    setSaving(true); setSaveMsg(null);
+    let ok = 0, no = 0;
+    for (const r of savable) {
+      const o = await saveItem({ kind: r.kind as "source" | "claim", id: r.id }, "reading");
+      if (epoch !== stateEpoch()) return; // another person is on the page: nothing more goes out under them, and this result is not theirs
+      if (o.kind === "saved") ok++; else no++;
+    }
+    setSaving(false);
+    setSaveMsg(`Saved ${ok} for reading.${no ? ` ${no} could not be saved.` : ""}`);
+  };
+
   const label = (x: RecentItem) => chipLabel(x, stateFor(x));
   const itemLabel = openItem ? chipLabel(openItem, itemState) : "";
   const addDisabledWhy = citable.length === 0
@@ -298,11 +319,12 @@ function LibraryFor({ route }: ScreenProps) {
           <button type="button" data-testid="add-all" disabled={busy || adding || addDisabledWhy !== null} aria-describedby={addDisabledWhy ? "why-add" : undefined} onClick={addAll}>
             {adding ? "Adding" : lockedTitle ? `Add all to ${lockedTitle}` : "Add all to a document"}
           </button>
-          <button type="button" data-testid="save-all" disabled aria-describedby="why-save">Save all</button>
+          <button type="button" data-testid="save-all" disabled={busy || saving || savable.length === 0} aria-describedby={savable.length === 0 ? "why-save" : undefined} onClick={() => void saveAll()}>{saving ? "Saving" : "Save all for reading"}</button>
           <button type="button" className="danger-line" data-testid="close-all" disabled={busy || closeSet(recent, "all").length === 0} onClick={() => ask("all", "all")}>Close all</button>
         </div>
         {addDisabledWhy && <p className="meta" id="why-add" data-testid="add-all-why">{addDisabledWhy}</p>}
-        <p className="meta" id="why-save" data-testid="save-all-why">Saved is not built yet, so there is nowhere to save these. Save all turns on with it.</p>
+        {savable.length === 0 && <p className="meta" id="why-save" data-testid="save-all-why">Nothing in Recently viewed can be saved yet. Open a source or a claim to put it here.</p>}
+        <div role="status" aria-live="polite" data-testid="save-all-status">{saveMsg && <p className="meta">{saveMsg} <Link to="/library/saved">See Saved</Link></p>}</div>
         {!lockedTitle && !addDisabledWhy && <p className="meta">No document is locked, so Add all asks which one.</p>}
 
         {confirm && (
@@ -336,6 +358,7 @@ function LibraryFor({ route }: ScreenProps) {
           <h2 id="h-item" data-testid="item-title">{itemLabel}</h2>
           <p className="meta" data-testid="item-state">{STATE_TEXT[itemState] ?? (openItem.kind === "source" ? "This source is in the shared library." : "This claim was read in this page.")}</p>
           <p>The reading screen for a {openItem.kind} is coming in phase 2. Until then this tab keeps it in Recently viewed and can add it to a document's To place list.</p>
+          <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />
           <div className="item-actions">
             <button type="button" data-testid="item-add" disabled={adding || whyNotCitable(openItem, itemState) !== null}
               aria-describedby={whyNotCitable(openItem, itemState) ? "why-item" : undefined}
@@ -346,7 +369,8 @@ function LibraryFor({ route }: ScreenProps) {
           {whyNotCitable(openItem, itemState) && <p className="meta" id="why-item" data-testid="item-add-why">It cannot be added because {whyNotCitable(openItem, itemState)}.</p>}
         </section>
       )}
-      {!openItem && item !== "bad" && (
+      {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} />}
+      {!openItem && item !== "bad" && tab.id !== "saved" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>

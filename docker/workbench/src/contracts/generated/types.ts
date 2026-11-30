@@ -1729,6 +1729,65 @@ export type RollupWeight = {
   weight: number;
 };
 
+export type SavedByTopic = {
+  groups: Array<SavedTopicGroup>;
+  total: number;
+};
+
+export type SavedCreate = {
+  item_kind: string; /** registry: saved_item_kinds */
+  item_id: string;
+  kind: string; /** registry: saved_kinds */
+};
+
+export type SavedItem = {
+  id: string;
+  item_kind: string; /** registry: saved_item_kinds */
+  item_id: string;
+  kind: string; /** registry: saved_kinds */
+  read: boolean;
+  read_at: string | null;
+  created_at: string;
+  view: SavedView;
+};
+
+export type SavedList = {
+  items: Array<SavedItem>;
+  total: number;
+  unread: number;
+};
+
+export type SavedOfItem = {
+  saved: Array<{
+    id: string;
+    kind: string;
+    read: boolean;
+  }>;
+};
+
+export type SavedPatch = {
+  read: boolean;
+};
+
+export type SavedRemoved = {
+  id: string;
+};
+
+export type SavedTopicGroup = {
+  topic: string | null;
+  items: Array<SavedItem>;
+};
+
+export type SavedView = {
+  state: string;
+  reason: string | null;
+  title: string | null;
+  snippet: string | null;
+  url: string | null;
+  topics: Array<string>;
+  private: boolean;
+};
+
 export type Search = {
   query: string;
   kinds: Array<string>;

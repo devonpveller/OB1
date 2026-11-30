@@ -108,6 +108,7 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/ideas") return json({ ideas: f.ideas });
   if (p === "/workbench/contract/podcasts") return mode === "broken" ? json({ error: "boom" }, 500) : json({ podcasts: f.episodes });
   if (p === "/workbench/contract/podcasts/requests") return json({ requests: f.requests });
+  if (p === "/workbench/contract/saved/of-item") return json({ saved: [] }); // rwr-saved: the Save buttons read how this person saved an item (nothing yet)
   if (p === "/workbench/contract/sessions") return json({ sessions: f.sessions });
   if (p === "/workbench/contract/research/runs") return json({ runs: [], counts: { running: 0, queued: 0, done: 0, stopped: 0, archived: 0, total: 0 } }); // the Research screen (a card title opens it)
   if (p === "/workbench/contract/library/recent") return json(emptyLibrary ? { days: 7, sources_total: 0, claims_total: 0, sources: [] } : LIB.recent);
