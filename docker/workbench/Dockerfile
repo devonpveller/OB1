@@ -160,7 +160,7 @@ FROM app AS test
 ARG WORKBENCH_TEST_GATE=full
 LABEL ai-stack.lab.gate="${WORKBENCH_TEST_GATE}"
 RUN case "$WORKBENCH_TEST_GATE" in \
-      full) deno test --allow-net --allow-env --allow-read --allow-write --allow-run src/routes/search_test.ts src/routes/graph_test.ts src/routes/nav_test.ts src/routes/idea_schedule_test.ts src/routes/error_bodies_test.ts src/util/ src/contracts/ src/export/ src/documents/ src/identity/ src/fetch-gate/ src/sessions/ src/rooms/ src/intake/ src/ideas/ src/settings/ \
+      full) deno test --allow-net --allow-env --allow-read --allow-write --allow-run src/routes/search_test.ts src/routes/graph_test.ts src/routes/nav_test.ts src/routes/idea_schedule_test.ts src/routes/error_bodies_test.ts src/util/ src/contracts/ src/export/ src/documents/ src/identity/ src/fetch-gate/ src/sessions/ src/rooms/ src/intake/ src/ideas/ src/settings/ src/uploads/ \
         && touch /app/.test-gate-passed ;; \
       skipped) echo "TEST GATE SKIPPED (WORKBENCH_TEST_GATE=skipped): a lab red-base or mutant image, never green, never :local" \
         && echo skipped > /app/.test-gate-skipped ;; \
