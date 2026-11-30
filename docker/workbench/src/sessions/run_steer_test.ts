@@ -100,12 +100,14 @@ Deno.test("option A: the session LIST drops a private run (no card, no id); shar
   assertEquals(shared.sessions.length, 1, "a foreign but shared run is still the shared card");
 });
 
-Deno.test("slot 780: run_private_to_other covers idea, document, gmail, google_activity and brainstorm; digest purposes stay shared", () => {
+// the migration file sits beside docker/workbench, so it is not in the workbench image: this check runs in a whole checkout only
+const haveSql = (() => { try { Deno.statSync(new URL("../../../init-run-owner.sql", import.meta.url)); return true; } catch { return false; } })();
+Deno.test({ ignore: !haveSql, name: "slot 780: run_private_to_other covers idea, document, gmail, google_activity and brainstorm; digest purposes stay shared", fn: () => {
   const sql = flat(Deno.readTextFileSync(new URL("../../../init-run-owner.sql", import.meta.url)));
   assert(sql.includes("h.inlet_kind IN ('idea', 'document', 'gmail', 'google_activity', 'brainstorm')"), sql);
   assert(sql.includes("h.purpose NOT IN ('digest-article', 'digest-gap')"), "digest research is general knowledge");
   assert(!/'chat'/.test(sql.slice(sql.indexOf("run_private_to_other(p_job UUID"))), "a chat-started run stays shared research");
-});
+} });
 
 // every read that names or lists a run id carries the private rule (option A: a non-owner cannot tell a private run exists)
 function recorder() {
