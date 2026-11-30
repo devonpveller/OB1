@@ -269,26 +269,29 @@ async function pickedLinks(db: Db, refineryId: string, owner: string): Promise<L
   );
 }
 
-// rw-private-claim-d2-dossier (tester attempt 1, Case 4): a claim-kind ref in the picked-up links or the hidden set names a claim by
-// id. Of those, the ones that are another person's private-only claims (a row of public.claims the claim owner may not see) are
-// dropped; a ref that is no row of public.claims (or is a shared / mixed claim) is left as it was.
-async function withheldClaimRefs(db: Db, refs: string[], claimOwner: string | null): Promise<Set<string>> {
+// rw-private-claim-d2-dossier (tester attempt 1 Case 4, review 1 R1): a claim-kind ref in the picked-up links or the hidden set names a
+// claim by id. FAIL CLOSED for a refused caller (claimOwner null): keep a claim ref only when it is a row of public.claims that is
+// visible with no owner (a shared or mixed claim). Every other ref is dropped - a private-only row, and above all a ref with NO
+// public.claims row: after slot 570 a private report's claims live in inlet_private_claims (or, withheld, in no table), and the
+// promoted document's [[claim:<id>]] links (seed.ts) carry exactly those ids. The owner (claimOwner non-null) keeps all of theirs.
+// Returns null = keep every claim ref, else the set of refs that may be kept.
+async function keptClaimRefs(db: Db, refs: string[], claimOwner: string | null): Promise<Set<string> | null> {
+  if (claimOwner !== null) return null;
   const uniq = [...new Set(refs)];
   if (!uniq.length) return new Set();
   const rows = await db.query<{ id: string }>(
-    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND NOT ${claimVisibleTo("c", "$2")}`,
-    [uniq, claimOwner],
+    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
+    [uniq],
   );
   return new Set(rows.map((r) => r.id));
 }
 
 // `claimOwner` is the D2 subject (rw-private-claim-d2-dossier): whose private-only claims the dossier and its context graph may
-// show. The idea row itself stays the viewer's own (owner = viewer.sub). Omitted = the viewer's subject (the owner-scoped
-// callers that never see an impersonation); the contract route always passes it, null for a refused caller.
-export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwnerIn?: string | null) {
+// show. The idea row itself stays the viewer's own (owner = viewer.sub). REQUIRED (review 1 FU-1): no default, so a caller cannot
+// inherit the raw subject; the contract route passes the D2 subject (null for a refused caller), the seed passes the viewer's own.
+export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner: string | null) {
   const viewer = viewerOf(viewerIn);
   const owner = viewer.sub;
-  const claimOwner = claimOwnerIn === undefined ? owner : claimOwnerIn;
   const row = (await db.query<IdeaRow>(`SELECT ${IDEA_COLS} FROM public.ideas i WHERE i.id = $1 AND i.owner_sub = $2`, [id, owner]))[0];
   if (!row) return null;
   const revisions = await db.query<{ revision: number; summary: string; research_job_id: string | null; created_at: string }>(
@@ -348,7 +351,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwnerI
   const hiddenRows = await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
     `SELECT node_kind, node_ref, hidden_at FROM public.refinery_hidden WHERE refinery_id = $1 ORDER BY hidden_at`, [id],
   );
-  const withheld = await withheldClaimRefs(db, [...picked.filter((l) => l.kind === "claim").map((l) => l.id),
+  const kept = await keptClaimRefs(db, [...picked.filter((l) => l.kind === "claim").map((l) => l.id),
     ...hiddenRows.filter((h) => h.node_kind === "claim").map((h) => h.node_ref)], claimOwner);
   return {
     id: row.id, title: row.title, state: "current", state_detail: {}, status: row.status, summary: row.summary,
@@ -374,8 +377,8 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwnerI
         room: roomRow?.id ?? members.find((m) => m.member_kind === "room")?.member_ref ?? null,
         chats: chats.map((c) => c.id),
       },
-      context_graph: await contextGraph(db, id, sessionPoolIds, picked.filter((l) => !(l.kind === "claim" && withheld.has(l.id))), claimOwner),
-      hidden: hiddenRows.filter((h) => !(h.node_kind === "claim" && withheld.has(h.node_ref))),
+      context_graph: await contextGraph(db, id, sessionPoolIds, picked.filter((l) => l.kind !== "claim" || !kept || kept.has(l.id)), claimOwner),
+      hidden: hiddenRows.filter((h) => h.node_kind !== "claim" || !kept || kept.has(h.node_ref)),
       user_sources: await userSources(db, id, viewer),
       // D17 archive: a resting refinery (engagement skips it, nothing is deleted)
       archived: row.status === "archived",
