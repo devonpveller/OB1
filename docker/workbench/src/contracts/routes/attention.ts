@@ -9,7 +9,7 @@
 import { createRoute, z } from "../deps.ts";
 import * as at from "../repo/attention.ts";
 import {
-  ATX, Attention, AttentionClear, AttentionCleared, AttentionEvents, AttentionRecorded, AttentionStateSet, AttentionUntracked, NOTICE, topic,
+  ATX, Attention, AttentionClear, AttentionCleared, AttentionEvents, AttentionRecorded, AttentionStateSet, AttentionUntracked, NOTICE, topicPath,
 } from "../schemas/attention.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
@@ -66,7 +66,7 @@ export function registerAttention(app: ContractApp, deps: ContractDeps) {
     method: "put", path: `${P}/untracked/{topic}`, operationId: "attentionUntrack", tags: T,
     summary: "stop tracking one topic for the caller (no further rows for it)",
     description: "Earlier rows for the topic stay until Clear history or the 12-week retention.",
-    request: { params: z.object({ topic: topic() }) },
+    request: { params: z.object({ topic: topicPath() }) },
     responses: { 200: json(AttentionUntracked, ATX.untracked, "the topic is on the caller's don't-track list"), ...errors },
   }), async (c) => {
     try {
@@ -81,7 +81,7 @@ export function registerAttention(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "delete", path: `${P}/untracked/{topic}`, operationId: "attentionTrack", tags: T,
     summary: "track one topic again for the caller",
-    request: { params: z.object({ topic: topic() }) },
+    request: { params: z.object({ topic: topicPath() }) },
     responses: { 200: json(AttentionUntracked, { ...ATX.untracked, tracked: true }, "the topic is off the caller's don't-track list"), ...errors },
   }), async (c) => {
     try {

@@ -26090,13 +26090,13 @@
             "schema": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
-              "example": "machine-learning",
-              "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+              "description": "a topic reference (slug); never text"
             },
             "required": true,
-            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text",
+            "description": "a topic reference (slug); never text",
             "name": "topic",
-            "in": "path"
+            "in": "path",
+            "example": "gossip"
           }
         ],
         "responses": {
@@ -26177,13 +26177,13 @@
             "schema": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
-              "example": "machine-learning",
-              "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+              "description": "a topic reference (slug); never text"
             },
             "required": true,
-            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text",
+            "description": "a topic reference (slug); never text",
             "name": "topic",
-            "in": "path"
+            "in": "path",
+            "example": "gossip"
           }
         ],
         "responses": {

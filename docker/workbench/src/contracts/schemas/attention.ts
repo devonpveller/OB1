@@ -10,6 +10,10 @@ export const TOPIC_RE = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
 export const topic = (example = "machine-learning") =>
   z.string().regex(TOPIC_RE).openapi({ example, description: "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text" });
 
+// the path form: Dredd needs the example on the PARAMETER too (episode_fix1_test.ts)
+export const topicPath = (example = "gossip") =>
+  z.string().regex(TOPIC_RE).openapi({ param: { name: "topic", in: "path", example }, description: "a topic reference (slug); never text" });
+
 export const CLEAR_PHRASE = "clear history";
 
 // What the person is told before they switch it on (asked once). Served by the API so the front end and the contract say
