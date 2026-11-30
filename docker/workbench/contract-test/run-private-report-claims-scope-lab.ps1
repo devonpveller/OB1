@@ -75,7 +75,7 @@ $db = "$P-db"
 $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $rr = -join ((97..122) | Get-Random -Count 10 | ForEach-Object { [char]$_ })
-# rw-note-slug-owner D-TAG (c): a FIXED TEST key for the workbench's NOTE_OWNER_KEY (the structured-note writer tag is HMAC-SHA256(key, sub + NUL + base)); never a real key
+# rw-note-slug-owner D-TAG (c): a FIXED TEST key for the workbench's NOTE_OWNER_KEY (the structured-note writer tag is HMAC-SHA256(key, sub + NUL + notebook slug + NUL + base); F-T4); never a real key
 $noteKey = 'lab-note-owner-key-not-a-secret'
 $subA = "prcs-ay-$rr"; $subB = "prcs-bee-$rr"
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
@@ -501,9 +501,9 @@ try {
         if ($case[0] -in @('a_longnb', 'b_longnb')) { $nb += ('x' * 300) } elseif ($case[0] -eq 'a_longnb_ok') { $nb += ('x' * 50) }
         $tok = $nb
         # (7th element) text after the unique token in the notebook name: the notebook field carries the sentence's first words
-        $wtag = { param($sub, $base) $h = New-Object System.Security.Cryptography.HMACSHA256 (,[System.Text.Encoding]::UTF8.GetBytes($noteKey)); $m = $h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("$sub$([char]0)$base")); (($m[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
+        $wtag = { param($sub, $nbslug, $base) $h = New-Object System.Security.Cryptography.HMACSHA256 (,[System.Text.Encoding]::UTF8.GetBytes($noteKey)); $m = $h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("$sub$([char]0)$nbslug$([char]0)$base")); (($m[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
         $c6 = if ($case.Count -gt 6) { $case[6] } else { '' }
-        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA $tok } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB $tok }
+        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA $tok $tok } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB $tok $tok }
         if ($c6) { $nb = "$tok $c6" }
         $title = switch ($case[3]) { '@TOK' { $tok } '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '@NBNOTE' { "$nb-note" } '' { 'r5 note' } default { $case[3] } }
         $js = "const o = { notebook: Deno.env.get('R5_NB'), title: Deno.env.get('R5_TITLE'), content: Deno.env.get('R5_CONTENT'), source: 'user_note' }; if (Deno.env.get('R5_AGENT')) o.agent = Deno.env.get('R5_AGENT'); if (Deno.env.get('R5_CHAT')) o.chat = Deno.env.get('R5_CHAT'); if (Deno.env.get('R5_EXTRA')) Object.assign(o, JSON.parse(Deno.env.get('R5_EXTRA'))); const r = await fetch('http://${wbName}:8000/workbench/notes', { method: 'POST', headers: { 'content-type': 'application/json', 'x-brain-key': Deno.env.get('R5_KEY'), 'X-Test-Sub': Deno.env.get('R5_SUB') }, body: JSON.stringify(o) }); const t = await r.text(); console.log('R5STATUS=' + r.status); console.log('R5BODY=' + t.slice(0, 300));"
@@ -585,9 +585,14 @@ try {
     # path (content/notebooks/X/X.md); GREEN: <tok>-note-<tag>, beside the hub, for each writer.
     $hubPath = 'content/notebooks/([^/"]+)/\1\.md'
     CheckInh ($r5['red_tagnb_a'] -match '^status=201' -and $r5['red_tagnb_a_body'] -match $hubPath) "R5 RED (the tip, R1): a notebook named with the writer's own tag and a title = the name before it is stored AT THE HUB path: $($r5['red_tagnb_a_body'])"
+    # F-T4: the tag also mixes in the notebook, so a notebook named with a tag is no longer a fixed point; assert the invariants
+    # instead: never the hub, and the file's 8-hex tag = HMAC(key, writer, THIS notebook's slug, the file's base).
     foreach ($w in @('a', 'b')) {
-      $wt = & $wtag $(if ($w -eq 'a') { $subA } else { $subB }) "prcr5greentagnb$w-note"
-      Check ($r5["green_tagnb_$w"] -eq 'status=201 file=1 row=1' -and $r5["green_tagnb_${w}_body"] -match "content/notebooks/[^/`"]+/[^/`"]+-note-$wt\.md" -and $r5["green_tagnb_${w}_body"] -notmatch $hubPath) "R5 GREEN (R1): writer $w's tag-named notebook note is saved at <name>-note-<tag>, never the hub: $($r5["green_tagnb_$w"]) $($r5["green_tagnb_${w}_body"])"
+      $gb = $r5["green_tagnb_${w}_body"]
+      $m = [regex]::Match([string]$gb, 'content/notebooks/([^/"]+)/([^/"]+)-([0-9a-f]{8})\.md')
+      $okTag = $false
+      if ($m.Success) { $okTag = ($m.Groups[3].Value -eq (& $wtag $(if ($w -eq 'a') { $subA } else { $subB }) $m.Groups[1].Value $m.Groups[2].Value)) }
+      Check ($r5["green_tagnb_$w"] -eq 'status=201 file=1 row=1' -and $m.Success -and $okTag -and $gb -notmatch $hubPath) "R5 GREEN (R1): writer $w's tag-named notebook note is never the hub, and its tag is the writer's for that notebook and the file's base: $($r5["green_tagnb_$w"]) $gb"
     }
     # attempt 2 (F1): the writer's own sentence in a field that lands in the vault file's frontmatter
     foreach ($f in @('agent', 'chat')) {
