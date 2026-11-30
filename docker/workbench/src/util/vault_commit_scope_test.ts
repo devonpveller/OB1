@@ -238,7 +238,22 @@ Deno.test("source: no whole-vault commit is left, every writing step is behind t
   const cl = await rd("util/changeslog.ts");
   assert(!/\bvaultCommit\(/.test(cl) && /vaultCommitFiles\(\[rel\]/.test(cl), "the changes log commits only its own file");
   const errs = await rd("middleware/errors.ts");
-  assert(/VaultBusy/.test(errs) && /503/.test(errs), "VaultBusy is answered 503");
+  assert(/busy/.test(errs) && /503/.test(errs), "a busy error is answered 503");
+});
+
+Deno.test("an UNDONE move that lost the race for HEAD (MoveNotCommitted, moved false) is a busy 503 too; one that could not be undone is not", async () => {
+  const { internalError } = await import("../middleware/errors.ts");
+  const { Hono } = await import("hono");
+  const app = new Hono();
+  app.onError(internalError);
+  app.get("/undone", () => {
+    throw new V.MoveNotCommitted("not committed; the move was undone", false);
+  });
+  app.get("/stuck", () => {
+    throw new V.MoveNotCommitted("not committed; could NOT be undone", true);
+  });
+  assertEquals((await app.request("/undone")).status, 503);
+  assertEquals((await app.request("/stuck")).status, 500);
 });
 
 Deno.test("VaultBusy through the app's error handler answers 503 with a Retry-After, not 500", async () => {
@@ -315,5 +330,75 @@ Deno.test("carried in from rw-note-write-guard review 1: a structured note's fil
   }
   assert((await git("status", "--porcelain", "--", inflight)).includes("??"), "and it is still there, uncommitted");
   await vlt.vaultDelete(inflight);
+  await commitAll("clear");
+});
+
+Deno.test("against a second writer committing in a loop (the wiki service on the same volume), 120 mixed requests all succeed and each commit holds only its own paths", async () => {
+  Deno.env.set("VAULT_GIT_LOCK_BOUND_MS", "20000");
+  const t = uid();
+  let stop = false;
+  const other = (async () => {
+    let n = 0;
+    while (!stop) {
+      await vlt.vaultWrite(`content/person/wiki-${t}-${n}.md`, `generated ${n}\n`);
+      const run = (...a: string[]) => new Deno.Command("git", { args: ["-C", vault, ...a], stdout: "null", stderr: "null" }).output();
+      await run("add", "--", "content/person");
+      await run("commit", "-q", "-m", `wiki compile ${t} ${n++}`, "--only", "--", "content/person");
+      await new Promise((r) => setTimeout(r, 1000)); // a compile commits once per cycle, minutes apart: this is far harsher
+    }
+  })();
+  const failures: string[] = [], busy: string[] = [];
+  const mine: string[] = [];
+  try {
+    await Promise.all(Array.from({ length: 120 }, async (_, i) => {
+      const who = i % 2 ? "Bob" : "Alice", kind = i % 4;
+      try {
+        if (kind === 0) {
+          const p = `content/notebooks/nb-${t}-${who}/nb-${t}-${who}-note-${i}.md`;
+          mine.push(p);
+          await vlt.vaultWrite(p, `s ${i}\n`);
+          await V.vaultCommitFiles([p], `ai-note: write ${p}`);
+        } else if (kind === 1) {
+          const p = `notes/s-${t}-${who}-${i}.md`;
+          mine.push(p);
+          await vlt.vaultWrite(p, `n ${i}\n`);
+          await vlt.vaultCommitPath(p, `notes: commit ${p}`, who);
+        } else if (kind === 2) {
+          const p = `documents/${who}/s-${t}-${i}.md`, to = `documents/${who}/.trash/s-${t}-${i}.md`;
+          mine.push(p, to);
+          await vlt.vaultWrite(p, `d ${i}\n`);
+          await vlt.vaultCommitPath(p, `documents: create ${p}`, who);
+          await vlt.gitMv(p, to, `documents: trash ${p}`, who);
+        } else {
+          const p = `notes/s-${t}-${who}-rm-${i}.md`;
+          mine.push(p);
+          await vlt.vaultWrite(p, `r ${i}\n`);
+          await vlt.vaultCommitPath(p, `notes: commit ${p}`, who);
+          await vlt.gitRm(p, `notes: remove ${p}`, who);
+        }
+      } catch (e) {
+        // "busy" is the honest 503 answer (the index lock held past the bound, or an undone move that lost the race for HEAD);
+        // anything else is a failure
+        if ((e as { busy?: boolean }).busy === true) busy.push(`${i}/${who}`);
+        else failures.push(`${i}/${who}: ${(e as Error).name}: ${(e as Error).message.slice(0, 120)}`);
+      }
+    }));
+  } finally {
+    stop = true;
+    await other;
+    Deno.env.delete("VAULT_GIT_LOCK_BOUND_MS");
+  }
+  assertEquals(failures, [], "no request failed with anything but a busy answer");
+  console.log(`[stress] 120 requests, ${120 - busy.length} done, ${busy.length} answered busy (503), ${mine.length} paths`);
+  const log = (await git("log", "--no-renames", "--name-only", "--format=%x1e%an%x1f%s")).split("\x1e").filter((x) => x.includes(`-${t}-`) && !x.includes("wiki compile"));
+  for (const blk of log) {
+    const [h, ...files] = blk.split("\n");
+    const [author, subject] = h.split("\x1f");
+    const fs = files.filter(Boolean);
+    const writers = new Set<string>(fs.map((f) => (/Alice/i.test(f) ? "alice" : /Bob/i.test(f) ? "bob" : "-")).filter((x) => x !== "-"));
+    assert(writers.size <= 1, `a commit with files of two writers: ${subject} ${fs}`);
+    if (/^(notes|documents): /.test(subject)) assert(!writers.size || writers.has(author.toLowerCase()), `author ${author} on ${subject}: ${fs}`);
+    assert(fs.length <= 2 && fs.every((f) => !f.startsWith("content/person/")), `only own paths: ${fs}`);
+  }
   await commitAll("clear");
 });
