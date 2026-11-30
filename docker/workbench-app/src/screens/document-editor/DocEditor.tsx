@@ -303,18 +303,32 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     return await save(true);
   }, [save]);
   const unsavedForHistory = useCallback(() => dirty.current || uncommitted.current, []);
-  const adoptRestored = useCallback(async () => {
+  // After a restore the box takes the file's new text, UNLESS the person typed while the restore was in flight: that text is newer than anything
+  // on disk and is never dropped. It stays in the box (under the restored file's hash, so its save is no conflict) and is autosaved as the next
+  // version by the autosave. A different person, or a screen that is gone, reads nothing at all.
+  const adoptRestored = useCallback(async (): Promise<"replaced" | "kept" | "gone"> => {
+    if (!alive.current) return "gone";
     const other = await loadDocument(path);
+    if (!alive.current) return "gone";
+    if (dirty.current || conflicted.current) {
+      if (!conflicted.current) {
+        front.current = other.front; hash.current = other.hash;
+        setStatus("dirty"); setError("");
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => { timer.current = null; void save(false); }, AUTOSAVE_MS);
+      }
+      return "kept";
+    }
     front.current = other.front; body.current = other.body; hash.current = other.hash;
-    dirty.current = false; uncommitted.current = false; conflicted.current = false;
+    uncommitted.current = false;
     const v = view.current;
     replacing.current = true;
     try { if (v) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: other.body } }); }
     finally { replacing.current = false; }
-    if (!alive.current) return;
     setStatus("saved"); setError(""); setNote("");
     readVersion(path).then((x) => { if (alive.current) { setVersion(x); setSavedAt(x.at); } }, () => {});
-  }, [path]);
+    return "replaced";
+  }, [path, save]);
 
   const here = locked?.id === path;
   const toggleLock = async () => {
@@ -401,7 +415,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, history: <HistoryTab key={subject + "|" + path} path={path} subject={subject} settle={settleForHistory} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
+        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
       </div>
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>

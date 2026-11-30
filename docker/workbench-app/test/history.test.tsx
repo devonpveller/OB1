@@ -8,6 +8,7 @@ import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
 import { ToastProvider } from "../src/shell/Toast";
+import { HistoryTab } from "../src/screens/document-editor/HistoryTab";
 import { parseRoute } from "../src/lib/router";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -22,6 +23,7 @@ let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
 let failVersions = false;
 let failRestore = false;
+let holdRestore: Promise<void> | null = null;
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const href = (p: string) => "/documents/d/" + uid(p);
@@ -45,7 +47,9 @@ function stub() {
     if (path === "/workbench/settings") return j({ settings: [] });
     if (failVersions && path === "/workbench/documents/versions") return j({ error: "internal" }, 500);
     if (failRestore && path === "/workbench/documents/restore-version") return j({ error: "internal" }, 500);
-    const v = vers.handle(who, method, u, body ?? {});
+    const w0 = who; // the person the request was sent as, even when the answer is held back
+    if (holdRestore && path === "/workbench/documents/restore-version") await holdRestore;
+    const v = vers.handle(w0, method, u, body ?? {});
     if (v) return j(v.body, v.status);
     const r = docs.handle(who, method, u, body ?? {});
     if (r) return j(r.body, r.status);
@@ -82,7 +86,7 @@ const restorePosts = () => bodies.filter((b) => b.method === "POST" && b.url ===
 const snapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/snapshot");
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -285,6 +289,152 @@ describe("Create version snapshot", () => {
     fireEvent.click(screen.getByTestId("hist-snap-add"));
     await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/needs a name of 1 to 120/));
     expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("bad\u0001name");
+  });
+});
+
+describe("what the restore does to what is on screen (attempt 1 defects)", () => {
+  it("P1 text typed while the restore request is in flight is never dropped: it stays in the box and is autosaved over the restored file", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    let release!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-DURING-RESTORE");
+    release();
+    await waitFor(() => expect(rowsOf().length).toBe(4));
+    expect(editorText()).toContain("TYPED-DURING-RESTORE");
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("saved");
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DURING-RESTORE"), { timeout: 6000 });
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 20000);
+  it("P2 unsaved box text and a version equal to the last saved one: the preview says the box text is replaced, never that nothing changes", async () => {
+    plantThree();
+    commit(CPU, V1); // v4 = v1's text
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA TYPED-UNSAVED text");
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    const pv = screen.getByTestId("hist-preview").textContent!;
+    expect(pv).not.toMatch(/would change nothing|same text as now/);
+    expect(screen.getByTestId("hist-box-replaced").textContent).toMatch(/replaces it/);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(editorText()).toBe(V1));
+  });
+  it("P4 typing after the question opened makes it read again (the numbers and the box note change) before anything is sent", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/);
+    type("ALPHA TYPED-DURING-CONFIRM");
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet/));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/);
+    expect(restorePosts()).toEqual([]);
+    const n = writes().length;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    const order = writes().slice(n).map((b) => b.method + " " + b.url.split("?")[0] + (b.url.includes("commit=1") ? " commit" : ""));
+    expect(order[0]).toBe("PUT /workbench/documents/file commit");
+    await waitFor(() => expect(rowsOf().length).toBe(5));
+  });
+  it("P4b a Save made after the question opened also makes it read again, and a confirm on a stale question sends nothing", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA typed before opening");
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/);
+    fireEvent.click(screen.getByTestId("doc-save"));
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/));
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).not.toMatch(/not a version yet/));
+    expect(restorePosts()).toEqual([]);
+  });
+  it("P6 the person changes while a restore is in flight: nothing of alice's is asked or said under bob", async () => {
+    plantThree();
+    window.history.pushState({}, "", href(CPU));
+    const route = () => ({ route: parseRoute(window.location.pathname), params: { ref: uid(CPU) }, whoAnswered: true });
+    const ui = (subject: string) => <ToastProvider><DocumentScreen {...route()} subject={subject} /></ToastProvider>;
+    const r = render(ui("u-alice"));
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("dtab-history"));
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    let release!: () => void;
+    holdRestore = new Promise<void>((res) => { release = res; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    who = "bob";
+    const n = bodies.length;
+    act(() => resetState());
+    r.rerender(ui("u-bob"));
+    await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
+    release();
+    await new Promise((res) => setTimeout(res, 800));
+    const after = bodies.slice(n).filter((b) => b.who === "bob").map((b) => b.method + " " + decodeURIComponent(b.url));
+    expect(after.filter((u) => u.includes("k-a"))).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/Restored v|ALPHA|PRIVATE-HISTORY/);
+  }, 20000);
+});
+
+describe("guards the attempt-1 mutants slipped through", () => {
+  it("a triple press of the confirm, before any re-render, sends exactly one restore", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    const b = screen.getByTestId("hist-restore-ok");
+    act(() => { b.click(); b.click(); b.click(); });
+    await waitFor(() => expect(rowsOf().length).toBe(4));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(restorePosts().length).toBe(1);
+  });
+  it("Create version snapshot stays off while a restore question is open, even with a name typed", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA a real name" } });
+    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("hist-snap-name"), { key: "Enter" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(snapPosts()).toEqual([]);
+  });
+  it("the tab itself starts from nothing for another person: the draft and the open question are gone", async () => {
+    plantThree();
+    const props = { path: CPU, settle: async () => true, unsaved: () => false, adopt: async () => "replaced" as const, ifSamePerson: async <T,>(f: () => Promise<T> | T) => ({ ran: true as const, value: await f() }) };
+    const ui = (subject: string) => <ToastProvider><HistoryTab subject={subject} {...props} /></ToastProvider>;
+    const r = render(ui("u-alice"));
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA draft" } });
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    r.rerender(ui("u-bob"));
+    expect(screen.queryByTestId("hist-preview")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("hist-snap-name")).toBeTruthy());
+    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("");
+  });
+  it("the length limit counts runs of spaces as one, as the server does: 120 padded characters are accepted and sent trimmed and collapsed", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    const spaced = "a  ".repeat(50).trim(); // 148 characters, 99 after the server's collapse
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: spaced } });
+    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(snapPosts().length).toBe(1));
+    expect(snapPosts()[0].body.name).toBe(spaced.replace(/\s+/g, " "));
   });
 });
 
