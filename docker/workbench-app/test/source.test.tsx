@@ -25,6 +25,7 @@ const docs = createFake();
 const lib = createLibraryFake({ docs });
 let who: Person;
 let seen: { method: string; url: string; body: any; who: Person }[];
+let failText = false;
 
 function wire() {
   setFetcher(async (url, init) => {
@@ -40,6 +41,7 @@ function wire() {
     if (p === "/workbench/intake/jobs") return j(200, { jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
+    if (failText && p.startsWith("/workbench/sources/")) return j(500, { error: "down" });
     const r = lib.handle(who, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     return j(r.status, r.body);
@@ -64,7 +66,7 @@ const pageText = () => document.body.textContent ?? "";
 const reads = () => seen.filter((r) => r.method === "GET").map((r) => r.url.split("?")[0].replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "<id>"));
 
 beforeEach(() => { vi.useRealTimers(); });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); failText = false; });
 
 describe("the header and the reader", () => {
   it("opens from the Library address and reads the source: kind, type, quality, byline, origin, opened from", async () => {
@@ -123,6 +125,15 @@ describe("claims in the text", () => {
     // the page says which case holds
     expect(T("underline-note").textContent).toMatch(/word|per part|marker/i);
   });
+  it("one claim that reaches the source as both 'states' and 'corroborates' is one claim, with both relations said", async () => {
+    await boot(`/library?source=${SRC(1)}`);
+    await loaded();
+    expect(screen.getAllByTestId("underline")).toHaveLength(1);
+    expect(screen.getAllByTestId("underline")[0].getAttribute("data-claims")).toBe(CLAIM_TORQUE);
+    fireEvent.click(screen.getAllByTestId("underline")[0]);
+    expect(T("claim-edge").textContent).toMatch(/states it; this source backs it up/);
+    expect(T("underline-note").textContent).toMatch(/^1 underlined where.*, 1 marked/);
+  });
   it("clicking an underline opens the claim view: the claim, how this source stands to it, and the words in this source", async () => {
     await boot(`/library?source=${SRC(1)}`);
     await loaded();
@@ -149,7 +160,7 @@ describe("claims in the text", () => {
     await loaded();
     expect(T("unplaced").textContent).toContain(PRIVATE_MARKER);
     const aliceClaims = screen.getAllByTestId("unplaced-claim").length;
-    expect(T("claims-count").textContent).toMatch(/^4 claims/);
+    expect(T("claims-count").textContent).toMatch(/^4 claims/); // the torque claim reaches this source by two edges and is ONE claim
     await boot(`/library?source=${SRC(1)}`, undefined, "bob");
     await loaded();
     expect(pageText()).not.toContain(PRIVATE_MARKER);
@@ -204,19 +215,80 @@ describe("cite exactly the part you mean", () => {
     const texts = Array.from(document.querySelectorAll<HTMLElement>("[data-chunk-text]"));
     const node = texts[0].querySelector("span")!.firstChild as Text;
     const sel = window.getSelection()!;
-    sel.setBaseAndExtent(node, 0, node, 19);
+    const WORDS = "Paragraph 1.1 covers the bolt torque table for stage 1.";
+    const at = node.data.indexOf(WORDS);
+    expect(at).toBeGreaterThan(0);
+    sel.setBaseAndExtent(node, at, node, at + WORDS.length);
     act(() => { document.dispatchEvent(new Event("selectionchange")); });
     const bar = await screen.findByTestId("sel-cite");
-    expect(within(bar).getByTestId("sel-words").textContent).toBe(node.data.slice(0, 19));
+    expect(within(bar).getByTestId("sel-words").textContent).toBe(WORDS);
+    await waitFor(() => expect(within(bar).getByTestId("sel-cite-go")).toBeTruthy());
     fireEvent.click(within(bar).getByTestId("sel-cite-go"));
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
-    expect(lib.pendingRows()[0].quote).toBe(node.data.slice(0, 19));
+    expect(lib.pendingRows()[0].quote).toBe(WORDS);
     expect(lib.pendingRows()[0].section).toBe("Part 1");
     const other = texts[1].querySelector("span")!.firstChild as Text;
     sel.setBaseAndExtent(node, 0, other, 10);
     act(() => { document.dispatchEvent(new Event("selectionchange")); });
     await waitFor(() => expect(T("sel-note").textContent).toMatch(/one part/i));
     expect(Q("sel-cite-go")).toBeNull();
+  });
+  it("words that run across a paragraph break (so are not in the source's text as selected) are refused before they are queued", async () => {
+    await boot(`/library?source=${SRC(2)}`, () => lockDoc());
+    await loaded();
+    const node = document.querySelector<HTMLElement>("[data-chunk-text]")!.querySelector("span")!.firstChild as Text;
+    window.getSelection()!.setBaseAndExtent(node, 0, node, 19); // "## Part 1 Paragraph": the heading and its paragraph, a break apart in the source
+    act(() => { document.dispatchEvent(new Event("selectionchange")); });
+    await waitFor(() => expect(T("sel-note").textContent).toMatch(/not found word for word/i));
+    expect(Q("sel-cite-go")).toBeNull();
+    expect(lib.pendingRows()).toHaveLength(0);
+  });
+  it("words that occur more than once in the source say so before they are cited", async () => {
+    await boot(`/library?source=${SRC(2)}`, () => lockDoc());
+    await loaded();
+    const node = document.querySelector<HTMLElement>("[data-chunk-text]")!.querySelector("span")!.firstChild as Text;
+    const WORDS = "It lists values for sizes M6 to M20.";
+    const at = node.data.indexOf(WORDS);
+    window.getSelection()!.setBaseAndExtent(node, at, node, at + WORDS.length);
+    act(() => { document.dispatchEvent(new Event("selectionchange")); });
+    await waitFor(() => expect(T("sel-dup").textContent).toMatch(/occur 30 times/));
+    expect(T("sel-cite-go")).toBeTruthy(); // still allowed: it is said, not forbidden
+  });
+  it("two sections with one name each cite their own words; a prefix heading and a heading above a sub-heading cite their own, never a neighbour's", async () => {
+    await boot(`/library?source=${SRC(3)}`, () => lockDoc());
+    await loaded();
+    await waitFor(() => expect(screen.getAllByTestId("section-quote")).toHaveLength(9));
+    const rows = screen.getAllByTestId("section");
+    expect(rows.map((r) => r.querySelector("[data-testid=section-quote]")!.textContent!.replace(/^Cites: .(.*).$/, "$1"))).toEqual([
+      "Guide", "First notes sentence.", "Do the setup.", "Second notes sentence.", "Pull the old ring out.", "Seat the gasket dry.", "Empty", "Sub body here.", "Seat the gasket dry.",
+    ]);
+    fireEvent.click(within(rows[3]).getByTestId("cite-section")); // the SECOND Notes
+    await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
+    expect(lib.pendingRows()[0]).toMatchObject({ section: "Notes", quote: "Second notes sentence." });
+    fireEvent.click(within(rows[5]).getByTestId("cite-section")); // Gasket, after Gasket removal
+    await waitFor(() => expect(lib.pendingRows()).toHaveLength(2));
+    expect(lib.pendingRows()[1]).toMatchObject({ section: "Gasket", quote: "Seat the gasket dry." });
+    // and every one of them can be placed
+    for (const r of lib.pendingRows()) expect((await fetch_("POST", `/workbench/contract/documents/pending-refs/${r.id}/place`, { form: "chip" })).status).toBe(201);
+  });
+  it("a section's words that occur twice in the source say so", async () => {
+    await boot(`/library?source=${SRC(3)}`);
+    await loaded();
+    await waitFor(() => expect(screen.getAllByTestId("section-quote").length).toBe(9));
+    const dups = screen.getAllByTestId("section").filter((r) => r.querySelector("[data-testid=section-dup]"));
+    expect(dups.map((r) => r.getAttribute("data-section"))).toEqual(["Gasket", "Again"]);
+    expect(dups[0].textContent).toMatch(/occur 2 times/);
+  });
+  it("if the source's text cannot be read the sections say so and offer Try again; nothing is cited blind", async () => {
+    failText = true;
+    await boot(`/library?source=${SRC(1)}`, () => lockDoc());
+    await loaded();
+    await waitFor(() => expect(screen.getAllByTestId("section-wait")).toHaveLength(3));
+    expect(screen.getAllByTestId("section-wait")[0].textContent).toMatch(/could not be read/i);
+    expect(Q("cite-section")).toBeNull();
+    failText = false;
+    fireEvent.click(within(screen.getAllByTestId("section-wait")[0]).getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(screen.getAllByTestId("cite-section")).toHaveLength(3));
   });
   it("the cite note says when the document is not available: never silence, nothing queued", async () => {
     await boot(`/library?source=${SRC(1)}`, () => lockDoc());

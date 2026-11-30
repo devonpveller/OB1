@@ -16,11 +16,11 @@ import { Link } from "../../shell/Link";
 import { stateEpoch } from "../../lib/state";
 import { readQuality } from "../document-editor/refs-data";
 import {
-  readHead, readNear, readReader, readUsedIn, USED_IN_SHOWN,
+  readHead, readNear, readReader, readSourceText, readUsedIn, USED_IN_SHOWN,
   type Head, type Near, type Reader, type UsedIn,
 } from "./source-data";
 import {
-  edgeWords, overlapLen, pieces, sectionCite, selectionCite, validSpan,
+  edgeWords, occurrences, overlapLen, pieces, sectionCites, selectionCite, validSpan,
   type ReaderChunk, type ReaderClaim,
 } from "./source-model";
 import { startResearchBuilt } from "../../lib/features";
@@ -89,6 +89,7 @@ export function SourceView(p: Props) {
 
   const [head] = useRead<Head | null>(id, shown && !isPrivate, () => readHead(id));
   const [qual] = useRead<Quality | null>(id, shown && !isPrivate, () => readQuality(id).catch((e) => { if ((e as { status?: number })?.status === 404) return null; throw e; }));
+  const [text, retryText] = useRead<string | null>(id, shown && !isPrivate, () => readSourceText(id));
   const [used, retryUsed] = useRead<{ total: number; docs: UsedIn[] }>(id, shown && !isPrivate, () => readUsedIn(id));
   const [near, retryNear] = useRead<Near>(id, shown && !isPrivate, () => readNear(id));
 
@@ -172,8 +173,8 @@ export function SourceView(p: Props) {
           </section>
 
           <div className="side" role="group" aria-label="Around the source">
-            {cite && <CitePanel reader={reader} adding={p.adding} onCite={p.onCite} />}
-            {open && <ClaimView claim={open} chunk={openChunk} reader={reader} cite={cite} adding={p.adding} onCite={p.onCite} onClose={() => setClaimId(null)} />}
+            {cite && <CitePanel reader={reader} text={text} retryText={retryText} adding={p.adding} onCite={p.onCite} />}
+            {open && <ClaimView claim={open} chunk={openChunk} reader={reader} text={text} cite={cite} adding={p.adding} onCite={p.onCite} onClose={() => setClaimId(null)} />}
             {!isPrivate && (
               <>
                 <Panel title="Used in" testid="used-in" st={used} retry={retryUsed}>
@@ -280,7 +281,7 @@ function Chunk({ chunk, ov, onOpen }: { chunk: ReaderChunk; ov: number; onOpen: 
 // ── sections, and a selected part ──
 type Sel = { k: "none" } | { k: "ok"; quote: string; idx: number } | { k: "across" } | { k: "bad"; why: string };
 
-function CitePanel({ reader, adding, onCite }: { reader: Reader; adding: boolean; onCite: (items: CiteItem[]) => void }) {
+function CitePanel({ reader, text, retryText, adding, onCite }: { reader: Reader; text: Load<string | null>; retryText: () => void; adding: boolean; onCite: (items: CiteItem[]) => void }) {
   const [sel, setSel] = useState<Sel>({ k: "none" });
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -298,6 +299,10 @@ function CitePanel({ reader, adding, onCite }: { reader: Reader; adding: boolean
     return () => document.removeEventListener("selectionchange", on);
   }, []);
   const sections = reader.sections;
+  const src = text.s === "ready" ? text.v : null;
+  // every cite is cut from the source's own text and sections are told apart by POSITION (two sections can share a name)
+  const secCites = useMemo(() => (src === null ? null : sectionCites(src, sections)), [src, sections]);
+  const selOcc = sel.k === "ok" && src !== null ? occurrences(src, sel.quote) : null;
   const citeSel = () => {
     if (sel.k !== "ok") return;
     const chunk = reader.chunks.find((c) => c.idx === sel.idx);
@@ -313,7 +318,12 @@ function CitePanel({ reader, adding, onCite }: { reader: Reader; adding: boolean
           <div data-testid="sel-cite">
             <p className="meta">Cite the selected part:</p>
             <blockquote className="quote" data-testid="sel-words">{sel.quote}</blockquote>
-            <button type="button" data-testid="sel-cite-go" disabled={adding} onMouseDown={(e) => e.preventDefault()} onClick={citeSel}>Cite the selected part</button>
+            {src === null && text.s === "loading" && <p className="meta" role="status" data-testid="sel-wait">Reading the source's text to check these words.</p>}
+            {text.s === "failed" && <p className="err" role="alert" data-testid="sel-wait">The source's text could not be read, so these words cannot be checked. <button type="button" onClick={retryText}>Try again</button></p>}
+            {text.s === "ready" && src === null && <p className="note" data-testid="sel-note">The source's text is not available, so nothing can be cited from it.</p>}
+            {selOcc === 0 && <p className="note" data-testid="sel-note">These words are not found word for word in the source's text (a paragraph break or a line break may lie inside them), so they cannot be cited. Select a shorter part.</p>}
+            {selOcc !== null && selOcc > 1 && <p className="note" data-testid="sel-dup">These words occur {selOcc} times in the source. The document pins the first one, which may not be the one you mean.</p>}
+            {selOcc !== null && selOcc > 0 && <button type="button" data-testid="sel-cite-go" disabled={adding} onMouseDown={(e) => e.preventDefault()} onClick={citeSel}>Cite the selected part</button>}
           </div>
         )}
         {sel.k === "across" && <p className="note" data-testid="sel-note">That selection runs across more than one part of the text. Select within one part.</p>}
@@ -323,16 +333,20 @@ function CitePanel({ reader, adding, onCite }: { reader: Reader; adding: boolean
       {sections.length > 0 ? (
         <ul className="sections" data-testid="sections">
           {sections.map((s, i) => {
-            const c = sectionCite(reader.chunks, sections, s.name);
+            const c = secCites ? secCites[i] : null;
+            const occ = c && src !== null ? occurrences(src, c.quote) : 0;
             return (
               <li key={i} data-testid="section" data-section={s.name} data-level={Math.min(6, Math.max(1, s.level))}>
                 <span className="sec-name">{s.name}</span>
                 {c ? (
                   <>
                     <span className="meta sec-quote" data-testid="section-quote">Cites: {"“"}{c.quote}{"”"}</span>
+                    {occ > 1 && <span className="meta" data-testid="section-dup">These words occur {occ} times in the source. The document pins the first one, which may not be this section.</span>}
                     <button type="button" data-testid="cite-section" disabled={adding} onClick={() => onCite([{ kind: "source", id: reader.id, section: c.section, quote: c.quote }])}>Cite this section</button>
                   </>
-                ) : <span className="meta" data-testid="section-nocite">Select its words in the text to cite them.</span>}
+                ) : text.s === "loading" ? <span className="meta" data-testid="section-wait">Reading the text to cite from.</span>
+                  : text.s === "failed" ? <span className="err" data-testid="section-wait">The text could not be read. <button type="button" onClick={retryText}>Try again</button></span>
+                  : <span className="meta" data-testid="section-nocite">Select its words in the text to cite them.</span>}
               </li>
             );
           })}
@@ -343,11 +357,14 @@ function CitePanel({ reader, adding, onCite }: { reader: Reader; adding: boolean
 }
 
 // ── the claim view: "in its sources' own words" ──
-function ClaimView({ claim, chunk, reader, cite, adding, onCite, onClose }: {
-  claim: ReaderClaim; chunk: ReaderChunk | null; reader: Reader; cite: boolean; adding: boolean; onCite: (items: CiteItem[]) => void; onClose: () => void;
+function ClaimView({ claim, chunk, reader, text, cite, adding, onCite, onClose }: {
+  claim: ReaderClaim; chunk: ReaderChunk | null; reader: Reader; text: Load<string | null>; cite: boolean; adding: boolean; onCite: (items: CiteItem[]) => void; onClose: () => void;
 }) {
   const words = chunk && validSpan(claim.span, chunk.content.length) ? chunk.content.slice(claim.span.start, claim.span.end) : null;
-  const valid = words ? selectionCite(words) : null;
+  const checked = words ? selectionCite(words) : null;
+  // the claim's words are cited as words only when they are found in the source's own text (a chunk's text is not always it)
+  const occ = checked?.ok && text.s === "ready" && text.v !== null ? occurrences(text.v, checked.quote) : 0;
+  const valid = occ > 0 && checked?.ok ? checked : null;
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => { head.current?.focus(); }, [claim.claimId]);
   return (
@@ -357,7 +374,7 @@ function ClaimView({ claim, chunk, reader, cite, adding, onCite, onClose }: {
         <button type="button" data-testid="claim-close" onClick={onClose}>Close</button>
       </div>
       <p data-testid="claim-text">{claim.text}</p>
-      <p className="meta" data-testid="claim-edge">{edgeWords(claim.edge)}{claim.tag ? `. ${claim.tag}` : ""}{claim.status && claim.status !== "active" ? `, ${claim.status}` : ""}.</p>
+      <p className="meta" data-testid="claim-edge">{edgeWords(claim.edges)}{claim.tag ? `. ${claim.tag}` : ""}{claim.status && claim.status !== "active" ? `, ${claim.status}` : ""}.</p>
       <div data-testid="claim-words-box">
         {words !== null ? <blockquote className="quote" data-testid="claim-words">{words}</blockquote>
           : chunk ? <p className="meta" data-testid="claim-words">Its words are not found word for word in this text{claim.overlap !== null ? `: about ${Math.round(claim.overlap * 100)}% of them are in part ${chunk.idx + 1}` : ""}. That part is marked.</p>
@@ -365,6 +382,7 @@ function ClaimView({ claim, chunk, reader, cite, adding, onCite, onClose }: {
       </div>
       {cite && (
         <div className="claim-actions">
+          {occ > 1 && <p className="note" data-testid="claim-dup">These words occur {occ} times in the source. The document pins the first one, which may not be the one you mean.</p>}
           {valid?.ok && <button type="button" data-testid="cite-claim-words" disabled={adding} onClick={() => onCite([{ kind: "source", id: reader.id, section: chunk?.section ?? "", quote: valid.quote }])}>Cite these words</button>}
           {!valid?.ok && <button type="button" data-testid="cite-claim-source" disabled={adding} onClick={() => onCite([{ kind: "source", id: reader.id }])}>Cite this source for it</button>}
         </div>

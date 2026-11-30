@@ -22,6 +22,7 @@ export const CLAIM_INLET_A: string;
 export const CLAIM_STAGE4: string;
 export const TEXT_1: string;
 export const TEXT_2: string;
+export const TEXT_3: string;
 export const TEXT_PRIVATE: string;
 export function settingProblem(key: string, value: unknown): string | null;
 export type PendingRow = {

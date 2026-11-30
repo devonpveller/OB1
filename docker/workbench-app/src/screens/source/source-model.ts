@@ -11,7 +11,7 @@
 //    the chunker, never across a break) and a person's selection as selected, saying so.
 
 export type Span = { start: number; end: number };
-export type ReaderClaim = { claimId: string; text: string; edge: string; tag: string; status: string; span: Span | null; overlap: number | null };
+export type ReaderClaim = { claimId: string; text: string; edges: string[]; tag: string; status: string; span: Span | null; overlap: number | null };
 export type ReaderChunk = { idx: number; content: string; section: string | null; claims: ReaderClaim[] };
 export type ReaderSection = { name: string; level: number; firstChunk: number | null };
 
@@ -55,33 +55,53 @@ export function overlapLen(prev: string, cur: string): number {
 }
 
 // ---- cite exactly the part you mean ----
-const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The cites are worked out from the source's OWN text (the page reads it), not from the chunks: a chunk is the text with paragraph
+// breaks turned into spaces and its neighbours' words carried in, so words taken from it are not always the source's words, and a
+// heading cannot be told from the words after it. The headings are parsed the way the server parses them (logic/source_reader.ts:
+// a markdown heading line outside a code fence), and the reader's section LIST must agree with them name for name: section i is the
+// i-th heading, never "the heading called X". If the two disagree nothing is cited (nothing is guessed).
+const HEADING = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/;
+const FENCE = /^\s{0,3}(```|~~~)/;
+const MAX_NAME = 200;
+export type SectionCite = { section: string; quote: string };
 
-// The words a section cite pins: the first sentence under the heading (as the chunker's own sentence unit, so it never runs across
-// a paragraph break unless the paragraph has no full stop), at most SECTION_QUOTE_MAX characters, cut at a word; a heading with
-// nothing after it pins the heading. null when the heading cannot be found in the chunk it falls in: nothing is guessed.
-export function sectionCite(chunks: ReaderChunk[], sections: ReaderSection[], name: string): { section: string; quote: string } | null {
-  const sec = sections.find((s) => s.name === name);
-  if (!sec || sec.firstChunk === null) return null;
-  const chunk = chunks.find((c) => c.idx === sec.firstChunk);
-  if (!chunk) return null;
-  const text = chunk.content;
-  const mark = new RegExp("(^|\\s)#{1,6}[ \\t]+" + escapeRe(name)).exec(text);
-  let end = -1;
-  if (mark) end = mark.index + mark[0].length;
-  else {
-    const plain = text.indexOf(name);
-    if (plain >= 0) end = plain + name.length;
-  }
-  if (end < 0) return null;
-  const rest = text.slice(end).replace(/^\s+/, "");
-  let quote = rest === "" ? name : (/^[\s\S]*?[.!?](?=\s|$)/.exec(rest)?.[0] ?? rest);
-  if (quote.length > SECTION_QUOTE_MAX) {
-    const cut = quote.slice(0, SECTION_QUOTE_MAX);
-    const sp = cut.lastIndexOf(" ");
-    quote = (sp > 0 ? cut.slice(0, sp) : cut).trimEnd();
-  }
-  return quote === "" ? null : { section: name, quote };
+// One entry per reader section, in order. A section's cite is the opening sentence of its first body line (so it is a piece of ONE
+// line: never across a paragraph break, never across a heading, never into the next section); a section with no body line before the
+// next heading pins its own heading words. The words are an exact substring of `text`.
+export function sectionCites(text: string, sections: ReaderSection[]): (SectionCite | null)[] {
+  const lines = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+  const heads: { name: string; line: number }[] = [];
+  let fenced = false;
+  lines.forEach((line, i) => {
+    if (FENCE.test(line)) { fenced = !fenced; return; }
+    if (fenced) return;
+    const m = HEADING.exec(line);
+    if (m && m[2].trim()) heads.push({ name: m[2].trim().slice(0, MAX_NAME), line: i });
+  });
+  if (heads.length !== sections.length || heads.some((h, i) => h.name !== sections[i].name)) return sections.map(() => null);
+  return heads.map((h, i) => {
+    const end = i + 1 < heads.length ? heads[i + 1].line : lines.length;
+    let first = "";
+    for (let l = h.line + 1; l < end; l++) {
+      const t = lines[l].trim();
+      if (t !== "" && !FENCE.test(lines[l])) { first = t; break; }
+    }
+    let quote = first === "" ? h.name : (/^[\s\S]*?[.!?](?=\s|$)/.exec(first)?.[0] ?? first);
+    if (quote.length > SECTION_QUOTE_MAX) {
+      const cut = quote.slice(0, SECTION_QUOTE_MAX);
+      const sp = cut.lastIndexOf(" ");
+      quote = (sp > 0 ? cut.slice(0, sp) : cut).trimEnd();
+    }
+    return quote === "" ? null : { section: h.name, quote };
+  });
+}
+
+// How many times these words occur in the text (overlapping ones too). The queue pins the FIRST one, so more than one is said aloud.
+export function occurrences(text: string, words: string): number {
+  if (!words) return 0;
+  let n = 0;
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) n++;
+  return n;
 }
 
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
@@ -104,12 +124,13 @@ export function openedFromOf(search: string): { key: string; label: string } {
 }
 
 // ---- plain words ----
-export function edgeWords(edge: string): string {
-  switch (edge) {
-    case "states": return "This source states it";
-    case "corroborates": return "This source backs it up";
-    case "contradicts": return "This source disagrees with it";
-    case "inferred_from": return "Inferred from this source";
-    default: return "Linked to this source";
-  }
+const EDGE_ORDER = ["states", "corroborates", "contradicts", "inferred_from"];
+const EDGE_WORDS: Record<string, string> = {
+  states: "This source states it", corroborates: "This source backs it up", contradicts: "This source disagrees with it", inferred_from: "Inferred from this source",
+};
+// One claim can reach a source by more than one edge (it can state AND be backed up): each is said once, in a fixed order.
+export function edgeWords(edges: string[]): string {
+  const known = EDGE_ORDER.filter((e) => edges.includes(e));
+  if (known.length === 0) return "Linked to this source";
+  return known.map((e, i) => (i === 0 ? EDGE_WORDS[e] : EDGE_WORDS[e][0].toLowerCase() + EDGE_WORDS[e].slice(1))).join("; ");
 }

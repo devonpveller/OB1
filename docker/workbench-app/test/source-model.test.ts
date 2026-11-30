@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { chunkText, sectionsFor, placeClaim } from "../e2e/source-logic.mjs";
 import { TEXT_1, TEXT_2 } from "../e2e/library-fake.mjs";
 import {
-  QUOTE_MAX, SECTION_QUOTE_MAX, edgeWords, openedFromOf, overlapLen, pieces, sectionCite, selectionCite, type ReaderChunk, type ReaderSection,
+  QUOTE_MAX, edgeWords, openedFromOf, overlapLen, pieces, selectionCite, type ReaderChunk,
 } from "../src/screens/source/source-model";
 
 const chunksOf = (text: string): ReaderChunk[] => {
@@ -12,12 +12,8 @@ const chunksOf = (text: string): ReaderChunk[] => {
   const { chunkSection } = sectionsFor(text, rows);
   return rows.map((c: { idx: number; content: string }, i: number) => ({ ...c, section: chunkSection[i], claims: [] }));
 };
-const sectionsOf = (text: string): ReaderSection[] => {
-  const rows = chunkText(text).map((content: string, idx: number) => ({ idx, content }));
-  return sectionsFor(text, rows).sections.map((s: { name: string; level: number; first_chunk_idx: number | null }) => ({ name: s.name, level: s.level, firstChunk: s.first_chunk_idx }));
-};
 const claim = (id: string, span: { start: number; end: number } | null, overlap: number | null = span ? 1 : 0.8) =>
-  ({ claimId: id, text: "t " + id, edge: "states", tag: "sourced", status: "active", span, overlap });
+  ({ claimId: id, text: "t " + id, edges: ["states"], tag: "sourced", status: "active", span, overlap });
 
 describe("pieces: where the claims are underlined", () => {
   it("a verbatim claim underlines exactly its span, nothing else", () => {
@@ -76,49 +72,6 @@ describe("overlapLen: how much of a chunk repeats the end of the one above", () 
   });
 });
 
-describe("sectionCite: the words a section cite pins", () => {
-  it("is the first sentence under the heading, and those words are in the source text exactly", () => {
-    const cs = chunksOf(TEXT_1);
-    const secs = sectionsOf(TEXT_1);
-    const gasket = sectionCite(cs, secs, "Gasket");
-    expect(gasket).toEqual({ section: "Gasket", quote: "Seat the gasket dry." });
-    for (const s of secs) {
-      const c = sectionCite(cs, secs, s.name);
-      expect(c, s.name).not.toBeNull();
-      expect(TEXT_1.includes(c!.quote), `${s.name}: ${c!.quote}`).toBe(true);
-    }
-  });
-  it("on a long source every section's words are still in the source text, and never longer than the cap", () => {
-    const cs = chunksOf(TEXT_2);
-    const secs = sectionsOf(TEXT_2);
-    expect(secs.length).toBe(5);
-    for (const s of secs) {
-      const c = sectionCite(cs, secs, s.name)!;
-      expect(c.quote.length).toBeGreaterThan(0);
-      expect(c.quote.length).toBeLessThanOrEqual(SECTION_QUOTE_MAX);
-      expect(TEXT_2.includes(c.quote), `${s.name}: ${c.quote}`).toBe(true);
-    }
-  });
-  it("a heading with nothing after it pins the heading itself", () => {
-    const text = "# Only a title";
-    expect(sectionCite(chunksOf(text), sectionsOf(text), "Only a title")).toEqual({ section: "Only a title", quote: "Only a title" });
-  });
-  it("a long first sentence is cut at a word and the cut is still a prefix of the text", () => {
-    const long = ("word ".repeat(200)).trim() + ".";
-    const text = `## Big\n\n${long}`;
-    const c = sectionCite(chunksOf(text), sectionsOf(text), "Big")!;
-    expect(c.quote.length).toBeLessThanOrEqual(SECTION_QUOTE_MAX);
-    expect(long.startsWith(c.quote)).toBe(true);
-    expect(c.quote.endsWith(" ")).toBe(false);
-  });
-  it("no cite when the heading cannot be found in its chunk, or the section is unknown", () => {
-    const cs = chunksOf(TEXT_1);
-    expect(sectionCite(cs, [{ name: "Ghost", level: 2, firstChunk: 0 }], "Ghost")).toBeNull();
-    expect(sectionCite(cs, [{ name: "Gasket", level: 2, firstChunk: null }], "Gasket")).toBeNull();
-    expect(sectionCite(cs, sectionsOf(TEXT_1), "Nope")).toBeNull();
-  });
-});
-
 describe("selectionCite: what a selected part may pin", () => {
   it("trims the ends and keeps the words as they are", () => {
     expect(selectionCite("  Seat the gasket dry.  ")).toEqual({ ok: true, quote: "Seat the gasket dry." });
@@ -152,11 +105,14 @@ describe("openedFromOf: where the source was opened from", () => {
 
 describe("edgeWords", () => {
   it("says how the source stands to a claim, in plain words", () => {
-    expect(edgeWords("states")).toMatch(/states/i);
-    expect(edgeWords("corroborates")).toMatch(/backs/i);
-    expect(edgeWords("contradicts")).toMatch(/disagrees/i);
-    expect(edgeWords("inferred_from")).toMatch(/inferred/i);
-    expect(edgeWords("something_new")).toBe("Linked to this source");
+    expect(edgeWords(["states"])).toMatch(/states/i);
+    expect(edgeWords(["corroborates"])).toMatch(/backs/i);
+    expect(edgeWords(["contradicts"])).toMatch(/disagrees/i);
+    expect(edgeWords(["inferred_from"])).toMatch(/inferred/i);
+    expect(edgeWords(["something_new"])).toBe("Linked to this source");
+    // one claim can reach a source by more than one edge: both are said, once each, in a fixed order
+    expect(edgeWords(["corroborates", "states"])).toBe("This source states it; this source backs it up");
+    expect(edgeWords(["states", "states"])).toBe("This source states it");
   });
 });
 

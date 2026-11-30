@@ -101,7 +101,7 @@ const placed = await (await fetch(`http://stub:9000/__place/alice/${row.id}`, { 
 ok(placed.record?.selectors?.quote?.exact === row.quote && D.TEXT_1.slice(placed.record.selectors.position.start, placed.record.selectors.position.end) === row.quote, "the placed reference pins the very quote that was cited, at its place in the source text");
 // a real browser selection, cited as selected
 await openSource(S(2));
-const sel = await ev(`(()=>{const t=document.querySelectorAll('[data-chunk-text]')[0];const n=t.querySelector('span').firstChild;const r=document.createRange();r.setStart(n,3);r.setEnd(n,40);const s=getSelection();s.removeAllRanges();s.addRange(r);return n.data.slice(3,40).trim()})()`);
+const sel = await ev(`(()=>{const t=document.querySelectorAll('[data-chunk-text]')[0];const n=t.querySelector('span').firstChild;const w='Paragraph 1.1 covers the bolt torque table for stage 1.';const a=n.data.indexOf(w);const r=document.createRange();r.setStart(n,a);r.setEnd(n,a+w.length);const s=getSelection();s.removeAllRanges();s.addRange(r);return w})()`);
 ok(await waitFor(`!!document.querySelector('[data-testid=sel-cite]')`), "a selection inside one part offers 'Cite the selected part'");
 ok((await read("[data-testid=sel-words]"))[0] === sel, "it shows the very words selected");
 await click(T("sel-cite-go"));
@@ -111,6 +111,15 @@ ok(d.pending.some((r) => r.quote === sel && r.section === "Part 1"), "the select
 await ev(`(()=>{const t=document.querySelectorAll('[data-chunk-text]');const a=t[0].querySelector('span').firstChild,b=t[1].querySelector('span').firstChild;getSelection().setBaseAndExtent(a,2,b,10)})()`);
 ok(await waitFor(`/one part/.test(document.querySelector('[data-testid=sel-note]')?.textContent||'')`) && !(await ev(`!!document.querySelector('[data-testid=sel-cite-go]')`)), "a selection across two parts is refused in words");
 await noStore("citing");
+
+// section cites are told apart by position, and one claim with two edges is one claim
+await openSource(S(3));
+ok(await waitFor(`document.querySelectorAll('[data-testid=section-quote]').length===9`), "a source with repeated and prefix headings lists nine sections with a cite each");
+const q3 = await read("[data-testid=section-quote]");
+ok(/First notes/.test(q3[1]) && /Second notes/.test(q3[3]) && /Pull the old ring/.test(q3[4]) && /Seat the gasket dry/.test(q3[5]) && /Empty/.test(q3[6]), "the second Notes, the prefix heading and the heading above a sub-heading each cite their own words: " + JSON.stringify(q3));
+ok((await read("[data-testid=section-dup]")).length === 2, "the words that occur twice in the source (Gasket, Again) say so");
+await openSource(S(1));
+ok(/^4 claims/.test((await read("[data-testid=claims-count]"))[0]), "a claim that reaches the source by two edges is counted once: " + (await read("[data-testid=claims-count]"))[0]);
 
 // ---- 3. acceptance 3: a suppressed source shows its state and reason, never blank
 await reset();

@@ -73,7 +73,12 @@ export const TEXT_2 = Array.from({ length: 5 }, (_, i) => [`## Part ${i + 1}`, "
   ...Array.from({ length: 6 }, (_, k) => `Paragraph ${i + 1}.${k + 1} covers the bolt torque table for stage ${i + 1}. It lists values for sizes M6 to M20.`)
     .flatMap((x) => [x, ""]),
   ...(i === 3 ? ["Stage 4 alone allows a retorque after twenty hours.", ""] : [])].join("\n")).join("\n");
-export const TEXT_PRIVATE = "# Inbox note\n\nThe courier will leave the parcel with the neighbour. PRIVATE-NOTE-BODY stays with its owner.\n";
+// two sections called Notes, a heading that is a prefix of an earlier one, a heading directly above a sub-heading
+export const TEXT_3 = [
+  "# Guide", "", "## Notes", "", "First notes sentence.", "", "## Setup", "", "Do the setup.", "", "## Notes", "", "Second notes sentence.", "",
+  "## Gasket removal", "Pull the old ring out.", "", "## Gasket", "Seat the gasket dry.", "", "## Empty", "", "### Sub", "", "Sub body here.", "", "## Again", "", "Seat the gasket dry.", "",
+].join("\n");
+export const TEXT_PRIVATE ="# Inbox note\n\nThe courier will leave the parcel with the neighbour. PRIVATE-NOTE-BODY stays with its owner.\n";
 
 const UUIDISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CTRL_ID = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
@@ -145,6 +150,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     // rwr-source: the sources' texts, the claim -> source edges, alice's private source, the records `place` made, the page graph
     const withText = (id, extra) => Object.assign(sources.get(id), extra);
     withText(SRC(1), { content: TEXT_1, content_type: "article", domain: "example.org", family: "scholarly", quality: { value: 0.82, reason: "two independent sources agree" } });
+    withText(SRC(3), { content: TEXT_3, content_type: "article", domain: "example.org", family: "general", quality: null });
     withText(SRC(2), { content: TEXT_2, content_type: "paper", domain: "example.org", family: "general", quality: null });
     withText(SRC_HIDDEN, { content: HIDDEN_TEXT, content_type: "article", domain: "example.org", family: "general", reason: "retracted by the operator: spam", quality: { value: 0.1, reason: "hidden" } });
     withText(SRC_CUT, { content: "Cut loose text.", content_type: "article", domain: "example.org", family: "general", reason: "cut loose by the operator", quality: null });
@@ -152,7 +158,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       claims.set(id, { id, text, created: iso(t - 3 * 3600e3) });
     }
     edges = [
-      { claim: CLAIM_TORQUE, source: SRC(1), edge: "states" }, { claim: CLAIM_CREEP, source: SRC(1), edge: "corroborates" },
+      { claim: CLAIM_TORQUE, source: SRC(1), edge: "states" }, { claim: CLAIM_TORQUE, source: SRC(1), edge: "corroborates" }, // one claim, two edges (uq_claim_sources_source allows it)
+      { claim: CLAIM_CREEP, source: SRC(1), edge: "corroborates" },
       { claim: CLAIM_LOST, source: SRC(1), edge: "contradicts" }, { claim: CLAIM_PRIVATE_A, source: SRC(1), edge: "states" },
       { claim: CLAIM_SHARED, source: SRC(2), edge: "states" }, { claim: CLAIM_STAGE4, source: SRC(2), edge: "states" }, { claim: CLAIM_INLET_A, source: SRC_PRIVATE_A, edge: "states" },
     ];
@@ -388,6 +395,13 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       return { status: 200, body: { source_id: s.id, state: s.lifecycle, state_detail: {}, lifecycle: s.lifecycle, family: s.family ?? "general",
         score: { value: s.quality ? s.quality.value : null, refinery_scoped: null, version: "d15", computed_from: "D15" }, claim_kind: null, signals: {},
         corroborated_by: [], contradicted_by: [], history: [], factors: [{ name: "family", value: 0.5, reason: s.quality?.reason ?? "no credibility record and no derivable signal" }] } };
+    }
+    // GET /workbench/sources/:id (routes/sources.ts): the head text the reader chunks and the queue's quote is placed in. A shared source in
+    // any state; the owner's private one is not asked for by the page; anything else 404 "not found".
+    if (p.startsWith("/workbench/sources/") && p.split("/").length === 4) {
+      const s = sources.get(decodeURIComponent(p.split("/")[3]).toLowerCase());
+      if (!s) return err(404, "not found");
+      return { status: 200, body: { source: { id: s.id, url: s.url, title: s.title, content: s.content ?? "", content_type: s.content_type ?? "article" }, gravity: { notebooks: 0, pages: 0 } } };
     }
     if (p === "/workbench/contract/neighbours") {
       const slug = u.searchParams.get("id") ?? "";

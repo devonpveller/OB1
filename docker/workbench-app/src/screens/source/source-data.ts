@@ -27,9 +27,27 @@ function claimOf(x: any): ReaderClaim {
   const sp = x.span;
   const span = sp && Number.isInteger(sp.start) && Number.isInteger(sp.end) ? { start: sp.start as number, end: sp.end as number } : null;
   return {
-    claimId: x.claim_id, text: str(x.text, 2000), edge: str(x.edge_type, 40), tag: str(x.epistemic_tag, 40), status: str(x.status, 40),
+    claimId: x.claim_id, text: str(x.text, 2000), edges: str(x.edge_type, 40) ? [str(x.edge_type, 40)] : [], tag: str(x.epistemic_tag, 40), status: str(x.status, 40),
     span, overlap: typeof x.overlap === "number" ? x.overlap : null,
   };
+}
+
+// The route answers one row per EDGE, and one claim can reach a source by more than one (it can state AND be backed up). The page counts
+// CLAIMS: rows of one claim id are one claim holding every edge, in the first place it was found.
+function mergeClaims(chunks: ReaderChunk[], unplaced: ReaderClaim[]): { chunks: ReaderChunk[]; unplaced: ReaderClaim[] } {
+  const seen = new Map<string, ReaderClaim>();
+  const fold = (list: ReaderClaim[]) => {
+    const out: ReaderClaim[] = [];
+    for (const c of list) {
+      const have = seen.get(c.claimId);
+      if (have) { for (const e of c.edges) if (!have.edges.includes(e)) have.edges.push(e); continue; }
+      const own = { ...c, edges: [...c.edges] };
+      seen.set(c.claimId, own);
+      out.push(own);
+    }
+    return out;
+  };
+  return { chunks: chunks.map((c) => ({ ...c, claims: fold(c.claims) })), unplaced: fold(unplaced) };
 }
 
 // null = a 404: not there for this person (the page then says one thing, whatever the reason)
@@ -38,17 +56,32 @@ export async function readReader(id: string): Promise<Reader | null> {
     const { data } = await api<any>("GET", `/workbench/contract/sources/${enc(id)}/reader`);
     if (!data || typeof data !== "object" || typeof data.source_id !== "string" || !Array.isArray(data.chunks) || !Array.isArray(data.sections) || !Array.isArray(data.unplaced_claims)) throw bad();
     const reason = data.state_detail && typeof data.state_detail === "object" && typeof data.state_detail.reason === "string" ? data.state_detail.reason.slice(0, 400) : null;
+    const rawChunks: ReaderChunk[] = data.chunks.map((c: any) => {
+      if (!c || !Number.isInteger(c.idx) || typeof c.content !== "string" || !Array.isArray(c.claims)) throw bad();
+      return { idx: c.idx as number, content: c.content as string, section: typeof c.section === "string" ? c.section : null, claims: c.claims.map(claimOf) };
+    });
+    const merged = mergeClaims(rawChunks, data.unplaced_claims.map(claimOf));
     return {
       id: data.source_id, state: str(data.state, 40), lifecycle: typeof data.lifecycle === "string" ? data.lifecycle : null, reason,
       revision: Number.isInteger(data.revision) ? data.revision : null, isPrivate: data.private === true,
       title: str(data.title, 400), url: typeof data.url === "string" ? data.url : null,
       sections: data.sections.map((s: any) => ({ name: str(s?.name, 200), level: Number(s?.level) || 1, firstChunk: Number.isInteger(s?.first_chunk_idx) ? s.first_chunk_idx : null })).filter((s: ReaderSection) => s.name !== ""),
-      chunks: data.chunks.map((c: any) => {
-        if (!c || !Number.isInteger(c.idx) || typeof c.content !== "string" || !Array.isArray(c.claims)) throw bad();
-        return { idx: c.idx as number, content: c.content as string, section: typeof c.section === "string" ? c.section : null, claims: c.claims.map(claimOf) };
-      }),
-      unplaced: data.unplaced_claims.map(claimOf),
+      chunks: merged.chunks, unplaced: merged.unplaced,
     };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+// The source's own text (the head the reader chunks, the one a placed quote is looked up in): the page cuts every cite from it, so a cite
+// is always words that are in it. Asked only for a shared source that is shown; null = a 404.
+export async function readSourceText(id: string): Promise<string | null> {
+  try {
+    const { data } = await api<any>("GET", `/workbench/sources/${enc(id)}`);
+    const c = data?.source?.content;
+    if (typeof c !== "string") throw bad();
+    return c;
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
