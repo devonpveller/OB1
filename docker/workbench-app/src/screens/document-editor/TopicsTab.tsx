@@ -2,7 +2,8 @@
 // reached through), the topics next to them that it does not touch, and what is unclear BETWEEN topics (pairs a research run on
 // this document found thinly connected), each with "Add as a gap".
 // Adding is the Coverage tab's own write (origin "topic"), de-duplicated against the Coverage list first: a text that is already
-// a gap there says "already a gap: ..." and sends nothing; the server's 409 is the backstop. Nothing is added by itself.
+// a gap there says "already a gap: ..." (a covered one: "already covered": the server would take a second copy, but the person has
+// answered it already, so it is not offered again; reopen it in Coverage) and sends nothing; the server's 409 is the backstop. Nothing is added by itself.
 // Everything here belongs to the person who opened the document: the screen is keyed by the subject (a change of person unmounts
 // it with every note), a read that comes back after the screen is gone is dropped, and every write first re-reads who is signed
 // in. Nothing is kept in the browser. "See the gaps on the map" is not shown until Library > For my document exists.
@@ -11,7 +12,7 @@ import { Link } from "../../shell/Link";
 import { addGap, chars, cleanText, gapProblem, GAP_MAX, normalizeGapText } from "./coverage-data";
 import type { CoverageCtx, CoverageState } from "./CoverageTab";
 import { isSamePerson } from "./editor-data";
-import { existingOf, GAPS_MAP_READY, nameLinks, readBetween, readHubs, readNearby, type Between, type Hub, type Nearby, type Via } from "./topics-data";
+import { existingOf, GAPS_MAP_READY, hubTitle, nameLinks, readBetween, readHubs, readNearby, type Between, type Hub, type Nearby, type Via } from "./topics-data";
 import "./topics.css";
 
 type Got = { hubs: Hub[]; via: Map<string, Via>; nearby: Nearby[]; nearbyUnread: number; between: Between[]; betweenFailed: boolean };
@@ -33,8 +34,9 @@ export function TopicsTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx }
     const mine = ++gen.current;
     try {
       const { hubs, runs } = await readHubs(path);
-      const [via, near, between] = await Promise.all([
-        nameLinks(hubs),
+      const via = await nameLinks(hubs);
+      for (const h of hubs) h.title = hubTitle(h, via); // a lone cited source is its own topic, titled by an id: name it from its reference
+      const [near, between] = await Promise.all([
         readNearby(hubs),
         readBetween(runs).then((b) => ({ b, failed: false }), () => ({ b: [] as Between[], failed: true })),
       ]);
@@ -61,7 +63,7 @@ export function TopicsTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx }
     if (!text) return;
     if (chars(text) > GAP_MAX) { say(key, `That is longer than ${GAP_MAX} characters, so it cannot be a gap.`); return; }
     const there = existing(text);
-    if (there) { say(key, `Already a gap: ${there.text}`); return; }
+    if (there) { say(key, there.state === "covered" ? `Already covered: ${there.text}` : `Already a gap: ${there.text}`); return; }
     working.current = true; setBusy(true); say(key, "");
     try {
       if (!(await isSamePerson(subject))) { if (alive.current) say(key, NOT_SAME); return; }
@@ -83,12 +85,12 @@ export function TopicsTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx }
       {read.s === "failed" && (
         <p className="docs-err" role="alert" data-testid="tpc-err">Could not read your topics. Nothing was changed. <button type="button" onClick={() => { setRead({ s: "loading" }); void load(); }}>Try again</button></p>
       )}
-      {read.s === "ready" && <Body got={read.got} add={add} notes={notes} added={added} busy={busy || cov.busy} onList={(t) => !!existing(t)} />}
+      {read.s === "ready" && <Body got={read.got} add={add} notes={notes} added={added} busy={busy || cov.busy} onList={(t) => existing(t)?.state ?? null} />}
     </div>
   );
 }
 
-function Body({ got, add, notes, added, busy, onList }: { got: Got; add: (key: string, text: string) => Promise<void>; notes: Record<string, string>; added: Record<string, true>; busy: boolean; onList: (t: string) => boolean }) {
+function Body({ got, add, notes, added, busy, onList }: { got: Got; add: (key: string, text: string) => Promise<void>; notes: Record<string, string>; added: Record<string, true>; busy: boolean; onList: (t: string) => string | null }) {
   const { hubs, via, nearby, nearbyUnread, between, betweenFailed } = got;
   return (
     <>
@@ -145,7 +147,7 @@ function Body({ got, add, notes, added, busy, onList }: { got: Got; add: (key: s
                 <li key={b.key} className="tpc-row" data-testid="tpc-gap">
                   <div className="tpc-title">{b.text}</div>
                   <div className="tpc-sub">
-                    {added[b.key] || there ? <span className="meta" data-testid="tpc-on-list">{added[b.key] ? "On your list" : "Already on your list"}</span> : (
+                    {added[b.key] || there ? <span className="meta" data-testid="tpc-on-list">{added[b.key] ? "On your list" : there === "covered" ? "Already covered" : "Already on your list"}</span> : (
                       <button type="button" className="btn sm" data-testid="tpc-add" disabled={busy} onClick={() => void add(b.key, b.text)}>Add as a gap</button>
                     )}
                     {GAPS_MAP_READY && <Link className="btn sm" to="/library/for-document">See the gaps on the map</Link>}

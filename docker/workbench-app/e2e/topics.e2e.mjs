@@ -95,7 +95,8 @@ await setMode("alice");
 // ---- 1. the three lists
 ok(await openTopics(), "alice's document opens on the Topics tab");
 const hubs = await items("[data-testid=tpc-hub]");
-ok(hubs.length === 2 && /thin/.test(hubs[0]) && /contested/.test(hubs[1]), `two topics, with their thin / contested marks: ${hubs.length}`);
+ok(hubs.length === 4 && /thin/.test(hubs[0]) && /contested/.test(hubs[1]), `four topics, with their thin / contested marks: ${hubs.length}`);
+ok(/ZETA Lone Source Title/.test(hubs[2]) && /Reached through:\s*ZETA Fan Curve Study/.test(hubs[3]), "a lone cited source is titled by its reference, a page link to a source leaf page by the source title");
 ok(/Reached through:[\s\S]*ZETA Heatsink Handbook[\s\S]*ZETA Fan Curve Study/.test(hubs[0]), "a topic names the references it was reached through");
 ok(!/c0de0000|d0000000/.test(await ev("document.querySelector('main').innerText")), "no bare id on the page");
 const near = await items("[data-testid=tpc-near]");

@@ -45,7 +45,7 @@ const plant = () => {
   gaps.plantPage({ id: "pages/cooling", title: `ZETA Cooling ${MARK}`, links: ["pages/thermal-paste", "pages/noise", "pages/alpha-private"] });
   gaps.plantPage({ id: "pages/noise", title: "ZETA Acoustics", links: [] });
   gaps.plantPage({ id: "pages/thermal-paste", title: "ZETA Thermal Paste", links: [] });
-  gaps.plantPage({ id: "pages/alpha-private", title: `ALPHA private page ${MARK}`, owner_sub: A.sub, links: [] });
+  gaps.plantPage({ id: "pages/alpha-private", title: `ALPHA shared page ${MARK}`, links: [] });
   gaps.plantSession({ owner_sub: A.sub, path: CPU, id: S1, needs: [] });
   gaps.plantCard({ owner_sub: A.sub, id: S1, tree: [
     { id: "7a000000-0000-4000-8000-000000000001", branch_kind: "interhub", open: true, query: PAIR },
@@ -112,7 +112,7 @@ describe("the tab lists the topics the document touches, nearby topics and the g
     expect(hubs[1].textContent).toMatch(/contested/);
     // nearby: the thermal paste page; not the topics the document already touches, not the centre itself
     const near = within(screen.getByTestId("tpc-nearby")).getAllByTestId("tpc-near").map((x) => x.textContent);
-    expect(near.length).toBe(2); // thermal paste, and alice's own private page (hers: she may see it)
+    expect(near.length).toBe(2); // thermal paste, and the shared page that carries the ALPHA marker (the wiki is shared: no owner filter)
     expect(near.join("|")).toMatch(/ZETA Thermal Paste/);
     expect(near.join("|")).not.toMatch(/ZETA Acoustics/);
     // between: only the open interhub branch (not a closed one, not a per-claim gap)
