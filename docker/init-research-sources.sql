@@ -134,7 +134,7 @@ BEGIN
 END;
 $$;
 
--- A source_classes definition: kind, an integer order, host_patterns (non-empty) and optional path_patterns that
+-- A source_classes definition (kind 'credible' = an exception entry, slot 760; no seeded row uses it here): kind, an integer order, host_patterns (non-empty) and optional path_patterns that
 -- compile in both dialects, optional key_host / key_segments (how independent communities are told apart).
 CREATE OR REPLACE FUNCTION public.source_class_def_ok(p_def JSONB)
 RETURNS BOOLEAN
@@ -143,7 +143,7 @@ AS $$
 DECLARE p TEXT;
 BEGIN
     IF jsonb_typeof(p_def) <> 'object' OR jsonb_typeof(p_def -> 'kind') <> 'string'
-       OR (p_def ->> 'kind') NOT IN ('qa', 'forum', 'social', 'code_discussion', 'self_published')
+       OR (p_def ->> 'kind') NOT IN ('qa', 'forum', 'social', 'code_discussion', 'self_published', 'credible')
        OR jsonb_typeof(p_def -> 'order') <> 'number' OR (p_def ->> 'order') !~ '^[0-9]{1,6}$'
        OR jsonb_typeof(p_def -> 'host_patterns') <> 'array' OR jsonb_array_length(p_def -> 'host_patterns') = 0
        OR (p_def ? 'path_patterns' AND jsonb_typeof(p_def -> 'path_patterns') <> 'array')
@@ -264,6 +264,7 @@ BEGIN
         CONTINUE WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(e.d -> 'host_patterns') p WHERE h ~* p);
         CONTINUE WHEN e.d ? 'path_patterns'
                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(e.d -> 'path_patterns') p WHERE path ~* p);
+        IF e.d ->> 'kind' = 'credible' THEN RETURN NULL; END IF;   -- rw-source-class-except (slot 760): an exception entry ends the search: not community
         n := COALESCE((e.d ->> 'key_segments')::int, 0);
         segs := ARRAY(SELECT public.source_ascii_lower(s) FROM unnest(string_to_array(btrim(path, '/'), '/')) WITH ORDINALITY t(s, o)
                        WHERE s <> '' ORDER BY o LIMIT n);

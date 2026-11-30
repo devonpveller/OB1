@@ -9,16 +9,22 @@
  * cannot talk its way out of its class. Archive, translate and AMP wrappers are classified as the URL they
  * wrap (up to three levels). No match = not community: the D15 model scores it exactly as before.
  *
+ * rw-source-class-except (slot 760): an entry of kind "credible" is an EXCEPTION. It sits at order 0, so it is read before
+ * every community heuristic; a host it matches is classed credible (null) whatever the heuristics below would say
+ * (weforum.org matches the "forum" host rule). The /c/ and /u/ path rule is applied only on known community hosts.
+ *
  * Pure: no I/O. The rows come from the credibility model's one registry read (credibility.ts).
  */
 
 export const COMMUNITY_KINDS = ["qa", "forum", "social", "code_discussion", "self_published"] as const;
 export type CommunityKind = (typeof COMMUNITY_KINDS)[number];
+/** rw-source-class-except: the kind of a registry entry that names a CREDIBLE host: it overrides the community entries after it */
+export const CREDIBLE_EXCEPTION_KIND = "credible" as const;
 
 export interface SourceClassEntry {
   key: string;
   order: number;
-  kind: CommunityKind;
+  kind: CommunityKind | typeof CREDIBLE_EXCEPTION_KIND;
   hosts: RegExp[];
   paths: RegExp[] | null;
   keyHost: string | null;
@@ -46,9 +52,9 @@ export function buildSourceClasses(rows: Array<{ registry: string; key: string; 
   for (const r of rows) {
     if (r.registry !== "source_classes" || r.retired_at) continue;
     const d = r.definition;
-    const kind = d.kind as CommunityKind;
+    const kind = d.kind as CommunityKind | typeof CREDIBLE_EXCEPTION_KIND;
     const bad = (why: string) => new SourceClassError(`source_classes.${r.key}: ${why}`);
-    if (!(COMMUNITY_KINDS as readonly string[]).includes(String(kind))) throw bad(`kind ${JSON.stringify(d.kind ?? null)} is not a community kind`);
+    if (kind !== CREDIBLE_EXCEPTION_KIND && !(COMMUNITY_KINDS as readonly string[]).includes(String(kind))) throw bad(`kind ${JSON.stringify(d.kind ?? null)} is not a community kind`);
     if (typeof d.order !== "number" || !Number.isInteger(d.order) || d.order < 0 || d.order > 999999) throw bad("order is not an integer");
     if (!Array.isArray(d.host_patterns) || !d.host_patterns.length) throw bad("host_patterns is empty");
     if (d.path_patterns !== undefined && !Array.isArray(d.path_patterns)) throw bad("path_patterns is not a list");
@@ -103,7 +109,7 @@ export function unwrapUrl(url: string): string {
   return u;
 }
 
-/** The community class of a URL, or null (not community). `domain` is used when the URL names no host. */
+/** The community class of a URL, or null (not community, including a host the exception entries name). `domain` is used when the URL names no host. */
 export function classifySource(entries: ReadonlyArray<SourceClassEntry>, url: string | null | undefined, domain?: string | null): SourceClass | null {
   const u = unwrapUrl(String(url ?? ""));
   let h = SCHEME.test(u) ? rawHost(u) : null;
@@ -114,6 +120,7 @@ export function classifySource(entries: ReadonlyArray<SourceClassEntry>, url: st
   for (const e of entries) {
     if (!e.hosts.some((re) => re.test(h!))) continue;
     if (e.paths && !e.paths.some((re) => re.test(path))) continue;
+    if (e.kind === CREDIBLE_EXCEPTION_KIND) return null;   // rw-source-class-except: a credible host, whatever the heuristics after it say
     const segs = path.replace(/^\/+|\/+$/g, "").split("/").filter((s) => s !== "").slice(0, e.keySegments).map(asciiLower);
     return { kind: e.kind, entry: e.key, key: (e.keyHost ?? h) + (segs.length ? "/" + segs.join("/") : "") };
   }
