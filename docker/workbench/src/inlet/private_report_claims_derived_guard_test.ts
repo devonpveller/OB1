@@ -105,3 +105,17 @@ Deno.test("the revert puts 570's guard back text for text; the check names the g
     assert(chk.includes(s), `the check says: ${s}`);
   }
 });
+
+Deno.test("slot 667 is mounted once, right after 665 and before 690, with its live order, revert and check", async () => {
+  const compose = await read("docker-compose.yml");
+  if (compose === null) return;
+  const mount = "./init-private-report-claims-derived-guard.sql:/docker-entrypoint-initdb.d/667-init-private-report-claims-derived-guard.sql:ro";
+  assertEquals(compose.split(mount).length - 1, 1, "mounted once");
+  assertEquals((compose.match(/\/docker-entrypoint-initdb\.d\/667-/g) ?? []).length, 1, "slot 667 is this file's alone");
+  const i665 = compose.indexOf("665-init-private-report-claims-withheld-list.sql"), i667 = compose.indexOf(mount), i690 = compose.indexOf("690-init-idea-reopen-trail.sql");
+  assert(i665 > 0 && i667 > i665 && i690 > i667, "665, then 667, then 690");
+  const line = compose.slice(i667, compose.indexOf("\n", i667));
+  for (const s of ["live: psql -f AFTER 660", "RE-RUN IT AFTER ANY 570 OR 660 RE-RUN", "revert: revert-private-report-claims-derived-guard.sql FIRST, before 660's and 570's", "check: check-private-report-claims-derived-guard.sql"]) {
+    assert(line.includes(s), `the mount's comment says: ${s}`);
+  }
+});
