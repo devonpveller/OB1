@@ -560,3 +560,69 @@ t("grants: the full-scan helpers are owner-only (service_role cannot run them)",
   }
 });
 
+// ── rw-source-class-except (slot 760) ───────────────────────────────────────────────────────────────────────────────────
+t("slot 760: the registry shape, the stored class of a weforum.org and an other-site /c/ source, and drift 0", async () => {
+  const reg = await q<{ key: string; kind: string; ord: number }>(
+    `SELECT key, definition ->> 'kind' AS kind, (definition ->> 'order')::int AS ord FROM public.contract_registry_entries
+      WHERE registry = 'source_classes' AND key IN ('credible-exceptions', 'community-user-paths', 'forum-paths') ORDER BY key`);
+  assertEquals(reg.map((r) => [r.key, r.kind]), [["community-user-paths", "forum"], ["credible-exceptions", "credible"], ["forum-paths", "forum"]]);
+  assertEquals((await q<{ n: number }>(`SELECT count(*)::int AS n FROM public.contract_registry_entries WHERE registry = 'source_classes'
+      AND key = 'forum-paths' AND (definition -> 'path_patterns')::text LIKE '%(u|c)%'`))[0].n, 0, "forum-paths no longer takes /u/ and /c/ on any host");
+  const wef = await source("https://www.weforum.org/agenda/{t}");
+  const nist = await source("https://www.nist.gov/c/{t}");
+  const reddit = await source("https://www.reddit.com/u/{t}");
+  const lemm = await source("https://lemm.ee/c/{t}");
+  assertEquals([await keyOf(wef), await keyOf(nist)], [null, null]);
+  assertEquals([await keyOf(reddit), await keyOf(lemm)], [`reddit.com/u/${tag}`, "lemm.ee"]);
+  assertEquals(await drift(), 0);
+});
+
+t("slot 760: adding a credible exception row re-classifies stored keys; removing it brings the class back", async () => {
+  const k = `cx-${tag}`;
+  const forum = await source("https://forum.cx{t}.example/t/x/1");
+  assertEquals(await keyOf(forum), `forum.cx${tag}.example`);
+  await q(`INSERT INTO public.contract_registry_entries (registry, key, label, definition) VALUES ('source_classes', $1, 'probe', $2::jsonb)`,
+    [k, JSON.stringify({ order: 0, kind: "credible", host_patterns: [`^forum\.cx${tag}\.example$`] })]);
+  assertEquals(await keyOf(forum), null, "the exception overrides the forum host rule");
+  assertEquals(await drift(), 0);
+  await q(`DELETE FROM public.contract_registry_entries WHERE registry = 'source_classes' AND key = $1`, [k]);
+  assertEquals(await keyOf(forum), `forum.cx${tag}.example`, "removing it brings the class back");
+  assertEquals(await drift(), 0);
+});
+
+// ── rw-source-class-except, fix round 1: the check file RUNS, and a re-run of slot 750 keeps the exceptions ──────────────
+const dockerFile = (name: string): string | null => {
+  try { return Deno.readTextFileSync(new URL(`../../docker/${name}`, import.meta.url)); } catch { return null; }
+};
+const checkSql = dockerFile("check-research-source-class-except.sql");
+const slot750 = dockerFile("init-research-sources.sql");
+const slot760 = dockerFile("init-research-source-class-except.sql");
+async function runCheck(): Promise<string[]> {
+  return (await q<Record<string, string>>(checkSql!)).map((r) => Object.values(r)[0]);
+}
+Deno.test({
+  name: "slot 760: the check file runs (it prints check: lines) and says OK after the apply",
+  ignore: !HOST || checkSql === null, sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const lines = await runCheck();
+    assert(lines.length >= 9, `the check printed ${lines.length} line(s)`);
+    assertEquals(lines.filter((l) => !/=0$/.test(l)), ["check: OK"], lines.join(String.fromCharCode(10)));
+  },
+});
+Deno.test({
+  name: "slot 760: apply 750, then 760, then 750 again: the credible exceptions hold and the check says OK (the 750 re-run is a documented step)",
+  ignore: !HOST || slot750 === null || slot760 === null, sanitizeOps: false, sanitizeResources: false,
+  async fn() {
+    const c = await pool!.connect();
+    try {
+      await c.queryArray(slot750!);
+      await c.queryArray(slot760!);
+      await c.queryArray(slot750!);
+    } finally { c.release(); }
+    const wef = await source("https://www.weforum.org/agenda/rerun-{t}");
+    assertEquals(await keyOf(wef), null, "weforum.org stays credible after a re-run of 750");
+    assertEquals((await q<{ v: unknown }>(`SELECT public.source_class_of('https://www.weforum.org/x', NULL) AS v`))[0].v, null);
+    assertEquals(await drift(), 0);
+    assertEquals((await runCheck()).filter((l) => !/=0$/.test(l)), ["check: OK"]);
+  },
+});

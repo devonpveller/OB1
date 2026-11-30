@@ -1,5 +1,5 @@
 {
-  "_comment": "rwr-research-sources: URL -> expected community class (null = not community). Read by source-class.test.ts (TS) and source-class.e2e.test.ts (the SQL twin, lab), so both classifiers are held to one table.",
+  "_comment": "rwr-research-sources: URL -> expected community class (null = not community). Read by source-class.test.ts (TS) and source-class.e2e.test.ts (the SQL twin, lab), so both classifiers are held to one table. rw-source-class-except (slot 760): credible hosts that carry a community-looking name (weforum.org) or path (/c/, /u/) are not community; /c/ and /u/ count only on known community hosts.",
   "cases": [
     [
       "https://www.reddit.com/r/homelab/comments/abc/heat_pump/",
@@ -290,6 +290,116 @@
       "https://www.reddit.com/r/İSTANBUL/comments/1",
       "forum",
       "reddit.com/r/İstanbul"
+    ],
+    [
+      "https://www.weforum.org/agenda/2024/01/global-risks/",
+      null,
+      null
+    ],
+    [
+      "https://reports.weforum.org/docs/WEF_Global_Risks_2024.pdf",
+      null,
+      null
+    ],
+    [
+      "https://intelligence.weforum.org/topics/a1G",
+      null,
+      null
+    ],
+    [
+      "https://web.archive.org/web/20240101000000/https://www.weforum.org/agenda/x",
+      null,
+      null
+    ],
+    [
+      "https://www.nist.gov/c/x",
+      null,
+      null
+    ],
+    [
+      "https://www.nist.gov/u/x",
+      null,
+      null
+    ],
+    [
+      "https://www.energy.gov/c/heat-pumps/",
+      null,
+      null
+    ],
+    [
+      "https://www.cdc.gov/u/health/",
+      null,
+      null
+    ],
+    [
+      "https://www.oecd-forum.org/posts/some-article",
+      null,
+      null
+    ],
+    [
+      "https://www.forumforthefuture.org/about",
+      null,
+      null
+    ],
+    [
+      "https://weforum.org.evil.example/agenda/x",
+      "forum",
+      "weforum.org.evil.example"
+    ],
+    [
+      "https://notweforum.org/agenda/x",
+      "forum",
+      "notweforum.org"
+    ],
+    [
+      "https://www.reddit.com/u/someone",
+      "forum",
+      "reddit.com/u/someone"
+    ],
+    [
+      "https://old.reddit.com/u/someone/",
+      "forum",
+      "reddit.com/u/someone"
+    ],
+    [
+      "https://lemm.ee/c/linux",
+      "forum",
+      "lemm.ee"
+    ],
+    [
+      "https://programming.dev/u/someone",
+      "forum",
+      "programming.dev"
+    ],
+    [
+      "https://sh.itjust.works/c/selfhosted",
+      "forum",
+      "sh.itjust.works"
+    ],
+    [
+      "https://lemmy.world/c/technology",
+      "social",
+      "lemmy.world"
+    ],
+    [
+      "https://forum.example.org/c/general",
+      "forum",
+      "forum.example.org"
+    ],
+    [
+      "https://discuss.example.org/u/someone",
+      "forum",
+      "discuss.example.org"
+    ],
+    [
+      "https://www.example.com/forum/general",
+      "forum",
+      "example.com"
+    ],
+    [
+      "https://example.com/t/some-topic/123",
+      "forum",
+      "example.com"
     ]
   ]
 }
