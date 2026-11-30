@@ -45,6 +45,10 @@ param(
   # rw-note-write-guard attempt 2: the tip BEFORE the attempt-1 fixes (OB1 5bc136d), run with the same cases as the fix to show
   # the tester's defects RED (non-string field 500, the split / tab rule gaps, the same-path race). Optional.
   [string]$PrevWorkbenchTag = '',
+  # rw-note-slug-owner: the RED checks inherited from rw-570-hub-note-scope and rw-note-write-guard (B's own sentence saves, the hub oracle,
+  # agent / chat / split, the 300-letter 5xx) are red only on a base BEFORE those items. -BaseWorkbenchTag for THIS item is 7c23351e, which
+  # already holds them, so they are SKIPPED unless -InheritedRed (then -BaseWorkbenchTag must be a pre-rw-570 image). The owner RED stays.
+  [switch]$InheritedRed,
   [switch]$NoWorkbench,
   # R6 equivalence: a directory with an EARLIER 575's init + revert (3a01e11's: git show 3a01e112:docker/<file>). Before the
   # tree's 575 runs in [5], the earlier one runs on the same post-570 state, is fingerprinted and reverted; the tree's
@@ -71,6 +75,8 @@ $db = "$P-db"
 $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $rr = -join ((97..122) | Get-Random -Count 10 | ForEach-Object { [char]$_ })
+# rw-note-slug-owner D-TAG (c): a FIXED TEST key for the workbench's NOTE_OWNER_KEY (the structured-note writer tag is HMAC-SHA256(key, sub + NUL + notebook slug + NUL + base); F-T4); never a real key
+$noteKey = 'lab-note-owner-key-not-a-secret'
 $subA = "prcs-ay-$rr"; $subB = "prcs-bee-$rr"
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
 New-Item -ItemType Directory -Force $Evidence | Out-Null
@@ -83,6 +89,7 @@ $vault = Join-Path $env:TEMP "$P-vault"
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
+function CheckInh([bool]$ok, [string]$m) { if ($InheritedRed) { Check $ok $m } else { Write-Host "  SKIP  (inherited RED; needs -InheritedRed and a pre-rw-570 -BaseWorkbenchTag) $m" } }
 function Save([string]$name, [string]$text) { [System.IO.File]::WriteAllText((Join-Path $Evidence $name), $text, (New-Object System.Text.UTF8Encoding $false)) }
 
 # -- the lab docker shim (run-workspace-tests.ps1's rules; this lab builds nothing) --------------------------------
@@ -414,7 +421,7 @@ try {
       $o = Dk run -d --name $wbName --label $label --network $net --network-alias $wbName -e 'PORT=8000' -e "WORKBENCH_KEY=$key" -e "DB_HOST=$db" `
         -e "DB_USER=$($wbDb.role)" -e "DB_PASSWORD=$($wbDb.pw)" -e 'OPEN_BRAIN_URL=http://unreachable.invalid' -e 'EMBEDDING_API_BASE=http://unreachable.invalid/v1' `
         -e 'EXTRACT_URL=http://unreachable.invalid' -e 'WIKI_GIT_DIR=/wiki' -e 'WIKI_ASSETS_DIR=/wiki/assets' -e 'CONTRACT_MOUNTS_ROOT=/mounts' `
-        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -e "WORKBENCH_TEST_FORCE_PRECHECK_FALSE=$force" -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $tag
+        -e 'RESEARCH_URL=http://unreachable.invalid' -e 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub' -e "NOTE_OWNER_KEY=$noteKey" -e "WORKBENCH_TEST_FORCE_PRECHECK_FALSE=$force" -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $tag
       if ($script:rc -ne 0) { Fail "${ph}: the workbench did not start: $o"; continue }
       $script:made.containers += $wbName
       $up = $false
@@ -477,16 +484,34 @@ try {
         @('b_split_source_content_own', $subB, $splitRest, '', '', '', '', ('{"source":"The ' + $wB + ' alpha result"}')),
         @('a_split_source_content_b', $subA, $splitRest, '', '', '', '', ('{"source":"The ' + $wB + ' alpha result"}')),
         @('b_source_break', $subB, 'A clean note.', '', '', '', '', ('{"source":"ai_note' + [char]92 + 'n---' + [char]92 + 'n# injected"}')),
-        @('a_source_ai_note_ok', $subA, 'A clean note.', '', '', '', '', '{"source":"ai_note"}'))
+        @('a_source_ai_note_ok', $subA, 'A clean note.', '', '', '', '', '{"source":"ai_note"}'),
+        # rw-note-slug-owner: two writers, ONE notebook and title (the 7th field names the shared notebook): both notes survive
+        @('so_a', $subA, 'Owner note text X from A.', '', '', ''),
+        @('so_b', $subB, 'Owner note text Y from B.', '', '', ''),
+        @('so_a2', $subA, 'Owner note text X2 from A, saved again.', '', '', ''),
+        @('so_hub_a', $subA, 'Hub-titled text X from A.', '@NB', '', ''),
+        @('so_hub_b', $subB, 'Hub-titled text Y from B.', '@NB', '', ''),
+        @('so_note_a', $subA, 'Note-titled text X from A.', '@NBNOTE', '', ''),
+        @('so_note_b', $subB, 'Note-titled text Y from B.', '@NBNOTE', '', ''),
+        # rw-note-slug-owner R1 (review 1): a notebook whose name ENDS IN THE WRITER'S OWN TAG, with the title = the notebook name
+        # before the tag: <title>-<tag> would be the notebook's hub path. The 7th field '@TAGA' / '@TAGB' is that writer's tag.
+        @('tagnb_a', $subA, 'Tag-notebook text X from A.', '@TOK', '', '', '@TAGA'),
+        @('tagnb_b', $subB, 'Tag-notebook text Y from B.', '@TOK', '', '', '@TAGB'),
+        # B's sentence in A's note saves, B's own is refused, with both writers on the shared name
+        @('so_a_quotes_b', $subA, "Notes from a call. $t_b1 More notes.", 'quote', '', ''),
+        @('so_b_quotes_own', $subB, "My summary. $t_b1", 'quote', '', ''))
       # the race run asks only the two that matter: the writer's own sentence (B) and another user's (A)
       if ($ph -eq 'race') { $cases = @($cases | Where-Object { $_[0] -in @('b_quotes_own', 'a_quotes_b') }) }
       foreach ($case in $cases) {
-        $nb = "prcr5$ph$($case[0] -replace '_', '')"
+        $nb = "prcr5$ph$(if ($case[0] -like 'so_*') { 'owner' } else { $case[0] -replace '_', '' })"
         if ($case[0] -in @('a_longnb', 'b_longnb')) { $nb += ('x' * 300) } elseif ($case[0] -eq 'a_longnb_ok') { $nb += ('x' * 50) }
         $tok = $nb
         # (7th element) text after the unique token in the notebook name: the notebook field carries the sentence's first words
-        if ($case.Count -gt 6 -and $case[6]) { $nb = "$tok $($case[6])" }
-        $title = switch ($case[3]) { '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '' { 'r5 note' } default { $case[3] } }
+        $wtag = { param($sub, $nbslug, $base) $h = New-Object System.Security.Cryptography.HMACSHA256 (,[System.Text.Encoding]::UTF8.GetBytes($noteKey)); $m = $h.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("$sub$([char]0)$nbslug$([char]0)$base")); (($m[0..3] | ForEach-Object { $_.ToString('x2') }) -join '') }
+        $c6 = if ($case.Count -gt 6) { $case[6] } else { '' }
+        if ($c6 -eq '@TAGA') { $c6 = & $wtag $subA $tok $tok } elseif ($c6 -eq '@TAGB') { $c6 = & $wtag $subB $tok $tok }
+        if ($c6) { $nb = "$tok $c6" }
+        $title = switch ($case[3]) { '@TOK' { $tok } '@NB' { $nb } '@NBVAR' { $nb.ToUpper() + '!' } '@NBNOTE' { "$nb-note" } '' { 'r5 note' } default { $case[3] } }
         $js = "const o = { notebook: Deno.env.get('R5_NB'), title: Deno.env.get('R5_TITLE'), content: Deno.env.get('R5_CONTENT'), source: 'user_note' }; if (Deno.env.get('R5_AGENT')) o.agent = Deno.env.get('R5_AGENT'); if (Deno.env.get('R5_CHAT')) o.chat = Deno.env.get('R5_CHAT'); if (Deno.env.get('R5_EXTRA')) Object.assign(o, JSON.parse(Deno.env.get('R5_EXTRA'))); const r = await fetch('http://${wbName}:8000/workbench/notes', { method: 'POST', headers: { 'content-type': 'application/json', 'x-brain-key': Deno.env.get('R5_KEY'), 'X-Test-Sub': Deno.env.get('R5_SUB') }, body: JSON.stringify(o) }); const t = await r.text(); console.log('R5STATUS=' + r.status); console.log('R5BODY=' + t.slice(0, 300));"
         $envs = @('-e', "R5_KEY=$key", '-e', "R5_SUB=$($case[1])", '-e', "R5_NB=$nb", '-e', "R5_TITLE=$title", '-e', "R5_CONTENT=$($case[2])")
         if ($case[4]) { $envs += @('-e', "R5_AGENT=$($case[4])") }
@@ -524,12 +549,17 @@ try {
           Write-Host "    [$ph] r2 round ${k}: $st2 file=$files row=$rows"
         }
       }
+      # rw-note-slug-owner: the owner notebook's files are read HERE, while this phase's vault still exists (the vault is recreated per phase)
+      if ($ph -eq 'green') {
+        $owTx = @(Get-ChildItem -File -Path (Join-Path $vault 'content\notebooks\prcr5greenowner') -Filter '*.md' -ErrorAction SilentlyContinue | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) })
+        Save 'owner-green.txt' ("files=$($owTx.Count)" + [char]10 + ($owTx -join ([string][char]10 + '----' + [char]10)))
+      }
       Save "wb-$ph.log" ((Dk logs $wbName) | Out-String)
       $null = Dk rm -f $wbName
     }
     Save 'r5.txt' (($r5.Keys | Sort-Object | ForEach-Object { "$_ $($r5[$_])" }) -join "`n")
     $msg = 'this note quotes a private report; remove that sentence, or share the report first'
-    Check ($r5['red_b_quotes_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's structured note quoting B's OWN private-report sentence is SAVED and served (201, file, row): $($r5['red_b_quotes_own'])"
+    CheckInh ($r5['red_b_quotes_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's structured note quoting B's OWN private-report sentence is SAVED and served (201, file, row): $($r5['red_b_quotes_own'])"
     Check ($r5['green_b_quotes_own'] -eq 'status=422 file=0 row=0' -and $r5['green_b_quotes_own_body'] -match [regex]::Escape($msg)) "R5 GREEN: B's note quoting B's OWN sentence is REFUSED, 422 with the one message, no vault file, no row: $($r5['green_b_quotes_own'])"
     Check ($r5['green_a_quotes_b'] -eq 'status=201 file=1 row=1' -and $r5['green_a_quotes_b_served'] -eq '1') "R5 GREEN: A's note quoting only B's sentence is SAVED and SERVED like any note (201, file, row; still there after an author-less re-sync): $($r5['green_a_quotes_b']) served=$($r5['green_a_quotes_b_served'])"
     Check ($r5['red_a_quotes_b'] -eq 'status=201 file=1 row=1') "R5: on the tip too, A's note quoting B's sentence is saved (the fix changes nothing there): $($r5['red_a_quotes_b'])"
@@ -537,25 +567,55 @@ try {
     # attempt 2 (the tester's hub-path oracle): title = the notebook's name, A quoting B's sentence vs a sentence nobody holds
     foreach ($v in @('hub', 'hubvar')) {
       $qb = "a_${v}_quotes_b"; $qn = "a_${v}_quotes_none"
-      Check ($r5["red_$qb"] -ne $r5["red_$qn"]) "R5 RED (the tip, title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): A quoting B's sentence and A quoting nobody's are DISTINGUISHABLE (the oracle) - B's: $($r5["red_$qb"]); nobody's: $($r5["red_$qn"])"
-      Check ($r5["green_$qb"] -eq 'status=201 file=1 row=1' -and $r5["green_$qn"] -eq 'status=201 file=1 row=1' -and $r5["green_${qb}_shape"] -eq $r5["green_${qn}_shape"] -and $r5["green_${qb}_shape"] -match 'path=content/notebooks/NB/NB-note\.md') "R5 GREEN (title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): both SAVED and served beside the hub, the same status and body shape - B's: $($r5["green_$qb"]) [$($r5["green_${qb}_shape"])]; nobody's: $($r5["green_$qn"]) [$($r5["green_${qn}_shape"])]"
+      CheckInh ($r5["red_$qb"] -ne $r5["red_$qn"]) "R5 RED (the tip, title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): A quoting B's sentence and A quoting nobody's are DISTINGUISHABLE (the oracle) - B's: $($r5["red_$qb"]); nobody's: $($r5["red_$qn"])"
+      Check ($r5["green_$qb"] -eq 'status=201 file=1 row=1' -and $r5["green_$qn"] -eq 'status=201 file=1 row=1' -and ($r5["green_${qb}_shape"] -replace '-[0-9a-f]{8}\.md', '-TAG.md') -eq ($r5["green_${qn}_shape"] -replace '-[0-9a-f]{8}\.md', '-TAG.md') -and $r5["green_${qb}_shape"] -match 'path=content/notebooks/NB/NB-note-[0-9a-f]{8}\.md') "R5 GREEN (title = notebook$(if ($v -eq 'hubvar') { ', another spelling' })): both SAVED and served beside the hub, the same status and body shape - B's: $($r5["green_$qb"]) [$($r5["green_${qb}_shape"])]; nobody's: $($r5["green_$qn"]) [$($r5["green_${qn}_shape"])]"
+    }
+    # rw-note-slug-owner: two writers, one notebook and title. RED (the tip): B's save replaced A's note (still ONE file and ONE
+    # row after both saves); GREEN: two files and two rows, each reading its own text; A saving again replaces only A's.
+    # (per-writer files in the owner notebook, green: 'r5 note' A+B, <nb>-note A+B (the hub-titled and note-titled saves of one
+    # writer are the one file: the hub rule), 'quote' A = 5; B's own-sentence save is refused and writes nothing)
+    $oa = $r5['green_so_b_shape'] -replace '-[0-9a-f]{8}\.md', '-TAG.md'
+    $ob = $r5['green_a_clean_shape'] -replace '-[0-9a-f]{8}\.md', '-TAG.md'
+    $nbOwn = { param($ph) "prcr5${ph}owner" }
+    Check ($r5['red_so_a'] -eq 'status=201 file=1 row=1' -and $r5['red_so_b'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's save over A's name REPLACED A's note (one file, one row after both): A $($r5['red_so_a']); B $($r5['red_so_b'])"
+    Check ($r5['green_so_a'] -eq 'status=201 file=1 row=1' -and $r5['green_so_b'] -eq 'status=201 file=2 row=2') "R5 GREEN: B's save over A's name left both notes (two files, two rows): A $($r5['green_so_a']); B $($r5['green_so_b'])"
+    Check ($r5['green_so_a2'] -eq 'status=201 file=2 row=2') "R5 GREEN: A saving again replaced only A's note (still two files, two rows): $($r5['green_so_a2'])"
+    Check ($r5['green_so_hub_b'] -eq 'status=201 file=4 row=4' -and $r5['green_so_note_b'] -eq 'status=201 file=4 row=4') "R5 GREEN: titles <nb> and <nb>-note: A and B each keep their own <nb>-note (so_a, so_b, A's <nb>-note, B's <nb>-note = 4 files): hub B $($r5['green_so_hub_b']); note B $($r5['green_so_note_b'])"
+    $has = { param($t) @($owTx | Where-Object { $_.Contains($t) }).Count }
+    Check ((& $has 'Owner note text X2 from A') -eq 1 -and (& $has 'Owner note text X from A') -eq 0 -and (& $has 'Owner note text Y from B') -eq 1) "R5 GREEN: the files read A's second text X2 and B's Y (A's X was replaced by A's own re-save; B's untouched)"
+    Check ((& $has 'Note-titled text X from A') -eq 1 -and (& $has 'Note-titled text Y from B') -eq 1 -and (& $has 'Hub-titled text') -eq 0) "R5 GREEN: the <nb>-note files read A's and B's own texts"
+    Check ($r5['green_so_b_quotes_own'] -match '^status=422' -and $r5['green_so_b_quotes_own_body'] -match [regex]::Escape($msg)) "R5 GREEN: B's own sentence is refused (422) on the shared name too: $($r5['green_so_b_quotes_own'])"
+    Check ($r5['green_so_a_quotes_b'] -match '^status=201') "R5 GREEN: B's sentence in A's note saves on the shared name: $($r5['green_so_a_quotes_b'])"
+    Check ($r5['green_so_b'] -match '^status=201' -and $oa -eq $ob -and $oa -match 'path=content/notebooks/NB/') "R5 GREEN (no oracle): B over A's name answers 201 with the same body keys and path shape as a name nobody holds: [$($r5['green_so_b_shape'])] vs [$($r5['green_a_clean_shape'])]"
+    # rw-note-slug-owner R1: notebook "<tok> <writer's tag>", title <tok>. RED (the tip): the note is stored AT THE NOTEBOOK'S HUB
+    # path (content/notebooks/X/X.md); GREEN: <tok>-note-<tag>, beside the hub, for each writer.
+    $hubPath = 'content/notebooks/([^/"]+)/\1\.md'
+    CheckInh ($r5['red_tagnb_a'] -match '^status=201' -and $r5['red_tagnb_a_body'] -match $hubPath) "R5 RED (the tip, R1): a notebook named with the writer's own tag and a title = the name before it is stored AT THE HUB path: $($r5['red_tagnb_a_body'])"
+    # F-T4: the tag also mixes in the notebook, so a notebook named with a tag is no longer a fixed point; assert the invariants
+    # instead: never the hub, and the file's 8-hex tag = HMAC(key, writer, THIS notebook's slug, the file's base).
+    foreach ($w in @('a', 'b')) {
+      $gb = $r5["green_tagnb_${w}_body"]
+      $m = [regex]::Match([string]$gb, 'content/notebooks/([^/"]+)/([^/"]+)-([0-9a-f]{8})\.md')
+      $okTag = $false
+      if ($m.Success) { $okTag = ($m.Groups[3].Value -eq (& $wtag $(if ($w -eq 'a') { $subA } else { $subB }) $m.Groups[1].Value $m.Groups[2].Value)) }
+      Check ($r5["green_tagnb_$w"] -eq 'status=201 file=1 row=1' -and $m.Success -and $okTag -and $gb -notmatch $hubPath) "R5 GREEN (R1): writer $w's tag-named notebook note is never the hub, and its tag is the writer's for that notebook and the file's base: $($r5["green_tagnb_$w"]) $gb"
     }
     # attempt 2 (F1): the writer's own sentence in a field that lands in the vault file's frontmatter
     foreach ($f in @('agent', 'chat')) {
       $k = "b_own_in_$f"
-      Check ($r5["red_$k"] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence in the $f field is SAVED into the shared vault file: $($r5["red_$k"])"
+      CheckInh ($r5["red_$k"] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence in the $f field is SAVED into the shared vault file: $($r5["red_$k"])"
       Check ($r5["green_$k"] -eq 'status=422 file=0 row=0' -and $r5["green_${k}_body"] -match [regex]::Escape($msg)) "R5 GREEN: B's own sentence in the $f field is REFUSED (422, the one message, no file, no row): $($r5["green_$k"])"
     }
     # attempt 3 (tester Case 6): the writer's own sentence split across the title and the content
-    Check ($r5['red_b_split_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence split across title and content is SAVED: $($r5['red_b_split_own'])"
+    CheckInh ($r5['red_b_split_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence split across title and content is SAVED: $($r5['red_b_split_own'])"
     Check ($r5['green_b_split_own'] -eq 'status=422 file=0 row=0' -and $r5['green_b_split_own_body'] -match [regex]::Escape($msg)) "R5 GREEN: B's own sentence split across title and content is REFUSED (422, no vault file, no row): $($r5['green_b_split_own'])"
     Check ($r5['red_a_split_b'] -eq 'status=201 file=1 row=1' -and $r5['green_a_split_b'] -eq 'status=201 file=1 row=1') "R5: A writing B's sentence split the same way is SAVED and served on both (red $($r5['red_a_split_b']); green $($r5['green_a_split_b']))"
     # rw-note-write-guard (2): the agent field next to the content
-    Check ($r5['red_b_split_agent_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence split across agent and content is SAVED: $($r5['red_b_split_agent_own'])"
+    CheckInh ($r5['red_b_split_agent_own'] -eq 'status=201 file=1 row=1') "R5 RED (the tip): B's own sentence split across agent and content is SAVED: $($r5['red_b_split_agent_own'])"
     Check ($r5['green_b_split_agent_own'] -eq 'status=422 file=0 row=0' -and $r5['green_b_split_agent_own_body'] -match [regex]::Escape($msg)) "R5 GREEN: B's own sentence split across agent and content is REFUSED (422, no file, no row): $($r5['green_b_split_agent_own'])"
     Check ($r5['green_a_split_agent_b'] -eq 'status=201 file=1 row=1') "R5 GREEN: A writing B's sentence split across agent and content is SAVED: $($r5['green_a_split_agent_b'])"
     # (3): the long notebook name - a plain 4xx, identical for A and B, nothing written; a normal long name saves
-    Check ($r5['red_a_longnb'] -match 'status=5') "R5 RED (the tip): a 300-letter notebook name is a 5xx: $($r5['red_a_longnb'])"
+    CheckInh ($r5['red_a_longnb'] -match 'status=5') "R5 RED (the tip): a 300-letter notebook name is a 5xx: $($r5['red_a_longnb'])"
     Check ($r5['green_a_longnb'] -eq 'status=422 file=0 row=0' -and $r5['green_a_longnb'] -eq $r5['green_b_longnb'] -and $r5['green_a_longnb_body'] -eq $r5['green_b_longnb_body'] -and $r5['green_a_longnb_body'] -match 'too long') "R5 GREEN: the 300-letter name is a 422 with one plain message, identical for A and B, nothing written: A $($r5['green_a_longnb']) / B $($r5['green_b_longnb'])"
     Check ($r5['green_a_longnb_ok'] -eq 'status=201 file=1 row=1') "R5 GREEN: a long normal notebook name still saves: $($r5['green_a_longnb_ok'])"
     # the race: pre-check forced false, the claim present at the row write
