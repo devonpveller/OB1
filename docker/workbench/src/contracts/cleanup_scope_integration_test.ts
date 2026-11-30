@@ -8,6 +8,12 @@
 //       BYTE-IDENTICAL with and without those rows (counts, blocking, severable, total, erase_allowed).
 //   S2  the planted rows are real: the database's own source_dependence() counts them (so S1 is not vacuous)
 //   S3  A's own dependence is still reported (her document's link is counted), and B reads his own, not hers
+//   L*  the LIVE shape. Production never writes research_jobs.session_id: a persist session is tied to its job by the
+//       curator's 'filed' event (payload.session_id) and the job's result.curator.persist; the research service's
+//       staging session only by research_admission_trail(job_id, session_id); a started run is a derived job whose
+//       owner is its user-start hand-back (slot 780's run_owned_by). Each is planted that way, one at a time, and A's listing must not move.
+//   K*  one kind per source, so a mutant that drops any ONE of the four owner filters turns exactly that kind red
+//   F   fail closed: a session or report whose owner cannot be established counts toward nobody
 //
 // SKIPPED unless DOCS_TEST_BASE and CONTRACT_TEST_DB_HOST are set. contract-test/run-cleanup-scope-tests.ps1 runs
 // it in a disposable lab. Never point it at a live stack: it writes rows.
@@ -54,6 +60,70 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 const C = "/workbench/contract";
 const LIST = `${C}/cleanup/sources?limit=500`;
 
+const hex64 = () => (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+// the curator's filing: the typed 'filed' event names the persist session and the synthesis (rw-curator-filed)
+async function tieFiled(job: string, sess: string, syn: string | null) {
+  await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload) VALUES ($1, $1, 'filed', 'due_process', $2::jsonb)`,
+    [job, JSON.stringify({ synthesis_id: syn, research_key: `scope-${job}`, sources_written: 1, thread_id: null, session_id: sess })]);
+}
+// a research job in the shape production writes it: no session_id; the owner's prompt row (null owner = nobody recorded one)
+async function liveJob(owner: string | null, result: unknown = {}): Promise<string> {
+  const job = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, created_at) VALUES ($1, 'done', 'owui', 'private scope question', $2::jsonb, now())`,
+    [job, JSON.stringify(result)]);
+  if (owner) await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'private scope question')`, [job, owner]);
+  return job;
+}
+// a started (derived) run: no prompt row; its user-start hand-back is the record of whose it is (slots 420 / 640)
+async function startedRun(owner: string): Promise<string> {
+  const job = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, caller, request_kind, boundary, progress, result, started_at)
+             VALUES ($1, 'done', 'owui', 'A public question formed by the boundary?', 'A public question formed by the boundary?', 'boundary', 'derived', $2::jsonb, '{"phase":"done"}', '{}', now())`,
+    [job, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "scope" })]);
+  await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'document', $2, 'user-start', $3, 'queued')`,
+    [owner, `documents/${owner}/scope-${rnd()}.md#s1`, job]);
+  return job;
+}
+async function session(): Promise<string> {
+  const sess = crypto.randomUUID();
+  await sql(`INSERT INTO public.sessions (id, origin_tool, query_text, metadata) VALUES ($1, 'owui', 'research run (the question is private to its owner)', '{"research_key":"scope"}'::jsonb)`, [sess]);
+  return sess;
+}
+async function synthesis(citing: string): Promise<string> {
+  const syn = crypto.randomUUID();
+  await sql(`INSERT INTO public.sources (id, title, content, content_type, metadata) VALUES ($1, 'private scope report', 'report text', 'research_synthesis', $2::jsonb)`,
+    [syn, JSON.stringify({ source_ids: [citing] })]);
+  return syn;
+}
+async function suppressedSource(tag: string): Promise<string> {
+  const S = crypto.randomUUID();
+  await sql(`INSERT INTO public.sources (id, url, title, content) VALUES ($1, $2, $3, 'probe text')`,
+    [S, `https://example.org/cleanup-scope/${tag}/${S}`, `scope ${tag} ${S.slice(0, 8)}`]);
+  await sql(`INSERT INTO public.source_chunks (source_id, idx, content) VALUES ($1, 0, 'a chunk')`, [S]);
+  const r = await call(A, "POST", `${C}/sources/${S}/suppress`, { reason: `scope ${tag}` });
+  assertEquals(r.status, 200, r.text);
+  return S;
+}
+const rowOf = async (who: string, S: string) => (await call(who, "GET", LIST)).json.sources.find((x: any) => x.id === S);
+const depOf = async (S: string) => Object.fromEntries((await sql<{ kind: string; n: number }>(
+  `SELECT kind, count(*)::int AS n FROM public.source_dependence($1) GROUP BY kind`, [S])).map((r) => [r.kind, r.n]));
+// the one check every live-shape case makes: plant B's connection, the database really counts it, A's whole answer is
+// byte-identical, and B reads exactly his own
+async function bPlantsAndAIsUnmoved(tag: string, kind: string, plant: (S: string) => Promise<void>) {
+  const S = await suppressedSource(tag);
+  const before = await call(A, "GET", LIST);
+  await plant(S);
+  assertEquals((await depOf(S))[kind], 1, `the planted ${kind} is real dependence (source_dependence counts it)`);
+  const after = await call(A, "GET", LIST);
+  assertEquals(after.status, 200, after.text);
+  const ra = after.json.sources.find((x: any) => x.id === S);
+  console.log(`${tag}: counts after B's ${kind}: ${JSON.stringify(ra.counts)} blocking=${ra.blocking}`);
+  assertEquals(after.text, before.text, `${tag}: B's ${kind} moved A's listing`);
+  assertEquals(ra.counts[kind] ?? 0, 0, `${tag}: A reads no ${kind}`);
+  assertEquals((await rowOf(B, S)).counts[kind] ?? 0, 1, `${tag}: B reads 1 of his own ${kind}`);
+  return S;
+}
+
 Deno.test({ name: "S1-S3: another user's private dependence on a shared source changes nothing in the caller's cleanup listing", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
   // a shared source of this test's own: a chunk and a claim edge, then suppressed
   const S = crypto.randomUUID();
@@ -91,10 +161,12 @@ Deno.test({ name: "S1-S3: another user's private dependence on a shared source c
   // a research session of B's (a job B owns) that holds S, and B's report (a synthesis of that session) citing S
   const sess = crypto.randomUUID(), job = crypto.randomUUID(), syn = crypto.randomUUID();
   await sql(`INSERT INTO public.sessions (id, origin_tool, query_text) VALUES ($1, 'manual', $2)`, [sess, `B private question ${rnd()}`]);
-  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, session_id, created_at)
-             VALUES ($1, 'done', 'workspace', 'B private question', 'workspace', $2, now())`, [job, sess]);
+  // the LIVE shape: research_jobs.session_id stays NULL; the 'filed' event ties the persist session (and its report) to the job
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, created_at)
+             VALUES ($1, 'done', 'workspace', 'B private question', 'workspace', now())`, [job]);
   await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'B private question')`, [job, B]);
   await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+  await tieFiled(job, sess, syn);
   await sql(`INSERT INTO public.sources (id, title, content, content_type, metadata)
              VALUES ($1, 'B private report', 'report text', 'research_synthesis', $2::jsonb)`, [syn, JSON.stringify({ source_ids: [S] })]);
   await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, syn]);
@@ -114,6 +186,153 @@ Deno.test({ name: "S1-S3: another user's private dependence on a shared source c
   const rowB = (await call(B, "GET", LIST)).json.sources.find((x: any) => x.id === S);
   assertEquals([rowB.counts.document_link, rowB.counts.reference_record, rowB.counts.report_session, rowB.counts.report_citation], [1, 1, 1, 1],
     "B's own dependence is reported to B, and A's document link is not");
+} });
+
+// ---- L: the live shape, one tie at a time ----
+Deno.test({ name: "L1 report_session: B's persist session, tied to B's job only by the curator's 'filed' event, changes nothing in A's listing", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l1", "report_session", async (S) => {
+    const sess = await session();
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+    await tieFiled(await liveJob(B), sess, null);
+  });
+} });
+
+Deno.test({ name: "L2 report_session: tied only by job.result.curator.persist", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l2", "report_session", async (S) => {
+    const sess = await session();
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+    await liveJob(B, { curator: { persist: { synthesis_id: null, session_id: sess } } });
+  });
+} });
+
+Deno.test({ name: "L3 report_session: B's research STAGING session (tied to no job but by the admission trail) changes nothing in A's listing", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l3", "report_session", async (S) => {
+    const sess = await session();
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+    const job = await liveJob(B);
+    await sql(`INSERT INTO public.research_admission_trail (job_id, session_id, url, url_key, kind) VALUES ($1, $2, $3, $3, 'admitted')`,
+      [job, sess, `https://example.org/scope-trail/${sess}`]);
+  });
+} });
+
+Deno.test({ name: "L4 report_session: a run B STARTED from the Start dialog (derived, no prompt row; the user-start hand-back is the owner)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l4", "report_session", async (S) => {
+    const sess = await session();
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+    await tieFiled(await startedRun(B), sess, null);
+  });
+} });
+
+Deno.test({ name: "L6 report_citation: B's filed report (a synthesis citing S, a member of B's persist session) changes nothing in A's listing", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l6", "report_citation", async (S) => {
+    const sess = await session(), syn = await synthesis(S);
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, syn]);
+    await tieFiled(await liveJob(B), sess, syn);
+  });
+} });
+
+Deno.test({ name: "L7 report_citation: a synthesis tied to B's job only by the filed event / persist result (not a session member)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l7a", "report_citation", async (S) => {
+    const syn = await synthesis(S);
+    await tieFiled(await liveJob(B), await session(), syn);
+  });
+  await bPlantsAndAIsUnmoved("l7b", "report_citation", async (S) => {
+    const syn = await synthesis(S);
+    await liveJob(B, { curator: { persist: { synthesis_id: syn } } });
+  });
+} });
+
+Deno.test({ name: "L8 report_citation: a report of a run B STARTED (derived, hand-back)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  await bPlantsAndAIsUnmoved("l8", "report_citation", async (S) => {
+    const sess = await session(), syn = await synthesis(S);
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, syn]);
+    await tieFiled(await startedRun(B), sess, syn);
+  });
+} });
+
+Deno.test({ name: "L9 the caller's OWN live-shape session and report are still counted (A reads 1 of each, B reads none of A's)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const S = await suppressedSource("l9");
+  const sess = await session(), syn = await synthesis(S);
+  await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+  await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, syn]);
+  await tieFiled(await liveJob(A), sess, syn);
+  const ra = await rowOf(A, S), rb = await rowOf(B, S);
+  assertEquals([ra.counts.report_session, ra.counts.report_citation], [1, 1], "A reads her own research session and report");
+  assertEquals([rb.counts.report_session ?? 0, rb.counts.report_citation ?? 0], [0, 0], "B reads none of A's");
+  // a run A started is A's too
+  const S2 = await suppressedSource("l9b");
+  const sess2 = await session();
+  await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess2, S2]);
+  await tieFiled(await startedRun(A), sess2, null);
+  assertEquals([(await rowOf(A, S2)).counts.report_session, (await rowOf(B, S2)).counts.report_session ?? 0], [1, 0], "a run A started is counted for A and not B");
+} });
+
+// ---- F: fail closed ----
+Deno.test({ name: "F a session or report whose owner cannot be established counts toward nobody (no job tie; a job with no recorded owner; a tie to a missing job; only the dead research_jobs.session_id column)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const S = await suppressedSource("f");
+  const before = [await call(A, "GET", LIST), await call(B, "GET", LIST)];
+  const untied = await session(), ownerless = await session(), orphan = await session(), dead = await session(), syn = await synthesis(S), untiedSyn = await synthesis(S);
+  for (const x of [untied, ownerless, orphan, dead]) await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [x, S]);
+  await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [ownerless, syn]);
+  await tieFiled(await liveJob(null), ownerless, syn);
+  // a trail row of a job that no longer exists ties the session to nothing
+  await sql(`INSERT INTO public.research_admission_trail (job_id, session_id, url, url_key, kind) VALUES ($1, $2, $3, $3, 'admitted')`,
+    [crypto.randomUUID(), orphan, `https://example.org/scope-orphan/${orphan}`]);
+  // the dead column: research_jobs.session_id is written by nothing in production and is NOT a tie, even to B's own job
+  await sql(`UPDATE public.research_jobs SET session_id = $2 WHERE id = $1`, [await liveJob(B), dead]);
+  const dep = await depOf(S);
+  assertEquals([dep.report_session, dep.report_citation], [4, 2], `the planted sessions and reports are real dependence: ${JSON.stringify(dep)}`);
+  for (const [who, b] of [[A, before[0]], [B, before[1]]] as const) {
+    const after = await call(who, "GET", LIST);
+    assertEquals(after.text, b.text, "a session / report with no establishable owner moved a user's listing");
+  }
+  assert(untiedSyn);
+} });
+
+// ---- K: one kind per source (a mutant dropping ONE owner filter turns exactly that kind red) ----
+const kinds: Record<string, (S: string) => Promise<void>> = {
+  document_link: async (S) => {
+    const d = await call(B, "POST", "/workbench/documents", { title: `scope B ${rnd()}`, body: `[[source:${S}|it]]` });
+    assertEquals(d.status, 201, d.text);
+  },
+  reference_record: async (S) => {
+    const d = await call(B, "POST", "/workbench/documents", { title: `scope B holder ${rnd()}`, body: `plain` });
+    assertEquals(d.status, 201, d.text);
+    const p: string = d.json.path ?? d.json.document?.path;
+    const ref = crypto.randomUUID();
+    await sql(`INSERT INTO public.reference_records (id, source_id, selectors, provenance, pinned_revision) VALUES ($1, $2, $3::jsonb, 'user', 1)`,
+      [ref, S, JSON.stringify({ quote: { exact: "scope", prefix: "", suffix: " text" }, position: { start: 0, end: 5 } })]);
+    await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number) VALUES ('legacy_note', $1, $2, $3, 'cited', 0, 1)`, [p, ref, S]);
+  },
+  report_session: async (S) => {
+    const sess = await session();
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
+    await tieFiled(await liveJob(B), sess, null);
+  },
+  report_citation: async (S) => {
+    const sess = await session(), syn = await synthesis(S);
+    await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, syn]);
+    await tieFiled(await liveJob(B), sess, syn);
+  },
+};
+const kindSources: Record<string, string> = {};
+for (const [kind, plant] of Object.entries(kinds)) {
+  Deno.test({ name: `K ${kind}: B's ${kind} alone changes nothing in A's listing (B reads 1)`, ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+    kindSources[kind] = await bPlantsAndAIsUnmoved(`k-${kind}`, kind, plant);
+  } });
+}
+
+Deno.test({ name: "E a fresh user C reads only shared counts on every K source (all four private kinds 0)", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const r = await call(`scope-c-${rnd()}`, "GET", LIST);
+  assertEquals(r.status, 200, r.text);
+  for (const [kind, S] of Object.entries(kindSources)) {
+    const row = r.json.sources.find((x: any) => x.id === S);
+    assert(row, `C sees source ${kind}`);
+    for (const k of ["document_link", "reference_record", "report_session", "report_citation"]) {
+      assertEquals(row.counts[k] ?? 0, 0, `C's ${k} count on the ${kind} source`);
+    }
+    assertEquals(row.counts.chunk, 1, `C reads the shared chunk on the ${kind} source`);
+  }
 } });
 
 Deno.test({ name: "close the pool", ignore, fn: async () => { await pool!.end(); }, sanitizeOps: false, sanitizeResources: false });

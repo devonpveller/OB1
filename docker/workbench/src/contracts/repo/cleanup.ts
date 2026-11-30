@@ -19,7 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { adminSeesOwnerless, FOREIGN_DOC, FOREIGN_JOB } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_DOC, JOBS_OF_SESSION, JOBS_OF_SYNTHESIS, ownerlessOwner, SET_ALL_MINE_RUNS } from "../../documents/ownership.ts";
 
 interface ListedRow {
   id: string;
@@ -35,21 +35,25 @@ interface ListedRow {
 // Every suppressed and unlinked source with its dependence counts (D5 item 5), newest first.
 // rwr-cleanup-counts-scoped: the sources are shared, but four kinds of connection are a person's own work - a
 // user document that links the source (document_link), a reference a document holds (reference_record), and the
-// research sessions / reports of a job another user owns (report_session, report_citation). A count of those is a
-// hint about someone's private work, so the listing counts only the CALLER'S own (and the shared kinds, and a
-// session or report no one owns); blocking / severable / total / erase_allowed follow from those counts, so
-// another user's rows change nothing in this answer. Same ownership rules as the dependence read and the leads
-// read (FOREIGN_DOC, FOREIGN_JOB). The erase WRITE still refuses on every user's connections (lifecycle.ts), so
-// erase_allowed can be true where the write then answers 409: it never reveals a count.
-const FOREIGN_SESSION = (sessionId: string, admin: boolean) =>
-  `EXISTS (SELECT 1 FROM public.research_jobs j WHERE j.session_id = (${sessionId})::uuid AND ${FOREIGN_JOB("j", "$2", "$3", admin)})`;
+// research sessions / reports of a run another user owns (report_session, report_citation). A count of those is a
+// hint about someone's private work, so the listing counts only the CALLER'S own (and the shared kinds);
+// blocking / severable / total / erase_allowed follow from those counts, so another user's rows change nothing in
+// this answer. The erase WRITE still refuses on every user's connections (lifecycle.ts), so erase_allowed can be
+// true where the write then answers 409: it never reveals a count.
+//
+// Whose a research session or report is: ONE rule beside FOREIGN_JOB (documents/ownership.ts, JOBS_OF_SESSION /
+// JOBS_OF_SYNTHESIS: the curator's persist result, the 'filed' event, the admission trail; never research_jobs.session_id,
+// which nothing writes) and slot 780's run_owned_by for a Start-dialog run. DEPENDS ON SLOT 780 (rw-research-run-steer).
+// The doors that SHOW a session (rw-cleanup-doors-scope) treat a session with no linked job as shared (no one's). A COUNT
+// is the stricter question and FAILS CLOSED: a session or report counts toward the caller only when it is tied to at
+// least one job and EVERY job it is tied to is proven the caller's (SET_ALL_MINE_RUNS); one whose owner cannot be
+// established (no job tie, a job with no recorded owner, a foreign job) counts toward no one.
 const mineOnly = (admin: boolean) => `
   NOT (
        (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$2", "$3")})
     OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$2", "$3")})
-    OR (d.kind = 'report_session' AND ${FOREIGN_SESSION("d.ref", admin)})
-    OR (d.kind = 'report_citation' AND EXISTS (SELECT 1 FROM public.session_sources rs WHERE rs.source_id = d.ref::uuid
-                                                 AND ${FOREIGN_SESSION("rs.session_id", admin)}))
+    OR (d.kind = 'report_session' AND NOT ${SET_ALL_MINE_RUNS(JOBS_OF_SESSION("d.ref"), "$2", "$3", "$4", admin)})
+    OR (d.kind = 'report_citation' AND NOT ${SET_ALL_MINE_RUNS(JOBS_OF_SYNTHESIS("d.ref"), "$2", "$3", "$4", admin)})
   )`;
 
 export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity) {
@@ -66,7 +70,7 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, wh
       WHERE s.retraction_committed_at IS NOT NULL
       ORDER BY s.retraction_committed_at DESC, s.id
       LIMIT $1`,
-    [limit, who.sub, who.key],
+    [limit, who.sub, who.key, ownerlessOwner()],
   );
   const total = (await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM public.sources WHERE retraction_committed_at IS NOT NULL`,

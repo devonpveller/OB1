@@ -105,6 +105,56 @@ export const FOREIGN_JOB = (j: string, sub: string, key: string, adminSees = fal
      OR ${OWNERLESS_FOREIGN(j, sub, adminSees)}
      OR ${PRIVATE_RESEARCH_OF_OTHER(j, sub, key)})`;
 
+// ── research sessions and reports: whose they are (rwr-cleanup-counts-scoped; reused by rw-cleanup-doors-scope) ──
+// ONE rule for "this session / this report belongs to another user's research run", beside FOREIGN_JOB. A session is
+// linked to its job by the links PRODUCTION writes - the same three init-report-isolation.sql:249-258 and
+// init-private-report-claims.sql read:
+//   * the job result's curator hand-off (research_jobs.result -> curator -> persist ->> session_id / synthesis_id),
+//   * the typed 'filed' event (research_job_events type 'filed', payload ->> session_id / synthesis_id),
+//   * for the research service's STAGING session, research_admission_trail (job_id, session_id).
+// NEVER research_jobs.session_id: nothing writes it (init-research-jobs.sql:36). A report (a research_synthesis source)
+// belongs to the jobs whose hand-off / 'filed' event names it and to the jobs of every session it is a member of.
+// `s` / `y` are SQL expressions (a session id, a synthesis id) as text or uuid.
+export const JOBS_OF_SESSION = (s: string) => `(
+    SELECT j.id FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'session_id' = (${s})::text
+    UNION SELECT j.id FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
+           WHERE e.type = 'filed' AND e.payload ->> 'session_id' = (${s})::text
+    UNION SELECT j.id FROM public.research_admission_trail t JOIN public.research_jobs j ON j.id = t.job_id
+           WHERE t.session_id = (${s})::uuid)`;
+export const JOBS_OF_SYNTHESIS = (y: string) => `(
+    SELECT j.id FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'synthesis_id' = (${y})::text
+    UNION SELECT j.id FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
+           WHERE e.type = 'filed' AND e.payload ->> 'synthesis_id' = (${y})::text
+    UNION SELECT sj.id FROM public.session_sources rs CROSS JOIN LATERAL ${JOBS_OF_SESSION("rs.session_id")} sj(id)
+           WHERE rs.source_id = (${y})::uuid)`;
+
+// run job `j` is another user's by the codebase's whole rule: FOREIGN_JOB, or slot 780's run_owned_by(root run, sub) = 'other'
+// (a Start-dialog run has no research_prompts row; its user-start / personal-inlet hand-back is the owner).
+export const FOREIGN_RUN = (j: string, sub: string, key: string, adminSees = false) =>
+  `(${FOREIGN_JOB(j, sub, key, adminSees)} OR public.run_owned_by(${ROOT(j)}, ${sub}) = 'other')`;
+
+// `set` (a JOBS_OF_* fragment) holds a job that is foreign to the caller. A set with no job is NOT foreign (no linked job =
+// no one's; the anchor's "stays shared"): the doors that SHOW a session use this.
+export const SET_HAS_FOREIGN_RUN = (set: string, sub: string, key: string, adminSees = false) =>
+  `EXISTS (SELECT 1 FROM ${set} fs(id) JOIN public.research_jobs fj ON fj.id = fs.id WHERE ${FOREIGN_RUN("fj", sub, key, adminSees)})`;
+export const FOREIGN_SESSION = (s: string, sub: string, key: string, adminSees = false) => SET_HAS_FOREIGN_RUN(JOBS_OF_SESSION(s), sub, key, adminSees);
+export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, adminSees = false) => SET_HAS_FOREIGN_RUN(JOBS_OF_SYNTHESIS(y), sub, key, adminSees);
+
+// The stricter question a COUNT asks (fail closed): the set has at least one job and EVERY job in it is PROVEN the caller's -
+// not foreign, and theirs by a prompt on its root, by run_owned_by = 'mine' (their Start-dialog / personal-inlet run), or (the
+// ownerless default subject `ownerless`, or an admin who sees ownerless jobs) a non-derived root nobody recorded. A session
+// with no linked job, or a job with no recorded owner, is proven no one's: it counts toward nobody.
+export const SET_ALL_MINE_RUNS = (set: string, sub: string, key: string, ownerless: string, adminSees = false) => `(
+    EXISTS (SELECT 1 FROM ${set} t0(id) JOIN public.research_jobs tj0 ON tj0.id = t0.id)
+    AND NOT EXISTS (SELECT 1 FROM ${set} t1(id) JOIN public.research_jobs mj ON mj.id = t1.id
+                     WHERE NOT coalesce(
+                       (NOT ${FOREIGN_RUN("mj", sub, key, adminSees)}
+                        AND (EXISTS (SELECT 1 FROM public.research_prompts mp WHERE mp.job_id IN (mj.id, ${ROOT("mj")}) AND mp.owner_sub = ${sub})
+                             OR public.run_owned_by(${ROOT("mj")}, ${sub}) = 'mine'
+                             OR (mj.request_kind <> 'derived'
+                                 AND NOT EXISTS (SELECT 1 FROM public.research_prompts np WHERE np.job_id IN (mj.id, ${ROOT("mj")}))
+                                 AND (${adminSees ? "true" : "false"} OR coalesce(${ownerless}::text = ${sub}, false))))), false)))`;
+
 // The same rule in code, for a path a route is handed (holders, diff-check, export, note-history).
 // Every path must be the viewer's own directory, or a pre-P2b documents/<file> (also its .trash /
 // .archive form) whose listing row the viewer owns. A path outside documents/ is not per-user.
