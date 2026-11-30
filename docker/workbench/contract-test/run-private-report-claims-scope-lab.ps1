@@ -252,6 +252,12 @@ try {
   Check ($s0 -match 'scope: OK') 'fresh chain: the scope check says OK'
   # ---------------------------------------------------------------- [2] back to the 390 model
   Write-Host '[2] revert the chain''s 575, then 570; 575 without 570 is refused'
+  # rw-claims-list-withheld: slot 665 sits on 660 and 570 in the chain; the documented revert order puts it first of all
+  $rev665 = Join-Path $dockerDir 'revert-private-report-claims-withheld-list.sql'
+  if (Test-Path $rev665) {
+    $r = Psql-File $rev665 'revert the chain''s 665'
+    Check ($r.rc -eq 0) "the chain's slot 665 is reverted first (exit $($r.rc))"
+  }
   # rw-withheld-owner-view: slot 660 sits on 570 in the chain; the documented revert order puts it first
   $rev660 = Join-Path $dockerDir 'revert-private-report-claims-withheld.sql'
   if (Test-Path $rev660) {

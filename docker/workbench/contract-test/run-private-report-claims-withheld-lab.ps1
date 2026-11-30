@@ -241,6 +241,9 @@ try {
 
   # ---------------------------------------------------------------- [2] back to the 390 model
   Write-Host '[2] revert the chain: 660, 575, 570 (the documented order); 660 without 570 is refused'
+  # rw-claims-list-withheld: slot 665 sits on 660 in the chain; the documented revert order puts it first
+  $rev665 = Join-Path $dockerDir 'revert-private-report-claims-withheld-list.sql'
+  if (Test-Path $rev665) { $r = Psql-File $rev665 'revert 665'; Check ($r.rc -eq 0) "the chain's 665 reverts first (exit $($r.rc))" }
   $r = Psql-File $rev660 'revert 660'; Check ($r.rc -eq 0) "the chain's 660 reverts (exit $($r.rc))"
   $own570Live = Q $ownQ; Save 'own-text-shows-570.txt' $own570Live
   $r = Psql-File $rev575 'revert 575'; Check ($r.rc -eq 0) "the chain's 575 reverts (exit $($r.rc))"
