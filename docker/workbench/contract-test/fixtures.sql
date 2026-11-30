@@ -228,6 +228,11 @@ INSERT INTO public.podcast_render_requests (id, requester_sub, actor_sub, team_i
 -- rwr-episode-from: the fixture episode was made from the fixture request (an episode with no request has no share path, so the
 -- share-preview example would be a 409): linked after both rows exist.
 UPDATE public.podcast_episodes SET request_id = 'e8000000-0000-4000-8000-000000000001' WHERE id = 'e7000000-0000-4000-8000-000000000001';
+-- rwr-podcast-audio-api: a FAILED request of the same requester (POST .../requests/{id}/retry moves it to queued once)
+INSERT INTO public.podcast_render_requests (id, requester_sub, actor_sub, team_id, title, input, state, error, created_at, updated_at) VALUES
+  ('e8000000-0000-4000-8000-000000000002', 'lab-podcaster-0001', 'lab-podcaster-0001', 'pod-fx-team', 'Fixture failed request',
+   '{"transcript": {"title": "Fixture failed request", "turns": [{"presenterId": "pod-fx-presenter-a", "text": "Hello."}]}}',
+   'failed', 'fixture: the renderer failed', '2026-10-17T12:00:00Z', '2026-10-17T12:00:00Z');
 
 -- rwr-cast-edit-api (init-cast.sql, slot 560): the Dredd examples of the cast routes (schemas/cast.ts CX), owned by a
 -- lab subject of their own, lab-caster-0001 (dredd-hooks.js calls /cast/* as it), so the P7a rows above stay exactly
