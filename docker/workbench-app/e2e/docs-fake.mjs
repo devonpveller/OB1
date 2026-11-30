@@ -64,7 +64,12 @@ let made = 0;
 // Planted data: every title and text of alice's carries ALPHA, every one of bob's BRAVO, so a leak is a string match.
 export function seed(now = Date.now()) {
   const iso = (ms) => new Date(now - ms).toISOString();
-  const doc = (owner, path, title, body, msAgo, links = []) => [path, { id: uid(path), owner, title, body, updated: iso(msAgo), links, history: ["created " + path] }];
+  // blobs: the file's text at each history line that changed it (rwr-doc-history: the versions fake reads them)
+  const doc = (owner, path, title, body, msAgo, links = []) => [path, { id: uid(path), owner, title, body, updated: iso(msAgo), links, history: ["created " + path],
+    blobs: { 0: `---
+title: ${JSON.stringify(title)}
+---
+${body}` } }];
   return {
     docs: new Map([
       doc("u-alice", "documents/k-a/Hardware/cpu.md", "ALPHA Upgrading the CPU", "ALPHA body of the CPU plan.\nSecond line.", 2 * 3600e3,
@@ -186,6 +191,7 @@ export function createFake(opts = {}) {
       const at = new Date(clock()).toISOString();
       const d = { id: uid("made-" + (++made) + "-" + at), owner: who.sub, title, body: "", updated: at, links: [], history: ["created " + path], hdates: [at] };
       d.committed = fileText(d);
+      d.blobs = { 0: d.committed };
       db.docs.set(path, d);
       return { status: 201, body: { path, hash: sha256(fileText(d)), listing: { ok: true } } };
     }
@@ -226,6 +232,7 @@ export function createFake(opts = {}) {
         d.committed = content;
         d.hdates = [...(d.hdates ?? d.history.map(() => d.updated)), d.updated];
         d.history.push(`documents: edit ${path}`);
+        d.blobs = { ...(d.blobs ?? {}), [d.history.length - 1]: content };
       }
       return { status: 200, body: { path, hash: sha256(content), listing: { ok: true } } };
     }
