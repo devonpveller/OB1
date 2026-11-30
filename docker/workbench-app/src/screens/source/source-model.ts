@@ -115,7 +115,7 @@ export function selectionCite(raw: string): { ok: true; quote: string } | { ok: 
 
 // ---- where the person opened it from ----
 export const OPENED_FROM: Record<string, string> = {
-  library: "Library", search: "Search", home: "Home", document: "a document", research: "a research run", source: "another source",
+  library: "Library", search: "Search", home: "Home", document: "a document", research: "a research run", source: "another source", private: "Only me",
 };
 // Only a known word is read from the address: it never carries a title, a path or a name.
 export function openedFromOf(search: string): { key: string; label: string } {

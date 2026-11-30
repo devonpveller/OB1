@@ -70,10 +70,10 @@ beforeEach(() => { vi.useRealTimers(); });
 afterEach(() => { cleanup(); });
 
 describe("the tabs", () => {
-  it("lists Discover, For my document, Saved and Insights in that order; Discover is the Library's own address", async () => {
+  it("lists Discover, For my document, Saved, Insights and Only me in that order; Discover is the Library's own address", async () => {
     await boot("/library");
     const tabs = within(screen.getByTestId("library-tabs")).getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Discover", "For my document", "Saved", "Insights"]);
+    expect(tabs).toEqual(["Discover", "For my document", "Saved", "Insights", "Only me"]);
     expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library");
   });

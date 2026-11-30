@@ -10,9 +10,11 @@ import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { groupRuns, dateBucket, documentName, type RunRow } from "../src/screens/research/runs-data";
 import { createRunsFake } from "../e2e/runs-fake.mjs";
+import { createPrivateFake } from "../e2e/private-fake.mjs";
 
 let who: "alice" | "bob" = "alice";
 let fake = createRunsFake();
+const priv = createPrivateFake(); // the owner-private routes (the screen's "My private research" reads them)
 const SUB = { alice: "u-alice", bob: "u-bob" } as const;
 const PRIV = "ALPHA-PRIVATE-CLAIM-MARKER"; // a claim drawn from alice's private report: it has no row in the shared claims table
 const REPORT = "ALPHA-REPORT-TEXT";
@@ -72,6 +74,8 @@ function stub() {
     if (p === "/workbench/auth/me") return j({ mode: "forward-auth" });
     if (p === "/workbench/settings") return j({ admin: false, settings: [] });
     if (listDelay && p === "/workbench/contract/research/runs") await new Promise((r) => setTimeout(r, listDelay));
+    const pv = priv.handle(who, method, u);
+    if (pv) return j(pv.body, pv.status);
     const a = fake.handle(method, u, body, sub);
     if (a) return a.stream ? streamBody(a.run, !!a.mine) : j(a.body, a.status);
     return j({}, 404);

@@ -20,6 +20,7 @@ import {
   stateEpoch, subscribeState, type RecentItem,
 } from "../../lib/state";
 import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type CloseScope } from "../../lib/recent";
+import { PrivateTab } from "./PrivateTab";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
 import {
@@ -28,12 +29,13 @@ import {
 } from "./library-data";
 import "./library.css";
 
-type TabId = "discover" | "fordoc" | "saved" | "insights";
+type TabId = "discover" | "fordoc" | "saved" | "insights" | "private";
 const TABS: { id: TabId; path: string; label: string; phase: number; will: string }[] = [
   { id: "discover", path: "/library", label: "Discover", phase: 2, will: "Browse the shared library: how far out to look, what is new, and what sits next to what you have." },
   { id: "fordoc", path: "/library/for-document", label: "For my document", phase: 2, will: "Sources and claims chosen for the document you have locked." },
   { id: "saved", path: "/library/saved", label: "Saved", phase: 2, will: "Your reading list and favourites." },
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
+  { id: "private", path: "/library/private", label: "Only me", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them." },
 ];
 
 // `section` / `quote` are what a cite from the source screen carries (the part cited); `from` says where the cite was gathered
@@ -83,7 +85,7 @@ type Result = { title: string; added: number; already: number; notAdded: Skipped
 // the exact chips a confirmation named, frozen when it was asked: "yes" closes these and nothing else
 type Confirm = { scope: CloseScope; target: string; keys: string[]; n: number };
 
-function LibraryFor({ route }: ScreenProps) {
+function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const recent = useSyncExternalStore(subscribeState, getRecent);
   const loaded = useSyncExternalStore(subscribeState, isAccountLoaded);
   const loading = useSyncExternalStore(subscribeState, isLoadingState);
@@ -377,7 +379,12 @@ function LibraryFor({ route }: ScreenProps) {
           })()}
         </section>
       )}
-      {!openItem && item !== "bad" && (
+      {!openItem && item !== "bad" && tab.id === "private" && (subject
+        ? <PrivateTab key={subject} />
+        : whoAnswered
+          ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
+          : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>)}
+      {!openItem && item !== "bad" && tab.id !== "private" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>
