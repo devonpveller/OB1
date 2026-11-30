@@ -272,6 +272,10 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'init-flags.sql') "${db}:/tmp/init-flags.sql"
     $null = Dk cp (Join-Path $dockerDir 'revert-flags.sql') "${db}:/tmp/revert-flags.sql"
     $regSql = "select count(*) from public.contract_registry_entries where registry like 'flag\_%'"
+    # slot 500 seeds 11 flag registry entries; every later slot adds the rows it inserts (680: the reasons outdated, broken_link)
+    $base500 = 11
+    $rows680 = @([regex]::Matches((Get-Content -Raw (Join-Path $dockerDir 'init-flag-reasons-six.sql')), "\('flag_[a-z_]+'\s*,")).Count
+    $full = $base500 + $rows680
     $reg = { (Dk exec $db psql -U postgres -d openbrain -tAc $regSql).Trim() }
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     $d1 = & $dumpF (Dk exec $db sh -c "$dump")
@@ -279,7 +283,7 @@ try {
     Check ($script:rc -eq 0) 'init-flags.sql re-run on a migrated database: no error'
     $d1b = & $dumpF (Dk exec $db sh -c "$dump")
     Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
-    Check ((& $reg) -eq '11') 'eleven flag registry entries after the forward'
+    Check ((& $reg) -eq "$full") "$full flag registry entries after the forward (500 seeds $base500, 680 adds $rows680)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-flags.sql
     Check ($script:rc -eq 0) 'revert-flags.sql applied'
     $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.user_flags') is null").Trim()
@@ -293,7 +297,36 @@ try {
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
     if ($d1 -ne $d1b) { Save 'schema-diff-twice.log' ((Compare-Object ($d1 -split "`n") ($d1b -split "`n") | Out-String)) }
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
-    Check ((& $reg) -eq '11') 'and the eleven registry entries'
+    Check ((& $reg) -eq "$base500") "and the $base500 registry entries of slot 500 alone"
+    # slot 680 on top of 500: apply, check, refuse-guard, revert, check
+    $null = Dk cp (Join-Path $dockerDir 'init-flag-reasons-six.sql') "${db}:/tmp/init-680.sql"
+    $null = Dk cp (Join-Path $dockerDir 'revert-flag-reasons-six.sql') "${db}:/tmp/revert-680.sql"
+    $null = Dk cp (Join-Path $dockerDir 'check-flag-reasons-six.sql') "${db}:/tmp/check-680.sql"
+    $chk = { (Dk exec $db psql -U postgres -d openbrain -X -tA -f /tmp/check-680.sql) -join "`n" }
+    $psqlF = { param($f) $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f $f }
+    Check ((& $chk) -match 'check: FAIL reasons_missing') 'slot 680 check fails on slot 500 alone (two reasons missing)'
+    & $psqlF /tmp/init-680.sql
+    Check ($script:rc -eq 0) 'init-flag-reasons-six.sql applied'
+    & $psqlF /tmp/init-680.sql
+    Check (($script:rc -eq 0) -and ((& $reg) -eq "$full")) "680 twice: no error, still $full entries"
+    Check ((& $chk) -match 'check: OK') 'slot 680 check passes with the six reasons'
+    $dumpFull = & $dumpF (Dk exec $db sh -c "$dump")
+    $plant = "insert into public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref) select 'lab-owner', 'lab-owner', (select key from public.contract_registry_entries where registry = 'flag_item_kinds' limit 1), gen_random_uuid(), 'broken_link', (select key from public.contract_registry_entries where registry = 'flag_from_kinds' limit 1), 'lab-guard'"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant
+    Check ($script:rc -eq 0) 'planted a flag with reason broken_link'
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-680.sql
+    Check (($script:rc -ne 0) -and ($o -match 'not reverting') -and ((& $reg) -eq "$full")) 'the 680 revert REFUSES while a broken_link flag exists (registry untouched)'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "update public.user_flags set reason = 'outdated' where from_ref = 'lab-guard'"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-680.sql
+    Check (($script:rc -ne 0) -and ($o -match 'not reverting') -and ((& $reg) -eq "$full")) 'the 680 revert REFUSES while an outdated flag exists (registry untouched)'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "delete from public.user_flags where from_ref = 'lab-guard'"
+    & $psqlF /tmp/revert-680.sql
+    Check (($script:rc -eq 0) -and ((& $reg) -eq "$base500")) "the 680 revert with no such flag: back to $base500 entries"
+    Check ((& $chk) -match 'check: FAIL reasons_missing') 'slot 680 check fails again after its revert'
+    & $psqlF /tmp/revert-680.sql
+    Check ($script:rc -eq 0) 'revert 680 twice: no error'
+    & $psqlF /tmp/init-680.sql
+    Check ((($dumpFull) -eq (& $dumpF (Dk exec $db sh -c "$dump"))) -and ((& $reg) -eq "$full")) '680 forward after its revert restores the schema and the entries'
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-flags.sql'))
     Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'user_flags'); forward-after-revert identical: $($d2 -eq $d1)"
