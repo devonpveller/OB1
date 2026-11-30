@@ -425,7 +425,11 @@ try {
   $curText = [System.IO.File]::ReadAllText((Join-Path $wbDir 'Dockerfile')) -replace "`r", ''
   $baseGate = ([regex]'(?m)^RUN deno test ([^\n]*?) \\\n  && touch /app/\.test-gate-passed').Match(($baseText -replace "`r", ''))
   $curGate = ([regex]'(?m)^      full\) deno test ([^\n]*?) \\\n        && touch /app/\.test-gate-passed ;;').Match($curText)
-  Ok ($baseGate.Success -and $curGate.Success -and $baseGate.Groups[1].Value -eq $curGate.Groups[1].Value) 'the full branch runs byte-for-byte the deno test command of 57cc0eef (same files, same flags)'
+  # V4 integration: rwr-upload-sessions adds src/uploads/ to the gate. A directory ADDED to the gate (a src/ path the base did
+  # not list) is allowed; every base file and flag must still be there, in order, and nothing is removed or changed.
+  $baseToks = @($baseGate.Groups[1].Value -split '\s+' | Where-Object { $_ }); $curToks = @($curGate.Groups[1].Value -split '\s+' | Where-Object { $_ })
+  $curSansAdded = @($curToks | Where-Object { ($baseToks -contains $_) -or ($_ -notmatch '^src/') })
+  Ok ($baseGate.Success -and $curGate.Success -and (($baseToks -join ' ') -eq ($curSansAdded -join ' '))) 'the full branch runs the deno test command of 57cc0eef (same files, same flags; a src/ directory ADDED to the gate is allowed)'
   Ok ($curText -match '(?m)^ARG WORKBENCH_TEST_GATE=full$' -and @([regex]::Matches($curText, '(?m)^LABEL ai-stack\.lab\.gate="\$\{WORKBENCH_TEST_GATE\}"$')).Count -eq 2) 'the default is full and both the test and runtime stages carry the label'
   Ok ($curText -match '\*\) echo "WORKBENCH_TEST_GATE must be full or skipped') 'any other value fails the build'
 
