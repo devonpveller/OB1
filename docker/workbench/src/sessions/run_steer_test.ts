@@ -7,7 +7,7 @@ import type { Db } from "../contracts/db.ts";
 import { session } from "../contracts/repo/sessions.ts";
 import { FOREIGN_JOB, PRIVATE_RESEARCH_OF_OTHER } from "../documents/ownership.ts";
 import { mayActOn, ownsSession } from "./cards.ts";
-import { card, flow } from "./repo.ts";
+import { card, flow, sessions } from "./repo.ts";
 import { MAY_ACT_SQL } from "../../../../integrations/research-service/viewer.ts";
 
 const flat = (s: string) => s.replace(/\s+/g, " ");
@@ -61,6 +61,7 @@ function fakeDb(o: { foreign?: boolean; privateOther?: boolean; started?: string
   const db: Db = {
     query: <T>(sql: string) => {
       const s = flat(sql); seen.push(s);
+      if (s.includes("WHERE j.parent_job_id IS NULL")) return Promise.resolve([{ id: "j1" }] as T[]);
       if (s.includes("AS private_other") || (s.includes("FROM public.research_jobs j CROSS JOIN LATERAL") && s.includes("j.id, j.status"))) {
         return Promise.resolve([{ ...base, id: "j1", status: "running", origin: "workspace", origin_claimed: null, session_id: null, thread_id: null,
           error: null, progress: {}, result: null }] as T[]);
@@ -95,4 +96,19 @@ Deno.test("option A: session() answers null (404) for the same run, the shared f
   assertEquals(await session(hidden.db, "j1", { sub: "bob", key: "bob" } as never), null);
   const open = fakeDb({ foreign: true });
   assert((await session(open.db, "j1", { sub: "bob", key: "bob" } as never)) !== null);
+});
+
+Deno.test("option A: the session LIST drops a private run (no card, no id); shared and foreign-shared runs stay listed", async () => {
+  const who = { sub: "bob", key: "bob" } as never;
+  const hidden = await sessions(fakeDb({ privateOther: true }).db, "running", 50, who, "");
+  assertEquals(hidden.sessions, [], "no card and no id for another person's idea / document / personal-inlet run");
+  const shared = await sessions(fakeDb({ foreign: true }).db, "running", 50, who, "");
+  assertEquals(shared.sessions.length, 1, "a foreign but shared run is still the shared card");
+});
+
+Deno.test("slot 780: run_private_to_other covers idea, document, gmail, google_activity and brainstorm; digest purposes stay shared", () => {
+  const sql = flat(Deno.readTextFileSync(new URL("../../../init-run-owner.sql", import.meta.url)));
+  assert(sql.includes("h.inlet_kind IN ('idea', 'document', 'gmail', 'google_activity', 'brainstorm')"), sql);
+  assert(sql.includes("h.purpose NOT IN ('digest-article', 'digest-gap')"), "digest research is general knowledge");
+  assert(!/'chat'/.test(sql.slice(sql.indexOf("run_private_to_other(p_job UUID"))), "a chat-started run stays shared research");
 });

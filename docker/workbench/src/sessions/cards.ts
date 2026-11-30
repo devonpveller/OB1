@@ -196,7 +196,7 @@ export function redactEvents(rows: EventRow[], view: EventView, ownSteers: Reado
 
 // ── authority ──────────────────────────────────────────────────────────────────────────────────
 // owner: the root's research_prompts.owner_sub (null = no recorded owner); ownerless: who owns those.
-// rw-research-run-steer: `started` = run_started_by (slot 999 provisional, the ONE owner read of a Start-dialog run, shared
+// rw-research-run-steer: `started` = run_started_by (slot 780, the ONE owner read of a Start-dialog run, shared
 // with the research service's MAY_ACT_SQL): a started run has no prompt row, and its owner is the person who started it -
 // never the default subject, never an admin. 'none' (no started record) is the rule as it was.
 export type Started = "mine" | "other" | "none";
