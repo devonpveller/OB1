@@ -114,13 +114,13 @@ async function loadDocument(deps: DocDeps, path: string, who: Identity) {
 
 // Whether the file on disk differs from its last version (a save that was not committed): the text is
 // not yet a version, so a snapshot or a restore first makes it one.
-async function pendingText(rel: string, versions: Version[]): Promise<boolean> {
+export async function pendingText(rel: string, versions: Version[]): Promise<boolean> {
   const working = await vaultWorkingBlob(rel);
   return working !== null && working !== (versions[versions.length - 1]?.blob ?? "");
 }
 
 // Commit the text the file has now as a version (if it differs from the last one); the new list.
-async function settle(deps: DocDeps, rel: string, versions: Version[], who: Identity): Promise<Version[]> {
+export async function settle(deps: DocDeps, rel: string, versions: Version[], who: Identity): Promise<Version[]> {
   if (!(await pendingText(rel, versions))) return versions;
   await commitLocked(rel, `documents: edit ${rel}`, who.name);
   return await versionsOf(rel, { db: deps.db, who });
