@@ -2,7 +2,7 @@
 // before the per-writer tag (rw-note-slug-owner) sit at an untagged path, so an owner's re-save lands beside them as a
 // duplicate. This is the ONE-TIME migration that gives every such note to the operator's subject:
 //   - the file content/notebooks/<nb>/<stem>.md is renamed to the path the owner's re-save takes, <stem>-<tag>.md with
-//     tag = writerTag(subject, stem, key) = HMAC(NOTE_OWNER_KEY, subject NUL stem) (structuredNoteStoredSlug, the SAME
+//     tag = writerTag(subject, nb, stem, key) = HMAC(NOTE_OWNER_KEY, subject NUL notebook-slug NUL stem) (structuredNoteStoredSlug, the SAME
 //     function the save route uses, so the R1 hub rule applies too). One tag PER NOTE: no value is shared by two notes;
 //   - NOTHING is written into the file (no `writer:` line: a per-writer value in the shared file would group one
 //     writer's notes again, which D-TAG (c) removed). The note's bytes do not change; ownership IS the keyed path, which
@@ -44,7 +44,7 @@ export async function classifyNote(rel: string, content: string, subject: string
   if (!FM_RE.test(content)) return "nofrontmatter";
   const t = /^(.+)-([0-9a-f]{8})$/.exec(stem);
   if (!t) return "legacy";
-  return t[2] === (await writerTag(subject, t[1], normalizeNoteOwnerKey(key))) ? "keyed" : "ambiguous";
+  return t[2] === (await writerTag(subject, nb, t[1], normalizeNoteOwnerKey(key))) ? "keyed" : "ambiguous"; // nb = the notebook slug of the directory the file lives in (F-T4)
 }
 export const isLegacyNote = async (rel: string, content: string, subject: string, key: string) => (await classifyNote(rel, content, subject, key)) === "legacy";
 

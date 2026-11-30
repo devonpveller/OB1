@@ -1,16 +1,17 @@
 // deno test --no-check --allow-read --allow-write --allow-run --allow-env src/util/legacy_note_owner_test.ts
 // rw-note-legacy-owner v2 (D-TAG c, operator 2026-11-29): a one-time migration moves every untagged legacy structured
-// note (content/notebooks/<nb>/<stem>.md) to the OWNER's keyed per-note path <stem>-<writerTag(sub, stem, key)>.md and
+// note (content/notebooks/<nb>/<stem>.md) to the OWNER's keyed per-note path <stem>-<writerTag(sub, nb, stem, key)>.md and
 // moves its wiki_pages row and the links that point at it. NO frontmatter line is added (a global writer: line would
 // group one writer's notes again): the note's bytes do not change, ownership is the keyed path. Dry run by default;
 // the manifest is the recorded undo. SCRATCH vault and STUB wiki_pages only. The key is a FIXED TEST key, never a real one.
 import { assert, assertEquals, assertNotEquals, assertRejects } from "jsr:@std/assert@1";
 import { dirVault, isLegacyNote, type Manifest, migrateLegacyNotes, type NoteVault, stubWikiDb, undoMigration, type WikiPort } from "./legacy-note-owner.ts";
-import { normalizeNoteOwnerKey, resolveLinkSlug, structuredNoteStoredSlug, writerTag } from "./structured-note-check.ts";
+import { normalizeNoteOwnerKey, ownTaggedSlugs, resolveLinkSlug, structuredNoteStoredSlug, writerTag } from "./structured-note-check.ts";
 
 const KEY = "test-note-owner-key-not-a-secret";
 const OP = "sub-operator";
 const NB = "content/notebooks/nb";
+const NBS = "nb"; // the notebook slug of the directory above (F-T4: the notebook is part of the tag)
 const note = (title: string, body = "text") => `---\ntitle: ${JSON.stringify(title)}\nsource: ai_note\nnotebook: "nb"\ntags: [note, ai]\n---\n${body}\n`;
 
 async function scratch(files: Record<string, string>) {
@@ -30,7 +31,7 @@ async function snapshot(vault: NoteVault): Promise<Record<string, string>> {
 const resavePath = async (stem: string, sub = OP) => `${NB}/${await structuredNoteStoredSlug("nb", stem, sub, KEY)}.md`;
 
 Deno.test("Case 1: dry run counts the untagged legacy notes and changes nothing", async () => {
-  const tb = await writerTag("sub-B", "theirs", KEY);
+  const tb = await writerTag("sub-B", NBS, "theirs", KEY);
   const { root, vault } = await scratch({
     [`${NB}/idea.md`]: note("idea"),
     [`${NB}/plan.md`]: note("plan"),
@@ -54,8 +55,8 @@ Deno.test("Case 2: apply moves each note to the OWNER's per-stem keyed path once
   try {
     const db = stubWikiDb({ [`${NB}/idea`]: [], [`${NB}/plan`]: [] });
     const dry = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY });
-    const ti = await writerTag(OP, "idea", KEY);
-    const tp = await writerTag(OP, "plan", KEY);
+    const ti = await writerTag(OP, NBS, "idea", KEY);
+    const tp = await writerTag(OP, NBS, "plan", KEY);
     assertNotEquals(ti, tp, "per note: two stems, two tags (no grouping)");
     const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
     assertEquals(rep.assigned, dry.legacy);
@@ -120,30 +121,30 @@ Deno.test("Case 4: undo restores every migrated note byte for byte (files, rows,
 });
 
 Deno.test("Case 5: stored links follow the rename; resolution works before, after and after undo; others' rows untouched", async () => {
-  const to = await writerTag(OP, "idea", KEY);
-  const tb = await writerTag("sub-B", "idea", KEY);
+  const to = await writerTag(OP, NBS, "idea", KEY);
+  const tb = await writerTag("sub-B", NBS, "idea", KEY);
   const legacy = `${NB}/idea`;
   const theirs = `${NB}/idea-${tb}`;
   const { root, vault } = await scratch({ [`${NB}/idea.md`]: note("idea"), [`${NB}/hub.md`]: note("hub") });
   try {
     const db = stubWikiDb({ [legacy]: [], [`${NB}/hub`]: [legacy], [theirs]: [], [`${NB}/other`]: [theirs] });
     const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
-    const th = await writerTag(OP, "hub", KEY);
+    const th = await writerTag(OP, NBS, "hub", KEY);
     assertEquals(db.rows.get(`${NB}/hub-${th}`), [`${NB}/idea-${to}`], "a stored link follows the rename");
     assertEquals(db.rows.get(`${NB}/other`), [theirs], "another writer's row and links untouched");
-    assertEquals(resolveLinkSlug("idea", [`${NB}/idea-${to}`, theirs], to), `${NB}/idea-${to}`);
-    assertEquals(resolveLinkSlug("idea", [`${NB}/idea-${to}`, theirs], tb), theirs, "B never reaches the operator's note");
+    assertEquals(resolveLinkSlug("idea", [`${NB}/idea-${to}`, theirs], await ownTaggedSlugs(OP, "idea", [`${NB}/idea-${to}`, theirs], KEY)), `${NB}/idea-${to}`);
+    assertEquals(resolveLinkSlug("idea", [`${NB}/idea-${to}`, theirs], await ownTaggedSlugs("sub-B", "idea", [`${NB}/idea-${to}`, theirs], KEY)), theirs, "B never reaches the operator's note");
     await undoMigration({ vault, db, manifest: rep.manifest! });
     assertEquals(db.rows.get(`${NB}/hub`), [legacy], "undo puts the stored link back");
-    assertEquals(resolveLinkSlug("idea", [legacy, theirs], to), legacy);
+    assertEquals(resolveLinkSlug("idea", [legacy, theirs], await ownTaggedSlugs(OP, "idea", [legacy, theirs], KEY)), legacy);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
 });
 
 Deno.test("Case 6: keyed notes, hub/README/index, frontmatter-less files and a taken target are skipped and counted; nothing overwritten", async () => {
-  const tb = await writerTag("sub-B", "theirs", KEY);
-  const to = await writerTag(OP, "idea", KEY);
+  const tb = await writerTag("sub-B", NBS, "theirs", KEY);
+  const to = await writerTag(OP, NBS, "idea", KEY);
   const { root, vault } = await scratch({
     [`${NB}/theirs-${tb}.md`]: note("theirs"),
     [`${NB}/idea.md`]: note("idea"),
@@ -235,7 +236,7 @@ Deno.test("Case 9: undo never forces - a note edited since is refused and left a
 });
 
 Deno.test("Case 10: a legacy note whose keyed ROW name is already held is a conflict (row-level), left alone", async () => {
-  const t = await writerTag(OP, "idea", KEY);
+  const t = await writerTag(OP, NBS, "idea", KEY);
   const { root, vault } = await scratch({ [`${NB}/idea.md`]: note("idea") });
   try {
     const db = stubWikiDb({ [`${NB}/idea`]: [], [`${NB}/idea-${t}`]: [] });
@@ -343,7 +344,7 @@ Deno.test("Case 14: an undo that refuses a note reverts none of that note's link
     const legacy = `${NB}/idea`;
     const db = stubWikiDb({ [legacy]: [], [`${NB}/hub`]: [legacy], [`${NB}/plan`]: [legacy] });
     const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
-    const ti = await writerTag(OP, "idea", KEY);
+    const ti = await writerTag(OP, NBS, "idea", KEY);
     const edited = `${NB}/idea-${ti}.md`;
     await vault.write(edited, (await vault.read(edited)) + "operator edit\n");
     const u = await undoMigration({ vault, db, manifest: rep.manifest! });
@@ -362,7 +363,7 @@ Deno.test("Case 14b: a refused note that is itself the linking row keeps its lin
   try {
     const db = stubWikiDb({ [`${NB}/hub`]: [`${NB}/idea`], [`${NB}/idea`]: [] });
     const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
-    const th = `${NB}/hub-${await writerTag(OP, "hub", KEY)}`;
+    const th = `${NB}/hub-${await writerTag(OP, NBS, "hub", KEY)}`;
     await vault.write(`${th}.md`, "edited\n"); // hub refused; idea (a later entry) is restored
     const u = await undoMigration({ vault, db, manifest: rep.manifest! });
     assertEquals([u.restored, u.refused.length], [1, 1]);
@@ -374,8 +375,8 @@ Deno.test("Case 14b: a refused note that is itself the linking row keeps its lin
 });
 
 Deno.test("Case 15: a dated legacy title ending in 8 hex is not mistaken for a keyed note; skipped notes are listed by name with the reason; include migrates a confirmed one", async () => {
-  const tb = await writerTag("sub-B", "theirs", KEY);
-  const mine = await writerTag(OP, "mine", KEY);
+  const tb = await writerTag("sub-B", NBS, "theirs", KEY);
+  const mine = await writerTag(OP, NBS, "mine", KEY);
   const { root, vault } = await scratch({
     [`${NB}/meeting-20261129.md`]: note("meeting"),
     [`${NB}/mine-${mine}.md`]: note("mine"),
@@ -395,6 +396,36 @@ Deno.test("Case 15: a dated legacy title ending in 8 hex is not mistaken for a k
     const files = Object.keys(await snapshot(vault));
     assert(files.includes(await resavePath("meeting-20261129")), "the owner's re-save path is the migrated file");
     assert(files.includes(`${NB}/theirs-${tb}.md`), "another writer's note is never claimed without being named");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Case 16 (F-T4): legacy notes with the same title in two notebooks migrate to two different keyed paths, each the owner's re-save path for ITS notebook", async () => {
+  const A = "content/notebooks/nb-a", B = "content/notebooks/nb-b";
+  const { root, vault } = await scratch({
+    [`${A}/idea.md`]: note("idea", "in a"),
+    [`${B}/idea.md`]: note("idea", "in b"),
+    [`${A}/nb-a.md`]: note("hub"),
+    [`${B}/nb-b.md`]: note("hub"),
+  });
+  try {
+    const db = stubWikiDb({ [`${A}/idea`]: [], [`${B}/idea`]: [] });
+    const rep = await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true });
+    assertEquals([rep.legacy, rep.assigned, rep.conflicts], [2, 2, 0]);
+    const pa = `${A}/${await structuredNoteStoredSlug("nb-a", "idea", OP, KEY)}.md`;
+    const pb = `${B}/${await structuredNoteStoredSlug("nb-b", "idea", OP, KEY)}.md`;
+    assert(pa !== pb.replace("nb-b", "nb-a"), "the two notebooks give two different tags for the same title");
+    const files = Object.keys(await snapshot(vault));
+    assert(files.includes(pa) && files.includes(pb), "each note sits exactly at structuredNoteStoredSlug for its own notebook");
+    assert(!files.includes(`${A}/idea.md`) && !files.includes(`${B}/idea.md`), "the legacy paths are gone");
+    assertEquals(await vault.read(pa), note("idea", "in a"), "bytes unchanged");
+    assertEquals(await vault.read(pb), note("idea", "in b"));
+    assertEquals(
+      (await migrateLegacyNotes({ vault, db, subject: OP, key: KEY, apply: true })).assigned,
+      0,
+      "the keyed suffix is verified against its own notebook, so a second run finds nothing",
+    );
   } finally {
     await Deno.remove(root, { recursive: true });
   }
