@@ -30,7 +30,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
 import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
-import { citedByOf, sharedReadsDiffer } from "./isolation_sweep_shared.ts";
+import { citedByOf, citedByProblems, sharedReadsDiffer } from "./isolation_sweep_shared.ts";
 
 const BASE = (Deno.env.get("SWEEP_BASE") ?? "").replace(/\/+$/, "");
 const VIEWER = (Deno.env.get("SWEEP_VIEWER") ?? "").replace(/\/+$/, "");
@@ -819,21 +819,20 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
-  // cited_by is the caller's own (it counts only the caller's own non-trash documents that cite the source). A's expected count is
-  // NOT assumed 0: in the workspace lab A is the default subject, whose earlier suites' documents cite the fixture source. The DB
-  // says how many non-trash documents cite it per owner: B reads exactly B's count, and A may read at most the count of documents NOT
-  // owned by B (so A can never be shown B's citations; where A owns none, as in the sessions lab, that bound is 0).
+  // cited_by is the caller's own: it counts only the caller's own non-trash documents that cite the source. Each caller must read
+  // EXACTLY the DB's count for its own subject (A's from the product's own answer to who A is, GET /workbench/auth/me). A is not
+  // assumed to own none: in the workspace lab A is the default subject, whose earlier suites' documents cite the fixture source.
+  // An upper bound ("not B's") is too loose to see the leak: A shown B's citation reads 7 where 6 is right and 7 <= 7 passes.
   {
     const sp = `/workbench/contract/search?q=fixture`;
     const ca = citedByOf((await wb("GET", sp)).json, "source", FX_ACTIVE), cb = citedByOf((await wb("GET", sp, undefined, B)).json, "source", FX_ACTIVE);
-    const [cnt] = await sql<{ b: number; other: number }>(
-      `SELECT count(DISTINCT l.path) FILTER (WHERE l.owner_sub = $2)::int AS b, count(DISTINCT l.path) FILTER (WHERE l.owner_sub IS DISTINCT FROM $2)::int AS other
-         FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk
-        WHERE lk ->> 'kind' = 'source' AND lk ->> 'id' = $1 AND l.path !~ '^documents/([^./][^/]*/)?[.]trash/'`, [FX_ACTIVE, bSub]);
-    const info = `A reads ${ca}, B reads ${cb}; documents citing it in the DB: B's ${cnt.b}, not B's ${cnt.other}`;
-    console.log(`sweep: cited_by for the fixture source: ${info}`);
-    if (ca === null || ca > cnt.other) sharedDiffs.push(`${sp}: cited_by for the fixture source as user A is ${ca} (want 0..${cnt.other}: only documents not B's) [${info}]`);
-    if (cb === null || cb < 1 || cb !== cnt.b) sharedDiffs.push(`${sp}: cited_by for the fixture source as user B is ${cb} (want ${cnt.b}, at least 1: B's own documents cite it) [${info}]`);
+    const aSub = String((await wb("GET", "/workbench/auth/me")).json.subject_sub ?? "");
+    const own = async (sub: string): Promise<number> => (await sql<{ n: number }>(
+      `SELECT count(DISTINCT l.path)::int AS n FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk
+        WHERE l.owner_sub = $2 AND lk ->> 'kind' = 'source' AND lk ->> 'id' = $1 AND l.path !~ '^documents/([^./][^/]*/)?[.]trash/'`, [FX_ACTIVE, sub]))[0].n;
+    const dbA = await own(aSub), dbB = await own(bSub);
+    console.log(`sweep: cited_by for the fixture source: A (${aSub}) reads ${ca}, B reads ${cb}; documents citing it in the DB: A's ${dbA}, B's ${dbB}`);
+    sharedDiffs.push(...citedByProblems({ path: sp, ca, cb, dbA, dbB, aSub, bSub }));
   }
   assertEquals((await wb("GET", `/workbench/contract/search?q=fixture`)).status, 200, "shared search answers");
   // rw-boundary-core: a derived job's question is public - A reads it on its session (the positive control of the

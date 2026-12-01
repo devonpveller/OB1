@@ -29,3 +29,21 @@ export function citedByOf(json: any, kind: string, id: string): number | null {
   const h = list.find((r: any) => r?.kind === kind && r?.id === id);
   return typeof h?.cited_by === "number" ? h.cited_by : null;
 }
+
+/**
+ * The per-caller cited_by verdict: each caller reads EXACTLY the count of its own non-trash documents that cite the source
+ * (the DB's count for that caller's subject). A reading more than its own is a leak of someone else's citations; fewer is a
+ * missing count. B must also have at least one (the planted document), so a vacuous 0 == 0 cannot pass. Returns the problems
+ * ([] = fine); every line carries both reads and both DB counts so a red is diagnosable.
+ */
+export function citedByProblems(
+  p: { path: string; ca: number | null; cb: number | null; dbA: number; dbB: number; aSub: string; bSub: string },
+): string[] {
+  const info = `[A reads ${p.ca}, B reads ${p.cb}; DB documents citing it: A's ${p.dbA}, B's ${p.dbB}]`;
+  const out: string[] = [];
+  if (!p.aSub || p.aSub === p.bSub) out.push(`${p.path}: cited_by check needs two distinct subjects (A "${p.aSub}", B "${p.bSub}") ${info}`);
+  if (p.dbB < 1) out.push(`${p.path}: cited_by check is vacuous: B has no document citing the fixture source in the DB ${info}`);
+  if (p.ca !== p.dbA) out.push(`${p.path}: cited_by for the fixture source as user A is ${p.ca}, want exactly ${p.dbA} (A's own documents only)${p.ca !== null && p.ca >= p.dbA + p.dbB && p.dbB > 0 ? " - A is shown B's citations" : ""} ${info}`);
+  if (p.cb !== p.dbB) out.push(`${p.path}: cited_by for the fixture source as user B is ${p.cb}, want exactly ${p.dbB} (B's own documents) ${info}`);
+  return out;
+}
