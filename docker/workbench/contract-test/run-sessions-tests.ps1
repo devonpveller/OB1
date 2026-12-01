@@ -398,8 +398,9 @@ try {
     # rw-research-run-steer: S17-S36 plant DERIVED runs (a started run has, by slot 420's guard, no research_prompts row). 290's back-fill gives
     # EVERY promptless root a prompt, which that guard refuses on a derived run - the whole file then fails and the probe reads an empty owner.
     # The probe is about its own legacy job, so the planted derived runs are removed first (their hand-backs keep their rows: job_id is set null).
-    $null = Q "delete from research_jobs where request_kind = 'derived'"
-    $null = F 'init-identity.sql' '-c workspace.default_sub=tm3-default-sub'
+    $tmDel = Q "delete from research_jobs where request_kind = 'derived'"
+    $tmId = F 'init-identity.sql' '-c workspace.default_sub=tm3-default-sub'
+    Save 'migration-tm3-290.log' "delete derived: $tmDel`n290 (init-identity.sql) exit $($script:rc): $tmId"
     $a290 = Q "select owner_sub || ' ' || actor_sub from research_prompts where job_id = '$tmJob'"
     $null = F 'init-research-sessions.sql'; $ra = $script:rc
     $a320 = Q "select owner_sub || ' ' || actor_sub from research_prompts where job_id = '$tmJob'"
