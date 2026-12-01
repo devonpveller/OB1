@@ -12,6 +12,7 @@ Deno.test("seesHiddenSources: only an admin signed in as themselves (and the sin
   assertEquals(seesHiddenSources(user({ admin: true }), cfgOn), true);
   assertEquals(seesHiddenSources(user(), cfgOn), false, "a signed-in person who is not an admin");
   assertEquals(seesHiddenSources(user({ admin: true, sub: "b", impersonating: { reason: "r", since: "x" } }), cfgOn), false, "an admin impersonating a person");
+  assertEquals(seesHiddenSources(user({ admin: true, impersonating: { reason: "r", since: "x" } }), cfgOn), false, "an impersonation marker alone (subject equals actor) is enough");
   assertEquals(seesHiddenSources(user({ admin: true, sub: "b", actor: "admin" }), cfgOn), false, "subject and actor differ");
   assertEquals(seesHiddenSources({ ...user({ admin: true }), kind: "service" }, cfgOn), false, "a service");
   assertEquals(seesHiddenSources({ ...user({ admin: true }), kind: "on-behalf" }, cfgOn), false, "the mcp lane");

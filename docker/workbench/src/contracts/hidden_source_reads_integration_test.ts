@@ -117,6 +117,7 @@ async function plantSource(p: Planted) {
   await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, $4, 'web_article', 'example.org', '{}')`,
     [p.id, p.url, p.title, content]);
   await sql(`INSERT INTO public.source_chunks (source_id, idx, content) VALUES ($1, 0, $2), ($1, 1, $3)`, [p.id, `${p.exc} ${filler}`, p.body]);
+  await sql(`INSERT INTO public.source_revisions (source_id, revision, content, title) VALUES ($1, 1, $2, $3)`, [p.id, content, p.title]);
   await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'source', $2, $3, '[]'::jsonb)`,
     [OWNER(p.id), p.title, `${p.title} ${p.exc} ${p.body}`]);
   // (the erased source holds no claim edge: a claim edge blocks an erase)
@@ -257,7 +258,18 @@ t("an active shared source reads identically for B, the admin and the service (r
 
 // a search answers its own query back at the top level (query: <the q it was asked>): judge everything else it says. Only that ONE
 // top-level field is dropped (as cast_integration_test.ts does), never a quoted string elsewhere in the body.
+// (the admission answer echoes the URL it was asked about, top level `url`: the same kind of echo)
 function withoutQueryEcho(text: string, path: string): string {
+  if (/\/admission$/.test(path)) {
+    try {
+      const b = JSON.parse(text);
+      if (b && typeof b === "object" && !Array.isArray(b)) {
+        delete b.url;
+        return JSON.stringify(b);
+      }
+    } catch { /* not json */ }
+    return text;
+  }
   const q = decodeURIComponent((path.match(/[?&]q=([^&]*)/) ?? [, ""])[1]);
   try {
     const body = JSON.parse(text);
@@ -289,7 +301,7 @@ const INVENTORY: InvRoute[] = [
   { route: "GET contract/timeline?source_id=", path: (p) => `${C}/timeline?source_id=${p.id}`, each: HIDDEN },
   { route: "GET contract/trail?source_id=", path: (p) => `${C}/trail?source_id=${p.id}`, each: HIDDEN },
   { route: "GET contract/trail (unscoped)", path: () => `${C}/trail?limit=500`, once: true },
-  { route: "POST contract/source-states", method: "POST", path: () => `${C}/source-states`, body: () => ({ ids: HIDDEN.map((p) => p.id), urls: HIDDEN.map((p) => p.url) }), once: true },
+  { route: "POST contract/source-states", method: "POST", path: () => `${C}/source-states`, body: () => ({ ids: HIDDEN.map((p) => p.id) }), once: true },
   { route: "GET contract/cleanup/sources", path: () => `${C}/cleanup/sources?limit=500`, once: true },
   { route: "GET contract/cleanup/reopen-candidates", path: () => `${C}/cleanup/reopen-candidates?limit=500`, once: true },
   { route: "POST contract/admission (the erased URL)", method: "POST", path: () => `${C}/admission`, body: (p) => ({ url: p.url, path: "intake", candidate: { content: "x" } }), each: [ERA] },
@@ -312,7 +324,7 @@ t("the route inventory: no non-admin response of any listed route carries a hidd
       for (const c of NON_ADMINS) {
         const r = await ask(c, inv.method ?? "GET", inv.path(p), inv.body?.(p));
         // a search answer echoes the query it was asked (as a refusal echoes its own input): that echo is not a leak
-        if (/search/.test(inv.route)) r.text = withoutQueryEcho(r.text, inv.path(p));
+        if (/search|admission/.test(inv.route)) r.text = withoutQueryEcho(r.text, inv.path(p));
         calls++;
         assert(r.status < 500, `${inv.route} as ${c.name}: ${r.status} ${r.text.slice(0, 300)}`);
         const found = leaks(r.text);
@@ -329,9 +341,14 @@ t("the inventory has teeth: an admin reads a distinctive string on the reference
   const seen = new Map<string, boolean>();
   for (const inv of INVENTORY) {
     let any = false;
+    // the admin's own writes would change the planted rows (a PATCH renames the source); the teeth are read on the reads
+    if ((inv.method ?? "GET") !== "GET" && inv.route !== "POST contract/source-states" && !/admission/.test(inv.route)) {
+      seen.set(inv.route, false);
+      continue;
+    }
     for (const p of inv.once ? [SUP] : inv.each ?? HIDDEN) {
       const r = await ask(adminCaller, inv.method ?? "GET", inv.path(p), inv.body?.(p));
-      if (/search/.test(inv.route)) r.text = withoutQueryEcho(r.text, inv.path(p));
+      if (/search|admission/.test(inv.route)) r.text = withoutQueryEcho(r.text, inv.path(p));
       if (leaks(r.text).length) any = true;
     }
     seen.set(inv.route, any);
@@ -341,6 +358,20 @@ t("the inventory has teeth: an admin reads a distinctive string on the reference
     "GET contract/claims?source_id=", "GET workbench/search (wiki pages)", "GET contract/neighbours (leaf page)"]) {
     assertEquals(seen.get(route), true, `the admin does not read a distinctive string on ${route} - the scan would pass a reduction that removes everything`);
   }
+});
+
+t("source-states by URL: a hidden or erased source answers its state and id, its link null (the key is the URL the caller itself asked for)", async () => {
+  for (const c of NON_ADMINS) {
+    const r = await ask(c, "POST", `${C}/source-states`, { ids: HIDDEN.map((p) => p.id), urls: HIDDEN.map((p) => p.url) });
+    assertEquals(r.status, 200, c.name);
+    // judged without the by_url KEYS (the caller's own input echoed back): every value must carry no link
+    const values = JSON.stringify({ by_id: r.json.by_id, by_url: Object.values(r.json.by_url) });
+    assertEquals(leaks(values), [], `${c.name}: ${values}`);
+    for (const p of HIDDEN) assert(r.json.by_url[p.url], `${c.name}: the state of ${p.url} is still answered`);
+    for (const v of Object.values(r.json.by_url) as any[]) assertEquals(v.url, null, c.name);
+  }
+  const full = await ask(CALLERS[6], "POST", `${C}/source-states`, { ids: [SUP.id], urls: [] });
+  assertEquals(full.json.by_id[SUP.id].url, SUP.url, "the admin reads the link");
 });
 
 // ── acceptance 4: trail and timeline ───────────────────────────────────────────────────────────────
@@ -381,7 +412,8 @@ t("search: a hidden or erased source is never a hit for a non-admin (nor its lea
     }
   }
   const a = await ask(CALLERS[6], "GET", `${C}/search?q=${encodeURIComponent(SUP.title)}`);
-  assert(a.json.results.some((h: any) => h.id === SUP.id), `the admin finds the suppressed source: ${a.text.slice(0, 600)}`);
+  const direct = await sql(`SELECT x.id, x.title, x.retraction_committed_at IS NOT NULL AS hidden FROM public.sources x WHERE x.title ILIKE $1`, [`%${SUP.title}%`]);
+  assert(a.json.results.some((h: any) => h.id === SUP.id), `the admin finds the suppressed source: ${a.text.slice(0, 600)} / direct rows: ${JSON.stringify(direct)}`);
 });
 
 // ── MCP: the same HTTP routes, with openbrain-mcp's lane ───────────────────────────────────────────
