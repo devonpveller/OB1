@@ -292,7 +292,7 @@ try {
   . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbDb = Use-ObWorkbenchRole $appPw # rw-owner-private-view: the workbench's own role
   # rw-sessions-lab-pd0b: the boundary slots grant EXECUTE to ob_app_memory only and initdb ran them before the role existed - re-run each
   # one the chain mounted (idempotent, as production does) so the research service's idea drain (42501 otherwise) can run
-  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas)\.sql$' })) {
+  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas|run-owner)\.sql$' })) {
     $null = Dk cp (Join-Path $stage $m[1]) "${db}:/tmp/$($m[1])"
     $null = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f "/tmp/$($m[1])"
     Check ($script:rc -eq 0) "$($m[1]) re-run after ob_app_memory exists (its grants)"

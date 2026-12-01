@@ -46,9 +46,12 @@ export function readViewer(caller: Caller, header: string | null): Viewer {
  *  owner and the viewer is WORKSPACE_DEFAULT_SUB (`dflt`; blank = an ownerless job is listed for nobody).
  *  rw-identity round 3 (operator 2026-10-28: all existing private content is the one operator's). */
 export const LISTED_FOR = (j: string, param: string, dflt: string) =>
-  `(EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id) AND p.owner_sub = ${param})
+  `((EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id) AND p.owner_sub = ${param})
      OR (NOT EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id))
-         AND ${dflt} <> '' AND ${param} = ${dflt}))`;
+         AND ${dflt} <> '' AND ${param} = ${dflt}))
+    -- rw-research-run-steer (option A, F5): never another person's private run (an idea / document / Gmail / Google activity /
+    -- brainstorm hand-back), not even to the default subject - the list carries its id and question
+    AND NOT public.run_private_to_other(coalesce(${j}.root_job_id, ${j}.id), ${param}))`;
 
 /** SQL ($1 job, $2 viewer, $3 WORKSPACE_DEFAULT_SUB or ''): the texts to omit - the root's prompt and
  *  every query of the tree (steer texts are the owner's too) - when the tree belongs to another USER:

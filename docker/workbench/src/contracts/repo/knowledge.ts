@@ -543,7 +543,7 @@ const NUM = (e: string) => `CASE WHEN jsonb_typeof(${e}) = 'number' THEN (${e} #
 export async function leads(db: Db, sourceId: string | null, limit: number, who: Who) {
   const admin = adminSeesOwnerless(who);
   const notForeign = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
-      WHERE j.id = ${jobCol} AND NOT ${FOREIGN_JOB("j", "$3", "$4", admin)}))`;
+      WHERE j.id = ${jobCol} AND NOT (${FOREIGN_JOB("j", "$3", "$4", admin)} OR ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")})))`;
   const rows = await bounded(db, (t) =>
     t.query<LeadRow>(
       `WITH scope AS (

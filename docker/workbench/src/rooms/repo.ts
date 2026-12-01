@@ -8,6 +8,7 @@
 //            answers them to the session's owner only (sessions/repo.ts card())
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
+import { PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
 
 export class RoomError extends Error {
@@ -79,7 +80,7 @@ export async function openRoom(db: Db, subject: { kind: "idea" | "session"; id: 
     const own = await db.query<{ id: string }>(`SELECT id::text FROM public.ideas WHERE id = $1::uuid AND owner_sub = $2`, [subject.id, who.sub]);
     if (!own.length) throw new RoomError(404, "no such idea");
   } else {
-    const job = await db.query<{ id: string }>(`SELECT id::text FROM public.research_jobs WHERE id = $1::uuid`, [subject.id]);
+    const job = await db.query<{ id: string }>(`SELECT j.id::text FROM public.research_jobs j WHERE j.id = $1::uuid AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")}`, [subject.id, who.sub, who.key]);
     if (!job.length) throw new RoomError(404, "no such session");
   }
   const made = await db.query<{ id: string }>(

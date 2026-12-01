@@ -219,6 +219,8 @@ Deno.test({ name: "S1 every running session's card shows phase, current artifact
   const cards = await cardsOf(await new Browser().signIn("admin"));
   for (const [name, id] of Object.entries(L.jobs)) {
     const c = cards.get(id);
+    // option A: alice's DOCUMENT research (ws) and her IDEA's session (idea) are private to her - the admin's list carries no card and no id
+    if (name === "ws" || name === "idea") { assert(!c && !JSON.stringify([...cards.keys()]).includes(id), `${name}: a private run is absent from the admin's list`); continue; }
     assert(c, `${name}: no card`);
     assert(c.phase && c.current_artifact?.label && c.waiting_on?.kind, `${name}: ${JSON.stringify(c)}`);
     assert(Array.isArray(c.tree) && c.tree.length >= 1, `${name}: a card without its tree`);
@@ -681,6 +683,9 @@ async function plantStarted(owner: string, kind: "chat" | "document" | "idea" | 
              VALUES ($1, $4, 'workspace', $2, $2, 'boundary', 'derived', $3, '{"phase":"searching"}', ${status === "queued" ? "NULL" : "now()"}${terminal ? ", now()" : ""})`,
     [id, `A public question formed by the boundary ${rnd()}?`, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "lab" }), status]);
   const inlet = kind === "chat" ? `chat-${rnd()}` : kind === "document" ? `documents/${owner}/${rnd()}.md#s1` : crypto.randomUUID();
+  if (kind === "idea" || kind === "brainstorm") { // slot 580 binds an idea hand-back to a real idea of its owner
+    await sql(`INSERT INTO public.ideas (id, title, owner_sub) VALUES ($1::uuid, $2, $3)`, [inlet, `Planted idea ${rnd()}`, owner]);
+  }
   await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, $2, $3, $4, $5, 'queued')`,
     [owner, kind, inlet, purpose, id]);
   await plantEvents(id, 1);
@@ -699,7 +704,7 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   assertEquals([ac?.can_act, ac?.mine], [true, true], "alice's card of her started run");
   for (const [who, b] of [["bob", bo], ["prof", pr], ["admin", ad]] as const) {
     const c = (await cardsOf(b)).get(run);
-    assertEquals([c?.can_act, c?.mine, c?.next_steering_point ?? null], [false, false, null], `${who}: the foreign view of alice's started run`);
+    assertEquals([c?.can_act, c?.mine, c?.next_steering_point?.step_id ?? null], [false, false, null], `${who}: the foreign view of alice's started run`);
     assert(!JSON.stringify(c).includes('"p2"'), `${who}: no step id on the card`);
     const s = await b.req("POST", `${C}/sessions/${run}/steer`, { step_id: "p2", text: `intrusion ${rnd()}` });
     assertEquals([s.status, s.json], [404, missing.json], `${who}: steer is the missing-id 404`);
@@ -997,4 +1002,201 @@ Deno.test({ name: "S28 ATK 780 absent: every read and act fails closed (no 200, 
   }
   assertEquals((await a.req("GET", `${C}/sessions/${priv}`)).status, 200, "re-applied: the owner reads again");
   assertEquals((await bo.req("GET", `${C}/sessions/${priv}`)).status, 404, "re-applied: bob 404 again");
+} });
+
+
+// ===================== TESTER ATTACKS (t2-run-steer, attempt 2; not part of the item) =====================
+// Live shape: a Start-dialog run as boundary.ts writes it (origin manual, caller boundary, options public_links /
+// queue_origin, request_kind derived), its hand-back through slot 420's own writer (handback_open), and a finished run's
+// filed / persist links (result.curator.claims.filed, result.curator.persist.synthesis_id, metrics.credibility) to a
+// shared research_synthesis source and claim.
+async function plantLive(owner: string, kind: string, purpose: string, status = "done") {
+  const terminal = status === "done" || status === "cancelled";
+  const syn = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type, research_key) VALUES ($1, 'a shared report', 'research_synthesis', $2) RETURNING id::text AS id`,
+    [`Atk2 report ${rnd()}`, `atk2-${rnd()}`]))[0].id;
+  const claim = (await sql<{ id: string }>(`INSERT INTO public.claims (text) VALUES ($1) RETURNING id::text AS id`, [`Atk2 filed claim ${rnd()}`]).catch(() => [{ id: "" }]))[0].id;
+  const result = { claims: [], curator: { claims: { filed: claim ? [claim] : [] }, persist: { synthesis_id: syn } } };
+  const id = (await sql<{ id: string }>(
+    `INSERT INTO public.research_jobs (status, origin, caller, query, anchor, options, request_kind, boundary, progress, result, metrics, started_at, finished_at)
+     VALUES ($1, 'manual', 'boundary', $2, $2, '{"public_links":[],"queue_origin":"manual"}'::jsonb, 'derived', $3::jsonb, '{"phase":"searching"}'::jsonb, $4::jsonb,
+             '{"credibility":{"value":0.7,"claims":1,"below_floor":0,"judged_lines":1}}'::jsonb, now(), ${terminal ? "now()" : "NULL"}) RETURNING id::text AS id`,
+    [status, `A public question formed by the boundary ${rnd()}?`, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "lab" }), JSON.stringify(result)]))[0].id;
+  const inlet = kind === "chat" ? `chat-${rnd()}` : kind === "document" ? `documents/${owner}/${rnd()}.md#s1` : crypto.randomUUID();
+  if (kind === "idea" || kind === "brainstorm") {
+    // slot 580 binds an idea hand-back to a real idea of its owner
+    await sql(`INSERT INTO public.ideas (id, title, owner_sub) VALUES ($1::uuid, $2, $3)`, [inlet, `Atk2 idea ${rnd()}`, owner]).catch(() => {});
+  }
+  try {
+    await sql(`SELECT public.handback_open($1, $2, $3, 1, $4, $5::uuid, 'queued', '{}'::jsonb, NULL::jsonb, '{}'::jsonb)`, [owner, kind, inlet, purpose, id]);
+  } catch (e) {
+    atkLog(`handback_open refused ${kind}/${purpose}, planted directly`, String(e).slice(0, 160));
+    await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, $2, $3, $4, $5, 'queued')`, [owner, kind, inlet, purpose, id]);
+  }
+  await plantEvents(id, 1);
+  return { id, syn, claim };
+}
+
+Deno.test({ name: "S30 ATK2 GET /trail (contract_trail) leads: no private run's job_id", ...opts, fn: async () => {
+  await lab();
+  const priv: Record<string, string> = {
+    document: (await plantLive(sub("alice"), "document", "user-start")).id,
+    gmail: (await plantLive(sub("alice"), "gmail", "user-start")).id,
+    brainstorm: (await plantLive(sub("alice"), "brainstorm", "brainstorm-gap")).id,
+    idea: (await plantLive(sub("alice"), "idea", "idea-research")).id,
+  };
+  const shared = (await plantLive(sub("alice"), "chat", "user-start")).id;
+  const found: Record<string, string[]> = {};
+  for (const who of ["bob", "prof", "admin", "alice"]) {
+    const b = await new Browser().signIn(who);
+    const t = await b.req("GET", `${C}/trail?limit=500`);
+    found[who] = [`status ${t.status}`, `shared:${t.text.includes(shared)}`, ...Object.entries(priv).filter(([, id]) => t.text.includes(id)).map(([k]) => k)];
+  }
+  atkLog("trail: private run ids read (positive control shared:true)", found);
+  for (const who of ["bob", "prof", "admin"]) assertEquals(found[who].slice(2), [], `${who} reads a private run's id in /trail leads`);
+} });
+
+Deno.test({ name: "S31 ATK2 GET /reports/{id}/credibility: the report a private run persisted does not name the run", ...opts, fn: async () => {
+  await lab();
+  const out: Record<string, unknown> = {};
+  const bad: string[] = [];
+  const bo = await new Browser().signIn("bob");
+  for (const [kind, purpose] of [["gmail", "user-start"], ["document", "user-start"], ["brainstorm", "brainstorm-gap"], ["chat", "user-start"]] as const) {
+    const r = await plantLive(sub("alice"), kind, purpose);
+    const c = await bo.req("GET", `${C}/reports/${r.syn}/credibility`);
+    out[`${kind}/${purpose}`] = [c.status, c.json?.job_id === r.id ? "JOB_ID=RUN" : c.json?.job_id ?? null];
+    if (kind !== "chat" && c.text.includes(r.id)) bad.push(`${kind}:${purpose}`);
+  }
+  atkLog("credibility as bob", out);
+  assertEquals(bad, [], "bob reads a private run's id from the credibility of the report it persisted");
+} });
+
+Deno.test({ name: "S32 ATK2 rooms: bob cannot open a room on a private run (201 vs 404) nor read its card through the room", ...opts, fn: async () => {
+  await lab();
+  const bo = await new Browser().signIn("bob");
+  const miss = await bo.req("POST", `/workbench/rooms`, { subject_kind: "session", subject_id: crypto.randomUUID() });
+  const out: Record<string, unknown> = { missing: [miss.status, miss.text.slice(0, 120)] };
+  const bad: string[] = [];
+  for (const [kind, purpose] of [["gmail", "user-start"], ["document", "user-start"], ["brainstorm", "brainstorm-gap"], ["idea", "idea-research"]] as const) {
+    const r = await plantLive(sub("alice"), kind, purpose, "running");
+    const q = (await sql<{ q: string }>(`SELECT query AS q FROM public.research_jobs WHERE id = $1`, [r.id]))[0].q;
+    const o = await bo.req("POST", `/workbench/rooms`, { subject_kind: "session", subject_id: r.id });
+    let room: { status: number; text: string } = { status: 0, text: "" };
+    if (o.json?.room?.id ?? o.json?.id) room = await bo.req("GET", `/workbench/rooms/${o.json?.room?.id ?? o.json?.id}`);
+    out[`${kind}/${purpose}`] = { open: o.status, room: room.status, query: room.text.includes(q), id: room.text.includes(r.id), body: room.text.slice(0, 300) };
+    if (o.status !== miss.status) bad.push(`${kind}:open ${o.status}`);
+    if (room.text.includes(q)) bad.push(`${kind}:query in room`);
+  }
+  atkLog("rooms as bob", out);
+  assertEquals(bad, [], "a room tells bob a private run exists or shows its card");
+} });
+
+Deno.test({ name: "S33 ATK2 count on every list: a private run newest does not shrink /jobs or /timeline pages", ...opts, fn: async () => {
+  await lab();
+  const bo = await new Browser().signIn("bob");
+  await plantLive(sub("alice"), "chat", "user-start", "running");
+  await sleep(20);
+  const p1 = (await plantLive(sub("alice"), "gmail", "user-start", "running")).id;
+  await sleep(20);
+  const p2 = (await plantLive(sub("alice"), "brainstorm", "brainstorm-gap", "running")).id;
+  const res: Record<string, unknown> = {};
+  for (const n of [1, 2]) {
+    const j = await bo.req("GET", `${C}/jobs?kinds=research&limit=${n}`);
+    const t = await bo.req("GET", `${C}/timeline?limit=${n}`);
+    const s = await bo.req("GET", `${C}/sessions?limit=${n}`);
+    res[`limit=${n}`] = { jobs: (j.json.jobs ?? []).length, timeline: (t.json.events ?? []).length, sessions: (s.json.sessions ?? []).length,
+      leak: [j.text, t.text, s.text].some((x) => x.includes(p1) || x.includes(p2)) };
+  }
+  atkLog("page sizes as bob with two private runs newest", res);
+  for (const n of [1, 2]) {
+    const r = res[`limit=${n}`] as { jobs: number; timeline: number; sessions: number; leak: boolean };
+    assertEquals([r.jobs, r.sessions, r.leak], [n, n, false], `limit=${n}: a short page or an id`);
+    assert(r.timeline === n, `timeline limit=${n}: ${r.timeline}`);
+  }
+} });
+
+Deno.test({ name: "S34 ATK2 research runs verbs and per-id reads on a private run equal a missing id for bob", ...opts, fn: async () => {
+  await lab();
+  const bo = await new Browser().signIn("bob");
+  const r = await plantLive(sub("alice"), "gmail", "user-start");
+  const miss = crypto.randomUUID();
+  const out: Record<string, unknown> = {};
+  const bad: string[] = [];
+  for (const [m, p, body] of [["POST", "archive", {}], ["POST", "unarchive", {}], ["POST", "document", {}], ["GET", "", undefined]] as const) {
+    const a = await bo.req(m, `${C}/research/runs/${r.id}${p ? "/" + p : ""}`, body);
+    const b = await bo.req(m, `${C}/research/runs/${miss}${p ? "/" + p : ""}`, body);
+    out[p || "get"] = [a.status, b.status];
+    if (a.status !== b.status || JSON.stringify(a.json) !== JSON.stringify(b.json)) bad.push(`${p || "get"}:${a.status}/${b.status}`);
+  }
+  for (const p of ["coverage", "flow", "stream", ""]) {
+    const a = await bo.req("GET", `${C}/sessions/${r.id}${p ? "/" + p : ""}`);
+    const b = await bo.req("GET", `${C}/sessions/${miss}${p ? "/" + p : ""}`);
+    out[`sessions/${p}`] = [a.status, b.status];
+    if (a.status !== b.status || JSON.stringify(a.json) !== JSON.stringify(b.json)) bad.push(`sessions/${p}:${a.status}/${b.status}`);
+  }
+  atkLog("per-id as bob (private, missing)", out);
+  assertEquals(bad, []);
+} });
+
+Deno.test({ name: "S35 ATK2 (F5) the research service's own list and job read: who sees a private run", ...opts, fn: async () => {
+  await lab();
+  const r = await plantLive(sub("alice"), "gmail", "user-start", "running");
+  const miss = crypto.randomUUID();
+  const out: Record<string, unknown> = {};
+  const leaked: string[] = [];
+  for (const [kname, key] of [["ws", K.ws], ["owui", K.owui], ["shared", K.shared], ["ao", K.ao], ["nb", K.nb]] as const) {
+    for (const who of ["bob", "prof", ""]) {
+      const h: Record<string, string> = who ? { "x-on-behalf-of": sub(who) } : {};
+      const l = await rs("GET", `/research/jobs?limit=50`, key, h);
+      const one = await rs("GET", `/research/jobs/${r.id}`, key, h);
+      const m = await rs("GET", `/research/jobs/${miss}`, key, h);
+      out[`${kname}/${who || "none"}`] = { list: l.status, listed: l.text.includes(r.id), one: one.status, missing: m.status };
+      if (l.text.includes(r.id)) leaked.push(`${kname}/${who || "none"}: list names the private run`);
+      if (one.status !== m.status || one.text !== m.text) leaked.push(`${kname}/${who || "none"}: GET /research/jobs/{id} ${one.status} vs missing ${m.status}`);
+      const tr = await rs("GET", `/research/jobs/${r.id}/tree`, key, h);
+      const tm = await rs("GET", `/research/jobs/${miss}/tree`, key, h);
+      if (tr.status !== tm.status || tr.text !== tm.text) leaked.push(`${kname}/${who || "none"}: tree ${tr.status} vs missing ${tm.status}`);
+    }
+  }
+  atkLog("research service routes", out);
+  assertEquals(leaked, [], "F5: the research service's own list, job read and tree answer a private run as a missing id, whatever the key");
+} });
+
+Deno.test({ name: "S36 ATK2 every steering verb on live-shape private runs: non-owners 404 through both doors (steer, narrow, add-source, cancel); the owner acts", ...opts, fn: async () => {
+  await lab();
+  const out: Record<string, unknown> = {};
+  const bad: string[] = [];
+  const bo0 = await new Browser().signIn("bob");
+  const missing = await bo0.req("POST", `${C}/sessions/${crypto.randomUUID()}/steer`, { step_id: "p2", text: "x" });
+  for (const [kind, purpose] of [["gmail", "user-start"], ["google_activity", "user-start"], ["brainstorm", "brainstorm-gap"], ["idea", "idea-research"], ["document", "user-start"]] as const) {
+    const r = await plantLive(sub("alice"), kind, purpose, "running");
+    for (const who of ["prof", "bob", "admin"]) {
+      const b = await new Browser().signIn(who);
+      const verbs = {
+        steer: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 ${rnd()}` }),
+        narrow: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 narrow ${rnd()}`, contract: { max_sources: 1 } }),
+        addsrc: await b.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `atk2 add ${rnd()}`, add_source: { url: "https://example.org/x", title: "x", content: "pasted text" } }),
+        cancel: await b.req("POST", `${C}/sessions/${r.id}/cancel`, {}),
+      };
+      const dSteer = await rs("POST", `/research/jobs/${r.id}/steer`, K.ws, { "x-on-behalf-of": sub(who) }, { step_id: "p2", text: `atk2 direct ${rnd()}` });
+      const dCancel = await rs("POST", `/research/jobs/${r.id}/cancel`, K.ws, { "x-on-behalf-of": sub(who) }, {});
+      const row: Record<string, number> = { dSteer: dSteer.status, dCancel: dCancel.status };
+      for (const [v, x] of Object.entries(verbs)) {
+        row[v] = x.status;
+        if (x.status !== 404 || (v !== "cancel" && JSON.stringify(x.json) !== JSON.stringify(missing.json))) bad.push(`${kind}/${who}:${v} ${x.status}`);
+      }
+      if (dSteer.status !== 404) bad.push(`${kind}/${who}:direct steer ${dSteer.status}`);
+      if (dCancel.status !== 404) bad.push(`${kind}/${who}:direct cancel ${dCancel.status}`);
+      out[`${kind}/${purpose}/${who}`] = row;
+    }
+    const rows = [await steerCount(r.id), Number((await sql(`SELECT count(*)::int AS n FROM public.research_cancels WHERE job_id = $1`, [r.id]))[0].n)];
+    if (rows[0] || rows[1]) bad.push(`${kind}: rows written ${rows}`);
+    // the owner acts
+    const a = await new Browser().signIn("alice");
+    const st = await a.req("POST", `${C}/sessions/${r.id}/steer`, { step_id: "p2", text: `own ${rnd()}` });
+    const ca = await a.req("POST", `${C}/sessions/${r.id}/cancel`, {});
+    out[`${kind}/${purpose}/alice`] = [st.status, ca.status];
+    if (st.status !== 201 || ca.status !== 200) bad.push(`${kind}/alice own: ${st.status}/${ca.status} ${st.text.slice(0, 120)}`);
+  }
+  atkLog("steering verbs", out);
+  assertEquals(bad, []);
 } });

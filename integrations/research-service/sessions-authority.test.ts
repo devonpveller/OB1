@@ -13,7 +13,7 @@
  * (OB1/docker/workbench/contract-test/run-sessions-tests.ps1).
  */
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { actorOf, HIDDEN_STEER_TEXTS_SQL, MAY_ACT_SQL, nonActorView } from "./viewer.ts";
+import { actorOf, HIDDEN_STEER_TEXTS_SQL, LISTED_FOR, MAY_ACT_SQL, nonActorView } from "./viewer.ts";
 import { createSteer, GAP_ACTOR, learningRecords, openGapBranches, recordCancel, SteerError, type Q, type Tree, type TreeNode } from "./tree.ts";
 import type { Caller } from "./origin.ts";
 
@@ -244,4 +244,9 @@ Deno.test("P4b round 5: the tree route asks learningRecords for the non-actor's 
   assert(/learningRecords\(t, \{ hideSteps: steer\.hide \}\)/.test(src), "learning_records: learningRecords(t, { hideSteps: steer.hide })");
   const v = Deno.readTextFileSync(new URL("./viewer.ts", import.meta.url));
   assert(!/TREE_STEP_IDS_SQL|\(a step\)/.test(v), "viewer.ts carries no value regex for step ids");
+});
+
+Deno.test("rw-research-run-steer F5: the research service's own list never names a private run, even to the default subject", () => {
+  const q = LISTED_FOR("j", "$3", "$4").replace(/\s+/g, " ");
+  assert(q.includes("AND NOT public.run_private_to_other(coalesce(j.root_job_id, j.id), $3)"), q);
 });

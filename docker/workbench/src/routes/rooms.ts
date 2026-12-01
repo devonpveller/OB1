@@ -74,7 +74,7 @@ async function subjectOf(db: Db, r: rooms.RoomRow, who: Identity) {
     return i ? { kind: "idea", id: r.subject_id, title: i.title, status: i.status } : { kind: "idea", id: r.subject_id, title: "", status: "gone" };
   }
   const l = await card(db, r.subject_id, who, owuiBase());
-  if (!l) return { kind: "session", id: r.subject_id, card: null };
+  if (!l || l.privateOther) return { kind: "session", id: r.subject_id, card: null }; // option A: a private run's card is never shown to a non-owner
   const { id, status, origin, badge, link, query } = l.card as unknown as Record<string, unknown>;
   return { kind: "session", id: r.subject_id, card: { id, status, origin, badge, link, query } };
 }

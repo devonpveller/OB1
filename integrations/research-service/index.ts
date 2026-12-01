@@ -1273,9 +1273,11 @@ function actingOf(req: Request, url: URL, viewer: { sub: string }): { actor: str
 }
 // whether job `id`'s tree belongs to another user than the viewer, and its texts (round 4: a foreign
 // viewer reads the allow-list of viewer.ts, the texts omitted from what is left)
-async function scopeOf(c: { queryObject: <T>(q: string, a: unknown[]) => Promise<{ rows: T[] }> }, id: string, viewer: string): Promise<{ foreign: boolean; prompts: string[]; privateReport: boolean }> {
+async function scopeOf(c: { queryObject: <T>(q: string, a: unknown[]) => Promise<{ rows: T[] }> }, id: string, viewer: string): Promise<{ foreign: boolean; prompts: string[]; privateReport: boolean; privateOther: boolean }> {
   const row = (await c.queryObject<{ foreign_: boolean; prompts: string[]; private_report: boolean }>(FOREIGN_PROMPTS_SQL, [id, viewer, DEFAULT_SUB])).rows[0];
-  return { foreign: !!row?.foreign_, prompts: row?.prompts ?? [], privateReport: !!row?.private_report };
+  // rw-research-run-steer (option A, F5): a run formed from another person's private inlet reads as a missing id
+  const pv = (await c.queryObject<{ pv: boolean }>(`SELECT public.run_private_to_other($1::uuid, $2) AS pv`, [id, viewer])).rows[0];
+  return { foreign: !!row?.foreign_, prompts: row?.prompts ?? [], privateReport: !!row?.private_report, privateOther: !!pv?.pv };
 }
 
 // rw-p4b-sessions round 3: a viewer who may not act on a (shared) job reads it without the step ids and
@@ -1801,6 +1803,7 @@ Deno.serve({ port: PORT }, async (req) => {
     const c = await pool.connect();
     try {
       const scope = await scopeOf(c, treeMatch[1], viewer.sub);
+      if (scope.privateOther) return treeMatch[2] === "events" ? Response.json({ events: [] }) : Response.json({ error: "not found" }, { status: 404 });
       const foreign = scope.prompts;
       const steer = scope.foreign ? { hide: false, texts: [] as string[] } : await steerScopeOf(c, treeMatch[1], viewer, acting);
       const asRead = <T>(v: T): T => (steer.hide ? nonActorView(v, steer.texts) : v);
@@ -1832,12 +1835,13 @@ Deno.serve({ port: PORT }, async (req) => {
     const id = jobMatch[1];
     const acting = actingOf(req, url, viewer);
     if (acting instanceof Response) return acting;
-    let scope = { foreign: false, prompts: [] as string[], privateReport: false };
+    let scope = { foreign: false, prompts: [] as string[], privateReport: false, privateOther: false };
     let steer = { hide: false, texts: [] as string[] };
     {
       const c = await pool.connect();
       try {
         scope = await scopeOf(c, id, viewer.sub);
+        if (scope.privateOther) return Response.json({ error: "not found" }, { status: 404 });
         if (!scope.foreign) steer = await steerScopeOf(c, id, viewer, acting);
       } finally { c.release(); }
     }
