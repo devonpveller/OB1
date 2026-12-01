@@ -60,6 +60,7 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-vault-commit-scope: the compile commits only what it generates, never a person's note or anything anyone staged
 import { commitGenerated } from "./lib/compile-commit.mjs";
+import { rebaseKeepingDrafts } from "./lib/pull-rebase.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -282,10 +283,13 @@ async function gitPullRebase() {
       "git", ["-C", WIKI_GIT_DIR, "ls-remote", "--heads", "origin", GIT_BRANCH], gitEnv,
     );
     if (!refs.trim()) return { ok: true, fresh: true };
-    await pexec(
-      "git", ["-C", WIKI_GIT_DIR, "rebase", "--autostash", `origin/${GIT_BRANCH}`], gitEnv,
+    // rebaseKeepingDrafts (lib/pull-rebase.mjs): never turns a person's uncommitted draft into conflict markers; skips the
+    // cycle when the remote changed the same file, keeps a third party's staged change staged.
+    const r = await rebaseKeepingDrafts(
+      (a) => pexec("git", ["-C", WIKI_GIT_DIR, ...a], gitEnv), `origin/${GIT_BRANCH}`,
     );
-    return { ok: true };
+    if (!r.ok) console.error("[wiki-service] pull --rebase did not run:", r.error);
+    return r;
   } catch (e) {
     const msg = (e?.stderr || e?.message || String(e)).toString().slice(0, 400);
     console.error("[wiki-service] pull --rebase failed; aborting rebase:", msg);

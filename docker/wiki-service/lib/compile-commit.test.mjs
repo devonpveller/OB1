@@ -147,5 +147,22 @@ test("wiki-service.mjs: both compile commits go through commitGenerated; only th
   const adds = [...src.matchAll(/git\(\["add", "-A"\]\)/g)];
   assert.equal(adds.length, 1, "one `git add -A` is left");
   assert.match(src.slice(src.lastIndexOf("if (freshRepo)"), adds[0].index), /freshRepo/, "and it is the initial-repo commit");
-  assert.match(src, /"rebase", "--autostash"/);
+  assert.match(src, /rebaseKeepingDrafts\(/, "the pull goes through lib/pull-rebase.mjs, not a bare `rebase --autostash`");
+  assert.doesNotMatch(src, /"rebase", "--autostash"/);
+});
+
+// w4 (fix round 1): the compile names its paths LITERALLY. A generated file whose NAME is a glob (a notebook called `*` has the
+// hub content/notebooks/*/*.md) must commit only itself: without --literal-pathspecs the same pathspec also matches a person's
+// uncommitted note under content/notebooks/nb1/, which would ride in the compile's commit. (Linux: `*` is not a Windows name.)
+test("a generated path that is a glob commits only itself, never the person's note it would match", { skip: process.platform === "win32" }, async () => {
+  const d = vault();
+  try {
+    put(d, "content/notebooks/*/*.md", "generated hub of a notebook named star\n");
+    put(d, "content/notebooks/nb1/nb1-note-aaaa1111.md", "alice structured note, UNCOMMITTED GLOB MARKER\n");
+    const r = await commitGenerated(gitFor(d), d, "compile");
+    assert.equal(r.committed, true);
+    assert.deepEqual(headFiles(d), ["content/notebooks/*/*.md"]);
+    assert.doesNotMatch(sh(d, "log", "-p", "--format="), /GLOB MARKER/);
+    assert.match(sh(d, "status", "--porcelain"), /nb1-note-aaaa1111\.md/, "the person's note is still uncommitted");
+  } finally { cleanup(d); }
 });
