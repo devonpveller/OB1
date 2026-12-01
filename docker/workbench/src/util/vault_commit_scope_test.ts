@@ -402,3 +402,279 @@ Deno.test("against a second writer committing in a loop (the wiki service on the
   }
   await commitAll("clear");
 });
+
+// ───────────────────────── fix round 1 (tester attempt 1) ─────────────────────────
+const lf = (s: string) => s.replaceAll("\r\n", "\n"); // a Windows host checks files out with CRLF
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sha = async (s: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+// Case 8 / finding 5: trash, restore, trash-folder, restore-folder and recover do their read-modify-write under the same per-path
+// lock a path-locked PUT takes. Alice's op reads slowly (so a PUT lands in the middle if nothing serialises them); Bob's PUT is
+// the real putNote on its path-locked branch (authorSub set), committing as Bob.
+async function rmwRace(kind: "trash" | "restore" | "folder-trash" | "folder-restore" | "recover", rounds: number) {
+  const rmw = await import("./note-rmw.ts");
+  const put = await import("./note-put.ts");
+  let lost = 0, carried = 0, bobWon = 0;
+  for (let i = 0; i < rounds; i++) {
+    const t = uid();
+    const isFolder = kind.startsWith("folder");
+    const dir = `notes/rmw-${t}`;
+    const rel = isFolder ? `${dir}/a.md` : `notes/rmw-${t}.md`;
+    const seed = kind === "restore" || kind === "folder-restore" ? rmw.setTrashed("v0\n", true, "2026-01-01T00:00:00Z") : "v0\n";
+    await vlt.vaultWrite(rel, seed);
+    await vlt.vaultCommitPath(rel, "seed", "Alice");
+    let recoverFrom = "";
+    let current = seed;
+    if (kind === "recover") {
+      recoverFrom = (await git("rev-parse", "HEAD")).trim();
+      current = "v1 current\n";
+      await vlt.vaultWrite(rel, current);
+      await vlt.vaultCommitPath(rel, "v1", "Alice");
+    }
+    const marker = `BOB EDIT ${t}`;
+    const slowRead = async (r: string) => {
+      const c = await vlt.vaultRead(r);
+      await sleep(Math.random() * 6);
+      return c;
+    };
+    const aliceDeps = {
+      exists: vlt.vaultExists, read: slowRead, write: vlt.vaultWrite, syncRow: async () => {},
+      commitPath: vlt.vaultCommitPath,
+      listMd: async () => [rel],
+    };
+    const bobDeps = {
+      exists: vlt.vaultExists, read: vlt.vaultRead, write: vlt.vaultWrite, del: vlt.vaultDelete, commitPath: vlt.vaultCommitPath, sha256: sha,
+      ask: () => () => Promise.resolve(false), syncRow: async () => {},
+    };
+    const alice = (async () => {
+      if (kind === "trash") return await rmw.trashNoteOp(aliceDeps, rel, "Alice", "alice");
+      if (kind === "restore") return await rmw.restoreNoteOp(aliceDeps, rel, "Alice", "alice");
+      if (kind === "folder-trash") return await rmw.trashFolderOp(aliceDeps, dir, `rmw-${t}`, "Alice", "alice");
+      if (kind === "folder-restore") return await rmw.restoreFolderOp(aliceDeps, dir, `rmw-${t}`, "Alice", "alice");
+      return await rmw.recoverNoteOp(aliceDeps, rel, (await vlt.vaultGitShow(recoverFrom, rel)) ?? "", recoverFrom, "Alice", "alice");
+    })();
+    const bob = (async () => {
+      await sleep(Math.random() * 4);
+      return await put.putNote(bobDeps as never, rel, `${marker}\n`, await sha(current), { commit: true, author: "Bob", authorSub: "bob" });
+    })();
+    const [, b] = await Promise.all([alice, bob]);
+    const final = await Deno.readTextFile(`${vault}/${rel}`);
+    const bobOk = !("conflict" in (b as object));
+    if (bobOk) bobWon++;
+    // Bob was answered 200: his edit is in the file (a trash / restore that ran AFTER it keeps his text; one that ran before it
+    // made his If-Match stale, a conflict). Recover is "put this old text back", so it may legitimately overwrite a later edit.
+    if (kind !== "recover" && bobOk && !final.includes(marker)) lost++;
+    // an Alice-authored commit whose TREE holds Bob's text where its parent's did not: Bob's text committed under Alice's name
+    const aliceCommits = (await git("log", "--author=^Alice", "--format=%H", "--", rel)).split("\n").filter(Boolean);
+    for (const h of aliceCommits) {
+      const blob = await git("show", `${h}:${rel}`).catch(() => "");
+      const parent = await git("show", `${h}~1:${rel}`).catch(() => "");
+      if (blob.includes(marker) && !parent.includes(marker)) carried++;
+    }
+  }
+  await commitAll("clear");
+  return { lost, carried, bobWon };
+}
+
+for (const kind of ["trash", "restore", "folder-trash", "folder-restore", "recover"] as const) {
+  Deno.test(`finding 5: ${kind} racing a path-locked PUT of the same note loses no edit and commits no one else's text under Alice's name`, async () => {
+    const r = await rmwRace(kind, kind.startsWith("folder") ? 20 : 40);
+    assertEquals(r.lost, 0, `Bob was answered 200 and his edit is gone (${JSON.stringify(r)})`);
+    assertEquals(r.carried, 0, `an Alice commit carried Bob's text (${JSON.stringify(r)})`);
+  });
+}
+
+Deno.test("finding 5: a folder operation takes every note's lock in one fixed order, so two folder operations at once cannot deadlock", async () => {
+  const rmw = await import("./note-rmw.ts");
+  const order: string[] = [];
+  const mk = (tag: string, paths: string[]) => rmw.withPathLocks(paths, async () => { order.push(`${tag}-in`); await sleep(15); order.push(`${tag}-out`); });
+  let guard = 0;
+  try {
+    await Promise.race([
+      Promise.all([mk("x", ["notes/q/b.md", "notes/q/a.md"]), mk("y", ["notes/q/a.md", "notes/q/b.md"])]),
+      new Promise((_, rej) => { guard = setTimeout(() => rej(new Error("deadlock")), 3000); }),
+    ]);
+  } finally {
+    clearTimeout(guard);
+  }
+  assertEquals(order.length, 4);
+  assertEquals(order[0].slice(0, 1) === order[1].slice(0, 1), true, "one ran entirely before the other");
+});
+
+Deno.test("source: the notes repository's trash / restore / folder / recover run through the locked operations", async () => {
+  const src = await Deno.readTextFile(new URL("../repositories/notes.ts", import.meta.url));
+  for (const f of ["trashNoteOp", "restoreNoteOp", "trashFolderOp", "restoreFolderOp", "recoverNoteOp"]) {
+    assert(new RegExp(`return await ${f}\\(rmwDeps`).test(src), `${f} is what the repository calls`);
+  }
+  assert(!/function setTrashed/.test(src), "no second, unlocked copy of the read-modify-write is left in the repository");
+});
+
+// m6 (tester): `--literal-pathspecs` was removable without a test noticing. A note whose NAME is a glob (`[b]1.md` is legal on
+// every OS; `*` is the Linux case) must act on itself only. Another person's `b1.md` matches the glob and must not be touched.
+async function globSetup() {
+  const t = uid(), dir = `notes/glob-${t}`, g = `${dir}/[b]1.md`, other = `${dir}/b1.md`;
+  await vlt.vaultWrite(other, "bob's note\n");
+  await vlt.vaultCommitPath(other, `SECRET bob subject ${t}`, "Bob");
+  await vlt.vaultWrite(g, "alice's note\n");
+  await vlt.vaultCommitPath(g, `alice subject ${t}`, "Alice");
+  return { t, dir, g, other };
+}
+
+Deno.test("m6: vaultCommitPath of a note named like a glob commits only itself, and another person's draft the glob matches stays uncommitted", async () => {
+  const { g, other } = await globSetup();
+  await vlt.vaultWrite(other, "bob's UNCOMMITTED draft\n");
+  await vlt.vaultWrite(g, "alice's second version\n");
+  await vlt.vaultCommitPath(g, "notes: edit glob", "Alice");
+  assertEquals(await lastFiles(), [g]);
+  assert((await git("status", "--porcelain", "--", other)).includes("M"), "Bob's draft is still modified, uncommitted");
+  await git("checkout", "--", other);
+  await commitAll("clear");
+});
+
+Deno.test("m6: gitRm / gitRmRecursive / gitMv of a glob-named note touch only that note", async () => {
+  const { dir, g, other } = await globSetup();
+  await vlt.gitMv(g, `${dir}/moved.md`, "documents: move glob", "Alice");
+  assertEquals(await lastFiles(), [g, `${dir}/moved.md`].sort());
+  assertEquals(await git("show", `HEAD:${other}`), "bob's note\n");
+  const g2 = `${dir}/[c]2.md`, o2 = `${dir}/c2.md`;
+  await vlt.vaultWrite(o2, "c2\n"); await vlt.vaultCommitPath(o2, "c2", "Bob");
+  await vlt.vaultWrite(g2, "[c]2\n"); await vlt.vaultCommitPath(g2, "[c]2", "Alice");
+  await vlt.gitRm(g2, "notes: rm glob", "Alice");
+  assertEquals(await lastFiles(), [g2]);
+  assert(await vlt.vaultExists(o2), "c2.md still there");
+  await vlt.vaultWrite(`${dir}/[d]/x.md`, "x\n"); await vlt.vaultWrite(`${dir}/d/y.md`, "y\n");
+  await vlt.vaultCommitFiles([`${dir}/[d]/x.md`, `${dir}/d/y.md`], "both", "Alice");
+  await vlt.gitRmRecursive(`${dir}/[d]`, "notes: rm folder glob", "Alice");
+  assertEquals(await lastFiles(), [`${dir}/[d]/x.md`]);
+  assert(await vlt.vaultExists(`${dir}/d/y.md`), "the folder d/ is untouched");
+  await commitAll("clear");
+});
+
+Deno.test("m6 / privacy: the history of a note named like a glob lists only that note's own commits (not another person's authors and subjects)", async () => {
+  const { t, g } = await globSetup();
+  const h = await vlt.vaultFileHistory(g);
+  assertEquals(h.map((x) => x.message), [`alice subject ${t}`]);
+  assertEquals(h.map((x) => x.author), ["Alice"]);
+  assert(!JSON.stringify(h).includes("SECRET bob subject"), "no other note's subject");
+  const f = await vlt.vaultFolderHistory(g);
+  assertEquals(f.map((x) => x.message), [`alice subject ${t}`]);
+  await commitAll("clear");
+});
+
+Deno.test("m6: vaultDiscard of a glob-named note restores only it (and a note never committed is a quiet no-op)", async () => {
+  const { g, other, dir } = await globSetup();
+  await vlt.vaultWrite(g, "alice unsaved\n");
+  await vlt.vaultWrite(other, "bob unsaved draft\n");
+  await vlt.vaultDiscard(g);
+  assertEquals(lf(await Deno.readTextFile(`${vault}/${g}`)), "alice's note\n");
+  assertEquals(lf(await Deno.readTextFile(`${vault}/${other}`)), "bob unsaved draft\n", "Bob's draft was not discarded");
+  await vlt.vaultWrite(`${dir}/never.md`, "never committed\n");
+  await vlt.vaultDiscard(`${dir}/never.md`);
+  await git("checkout", "--", other);
+  await commitAll("clear");
+});
+
+Deno.test("vaultDiscard is in the one git queue, retries the index lock and does not swallow a refusal", async () => {
+  const { g } = await globSetup();
+  await vlt.vaultWrite(g, "unsaved\n");
+  Deno.env.set("VAULT_GIT_LOCK_BOUND_MS", "300");
+  await Deno.writeTextFile(`${vault}/.git/index.lock`, "");
+  try {
+    const e = await assertRejects(() => vlt.vaultDiscard(g));
+    assertEquals((e as { busy?: boolean }).busy, true, "a lock held past the bound is the busy answer, not a silent success");
+  } finally {
+    await Deno.remove(`${vault}/.git/index.lock`).catch(() => {});
+    Deno.env.delete("VAULT_GIT_LOCK_BOUND_MS");
+  }
+  await vlt.vaultDiscard(g);
+  assertEquals(lf(await Deno.readTextFile(`${vault}/${g}`)), "alice's note\n");
+  await commitAll("clear");
+});
+
+Deno.test("git mv names its paths after `--`: a path that begins with a dash moves like any other", async () => {
+  const t = uid(), a = `-dash-${t}/d.md`, b = `moved-${t}/-dash.md`;
+  await vlt.vaultWrite(a, "dash\n");
+  await vlt.vaultCommitPath(a, "documents: create dash", "Alice");
+  await vlt.gitMv(a, b, "documents: move dash", "Alice");
+  assertEquals(await lastFiles(), [a, b].sort());
+  await commitAll("clear");
+});
+
+// m7 (tester): the in-process queue could be removed without a test noticing. Every writing helper must WAIT for work already in
+// the queue, not just survive on the bounded retries.
+Deno.test("m7: every writing helper waits behind work already in the one git queue", async () => {
+  const t = uid();
+  const probes: [string, () => Promise<unknown>][] = [];
+  const f1 = `notes/q-${t}-1.md`; await vlt.vaultWrite(f1, "1\n");
+  probes.push(["vaultCommitPath", () => vlt.vaultCommitPath(f1, "q1", "Alice")]);
+  const f2 = `notes/q-${t}-2.md`; await vlt.vaultWrite(f2, "2\n");
+  probes.push(["vaultCommitFiles", () => V.vaultCommitFiles([f2], "q2", "Alice")]);
+  const f3 = `documents/q-${t}-3.md`; await vlt.vaultWrite(f3, "3\n"); await vlt.vaultCommitPath(f3, "seed3", "Alice");
+  probes.push(["gitMv", () => vlt.gitMv(f3, `documents/.trash/q-${t}-3.md`, "q3", "Alice")]);
+  const f4 = `notes/q-${t}-4.md`; await vlt.vaultWrite(f4, "4\n"); await vlt.vaultCommitPath(f4, "seed4", "Alice");
+  probes.push(["gitRm", () => vlt.gitRm(f4, "q4", "Alice")]);
+  const f5 = `notes/q5-${t}/x.md`; await vlt.vaultWrite(f5, "5\n"); await vlt.vaultCommitPath(f5, "seed5", "Alice");
+  probes.push(["gitRmRecursive", () => vlt.gitRmRecursive(`notes/q5-${t}`, "q5", "Alice")]);
+  const f6 = `notes/q-${t}-6.md`; await vlt.vaultWrite(f6, "6\n"); await vlt.vaultCommitPath(f6, "seed6", "Alice"); await vlt.vaultWrite(f6, "6 unsaved\n");
+  probes.push(["vaultDiscard", () => vlt.vaultDiscard(f6)]);
+  for (const [name, op] of probes) {
+    const ev: string[] = [];
+    const hold = V.withVaultGit(async () => { ev.push("hold-start"); await sleep(400); ev.push("hold-end"); });
+    await sleep(20);
+    await op().then(() => ev.push("op-done"), () => ev.push("op-done"));
+    await hold;
+    assertEquals(ev, ["hold-start", "hold-end", "op-done"], `${name} ran while the queue was busy`);
+  }
+  await commitAll("clear");
+});
+
+// m10 (tester): the re-stage retry. Another process's `git commit --only` can write back an index that lacks what this request
+// staged a moment ago; its own commit then fails with "did not match any file(s) known to git". The seam makes that happen once.
+Deno.test("m10: a staged path that another process's index write undid is staged again and committed (not a failure)", async () => {
+  const t = uid(), rel = `notes/restage-${t}.md`;
+  await vlt.vaultWrite(rel, "new note\n");
+  let ran = 0;
+  V.vaultTestHooks.beforeCommit = async () => {
+    ran++;
+    if (ran === 1) await git("reset", "-q", "--", rel); // the other process's index write: our staging is gone, the file is still on disk
+  };
+  try {
+    assertEquals(await vlt.vaultCommitPath(rel, `notes: commit ${rel}`, "Alice"), { committed: true });
+  } finally {
+    V.vaultTestHooks.beforeCommit = undefined;
+  }
+  assertEquals(ran, 1, "the hook ran once (the retry does not go back through it)");
+  assertEquals(await lastFiles(), [rel]);
+  assertEquals(await lastMeta(), ["Alice", `notes: commit ${rel}`]);
+  await commitAll("clear");
+});
+
+// m6, Linux form (a file NAMED `*.md` is not a Windows name): the glob matches every other .md beside it, so a pathspec that is
+// not literal would commit / remove / restore another person's notes too.
+Deno.test("m6 (Linux): a note literally named `*.md` is committed, moved, discarded and removed alone; its neighbours' drafts are untouched", { ignore: Deno.build.os === "windows" }, async () => {
+  const t = uid(), dir = `notes/star-${t}`, star = `${dir}/*.md`, nb = `${dir}/b.md`, nc = `${dir}/c.md`;
+  for (const f of [nb, nc]) { await vlt.vaultWrite(f, "neighbour\n"); await vlt.vaultCommitPath(f, `seed ${f}`, "Bob"); }
+  await vlt.vaultWrite(star, "star v1\n");
+  await vlt.vaultCommitPath(star, "notes: star", "Alice");
+  assertEquals(await lastFiles(), [star], "a first commit of the star note holds only it");
+  await vlt.vaultWrite(nb, "bob DRAFT b\n"); await vlt.vaultWrite(nc, "bob DRAFT c\n"); await vlt.vaultWrite(star, "star v2\n");
+  await vlt.vaultCommitPath(star, "notes: star 2", "Alice");
+  assertEquals(await lastFiles(), [star]);
+  await vlt.vaultWrite(star, "star unsaved\n");
+  await vlt.vaultDiscard(star);
+  assertEquals(await Deno.readTextFile(`${vault}/${star}`), "star v2\n");
+  assertEquals(await Deno.readTextFile(`${vault}/${nb}`), "bob DRAFT b\n", "the discard did not reach b.md");
+  const h = await vlt.vaultFileHistory(star);
+  assertEquals(h.map((x) => x.author), ["Alice", "Alice"], "the history lists only the star note's own commits");
+  await vlt.gitMv(star, `${dir}/moved.md`, "notes: move star", "Alice");
+  assertEquals(await lastFiles(), [star, `${dir}/moved.md`].sort());
+  assertEquals(await Deno.readTextFile(`${vault}/${nc}`), "bob DRAFT c\n");
+  await vlt.vaultWrite(star, "star again\n");
+  await vlt.vaultCommitPath(star, "notes: star 3", "Alice");
+  await vlt.gitRm(star, "notes: rm star", "Alice");
+  assertEquals(await lastFiles(), [star]);
+  assert(await vlt.vaultExists(nb) && await vlt.vaultExists(nc), "the neighbours are still there");
+  await git("checkout", "--", nb, nc);
+  await commitAll("clear");
+});
