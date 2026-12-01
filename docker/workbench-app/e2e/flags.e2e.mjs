@@ -146,6 +146,8 @@ const pSr2 = await plant({ tag: "label", cls: "not-the-class-name", style: SR, t
 ok(pSr2.length === 0, `a clipped 1 px box under another class name is NOT reported either (decided from the computed style, not the name): ${JSON.stringify(pSr2)}`);
 const pSrClip = await plant({ tag: "label", cls: "x", style: { ...SR, overflow: "visible" }, text: WIDE });
 ok(pSrClip.length > 0, `the same 1 px box with its clip taken away (overflow visible) is reported again: ${JSON.stringify(pSrClip)}`);
+ok(await ev(`(()=>{const d=document.querySelector('[data-testid=flag-dialog]').getBoundingClientRect(); return d.left>=0 && d.right<=innerWidth})()`), "...and the dialog lies inside the 400 px window");
+await axeBoth("flag dialog at 400 px");
 await click("[data-testid=flag-cancel]");
 await viewport(1440, 900);
 
