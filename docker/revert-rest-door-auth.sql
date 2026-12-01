@@ -49,6 +49,7 @@ BEGIN
     EXECUTE format('DROP POLICY %I ON public.%I', g.polname, g.relname);
   END LOOP;
   DROP FUNCTION IF EXISTS public.rest_setting_get(TEXT);
+  DROP FUNCTION IF EXISTS public.rest_prune_thought_ok(BIGINT);   -- rw-prune-door-thoughts: the prune role's thoughts-read predicate (its policy went above)
   FOREACH r IN ARRAY ARRAY['ob_rest_wiki', 'ob_rest_viewer', 'ob_rest_entity', 'ob_rest_digest', 'ob_rest_podcast',
                            'ob_rest_gmail_pull', 'ob_rest_gmail_prune', 'ob_rest_import', 'ob_rest_authenticator'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
