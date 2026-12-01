@@ -29,6 +29,7 @@
 // / WIKI_GIT_DIR so src/app.ts can be imported to read its route table (it is never served here).
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
+import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
 
 const BASE = (Deno.env.get("SWEEP_BASE") ?? "").replace(/\/+$/, "");
 const VIEWER = (Deno.env.get("SWEEP_VIEWER") ?? "").replace(/\/+$/, "");
@@ -740,10 +741,25 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       }
     }
     // the owner still reads it: the control that the zero above is the owner rule, not the claim missing
-    for (const p of [`/workbench/contract/search?q=${q}&kinds=claim&limit=50`, `/workbench/contract/claims?q=${q}&limit=200`]) {
-      const own = await wb("GET", p, undefined, B);
-      // recorded as a hit, never thrown: a throw here would print no HIT line and hide the leak lines above it (the red run needs them)
-      if (!(own.status === 200 && own.text.includes(bLinked))) hits.push(`HIT owner-control B cannot read its own marked claim at ${p.split("?")[0]}: ${own.status} ${own.text.slice(0, 120)}`);
+    if (OIDC) {
+      // sign-in on: B is a signed-in user acting as themselves, which D2 (rw-private-claim-d2) treats as eligible
+      for (const p of [`/workbench/contract/search?q=${q}&kinds=claim&limit=50`, `/workbench/contract/claims?q=${q}&limit=200`]) {
+        const own = await wb("GET", p, undefined, B);
+        // recorded as a hit, never thrown: a throw here would print no HIT line and hide the leak lines above it (the red run needs them)
+        if (!(own.status === 200 && own.text.includes(bLinked))) hits.push(`HIT owner-control B cannot read its own marked claim at ${p.split("?")[0]}: ${own.status} ${own.text.slice(0, 120)}`);
+      }
+    } else {
+      // sign-in off (this lab): B is the lab-only header identity, which D2 deliberately never treats as eligible - the
+      // five shared reads bind the claim owner as `privateEligible ? who.sub : null`, so B's own HTTP read of its private-only
+      // claim is empty by design (findings/rw-private-claim-d2.md, "Behaviour change (D2, as designed)"). The control is
+      // therefore asked of the owner rule itself, the SQL predicate those reads use (claimVisibleTo), against the real row:
+      // B, the owner, sees the claim; another subject and the no-owner binding (the header identity's) do not.
+      const sees = async (owner: string | null): Promise<boolean> => (await sql<{ ok: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM public.claims c WHERE c.id = $1::uuid AND ${claimVisibleTo("c", owner === null ? null : "$2")}) AS ok`,
+        owner === null ? [bLinked] : [bLinked, owner]))[0].ok;
+      if (!(await sees(bSub))) hits.push("HIT owner-control B (the owner) cannot read its own marked claim by the owner rule (claimVisibleTo)");
+      if (await sees(`sweep-not-the-owner-${rnd()}`)) hits.push("HIT owner-control another subject reads B's marked claim by the owner rule (claimVisibleTo)");
+      if (await sees(null)) hits.push("HIT owner-control the no-owner binding reads B's marked claim (claimVisibleTo)");
     }
     // a MIXED claim stays shared: A and B both read it by search and claims (hiding it would be an oracle on B's report)
     for (const [who, hdr] of [["A", {}], ["B", B]] as const) {
