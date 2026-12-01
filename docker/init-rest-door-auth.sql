@@ -404,8 +404,8 @@ INSERT INTO _rda_door (role_name, kind, object, privs) VALUES
   -- FROM thought_entities ...)); the thought_entities policy it meets is ob_thought_visible(thought_id), which is a
   -- SECURITY INVOKER read of public.thoughts. With no read on thoughts that was 42501 "permission denied for table thoughts"
   -- on every expired thought that has an entity link (the nightly prune, 2026-11-23 on). So this role gets ONE narrow read
-  -- of thoughts, in its own block after the policy copy ("the prune's thoughts read"): SELECT plus a SELECT policy that
-  -- admits exactly the rows the role can already delete through the view, and no other.
+  -- of thoughts, in its own block after the policy copy ("the prune's thoughts read"): SELECT on the ID COLUMN only (that is all
+  -- ob_thought_visible reads) plus a SELECT policy that admits exactly the rows the role can already delete through the view.
   ('ob_rest_gmail_prune', 'table', 'thought_entities', 'SELECT'),
   ('ob_rest_gmail_prune', 'table', 'entities',         'SELECT, UPDATE');
 
@@ -616,13 +616,16 @@ BEGIN
 END $$;
 
 -- The prune's thoughts read (the BEFORE DELETE trigger path; see the gmail-prune block of the map). Not a map line: a table
--- line would copy service_role's ops-plane policy here. Instead the role gets SELECT on thoughts and ONE policy,
+-- line would copy service_role's ops-plane policy here. Instead the role gets SELECT on the id column of thoughts and ONE policy,
 -- rest_door_prune_thoughts_inlet_mail (named rest_door_%, so a re-run drops it above and this block makes it again), whose
 -- USING asks rest_prune_thought_ok(id): is this thought a row of inlet_connection_mail, the view the role already deletes
 -- through. That view holds a connection's owner's gmail thoughts; its predicate reads inlet_connections, which the role may
 -- not read, so the question is a SECURITY DEFINER function that answers yes or no for one id and returns nothing else.
 -- The role therefore reads no other user's mail, no non-gmail thought and no private-plane thought (the view owner's own
--- policies still apply inside the view), and it gains no row it could not already read through the view.
+-- policies still apply inside the view), and it gains no row it could not already read through the view. The grant is the
+-- id COLUMN only: ob_thought_visible reads t.id and nothing else, so the role cannot read embedding, user_id, exposure or any
+-- column a later slot adds (a future INVOKER path needing another column fails loud, 42501). Section 4's reset revokes
+-- column privileges with the table's, so this is recomputed on every run like the map.
 -- Needs slot 470 (the view): skipped with a NOTICE until it exists, and the chain's last mount (990, this file again)
 -- applies it on a fresh volume; on live, 470 is in.
 DO $$
@@ -637,9 +640,10 @@ BEGIN
     AS 'SELECT EXISTS (SELECT 1 FROM public.inlet_connection_mail m WHERE m.id = p_thought_id)';
   COMMENT ON FUNCTION public.rest_prune_thought_ok(BIGINT) IS
     'rw-prune-door-thoughts: is this thought one the prune role may delete through inlet_connection_mail (its connection''s owner''s gmail mail)? The USING of the prune role''s one thoughts policy; reads the view as its owner, returns a boolean only.';
-  REVOKE ALL ON FUNCTION public.rest_prune_thought_ok(BIGINT) FROM PUBLIC;
+  -- the house rule (as rest_setting_get): default privileges hand a new function to service_role; nothing needs it there
+  REVOKE ALL ON FUNCTION public.rest_prune_thought_ok(BIGINT) FROM PUBLIC, service_role;
   GRANT EXECUTE ON FUNCTION public.rest_prune_thought_ok(BIGINT) TO ob_rest_gmail_prune;
-  GRANT SELECT ON public.thoughts TO ob_rest_gmail_prune;
+  GRANT SELECT (id) ON public.thoughts TO ob_rest_gmail_prune;
   CREATE POLICY rest_door_prune_thoughts_inlet_mail ON public.thoughts AS PERMISSIVE FOR SELECT TO ob_rest_gmail_prune
     USING (public.rest_prune_thought_ok(id));
 END $$;

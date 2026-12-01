@@ -189,6 +189,7 @@ ORDER BY 1;
   $ownSql = @'
 SELECT 'grant ' || table_name || ' ' || privilege_type FROM information_schema.role_table_grants WHERE grantee = 'ob_rest_gmail_prune' AND table_schema = 'public'
 UNION ALL SELECT 'policy ' || policyname || ' ' || tablename || ' ' || cmd || ' ' || coalesce(qual, '') FROM pg_policies WHERE roles::text ~ 'ob_rest_gmail_prune'
+UNION ALL SELECT 'column ' || table_name || '.' || column_name || ' ' || privilege_type FROM information_schema.column_privileges WHERE grantee = 'ob_rest_gmail_prune' AND table_schema = 'public' AND table_name = 'thoughts'
 UNION ALL SELECT 'exec ' || p.oid::regprocedure::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege('ob_rest_gmail_prune', p.oid, 'EXECUTE')
 ORDER BY 1;
 '@
@@ -204,10 +205,10 @@ ORDER BY 1;
   Check ($rc2 -eq 0) "and a second time (exit $rc2)"
   $own2 = PsqlText $ownSql
   Save 'prune-after.txt' $own2
-  $wantOwn = @('grant thoughts SELECT', 'policy rest_door_prune_thoughts_inlet_mail thoughts SELECT rest_prune_thought_ok(id)', 'exec rest_prune_thought_ok(bigint)')
+  $wantOwn = @('column thoughts.id SELECT', 'policy rest_door_prune_thoughts_inlet_mail thoughts SELECT rest_prune_thought_ok(id)', 'exec rest_prune_thought_ok(bigint)')
   $gotNew = @(($own2 -split "`n") | Where-Object { $_ -and ($ownBefore -split "`n") -notcontains $_ })
   Check (($own1 -eq $own2)) '[C] the prune role holds the same grants, policy and functions after run 2 as after run 1'
-  Check (@($wantOwn | Where-Object { $g = $_; -not (@($gotNew) | Where-Object { $_ -eq $g }) }).Count -eq 0 -and $gotNew.Count -eq $wantOwn.Count) "[C] what the prune role gained is exactly: SELECT on thoughts, the one policy, EXECUTE of rest_prune_thought_ok ($($gotNew -join '; '))"
+  Check (@($wantOwn | Where-Object { $g = $_; -not (@($gotNew) | Where-Object { $_ -eq $g }) }).Count -eq 0 -and $gotNew.Count -eq $wantOwn.Count) "[C] what the prune role gained is exactly: SELECT (id) on thoughts, the one policy, EXECUTE of rest_prune_thought_ok ($($gotNew -join '; '))"
   $lostOwn = @(($ownBefore -split "`n") | Where-Object { $_ -and ($own2 -split "`n") -notcontains $_ })
   Check ($lostOwn.Count -eq 0) "[C] and lost nothing ($($lostOwn.Count))"
   $snapAfter = PsqlText $snapSql
@@ -224,16 +225,20 @@ ORDER BY 1;
 
   # ---------------------------------------------------------------- B the read bound (counts only)
   Write-Host '[B] the read bound (counts)'
+  # the role may read only thoughts.id, so the category counts are taken by the superuser over the ids the role could see
   $boundSql = @'
 BEGIN;
 SET LOCAL ROLE ob_rest_gmail_prune;
-SELECT 'all_thoughts=' || count(*) FROM public.thoughts;
-SELECT 'view_rows=' || count(*) FROM public.inlet_connection_mail;
-SELECT 'outside_view=' || count(*) FROM public.thoughts t WHERE NOT EXISTS (SELECT 1 FROM public.inlet_connection_mail m WHERE m.id = t.id);
-SELECT 'other_users=' || count(*) FROM public.thoughts WHERE user_id IS DISTINCT FROM 'lab-operator';
-SELECT 'non_gmail=' || count(*) FROM public.thoughts WHERE metadata ->> 'source' IS DISTINCT FROM 'gmail';
-SELECT 'private_plane=' || count(*) FROM public.thoughts WHERE exposure IS DISTINCT FROM 'ops';
-SELECT 'other_connection=' || count(*) FROM public.thoughts WHERE coalesce(metadata ->> 'inlet_connection', 'gmail') <> 'gmail';
+CREATE TEMP TABLE visible AS SELECT id FROM public.thoughts;
+CREATE TEMP TABLE viewids AS SELECT id FROM public.inlet_connection_mail;
+RESET ROLE;
+SELECT 'all_thoughts=' || count(*) FROM visible;
+SELECT 'view_rows=' || count(*) FROM viewids;
+SELECT 'outside_view=' || count(*) FROM visible v WHERE v.id NOT IN (SELECT id FROM viewids);
+SELECT 'other_users=' || count(*) FROM visible v JOIN public.thoughts t ON t.id = v.id WHERE t.user_id IS DISTINCT FROM 'lab-operator';
+SELECT 'non_gmail=' || count(*) FROM visible v JOIN public.thoughts t ON t.id = v.id WHERE t.metadata ->> 'source' IS DISTINCT FROM 'gmail';
+SELECT 'private_plane=' || count(*) FROM visible v JOIN public.thoughts t ON t.id = v.id WHERE t.exposure IS DISTINCT FROM 'ops';
+SELECT 'other_connection=' || count(*) FROM visible v JOIN public.thoughts t ON t.id = v.id WHERE coalesce(t.metadata ->> 'inlet_connection', 'gmail') <> 'gmail';
 ROLLBACK;
 '@
   $b = @{}
@@ -247,6 +252,17 @@ ROLLBACK;
   Check ($b['non_gmail'] -eq 0) "[B] no non-gmail thought ($($b['non_gmail']))"
   Check ($b['private_plane'] -eq 0) "[B] no private-plane thought ($($b['private_plane']))"
   Check ($b['other_connection'] -eq 0) "[B] no other connection's thought ($($b['other_connection']))"
+  # [B2] the column bound: SELECT (id) only
+  $tblPriv = (PsqlText "SELECT has_table_privilege('ob_rest_gmail_prune','public.thoughts','SELECT')::text || ' ' || has_column_privilege('ob_rest_gmail_prune','public.thoughts','id','SELECT')::text || ' ' || has_column_privilege('ob_rest_gmail_prune','public.thoughts','user_id','SELECT')::text || ' ' || has_column_privilege('ob_rest_gmail_prune','public.thoughts','embedding','SELECT')::text").Trim()
+  Check ($tblPriv -eq 'false true false false') "[B2] table-level SELECT on thoughts is false; column SELECT: id true, user_id false, embedding false ($tblPriv)"
+  $anyCol = (PsqlText "SELECT count(*) FROM pg_attribute a WHERE a.attrelid = 'public.thoughts'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('ob_rest_gmail_prune', a.attrelid, a.attnum, 'SELECT')").Trim()
+  Check ($anyCol -eq '1') "[B2] exactly one column of thoughts is readable by the role ($anyCol)"
+  foreach ($q in @('SELECT user_id FROM public.thoughts LIMIT 1', 'SELECT * FROM public.thoughts LIMIT 1', 'SELECT id FROM public.thoughts WHERE user_id IS NOT NULL')) {
+    $cr = PsqlText "BEGIN; SET LOCAL ROLE ob_rest_gmail_prune; $q; ROLLBACK;"
+    Check ($cr -match 'permission denied for table thoughts') "[B2] as the role, '$q' is refused 42501 ($(($cr -split "`n") | Select-Object -First 1))"
+  }
+  $fnSc = (PsqlText "SELECT has_function_privilege('service_role','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('PUBLIC','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('ob_rest_gmail_prune','public.rest_prune_thought_ok(bigint)','EXECUTE')::text").Trim()
+  Check ($fnSc -eq 'false false true') "[B2] rest_prune_thought_ok: not executable by service_role or PUBLIC, executable by the prune role ($fnSc)"
   # a direct DELETE / UPDATE / INSERT on thoughts is still refused (the grant is SELECT only)
   $w1 = PsqlText "BEGIN; SET LOCAL ROLE ob_rest_gmail_prune; DELETE FROM public.thoughts WHERE false; ROLLBACK;"
   Check ($w1 -match 'permission denied') "[B] a direct DELETE on thoughts is still refused for the role ($(($w1 -split "`n") | Select-Object -First 1))"
