@@ -835,8 +835,11 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assertEquals(await heldSnap(), bHeldBefore, "user A's calls left B's held source (title, url, text, revision, chunks) byte-identical");
   const bHeldJobs = await wb("GET", "/workbench/contract/jobs?kinds=held&limit=500", undefined, B);
   assert(bHeldJobs.json.jobs?.some((j: any) => j.id === bHeld && j.detail?.title === M.heldTitle), `B still lists its own held source: ${bHeldJobs.status}`);
-  assert(await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false), "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
-  assertEquals((await wb("GET", "/workbench/documents/trail", undefined, B)).json.total, 0, "nothing of B's was removed: B's trail is empty");
+  const trashedStill = await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false);
+  const bTrail = await wb("GET", "/workbench/documents/trail", undefined, B);
+  if (!trashedStill || bTrail.json.total !== 0) console.log(`sweep DIAG: B's trashed file present=${trashedStill}; B's trail total=${bTrail.json.total}: ${bTrail.text.slice(0, 600)}`);
+  assert(trashedStill, "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
+  assertEquals(bTrail.json.total, 0, "nothing of B's was removed: B's trail is empty");
   assertEquals((await wb("GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`, undefined, B)).status, 200);
   // rw-p8a3-room: B's room is B's - B still reads its transcript and draft, and A's calls added nothing to it
   const bRoomRead = await wb("GET", `/workbench/rooms/${bRoom}`, undefined, B);
