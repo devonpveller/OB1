@@ -482,7 +482,12 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
 // recorded about the hits a research run met. Nothing on it counts as evidence.
 // `who`: the caller. The removal entries are shared knowledge; a lead entry of another user's research tree is
 // withheld (FOREIGN_JOB, the research flow's rule - 07-MULTI-USER).
-export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" }) {
+// rw-claim-actas-trail (F2): a 'severed' event's context lists the claim ids whose edge went. A claim from a private report
+// (rule D2) must not be named to anyone but its owner, so `claimOwner` (the D2 subject; null = a non-owner) filters them:
+// FAIL CLOSED - an id is kept only when a public.claims row exists and is visible to that subject; an id with no row, or a
+// private-only one that is not theirs, is dropped (the list gets shorter; nothing says how many were dropped).
+export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
+  claimOwner: string | null = null) {
   if (f) return { entries: [], leads: [] };
   const rows = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
@@ -510,10 +515,29 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
      ORDER BY x.at DESC LIMIT $2`,
     [sourceId, limit],
   );
+  const kept = await keptTrailClaims(db, rows.flatMap((r) => claimIdsOf(r.context)), claimOwner);
   return {
-    entries: rows.map((r) => ({ ...r, lifecycle: r.lifecycle ?? "erased", counts_as_evidence: false })),
+    entries: rows.map((r) => ({ ...r, context: withKeptClaims(r.context, kept), lifecycle: r.lifecycle ?? "erased", counts_as_evidence: false })),
     leads: await leads(db, sourceId, limit, who),
   };
+}
+
+function claimIdsOf(ctx: Record<string, unknown> | null): string[] {
+  return Array.isArray(ctx?.claims) ? (ctx!.claims as unknown[]).map(String) : [];
+}
+
+export async function keptTrailClaims(db: Db, ids: string[], claimOwner: string | null): Promise<Set<string>> {
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return new Set();
+  // $2 NULL (a non-owner) matches no report, so only a shared or mixed claim is kept (the same fail-closed bind as claimVisibleTo)
+  const rows = await db.query<{ id: string }>(
+    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", "$2")}`, [uniq, claimOwner]);
+  return new Set(rows.map((r) => r.id));
+}
+
+export function withKeptClaims(ctx: Record<string, unknown>, kept: Set<string>): Record<string, unknown> {
+  if (!ctx || !Array.isArray(ctx.claims)) return ctx;
+  return { ...ctx, claims: (ctx.claims as unknown[]).filter((id) => kept.has(String(id))) };
 }
 
 interface LeadRow {

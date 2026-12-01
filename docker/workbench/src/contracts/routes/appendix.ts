@@ -252,7 +252,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       // P8a-1: the leads are read for the caller (another user's research tree withholds its own)
       return send(c, Trail, await kn.trail(deps.db, q.source_id || null, parseLimit(q.limit, 100, 500), parseMetadataFilter(q.metadata_filter),
-        await identityOf(c)));
+        await identityOf(c), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }

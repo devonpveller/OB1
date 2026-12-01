@@ -48,6 +48,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "not shared", "enrich: date/quality/thread for hits search() already filtered"],
     ["c", "filtered", "search(): claimVisibleTo(owner or viewer)"],
     ["c", "filtered", "timeline(): claimVisibleTo(caller)"],
+    ["c", "filtered", "keptTrailClaims: the claim ids a severed trail entry names, claimVisibleTo(D2 subject; null = fail closed) - rw-claim-actas-trail"],
   ],
   "contracts/repo/library.ts": [
     ["c", "filtered", "waitingClaims: claimNotPrivate (shared library, no caller; a mixed claim stays shared)"],

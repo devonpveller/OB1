@@ -24,6 +24,7 @@ import { commitLocked, createDocument, DocError } from "./repo.ts";
 import { HOLDER_KIND } from "./paths.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { vaultDelete, vaultRead, vaultWrite } from "../util/vault.ts";
+import { audit } from "../identity/store.ts";
 
 const DOSSIER_OPENING = 600;
 
@@ -41,7 +42,29 @@ const esc = (s: string) => s.replace(/[\]|\n]/g, " ").trim();
 // under it: a second request waits, then sees the one document and answers 409 "go to document" with its path. Every
 // write of the seed (the document's listing, its references, the tether, the promotion) is in that transaction; if it
 // fails, the vault file it wrote is removed again, so no orphan document is left.
+// rw-claim-actas-trail (F-R3-1): the seed copies the owner's private claims (their ids and text, read with the owner's own
+// subject) into a document. An admin acting as the owner (impersonating, or any caller whose actor is not the subject) would
+// read them back from that document, which rule D2 forbids. So the seed REFUSES for an acted-as identity (403), with the
+// refusal recorded in admin_audit (the seam already wrote the request row; this adds the reason). Refusing - rather than
+// seeding with the D2 subject (null) - leaves the idea unpromoted and the refinery's one document unmade, instead of a
+// document that silently lacks the owner's private claims and can never be re-seeded (a second seed is a 409).
+// The owner's own seed (actor === subject, not impersonating) is unchanged.
+export function isActedAs(who: Identity): boolean {
+  return !!who.impersonating || who.actor !== who.sub;
+}
+
+export async function refuseSeedWhileActingAs(db: Db, who: Identity): Promise<void> {
+  if (!isActedAs(who)) return;
+  await audit(db, {
+    actor_sub: who.actor, subject_sub: who.sub, action: "request", method: "POST", route: "/workbench/documents/seed",
+    reason: "refused: create document copies the owner's private claims; it is not run while acting as the owner",
+    session_ref: who.session,
+  }).catch((e) => console.error("[documents] seed refusal audit write failed:", (e as Error).message));
+  throw new DocError("create document is not available while acting as another user: it copies their private claims; ask them to run it", 403);
+}
+
 export async function seedFromIdea(db: Db, reg: RegistryReader, ideaId: string, who: Identity, opts: { folder?: string } = {}) {
+  await refuseSeedWhileActingAs(db, who);
   if (!(await readIdea(db, ideaId, who, who.sub))) throw new DocError("no idea with this id", 404); // another user's idea answers like none
   const made: { path?: string } = {};
   try {

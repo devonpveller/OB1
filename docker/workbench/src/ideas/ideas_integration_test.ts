@@ -729,6 +729,38 @@ t("I16 (rw-report-isolation + rw-private-report-claims): an idea's research repo
   assert((a.json.produced.claims as any[]).some((x) => x.id === claim), "the idea's produced claims list the claim");
 });
 
+t("I16b (rw-claim-actas-trail, F2): after a sever, /trail names no private claim id to B or the lane - in any letter case, in no nested field; the entry itself and the sever's count are unchanged", async () => {
+  const tag = rnd();
+  const mk = { report: `SevReport${tag}`, title: `SevTitle${tag}`, prose: `SevProse${tag}`, key: `rk-sev-${tag}`, word: `sevclaimword${tag}` };
+  const ideaId = await captured(sub(A), `sever idea ${tag}`);
+  const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type) VALUES ($1, $2, 'document') RETURNING id::text AS id`,
+    [`SevSource${tag}`, `sever source body ${tag}`]))[0].id;
+  // the private claim, edged to the source we will sever: the claim row is the one plantIdeaReport files, its edge moved onto src
+  const { claim } = await plantIdeaReport(sub(A), ideaId, mk);
+  await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [claim, src]).catch(async () => {
+    await sql(`SELECT public.private_report_claim_edge($1::uuid, $2::uuid, 'states', 1.0)`, [claim, src]);
+  });
+  assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "to sever", by: "tester" })).status, 200);
+  const sev = await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
+  assertEquals(sev.status, 200, sev.text);
+  // non-vacuous: the trail event itself names the claim (the leak this closes)
+  const ev = await sql<{ d: string }>(`SELECT detail::text AS d FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [src]);
+  assert(ev.length >= 1 && ev.some((r) => r.d.includes(claim)), "the stored severed event names the private claim id");
+  const LANE: Record<string, string> = {};
+  for (const [who, h] of [["B", B], ["lane", LANE], ["A header identity", A]] as const) {
+    for (const path of [`/workbench/contract/trail?source_id=${src}&limit=50`, `/workbench/contract/trail?limit=500`]) {
+      const r = await call("GET", path, undefined, h);
+      assertEquals(r.status, 200, `${who} ${path}: ${r.text}`);
+      assert(!r.text.toLowerCase().includes(claim.toLowerCase()), `${who} ${path}: the private claim id is absent`);
+      if (path.includes("source_id")) {
+        const sevd = (r.json.entries as any[]).filter((e) => e.kind === "severed");
+        assert(sevd.length >= 1, `${who}: the severed entry is still on the trail`);
+        assertEquals(sevd.map((e) => e.context.claims), sevd.map(() => []), `${who}: its claims list holds no private claim`);
+      }
+    }
+  }
+});
+
 t("I17 (rw-report-isolation): a non-idea research report is still a shared source, exactly as before - every user follows its claims to it", async () => {
   const tag = rnd();
   const job = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, finished_at) VALUES ('done', 'manual', 'shared research', now()) RETURNING id::text AS id`))[0].id;
