@@ -739,6 +739,9 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   assertEquals((await sql(`SELECT 1 FROM public.research_prompts WHERE job_id = $1`, [ownerless])).length, 0, "no prompt row");
   assertEquals((await cardsOf(pr)).get(ownerless)?.can_act, true, "the default subject acts on an ownerless root");
   assertEquals((await cardsOf(bo)).get(ownerless)?.can_act, false, "...and nobody else does");
+  // leave no promptless root behind for the later migration probe and the isolation sweeps (a lab-only cleanup of this case's own row)
+  await sql(`DELETE FROM public.research_job_events WHERE job_id = $1`, [ownerless]);
+  await sql(`DELETE FROM public.research_jobs WHERE id = $1`, [ownerless]);
 } });
 
 Deno.test({ name: "S18 rw-research-run-steer, option A: a run formed from another person's idea or document is 'no session with this id' to everyone but its owner; shared research stays open", ...opts, fn: async () => {

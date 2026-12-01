@@ -853,7 +853,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assert(bHeldJobs.json.jobs?.some((j: any) => j.id === bHeld && j.detail?.title === M.heldTitle), `B still lists its own held source: ${bHeldJobs.status}`);
   const trashedStill = await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false);
   const bTrail = await wb("GET", "/workbench/documents/trail", undefined, B);
-  if (!trashedStill || bTrail.json.total !== 0) console.log(`sweep DIAG: B's trashed file present=${trashedStill}; B's trail total=${bTrail.json.total}: ${bTrail.text.slice(0, 600)}`);
+  if (!trashedStill || bTrail.json.total !== 0) console.log(`sweep: DIAG B's trashed file present=${trashedStill}; B's trail total=${bTrail.json.total}: ${bTrail.text.slice(0, 600)}`);
   assert(trashedStill, "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
   assertEquals(bTrail.json.total, 0, "nothing of B's was removed: B's trail is empty");
   assertEquals((await wb("GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`, undefined, B)).status, 200);
