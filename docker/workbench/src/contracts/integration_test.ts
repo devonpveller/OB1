@@ -208,11 +208,19 @@ t("an erased source resolves to a tombstone (URL, reason type, note, batch run i
   });
   assertEquals(e.status, 200);
   const tb = e.json.tombstone;
-  assertEquals([tb.url, tb.reason_type, tb.note, tb.batch_run_id, tb.eraser_kind, tb.eraser_run_id],
-    [url, "credibility", "low credibility", "batch-7", "automation", "run-7"]);
+  // rw-hidden-source-reads (operator 2026-11-30): the automation's erase goes out under a SERVICE key, and a service is not an admin: the
+  // erased source's URL and title are not read back to it (title and url null); everything else the erase records is unchanged
+  assertEquals([tb.url, tb.title, tb.reason_type, tb.note, tb.batch_run_id, tb.eraser_kind, tb.eraser_run_id],
+    [null, null, "credibility", "low credibility", "batch-7", "automation", "run-7"]);
   assert(tb.fingerprint && tb.fingerprint.length === 64);
+  // the admin (the single-user default identity) still reads the URL; the service reads none
   const ref = await call("GET", `/references/${s}`);
   assertEquals([ref.status, ref.json.state, ref.json.tombstone.url], [200, "erased", url]);
+  const svcRef = await front!.request(`${B}/references/${s}`, { headers: { "x-brain-key": SERVICE_KEY } });
+  const svcJson = await svcRef.json();
+  assertEquals([svcRef.status, svcJson.state, svcJson.tombstone.url, svcJson.tombstone.title, svcJson.tombstone.reason_type], [200, "erased", null, null, "credibility"]);
+  const adminTomb = await call("GET", `/tombstones/${tb.id}`);
+  assertEquals([adminTomb.status, adminTomb.json.url], [200, url]);
   // every door: the sources gate refuses the URL (find_or_create_source is how the doors insert)
   let refused = "";
   try {
