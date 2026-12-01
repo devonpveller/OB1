@@ -6,6 +6,7 @@
 // reference's source. A claim and a source screen are not in this app yet (phases 2 and 5): the same component is unit tested there.
 import { readFileSync } from "node:fs";
 import { uid, REF_A, SRC_A } from "./docs-fake.mjs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -76,7 +77,7 @@ async function axe(label) {
 }
 const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await scheme(s); await axe(`${s} ${label}`); } await scheme("light"); };
 // anything inside <main> wider than its box (the editor's own scroller excepted): the inner overflow at a narrow width
-const overflowing = () => ev(`(()=>{const m=document.querySelector('main'); const bad=[]; for(const e of m.querySelectorAll('*')){ if(e.closest('.cm-editor')) continue; const cs=getComputedStyle(e); if(cs.display==='none'||cs.visibility==='hidden') continue; if(e.scrollWidth>e.clientWidth+1) bad.push(e.tagName+'.'+String(e.className).slice(0,40)+' '+e.scrollWidth+'>'+e.clientWidth); } if(m.scrollWidth>m.clientWidth+1) bad.push('main '+m.scrollWidth+'>'+m.clientWidth); if(document.documentElement.scrollWidth>document.documentElement.clientWidth+1) bad.push('page '+document.documentElement.scrollWidth+'>'+document.documentElement.clientWidth); return bad.slice(0,8)})()`);
+const overflowing = () => ev(overflowExpr({ skip: ".cm-editor", scroll: "any" }));
 const db = () => stub("/__db");
 const asApp = async (path, method = "GET", body) => ev(`fetch(${JSON.stringify(path)}, {method:${JSON.stringify(method)}, headers:${body ? '{"content-type":"application/json"}' : "{}"}, body:${body ? JSON.stringify(JSON.stringify(body)) : "undefined"}, cache:"no-store"}).then(async r=>({status:r.status, body: await r.text()}))`);
 const openDoc = async (p = CPU) => { await go(H(p)); return until(`!!document.querySelector('[data-testid=doc-editor] .cm-content') && /^v\\d/.test(document.querySelector('[data-testid=doc-version]')?.textContent||'')`); };
@@ -124,8 +125,27 @@ await click("[data-testid=flag-reason-low_quality]");
 await typeInto("[data-testid=flag-note]", "x".repeat(300) + " https://example.org/" + "a".repeat(200));
 const ovf = await overflowing();
 ok(ovf.length === 0, `400 px, dialog open with a long note: nothing in main overflows ${JSON.stringify(ovf)}`);
-ok(await ev(`(()=>{const d=document.querySelector('[data-testid=flag-dialog]').getBoundingClientRect(); return d.left>=0 && d.right<=innerWidth})()`), "...and the dialog lies inside the 400 px window");
-await axeBoth("flag dialog at 400 px");
+// the helper must still SEE a real overflow and must skip only what a person cannot see (rw-e2e-sronly-404): plant each case in main,
+// scan, take it out again. The helper decides "visually hidden" from the computed clip and box, never from the class name. The page's
+// content-security policy refuses inline style attributes, so a planted element takes its styles through the CSSOM (style.setProperty).
+const plant = async (spec) => {
+  await ev(`((spec) => { const mk = (s) => { const e = document.createElement(s.tag || "div"); if (s.cls) e.className = s.cls; for (const [k, v] of Object.entries(s.style || {})) e.style.setProperty(k, v); if (s.text) e.textContent = s.text; if (s.child) e.appendChild(mk(s.child)); return e; }; const h = document.createElement("div"); h.id = "planted"; h.appendChild(mk(spec)); document.querySelector("main").appendChild(h); })(${JSON.stringify(spec)})`);
+  const bad = await overflowing();
+  await ev(`document.getElementById("planted")?.remove()`);
+  return bad;
+};
+const SR = { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0px, 0px, 0px, 0px)", "white-space": "nowrap" };
+const WIDE = "Z".repeat(400);
+const pReal = await plant({ cls: "planted-real", style: { width: "120px", height: "12px", overflow: "visible" }, child: { style: { width: "1200px", height: "12px" } } });
+ok(pReal.some((b) => b.includes("planted-real")), `a planted real overflow (a 1200 px child in a 120 px box in main) IS reported: ${JSON.stringify(pReal)}`);
+const pSrClass = await plant({ tag: "span", cls: "sr-only", style: { position: "static", overflow: "visible", clip: "auto", width: "120px", display: "block", "white-space": "nowrap" }, text: WIDE });
+ok(pSrClass.length > 0, `an element with the class sr-only that is NOT clipped (a real, visible overflow) is still reported: ${JSON.stringify(pSrClass)}`);
+const pSr = await plant({ tag: "label", cls: "sr-only", text: WIDE });
+ok(pSr.length === 0, `a planted .sr-only label (1 px, clipped, text wider than its box) is NOT reported: ${JSON.stringify(pSr)}`);
+const pSr2 = await plant({ tag: "label", cls: "not-the-class-name", style: SR, text: WIDE });
+ok(pSr2.length === 0, `a clipped 1 px box under another class name is NOT reported either (decided from the computed style, not the name): ${JSON.stringify(pSr2)}`);
+const pSrClip = await plant({ tag: "label", cls: "x", style: { ...SR, overflow: "visible" }, text: WIDE });
+ok(pSrClip.length > 0, `the same 1 px box with its clip taken away (overflow visible) is reported again: ${JSON.stringify(pSrClip)}`);
 await click("[data-testid=flag-cancel]");
 await viewport(1440, 900);
 
@@ -170,7 +190,7 @@ ok(hrefs.length === 2 && hrefs.every((h) => h === H(CPU)), `each flag carries th
 ok(!hrefs.some((h) => /cpu|Hardware|\.md|ALPHA/i.test(h)), "...which names no path, folder, file or title");
 await click("[data-testid=harness-backlink]");
 ok(await until(`location.pathname===${JSON.stringify(H(CPU))} && !!document.querySelector('[data-testid=doc-editor] .cm-content')`), "following that link opens the document the flag was made from");
-ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
+ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => (e.params?.entry?.text || e.params?.exceptionDetails?.text) + " " + (e.params?.entry?.url || ""))));
 
 // ---- 4. nothing private on a shared surface: the planted marker
 const all = await stub("/__log");

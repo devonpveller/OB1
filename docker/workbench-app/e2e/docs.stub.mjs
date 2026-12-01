@@ -6,9 +6,15 @@
 //   GET  /__db                 the fake's documents (path, owner, history, raw file once saved), trail and queued research, for the driver's checks
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
+import { createGapsFake } from "./gaps-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createFake();
+// The document screen mounts the References and Coverage tabs, which read three routes on every open: the pending references,
+// the document's references and its gaps. gaps-fake.mjs answers them with nothing planted (empty), with the server's shapes and
+// its 400/404 rules; without them the editor e2e's console held three 404s (rw-e2e-sronly-404).
+const ownsDoc = (who, path) => { const d = fake.db().docs.get(path); return !!d && d.owner === who.sub; };
+const gaps = createGapsFake({ ownsDocument: ownsDoc, isListed: ownsDoc });
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
@@ -26,7 +32,7 @@ http.createServer((req, res) => {
       const db = fake.db();
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research });
     }
-    if (p === "/__reset") { fake.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); gaps.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     const m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, body: raw });
@@ -54,6 +60,9 @@ http.createServer((req, res) => {
     // the lifecycle routes take JSON only (documents_lifecycle.ts jsonOnly)
     if (["/workbench/documents/unarchive", "/workbench/documents/delete-forever", "/workbench/documents/empty-trash"].includes(p)
       && !/^application\/json/.test(req.headers["content-type"] || "")) return json({ error: "this route takes application/json" }, 415);
+    const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
+      || (p === "/workbench/documents/references" && req.method === "GET");
+    if (gapsRoute) { const g = gaps.handle(me, req.method, req.url, body); if (g) return json(g.body, g.status); }
     const r = fake.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status);
     json({ error: "not found" }, 404);

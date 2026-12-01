@@ -5,6 +5,7 @@
 // "A second tab" is the driver writing the same file straight at the stub (the same route and the same if_match rule).
 import { readFileSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -85,7 +86,7 @@ ok(/^Documents \/ Hardware \/$/.test(await ev(`document.querySelector('[data-tes
 ok(/^v1 · saved 2 h ago$/.test(await version()), `the indicator: ${await version()}`);
 ok((await ev(SEL_TEXT)).trim() === "ALPHA body of the CPU plan.\nSecond line.", "the body is in the box (the front matter is not)");
 ok(await ev(`document.querySelector('h1').textContent`) === "ALPHA Upgrading the CPU", "the title is the heading");
-ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
+ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => (e.params?.entry?.text || e.params?.exceptionDetails?.text) + " " + (e.params?.entry?.url || ""))));
 ok(reqs().every((r) => r.url.startsWith(origin + "/")), "every request same-origin");
 ok((await stub("/__log")).every((x) => x.keyOk), "every request reached the stub with the door key (injected server-side)");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} document screen (editor)`); }
@@ -152,13 +153,16 @@ ok(await until(`!document.querySelector('[data-testid=source-drawer]')`), "Esc c
 // ---- 6. the In this doc tabs
 const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`));
 ok(JSON.stringify(names) === JSON.stringify(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]), `seven tabs: ${names}`);
-let allSoon = true;
+// what each tab really renders today: References and Coverage are built (their own panel, no placeholder); the others say
+// plainly they are not built yet. No tab shows an alert or a blank (rw-e2e-sronly-404: this once asserted "not built yet" for all seven)
+const BUILT = { References: "refs-tab", Coverage: "cov-panel" };
+const tabSeen = {};
 for (const t of names) {
   await click(`[data-testid=dtab-${t.toLowerCase()}]`);
-  const c = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent,a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length})`));
-  if (!(c.p.includes(`${t} is not built yet`) && c.a === 0)) allSoon = false;
+  tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\./.test(document.querySelector('[role=tabpanel]').textContent),real:${JSON.stringify(BUILT[t] ?? null)}?!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t] ?? "none"}]'):null,a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length})`));
 }
-ok(allSoon, "every tab renders a 'not built yet' placeholder, never an error");
+const truth = names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && (BUILT[t] ? tabSeen[t].real === true && !tabSeen[t].soon : tabSeen[t].soon && tabSeen[t].p.includes(`${t} is not built yet`)));
+ok(truth, `each tab renders what it is today: ${Object.keys(BUILT).join(" and ")} their own panel, the rest "<tab> is not built yet", never an alert or a blank: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, BUILT[t] ? tabSeen[t].real : tabSeen[t].soon])))}`);
 await ev(`document.querySelector('[data-testid=dtab-references]').click(); document.querySelector('[data-testid=dtab-references]').focus()`);
 await key("ArrowRight"); await key("End");
 ok(await ev(`document.activeElement.textContent`) === "Export" && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowRight and End move between the tabs");
@@ -231,8 +235,8 @@ for (const w of [800, 400]) {
   { const b = await fileOf(); await putOther(CPU, `---\ntitle: "ALPHA Upgrading the CPU"\n---\nThe board supports it [@ref:${REF_A}] as stated, with a long unbroken word ${"x".repeat(80)}.`, b.hash); }
   await openDoc();
   const probe = async (label) => {
-    const o = JSON.parse(await ev(`JSON.stringify({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,wide:[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.right>document.documentElement.clientWidth+1&&getComputedStyle(e).position!=='absolute'&&!e.closest('.sr-only')}).slice(0,6).map(e=>(e.dataset.testid||e.className||e.tagName)+':'+Math.round(e.getBoundingClientRect().right))})`));
-    ok(o.sw <= o.cw && o.wide.length === 0, `at ${w}px ${label}: no horizontal page scroll (${o.sw}/${o.cw}) and no element past the edge` + (o.wide.length ? " " + JSON.stringify(o.wide) : ""));
+    const o = await ev(overflowExpr({ root: "body", scroll: false, edge: "right" })); // computed-style visually-hidden skip, shared with the other e2e runs
+    ok(o.length === 0, `at ${w}px ${label}: no horizontal page scroll and no element past the edge` + (o.length ? " " + JSON.stringify(o) : ""));
   };
   await probe("the editor");
   await axe(`light editor at ${w}px`);

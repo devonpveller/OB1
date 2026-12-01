@@ -10,6 +10,7 @@
 import http from "node:http";
 import { createFake, PEOPLE, REF_A, REF_B, uid } from "./docs-fake.mjs";
 import { createFlagsFake, ITEMS } from "./flags-fake.mjs";
+import { createGapsFake } from "./gaps-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const docs = createFake();
@@ -26,6 +27,10 @@ The board [@ref:${REF_A}] as stated.` });
 };
 plant();
 const flags = createFlagsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub });
+// The document screen's References and Coverage tabs read three routes on every open (the pending references, the document's
+// references, its gaps): gaps-fake.mjs answers them with nothing planted. Without them the run's console held three 404s (rw-e2e-sronly-404).
+const ownsDoc = (who, path) => docs.db().docs.get(path)?.owner === who.sub;
+const gaps = createGapsFake({ ownsDocument: ownsDoc, isListed: ownsDoc });
 let mode = "alice";
 let behave = "ok";
 let log = [];
@@ -43,7 +48,7 @@ http.createServer((req, res) => {
     if (p === "/__db") {
       return json({ flags: flags.rows(), items: ITEMS, docs: [...docs.db().docs].map(([path, d]) => ({ path, owner: d.owner, raw: d.raw ?? null, history: d.history })), refs: [...docs.db().refs] });
     }
-    if (p === "/__reset") { docs.reset(); plant(); flags.reset(); flags.setAdmins([]); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; behave = "ok"; return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); plant(); gaps.reset(); flags.reset(); flags.setAdmins([]); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; behave = "ok"; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__admin\/(\w+)$/.exec(p);
@@ -78,6 +83,9 @@ http.createServer((req, res) => {
       if (behave === "fail") { behave = "ok"; return json({ error: "internal" }, 500); }
       if (behave === "slow") { behave = "ok"; const r = flags.handle(me, req.method, req.url, body); await new Promise((x) => setTimeout(x, 3000)); return json(r.body, r.status); }
     }
+    const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
+      || (p === "/workbench/documents/references" && req.method === "GET");
+    if (gapsRoute) { const g = gaps.handle(me, req.method, req.url, body); if (g) return json(g.body, g.status); }
     const fr = flags.handle(me, req.method, req.url, body);
     if (fr) return json(fr.body, fr.status);
     const r = docs.handle(mode, req.method, req.url, body);
