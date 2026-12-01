@@ -819,12 +819,21 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
-  // cited_by is the caller's own: B's planted document cites FX_ACTIVE (A has none), so A reads 0 and B at least 1
+  // cited_by is the caller's own (it counts only the caller's own non-trash documents that cite the source). A's expected count is
+  // NOT assumed 0: in the workspace lab A is the default subject, whose earlier suites' documents cite the fixture source. The DB
+  // says how many non-trash documents cite it per owner: B reads exactly B's count, and A may read at most the count of documents NOT
+  // owned by B (so A can never be shown B's citations; where A owns none, as in the sessions lab, that bound is 0).
   {
     const sp = `/workbench/contract/search?q=fixture`;
     const ca = citedByOf((await wb("GET", sp)).json, "source", FX_ACTIVE), cb = citedByOf((await wb("GET", sp, undefined, B)).json, "source", FX_ACTIVE);
-    if (ca !== 0) sharedDiffs.push(`${sp}: cited_by for the fixture source as user A is ${ca} (want 0: A has no document citing it)`);
-    if (cb === null || cb < 1) sharedDiffs.push(`${sp}: cited_by for the fixture source as user B is ${cb} (want at least 1: B's own document cites it)`);
+    const [cnt] = await sql<{ b: number; other: number }>(
+      `SELECT count(DISTINCT l.path) FILTER (WHERE l.owner_sub = $2)::int AS b, count(DISTINCT l.path) FILTER (WHERE l.owner_sub IS DISTINCT FROM $2)::int AS other
+         FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk
+        WHERE lk ->> 'kind' = 'source' AND lk ->> 'id' = $1 AND l.path !~ '^documents/([^./][^/]*/)?[.]trash/'`, [FX_ACTIVE, bSub]);
+    const info = `A reads ${ca}, B reads ${cb}; documents citing it in the DB: B's ${cnt.b}, not B's ${cnt.other}`;
+    console.log(`sweep: cited_by for the fixture source: ${info}`);
+    if (ca === null || ca > cnt.other) sharedDiffs.push(`${sp}: cited_by for the fixture source as user A is ${ca} (want 0..${cnt.other}: only documents not B's) [${info}]`);
+    if (cb === null || cb < 1 || cb !== cnt.b) sharedDiffs.push(`${sp}: cited_by for the fixture source as user B is ${cb} (want ${cnt.b}, at least 1: B's own documents cite it) [${info}]`);
   }
   assertEquals((await wb("GET", `/workbench/contract/search?q=fixture`)).status, 200, "shared search answers");
   // rw-boundary-core: a derived job's question is public - A reads it on its session (the positive control of the
