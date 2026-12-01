@@ -13,6 +13,18 @@
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
 import { parseDocument } from "./grammar.ts";
+// diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ
+const firstJsonDiff = (ta: string, tb: string): string => {
+  // deno-lint-ignore no-explicit-any
+  const walk = (a: any, b: any, path: string): string => {
+    if (JSON.stringify(a) === JSON.stringify(b)) return "";
+    if (a && b && typeof a === "object" && typeof b === "object") {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = walk(a[k], b[k], `${path}.${k}`); if (d) return d; }
+    }
+    return `${path}: ${JSON.stringify(a)?.slice(0, 120)} vs ${JSON.stringify(b)?.slice(0, 120)}`;
+  };
+  try { return walk(JSON.parse(ta), JSON.parse(tb), "$"); } catch { return "(not json)"; }
+};
 
 const BASE = (Deno.env.get("DOCS_TEST_BASE") ?? "").replace(/\/+$/, "");
 const KEY = Deno.env.get("DOCS_TEST_KEY") ?? "";

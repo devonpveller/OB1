@@ -321,7 +321,7 @@ try {
   $door = if ($Red) { Start-LabRestDoor -Db $db -Pw $pw -Legacy } else { Start-LabRestDoor -Db $db -Pw $pw }
   $viewerRestToken = if ($door.Tokens.ContainsKey('VIEWER')) { $door.Tokens['VIEWER'] } else { '' }
   $null = Run-Detached "$P-rs" @('-e', "DB_HOST=$db", '-e', 'DB_USER=ob_app_memory', '-e', "DB_PASSWORD=$appPw", '-e', "MCP_ACCESS_KEY=$key",
-      '-e', "RESEARCH_CALLERS=owui-tool=owui:$kOwui;agent-org=mattermost:$kAo;digest=notebook:$kNb;workspace=workspace:$wsKey", '-e', "WORKSPACE_DEFAULT_SUB=$profSub",
+      '-e', "RESEARCH_CALLERS=owui-tool=owui:$kOwui;agent-org=mattermost:$kAo;digest=notebook:$kNb;workspace=workspace:$wsKey", '-e', "WORKSPACE_DEFAULT_SUB=$profSub", '-e', 'RESEARCH_SERVICE_CALLERS=agent-org',
       '-e', 'CHAT_API_BASE=http://stub-gateway:8080/v1', '-e', 'EMBEDDING_API_BASE=http://stub-gateway:8080/v1',
       '-e', 'CURATOR_URL=http://unreachable.invalid', '-e', 'SEARCH_API_BASE=http://unreachable.invalid',
       '-e', 'BOUNDARY_PROPOSE_TIMEOUT_MS=4000', $rsTag)

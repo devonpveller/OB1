@@ -117,6 +117,20 @@ async function call(base: string, method: string, path: string, body?: unknown, 
 
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
+// diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ, so a "reads differently" failure names the field
+// deno-lint-ignore no-explicit-any
+const firstJsonDiff = (ta: string, tb: string): string => {
+  // deno-lint-ignore no-explicit-any
+  const walk = (a: any, b: any, path: string): string => {
+    if (JSON.stringify(a) === JSON.stringify(b)) return "";
+    if (a && b && typeof a === "object" && typeof b === "object") {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = walk(a[k], b[k], `${path}.${k}`); if (d) return d; }
+    }
+    return `${path}: ${JSON.stringify(a)?.slice(0, 120)} vs ${JSON.stringify(b)?.slice(0, 120)}`;
+  };
+  try { return walk(JSON.parse(ta), JSON.parse(tb), "$"); } catch { return "(not json)"; }
+};
+
 Deno.test({ name: "isolation sweep: as user A, every route the app registers shows nothing of user B's private context", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const B: Record<string, string> = OIDC ? await signIn(OIDC_B) : { [SUB_HEADER]: `sweep-bee-${rnd()}` };
   const bSub = OIDC ? (Deno.env.get("SWEEP_USER_B_SUB") ?? "") : B[SUB_HEADER];
@@ -816,7 +830,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       const privOnly = new Set((await sql<{ id: string }>(
         `SELECT c.id::text AS id FROM public.claims c WHERE c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`)).map((x) => `claim:${x.id}`));
       const ra = rows(a.json).filter((x: string) => !privOnly.has(x)), rb = rows(b.json).filter((x: string) => !privOnly.has(x));
-      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))})`);
+      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(a.text, b.text)})`);
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);

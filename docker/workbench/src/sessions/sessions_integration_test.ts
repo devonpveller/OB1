@@ -342,7 +342,8 @@ Deno.test({ name: "S6 an idea's session names the idea and links to its refinery
   // the link's target: the idea's refinery, whose room the refinery panel shows (focus: room)
   const idea = (await a.req("GET", `${C}/ideas/${L.idea}`)).json;
   assertEquals(idea.id, L.idea);
-  assertEquals([idea.room?.location, idea.refinery?.members?.room], ["mattermost:thread:mm-room-p4b", "mm-room-p4b"]);
+  // the idea API's room: state, room_id, thread_root and the inlet it names (there is no `location`)
+  assertEquals([idea.room?.inlet, idea.room?.thread_root], ["mattermost:thread:mm-room-p4b", "mm-room-p4b"]);
   assertEquals(idea.refinery.members.sessions.includes(L.jobs.idea), true, "the idea lists the session it triggered");
   // 320's trigger: the idea's session is its owner's (not the default subject's), so alice may steer it
   const own = await sql<{ owner_sub: string; actor_sub: string }>(`SELECT owner_sub, actor_sub FROM public.research_prompts WHERE job_id = $1`, [L.jobs.idea]);
@@ -730,7 +731,10 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   // an ordinary prompt-owned run behaves as before; the default subject still acts on an ownerless root
   assertEquals((await cardsOf(bo)).get(L.jobs.owui)?.can_act, false);
   assertEquals((await cardsOf(a)).get(L.jobs.owui)?.can_act, true, "an ordinary prompt-owned run behaves as before");
-  assertEquals((await cardsOf(pr)).get(L.jobs.manual)?.can_act, true, "the default subject acts on an ownerless root");
+  // a FRESH ownerless root (the shared key, no prompt row): L.jobs.manual was cancelled by S8, so it is no longer a running card
+  const ownerless = await submit(K.shared, { query: `OwnerlessRoot${rnd()}` });
+  assertEquals((await cardsOf(pr)).get(ownerless)?.can_act, true, "the default subject acts on an ownerless root");
+  assertEquals((await cardsOf(bo)).get(ownerless)?.can_act, false, "...and nobody else does");
 } });
 
 Deno.test({ name: "S18 rw-research-run-steer, option A: a run formed from another person's idea or document is 'no session with this id' to everyone but its owner; shared research stays open", ...opts, fn: async () => {
