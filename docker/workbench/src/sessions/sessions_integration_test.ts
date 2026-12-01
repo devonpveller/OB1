@@ -731,8 +731,12 @@ Deno.test({ name: "S17 rw-research-run-steer: the person who started a run steer
   // an ordinary prompt-owned run behaves as before; the default subject still acts on an ownerless root
   assertEquals((await cardsOf(bo)).get(L.jobs.owui)?.can_act, false);
   assertEquals((await cardsOf(a)).get(L.jobs.owui)?.can_act, true, "an ordinary prompt-owned run behaves as before");
-  // a FRESH ownerless root (the shared key, no prompt row): L.jobs.manual was cancelled by S8, so it is no longer a running card
-  const ownerless = await submit(K.shared, { query: `OwnerlessRoot${rnd()}` });
+  // an OWNERLESS root: no prompt row at all (a job the shared key submits gets a service: prompt row, so it is not ownerless; S8 also
+  // cancelled L.jobs.manual). Planted as the legacy rows were: a root with no research_prompts row.
+  const ownerless = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, caller, started_at)
+    VALUES ('running', 'manual', $1, 'lab', now()) RETURNING id::text AS id`, [`OwnerlessRoot${rnd()}`]))[0].id;
+  await plantEvents(ownerless, 1);
+  assertEquals((await sql(`SELECT 1 FROM public.research_prompts WHERE job_id = $1`, [ownerless])).length, 0, "no prompt row");
   assertEquals((await cardsOf(pr)).get(ownerless)?.can_act, true, "the default subject acts on an ownerless root");
   assertEquals((await cardsOf(bo)).get(ownerless)?.can_act, false, "...and nobody else does");
 } });

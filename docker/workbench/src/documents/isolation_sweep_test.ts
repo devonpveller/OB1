@@ -119,6 +119,10 @@ const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
 // diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ, so a "reads differently" failure names the field
 // deno-lint-ignore no-explicit-any
+// cited_by is the one per-viewer field of a search row: the count of the CALLER'S OWN documents citing the source (contracts/repo/knowledge.ts,
+// "Every field is shared knowledge EXCEPT cited_by"). It differs between two users by design, so the shared-knowledge comparison drops it; every
+// other field must still read alike, and the sweep's privacy walk (hits on B's markers) is untouched.
+const stripCitedBy = (t: string): string => t.replace(/"cited_by"\s*:\s*(null|\d+)/g, '"cited_by":_');
 const firstJsonDiff = (ta: string, tb: string): string => {
   // deno-lint-ignore no-explicit-any
   const walk = (a: any, b: any, path: string): string => {
@@ -820,7 +824,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const a = await wb("GET", p);
     const b = await wb("GET", p, undefined, B);
     if (a.status !== b.status) sharedDiffs.push(`${p}: status ${a.status} vs ${b.status}`);
-    else if (a.text !== b.text) {
+    else if (stripCitedBy(a.text) !== stripCitedBy(b.text)) {
       // deno-lint-ignore no-explicit-any
       const rows = (t: any) => (Array.isArray(t?.results) ? t.results : Array.isArray(t?.sources) ? t.sources : []).map((r: any) => `${r.kind ?? ""}:${r.id ?? r.slug ?? ""}`);
       // rw-private-claim-reads: a PRIVATE-ONLY claim (marked, no shared synthesis: slot 570's definition) is not shared knowledge - its owner
@@ -830,7 +834,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       const privOnly = new Set((await sql<{ id: string }>(
         `SELECT c.id::text AS id FROM public.claims c WHERE c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`)).map((x) => `claim:${x.id}`));
       const ra = rows(a.json).filter((x: string) => !privOnly.has(x)), rb = rows(b.json).filter((x: string) => !privOnly.has(x));
-      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(a.text, b.text)})`);
+      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(stripCitedBy(a.text), stripCitedBy(b.text))})`);
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
