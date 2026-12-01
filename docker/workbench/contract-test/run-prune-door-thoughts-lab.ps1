@@ -15,7 +15,7 @@
 #   C  the file run twice keeps the grant, the function and the policy (it lives in the map, not in a hand GRANT).
 #   D  every OTHER door role's role_table_grants, pg_policies and function EXECUTE are identical before and after; the
 #      prune role's own difference is exactly: SELECT on thoughts, EXECUTE on rest_prune_thought_ok, one policy.
-#   E  mutation: drop the policy and the delete answers 42501 again; put it back (a re-run) and it succeeds.
+#   E  mutation: drop the policy and the delete is red again (refused, or - the SELECT grant stays - the entity touch silently stops); put it back (a re-run) and it succeeds.
 # Exit 0 = every check passed.
 param(
   [string]$Id = 'wt-rw-prune-door-thoughts',
@@ -87,12 +87,14 @@ function PsqlFile([string]$path) {
 # the delete the nightly prune makes, as the prune role, through the view, in a transaction that is rolled back (so the
 # row stays for the next case). The entity's updated_at is set back to year 2000 first; "touched" = it moved.
 $delSql = @'
+SELECT v AS pid FROM lab.seed WHERE k = 'prune_linked_id' \gset
+SELECT v AS eid FROM lab.seed WHERE k = 'entity_id' \gset
 BEGIN;
-UPDATE public.entities SET updated_at = '2000-01-01' WHERE id = (SELECT v::bigint FROM lab.seed WHERE k = 'entity_id');
+UPDATE public.entities SET updated_at = '2000-01-01' WHERE id = :eid;
 SET LOCAL ROLE ob_rest_gmail_prune;
-DELETE FROM public.inlet_connection_mail WHERE inlet_connection = 'gmail' AND id = (SELECT v::bigint FROM lab.seed WHERE k = 'prune_linked_id');
+DELETE FROM public.inlet_connection_mail WHERE inlet_connection = 'gmail' AND id = :pid;
 RESET ROLE;
-SELECT 'touched=' || ((SELECT updated_at FROM public.entities WHERE id = (SELECT v::bigint FROM lab.seed WHERE k = 'entity_id')) > '2001-01-01')::text;
+SELECT 'touched=' || ((SELECT updated_at FROM public.entities WHERE id = :eid) > '2001-01-01')::text;
 ROLLBACK;
 '@
 
@@ -138,8 +140,11 @@ BEGIN
   INSERT INTO lab.seed VALUES ('prune_linked_id', t::text);
   -- what the role must NOT read: another user's mail (same connection id), a vault-connection note, a gmail thought on the
   -- personal plane, and (already seeded) an ops thought and a personal thought of the operator
+  -- slot 470's guard refuses a row whose owner is not its connection's owner, so this one is planted with the table's user triggers off (lab only)
+  ALTER TABLE public.thoughts DISABLE TRIGGER USER;
   INSERT INTO public.thoughts (content, metadata, exposure, user_id)
     VALUES ('lab other users mail', '{"source":"gmail","gmail_id":"lab-gmail-other","email_date":"2001-01-01","exposure":"ops","inlet_connection":"gmail","gmail_labels":["brain/keep-short-term"]}', 'ops', 'lab-other');
+  ALTER TABLE public.thoughts ENABLE TRIGGER USER;
   INSERT INTO public.thoughts (content, metadata, exposure, user_id)
     VALUES ('lab a vault note', '{"source":"obsidian","exposure":"ops","inlet_connection":"vault"}', 'ops', 'lab-operator');
   INSERT INTO public.thoughts (content, metadata, exposure, user_id)
@@ -215,7 +220,7 @@ ORDER BY 1;
   Write-Host '[A] GREEN: this tree'
   $green = PsqlText $delSql
   Save 'green-delete.txt' $green
-  Check ($green -match 'DELETE 1|touched=true' -and $green -match 'touched=true' -and $green -notmatch 'ERROR|42501') "GREEN: the prune's delete succeeds and the entity touch ran: $(($green -split "`n") -join ' / ')"
+  Check ( $green -match 'touched=true' -and $green -notmatch 'ERROR|42501') "GREEN: the prune's delete succeeds and the entity touch ran: $(($green -split "`n") -join ' / ')"
 
   # ---------------------------------------------------------------- B the read bound (counts only)
   Write-Host '[B] the read bound (counts)'
@@ -251,7 +256,8 @@ ROLLBACK;
   $null = PsqlText 'DROP POLICY rest_door_prune_thoughts_inlet_mail ON public.thoughts'
   $mut = PsqlText $delSql
   Save 'mutation-delete.txt' $mut
-  Check ($mut -match '42501|permission denied for table thoughts|row-level|ERROR') "[E] without the policy the delete is refused again: $(($mut -split "`n" | Select-Object -First 1))"
+  # the SELECT grant stays, so RLS (no policy) hides every thought: the delete itself goes through but the entity touch finds nothing
+  Check (($mut -match 'ERROR|42501') -or ($mut -match 'touched=false')) "[E] without the policy the fix is gone (refused, or the entity touch no longer runs): $(($mut -split "`n" | Select-Object -First 1))"
   $mutN = (PsqlText "BEGIN; SET LOCAL ROLE ob_rest_gmail_prune; SELECT 'n=' || count(*) FROM public.thoughts; ROLLBACK;").Trim()
   Check ($mutN -match 'n=0') "[E] and the role then reads 0 thoughts ($mutN)"
   $o3 = PsqlFile $newFile
