@@ -24,6 +24,7 @@ function setup(remoteChange) {
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
   sh(d, "init", "-q", "-b", "main"); sh(d, "config", "core.autocrlf", "false");
   sh(d, "config", "gc.auto", "0"); sh(d, "config", "maintenance.auto", "false");
+  sh(d, "config", "user.name", "lab"); sh(d, "config", "user.email", "lab@lab.local"); // gitFor() runs git without the -c identity of sh(): a clean container has none
   put(d, "documents/k1/doc.md", "doc0\n"); put(d, "notes/n.md", "n0\n"); put(d, "content/person/p.md", "p0\n");
   sh(d, "add", "-A"); sh(d, "commit", "-q", "-m", "seed");
   sh(d, "remote", "add", "origin", bare); sh(d, "push", "-q", "origin", "main");
@@ -92,7 +93,7 @@ test("the rebase itself conflicts (local commit against the remote): aborted, th
 test("repairUnmerged: a stash re-apply that conflicted anyway is put back as the person's text, unstaged, no markers, stash dropped", async () => {
   const d = mkdtempSync(join(tmpdir(), "pr-repair-"));
   try {
-    sh(d, "init", "-q", "-b", "main"); sh(d, "config", "core.autocrlf", "false");
+    sh(d, "init", "-q", "-b", "main"); sh(d, "config", "core.autocrlf", "false"); sh(d, "config", "user.name", "lab"); sh(d, "config", "user.email", "lab@lab.local");
     put(d, "documents/doc.md", "doc0\n"); sh(d, "add", "-A"); sh(d, "commit", "-q", "-m", "seed");
     put(d, "documents/doc.md", "PERSON DRAFT\n"); sh(d, "stash", "push", "-q");
     put(d, "documents/doc.md", "UPSTREAM\n"); sh(d, "commit", "-aq", "-m", "upstream");

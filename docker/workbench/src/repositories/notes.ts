@@ -430,6 +430,7 @@ const rmwDeps: NoteRmwDeps = {
   write: vaultWrite,
   syncRow: (rel, content, authorSub) => syncNoteRow(rel, content, authorSub),
   commitPath: vaultCommitPath,
+  commitPaths: vaultCommitFiles,
   listMd: (dir) => listNoteMd(dir),
 };
 

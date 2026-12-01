@@ -4,7 +4,8 @@
 // per-path lock putNote and writeStructuredNote take (withPathLock(rel)): a PUT racing a trash of the same note is
 // serialised with it, so the trash never writes back the text it read before the PUT, and never commits the PUT's text under
 // the trasher's name. A folder takes the lock of every note in it, in sorted order (a fixed order, so two folder
-// operations cannot deadlock), and holds them across its one commit.
+// operations cannot deadlock), and holds them across its one commit, which names exactly those notes (fix round 2: never the
+// directory, which would also take a draft another person saved into the folder after the listing).
 import { withPathLock } from "./structured-note-check.ts";
 
 // Add or remove the `trashed`/`trashed_at` frontmatter keys on a note's content.
@@ -24,6 +25,8 @@ export interface NoteRmwDeps {
   write(rel: string, content: string): Promise<unknown>;
   syncRow(rel: string, content: string, authorSub?: string | null): Promise<void>;
   commitPath(rel: string, message: string, author?: string): Promise<unknown>;
+  // commit exactly these paths (never a directory): a note another person autosaved into the folder after the listing is not theirs to sweep
+  commitPaths(paths: string[], message: string, author?: string): Promise<unknown>;
   listMd(dir: string): Promise<string[]>;
 }
 
@@ -66,7 +69,7 @@ export async function trashFolderOp(d: NoteRmwDeps, dir: string, rel: string, au
       await d.write(f, c);
       await d.syncRow(f, c, authorSub);
     }
-    await d.commitPath(dir, `notes: trash folder ${rel} (and contents)`, author);
+    await d.commitPaths(files, `notes: trash folder ${rel} (and contents)`, author);
     return { trashed: rel, count: files.length };
   });
 }
@@ -80,7 +83,7 @@ export async function restoreFolderOp(d: NoteRmwDeps, dir: string, rel: string, 
       await d.write(f, c);
       await d.syncRow(f, c, authorSub);
     }
-    await d.commitPath(dir, `notes: restore folder ${rel}`, author);
+    await d.commitPaths(files, `notes: restore folder ${rel}`, author);
     return { restored: rel, count: files.length };
   });
 }

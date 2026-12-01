@@ -14,29 +14,40 @@ const fnBody = (src: string, head: string) => {
   return rest.slice(0, rest.indexOf("\n}\n"));
 };
 
-Deno.test("case 1: every re-save names the author (no bare syncNoteRow(rel, content) in the repository)", async () => {
+Deno.test("case 1: every re-save names the author (no bare syncNoteRow(rel, content) in the repository or in the locked operations)", async () => {
   const repo = await read("../repositories/notes.ts"); // fail closed: an unreadable source fails the test
-  const bare = [...repo.matchAll(/await syncNoteRow\(([^;]*)\);/g)].map((m) => m[1]);
+  const rmw = await read("./note-rmw.ts"); // trash / restore / folder / recover moved here (rw-vault-commit-scope fix round 1)
+  const bare = [
+    ...repo.matchAll(/await syncNoteRow\(([^;]*)\);/g),
+    ...rmw.matchAll(/await d\.syncRow\(([^;]*)\);/g),
+  ].map((m) => m[1]);
   assert(bare.length >= 6, "the re-sync sites are found");
-  for (const args of bare) assert(/authorSub/.test(args), `syncNoteRow(${args}) names an author`);
+  for (const args of bare) assert(/authorSub/.test(args), `row write (${args}) names an author`);
+  assert(/syncRow: \(rel, content, authorSub\) => syncNoteRow\(rel, content, authorSub\)/.test(repo), "the repository's wiring of the operations passes the author on");
 });
 
 Deno.test("case 2: each re-save function takes the verified author and passes it to its row write", async () => {
   const repo = await read("../repositories/notes.ts"); // fail closed: an unreadable source fails the test
-  const want: Record<string, string[]> = {
-    moveNote: ["syncNoteRow(toRel, content, authorSub)"],
-    trashNote: ["syncNoteRow(rel, trashedContent, authorSub)"],
-    restoreNote: ["syncNoteRow(rel, restoredContent, authorSub)"],
-    trashFolder: ["syncNoteRow(f, c, authorSub)"],
-    restoreFolder: ["syncNoteRow(f, c, authorSub)"],
-    recoverNote: ["syncNoteRow(rel, recoveredContent, authorSub)"],
+  const rmw = await read("./note-rmw.ts");
+  // moveNote still writes the row itself; the other five hand the author to a locked operation in util/note-rmw.ts, which writes it
+  const want: Record<string, { repoCalls: string[]; rmwFn?: string; rmwCalls?: string[] }> = {
+    moveNote: { repoCalls: ["syncNoteRow(toRel, content, authorSub)"] },
+    trashNote: { repoCalls: ["trashNoteOp(rmwDeps, notesRel(notePath), author, authorSub)"], rmwFn: "trashNoteOp", rmwCalls: ["d.syncRow(rel, c, authorSub)"] },
+    restoreNote: { repoCalls: ["restoreNoteOp(rmwDeps, notesRel(notePath), author, authorSub)"], rmwFn: "restoreNoteOp", rmwCalls: ["d.syncRow(rel, c, authorSub)"] },
+    trashFolder: { repoCalls: ["trashFolderOp(rmwDeps, `notes/${rel}`, rel, author, authorSub)"], rmwFn: "trashFolderOp", rmwCalls: ["d.syncRow(f, c, authorSub)"] },
+    restoreFolder: { repoCalls: ["restoreFolderOp(rmwDeps, `notes/${rel}`, rel, author, authorSub)"], rmwFn: "restoreFolderOp", rmwCalls: ["d.syncRow(f, c, authorSub)"] },
+    recoverNote: { repoCalls: ["recoverNoteOp(rmwDeps, rel, content, fromCommit, author, authorSub)"], rmwFn: "recoverNoteOp", rmwCalls: ["d.syncRow(rel, c, authorSub)"] },
   };
-  for (const [fn, calls] of Object.entries(want)) {
+  for (const [fn, w] of Object.entries(want)) {
     const src = repo.slice(repo.indexOf(`export async function ${fn}(`));
     const sig = src.slice(0, src.indexOf("): Promise<"));
     assert(sig.includes("authorSub?: string | null"), `${fn} takes authorSub`);
     const body = fnBody(repo, `export async function ${fn}(`);
-    for (const c of calls) assert(body.includes(c), `${fn} calls ${c}`);
+    for (const c of w.repoCalls) assert(body.includes(c), `${fn} calls ${c}`);
+    if (w.rmwFn) {
+      const rbody = fnBody(rmw, `export async function ${w.rmwFn}(`);
+      for (const c of w.rmwCalls ?? []) assert(rbody.includes(c), `${w.rmwFn} calls ${c}`);
+    }
   }
 });
 

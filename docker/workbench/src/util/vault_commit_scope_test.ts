@@ -441,6 +441,7 @@ async function rmwRace(kind: "trash" | "restore" | "folder-trash" | "folder-rest
     const aliceDeps = {
       exists: vlt.vaultExists, read: slowRead, write: vlt.vaultWrite, syncRow: async () => {},
       commitPath: vlt.vaultCommitPath,
+      commitPaths: V.vaultCommitFiles,
       listMd: async () => [rel],
     };
     const bobDeps = {
@@ -678,3 +679,33 @@ Deno.test("m6 (Linux): a note literally named `*.md` is committed, moved, discar
   await git("checkout", "--", nb, nc);
   await commitAll("clear");
 });
+
+// Fix round 2 (tester attempt 2, folder-sweep): a folder trash / restore commits only the notes it listed. A note another person
+// autosaves into the folder AFTER the listing is an uncommitted draft of theirs: it must not ride in the trasher's commit.
+for (const kind of ["trash", "restore"] as const) {
+  Deno.test(`fix round 2: folder ${kind} does not sweep a draft saved into the folder after the listing into the commit`, async () => {
+    const rmw = await import("./note-rmw.ts");
+    const t = uid(), dir = `notes/fs-${t}`, a = `${dir}/a.md`, draft = `${dir}/bob-draft.md`;
+    await vlt.vaultWrite(a, kind === "restore" ? rmw.setTrashed("a\n", true, "2026-01-01T00:00:00Z") : "a\n");
+    await vlt.vaultCommitPath(a, "seed", "Alice");
+    const deps = {
+      exists: vlt.vaultExists, read: vlt.vaultRead, write: vlt.vaultWrite, syncRow: async () => {},
+      commitPath: vlt.vaultCommitPath, commitPaths: V.vaultCommitFiles,
+      listMd: async () => {
+        const list = [a];
+        await vlt.vaultWrite(draft, "BOB PRIVATE DRAFT, never committed\n"); // Bob's autosave lands right after the listing
+        return list;
+      },
+    };
+    const r = kind === "trash"
+      ? await rmw.trashFolderOp(deps, dir, `fs-${t}`, "Alice", "alice")
+      : await rmw.restoreFolderOp(deps, dir, `fs-${t}`, "Alice", "alice");
+    assertEquals((r as { count: number }).count, 1);
+    assertEquals(await lastFiles(), [a], "Alice's commit holds only the note she listed");
+    assertEquals((await lastMeta())[0], "Alice");
+    assert(!(await git("log", "-p", "--format=", "--", draft)).includes("BOB PRIVATE"), "Bob's draft is in no commit");
+    assert((await git("status", "--porcelain", "--", draft)).startsWith("??"), "and it is still an uncommitted file");
+    await git("clean", "-fdq", "--", dir);
+    await commitAll("clear");
+  });
+}
