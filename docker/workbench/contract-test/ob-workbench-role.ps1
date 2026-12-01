@@ -4,6 +4,8 @@
 # (the deploy notes' rule), and the lab sets a generated password (out of band on live). A chain without slot 480 keeps
 # ob_app_memory. Returns @{ role; pw }.
 function Use-ObWorkbenchRole([string]$appPw) {
+  # rw-research-run-steer (slot 780): its grants are skipped while ob_app_memory is absent (initdb), so it runs again here, right after the role exists
+  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $has = ((Dk exec $db psql -U postgres -d openbrain -X -A -t -c "SELECT to_regrole('ob_workbench') IS NOT NULL") | Out-String).Trim()
   if ($has -ne 't') { return @{ role = 'ob_app_memory'; pw = $appPw } }
   $wbPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })

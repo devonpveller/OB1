@@ -1163,6 +1163,15 @@ Deno.test({ name: "S35 ATK2 (F5) the research service's own list and job read: w
       out[`${kname}/${who || "none"}`] = { list: l.status, listed: l.text.includes(r.id), one: one.status, missing: m.status };
       if (l.text.includes(r.id)) leaked.push(`${kname}/${who || "none"}: list names the private run`);
       if (one.status !== m.status || one.text !== m.text) leaked.push(`${kname}/${who || "none"}: GET /research/jobs/{id} ${one.status} vs missing ${m.status}`);
+      // review 1 R1: /stream and /events too, a private id against a random id, byte for byte (status, content-type, body)
+      for (const suffix of ["stream", "events"]) {
+        const pr = await fetch(`${RS}/research/jobs/${r.id}/${suffix}`, { headers: { "x-brain-key": key, ...h } });
+        const mr = await fetch(`${RS}/research/jobs/${miss}/${suffix}`, { headers: { "x-brain-key": key, ...h } });
+        const pt = await pr.text(), mt = await mr.text();
+        if (pr.status !== mr.status || pr.headers.get("content-type") !== mr.headers.get("content-type") || pt !== mt) {
+          leaked.push(`${kname}/${who || "none"}: /${suffix} ${pr.status} ${pr.headers.get("content-type")} ${JSON.stringify(pt.slice(0, 80))} vs missing ${mr.status} ${mr.headers.get("content-type")} ${JSON.stringify(mt.slice(0, 80))}`);
+        }
+      }
       const tr = await rs("GET", `/research/jobs/${r.id}/tree`, key, h);
       const tm = await rs("GET", `/research/jobs/${miss}/tree`, key, h);
       if (tr.status !== tm.status || tr.text !== tm.text) leaked.push(`${kname}/${who || "none"}: tree ${tr.status} vs missing ${tm.status}`);

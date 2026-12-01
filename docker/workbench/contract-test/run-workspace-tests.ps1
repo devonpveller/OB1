@@ -392,6 +392,7 @@ try {
   Check ($errs.Count -eq 0) "initdb logged no ERROR ($($errs.Count))"
   if ($errs.Count) { Save 'initdb-errors.log' ($errs -join "`n") }
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
+  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the production shape'
   # rw-boundary-ideas round 2 (tester t-pd0b-1): the boundary slots grant EXECUTE to ob_app_memory only, and initdb ran
   # them before the role existed - re-run each one the chain mounted (idempotent, as production does after the role)

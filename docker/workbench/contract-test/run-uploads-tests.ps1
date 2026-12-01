@@ -246,6 +246,7 @@ try {
   $tx = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.upload_sessions') is not null and to_regclass('public.upload_session_pieces') is not null").Trim()
   Check ($tx -eq 't') 'slot 610 ran: upload_sessions and upload_session_pieces exist'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
+  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the production shape'
   . (Join-Path $ct 'ob-workbench-role.ps1')
   $wbr = Use-ObWorkbenchRole $appPw

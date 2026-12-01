@@ -1290,6 +1290,16 @@ async function steerScopeOf(
   return { hide: true, texts: r?.texts ?? [] };
 }
 
+// the answer a missing job id gets on GET /research/jobs/:id/stream: 200 text/event-stream with one `error` event, then the stream ends
+// (byte for byte what the stream loop below writes for a job that is not found); a private run of someone else gets this same response
+function notFoundStream(): Response {
+  const enc = new TextEncoder();
+  const body = new ReadableStream({
+    start(ctrl) { ctrl.enqueue(enc.encode(`event: error\ndata: {"error":"not found"}\n\n`)); ctrl.close(); },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
+}
+
 Deno.serve({ port: PORT }, async (req) => {
   const url = new URL(req.url);
 
@@ -1841,7 +1851,9 @@ Deno.serve({ port: PORT }, async (req) => {
       const c = await pool.connect();
       try {
         scope = await scopeOf(c, id, viewer.sub);
-        if (scope.privateOther) return Response.json({ error: "not found" }, { status: 404 });
+        // rw-research-run-steer (option A, review 1 R1): another person's private run reads EXACTLY as a missing id - on /stream too, which
+        // answers a missing id with a 200 event stream carrying one `error` event, not a 404 (see the stream body below)
+        if (scope.privateOther) return jobMatch[2] ? notFoundStream() : Response.json({ error: "not found" }, { status: 404 });
         if (!scope.foreign) steer = await steerScopeOf(c, id, viewer, acting);
       } finally { c.release(); }
     }

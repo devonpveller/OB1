@@ -7,7 +7,7 @@
 // (a person's own words) is read only by who may act and by the steer's actor (STEER_TEXT_HIDDEN).
 // The owner's subject is read to decide who may act and never leaves this module.
 import type { Db } from "../contracts/db.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, ownerlessOwner, PRIVATE_RESEARCH_OF_OTHER, PRIVATE_RUN_OF_OTHER, type Viewer } from "../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, ownerlessOwner, PRIVATE_RUN_OF_OTHER, type Viewer } from "../documents/ownership.ts";
 import { identityConfig } from "../middleware/identity.ts";
 import {
   adminOf, type BranchRow, cardOf, type Card, type EventRow, type EventView, type InletRef, isOpen, mayActOn, ownsSession, redactEvents, type Started,

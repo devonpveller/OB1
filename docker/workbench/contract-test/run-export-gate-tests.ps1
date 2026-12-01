@@ -266,6 +266,7 @@ try {
   $errs = @(($logs -split "`n") | Where-Object { $_ -match 'ERROR:' })
   Check ($errs.Count -eq 0) "initdb logged no ERROR ($($errs.Count))"
   $null = Dk exec "$P-db" psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
+  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot "$P-db" $dockerDir
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role member) - the production shape'
   foreach ($f in @('export-fixtures.sql', 'gate-fixtures.sql', 'gate-fixtures-r4.sql', 'gate-fixtures-r5.sql')) {
     $null = Dk cp (Join-Path $ct $f) "$P-db:/tmp/$f"

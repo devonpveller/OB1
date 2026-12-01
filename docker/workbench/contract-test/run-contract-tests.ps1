@@ -163,6 +163,7 @@ function Start-Db([string]$name) {
   }
   # The production DB user shape: not a superuser, no BYPASSRLS, a member of service_role.
   $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
+  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $name $dockerDir
   Check ($script:rc -eq 0) "$name has ob_app_memory (non-superuser, service_role member)"
   # the workbench logs in as ob_workbench, as compose does (slot 480; slot 600's inlet_connections_of is executable by it only)
   $db = $name

@@ -250,3 +250,15 @@ Deno.test("rw-research-run-steer F5: the research service's own list never names
   const q = LISTED_FOR("j", "$3", "$4").replace(/\s+/g, " ");
   assert(q.includes("AND NOT public.run_private_to_other(coalesce(j.root_job_id, j.id), $3)"), q);
 });
+
+Deno.test("rw-research-run-steer review 1 R1: GET /research/jobs/:id/stream answers a private run with the missing-id answer (a 200 event stream with one error event), not a 404", () => {
+  const src = Deno.readTextFileSync(new URL("./index.ts", import.meta.url)).split("\r\n").join("\n");
+  const start = src.indexOf("function notFoundStream(): Response {");
+  const fn = start < 0 ? "" : src.slice(start, src.indexOf("\n}\n", start));
+  const ev = 'event: error\\ndata: {"error":"not found"}\\n\\n';
+  assert(fn.includes(ev) && fn.includes('"content-type": "text/event-stream"'), "the helper writes the missing-id event");
+  // the stream loop writes the very same event for a job that is not found, and a private run takes the helper on the stream route
+  assert(src.includes("if (!job) { ctrl.enqueue(enc.encode(`" + ev + "`)); break; }"), "the missing-id event of the stream loop");
+  assert(src.includes('if (scope.privateOther) return jobMatch[2] ? notFoundStream() : Response.json({ error: "not found" }, { status: 404 });'),
+    "a private run is answered as a missing id, on /stream as on /{id}");
+});

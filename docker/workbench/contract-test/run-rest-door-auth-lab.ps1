@@ -196,7 +196,7 @@ try {
   # NAME (420, 460, 580 - the boundary slots - and 480) ran in initdb before ob_app_memory existed; on live they ran with it
   # present. So they run again here, in the restore runbook's order (boundary slots, then 480), before 450, as
   # run-workspace-tests.ps1 does - and 480 makes ob_workbench (the workbench's login) a member of ob_app_memory.
-  $namedSlots = @('420-init-request-boundary.sql', '460-init-boundary-digest.sql', '580-init-boundary-ideas.sql', '480-init-owner-private-view.sql')
+  $namedSlots = @('420-init-request-boundary.sql', '460-init-boundary-digest.sql', '580-init-boundary-ideas.sql', '480-init-owner-private-view.sql', '780-init-run-owner.sql')
   foreach ($n in $namedSlots) {
     $m = @($chain | Where-Object { $_[1] -eq $n })
     if ($m.Count -eq 1) {
