@@ -17,8 +17,8 @@ export type AdmissionDecision = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     batch_run_id: string | null;
@@ -1359,8 +1359,8 @@ export type Reference = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     batch_run_id: string | null;
@@ -1408,7 +1408,7 @@ export type Reference = {
         page: number;
         quads: Array<Array<number>>;
       };
-    };
+    } | null;
     created_by: string | null;
     created_at: string;
   } | null;
@@ -1481,7 +1481,7 @@ export type ReferenceRecord = {
       page: number;
       quads: Array<Array<number>>;
     };
-  };
+  } | null;
   created_by: string | null;
   created_at: string;
 };
@@ -1549,8 +1549,8 @@ export type ReopenCandidate = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     eraser_kind: string; /** registry: erasers */
@@ -1974,8 +1974,8 @@ export type TimelineEvent = {
 export type Tombstone = {
   id: string;
   source_id: string;
-  url: string;
-  title: string;
+  url: string | null;
+  title: string | null;
   reason_type: string; /** registry: erasure_reasons */
   note: string | null;
   batch_run_id: string | null;

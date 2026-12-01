@@ -23,6 +23,7 @@ import { EX } from "../schemas/examples.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send, wire } from "./http.ts";
 import { requireIdea } from "../repo/ideas.ts";
 import { identityOf, seamIdentity } from "../../middleware/identity.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
 import { privateEligible, privateViewConfig } from "../../identity/private_view.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../../documents/ownership.ts";
 
@@ -168,7 +169,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const depth = Math.min(5, Math.max(1, Number(q.depth ?? 2) || 2));
       return send(c, Neighbours, await kn.neighbours(deps.db, q.id.replace(/^\/+|\/+$/g, ""), depth,
-        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c)));
+        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c), seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }
@@ -193,7 +194,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
         thread_id: q.thread_id || null, source_id: q.source_id || null, synthesis_id: q.synthesis_id || null,
         status: q.status || null, q: q.q || null, limit: parseLimit(q.limit, 50, 200),
         evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter),
-        owner: claimOwner(c),
+        owner: claimOwner(c), seeHidden: seesHiddenSources(await identityOf(c)),
       }));
     } catch (e) {
       return fail(c, e);
@@ -223,7 +224,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       // browser must not keep it in its HTTP cache (the URL is the same for whoever signs in next)
       const res = send(c, Search, await kn.search(deps.db, {
         q: q.q.trim(), kinds: parseList(q.kinds), refinery_id: refinery || null, limit: parseLimit(q.limit, 25, 50),
-        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner, claimOwner: claimOwner(c),
+        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner, claimOwner: claimOwner(c), seeHidden: seesHiddenSources(await identityOf(c)),
       }));
       if (res.status < 300) res.headers.set("Cache-Control", "no-store, private");
       return res;
@@ -264,7 +265,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       // P8a-1: the leads are read for the caller (another user's research tree withholds its own)
       return send(c, Trail, await kn.trail(deps.db, q.source_id || null, parseLimit(q.limit, 100, 500), parseMetadataFilter(q.metadata_filter),
-        await identityOf(c)));
+        await identityOf(c), seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }
@@ -281,7 +282,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
     try {
       if (parseMetadataFilter(c.req.valid("query").metadata_filter)) return send(c, SourceStates, { by_id: {}, by_url: {} });
       const b = c.req.valid("json");
-      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? []));
+      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? [], seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }

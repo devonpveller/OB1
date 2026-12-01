@@ -9,7 +9,8 @@
 // here; hiding a node touches refinery_hidden and nothing else.
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
-import { tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { hiddenSourceIds, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { isHiddenLifecycle, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
@@ -87,15 +88,15 @@ async function sessionsOf(db: Db, i: IdeaRow) {
   );
 }
 
-async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, owner: string) {
-  const sources = await db.query<{ id: string; title: string; lifecycle: string }>(
+async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, owner: string, seeHidden = false) {
+  const sources = (await db.query<{ id: string; title: string; lifecycle: string }>(
     `SELECT DISTINCT s.id, s.title, public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle
        FROM public.sources s
       WHERE s.id IN (SELECT ss.source_id FROM public.session_sources ss WHERE ss.session_id = ANY($1::uuid[]))
          OR s.id = $2::uuid
       ORDER BY s.title`,
     [sessionIds, dossierId],
-  );
+  )).map((r) => (!seeHidden && isHiddenLifecycle(r.lifecycle) ? { ...r, title: "" } : r));
   const claims = await db.query<{ id: string; text: string; confidence: number }>(
     `SELECT x.id, x.text, x.confidence FROM (
        SELECT c.id, c.text, c.confidence
@@ -192,12 +193,16 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
       ORDER BY a.created_at LIMIT 500`,
     [ids, viewer.sub, viewer.key],
   ) : [];
+  // rw-hidden-source-reads: a hidden source's title and link, and the URLs found through it, are an admin's
+  const seeHidden = seesHiddenSources(viewerIn);
+  const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, [...ids, ...via.map((v) => v.source_id ?? "")]);
   return rows.map(({ givers, amount, ...r }) => ({
     ...r,
+    ...(!seeHidden && isHiddenLifecycle(r.state) ? { title: "", url: null } : {}),
     corroboration: r.state === "held"
       ? { state: "not_run" as const, givers: 0, amount: 0 }
       : { state: "scoped" as const, givers: Number(givers), amount: Number(amount) },
-    found_via: via.filter((v) => v.from_id === r.source_id).map((v) => ({ trail_id: v.trail_id, url: v.url, source_id: v.source_id, at: v.at })),
+    found_via: via.filter((v) => v.from_id === r.source_id).map((v) => ({ trail_id: v.trail_id, url: !seeHidden && v.source_id && hid.has(v.source_id) ? "" : v.url, source_id: v.source_id, at: v.at })),
   }));
 }
 
@@ -214,7 +219,7 @@ const RESOLVED_LINKS = (alias: string) => `COALESCE((
 // The context graph: a subgraph over the knowledge graph - the sources and claims of the
 // refinery's sessions, its user sources, and every link picked up from its document. A link
 // carries a pin only where the document pinned it; hidden is read from refinery_hidden only.
-async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[], owner: string) {
+async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[], owner: string, seeHidden = false) {
   const hidden = new Set((await db.query<{ k: string }>(
     `SELECT node_kind || ':' || node_ref AS k FROM public.refinery_hidden WHERE refinery_id = $1`, [refineryId],
   )).map((r) => r.k));
@@ -239,7 +244,7 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
     [ids, owner],
   );
   const nodes = [
-    ...src.map((s) => ({ kind: "source", id: s.id, title: s.title, state: s.state })),
+    ...src.map((s) => ({ kind: "source", id: s.id, title: !seeHidden && isHiddenLifecycle(s.state) ? "" : s.title, state: s.state })),
     ...[...new Map(grounds.map((g) => [g.claim_id, g])).values()]
       .map((g) => ({ kind: "claim", id: g.claim_id, title: g.text, state: "current" })),
     ...docLinks.filter((l) => l.kind === "page").map((l) => ({ kind: "page", id: l.id, title: l.id, state: "current" })),
@@ -294,6 +299,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
          FROM public.sources WHERE id = $1`, [row.dossier_source_id],
     ))[0] ?? null
     : null;
+  if (dossier && !seesHiddenSources(viewerIn) && isHiddenLifecycle(dossier.lifecycle)) dossier.title = "";
   // rw-report-isolation (operator 2026-11-02): the idea's research report is PRIVATE to its owner - filed in
   // research_private_reports (slot 390), never a shared source; the latest one is the dossier's report
   const reportRow = (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
@@ -334,7 +340,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
       inlet: row.thread_root ? `mattermost:thread:${row.thread_root}` : null,
       entries: roomRow?.entries ?? 0, dossiers: roomRow?.dossiers ?? 0,
     },
-    produced: await producedOf(db, sessionPoolIds, row.dossier_source_id, id, owner),
+    produced: await producedOf(db, sessionPoolIds, row.dossier_source_id, id, owner, seesHiddenSources(viewerIn)),
     refinery: {
       origin: { kind: state?.origin_kind ?? "captured_idea", document_path: state?.path ?? null },
       members: {
@@ -345,7 +351,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
         room: roomRow?.id ?? members.find((m) => m.member_kind === "room")?.member_ref ?? null,
         chats: chats.map((c) => c.id),
       },
-      context_graph: await contextGraph(db, id, sessionPoolIds, await pickedLinks(db, id, owner), owner),
+      context_graph: await contextGraph(db, id, sessionPoolIds, await pickedLinks(db, id, owner), owner, seesHiddenSources(viewerIn)),
       hidden: await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
         `SELECT node_kind, node_ref, hidden_at FROM public.refinery_hidden WHERE refinery_id = $1 ORDER BY hidden_at`, [id],
       ),
@@ -403,7 +409,7 @@ export async function addHeld(
   await requireIdea(db, refineryId, opts.owner);
   if (req.url) {
     const tb = await tombstoneForUrl(db, req.url);
-    if (tb) throw new Conflict("this URL is tombstoned; it reopens through the admission call", { tombstone: tombstoneOut(tb) });
+    if (tb) throw new Conflict("this URL is tombstoned; it reopens through the admission call", { tombstone: reduceTombstone(tombstoneOut(tb)) });
   }
   // P2b (operator 20:09): the same file added again - in this or another refinery - is deduped onto
   // the held source it matches (same URL, or for an upload the same title and type), validated like

@@ -61,7 +61,7 @@ export const ReferenceRecordShape = z.object({
   }),
   chunk_idx: z.number().int().nullable().openapi({ description: "the chunk of the pinned revision the quote sits in" }),
   state: registryValue(REGISTRY.referenceStates, "pinned"),
-  selectors: SelectorsShape,
+  selectors: SelectorsShape.nullable().openapi({ description: "the anchor; null on a read by a caller who is not an admin of a reference to a hidden or erased source (rw-hidden-source-reads)" }),
   created_by: z.string().nullable(),
   created_at: Iso,
 });

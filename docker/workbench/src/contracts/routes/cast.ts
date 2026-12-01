@@ -17,6 +17,7 @@ import {
 import { ErrorBody, limit, pathParam, queryParam } from "../schemas/common.ts";
 import { parseLimit } from "../logic/scope.ts";
 import { SampleFailed, sampleLimiter } from "../logic/sample.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
 const T = ["cast (rwr-cast-edit-api)"];
@@ -178,7 +179,7 @@ export function registerCast(app: ContractApp, deps: ContractDeps) {
     try {
       const s = scopeOf(c);
       if (s instanceof Response) return s;
-      return send(c, CastPresenters, await cast.listPresenters(db, (await identityOf(c)).sub, s));
+      return send(c, CastPresenters, await cast.listPresenters(db, (await identityOf(c)).sub, s, seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return failCast(c, e);
     }
@@ -206,7 +207,7 @@ export function registerCast(app: ContractApp, deps: ContractDeps) {
     request: { params: idParam(CX.presenter) },
     responses: { 200: json(CastPresenter, CASTX.presenter, "the presenter"), ...errs },
   }), (c) => guard(c, "presenter", async (id) => {
-    const p = await cast.getPresenter(db, (await identityOf(c)).sub, id);
+    const p = await cast.getPresenter(db, (await identityOf(c)).sub, id, seesHiddenSources(await identityOf(c)));
     return p ? send(c, CastPresenter, p) : notFound(c, "presenter");
   }));
 

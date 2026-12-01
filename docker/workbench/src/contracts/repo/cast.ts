@@ -24,6 +24,7 @@ import { REGISTRY, requireRegistered } from "../registry.ts";
 import { BadRequest } from "../logic/scope.ts";
 import { Conflict, Forbidden, NotFound } from "./lifecycle.ts";
 import { MAX_SEATS } from "../schemas/cast.ts";
+import { hiddenSourceIds } from "./sources.ts";
 
 type Row = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -144,12 +145,14 @@ async function privateSourceTitle(db: Db, sub: string, ref: string): Promise<str
   }
 }
 
-async function shapePresenter(db: Db, sub: string, row: Row) {
+async function shapePresenter(db: Db, sub: string, row: Row, seeHidden = false) {
   const { grounding, ...rest } = row as Row & { grounding: { kind: string; ref: string; title: string | null; is_shared: boolean }[] };
   const grounded_in = [];
+  // rw-hidden-source-reads: a grounding link to a hidden or erased shared source names it only to an admin
+  const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, (grounding ?? []).filter((g) => g.kind === "source").map((g) => g.ref));
   for (const g of grounding ?? []) {
     if (g.kind !== "source") grounded_in.push({ kind: g.kind, ref: g.ref, label: g.ref, private: false });
-    else if (g.is_shared) grounded_in.push({ kind: g.kind, ref: g.ref, label: g.title ?? "", private: false });
+    else if (g.is_shared) grounded_in.push({ kind: g.kind, ref: g.ref, label: hid.has(g.ref) ? "" : g.title ?? "", private: false });
     else if (rest.mine) {
       // the owner's own private link (the SQL lists it to the owner only)
       grounded_in.push({ kind: g.kind, ref: g.ref, label: (await privateSourceTitle(db, sub, g.ref)) ?? "(a private source)", private: true });
@@ -158,18 +161,18 @@ async function shapePresenter(db: Db, sub: string, row: Row) {
   return { ...rest, grounded_in };
 }
 
-export async function listPresenters(db: Db, sub: string, o: { shared: boolean; limit: number }) {
+export async function listPresenters(db: Db, sub: string, o: { shared: boolean; limit: number }, seeHidden = false) {
   const where = o.shared ? `p.shared` : `p.owner_sub = $1`;
   const rows = await db.query<Row>(`SELECT ${PRESENTER_COLS} FROM ${PRESENTER_FROM} WHERE ${where} ORDER BY p.name, p.id LIMIT $2`, [sub, o.limit]);
   const total = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${PRESENTER_FROM} WHERE ${where} AND $1::text IS NOT NULL`, [sub]))[0].n;
   const presenters = [];
-  for (const r of rows) presenters.push(await shapePresenter(db, sub, r));
+  for (const r of rows) presenters.push(await shapePresenter(db, sub, r, seeHidden));
   return { presenters, total };
 }
 
-export async function getPresenter(db: Db, sub: string, id: string) {
+export async function getPresenter(db: Db, sub: string, id: string, seeHidden = false) {
   const r = (await db.query<Row>(`SELECT ${PRESENTER_COLS} FROM ${PRESENTER_FROM} WHERE p.id = $2 AND (p.owner_sub = $1 OR p.shared)`, [sub, id]))[0];
-  return r ? await shapePresenter(db, sub, r) : null;
+  return r ? await shapePresenter(db, sub, r, seeHidden) : null;
 }
 
 // The row the caller may write: its own. Another's shared row is read-only (403); anything else is not found.

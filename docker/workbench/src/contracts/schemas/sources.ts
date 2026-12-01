@@ -19,8 +19,8 @@ export const TombstoneAttempt = z.object({
 const TombstoneShape = z.object({
   id: uuid(FX.tombstoneAutomation),
   source_id: uuid(FX.sourceErased),
-  url: z.string().openapi({ example: FX.erasedUrl, description: "the original link (urn:openbrain:source:<id> when it had none)" }),
-  title: z.string(),
+  url: z.string().nullable().openapi({ example: FX.erasedUrl, description: "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)" }),
+  title: z.string().nullable().openapi({ description: "the erased source's title; null for a caller who is not an admin" }),
   reason_type: registryValue(REGISTRY.erasureReasons, "debunked"),
   note: z.string().nullable(),
   batch_run_id: z.string().nullable(),

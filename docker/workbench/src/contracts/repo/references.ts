@@ -21,6 +21,7 @@ import {
   requiredSelectorKinds,
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
+import { reduceReference, seesHiddenSources } from "../logic/hidden.ts";
 import { getHeld, getSource, omitted, reference, sourceReference, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
@@ -63,6 +64,16 @@ export async function getRecordFor(db: Db, id: string, who: Viewer): Promise<Rec
 // source has moved on ('updated'). Records carry no metadata: under a metadata filter they are
 // not returned at all (fail closed, as P0 does for every metadata-less kind).
 export async function referenceById(
+  db: Db,
+  id: string,
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
+) {
+  const r = await referenceByIdFull(db, id, opts);
+  // rw-hidden-source-reads: a non-admin reads a hidden or erased source as state + reason only
+  return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);
+}
+
+async function referenceByIdFull(
   db: Db,
   id: string,
   opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },

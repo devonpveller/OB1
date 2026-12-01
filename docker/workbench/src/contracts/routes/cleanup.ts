@@ -12,6 +12,7 @@ import { FX } from "../schemas/fixtures.ts";
 import { parseLimit as lim } from "../logic/scope.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
 
 const T = ["cleanup view (D5)"];
 const P = `${PREFIX}/cleanup`;
@@ -43,7 +44,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(CleanupSources, CX.sources, "the listing (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {
     try {
-      return send(c, CleanupSources, await cl.listSources(deps.db, deps.registry, lim(c.req.valid("query").limit, 200, 500)));
+      return send(c, CleanupSources, await cl.listSources(deps.db, deps.registry, lim(c.req.valid("query").limit, 200, 500), seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }

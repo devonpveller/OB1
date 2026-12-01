@@ -8,7 +8,8 @@ import { aggregateDependence, type DependenceRow, kindDefs } from "../logic/depe
 import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
-import { tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
+import { hiddenSourceIds, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
@@ -111,6 +112,15 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     return { source_id: id, lifecycle, ...aggregateDependence([], defs), erase_allowed: false };
   }
   const rows = await db.query<DependenceRow>(OWNED_DEPENDENCE, [id, mf, who?.sub ?? null, who?.key ?? null]);
+  // rw-hidden-source-reads: a connection that names ANOTHER source (a report that cites it, a source found through it) by its
+  // title says nothing of that source to a non-admin when it is hidden; the connection itself stays counted
+  if (!seesHiddenSources(who)) {
+    const named = rows.filter((r) => (r.kind === "found_via_lead" || r.kind === "report_citation") && typeof r.detail?.title === "string");
+    if (named.length) {
+      const hid = await hiddenSourceIds(db, named.map((r) => r.ref));
+      for (const r of named) if (hid.has(r.ref)) r.detail = { ...r.detail, title: "" };
+    }
+  }
   const agg = aggregateDependence(rows, defs);
   return { source_id: id, lifecycle, ...agg, erase_allowed: mf === null && lifecycle === "unlinked" && agg.blocking === 0 };
 }

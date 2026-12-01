@@ -14,6 +14,7 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import { sourceRecordState } from "../logic/state.ts";
 import { placeClaim, type Placement, sectionsFor } from "../logic/source_reader.ts";
 import { getSource, sourceStateDetail } from "./sources.ts";
+import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { privateEligible, type PrivateViewConfig } from "../../identity/private_view.ts";
@@ -85,6 +86,10 @@ export async function sourceReader(
     };
     if (opts.evidenceOnly && !opts.visible.has(s.lifecycle)) {
       return { ...base, state: "omitted", lifecycle: null, state_detail: { reason: "evidence_only" }, title: "", url: null, sections: [], chunks: [], unplaced_claims: [] };
+    }
+    // rw-hidden-source-reads: a hidden source is a non-admin's state and reason only - no title, link, text or claim
+    if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {
+      return { ...base, state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: "", url: null, sections: [], chunks: [], unplaced_claims: [] };
     }
     // rw-private-claim-reads: a claim drawn from a person's private idea report (research_private_report_claims, private-only)
     // is shown only to the owner of the marking report. The owner is bound by decision D2's rule, the same one the private

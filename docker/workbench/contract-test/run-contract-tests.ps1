@@ -336,6 +336,45 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[2].Value -eq '2' -and $sum.Groups[3].Value -eq '0') "triage listing SQL over database A (d5-consumers.test.ts): $($sum.Value)"
 
+  # ---------------------------------------------------------------- 4a3. rw-hidden-source-reads
+  # Operator decision 2026-11-30: a hidden (suppressed / cut loose) or erased source is state + reason only to anyone who is not
+  # an admin, on every route. The unit test (hidden_test.ts) and the two-identity integration test over database A, run as
+  # ob_workbench (the workbench's own role; DB_* name it for the legacy /workbench/sources router's pool), then the MUTANTS:
+  # each one (hidden-source-mutants.json) is a patched copy of src/ mounted over the image's, and the same tests must FAIL.
+  Write-Host '[4a3] rw-hidden-source-reads: the hidden-source read tests + the mutants (database A, as ob_workbench)'
+  $hsEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
+    '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)")
+  $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts')
+  $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read @hsFiles
+  Save 'hidden-source-reads.log' $o
+  $hsClean = ($o -replace '\x1b\[[0-9;]*m', '')
+  $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($hsClean)
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 20) "hidden-source read tests (unit + two identities, an admin, an impersonating admin, the mcp lane, a service, anonymous): $($sum.Value)"
+  $mutants = Get-Content -Raw (Join-Path $ct 'hidden-source-mutants.json') | ConvertFrom-Json
+  $mutLog = @()
+  foreach ($m in $mutants) {
+    $mdir = Join-Path $env:TEMP "rwp0-hsmut-$rand"
+    if (Test-Path $mdir) { Remove-Item -Recurse -Force $mdir }
+    Copy-Item -Recurse -Force (Join-Path $wb 'src') $mdir
+    $applied = $true
+    foreach ($e in $m.edits) {
+      $f = Join-Path $mdir ($e.file -replace '/', '\')
+      $txt = [System.IO.File]::ReadAllText($f)
+      $txt = $txt -replace "`r`n", "`n"
+      if (-not $txt.Contains($e.find)) { $applied = $false; break }
+      [System.IO.File]::WriteAllText($f, $txt.Replace($e.find, $e.replace), (New-Object System.Text.UTF8Encoding $false))
+    }
+    if (-not $applied) { Fail "$($m.name): the mutation did not apply (the text it replaces is gone)"; continue }
+    $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read @hsFiles
+    $rcM = $script:rc
+    $cl = ($o -replace '\x1b\[[0-9;]*m', '')
+    $failed = @(($cl -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() })
+    $mutLog += "$($m.name) => exit $rcM; killed by: $($failed -join ' | ')"
+    Check (($rcM -ne 0) -and $failed.Count -gt 0) "mutant killed - $($m.name) ($($failed.Count) test(s) went red)"
+    Remove-Item -Recurse -Force $mdir
+  }
+  Save 'hidden-source-mutants.log' ($mutLog -join "`n")
+
   # ---------------------------------------------------------------- 4b. origin binding e2e
   Write-Host '[4b] research-service origin binding end to end (the :wt research image on database A)'
   $rsTag = "openbrain-research:wt-$short"

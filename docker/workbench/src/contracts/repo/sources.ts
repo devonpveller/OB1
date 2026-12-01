@@ -9,6 +9,7 @@ import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
 import { FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
+import { isHiddenLifecycle, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 
 export interface SourceRow {
   id: string;
@@ -45,6 +46,19 @@ export async function getSource(db: Db, id: string, f: MetadataFilter): Promise<
     [id, f ? JSON.stringify(f) : null],
   );
   return rows[0] ?? null;
+}
+
+// rw-hidden-source-reads: which of these source ids (uuid text) are hidden - suppressed or cut loose - or erased (only a tombstone left)
+export async function hiddenSourceIds(db: Db, ids: string[]): Promise<Set<string>> {
+  const ok = [...new Set(ids.filter((x) => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)))];
+  if (!ok.length) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `SELECT s.id::text AS id FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND s.retraction_committed_at IS NOT NULL
+     UNION SELECT t.source_id::text FROM public.source_tombstones t WHERE t.source_id = ANY($1::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM public.sources s2 WHERE s2.id = t.source_id)`,
+    [ok],
+  );
+  return new Set(rows.map((r) => r.id));
 }
 
 export interface HeldRow {
@@ -171,7 +185,17 @@ export function tombstoneOut(t: TombstoneRow) {
 }
 
 // reference(id, version?): sources -> held -> tombstone. null = unknown id.
+// rw-hidden-source-reads: a non-admin reads a hidden or erased source as state + reason only (logic/hidden.ts)
 export async function reference(
+  db: Db,
+  id: string,
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
+) {
+  const r = await referenceFull(db, id, opts);
+  return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);
+}
+
+async function referenceFull(
   db: Db,
   id: string,
   opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
@@ -268,6 +292,11 @@ export async function chunkContext(
   const base = { chunk_id: `${sourceId}:${idx}`, source_id: sourceId, idx, window };
   if (opts.evidenceOnly && !opts.visible.has(lifecycle)) {
     return { ...base, state: "omitted", lifecycle: null, state_detail: { reason: "evidence_only" }, chunks: [] };
+  }
+  // a hidden source's text is not a non-admin's to read: its state and reason only, no chunk
+  if (s && isHiddenLifecycle(lifecycle) && !seesHiddenSources(opts.who)) {
+    const sd = reducedStateDetail(sourceStateDetail(s, opts.filter), lifecycle);
+    return { ...base, state: sourceRecordState({ lifecycle, staged_retract: s.staged_retract }), lifecycle, state_detail: sd, chunks: [] };
   }
   const table = s ? "public.source_chunks" : "public.held_source_chunks";
   const key = s ? "source_id" : "held_source_id";
@@ -410,7 +439,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
   return {
     source_id: id, lifecycle: s.lifecycle,
     state: sourceRecordState({ lifecycle: s.lifecycle, staged_retract: s.staged_retract }),
-    state_detail: sourceStateDetail(s, f),
+    state_detail: isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(who) ? reducedStateDetail(sourceStateDetail(s, f), s.lifecycle) : sourceStateDetail(s, f),
     family,
     score: {
       value: total, refinery_scoped: null,

@@ -19,6 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
 
 interface ListedRow {
   id: string;
@@ -32,7 +33,8 @@ interface ListedRow {
 }
 
 // Every suppressed and unlinked source with its dependence counts (D5 item 5), newest first.
-export async function listSources(db: Db, reg: RegistryReader, limit: number) {
+// rw-hidden-source-reads: `seeHidden` - only an admin reads a hidden source's title and link here; the state, reason and counts stay
+export async function listSources(db: Db, reg: RegistryReader, limit: number, seeHidden = false) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
   const rows = await db.query<ListedRow>(
     `SELECT s.id, s.title, s.url,
@@ -54,7 +56,7 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number) {
     total,
     sources: rows.map((r) => {
       const t = tallyCounts(fullCounts(r.counts ?? {}), defs);
-      return { ...r, ...t, erase_allowed: eraseOffered(r.lifecycle, t.blocking) };
+      return { ...r, title: seeHidden ? r.title : "", url: seeHidden ? r.url : null, ...t, erase_allowed: eraseOffered(r.lifecycle, t.blocking) };
     }),
   };
 }
@@ -208,6 +210,7 @@ interface CandRow {
 }
 
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
+  const seeHidden = seesHiddenSources(who);
   const sql = `SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
             (t.eraser_kind = 'user' AND ${OWNS_REF("t.eraser_user", "$1")}) AS erased_by_you,
             t.erased_at, t.lifted_at, t.readmitted_source_id, t.confidence, t.score_version,
@@ -244,7 +247,7 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
       out.push({
         kind: c.kind,
         tombstone: {
-          id: r.id, source_id: r.source_id, url: r.url, title: r.title, reason_type: r.reason_type, note: r.note,
+          id: r.id, source_id: r.source_id, url: seeHidden ? r.url : null, title: seeHidden ? r.title : null, reason_type: r.reason_type, note: r.note,
           eraser_kind: r.eraser_kind, erased_by_you: r.erased_by_you, erased_at: r.erased_at,
           confidence: r.confidence === null ? null : Number(r.confidence), score_version: r.score_version,
         },

@@ -141,11 +141,14 @@
               },
               "url": {
                 "type": "string",
+                "nullable": true,
                 "example": "https://example.org/erased",
-                "description": "the original link (urn:openbrain:source:<id> when it had none)"
+                "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true,
+                "description": "the erased source's title; null for a caller who is not an admin"
               },
               "reason_type": {
                 "type": "string",
@@ -332,6 +335,7 @@
               },
               "selectors": {
                 "type": "object",
+                "nullable": true,
                 "properties": {
                   "quote": {
                     "type": "object",
@@ -411,7 +415,7 @@
                     "nullable": true
                   }
                 },
-                "description": "Anchor selectors, keyed by reference_selector_kinds: quote (required), position (required), pdf (required for the content types its registry entry names), plus any registered kind."
+                "description": "the anchor; null on a read by a caller who is not an admin of a reference to a hidden or erased source (rw-hidden-source-reads)"
               },
               "created_by": {
                 "type": "string",
@@ -2223,11 +2227,14 @@
           },
           "url": {
             "type": "string",
+            "nullable": true,
             "example": "https://example.org/erased",
-            "description": "the original link (urn:openbrain:source:<id> when it had none)"
+            "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "the erased source's title; null for a caller who is not an admin"
           },
           "reason_type": {
             "type": "string",
@@ -2431,11 +2438,14 @@
               },
               "url": {
                 "type": "string",
+                "nullable": true,
                 "example": "https://example.org/erased",
-                "description": "the original link (urn:openbrain:source:<id> when it had none)"
+                "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true,
+                "description": "the erased source's title; null for a caller who is not an admin"
               },
               "reason_type": {
                 "type": "string",
@@ -3760,6 +3770,7 @@
           },
           "selectors": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "quote": {
                 "type": "object",
@@ -3839,7 +3850,7 @@
                 "nullable": true
               }
             },
-            "description": "Anchor selectors, keyed by reference_selector_kinds: quote (required), position (required), pdf (required for the content types its registry entry names), plus any registered kind."
+            "description": "the anchor; null on a read by a caller who is not an admin of a reference to a hidden or erased source (rw-hidden-source-reads)"
           },
           "created_by": {
             "type": "string",
@@ -6243,10 +6254,12 @@
                 "description": "uuid"
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "nullable": true
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true
               },
               "reason_type": {
                 "type": "string",

@@ -17,6 +17,8 @@ import { RegistryReader } from "../contracts/registry.ts";
 import * as lifecycle from "../contracts/repo/lifecycle.ts";
 import { ACTION_REF, recordAction, signedIn } from "../contracts/repo/actions.ts";
 import { seamIdentity } from "../middleware/identity.ts";
+import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
+import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -55,6 +57,30 @@ async function requireUuid(c: Context, next: Next) {
 }
 sources.use("/:id", requireUuid);
 sources.use("/:id/*", requireUuid);
+
+// rw-hidden-source-reads (operator 2026-11-30): a hidden (suppressed or cut loose) source is its state and reason to anyone who
+// is not an admin (contracts/logic/hidden.ts): no title, text, excerpt, revision or notebook list, whichever route asks. The same
+// reduced answer for every non-admin (the person who uploaded it included), and the same state and reason the contract's
+// references route gives. A write that would hand the source's row back (edit, commit, revert, discard, replace, re-fetch) is
+// refused for them the same way. Restore (un-hiding) is unchanged, as is the owner's private-source branch below.
+const GUARDED = (method: string, path: string): boolean => {
+  const tail = path.replace(/^.*\/sources\/[^/]+/, "");
+  if (method === "GET") return tail === "" || tail === "/revisions" || tail === "/notebooks";
+  if (method === "PATCH") return tail === "";
+  return method === "POST" && /^\/(commit|revert\/[^/]+|discard|replace-from-upload|refetch)$/.test(tail);
+};
+async function hiddenGuard(c: Context, next: Next) {
+  if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();
+  const s = await getContractSource(contractDb, c.req.param("id") ?? "", null);
+  if (!s || !isHiddenLifecycle(s.lifecycle)) return await next();
+  c.header("cache-control", "no-store, private");
+  return c.json({
+    source: null, gravity: null, state: s.lifecycle, lifecycle: s.lifecycle,
+    state_detail: reducedStateDetail(sourceStateDetail(s, null), s.lifecycle),
+  }, c.req.method === "GET" ? 200 : 409);
+}
+sources.use("/:id", hiddenGuard);
+sources.use("/:id/*", hiddenGuard);
 
 // GET /workbench/sources?q=… — search existing sources (the modal's "link
 // existing" mode). No :id, so the UUID guard doesn't apply.

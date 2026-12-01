@@ -16,6 +16,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { OutboundLink } from "./listing.ts";
 import { LEAF_LIFECYCLE } from "../contracts/repo/knowledge.ts";
+import { isHiddenLifecycle } from "../contracts/logic/hidden.ts";
 import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
 
 export const THIN_SOURCES = 3;
@@ -132,7 +133,8 @@ async function markers(db: Db, centre: string, hubSources: string[], viewer: str
   };
 }
 
-export async function hubContext(db: Db, path: string, links: OutboundLink[], viewer: string | null = null) {
+// rw-hidden-source-reads: `seeHidden` (an admin): else the centre that is the leaf page of a hidden or erased source has no title but its id
+export async function hubContext(db: Db, path: string, links: OutboundLink[], viewer: string | null = null, seeHidden = false) {
   const seeds = await seedsOf(db, links, viewer);
   const seedSlugs = [...seeds.keys()];
   const clusters = clusterSeeds(seedSlugs, await neighboursOf(db, seedSlugs));
@@ -145,7 +147,7 @@ export async function hubContext(db: Db, path: string, links: OutboundLink[], vi
   for (const c of clusters) {
     const m = await markers(db, c.centre.slug, c.seeds, viewer);
     hubs.push({
-      centre: { slug: c.centre.slug, title: c.centre.title, page_class: c.centre.page_class, in_degree: c.centre.in_degree, lifecycle: life.get(c.centre.slug) ?? null },
+      centre: { slug: c.centre.slug, title: !seeHidden && isHiddenLifecycle(life.get(c.centre.slug)) ? (c.centre.slug.split("/").pop() ?? c.centre.slug) : c.centre.title, page_class: c.centre.page_class, in_degree: c.centre.in_degree, lifecycle: life.get(c.centre.slug) ?? null },
       seeds: c.seeds,
       links: c.seeds.flatMap((s) => seeds.get(s) ?? []),
       ...m,

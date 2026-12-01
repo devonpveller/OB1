@@ -109,8 +109,8 @@ export const ReopenCandidate = z.object({
   tombstone: z.object({
     id: uuid(FX.tombstoneAutomation),
     source_id: uuid(FX.sourceErased),
-    url: z.string(),
-    title: z.string(),
+    url: z.string().nullable(),
+    title: z.string().nullable(),
     reason_type: registryValue(REGISTRY.erasureReasons, "debunked"),
     note: z.string().nullable(),
     eraser_kind: registryValue(REGISTRY.erasers, "user"),

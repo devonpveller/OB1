@@ -13,10 +13,16 @@ import { EX } from "../schemas/examples.ts";
 import { body, type ContractApp, type ContractDeps, errors, op, fail, json, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
+import { reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { ACTION_REF, recordAction, signedIn } from "../repo/actions.ts";
 
 const T = ["source lifecycle (D5)"];
 const idParam = (example: string) => z.object({ id: pathParam("id", example, "source id") });
+
+// rw-hidden-source-reads: a tombstone handed back to a non-admin (an erase, a lift) names no title or link
+function hideTomb<R extends { tombstone: { title?: unknown; url?: unknown } }>(who: unknown, r: R): R {
+  return seesHiddenSources(who) ? r : { ...r, tombstone: reduceTombstone(r.tombstone) };
+}
 
 export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
@@ -111,14 +117,14 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that
         // only an admin may lift and that readmits itself (D5 item 7)
         if (who.kind !== "service" && !who.admin) throw new lc.Forbidden("only a service or an admin may record an eraser other than a user");
-        return send(c, EraseResult, await lc.erase(deps.db, deps.registry, id, b));
+        return send(c, EraseResult, hideTomb(who, await lc.erase(deps.db, deps.registry, id, b)));
       }
-      return send(c, EraseResult, await deps.db.tx(async (t) => {
+      return send(c, EraseResult, hideTomb(who, await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } });
         await recordAction(t, who, aid, "erase", { reason_type: b.reason_type, source_id: id, tombstone_id: r.tombstone.id, detail: { door: "contract" } });
         return r;
-      }));
+      })));
     } catch (e) {
       return fail(c, e);
     }
@@ -143,7 +149,9 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       // round 3b: answered for the viewer from the eraser ref's private record
       const who = await identityOf(c);
       const facts = await lc.liftFacts(deps.db, t, who);
-      return send(c, Tombstone, { ...src.tombstoneOut(t), may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
+      // rw-hidden-source-reads: a non-admin reads an erased source's tombstone without its title and link
+      const out = seesHiddenSources(who) ? src.tombstoneOut(t) : reduceTombstone(src.tombstoneOut(t));
+      return send(c, Tombstone, { ...out, may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
     } catch (e) {
       return fail(c, e);
     }
@@ -168,12 +176,13 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const tid = c.req.valid("param").id;
       // round 3b: the lifter (lifted_by, the trail actor) is a private action ref; its row is recorded only when this
       // call is what lifted it (a repeat lift stays 200 here and records nothing)
-      return send(c, Tombstone, await deps.db.tx(async (t) => {
+      const lifted = await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const tb = await lc.liftTombstoneAs(t, tid, who, ACTION_REF(aid), b.note ?? null);
         if (tb.lifted_by === ACTION_REF(aid)) await recordAction(t, who, aid, "lift", { tombstone_id: tid, detail: { door: "contract" } });
         return tb;
-      }));
+      });
+      return send(c, Tombstone, seesHiddenSources(who) ? lifted : reduceTombstone(lifted));
     } catch (e) {
       return fail(c, e);
     }
@@ -189,7 +198,9 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(AdmissionDecision, EX.admission, "the decision"), ...errors },
   }), async (c) => {
     try {
-      return send(c, AdmissionDecision, await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json")));
+      const d = await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json"));
+      // rw-hidden-source-reads: the erased source's title and link are an admin's to read
+      return send(c, AdmissionDecision, d.tombstone && !seesHiddenSources(await identityOf(c)) ? { ...d, tombstone: reduceTombstone(d.tombstone) } : d);
     } catch (e) {
       return fail(c, e);
     }
