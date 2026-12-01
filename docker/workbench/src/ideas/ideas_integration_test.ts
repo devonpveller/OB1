@@ -733,13 +733,19 @@ t("I16b (rw-claim-actas-trail, F2): after a sever, /trail names no private claim
   const tag = rnd();
   const mk = { report: `SevReport${tag}`, title: `SevTitle${tag}`, prose: `SevProse${tag}`, key: `rk-sev-${tag}`, word: `sevclaimword${tag}` };
   const ideaId = await captured(sub(A), `sever idea ${tag}`);
-  const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type) VALUES ($1, $2, 'document') RETURNING id::text AS id`,
+  const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type) VALUES ($1, $2, 'manual') RETURNING id::text AS id`,
     [`SevSource${tag}`, `sever source body ${tag}`]))[0].id;
-  // the private claim, edged to the source we will sever: the claim row is the one plantIdeaReport files, its edge moved onto src
-  const { claim } = await plantIdeaReport(sub(A), ideaId, mk);
-  await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [claim, src]).catch(async () => {
-    await sql(`SELECT public.private_report_claim_edge($1::uuid, $2::uuid, 'states', 1.0)`, [claim, src]);
-  });
+  // plantIdeaReport (with slot 570) files its claim in the private STORE, which has no public.claims row and so no public.claim_sources
+  // edge a sever can touch. The shape that leaks (F2) is a public.claims row marked for the owner's private report, synthesis_id NULL,
+  // with a real link_claim_to_source edge: plant that (rw-private-claim-d2-dossier round 3 plant-private.sql).
+  const { ref: report } = await plantIdeaReport(sub(A), ideaId, mk);
+  const claim = (await sql<{ id: string }>(`SELECT f.id::text AS id FROM public.find_or_create_claim($1, NULL, NULL, 'sourced', NULL, NULL, NULL, '{"claim_kind":"descriptive"}'::jsonb) f`,
+    [`The ${mk.word} legacy result held in 5 trials.`]))[0].id;
+  await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [claim, src]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [report, claim]);
+  assertEquals((await sql<{ ok: boolean }>(`SELECT EXISTS (SELECT 1 FROM public.research_private_report_claims pc JOIN public.claims c ON c.id = pc.claim_id
+     JOIN public.claim_sources cs ON cs.claim_id = c.id WHERE pc.claim_id = $1 AND c.synthesis_id IS NULL AND cs.source_id = $2) AS ok`, [claim, src]))[0].ok, true,
+    "the planted claim is private-only (marked, synthesis_id NULL) with a public.claim_sources edge on the source");
   assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "to sever", by: "tester" })).status, 200);
   const sev = await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
   assertEquals(sev.status, 200, sev.text);
