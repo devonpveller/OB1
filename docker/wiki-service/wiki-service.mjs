@@ -58,6 +58,8 @@ import {
 import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
 import { sweepStaged } from "./lib/staged-sweep.mjs";
+// rw-wiki-git-maint-cause: no auto-maintenance on the vault; one foreground run per compile.
+import { applyVaultMaintenanceConfig, runVaultMaintenance } from "./lib/vault-maintenance.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -212,6 +214,12 @@ async function ensureRepo() {
   // must still get them): pull.rebase, .gitignore (so .wikistate.json is
   // never committed/pulled), notes/ README.
   await git(["config", "pull.rebase", "true"]).catch(() => {});
+  // Explicit maintenance settings (rw-wiki-git-maint-cause): git 2.54's
+  // detached auto-maintenance runs unlocked geometric repacks that overlap and
+  // lose objects. Written every run, before any commit of this process.
+  await applyVaultMaintenanceConfig(WIKI_GIT_DIR).catch((e) => {
+    console.error(`[wiki-service] vault maintenance config NOT written: ${(e?.stderr || e?.message || e).toString().slice(0, 300)}`);
+  });
   // assets/ is the wiki-assets volume (binaries, D-I) — keep it OUT of vault
   // git so the workbench's note commits never stage images.
   // Every operator line is kept; only the missing service entries (state
@@ -1186,6 +1194,14 @@ async function compile(reason) {
     // compile — the local commit (D16) is still the source of truth.
     let push = { pushed: false, reason: "skipped" };
     if (GIT_REMOTE && committed) push = await gitPush();
+    // The vault's one maintenance point (rw-wiki-git-maint-cause): after our own
+    // commit, inside the compile, so it never overlaps another of ours; in the
+    // foreground, so git's lock covers every task. A failure is logged only.
+    if (committed) {
+      const maint = await runVaultMaintenance(WIKI_GIT_DIR);
+      if (!maint.ok) console.error(`[wiki-service] vault maintenance failed (${maint.ms} ms): ${maint.error}`);
+      else if (maint.ms > 5000) console.log(`[wiki-service] vault maintenance ran ${maint.ms} ms`);
+    }
 
     // Persist compile watermark for the next incremental run. Use the
     // post-commit HEAD so the next note-diff starts after our own commit.
