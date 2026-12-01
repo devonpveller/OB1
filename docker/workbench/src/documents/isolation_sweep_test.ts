@@ -184,6 +184,12 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   await sql(`UPDATE public.research_jobs SET anchor = $2, result = COALESCE(result, '{}'::jsonb) || jsonb_build_object(
       'needs_status', jsonb_build_array(jsonb_build_object('need', $2::text, 'status', 'open')), 'gaps', jsonb_build_array($2::text))
     WHERE id = $1::uuid`, [bJob, M.prompt]);
+  // option A (rw-research-run-steer): B's DOCUMENT research (bJob) is private to B, so A's job list no longer names it. The positive control is a
+  // SHARED run of B's (a prompt-owned OWUI question, no inlet): A's list still names its id (blanked question), and the strict check below
+  // keeps B's private id out of every bare list A reads.
+  const bSharedJob: string = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, caller, started_at, finished_at)
+    VALUES ('done', 'owui', $1, 'owui-tool', now(), now()) RETURNING id::text AS id`, [`${M.prompt} shared run`]))[0].id;
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1::uuid, $2, $2, $3)`, [bSharedJob, bSub, `${M.prompt} shared run`]);
   const held = await wb("POST", "/workbench/documents/user-sources", {
     refinery_id: bRefinery, title: M.heldTitle, url: `https://example.org/sweep/${M.heldUrl}`,
     content: `${M.heldBody} - B's private held text for the sweep. A second sentence, also private.`,
@@ -613,7 +619,9 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     }
   }
   // job ids are shared knowledge: A's own job list names B's job (the harvest is not vacuous)
-  assert(harvested.has(bJob.toLowerCase()), "user A's job list names B's job id (job ids are shared)");
+  assert(harvested.has(bSharedJob.toLowerCase()), "user A's job list names B's shared run's id (a shared run's id is shared knowledge; the positive control)");
+  assert(!harvested.has(bJob.toLowerCase()), "user A reads no bare list that names B's PRIVATE (document) run's id (option A)");
+  harvested.add(bJob.toLowerCase()); // the id-only walk below still tries it as a path parameter
 
   // 3. ID-ONLY: every read route with a path parameter, filled with each REAL id (harvested, plus B's
   // own ids handed to A directly) and nothing else of B's in the request

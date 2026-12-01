@@ -392,7 +392,7 @@ try {
   Ok ($i12.rc -ne 0 -and $script:fail -ge $f0 + 1) 'a skip-gate build whose image is not labelled skipped (and holds the passed marker) fails (an older Dockerfile)'
   $script:gateAware = $true
   # the shim's tag rule
-  Ok ((Test-LabBuildTag 'openbrain-workbench:wt-unit' 'unit') -and (Test-LabBuildTag 'openbrain-workbench:wt-unit-test' 'unit') -and (Test-LabBuildTag $i1.tag 'unit')) 'the shim accepts the run''s :wt-<id> tags and a :wt-tree- reuse tag'
+  Ok ((Test-LabBuildTag 'openbrain-workbench:wt-unit' 'unit') -and (Test-LabBuildTag 'openbrain-workbench:wt-unit-test' 'unit') -and (Test-LabBuildTag 'openbrain-workbench:wt-unit-test-base' 'unit') -and (Test-LabBuildTag $i1.tag 'unit')) 'the shim accepts the run''s :wt-<id> tags and a :wt-tree- reuse tag'
   Ok (-not (Test-LabBuildTag 'openbrain-workbench:local' 'unit') -and -not (Test-LabBuildTag 'openbrain-workbench:wt-tree-abc' 'unit') -and -not (Test-LabBuildTag 'openbrain-workbench:wt-other' 'unit')) 'and refuses :local, a malformed tree tag and another run''s tag'
 
   # ---- T5: the skip-gate Dockerfile for an older tree ----------------------------------------------------------------

@@ -10,7 +10,9 @@ import { mayActOn, ownsSession } from "./cards.ts";
 import { card, flow, sessions } from "./repo.ts";
 import { jobs } from "../contracts/repo/sessions.ts";
 import { timeline } from "../contracts/repo/knowledge.ts";
-import { sessionCoverage } from "../contracts/repo/trust.ts";
+import { reportCredibility, sessionCoverage } from "../contracts/repo/trust.ts";
+import { leads } from "../contracts/repo/knowledge.ts";
+import { openRoom } from "../rooms/repo.ts";
 
 const flat = (s: string) => s.replace(/\s+/g, " ");
 const alice = { sub: "alice" }, bob = { sub: "bob" }, prof = { sub: "prof" }, admin = { sub: "boss" };
@@ -146,4 +148,19 @@ Deno.test("S24 a non-owner's card of a private run says can_act false, so steer 
   const l = await card(f.db, "j1", { sub: "prof", key: "prof" } as never, "");
   assertEquals(l?.card.can_act, false, "even where the ownerless rule would let the default subject act");
   assertEquals(l?.privateOther, true);
+});
+
+Deno.test("S30-S32 trail leads, a report's credibility and a room on a session carry the private-run rule", async () => {
+  const who = { sub: "bob", key: "bob" };
+  const l = recorder();
+  await leads(l.db, null, 10, who as never);
+  const lq = l.seen.find((x) => x.includes("research_admission_trail")) ?? "";
+  assertEquals(lq.split(PRIV_ARM).length - 1, 2, "both the admission and the session-event branches skip a private run (job_id is never named)");
+  const c = recorder();
+  c.db.query = <T>(sql: string) => { c.seen.push(flat(sql)); return Promise.resolve((sql.includes("research_synthesis") ? [{ id: "r" }] : []) as T[]); };
+  await reportCredibility(c.db, crypto.randomUUID(), who);
+  assert((c.seen.find((x) => x.includes("AS private_other")) ?? "").includes(PRIV_ARM), "the persisting run's id is withheld when it is private");
+  const r = recorder();
+  await openRoom(r.db, { kind: "session", id: crypto.randomUUID() }, { ...who, actor: "bob" } as never).catch(() => null);
+  assert((r.seen.find((x) => x.includes("research_jobs")) ?? "").includes(PRIV_ARM), "a room on a private run is the missing-id 404");
 });

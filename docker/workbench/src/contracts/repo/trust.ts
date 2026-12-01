@@ -101,19 +101,23 @@ export type Rollup = ReturnType<typeof shapeRollup>;
 // read. The job that filed it is found by scanning research_jobs (no index on result->curator->persist - a schema
 // change, recorded in the findings). Exported so the lab can EXPLAIN both (trust_integration_test.ts T7).
 export const REPORT_SOURCE_SQL = `SELECT id::text AS id FROM public.sources WHERE id = $1::uuid AND content_type = 'research_synthesis'`;
-export const REPORT_JOB_SQL = `SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility
+export const REPORT_JOB_SQL = `SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility,
+             -- rw-research-run-steer (option A): the run that persisted the report may be another person's private run - its id is not named
+             ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
        FROM public.research_jobs j
       WHERE ${JOB_OF_REPORT} = $1
       ORDER BY (j.metrics -> 'credibility') IS NOT NULL DESC, j.finished_at DESC NULLS LAST, j.created_at DESC
       LIMIT 1`;
 
 // The roll-up of a report (shared knowledge): the latest finished job that filed it.
-export async function reportCredibility(db: Db, reportId: string): Promise<Rollup | null> {
+export async function reportCredibility(db: Db, reportId: string, who?: Viewer): Promise<Rollup | null> {
   if (!UUID.test(reportId)) return null;
   const src = await db.query<{ id: string }>(REPORT_SOURCE_SQL, [reportId]);
   if (!src.length) return null;
-  const jobs = await db.query<{ id: string; credibility: RollupRecord | null }>(REPORT_JOB_SQL, [reportId.toLowerCase()]);
-  return shapeRollup(jobs[0]?.credibility ?? null, reportId.toLowerCase(), jobs[0]?.id ?? null);
+  const jobs = await db.query<{ id: string; credibility: RollupRecord | null; private_other: boolean }>(REPORT_JOB_SQL, [reportId.toLowerCase(), who?.sub ?? "", who?.key ?? ""]);
+  // no viewer (the export's own wiring) or a private run of someone else: the roll-up is shared knowledge, the run's id is not
+  const jobId = who && jobs[0] && !jobs[0].private_other ? jobs[0].id : null;
+  return shapeRollup(jobs[0]?.credibility ?? null, reportId.toLowerCase(), jobId);
 }
 
 // The section an exported research report carries (P3b acceptance 4; P6b's gate checks for it): at the
