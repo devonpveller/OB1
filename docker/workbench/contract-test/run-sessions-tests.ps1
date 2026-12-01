@@ -395,6 +395,10 @@ try {
     $tmJob = ((Q "insert into research_jobs (status, origin, caller, query, anchor, branch_kind, refinery_id, inlet_ref, options) values ('queued', 'mattermost', 'idea-engagement', 'TM3 idea pre 320', 'TM3 idea pre 320', 'idea', '$tmIdea', jsonb_build_object('kind', 'idea', 'id', '$tmIdea'), jsonb_build_object('idea_revision', 1, 'lane', 'research-branch')) returning id") -split "`n")[0].Trim()
     $null = Q "update ideas set last_job_id = '$tmJob' where id = '$tmIdea'"
     Check ($tmJob -match '^[0-9a-f-]{36}$') "T-M3 fixture: the legacy idea job exists ($tmJob)"
+    # rw-research-run-steer: S17-S36 plant DERIVED runs (a started run has, by slot 420's guard, no research_prompts row). 290's back-fill gives
+    # EVERY promptless root a prompt, which that guard refuses on a derived run - the whole file then fails and the probe reads an empty owner.
+    # The probe is about its own legacy job, so the planted derived runs are removed first (their hand-backs keep their rows: job_id is set null).
+    $null = Q "delete from research_jobs where request_kind = 'derived'"
     $null = F 'init-identity.sql' '-c workspace.default_sub=tm3-default-sub'
     $a290 = Q "select owner_sub || ' ' || actor_sub from research_prompts where job_id = '$tmJob'"
     $null = F 'init-research-sessions.sql'; $ra = $script:rc
