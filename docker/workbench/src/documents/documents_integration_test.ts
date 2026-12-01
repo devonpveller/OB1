@@ -608,11 +608,13 @@ t("identity: two users see only their own documents, ideas, read state and promp
   const q = await call("POST", `${D}/research`, { path: a, query: `private prompt ${uid()}`, kind: "research" });
   assertEquals(q.status, 202, q.text);
   assertEquals((await call("GET", `/workbench/contract/sessions/${q.json.job_id}`)).json.query.startsWith("private prompt"), true);
+  // rw-research-run-steer (option A, operator 2026-11-29): research queued from A's DOCUMENT is private to A - B reads it as a missing id
+  // (404, the same as a random id), and neither B's session nor B's job list names it
   const sB = await call("GET", `/workbench/contract/sessions/${q.json.job_id}`, undefined, B);
-  assertEquals(sB.status, 200, "the session itself is shared");
-  assertEquals(sB.json.query, "", "another user does not read the prompt");
+  const sMissing = await call("GET", `/workbench/contract/sessions/${crypto.randomUUID()}`, undefined, B);
+  assertEquals([sB.status, sB.text], [404, sMissing.text], "another user's document research reads as a missing id");
   const jB = await call("GET", `/workbench/contract/jobs?kinds=research&limit=200`, undefined, B);
-  assertEquals(jB.json.jobs.find((j: any) => j.id === q.json.job_id)?.detail.query, "");
+  assertEquals(jB.json.jobs.find((j: any) => j.id === q.json.job_id), undefined, "and B's job list does not name it");
   // knowledge is shared: the same source, the same search, for both
   const srcA = await call("GET", `/workbench/contract/references/${FX.active}`);
   const srcB = await call("GET", `/workbench/contract/references/${FX.active}`, undefined, B);
