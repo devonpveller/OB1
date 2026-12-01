@@ -64,7 +64,6 @@ let privSource = "";
 let planted = false;
 async function plant() {
   if (planted) return;
-  planted = true;
   const th = (await sql<{ id: string }>(`INSERT INTO public.threads (name, description, status) VALUES ($1, 'saved lab thread', 'active') RETURNING id`, [`Saved lab thread ${R}`]))[0].id;
   const rep = (await sql<{ id: string }>(
     `INSERT INTO public.research_private_reports (research_key, owner_sub, title, content) VALUES ($1, $2, 'a private report', 'the private report body') RETURNING id`,
@@ -75,11 +74,21 @@ async function plant() {
   ))[0].id;
   await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [rep, privClaim]);
   // A's own private source (slot 440's store; read only through its owner-only function)
+  // inlet_private_sources is LIKE public.sources with no defaults: copy a shared row (as cast_integration_test.ts does), never a bare column list
   privSource = crypto.randomUUID();
   await sql(
-    `INSERT INTO public.inlet_private_sources (id, url, title, content, content_type, inlet_owner_sub) VALUES ($1, $2, $3, $4, 'email_body', $5)`,
-    [privSource, `https://mail.example.org/${R}`, `Private mail title ${MARK}`, `private mail body ${MARK}`, A],
+    `INSERT INTO public.inlet_private_sources
+     SELECT (jsonb_populate_record(NULL::public.inlet_private_sources, to_jsonb(s) || jsonb_build_object(
+               'id', $1::uuid, 'url', $2::text, 'title', $3::text, 'content', $4::text, 'content_hash', md5($1::text),
+               'content_type', 'email_body', 'inlet_owner_sub', $5::text))).*
+       FROM public.sources s WHERE s.id = $6::uuid`,
+    [privSource, `https://mail.example.org/${R}`, `Private mail title ${MARK}`, `private mail body ${MARK}`, A, SRC],
   );
+  // the plant must exist: V9 can never run on nothing again
+  const there = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.inlet_private_sources WHERE id = $1`, [privSource]);
+  assertEquals(there[0].n, 1, "the private source was not planted");
+  assert(privClaim !== "" && privSource !== "", "the plant is empty");
+  planted = true;
 }
 
 // the shared knowledge a saved item must not touch: every row of these tables, hashed

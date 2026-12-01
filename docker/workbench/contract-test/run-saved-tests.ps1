@@ -226,7 +226,8 @@ try {
   $tables = (Dk exec $db psql -U postgres -d openbrain -tAc "select string_agg(c.relname || ':' || c.relrowsecurity::text, ',' order by c.relname) from pg_class c where c.relname = 'saved_items'").Trim()
   Check ($tables -eq 'saved_items:true') "the saved-items store exists with row-level security on ($tables)"
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
-  Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the production shape'
+  Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role)'
+  . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbDb = Use-ObWorkbenchRole $appPw # rw-owner-private-view: the workbench's own role (live compose DB_USER: ob_workbench)
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${db}:/tmp/fixtures.sql"
   # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped; the LAB switches 470's guards off around this load only
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
@@ -242,13 +243,13 @@ try {
       '-e', 'PGRST_DB_SCHEMAS=public', '-e', 'PGRST_DB_ANON_ROLE=service_role', '-e', 'PGRST_DB_POOL=4', '-e', 'PGRST_SERVER_PORT=3000', $PgrstImage)
   $null = Run-Detached "$P-rest" @('--network-alias', 'openbrain-rest', '-v', "$(Join-Path $dockerDir 'Caddyfile'):/etc/caddy/Caddyfile:ro", $CaddyImage)
   $wbArgs = @('-e', 'PORT=8000', '-e', "WORKBENCH_KEY=$key",
-      '-e', "DB_HOST=$db", '-e', 'DB_USER=ob_app_memory', '-e', "DB_PASSWORD=$appPw", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
+      '-e', "DB_HOST=$db", '-e', "DB_USER=$($wbDb.role)", '-e', "DB_PASSWORD=$($wbDb.pw)", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
       '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki',
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub',
       '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
-  Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
+  Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (DB role $($wbDb.role))"
 
   Write-Host '[5a] the saved integration test (V1-V14)'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
@@ -264,10 +265,46 @@ try {
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 14) "the saved integration test ($($sum.Value))" }
 
   if (-not $Red) {
+    Write-Host '[5d] the sign-in probes P0-P8 (src/contracts/saved_signin_test.ts): a SIGN-IN workbench, ob_workbench, forward-auth, admin act-as, service key'
+    $door = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+    $svc = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+    $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+    $faIssuer = 'https://authentik.lab.invalid/application/o/saved/'; $faClient = "saved-client-$rand"
+    $wbS = "$P-wbs"
+    $wbSArgs = @('-e', 'PORT=8000', '-e', "WORKBENCH_KEY=$key",
+      '-e', "DB_HOST=$db", '-e', "DB_USER=$($wbDb.role)", '-e', "DB_PASSWORD=$($wbDb.pw)", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
+      '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki',
+      '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://unreachable.invalid',
+      '-e', "WORKSPACE_DOOR_KEY=$door", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$faIssuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
+      '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins',
+      '-e', "WORKSPACE_SERVICE_KEYS=probe=$svc", '-e', "WORKSPACE_DEFAULT_SUB=pdefault-$rand",
+      '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+    $null = Run-Detached $wbS (@('--network-alias', $wbS) + $wbSArgs + @($wbTag))
+    $sUp = Wait-Http "http://${wbS}:8000/health" 90
+    Check $sUp "$wbS (sign-in) is up (DB role $($wbDb.role))"
+    if ($sUp) {
+      $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+        '-e', "PB_WB=http://${wbS}:8000", '-e', "PB_DOOR=$door", '-e', "PB_SVC=$svc", '-e', "PB_INTERNAL=$key",
+        '-e', "PB_FA_ISSUER=$faIssuer", '-e', "PB_FA_CLIENT=$faClient", '-e', "PB_FA_SECRET=$faSecret",
+        '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+        $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/saved_signin_test.ts')
+      $clean = ($o -replace '\[[0-9;]*m', '')
+      foreach ($x in @($key, $door, $svc, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
+      Save 'saved-signin.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> ' }) -join "`n")
+      foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+      $sm = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+      Check ($sm.Success -and $sm.Groups[1].Value -eq 'ok' -and [int]$sm.Groups[3].Value -eq 0 -and [int]$sm.Groups[2].Value -ge 9) "the sign-in probes P0-P8 ($($sm.Value))"
+    }
+  }
+  if (-not $Red) {
     Write-Host '[5b] the migration round trip (forward x2, revert, forward; the schema dump compares)'
     $dump = 'pg_dump -U postgres -d openbrain --schema-only --no-owner --no-privileges -n public'
     $null = Dk cp (Join-Path $dockerDir 'init-saved-items.sql') "${db}:/tmp/init-saved-items.sql"
     $null = Dk cp (Join-Path $dockerDir 'revert-saved-items.sql') "${db}:/tmp/revert-saved-items.sql"
+    # the expected count is DERIVED from the migration: its registry INSERT rows (value tuples), not a literal
+    $initSql = Get-Content -Raw (Join-Path $dockerDir 'init-saved-items.sql')
+    $regBlock = [regex]::Match($initSql, '(?s)INSERT INTO public\.contract_registry_entries.*?ON CONFLICT \(registry, key\)').Value
+    $script:regExpected = @([regex]::Matches($regBlock, "(?m)^\s*\('(saved_kinds|saved_item_kinds)',")).Count
     $regSql = "select count(*) from public.contract_registry_entries where registry IN ('saved_kinds', 'saved_item_kinds')"
     $reg = { (Dk exec $db psql -U postgres -d openbrain -tAc $regSql).Trim() }
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
@@ -276,7 +313,8 @@ try {
     Check ($script:rc -eq 0) 'init-saved-items.sql re-run on a migrated database: no error'
     $d1b = & $dumpF (Dk exec $db sh -c "$dump")
     Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
-    Check ((& $reg) -eq '5') 'the five saved_kinds / saved_item_kinds registry entries after the forward'
+    $regWant = [string]$script:regExpected
+    Check ($regWant -ne '0' -and (& $reg) -eq $regWant) "the $regWant saved_kinds / saved_item_kinds registry entries after the forward (counted from the migration)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-saved-items.sql
     Check ($script:rc -eq 0) 'revert-saved-items.sql applied'
     $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.saved_items') is null").Trim()
@@ -290,7 +328,7 @@ try {
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
     if ($d1 -ne $d1b) { Save 'schema-diff-twice.log' ((Compare-Object ($d1 -split "`n") ($d1b -split "`n") | Out-String)) }
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
-    Check ((& $reg) -eq '2') 'and and the two registry entries'
+    Check ((& $reg) -eq $regWant) "and the $regWant registry entries are back after the forward"
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-saved-items.sql'))
     Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'saved_items'); forward-after-revert identical: $($d2 -eq $d1)"
