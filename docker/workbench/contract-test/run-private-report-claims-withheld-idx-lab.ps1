@@ -19,6 +19,10 @@
 #   [4] BUILD SAFETY at that size: 668 built while a second session inserts archive rows (autocommit, timed): the longest
 #       insert with the build running against the control run without it; the index is valid
 #   [5] (-DerivedGuardInit) slot 667 applied on top: its function body hash is the same with and without 668, its check says OK
+#   [6] slot 669 (the cost change to own_text_shows) on that stress state: the answers digest identical to [3]'s, every other function
+#       and table byte-identical, the heavy and the party case within max(2 x 570's, 570's + 5 ms) of 570's store-only check measured on the
+#       same data (or at least 20x lower than 660's), the checks OK, (with -DerivedGuardInit) 667's probe file gives the identical
+#       key / answer set with and without 669; the revert puts 660's function back byte for byte; a 669 again
 param(
   [string]$Id = 'wt-rw-withheld-archive-idx',
   [string]$Subnet = '',
@@ -149,6 +153,9 @@ $check570 = Join-Path $dockerDir 'check-private-report-claims.sql'
 $check575 = Join-Path $dockerDir 'check-private-report-claims-scope.sql'
 $check660 = Join-Path $dockerDir 'check-private-report-claims-withheld.sql'
 $check668 = Join-Path $dockerDir 'check-private-report-claims-withheld-idx.sql'
+$init669 = Join-Path $dockerDir 'init-private-report-claims-withheld-cost.sql'
+$rev669 = Join-Path $dockerDir 'revert-private-report-claims-withheld-cost.sql'
+$check669 = Join-Path $dockerDir 'check-private-report-claims-withheld-cost.sql'
 $IDX = 'idx_private_report_claims_archive_withheld'
 
 # every table slot 570 / 575 touch, the archive included: 668 must move none of them
@@ -164,6 +171,8 @@ SELECT string_agg(t || '=' || h, ' ' ORDER BY t) FROM (
   UNION ALL SELECT 'functions', md5(coalesce((SELECT string_agg(p.proname || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' ORDER BY p.proname, p.oid) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%'), ''))
 ) s
 "@ -split "`r?`n") -join ' '
+$hashQ2 = $hashQ.Replace("WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%'", "WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%' AND p.proname <> 'private_report_claims_own_text_shows'")
+$srcQ = "SELECT coalesce(md5(replace(prosrc, chr(13), '')) || '|' || coalesce(proacl::text, '') || '|' || prosecdef || '|' || coalesce(proconfig::text, '') || '|' || coalesce(obj_description(oid, 'pg_proc'), ''), 'none') FROM pg_proc WHERE oid = to_regprocedure('public.private_report_claims_own_text_shows(text,text,text)')"
 $idxQ = "SELECT coalesce((SELECT c.oid::text || ' valid=' || i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = '$IDX'), 'none')"
 $nIdxQ = "SELECT count(*) FROM pg_class WHERE relname = '$IDX'"
 function Checks3 { return ((Psql-Lines $check570 '') + "`n" + (Psql-Lines $check575 '') + "`n" + (Psql-Lines $check660 '')) }
@@ -172,9 +181,9 @@ function Checks3 { return ((Psql-Lines $check570 '') + "`n" + (Psql-Lines $check
 function Plan-Q([string]$sub) {
   return "EXPLAIN (ANALYZE, BUFFERS) SELECT DISTINCT pc.claim_id, a.row_data ->> 'text' FROM public.research_private_reports p JOIN public.research_private_report_claims pc ON pc.report_id = p.id JOIN public.private_report_claims_archive a ON a.action = 'x' AND a.restored_at IS NULL AND a.ref = pc.claim_id::text WHERE p.owner_sub = '$sub' AND public.private_report_claim_subject_ok('$sub')"
 }
-function Time-Q([string]$sub, [int]$n) {
+function Time-Q([string]$sub, [int]$n, [string]$fn = 'private_report_claims_own_text_shows') {
   # ms per call of the own-sentence check (a body that carries no claim: every withheld text of the subject is normalised and compared)
-  $q = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t0), w AS MATERIALIZED (SELECT t0, count(*) FILTER (WHERE public.private_report_claims_own_text_shows('$sub', 'a title ' || g, 'A note body without any private sentence ' || g || '. ' || repeat('Filler. ', 20))) AS c FROM t, generate_series(1, $n) g GROUP BY t0) SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / $n, 2) FROM w"
+  $q = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t0), w AS MATERIALIZED (SELECT t0, count(*) FILTER (WHERE public.$fn('$sub', 'a title ' || g, 'A note body without any private sentence ' || g || '. ' || repeat('Filler. ', 20))) AS c FROM t, generate_series(1, $n) g GROUP BY t0) SELECT round(extract(epoch FROM clock_timestamp() - t0) * 1000 / $n, 2) FROM w"
   return (Q $q)
 }
 function Exec-Ms([string]$plan) { $m = [regex]::Match($plan, 'Execution Time: ([0-9.]+) ms'); if ($m.Success) { return [double]$m.Groups[1].Value } else { return -1 } }
@@ -201,13 +210,15 @@ try {
   New-Item -ItemType Directory -Force $stage | Out-Null
   $chain = @($rx.Matches($compose) | ForEach-Object { , @($_.Groups[1].Value, $_.Groups[2].Value) })
   $names = @($chain | ForEach-Object { $_[1] } | Sort-Object)
+  $n669 = @($names | Where-Object { $_ -like '669-*' })
+  Check ($n669.Count -eq 1 -and $n669[0] -eq '669-init-private-report-claims-withheld-cost.sql' -and [array]::IndexOf($names, $n669[0]) -gt [array]::IndexOf($names, '660-init-private-report-claims-withheld.sql')) 'docker-compose.yml mounts the cost slot once, as 669-init-private-report-claims-withheld-cost.sql, after 660'
   $n668 = @($names | Where-Object { $_ -like '668-*' })
   Check ($n668.Count -eq 1 -and $n668[0] -eq '668-init-private-report-claims-withheld-idx.sql') 'docker-compose.yml mounts the slot once, as 668-init-private-report-claims-withheld-idx.sql'
   $i660 = [array]::IndexOf($names, '660-init-private-report-claims-withheld.sql'); $i668 = [array]::IndexOf($names, $n668[0])
   Check ($i660 -ge 0 -and $i668 -gt $i660) 'the slot sorts after 660'
   $dup = @($names | Group-Object | Where-Object { $_.Count -gt 1 })
   Check ($dup.Count -eq 0) 'no two mounts share a name (no slot-number clash)'
-  foreach ($m in $chain) { if ($m[1] -notlike '668-*') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1]) } }
+  foreach ($m in $chain) { if ($m[1] -notlike '668-*' -and $m[1] -notlike '669-*') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1]) } }
   $null = Dk network create --driver bridge --internal --subnet $subnets.run --label $label $net
   Check ($script:rc -eq 0) "network $net (internal, $($subnets.run))"
   if ($script:rc -ne 0) { throw 'network' }
@@ -314,8 +325,8 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
   Check ($planB -match 'Seq Scan on private_report_claims_archive|idx_private_report_claims_archive_batch|Parallel Seq Scan') 'BEFORE (plan): the archive is read by a Seq Scan (or the batch index), no index on ref'
   $null = Time-Q $own[0] 2
   $tB = @(1..3 | ForEach-Object { [double](Time-Q $own[0] $Calls) }); $tBs = @(1..3 | ForEach-Object { [double](Time-Q $subjects[5] $Calls) })
-  Save 'timing-before.txt' "heavy subject (party to $partyN), own_text_shows ms per call, 3 runs of $Calls : $($tB -join ' ')`nstranger (party to none), ms per call: $($tBs -join ' ')"
-  Write-Host "    BEFORE: heavy subject $($tB -join ' ') ms/call; stranger $($tBs -join ' ') ms/call"
+  Save 'timing-before.txt' "heavy subject (party to $partyN), own_text_shows ms per call, 3 runs of $Calls : $($tB -join ' ')`nbackground owner (party to ~30), ms per call: $($tBs -join ' ')"
+  Write-Host "    BEFORE: heavy subject $($tB -join ' ') ms/call; background owner $($tBs -join ' ') ms/call"
   $spB = Split-Q $own[0]; Write-Host "    BEFORE split: $spB"
   $aB = Q (Answers-Q $subjects); Save 'answers-before.txt' $aB
   $hB = Q $hashQ
@@ -328,15 +339,15 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
   Check ($planA -match $IDX) 'AFTER (plan): the join uses idx_private_report_claims_archive_withheld'
   Check ($planA -notmatch 'Seq Scan on private_report_claims_archive') 'AFTER (plan): no Seq Scan on the archive'
   $tA = @(1..3 | ForEach-Object { [double](Time-Q $own[0] $Calls) }); $tAs = @(1..3 | ForEach-Object { [double](Time-Q $subjects[5] $Calls) })
-  Save 'timing-after.txt' "heavy subject (party to $partyN), own_text_shows ms per call, 3 runs of $Calls : $($tA -join ' ')`nstranger (party to none), ms per call: $($tAs -join ' ')"
-  Write-Host "    AFTER:  heavy subject $($tA -join ' ') ms/call; stranger $($tAs -join ' ') ms/call"
+  Save 'timing-after.txt' "heavy subject (party to $partyN), own_text_shows ms per call, 3 runs of $Calls : $($tA -join ' ')`nbackground owner (party to ~30), ms per call: $($tAs -join ' ')"
+  Write-Host "    AFTER:  heavy subject $($tA -join ' ') ms/call; background owner $($tAs -join ' ') ms/call"
   $spA = Split-Q $own[0]; Write-Host "    AFTER split: $spA"; Save 'timing-split.txt' "before: $spB`nafter:  $spA"
   $mB = Median $tB; $mA = Median $tA
   # the index serves the JOIN; the heavy subject's remaining cost is normalising its own withheld texts (a function body, out of scope), so the heavy total is asserted not to REGRESS (run-to-run noise allowed), the join and the stranger case to improve
   $jB = Exec-Ms $planB; $jA = Exec-Ms $planA; $sB = Median $tBs; $sA = Median $tAs
   Check ($mA -le ($mB * 1.3)) "the heavy subject's own-sentence check does not regress: median $mB ms before, $mA ms after (the join is a small part of it; normalising the texts is the rest)"
   Check ($jA -ge 0 -and $jA -lt ($jB / 2)) "the withheld_of join: $jB ms before, $jA ms after ($([math]::Round($jB / [math]::Max($jA, 0.01), 1))x)"
-  Check ($sA -lt ($sB / 1.5)) "a subject party to nothing (own-sentence check): median $sB ms before, $sA ms after ($([math]::Round($sB / [math]::Max($sA, 0.01), 1))x)"
+  Check ($sA -lt ($sB / 1.5)) "a background owner party to ~30 withheld claims (own-sentence check): median $sB ms before, $sA ms after ($([math]::Round($sB / [math]::Max($sA, 0.01), 1))x)"
   $aA = Q (Answers-Q $subjects)
   Check ($aA -eq $aB -and $aA -match '^[0-9a-f]{32} [0-9a-f]{32}$') 'EQUIVALENCE at stress size: every own-sentence answer and every withheld_of row set is identical (digest)'
   Check ((Q $hashQ) -eq $hB) 'EQUIVALENCE at stress size: no row or function moved'
@@ -388,6 +399,69 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
     Save 'timing-with-667.txt' "own_text_shows (the call 667's guard makes) with 667 and 668: $tD ms per call"
     Write-Host "    with 667 + 668: heavy subject $tD ms/call"
   }
+
+  # ---------------------------------------------------------------- [6] slot 669 on the stress state
+  Write-Host '[6] slot 669: the cost change to own_text_shows'
+  $null = Psql-File $init668 '668 for [6]'
+  $t570 = ReadLf (Join-Path $dockerDir 'init-private-report-claims.sql')
+  $s = $t570.IndexOf('CREATE OR REPLACE FUNCTION public.private_report_claims_own_text_shows(')
+  $e = $t570.IndexOf("`n`$`$;", $s)
+  $fn570 = $t570.Substring($s, $e + 4 - $s).Replace('private_report_claims_own_text_shows(', 'lab_own_570(')
+  $r = Psql-File '' 'lab_own_570' $fn570
+  Check ($r.rc -eq 0) 'the 570 reference (store-only own_text_shows) is installed as lab_own_570'
+  $hP = Q $hashQ2; $src660 = Q $srcQ; $hFull = Q $hashQ
+  $r = Psql-File $init669 '669 at stress size'
+  Check ($r.rc -eq 0 -and $r.msg -match 'own_text_shows replaced') "669 applies (exit $($r.rc), $($r.ms) ms wall)"
+  Check ((Q $hashQ2) -eq $hP) '669 moved no row and no function but own_text_shows (every table, the archive and every other private_report_claim* function byte-identical)'
+  Check ((Q $srcQ) -ne $src660 -and ((Q $srcQ) -split '\|')[1] -eq ($src660 -split '\|')[1] -and ((Q $srcQ) -split '\|')[2] -eq ($src660 -split '\|')[2]) 'own_text_shows: the source changed, the ACL and SECURITY DEFINER did not'
+  $aC = Q (Answers-Q $subjects); Save 'answers-669.txt' $aC
+  Check ($aC -eq $aB) 'EQUIVALENCE at stress size: the digest of every own-sentence answer and every withheld_of row set is identical to the one before 668 and 669'
+  $null = Q 'ANALYZE'
+  $tC = @(1..3 | ForEach-Object { [double](Time-Q $own[0] $Calls) }); $tCs = @(1..3 | ForEach-Object { [double](Time-Q $subjects[6] $Calls) })
+  $tP = @(1..3 | ForEach-Object { [double](Time-Q $subjects[5] $Calls) })   # a background owner, party to ~30 withheld claims
+  $t570h = @(1..3 | ForEach-Object { [double](Time-Q $own[0] $Calls 'lab_own_570') })
+  $t570p = @(1..3 | ForEach-Object { [double](Time-Q $subjects[5] $Calls 'lab_own_570') })
+  Save 'timing-669.txt' "heavy subject (party to $partyN): 669 $($tC -join ' ') ms/call; 570 store-only $($t570h -join ' '); 660 before everything $($tB -join ' '); 660 + 668 $($tA -join ' ')`nbackground owner (party to ~30): 669 $($tP -join ' '); 570 store-only $($t570p -join ' ')`nstranger: 669 $($tCs -join ' ')"
+  Write-Host "    heavy: 669 $($tC -join ' ') | 570 $($t570h -join ' ') | 660 $($tB -join ' ')"
+  Write-Host "    party: 669 $($tP -join ' ') | 570 $($t570p -join ' ')"
+  $mC = Median $tC; $m570 = Median $t570h; $mP = Median $tP; $mP570 = Median $t570p
+  $bound = [Math]::Max(2 * $m570, $m570 + 5); $boundP = [Math]::Max(2 * $mP570, $mP570 + 5)
+  Check ($mC -le $bound -or $mC -le ($mB / 20)) "COST, heavy case (party to $partyN): 669 median $mC ms; bound max(2 x 570's $m570, 570's + 5) = $bound ms, or 660's $mB / 20 = $([math]::Round($mB / 20, 2)) ms; measured $([math]::Round($mB / [math]::Max($mC, 0.01), 1))x lower than 660's"
+  Check ($mP -le $boundP) "COST, party case (a background owner): 669 median $mP ms; bound $boundP ms (570's store-only $mP570 ms)"
+  $c3 = Checks3; $c9 = Psql-Lines $check669 'check669.log'
+  Check ($c3 -match 'check: OK' -and $c3 -match 'scope: OK' -and $c3 -match 'withheld: OK') 'the 570, 575 and 660 checks say OK with 669 applied'
+  Check ($c9 -match 'withheld-cost: OK') '669''s check says OK'
+  Check ((Psql-Lines $check668 '') -match 'withheld-idx: OK') '668''s check says OK'
+  if ($DerivedGuardInit -and (Test-Path $DerivedGuardInit)) {
+    $dp = Join-Path (Split-Path -Parent (Split-Path -Parent $DerivedGuardInit)) 'docker\workbench\contract-test\prc-derived-guard-unit.sql'
+    if (-not (Test-Path $dp)) { $dp = Join-Path (Split-Path -Parent $DerivedGuardInit) 'workbench\contract-test\prc-derived-guard-unit.sql' }
+    if (Test-Path $dp) {
+      function Derived-Probe([string]$tag) {
+        $r = Psql-File $dp "667 probe $tag"
+        $h = @{}; foreach ($l in ($r.out -split "`n")) { if ($l -match '^([a-z0-9_]+)=(.*)$') { $h[$Matches[1]] = $Matches[2].Trim() } }
+        Save "probe667-$tag.txt" $r.out
+        return $h
+      }
+      $d1 = Derived-Probe 'with-669'
+      $null = Psql-File $rev669 '669 revert for the 667 probe'
+      $d0 = Derived-Probe 'without-669'
+      $null = Psql-File $init669 '669 again after the 667 probe'
+      $dd = @(($d0.Keys + $d1.Keys) | Sort-Object -Unique | Where-Object { "$($d0[$_])" -ne "$($d1[$_])" })
+      Check ($d0.Count -ge 60 -and $dd.Count -eq 0) "667's probe file: $($d1.Count) probes, the identical RED/GREEN set with and without 669$(if ($dd.Count) { ': ' + ($dd -join ',') })"
+    } else { Fail "667's probe file prc-derived-guard-unit.sql not found beside -DerivedGuardInit" }
+  } else { Write-Host '    (667 probe: skipped, no -DerivedGuardInit)' }
+  # revert
+  $r = Psql-File $rev669 '669 revert'
+  Check ($r.rc -eq 0 -and (Q $srcQ) -eq $src660 -and (Q $hashQ) -eq $hFull) '669''s revert: 660''s function back byte for byte (source, ACL, definer, config, comment); no table or function moved'
+  Check ((Checks3) -match 'withheld: OK' -and (Psql-Lines $check669 '') -match 'withheld-cost: FAIL') 'after the revert 660''s check says OK and 669''s check FAILS'
+  $r = Psql-File $rev669 '669 revert again'
+  Check ($r.rc -eq 0 -and (Q $srcQ) -eq $src660) 'a second revert is a no-op'
+  $r = Psql-File $init669 '669 once more'
+  Check ($r.rc -eq 0 -and (Psql-Lines $check669 '') -match 'withheld-cost: OK') '669 applies again, its check says OK'
+  $r = Psql-File $init660 '660 re-run'
+  Check ((Psql-Lines $check669 '') -match 'withheld-cost: FAIL') 'a 660 re-run puts 660''s function back: 669''s check FAILS (re-run 669)'
+  $r = Psql-File $init669 '669 after the 660 re-run'
+  Check ((Psql-Lines $check669 '') -match 'withheld-cost: OK') '669 again: OK'
 } catch {
   Fail "aborted: $($_.Exception.Message)"
 } finally {
