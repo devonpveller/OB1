@@ -23,7 +23,7 @@
 #   4. the lab: database (chain + fixtures.sql; the workbench as ob_app_memory, non-superuser), stub embedder, stub
 #      research service, PostgREST + the OB1 rest Caddy, the workbench (vault = a temp dir, a real git repo)
 #   5. src/documents/changes_integration_test.ts (C1-C14) against the workbench; the migration case (check-document-
-#      versions.sql; revert, init, revert: a schema-only pg_dump byte-compared before and after; init again); the
+#      changes.sql; revert, init, revert: a schema-only pg_dump byte-compared before and after; init again); the
 #      planted markers searched in the workbench log; then the isolation sweep, response walk on and off
 #   6. the evidence gate, then teardown and the leftover checks
 # It never touches the live stack. Exit 0 = every check passed (with -Red: every HTTP case FAILED).
@@ -34,7 +34,8 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
-  [string]$BaseSha = '5f8dfe8d',
+  [string]$BaseSha = '15e61fe2',
+  [string]$WorkRoot = '',
   [switch]$Red,
   [switch]$Prebuilt,
   [switch]$NoSweep,
@@ -57,6 +58,10 @@ $viewerDir = Join-Path $dockerDir 'wiki-viewer'
 $short = ($Id -replace '^wt-', '')
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
 $P = "rwdc-$rand"
+# run-private working folder: NOT directly in %TEMP% (an outside sweep removed the stage dirs mid-build); -WorkRoot overrides
+if (-not $WorkRoot) { $WorkRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ai-stack-lab' }
+$RunDir = Join-Path $WorkRoot $P
+New-Item -ItemType Directory -Force $RunDir | Out-Null
 $net = "$P-net"
 $wbTag = "openbrain-workbench:wt-$short"; $wbTestTag = "openbrain-workbench:wt-$short-test"; $viewerTag = "openbrain-wiki-viewer:wt-$short"
 if ($Red) { $wbTag = "openbrain-workbench:wt-$short-base" }
@@ -64,10 +69,10 @@ $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 $wsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
-if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
-$evStage = Join-Path $env:TEMP "$P-evstage"; New-Item -ItemType Directory -Force $evStage | Out-Null
-$stage = Join-Path $env:TEMP "$P-initdb"
-$vault = Join-Path $env:TEMP "$P-vault"; New-Item -ItemType Directory -Force $vault | Out-Null
+if (-not $Evidence) { $Evidence = Join-Path $WorkRoot "$P-evidence" }
+$evStage = Join-Path $RunDir "evstage"; New-Item -ItemType Directory -Force $evStage | Out-Null
+$stage = Join-Path $RunDir "initdb"
+$vault = Join-Path $RunDir "vault"; New-Item -ItemType Directory -Force $vault | Out-Null
 # the vault the workbench and the tests share is a NAMED VOLUME (seeded from this temp dir below), not a bind mount of it: on a busy Windows
 # host the bind mount made every git call tens of seconds slow (a `git log` of a 300-commit vault took 22 s) and the integration step
 # timed out (rwr-doc-versions-api attempt 6)
@@ -82,7 +87,7 @@ foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page
 . (Join-Path $PSScriptRoot 'evidence-gate.ps1')
 
 $script:fail = 0
-$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($evStage, $stage, $vault) }
+$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($evStage, $stage, $vault, $RunDir) }
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
@@ -189,10 +194,10 @@ try {
       $script:made.images += $t
     }
   } elseif ($Red) {
-    $tree = Join-Path $env:TEMP "$P-tree-$BaseSha"
+    $tree = Join-Path $RunDir "tree-$BaseSha"
     New-Item -ItemType Directory -Force $tree | Out-Null
     $script:made.dirs += $tree
-    $tar = Join-Path $env:TEMP "$P-$BaseSha.tar"
+    $tar = Join-Path $RunDir "$BaseSha.tar"
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
     & tar -xf $tar -C $tree
     Remove-Item -Force $tar

@@ -254,6 +254,18 @@ t("C9: origin: a cloud origin is recorded and stays cloud through every state; n
   assertEquals((await mk(p, PROP.replace("ONE", "UNO"))).json.origin.class, "local", "the default origin class is local");
 });
 
+// a search answers its own query back ({"query": "<q>"}): judge everything else the response says. Only an echo field that equals the
+// searched marker is dropped; a marker anywhere else (a result row, a title, a count key) still fails.
+export function judgedText(text: string, marker: string): string {
+  let body: any = null;
+  try {
+    body = JSON.parse(text);
+  } catch { /* not json: judge the raw text */ }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return text;
+  for (const k of ["query", "q"]) if (typeof body[k] === "string" && body[k].includes(marker)) delete body[k];
+  return JSON.stringify(body);
+}
+
 t("C10: two identities: B never reaches A's changes or parts (read, decide, merge, discard, list), and a refusal is the same bytes as for a missing one (acceptance 8)", async () => {
   const marker = `CHMARK-${run}`;
   const p = await docWith(A, `chg-c10-${run}`, BASE_TEXT);
@@ -296,7 +308,7 @@ t("C10: two identities: B never reaches A's changes or parts (read, decide, merg
   for (const who of [A, B]) {
     for (const path of [`/workbench/contract/search?q=${marker}`, `/workbench/search?q=${marker}`, `/workbench/contract/sources?limit=50`, `/workbench/contract/jobs?limit=100`]) {
       const r = await call("GET", path, undefined, who);
-      assert(!r.text.includes(marker), `${path}: the marker is not on a shared surface (${r.status})`);
+      assert(!judgedText(r.text, marker).includes(marker), `${path}: the marker is not on a shared surface (${r.status})`);
     }
   }
   const tables = await sql<{ t: string }>(`SELECT table_name AS t FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('text', 'jsonb') GROUP BY table_name`);
@@ -308,6 +320,9 @@ t("C10: two identities: B never reaches A's changes or parts (read, decide, merg
     if (rows[0].n) hits.push(tbl);
   }
   assertEquals(hits, [], "the planted marker is in no table but the two owner tables");
+  // the scan has teeth: the marker IS in the owner tables, so the same LIKE finds it where it belongs
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.document_changes WHERE title LIKE $1`, [`%${marker}%`]))[0].n, 1);
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.document_change_parts WHERE comment LIKE $1`, [`%${marker}%`]))[0].n, 1);
 });
 
 t("C11: the change follows its document: a trash carries it (readable, merge refused), a restore brings it back and it merges; delete forever removes it", async () => {
