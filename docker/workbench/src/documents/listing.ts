@@ -81,9 +81,9 @@ export async function syncHolders(db: Db, reg: RegistryReader, rel: string, doc:
     );
   }
   for (const sid of linkSources) {
-    if (linkRecord.has(sid) || !(await targetHead(db, sid, who))) continue; // a link to nothing stays a live link
+    if (linkRecord.has(sid) || !(await targetHead(db, sid, who, true))) continue; // a link to nothing stays a live link
     const out = await placeReference(db, reg, {
-      source_id: sid, holder: { kind: HOLDER_KIND, ref: rel, origin: "cited" }, by: by ?? "document", who,
+      source_id: sid, holder: { kind: HOLDER_KIND, ref: rel, origin: "cited" }, by: by ?? "document", who, allowHidden: true,
     });
     linkRecord.set(sid, out.record.id);
   }

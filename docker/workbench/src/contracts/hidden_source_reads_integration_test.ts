@@ -564,6 +564,16 @@ t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden sour
     assertEquals(leaks(r.text), [], c.name);
     assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [SUP.id]))[0].l, "suppressed", c.name);
   }
+  // the person who hid a source may undo their own hiding (and nobody else who is not an admin may)
+  const OWN = mkPlan("HOWN");
+  await plantSource(OWN);
+  const sup = await ask(CALLERS[1], "POST", `${C}/sources/${OWN.id}/suppress`, { reason: "b hides its own" });
+  assertEquals(sup.status, 200, sup.text);
+  assertEquals((await ask(CALLERS[0], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 403, "another person is refused");
+  assertEquals((await ask(CALLERS[1], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 200, "the person who hid it restores it");
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [OWN.id]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(OWN.id)]);
+  await sql(`DELETE FROM public.sources WHERE id = $1`, [OWN.id]);
   // an admin restores (a dedicated source, so the planted ones stay hidden)
   const RES = mkPlan("HRES");
   await plantSource(RES);

@@ -15,7 +15,7 @@ import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
 import { RegistryReader } from "../contracts/registry.ts";
 import * as lifecycle from "../contracts/repo/lifecycle.ts";
-import { ACTION_REF, recordAction, signedIn } from "../contracts/repo/actions.ts";
+import { ACTION_REF, ownsRef, recordAction, signedIn } from "../contracts/repo/actions.ts";
 import { seamIdentity } from "../middleware/identity.ts";
 import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
 import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
@@ -77,6 +77,10 @@ async function hiddenGuard(c: Context, next: Next) {
   if (!s || !isHiddenLifecycle(s.lifecycle)) return await next();
   c.header("cache-control", "no-store, private");
   const restore = c.req.method === "POST" && c.req.path.endsWith("/restore");
+  // the person who hid it may undo their OWN hiding (it is the cleanup view's "restore what I suppressed"; their private action ref is the
+  // source's retracted_by): they already knew the source, so nothing is given away. Everyone else who is not an admin is refused.
+  const who = seamIdentity(c);
+  if (restore && who && signedIn(who) && (await ownsRef(contractDb, s.retracted_by, who.sub))) return await next();
   return c.json({
     ...(restore ? { error: "only an admin may restore a hidden source" } : {}),
     source: null, gravity: null, state: s.lifecycle, lifecycle: s.lifecycle,

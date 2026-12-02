@@ -147,12 +147,13 @@ async function sourceTargets(db: Db, ids: string[]): Promise<Map<string, Target>
 // A held source is private to the owner of its refinery (rw-held-owner-scope): `who` is the caller, and
 // another user's held row is not a target - it answers as a missing id. `who` is null only for the
 // system's own seeding (documents/seed.ts), which has no caller.
-async function anyTarget(db: Db, id: string, who: { sub: string } | null): Promise<Target | null> {
+// `allowHidden`: the document listing's own pin of a link the user wrote in their document (nothing of the source is handed back by it)
+async function anyTarget(db: Db, id: string, who: { sub: string } | null, allowHidden = false): Promise<Target | null> {
   const s = (await sourceTargets(db, [id.toLowerCase()])).get(id.toLowerCase());
   // rw-hidden-source-reads: a hidden (suppressed or cut loose) source is not a target for a caller who is not an admin: it answers exactly
   // as a missing id, so neither a placed reference (its opening text, its 32 characters either side of a guess) nor createReference's
   // 201 / 422 (a guess oracle for its text and title) tells them anything about it. No caller (the system's own seeding) is not judged.
-  if (s && s.hidden && who !== null && !seesHiddenSources(who)) return null;
+  if (s && s.hidden && who !== null && !allowHidden && !seesHiddenSources(who)) return null;
   if (s) return s;
   const h = await db.query<Target>(
     `SELECT h.id::text AS id, false AS in_sources, h.content_type, h.revision, h.content AS text, h.title
@@ -207,6 +208,7 @@ export interface CreateInput {
   holder?: { kind: string; ref: string; origin?: string };
   by?: string;
   who: { sub: string } | null; // the caller (a held source of another user is not a target); null = the system's own seeding
+  allowHidden?: boolean;
 }
 
 export class SelectorRefused extends Error {}
@@ -220,7 +222,7 @@ export async function createReference(db: Db, reg: RegistryReader, input: Create
     await requireRegistered(reg, REGISTRY.referenceOrigins, input.holder.origin ?? "added");
   }
   return await db.tx(async (t) => {
-    const target = await anyTarget(t, input.source_id, input.who);
+    const target = await anyTarget(t, input.source_id, input.who, input.allowHidden);
     if (!target) throw new NotFound("no source or held source with this id");
     // The quote must be what the position selects in the pinned revision.
     const quote = input.selectors.quote as { exact: string };
@@ -547,10 +549,11 @@ export interface PlaceInput {
   provenance?: string;
   by?: string;
   who: { sub: string } | null; // the caller; null = the system's own seeding (documents/seed.ts)
+  allowHidden?: boolean;
 }
 
 export async function placeReference(db: Db, reg: RegistryReader, input: PlaceInput) {
-  const target = await anyTarget(db, input.source_id, input.who);
+  const target = await anyTarget(db, input.source_id, input.who, input.allowHidden);
   if (!target) throw new NotFound("no source or held source with this id");
   const required = requiredSelectorKinds(await selectorEntries(db), target.content_type);
   const exact = (input.exact ?? "").trim() ? input.exact! : null;
@@ -576,7 +579,7 @@ export async function placeReference(db: Db, reg: RegistryReader, input: PlaceIn
   }
   return await createReference(db, reg, {
     source_id: target.id, selectors, provenance: input.provenance ?? "user", scope,
-    holder: input.holder, by: input.by, who: input.who,
+    holder: input.holder, by: input.by, who: input.who, allowHidden: input.allowHidden,
   });
 }
 
@@ -600,8 +603,8 @@ async function quoteStart(db: Db, target: Target, text: string, exact: string, n
 
 // The id, revision and content type of a source or held source - no text (the documents API checks
 // a link target exists before it pins it).
-export async function targetHead(db: Db, id: string, who: { sub: string } | null) {
-  const t = await anyTarget(db, id, who);
+export async function targetHead(db: Db, id: string, who: { sub: string } | null, allowHidden = false) {
+  const t = await anyTarget(db, id, who, allowHidden);
   return t ? { id: t.id, in_sources: t.in_sources, revision: t.revision, content_type: t.content_type, title: t.title } : null;
 }
 
