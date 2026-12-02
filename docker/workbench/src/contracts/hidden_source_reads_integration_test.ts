@@ -9,7 +9,7 @@
 // live database: it plants rows (and removes them again).
 //
 // Callers: A and B (signed-in people, not admins), an admin acting as themselves, an admin impersonating B, openbrain-mcp's
-// lane (on-behalf B), a service key, an anonymous caller, and the single-user default identity (the admin of single-user
+// lane (on-behalf B), a service key, an anonymous caller, and the single-user default identity (NOT an admin: it is reduced like anyone; the admin of single-user
 // mode). The table-driven sweep at the end (the route inventory) seeds a suppressed, a cut-loose and an erased source with
 // distinctive title, link, excerpt, body and note, calls every route of the inventory as each non-admin caller and scans the
 // FULL serialized response for every distinctive string.
@@ -24,6 +24,10 @@ import { chunkText } from "../util/chunk.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
 import { sources as legacySources } from "../routes/sources.ts";
 import { search as wikiSearch } from "../routes/search.ts";
+import { noteRefs } from "../routes/note-refs.ts";
+import { placeReference } from "./repo/references.ts";
+import { extractRows, listJobs } from "../intake/repo.ts";
+import { hiddenSourceUrls } from "./repo/sources.ts";
 import { graph as wikiGraph } from "../routes/graph.ts";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
@@ -58,6 +62,7 @@ const front = db
     h.route("/workbench/sources", legacySources);
     h.route("/workbench/search", wikiSearch);
     h.route("/workbench/graph", wikiGraph);
+    h.route("/workbench/note-refs", noteRefs);
     return h;
   })()
   : null;
@@ -81,7 +86,7 @@ const CALLERS: Caller[] = [
   { name: "service key", headers: { "x-brain-key": SERVICE_KEY }, admin: false },
   { name: "anonymous", headers: inj({ sub: "anonymous:", actor: "anonymous:", name: "", key: "h-anonymous", kind: "anonymous", admin: false, impersonating: null }), admin: false },
   { name: "admin as themselves", headers: inj(userId(SUB.admin, { admin: true })), admin: true },
-  { name: "single-user default identity", headers: {}, admin: true },
+  { name: "single-user default identity (no sign-in; not an admin)", headers: {}, admin: false },
 ];
 const NON_ADMINS = CALLERS.filter((c) => !c.admin);
 
@@ -125,7 +130,7 @@ async function plantSource(p: Planted) {
 }
 
 async function suppress(p: Planted) {
-  const r = await ask(CALLERS[7], "POST", `${C}/sources/${p.id}/suppress`, { reason: p.reason });
+  const r = await ask(CALLERS[6], "POST", `${C}/sources/${p.id}/suppress`, { reason: p.reason });
   assertEquals(r.status, 200, r.text);
 }
 
@@ -139,10 +144,13 @@ t("setup: plant a suppressed, a cut-loose and an erased source (title, link, exc
   // (chunks are blocking connections of an erase)
   await sql(`DELETE FROM public.source_chunks WHERE source_id = $1`, [ERA.id]);
   await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [ERA.id]);
-  const e = await ask(CALLERS[7], "POST", `${C}/sources/${ERA.id}/erase`, { reason_type: "deliberate", note: ERA.note, eraser: { kind: "user", user: "operator" } });
+  const e = await ask(CALLERS[6], "POST", `${C}/sources/${ERA.id}/erase`, { reason_type: "deliberate", note: ERA.note, eraser: { kind: "user", user: "operator" } });
   assertEquals(e.status, 200, e.text);
   ERA.tomb = e.json.tombstone.id;
-  assertEquals(e.json.tombstone.title, ERA.title, "the single-user default identity (the admin of single-user mode) reads the full tombstone");
+  // an admission attempt on the erased URL makes its tombstone a reopen candidate (the cleanup list of tombstones waiting for a person)
+  const att = await ask(CALLERS[6], "POST", `${C}/admission`, { url: ERA.url, path: "intake", candidate: { content: "x" } });
+  assertEquals(att.status, 200, att.text);
+  assertEquals(e.json.tombstone.title, ERA.title, "the admin reads the full tombstone");
   assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [SUP.id]))[0].l, "suppressed");
   assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [CUT.id]))[0].l, "unlinked");
   assertEquals((await sql(`SELECT 1 FROM public.sources WHERE id = $1`, [ERA.id])).length, 0, "an erased source's row is gone");
@@ -428,9 +436,193 @@ t("MCP lane: contract_reference and contract_tombstone are the references and to
   assertEquals([tb.json.title, tb.json.url], [null, null]);
 });
 
+
+// ── round 2 (tester attempt 1): L1 to L7, the survivors, the research run link ─────────────────────────
+const Bwho = userId(SUB.b);
+const Adminwho = userId(SUB.admin, { admin: true });
+const registry = db ? new RegistryReader(db, 0) : (null as unknown as RegistryReader);
+const HOLD = { kind: "legacy_note", ref: `notes/hs-${R}-place.md` };
+const attempt = async (fn: () => Promise<unknown>) => {
+  try {
+    return { ok: true as const, value: await fn() };
+  } catch (e) {
+    return { ok: false as const, name: (e as Error).constructor.name, message: (e as Error).message };
+  }
+};
+
+t("L1 GET /workbench/note-refs: an old note citing a hidden source names it by neither title nor link to a non-admin", async () => {
+  const vault = Deno.env.get("WIKI_GIT_DIR") ?? "";
+  assert(vault, "WIKI_GIT_DIR must name the lab's scratch vault");
+  await Deno.mkdir(`${vault}/notes`, { recursive: true });
+  const rel = `notes/hs-${R}.md`;
+  await Deno.writeTextFile(`${vault}/${rel}`, `# a legacy note\n\nSee [[content/source/${SUP.id}|one]] and [[content/source/${CUT.id}|two]] and [[content/source/${ACTIVE.id}|three]].\n`);
+  for (const c of NON_ADMINS) {
+    const r = await ask(c, "GET", `/workbench/note-refs?path=${encodeURIComponent(rel)}`);
+    assertEquals(r.status, 200, `${c.name}: ${r.text}`);
+    assertEquals(leaks(r.text), [], `${c.name}: ${r.text}`);
+    const cited = [...(r.json.cited ?? []), ...(r.json.added ?? [])];
+    assertEquals(cited.length, 3, `${c.name}: the citations are still listed`);
+    for (const x of cited) {
+      if (x.id === ACTIVE.id) assertEquals(x.title, ACTIVE.title, c.name);
+      else assertEquals([x.title, x.url], ["", null], c.name);
+    }
+  }
+  const adm = await ask(CALLERS[6], "GET", `/workbench/note-refs?path=${encodeURIComponent(rel)}`);
+  assert(adm.text.includes(SUP.title) && adm.text.includes(CUT.url), "the admin reads the hidden sources' titles and links");
+});
+
+t("L2 and L3: placing a reference on a hidden or erased source answers a non-admin exactly as a missing id (no opening text, no context around a guess)", async () => {
+  const missing = uuid();
+  for (const p of [SUP, CUT, ERA]) {
+    for (const input of [{}, { exact: p.exc }, { exact: p.body }]) {
+      const base = await attempt(() => placeReference(db!, registry, { source_id: missing, who: Bwho, holder: HOLD, ...input }));
+      const got = await attempt(() => placeReference(db!, registry, { source_id: p.id, who: Bwho, holder: HOLD, ...input }));
+      assertEquals(base.ok, false);
+      assertEquals(got, base, `${p.id} ${JSON.stringify(input)}`);
+      assertEquals(leaks(JSON.stringify(got)), []);
+    }
+  }
+  const placed: string[] = [];
+  for (const p of [SUP, CUT]) {
+    const ok = await attempt(() => placeReference(db!, registry, { source_id: p.id, who: Adminwho, holder: { kind: "legacy_note", ref: `notes/hs-${R}-place-${p === SUP ? 1 : 2}.md` } }));
+    assertEquals(ok.ok, true, `the admin places a reference on a hidden source: ${JSON.stringify(ok)}`);
+    assert(JSON.stringify((ok as { value: unknown }).value).includes(p.exc), "the admin's record carries the quote");
+    placed.push((ok as unknown as { value: { record: { id: string } } }).value.record.id);
+  }
+  await sql(`DELETE FROM public.reference_holders WHERE reference_id = ANY($1::uuid[])`, [placed]);
+  await sql(`DELETE FROM public.reference_records WHERE id = ANY($1::uuid[])`, [placed]);
+});
+
+t("L4 POST /workbench/contract/references: a hidden source answers a guessed quote of its text or title exactly as a missing id (no 201 / 422 oracle)", async () => {
+  const guess = (p: Planted | null, kind: "text-right" | "text-wrong" | "title-right" | "title-wrong") => ({
+    source_id: p ? p.id : uuid(), provenance: "user",
+    selectors: kind.startsWith("text")
+      ? { quote: { exact: kind === "text-right" ? (p?.exc ?? "x") : "WRONGGUESS", prefix: "", suffix: "" }, position: { start: 0, end: kind === "text-right" ? (p?.exc.length ?? 1) : "WRONGGUESS".length } }
+      : { quote: { exact: kind === "title-right" ? (p?.title.slice(0, 6) ?? "x") : "WRONGG", prefix: "", suffix: "" }, position: { start: 0, end: 6, field: "title" } },
+  });
+  for (const c of [CALLERS[0], CALLERS[1], CALLERS[2], CALLERS[7]]) {
+    for (const p of [SUP, CUT]) {
+      for (const kind of ["text-right", "text-wrong", "title-right", "title-wrong"] as const) {
+        const miss = await ask(c, "POST", `${C}/references`, guess(null, kind));
+        const hid = await ask(c, "POST", `${C}/references`, guess(p, kind));
+        assertEquals([hid.status, hid.text], [miss.status, miss.text], `${c.name} ${p.id} ${kind}`);
+        assertEquals(miss.status, 404, `${c.name} ${kind}: a missing id is 404`);
+      }
+    }
+  }
+  const right = await ask(CALLERS[6], "POST", `${C}/references`, guess(SUP, "text-right"));
+  assertEquals(right.status, 201, `the admin's right guess: ${right.text}`);
+  assertEquals((await ask(CALLERS[6], "POST", `${C}/references`, guess(SUP, "text-wrong"))).status, 422);
+  await sql(`DELETE FROM public.reference_records WHERE id = $1`, [right.json.record.id]);
+});
+
+t("L5 cast share-preview: a presenter grounded in a hidden source names it to a non-admin by no title; the digest is the same for the admin", async () => {
+  const mkPresenter = async (c: Caller) => {
+    const v = await ask(c, "POST", `${C}/cast/voices`, { route: "local-tts", voice: "bm_george", speed: 1.1 });
+    assertEquals(v.status, 201, `${c.name}: ${v.text}`);
+    const pr = await ask(c, "POST", `${C}/cast/presenters`, {
+      name: `hs presenter ${c.name}`, voice_id: v.json.id, grounded_in: [{ kind: "source", ref: SUP.id }, { kind: "source", ref: CUT.id }],
+    });
+    assertEquals(pr.status, 201, `${c.name}: ${pr.text}`);
+    return pr.json.id as string;
+  };
+  const bp = await mkPresenter(CALLERS[1]);
+  const prev = await ask(CALLERS[1], "GET", `${C}/cast/presenters/${bp}/share-preview`);
+  assertEquals(prev.status, 200, prev.text);
+  assertEquals(leaks(prev.text), [], prev.text);
+  assertEquals(prev.json.would_share.filter((w: any) => w.detail.includes("grounded-in")).map((w: any) => w.label), ["", ""]);
+  const ap = await mkPresenter(CALLERS[6]);
+  const aprev = await ask(CALLERS[6], "GET", `${C}/cast/presenters/${ap}/share-preview`);
+  assert(aprev.text.includes(SUP.title) && aprev.text.includes(CUT.title), "the admin reads the titles");
+  const again = await ask(CALLERS[1], "GET", `${C}/cast/presenters/${bp}/share-preview`);
+  assertEquals(again.json.share_digest, prev.json.share_digest, "the digest is stable");
+});
+
+t("L6 intake: the uploader of a now-hidden source reads no title, link or file name of it; an admin uploader does", async () => {
+  const q = async (id: string) =>
+    await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending') ON CONFLICT (source_id) DO UPDATE SET status = 'pending'`, [id]);
+  await q(SUP.id);
+  await q(CUT.id);
+  await sql(`INSERT INTO public.import_jobs (status, source_id, mode, owner_sub, url, filename) VALUES ('done', $1, 'import', $2, $3, $4)`, [SUP.id, SUB.b, SUP.url, `file-${SUP.body}.pdf`]);
+  await sql(`INSERT INTO public.import_jobs (status, source_id, mode, owner_sub, url, filename) VALUES ('done', $1, 'import', $2, $3, $4)`, [CUT.id, SUB.admin, CUT.url, `file-${CUT.body}.pdf`]);
+  const forB = await listJobs(db!, Bwho as never, ["import", "extract"], null, 100);
+  const bRows = JSON.stringify(forB);
+  assert(forB.jobs.some((j) => j.kind === "extract" && j.id === SUP.id), "the uploader still sees the job and its state");
+  assert(forB.jobs.some((j) => j.kind === "import"), "and the import");
+  for (const m of [SUP.title, SUP.url, SUP.body, SUP.exc]) assert(!bRows.includes(m), `the uploader reads ${m}: ${bRows}`);
+  const adm = await extractRows(db!, Adminwho as never, null, 100);
+  assert(adm.some((j) => j.id === CUT.id && (j.detail as { title: string }).title === CUT.title), "an admin who is the uploader reads the title");
+  const admJobs = JSON.stringify(await listJobs(db!, Adminwho as never, ["import"], null, 100));
+  assert(admJobs.includes(CUT.url), "and the link");
+  await sql(`DELETE FROM public.import_jobs WHERE source_id = ANY($1::uuid[])`, [[SUP.id, CUT.id]]);
+});
+
+t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden source; anyone else is refused and it stays hidden", async () => {
+  for (const c of NON_ADMINS) {
+    const r = await ask(c, "POST", `/workbench/sources/${SUP.id}/restore`, {});
+    assertEquals(r.status, 403, `${c.name}: ${r.text}`);
+    assertEquals(leaks(r.text), [], c.name);
+    assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [SUP.id]))[0].l, "suppressed", c.name);
+  }
+  // an admin restores (a dedicated source, so the planted ones stay hidden)
+  const RES = mkPlan("HRES");
+  await plantSource(RES);
+  await suppress(RES);
+  const adm = await ask(CALLERS[6], "POST", `/workbench/sources/${RES.id}/restore`, {});
+  assertEquals(adm.status, 200, adm.text);
+  assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [RES.id]))[0].l, "active");
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [RES.id]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(RES.id)]);
+  await sql(`DELETE FROM public.sources WHERE id = $1`, [RES.id]);
+});
+
+t("reopen candidates: a tombstone waiting for a person is listed to a non-admin without its title and link; the admin reads both", async () => {
+  const adm = await ask(CALLERS[6], "GET", `${C}/cleanup/reopen-candidates?limit=500`);
+  assert(adm.text.includes(ERA.title) && adm.text.includes(ERA.url), `the admin reads the candidate: ${adm.text.slice(0, 400)}`);
+  for (const c of NON_ADMINS) {
+    const r = await ask(c, "GET", `${C}/cleanup/reopen-candidates?limit=500`);
+    assertEquals(r.status, 200, c.name);
+    assertEquals(leaks(r.text), [], `${c.name}: ${r.text}`);
+    const mine = (r.json.candidates ?? []).find((x: any) => x.tombstone.id === ERA.tomb);
+    assert(mine, `${c.name}: the candidate is still listed`);
+    assertEquals([mine.tombstone.title, mine.tombstone.url], [null, null], c.name);
+  }
+});
+
+t("erase and lift answers: a non-admin who erases or lifts a cut-loose source reads back no title and no link", async () => {
+  const E2 = mkPlan("HER2");
+  await plantSource(E2);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [E2.id]);
+  await suppress(E2);
+  await sql(`DELETE FROM public.source_chunks WHERE source_id = $1`, [E2.id]);
+  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [E2.id]);
+  const e = await ask(CALLERS[1], "POST", `${C}/sources/${E2.id}/erase`, { reason_type: "deliberate", note: "n", eraser: { kind: "user", user: "b" } });
+  assertEquals(e.status, 200, e.text);
+  for (const m of [E2.title, E2.url, E2.exc, E2.body]) assert(!e.text.includes(m), `the erase answer names ${m}: ${e.text}`);
+  assertEquals([e.json.tombstone.title, e.json.tombstone.url, e.json.tombstone.reason_type], [null, null, "deliberate"]);
+  const adm = await ask(CALLERS[6], "GET", `${C}/tombstones/${e.json.tombstone.id}`);
+  assertEquals([adm.json.title, adm.json.url], [E2.title, E2.url], "the stored tombstone is unchanged");
+  const l = await ask(CALLERS[1], "POST", `${C}/tombstones/${e.json.tombstone.id}/lift`, { note: "x" });
+  assertEquals(l.status, 200, l.text);
+  for (const m of [E2.title, E2.url]) assert(!l.text.includes(m), `the lift answer names ${m}: ${l.text}`);
+  assertEquals([l.json.title, l.json.url], [null, null]);
+  await sql(`DELETE FROM public.source_trail_events WHERE source_id = $1`, [E2.id]);
+  await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [E2.id]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(E2.id)]);
+});
+
+t("a research run's link to a hidden or erased source is found by URL (the run detail blanks exactly these)", async () => {
+  const hid = await hiddenSourceUrls(db!, [SUP.url, CUT.url, ERA.url, ACTIVE.url, "https://example.org/never-seen"]);
+  assertEquals([...hid].sort(), [SUP.url, CUT.url, ERA.url].sort());
+});
+
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────
 t("teardown: the planted rows are removed", async () => {
   const ids = [SUP, CUT, ERA, ACTIVE].map((p) => p.id);
+  await sql(`DELETE FROM public.reference_holders WHERE holder_ref LIKE $1`, [`notes/hs-${R}%`]);
+  await sql(`DELETE FROM public.reference_holder_state WHERE holder_ref LIKE $1`, [`notes/hs-${R}%`]);
+  await sql(`DELETE FROM public.reference_holders WHERE reference_id IN (SELECT id FROM public.reference_records WHERE source_id = ANY($1::uuid[]))`, [ids]);
+  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[])`, [ids]);
   await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [ids]);
   await sql(`DELETE FROM public.claims WHERE id = $1`, [CLAIM.id]);
   await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [ids.map(OWNER)]);

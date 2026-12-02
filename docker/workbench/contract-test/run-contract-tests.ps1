@@ -343,13 +343,13 @@ try {
   # each one (hidden-source-mutants.json) is a patched copy of src/ mounted over the image's, and the same tests must FAIL.
   Write-Host '[4a3] rw-hidden-source-reads: the hidden-source read tests + the mutants (database A, as ob_workbench)'
   $hsEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
-    '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)")
+    '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)", '-e', 'WIKI_GIT_DIR=/tmp/hs-wiki')
   $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts')
-  $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read @hsFiles
+  $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read --allow-write @hsFiles
   Save 'hidden-source-reads.log' $o
   $hsClean = ($o -replace '\x1b\[[0-9;]*m', '')
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($hsClean)
-  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 20) "hidden-source read tests (unit + two identities, an admin, an impersonating admin, the mcp lane, a service, anonymous): $($sum.Value)"
+  Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 30) "hidden-source read tests (unit + two identities, an admin, an impersonating admin, the mcp lane, a service, anonymous): $($sum.Value)"
   $hsGreen = ($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0'
   if (-not $hsGreen) { Fail 'the hidden-source tests are not green on the tree, so no mutant can be judged (a red baseline kills every mutant)' }
   $mutants = if ($hsGreen) { Get-Content -Raw (Join-Path $ct 'hidden-source-mutants.json') | ConvertFrom-Json } else { @() }
@@ -367,7 +367,7 @@ try {
       [System.IO.File]::WriteAllText($f, $txt.Replace($e.find, $e.replace), (New-Object System.Text.UTF8Encoding $false))
     }
     if (-not $applied) { Fail "$($m.name): the mutation did not apply (the text it replaces is gone)"; continue }
-    $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read @hsFiles
+    $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read --allow-write @hsFiles
     $rcM = $script:rc
     $cl = ($o -replace '\x1b\[[0-9;]*m', '')
     $failed = @(($cl -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() })

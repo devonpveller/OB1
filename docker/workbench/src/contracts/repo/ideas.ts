@@ -88,6 +88,12 @@ async function sessionsOf(db: Db, i: IdeaRow) {
   );
 }
 
+// rw-hidden-source-reads: a list ordered by title must not place a hidden source's blanked row where its title would sort (that gives its
+// alphabetical rank away): for a caller who is not an admin the hidden rows go last, in a neutral order (their id)
+export function hiddenLast<T>(rows: T[], hidden: (r: T) => boolean, key: (r: T) => string): T[] {
+  return [...rows.filter((r) => !hidden(r)), ...rows.filter(hidden).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))];
+}
+
 async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, owner: string, seeHidden = false) {
   const sources = (await db.query<{ id: string; title: string; lifecycle: string }>(
     `SELECT DISTINCT s.id, s.title, public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle
@@ -97,6 +103,7 @@ async function producedOf(db: Db, sessionIds: string[], dossierId: string | null
       ORDER BY s.title`,
     [sessionIds, dossierId],
   )).map((r) => (!seeHidden && isHiddenLifecycle(r.lifecycle) ? { ...r, title: "" } : r));
+  if (!seeHidden) sources.splice(0, sources.length, ...hiddenLast(sources, (r) => isHiddenLifecycle(r.lifecycle), (r) => r.id));
   const claims = await db.query<{ id: string; text: string; confidence: number }>(
     `SELECT x.id, x.text, x.confidence FROM (
        SELECT c.id, c.text, c.confidence
@@ -236,6 +243,7 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
      ) x ORDER BY title`,
     [sessionIds, docSourceIds, refineryId],
   );
+  if (!seeHidden) src.splice(0, src.length, ...hiddenLast(src, (s) => isHiddenLifecycle(s.state), (s) => s.id));
   const ids = src.map((s) => s.id);
   const grounds = await db.query<{ claim_id: string; text: string; source_id: string }>(
     `SELECT c.id::text AS claim_id, left(c.text, 200) AS text, cs.source_id::text AS source_id

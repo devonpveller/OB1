@@ -701,8 +701,11 @@ async function sha256Hex(s: string): Promise<string> {
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row) {
+// rw-hidden-source-reads: the label of a grounded-in source that is hidden or erased is an admin's (`seeHidden`); the digest is taken over
+// the blank label for EVERY viewer, so a share reads the same digest a preview gave whoever asked
+async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row, seeHidden = false) {
   const would: { label: string; detail: string }[] = [];
+  const hiddenAt = new Set<number>();
   const blocked: { ref: string; label: string; detail: string }[] = [];
   let never: string[] = [];
   if (kind === "presenter") {
@@ -715,7 +718,10 @@ async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row) {
     );
     for (const g of links) {
       if (g.kind !== "source") would.push({ label: g.ref, detail: `a grounded-in ${g.kind}` });
-      else if (g.is_shared) would.push({ label: g.title ?? "", detail: "a grounded-in source (a shared source)" });
+      else if (g.is_shared) {
+        if ((await hiddenSourceIds(t, [g.ref])).has(g.ref)) hiddenAt.add(would.length);
+        would.push({ label: g.title ?? "", detail: "a grounded-in source (a shared source)" });
+      }
       else blocked.push({ ref: g.ref, label: (await privateSourceTitle(t, sub, g.ref)) ?? "(a private source)", detail: "a private source: remove the link first" });
     }
     never = ["notes", "notes from last episode", "notes from the last daily digest", "which of your teams it sits in"];
@@ -740,13 +746,14 @@ async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row) {
     never = ["whether it is your default"];
   }
   const at = row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at);
-  const share_digest = await sha256Hex(JSON.stringify({ kind, id: row.id, at, would, blocked }));
-  return { id: String(row.id), already_shared: !!row.shared, shareable: blocked.length === 0, would_share: would, blocked_by: blocked, never_shared: never, share_digest };
+  const wouldPublic = would.map((w, i) => (hiddenAt.has(i) ? { ...w, label: "" } : w));
+  const share_digest = await sha256Hex(JSON.stringify({ kind, id: row.id, at, would: wouldPublic, blocked }));
+  return { id: String(row.id), already_shared: !!row.shared, shareable: blocked.length === 0, would_share: seeHidden ? would : wouldPublic, blocked_by: blocked, never_shared: never, share_digest };
 }
 
 // The owner's preview (someone else's shared row: read-only 403; anything else: not found)
-export async function sharePreview(db: Db, sub: string, kind: ShareKind, id: string) {
-  return await db.tx(async (t) => previewOf(t, sub, kind, await writable(t, sub, TABLE[kind], id, kind)));
+export async function sharePreview(db: Db, sub: string, kind: ShareKind, id: string, seeHidden = false) {
+  return await db.tx(async (t) => previewOf(t, sub, kind, await writable(t, sub, TABLE[kind], id, kind), seeHidden));
 }
 
 async function shareStep(t: Db, sub: string, kind: ShareKind, cur: Row, b: Record<string, unknown>) {

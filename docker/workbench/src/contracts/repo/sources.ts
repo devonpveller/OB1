@@ -61,6 +61,19 @@ export async function hiddenSourceIds(db: Db, ids: string[]): Promise<Set<string
   return new Set(rows.map((r) => r.id));
 }
 
+// rw-hidden-source-reads: which of these URLs are a hidden (suppressed or cut loose) source's link or an erased source's (a tombstone holds it)
+export async function hiddenSourceUrls(db: Db, urls: string[]): Promise<Set<string>> {
+  const ok = [...new Set(urls.filter((u) => typeof u === "string" && u.length > 0 && u.length < 4096))];
+  if (!ok.length) return new Set();
+  const rows = await db.query<{ u: string }>(
+    `SELECT q.u FROM unnest($1::text[]) AS q(u)
+      WHERE EXISTS (SELECT 1 FROM public.sources s WHERE s.url = q.u AND s.retraction_committed_at IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM public.source_tombstones t WHERE t.url_key = public.contract_url_key(q.u))`,
+    [ok],
+  );
+  return new Set(rows.map((r) => r.u));
+}
+
 export interface HeldRow {
   id: string;
   refinery_id: string | null;

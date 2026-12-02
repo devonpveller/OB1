@@ -16,6 +16,8 @@ import { UUID_STRICT } from "../contracts/logic/citations.ts";
 import { safeRelPath } from "../util/paths.ts";
 import { publicError } from "../util/public-error.ts";
 import { vaultExists, vaultRead } from "../util/vault.ts";
+import { seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { seamIdentity } from "../middleware/identity.ts";
 
 export const noteRefs = new Hono();
 const db = poolDb(pool);
@@ -49,7 +51,7 @@ noteRefs.get("/", async (c) => {
     if (r) return c.json(r.body, r.status);
     throw e;
   }
-  return c.json(await noteRefsView(db, rel));
+  return c.json(await noteRefsView(db, rel, undefined, seesHiddenSources(seamIdentity(c))));
 });
 
 // POST /workbench/note-refs?path=... { source_id } — deliberately add a source. The reference is
@@ -74,7 +76,7 @@ noteRefs.post("/", async (c) => {
     if (r) return c.json(r.body, r.status);
     throw e;
   }
-  return c.json(await noteRefsView(db, rel), 201);
+  return c.json(await noteRefsView(db, rel, undefined, seesHiddenSources(seamIdentity(c))), 201);
 });
 
 // DELETE /workbench/note-refs?path=...&source_id=... — remove a deliberate add (a source the body
@@ -97,5 +99,5 @@ noteRefs.delete("/", async (c) => {
     if (r) return c.json(r.body, r.status);
     throw e;
   }
-  return c.json(await noteRefsView(db, rel));
+  return c.json(await noteRefsView(db, rel, undefined, seesHiddenSources(seamIdentity(c))));
 });

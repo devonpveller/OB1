@@ -18,6 +18,8 @@ import { card, flow, type Who } from "../../sessions/repo.ts";
 import { claimNotPrivate } from "./private_claims.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { OWN_QUERY } from "./sessions.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
+import { hiddenSourceUrls } from "./sources.ts";
 
 export const MAX_RUNS = 1000;
 const NO_RUN = "no research run with this id";
@@ -178,6 +180,12 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
     }
     return { ...b, sources, claims, has_report: reportOf(res) !== "" };
   });
+  // rw-hidden-source-reads: a source this run met whose link is now a hidden or erased source's is an admin's to name: the run keeps the
+  // entry and its stages, the link and title are blank for everyone else (the run's owner included)
+  if (!seesHiddenSources(who)) {
+    const hid = await hiddenSourceUrls(db, nodes.flatMap((n) => n.sources.map((s) => s.url)));
+    if (hid.size) for (const n of nodes) for (const s of n.sources) if (hid.has(s.url)) { s.url = ""; s.title = null; }
+  }
   return {
     run, can_act: c.card.can_act, running: c.card.state === "loading", next_steering_point: c.card.next_steering_point, nodes,
   };

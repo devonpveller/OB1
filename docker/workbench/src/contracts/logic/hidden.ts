@@ -9,16 +9,16 @@
 //   * a signed-in user (kind "user") whose token names the admin group and who acts as themselves: yes;
 //   * an admin impersonating someone (their subject is the person's, audited): NO - the act-as view is the person's view;
 //   * a service (the mcp lane included), an on-behalf caller, a header identity, an anonymous caller: NO;
-//   * sign-in NOT configured: the one default identity of single-user mode (the same rule as settingsAdmin, 400-A4).
+//   * the single-user default identity (sign-in not configured) is NOT an admin for this read (coordinator decision 2026-12-02): it gets the
+//     same hiding as anyone else.
 // Fail closed: anything that is not exactly one of the above reads the reduced view.
-import { type Identity, identityConfig } from "../../middleware/identity.ts";
+import type { Identity } from "../../middleware/identity.ts";
 
-export function seesHiddenSources(who: unknown, cfg = identityConfig()): boolean {
+export function seesHiddenSources(who: unknown): boolean {
   const w = who as Partial<Identity> | null | undefined;
   if (!w || typeof w !== "object") return false;
   if (w.impersonating) return false;
   if (w.kind === "user") return w.admin === true && !!w.sub && w.actor === w.sub;
-  if (w.kind === "default") return !cfg.signIn && !!w.sub && w.sub === cfg.defaultSub && w.actor === w.sub;
   return false;
 }
 

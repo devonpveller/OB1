@@ -67,17 +67,21 @@ const GUARDED = (method: string, path: string): boolean => {
   const tail = path.replace(/^.*\/sources\/[^/]+/, "");
   if (method === "GET") return tail === "" || tail === "/revisions" || tail === "/notebooks";
   if (method === "PATCH") return tail === "";
-  return method === "POST" && /^\/(commit|revert\/[^/]+|discard|replace-from-upload|refetch)$/.test(tail);
+  // restore (un-hiding a suppressed or cut-loose source) is an admin's: refused 403 for anyone else (a staged retract on an ACTIVE
+  // source is not hidden, so the guard passes it on)
+  return method === "POST" && /^\/(commit|revert\/[^/]+|discard|replace-from-upload|refetch|restore)$/.test(tail);
 };
 async function hiddenGuard(c: Context, next: Next) {
   if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();
   const s = await getContractSource(contractDb, c.req.param("id") ?? "", null);
   if (!s || !isHiddenLifecycle(s.lifecycle)) return await next();
   c.header("cache-control", "no-store, private");
+  const restore = c.req.method === "POST" && c.req.path.endsWith("/restore");
   return c.json({
+    ...(restore ? { error: "only an admin may restore a hidden source" } : {}),
     source: null, gravity: null, state: s.lifecycle, lifecycle: s.lifecycle,
     state_detail: reducedStateDetail(sourceStateDetail(s, null), s.lifecycle),
-  }, c.req.method === "GET" ? 200 : 409);
+  }, c.req.method === "GET" ? 200 : restore ? 403 : 409);
 }
 sources.use("/:id", hiddenGuard);
 sources.use("/:id/*", hiddenGuard);

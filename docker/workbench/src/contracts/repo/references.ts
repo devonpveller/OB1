@@ -122,6 +122,7 @@ interface Target {
   revision: number;
   text: string | null;
   title: string | null;
+  hidden?: boolean; // a suppressed or cut-loose source (rw-hidden-source-reads)
 }
 
 // Sources are matched on id::text = the id AS WRITTEN (case-sensitive), which is what the legacy
@@ -132,7 +133,8 @@ async function sourceTargets(db: Db, ids: string[]): Promise<Map<string, Target>
   if (!ids.length) return new Map();
   const rows = await db.query<Target>(
     `SELECT s.id::text AS id, true AS in_sources, s.content_type, COALESCE(rv.revision, 1) AS revision,
-            COALESCE(rv.content, s.content) AS text, COALESCE(NULLIF(rv.title, ''), s.title) AS title
+            COALESCE(rv.content, s.content) AS text, COALESCE(NULLIF(rv.title, ''), s.title) AS title,
+            (s.retraction_committed_at IS NOT NULL) AS hidden
        FROM public.sources s
        LEFT JOIN LATERAL (SELECT r.revision, r.content, r.title FROM public.source_revisions r
                            WHERE r.source_id = s.id ORDER BY r.revision DESC LIMIT 1) rv ON true
@@ -147,6 +149,10 @@ async function sourceTargets(db: Db, ids: string[]): Promise<Map<string, Target>
 // system's own seeding (documents/seed.ts), which has no caller.
 async function anyTarget(db: Db, id: string, who: { sub: string } | null): Promise<Target | null> {
   const s = (await sourceTargets(db, [id.toLowerCase()])).get(id.toLowerCase());
+  // rw-hidden-source-reads: a hidden (suppressed or cut loose) source is not a target for a caller who is not an admin: it answers exactly
+  // as a missing id, so neither a placed reference (its opening text, its 32 characters either side of a guess) nor createReference's
+  // 201 / 422 (a guess oracle for its text and title) tells them anything about it. No caller (the system's own seeding) is not judged.
+  if (s && s.hidden && who !== null && !seesHiddenSources(who)) return null;
   if (s) return s;
   const h = await db.query<Target>(
     `SELECT h.id::text AS id, false AS in_sources, h.content_type, h.revision, h.content AS text, h.title
@@ -359,14 +365,16 @@ async function legacyNoteRefsView(db: Db, content: string): Promise<{ added: Res
 }
 
 // What note-refs lists AFTER P2a: the holder's references whose target is a source, in order.
-export async function noteRefsView(db: Db, ref: string, kind = LEGACY_NOTE) {
+// rw-hidden-source-reads: `seeHidden` (an admin) - else a hidden source's title and link are not named (the row stays, with the state in the file's own cite)
+export async function noteRefsView(db: Db, ref: string, kind = LEGACY_NOTE, seeHidden = false) {
   const rows = await db.query<ResolvedRow & { origin: string }>(
-    `SELECT s.id::text AS id, s.title, s.url, s.content_type, h.origin
+    `SELECT s.id::text AS id, CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.title ELSE '' END AS title,
+            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url, s.content_type, h.origin
        FROM public.reference_holders h
        JOIN public.reference_records r ON r.id = h.reference_id
        JOIN public.sources s ON s.id = r.source_id
       WHERE h.holder_kind = $1 AND h.holder_ref = $2 ORDER BY h.seq`,
-    [kind, ref],
+    [kind, ref, seeHidden],
   );
   const strip = ({ origin: _o, ...r }: ResolvedRow & { origin: string }) => r;
   return {

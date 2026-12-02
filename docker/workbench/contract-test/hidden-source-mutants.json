@@ -1,83 +1,332 @@
 [
-  { "name": "M1 the reduction is not applied on the references route",
+  {
+    "name": "M1 the reduction is not applied on the references route",
     "edits": [
-      { "file": "contracts/repo/references.ts", "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);", "replace": "return r;" },
-      { "file": "contracts/repo/sources.ts", "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);", "replace": "return r;" }
-    ] },
-  { "name": "M2 the reduction is not applied on /workbench/sources/:id",
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);",
+        "replace": "return r;"
+      },
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);",
+        "replace": "return r;"
+      }
+    ]
+  },
+  {
+    "name": "M2 the reduction is not applied on /workbench/sources/:id",
     "edits": [
-      { "file": "routes/sources.ts", "find": "if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();", "replace": "return await next();" }
-    ] },
-  { "name": "M3 applied to suppressed but not to cut-loose (unlinked) sources",
+      {
+        "file": "routes/sources.ts",
+        "find": "if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();",
+        "replace": "return await next();"
+      }
+    ]
+  },
+  {
+    "name": "M3 applied to suppressed but not to cut-loose (unlinked) sources",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);", "replace": "const HIDDEN = new Set([\"suppressed\", \"erased\"]);" },
-      { "file": "contracts/logic/hidden.ts", "find": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'unlinked', 'erased')`;", "replace": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'erased')`;" }
-    ] },
-  { "name": "M4 applied to hidden sources but not to erased tombstones",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);",
+        "replace": "const HIDDEN = new Set([\"suppressed\", \"erased\"]);"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'unlinked', 'erased')`;",
+        "replace": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'erased')`;"
+      }
+    ]
+  },
+  {
+    "name": "M4 applied to hidden sources but not to erased tombstones",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);", "replace": "const HIDDEN = new Set([\"suppressed\", \"unlinked\"]);" },
-      { "file": "contracts/logic/hidden.ts", "find": "|| (r.state === \"erased\")", "replace": "" },
-      { "file": "contracts/routes/lifecycle.ts", "find": "const out = seesHiddenSources(who) ? src.tombstoneOut(t) : reduceTombstone(src.tombstoneOut(t));", "replace": "const out = src.tombstoneOut(t);" }
-    ] },
-  { "name": "M5 state_detail.context left in",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);",
+        "replace": "const HIDDEN = new Set([\"suppressed\", \"unlinked\"]);"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "|| (r.state === \"erased\")",
+        "replace": ""
+      },
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const out = seesHiddenSources(who) ? src.tombstoneOut(t) : reduceTombstone(src.tombstoneOut(t));",
+        "replace": "const out = src.tombstoneOut(t);"
+      }
+    ]
+  },
+  {
+    "name": "M5 state_detail.context left in",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "return \"reason\" in d ? { reason: d.reason } : {};", "replace": "return \"reason\" in d ? { reason: d.reason, context: d.context } : {};" }
-    ] },
-  { "name": "M6 the tombstone url left in",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "return \"reason\" in d ? { reason: d.reason } : {};",
+        "replace": "return \"reason\" in d ? { reason: d.reason, context: d.context } : {};"
+      }
+    ]
+  },
+  {
+    "name": "M6 the tombstone url left in",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "return { ...t, title: null, url: null };", "replace": "return { ...t, title: null };" }
-    ] },
-  { "name": "M6b the tombstone title left in",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "return { ...t, title: null, url: null };",
+        "replace": "return { ...t, title: null };"
+      }
+    ]
+  },
+  {
+    "name": "M6b the tombstone title left in",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "return { ...t, title: null, url: null };", "replace": "return { ...t, url: null };" }
-    ] },
-  { "name": "M7 an impersonating admin is treated as an admin",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "return { ...t, title: null, url: null };",
+        "replace": "return { ...t, url: null };"
+      }
+    ]
+  },
+  {
+    "name": "M7 an impersonating admin is treated as an admin",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "if (w.impersonating) return false;", "replace": "" }
-    ] },
-  { "name": "M8 the service lane is treated as an admin",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.impersonating) return false;",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M8 the service lane is treated as an admin",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "if (w.kind === \"user\") return w.admin", "replace": "if (w.kind === \"service\") return true;\n  if (w.kind === \"user\") return w.admin" }
-    ] },
-  { "name": "M9 the admin is reduced too",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.kind === \"user\") return w.admin",
+        "replace": "if (w.kind === \"service\") return true;\n  if (w.kind === \"user\") return w.admin"
+      }
+    ]
+  },
+  {
+    "name": "M9 the admin is reduced too",
     "edits": [
-      { "file": "contracts/logic/hidden.ts", "find": "if (w.kind === \"user\") return w.admin === true && !!w.sub && w.actor === w.sub;", "replace": "if (w.kind === \"user\") return false;" },
-      { "file": "contracts/logic/hidden.ts", "find": "if (w.kind === \"default\") return !cfg.signIn", "replace": "if (w.kind === \"default\") return false && !cfg.signIn" }
-    ] },
-  { "name": "M10 inventory route skipped: contract search",
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.kind === \"user\") return w.admin === true && !!w.sub && w.actor === w.sub;",
+        "replace": "if (w.kind === \"user\") return false;"
+      }
+    ]
+  },
+  {
+    "name": "M10 inventory route skipped: contract search",
     "edits": [
-      { "file": "contracts/repo/knowledge.ts", "find": "AND ($4::boolean OR x.retraction_committed_at IS NULL)", "replace": "AND ($4::boolean OR true)" }
-    ] },
-  { "name": "M11 inventory route skipped: chunk context",
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($4::boolean OR x.retraction_committed_at IS NULL)",
+        "replace": "AND ($4::boolean OR true)"
+      }
+    ]
+  },
+  {
+    "name": "M11 inventory route skipped: chunk context",
     "edits": [
-      { "file": "contracts/repo/sources.ts", "find": "if (s && isHiddenLifecycle(lifecycle) && !seesHiddenSources(opts.who)) {", "replace": "if (false) {" }
-    ] },
-  { "name": "M12 inventory route skipped: source reader",
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "if (s && isHiddenLifecycle(lifecycle) && !seesHiddenSources(opts.who)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "M12 inventory route skipped: source reader",
     "edits": [
-      { "file": "contracts/repo/source_reader.ts", "find": "if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {", "replace": "if (false) {" }
-    ] },
-  { "name": "M13 inventory route skipped: trail entries",
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "M13 inventory route skipped: trail entries",
     "edits": [
-      { "file": "contracts/repo/knowledge.ts", "find": "context: !seeHidden && isHiddenLifecycle(lifecycle) ? stripNaming(r.context) : r.context", "replace": "context: r.context" }
-    ] },
-  { "name": "M14 inventory route skipped: cleanup list",
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "context: !seeHidden && isHiddenLifecycle(lifecycle) ? stripNaming(r.context) : r.context",
+        "replace": "context: r.context"
+      }
+    ]
+  },
+  {
+    "name": "M14 inventory route skipped: cleanup list",
     "edits": [
-      { "file": "contracts/repo/cleanup.ts", "find": "title: seeHidden ? r.title : \"\", url: seeHidden ? r.url : null,", "replace": "title: r.title, url: r.url," }
-    ] },
-  { "name": "M15 inventory route skipped: claim edges",
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "title: seeHidden ? r.title : \"\", url: seeHidden ? r.url : null,",
+        "replace": "title: r.title, url: r.url,"
+      }
+    ]
+  },
+  {
+    "name": "M15 inventory route skipped: claim edges",
     "edits": [
-      { "file": "contracts/repo/knowledge.ts", "find": "if (!q.seeHidden) {\n    for (const r of rows) {", "replace": "if (false) {\n    for (const r of rows) {" }
-    ] },
-  { "name": "M16 inventory route skipped: wiki search",
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "if (!q.seeHidden) {\n    for (const r of rows) {",
+        "replace": "if (false) {\n    for (const r of rows) {"
+      }
+    ]
+  },
+  {
+    "name": "M16 inventory route skipped: wiki search",
     "edits": [
-      { "file": "routes/search.ts", "find": "const hiddenLeaf = seesHiddenSources(seamIdentity(c)) ? \"\" :", "replace": "const hiddenLeaf = true ? \"\" :" }
-    ] },
-  { "name": "M17 inventory route skipped: quality state_detail",
+      {
+        "file": "routes/search.ts",
+        "find": "const hiddenLeaf = seesHiddenSources(seamIdentity(c)) ? \"\" :",
+        "replace": "const hiddenLeaf = true ? \"\" :"
+      }
+    ]
+  },
+  {
+    "name": "M17 inventory route skipped: quality state_detail",
     "edits": [
-      { "file": "contracts/repo/sources.ts", "find": "state_detail: isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(who) ? reducedStateDetail(sourceStateDetail(s, f), s.lifecycle) : sourceStateDetail(s, f),", "replace": "state_detail: sourceStateDetail(s, f)," }
-    ] },
-  { "name": "M18 inventory route skipped: legacy revisions (the guard skips GET /revisions)",
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "state_detail: isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(who) ? reducedStateDetail(sourceStateDetail(s, f), s.lifecycle) : sourceStateDetail(s, f),",
+        "replace": "state_detail: sourceStateDetail(s, f),"
+      }
+    ]
+  },
+  {
+    "name": "M18 inventory route skipped: legacy revisions (the guard skips GET /revisions)",
     "edits": [
-      { "file": "routes/sources.ts", "find": "return tail === \"\" || tail === \"/revisions\" || tail === \"/notebooks\";", "replace": "return tail === \"\" || tail === \"/notebooks\";" }
-    ] }
+      {
+        "file": "routes/sources.ts",
+        "find": "return tail === \"\" || tail === \"/revisions\" || tail === \"/notebooks\";",
+        "replace": "return tail === \"\" || tail === \"/notebooks\";"
+      }
+    ]
+  },
+  {
+    "name": "M19 L1: note-refs names a hidden source (title and link left in)",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.title ELSE '' END AS title,\n            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url,",
+        "replace": "s.title AS title,\n            s.url AS url,"
+      }
+    ]
+  },
+  {
+    "name": "M20 L2/L3/L4: a hidden source is a reference target for a non-admin",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "if (s && s.hidden && who !== null && !seesHiddenSources(who)) return null;",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M21 L5: cast share-preview names a hidden source",
+    "edits": [
+      {
+        "file": "contracts/repo/cast.ts",
+        "find": "would_share: seeHidden ? would : wouldPublic,",
+        "replace": "would_share: would,"
+      }
+    ]
+  },
+  {
+    "name": "M22 L6: intake extract rows carry a hidden source's title",
+    "edits": [
+      {
+        "file": "intake/repo.ts",
+        "find": "'title', CASE WHEN $6::boolean OR s.retraction_committed_at IS NULL THEN COALESCE(s.title, '') ELSE '' END,",
+        "replace": "'title', COALESCE(s.title, ''),"
+      }
+    ]
+  },
+  {
+    "name": "M23 L6: intake import rows carry a hidden source's link and file name",
+    "edits": [
+      {
+        "file": "intake/repo.ts",
+        "find": "r.detail = { ...r.detail, url: null, filename: null };",
+        "replace": "r.detail = r.detail;"
+      }
+    ]
+  },
+  {
+    "name": "M24 L7: any non-admin may restore a hidden source",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "|discard|replace-from-upload|refetch|restore)$/",
+        "replace": "|discard|replace-from-upload|refetch)$/"
+      }
+    ]
+  },
+  {
+    "name": "M25 survivor: reopen candidates carry the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "url: seeHidden ? r.url : null, title: seeHidden ? r.title : null,",
+        "replace": "url: r.url, title: r.title,"
+      }
+    ]
+  },
+  {
+    "name": "M26 survivor: the erase answer to a non-admin carries the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "return seesHiddenSources(who) ? r : { ...r, tombstone: reduceTombstone(r.tombstone) };",
+        "replace": "return r;"
+      }
+    ]
+  },
+  {
+    "name": "M27 survivor: the lift answer to a non-admin carries the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "return send(c, Tombstone, seesHiddenSources(who) ? lifted : reduceTombstone(lifted));",
+        "replace": "return send(c, Tombstone, lifted);"
+      }
+    ]
+  },
+  {
+    "name": "M28 sort: hidden rows keep their title-sorted place (the alphabetical rank leaks)",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "return [...rows.filter((r) => !hidden(r)), ...rows.filter(hidden).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))];",
+        "replace": "return rows;"
+      }
+    ]
+  },
+  {
+    "name": "M29 run links: a research run's link to a hidden source is found by URL for nobody",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "WHERE EXISTS (SELECT 1 FROM public.sources s WHERE s.url = q.u AND s.retraction_committed_at IS NOT NULL)\n         OR EXISTS (SELECT 1 FROM public.source_tombstones t WHERE t.url_key = public.contract_url_key(q.u))",
+        "replace": "WHERE false"
+      }
+    ]
+  },
+  {
+    "name": "M30 the single-user default identity is treated as an admin",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "  if (w.kind === \"user\") return w.admin",
+        "replace": "  if (w.kind === \"default\") return true;\n  if (w.kind === \"user\") return w.admin"
+      }
+    ]
+  }
 ]

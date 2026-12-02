@@ -372,6 +372,6 @@ export function registerCast(app: ContractApp, deps: ContractDeps) {
         "with the digest shares it; a missing or out-of-date digest is refused (409).",
       request: { params: idParam(example) },
       responses: { 200: json(CastSharePreview, { ...CASTX.sharePreview, id: example }, "the preview"), ...errs },
-    }), (c) => guard(c, kind, async (id) => send(c, CastSharePreview, await cast.sharePreview(db, (await identityOf(c)).sub, kind, id))));
+    }), (c) => guard(c, kind, async (id) => send(c, CastSharePreview, await cast.sharePreview(db, (await identityOf(c)).sub, kind, id, seesHiddenSources(await identityOf(c))))));
   }
 }
