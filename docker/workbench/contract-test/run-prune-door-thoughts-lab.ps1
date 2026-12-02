@@ -261,7 +261,7 @@ ROLLBACK;
     $cr = PsqlText "BEGIN; SET LOCAL ROLE ob_rest_gmail_prune; $q; ROLLBACK;"
     Check ($cr -match 'permission denied for table thoughts') "[B2] as the role, '$q' is refused 42501 ($(($cr -split "`n") | Select-Object -First 1))"
   }
-  $fnSc = (PsqlText "SELECT has_function_privilege('service_role','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('PUBLIC','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('ob_rest_gmail_prune','public.rest_prune_thought_ok(bigint)','EXECUTE')::text").Trim()
+  $fnSc = (PsqlText "SELECT has_function_privilege('service_role','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('public','public.rest_prune_thought_ok(bigint)','EXECUTE')::text || ' ' || has_function_privilege('ob_rest_gmail_prune','public.rest_prune_thought_ok(bigint)','EXECUTE')::text").Trim()
   Check ($fnSc -eq 'false false true') "[B2] rest_prune_thought_ok: not executable by service_role or PUBLIC, executable by the prune role ($fnSc)"
   # a direct DELETE / UPDATE / INSERT on thoughts is still refused (the grant is SELECT only)
   $w1 = PsqlText "BEGIN; SET LOCAL ROLE ob_rest_gmail_prune; DELETE FROM public.thoughts WHERE false; ROLLBACK;"
