@@ -773,13 +773,15 @@
           },
           "family": {
             "type": "string",
+            "nullable": true,
             "minLength": 1,
             "x-registry": "source_families",
             "example": "general",
-            "description": "A key of the `source_families` registry (GET /workbench/contract/registries/source_families)."
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "score": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "value": {
                 "type": "number",
@@ -803,7 +805,8 @@
               "refinery_scoped",
               "version",
               "computed_from"
-            ]
+            ],
+            "description": "null for a caller who is not an admin when the source is hidden or erased"
           },
           "claim_kind": {
             "type": "string",

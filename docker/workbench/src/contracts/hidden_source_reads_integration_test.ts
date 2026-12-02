@@ -737,6 +737,21 @@ t("D1 a hidden source's revision numbers: the reader's revision and the timeline
   const adm = await ask(CALLERS[6], "GET", `${C}/timeline?source_id=${SUP.id}&limit=100`);
   assert(adm.json.events.some((e: any) => e.kind === "source_revision" && /@\d+$/.test(e.ref) && /^revision \d+ by /.test(e.summary)), `the admin reads the revision number and editor: ${adm.text}`);
   assertEquals((await ask(CALLERS[6], "GET", `${C}/sources/${SUP.id}/reader`)).json.revision, 1);
+  // quality(): a hidden source's credibility figures are its own; a non-admin reads ids and state (and the reason) only - an ALLOW-LIST scan
+  const QKEEP = new Set(["source_id", "lifecycle", "state", "state_detail", "corroborated_by", "contradicted_by", "history", "factors"]);
+  for (const c of NON_ADMINS) {
+    for (const p of [SUP, CUT]) {
+      const q = await ask(c, "GET", `${C}/sources/${p.id}/quality`);
+      assertEquals(q.status, 200, `${c.name}: ${q.text}`);
+      for (const [k, v] of Object.entries(q.json)) {
+        if (!QKEEP.has(k)) assertEquals(v, null, `${c.name}: quality ${k} of a hidden source: ${q.text}`);
+        else if (Array.isArray(v)) assertEquals(v.length, 0, `${c.name}: quality ${k}: ${q.text}`);
+      }
+      assertEquals(q.json.state_detail, { reason: p.reason }, c.name);
+    }
+  }
+  const aq = await ask(CALLERS[6], "GET", `${C}/sources/${SUP.id}/quality`);
+  assert(aq.json.family !== null && aq.json.score !== null && aq.json.factors.length > 0, `an admin reads the credibility figures: ${aq.text.slice(0, 300)}`);
 });
 
 // ── round 3 (re-test 3): an idea's user sources carry no revision or corroboration of a hidden source; the one reducer ────

@@ -9,7 +9,7 @@ import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
 import { FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { isHiddenLifecycle, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
+import { isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 
 export interface SourceRow {
   id: string;
@@ -449,10 +449,10 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
   const reasons = Array.isArray(cred?.reasons) ? (cred!.reasons as unknown[]).map(safeReasonText) : [];
   const received = corroborated.filter((r) => r.amount !== null);
   const total = c?.total === null || c?.total === undefined ? null : r4(c.total);
-  return {
+  const full = {
     source_id: id, lifecycle: s.lifecycle,
     state: sourceRecordState({ lifecycle: s.lifecycle, staged_retract: s.staged_retract }),
-    state_detail: isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(who) ? reducedStateDetail(sourceStateDetail(s, f), s.lifecycle) : sourceStateDetail(s, f),
+    state_detail: sourceStateDetail(s, f),
     family,
     score: {
       value: total, refinery_scoped: null,
@@ -472,6 +472,10 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
       { name: "contradicting_sources", value: contradicted.length, reason: "sources contradicting a claim this source grounds (listed in contradicted_by)" },
     ],
   };
+  // rw-hidden-source-reads (coordinator, round 4): the credibility figures of a hidden or erased source are the source's own data: a non-admin reads
+  // its ids and state (and the reason), and nothing else - no score, family, claim kind, signals, factors, history or the sources that corroborate it
+  return reduceIfHidden(full, isHiddenLifecycle(s.lifecycle), seesHiddenSources(who), ["source_id", "lifecycle", "state"],
+    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [], contradicted_by: [], history: [], factors: [] });
 }
 
 // REAL columns read back as 0.40000000596; the contract carries 4 decimals.

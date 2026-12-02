@@ -1255,13 +1255,13 @@ export type Quality = {
   state: string; /** registry: record_states */
   state_detail: Record<string, unknown>;
   lifecycle: string | null; /** registry: source_states */
-  family: string; /** registry: source_families */
+  family: string | null; /** registry: source_families */
   score: {
     value: number | null;
     refinery_scoped: number | null;
     version: string;
     computed_from: string;
-  };
+  } | null;
   claim_kind: string | null; /** registry: claim_kinds */
   signals: Record<string, unknown>;
   corroborated_by: Array<QualitySource>;

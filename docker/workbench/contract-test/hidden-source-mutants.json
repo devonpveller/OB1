@@ -204,8 +204,8 @@
     "edits": [
       {
         "file": "contracts/repo/sources.ts",
-        "find": "state_detail: isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(who) ? reducedStateDetail(sourceStateDetail(s, f), s.lifecycle) : sourceStateDetail(s, f),",
-        "replace": "state_detail: sourceStateDetail(s, f),"
+        "find": "{ state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [],",
+        "replace": "{ state_detail: sourceStateDetail(s, f), corroborated_by: [],"
       }
     ]
   },
@@ -556,6 +556,26 @@
         "file": "contracts/repo/references.ts",
         "find": "CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.content_type END AS content_type",
         "replace": "s.content_type AS content_type"
+      }
+    ]
+  },
+  {
+    "name": "M53 R4: quality() of a hidden source is not reduced (score, family, factors, history left in)",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "isHiddenLifecycle(s.lifecycle), seesHiddenSources(who), [\"source_id\", \"lifecycle\", \"state\"],",
+        "replace": "false, seesHiddenSources(who), [\"source_id\", \"lifecycle\", \"state\"],"
+      }
+    ]
+  },
+  {
+    "name": "M54 R4: quality() of a hidden source keeps its score",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "[\"source_id\", \"lifecycle\", \"state\"],\n    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by",
+        "replace": "[\"source_id\", \"lifecycle\", \"state\", \"score\", \"family\"],\n    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by"
       }
     ]
   }
