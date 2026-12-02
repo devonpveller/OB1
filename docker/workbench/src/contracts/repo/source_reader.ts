@@ -90,7 +90,7 @@ export async function sourceReader(
     // rw-hidden-source-reads: a hidden source is a non-admin's state and reason only - no title, link, text or claim
     if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {
       return maskSourceRow(base, ["source_id", "state", "lifecycle", "private"],
-        { state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: "", url: null, sections: [], chunks: [], unplaced_claims: [] });
+        { state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: "", url: null, sections: [], chunks: [], unplaced_claims: [] }) as unknown as ReturnType<typeof shape>;
     }
     // rw-private-claim-reads: a claim drawn from a person's private idea report (research_private_report_claims, private-only)
     // is shown only to the owner of the marking report. The owner is bound by decision D2's rule, the same one the private
