@@ -891,8 +891,8 @@ t("I16e (rw-trail-score-shared review 1): attempts stored BEFORE the fix on a pr
     assertEquals(has(rf.text), "none", `${who}: the reference carries no historic number`);
     const rc = await call("GET", `/workbench/contract/cleanup/reopen-candidates?limit=500`, undefined, h);
     assertEquals(rc.status, 200, `${who} candidates status ${rc.status}`);
-    assertEquals(has(rc.text), "none", `${who}: the reopen candidates carry no historic number`);
-    assert(!((rc.json.candidates ?? []) as any[]).some((c) => c.tombstone?.id === tid), `${who}: the pre-fix bar tombstone is no candidate`);
+    // not has(rc.text): the list is global and I16d's v2 tombstone (a legitimately compared 0.4333) may be on it; this tombstone must not be
+    assert(!((rc.json.candidates ?? []) as any[]).some((c) => c.tombstone?.id === tid || JSON.stringify(c).includes(tid)), `${who}: the pre-fix bar tombstone is no candidate`);
   }
   // the answer that embeds the tombstone (a fresh admission) carries the masked attempts too
   const adm = await call("POST", `/workbench/contract/admission`, { url, path: "watch", candidate: { content: `revised ${rnd()}` } }, B);
