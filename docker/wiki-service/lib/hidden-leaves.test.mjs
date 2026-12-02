@@ -171,21 +171,45 @@ test("FAIL CLOSED: a failing citing / hidden read fails the compile before anyth
 
 const regen = (rel) => /^content\/(tool|person)\/[^/]+\.md$/.test(rel) || /^content\/notebooks\/([^/]+)\/\1\.md$/.test(rel) || rel === "content/notebooks/index.md";
 
-test("round 5: pages that NAME a hidden source are found by content: hubs and entities yes; leaves, thoughts, notes, AI notes and non-regenerable never", async () => {
+test("round 5/6: pages that NAME a hidden source are found by their links: hubs and entities yes; leaves, thoughts, notes, AI notes and non-regenerable never; ordered, paged", async () => {
   const asked = [];
   const ids = Array.from({ length: 45 }, (_, i) => uuid(i + 1));
+  const L = (n) => `content/source/${uuid(n)}`;
   const rows = [
-    { slug: "content/notebooks/big-2/big-2", page_class: "note" }, { slug: "content/tool/tool-x", page_class: "entity" },
-    { slug: "content/source/" + uuid(9), page_class: "source" }, { slug: "content/thought/12", page_class: "thought" },
-    { slug: "notes/mine", page_class: "note" }, { slug: "content/notebooks/big-2/ai-note", page_class: "note" }, { slug: "index", page_class: "root" },
+    { slug: "content/notebooks/big-2/big-2", page_class: "note", frontmatter: {}, links: [L(7), L(8)] },
+    { slug: "content/tool/tool-x", page_class: "entity", frontmatter: { entity_id: 41 }, links: [L(7)] },
+    { slug: "content/source/" + uuid(9), page_class: "source", frontmatter: {}, links: [] }, { slug: "content/thought/12", page_class: "thought", frontmatter: {}, links: [] },
+    { slug: "notes/mine", page_class: "note", frontmatter: {}, links: [] }, { slug: "content/notebooks/big-2/ai-note", page_class: "note", frontmatter: {}, links: [] }, { slug: "index", page_class: "root", frontmatter: {}, links: [] },
   ];
   const got = await findPagesReferencing({ ids: [...ids, "not-a-uuid"], isRegenerable: regen, fetchRows: async (q) => { asked.push(q); return asked.length === 3 ? rows : []; } });
   assert.equal(asked.length, 3, "45 ids = 3 chunks of 20: the LAST chunk is asked too");
-  assert.ok(asked.every((q) => q === referencingPagesQuery(ids.slice(asked.indexOf(q) * 20, asked.indexOf(q) * 20 + 20))));
-  assert.deepEqual([...got].sort(), [["content/notebooks/big-2/big-2", "note"], ["content/tool/tool-x", "entity"]]);
+  assert.ok(asked.every((q) => /&order=slug\.asc&limit=1000&offset=0$/.test(q)), "ordered and paged, never a bare limit");
+  assert.deepEqual([...got.keys()].sort(), ["content/notebooks/big-2/big-2", "content/tool/tool-x"]);
+  assert.deepEqual(got.get("content/notebooks/big-2/big-2").leaves, [uuid(7), uuid(8)]);
+  assert.equal(got.get("content/tool/tool-x").entityId, 41);
 });
 
-test("round 5 HUB-ONLY (the tester scenario): a hub that names a hidden source no entity cites is withdrawn and ledgered; the entity page is withdrawn but not ledgered", async () => {
+test("round 6 (review 2): a result bigger than one page is read to the END, in order (a flat limit would clip the hub)", async () => {
+  const mk = (i) => ({ slug: `content/tool/t${String(i).padStart(5, "0")}`, page_class: "entity", frontmatter: { entity_id: i }, links: [] });
+  const all = Array.from({ length: 2500 }, (_, i) => mk(i));
+  all.push({ slug: "content/notebooks/zz/zz", page_class: "note", frontmatter: {}, links: [] }); // sorts LAST: the one a clip drops
+  const offsets = [];
+  const got = await findPagesReferencing({ ids: [uuid(1)], isRegenerable: regen, fetchRows: async (q) => {
+    const off = Number(/offset=(\d+)$/.exec(q)[1]); offsets.push(off);
+    return all.slice(off, off + 1000);
+  } });
+  assert.deepEqual(offsets, [0, 1000, 2000]);
+  assert.equal(got.size, 2501);
+  assert.ok(got.has("content/notebooks/zz/zz"), "the last row of the last page is returned");
+});
+
+test("round 6: the page read can match by links (default, GIN containment) or by body (full scan)", () => {
+  const q = referencingPagesQuery([uuid(1), uuid(2)]);
+  assert.ok(q.includes(`links.cs.["content/source/${uuid(1)}"]`) && q.includes(`links.cs.["content/source/${uuid(2)}"]`) && !q.includes("ilike"));
+  assert.ok(referencingPagesQuery([uuid(1)], { by: "body" }).includes(`body.ilike.*${uuid(1)}*`));
+});
+
+test("round 5 HUB-ONLY (the tester scenario): a hub that names a hidden source no entity cites is withdrawn and ledgered (with its visible leaves); the entity page is withdrawn but not ledgered", async () => {
   const hub = "content/notebooks/big-2/big-2", ent = "content/tool/tool-x";
   const removed = [], rowsDeleted = [], ledger = [], logs = [];
   const n = await hiddenPrelude({
@@ -193,23 +217,50 @@ test("round 5 HUB-ONLY (the tester scenario): a hub that names a hidden source n
     fetchHiddenSince: async () => [{ id: uuid(7) }],
     fetchEntityIds: async () => [],            // no entity cites it: 0 dirty entities, exactly the tester run
     withdraw: async () => { throw new Error("no entity to withdraw"); },
-    fetchRows: async () => [{ slug: hub, page_class: "note" }, { slug: ent, page_class: "entity" }],
+    fetchRows: async () => [{ slug: hub, page_class: "note", frontmatter: {}, links: [`content/source/${uuid(7)}`, `content/source/${uuid(8)}`] }, { slug: ent, page_class: "entity", frontmatter: { entity_id: 41 }, links: [] }],
     isRegenerable: regen,
     withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: "/wiki", remove: async (f) => { removed.push(f); }, deleteRows: async (r) => { rowsDeleted.push(...r); return true; } }),
-    record: (slugs) => ledger.push(...slugs), log: (m) => logs.push(m),
+    record: (items) => ledger.push(...items), log: (m) => logs.push(m),
   });
-  assert.deepEqual(n, []);
-  assert.deepEqual(removed.sort(), [`/wiki/${hub}.md`, `/wiki/${ent}.md`]);
-  assert.deepEqual(rowsDeleted.sort(), [hub, ent]);
-  assert.deepEqual(ledger, [hub], "only the non-entity page is ledgered (entities have their own ledger)");
+  assert.deepEqual(n, [41], "(round 6) an entity page found only by its links is made dirty so it comes back");
+  assert.deepEqual(removed.sort(), [`/wiki/${hub}.md`, `/wiki/content/source/${uuid(7)}.md`, `/wiki/${ent}.md`]);
+  assert.deepEqual(rowsDeleted.slice().sort(), [hub, ent, `content/source/${uuid(7)}`].sort());
+  assert.deepEqual(ledger, [{ slug: hub, leaves: [uuid(8)] }], "only the non-entity page is ledgered, with the VISIBLE leaves it linked (the orphan sweep keeps them)");
   assert.ok(logs.some((m) => /withdrew 2 page\(s\) that name a newly hidden source \(1 ledgered/.test(m)), "logged");
 });
 
-test("round 5 fail closed: a failing page read fails the prelude before anything is withdrawn by slug", async () => {
+test("round 6 BLOCKER (review 1): the leaf of a newly hidden source is withdrawn BY THE PRELUDE, fail closed - a swallowed sweep error can never be the only thing between it and the viewer", async () => {
+  const slugsWithdrawn = [];
+  await hiddenPrelude({
+    sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(3) }, { id: uuid(4) }], fetchEntityIds: async () => [], withdraw: async () => 0,
+    fetchRows: async () => [], isRegenerable: regen, withdrawSlugs: async (s) => { slugsWithdrawn.push(...s); return s.length; },
+  });
+  assert.deepEqual(slugsWithdrawn, [`content/source/${uuid(3)}`, `content/source/${uuid(4)}`]);
+  // a failing leaf withdrawal fails the prelude (so the compile, so no watermark) instead of being logged as non-fatal
+  await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(3) }], fetchEntityIds: async () => [], withdraw: async () => 0,
+    fetchRows: async () => [], isRegenerable: regen, withdrawSlugs: async () => { throw new Error("leaf delete failed"); } }), /leaf delete failed/);
+  // the service: the hidden-leaf sweep is no longer inside a non-fatal block; its error fails the compile
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  const sw = src.indexOf("const hid = await sweepHiddenSourceLeaves(");
+  const after = src.slice(sw, sw + 900);
+  assert.ok(sw > 0 && /throw new Error\(`hidden-source leaf sweep failed/.test(after), "a sweep error is rethrown");
+  assert.ok(!/non-fatal/.test(after), "and not logged as non-fatal");
+  const orphanCatch = src.lastIndexOf("orphan-sweep failed (non-fatal)", sw);
+  assert.ok(orphanCatch > 0 && orphanCatch < sw, "it sits AFTER the orphan-sweep catch, outside it");
+});
+
+test("round 5 fail closed: a failing page read fails the prelude before any page is withdrawn from its results", async () => {
   let wd = 0;
   await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(1) }], fetchEntityIds: async () => [], withdraw: async () => 0,
-    fetchRows: async () => { throw new Error("page read failed"); }, isRegenerable: regen, withdrawSlugs: async () => { wd++; } }), /page read failed/);
-  assert.equal(wd, 0);
+    fetchRows: async () => { throw new Error("page read failed"); }, isRegenerable: regen, withdrawSlugs: async (s) => { if (!/^content\/source\//.test(s[0])) wd++; } }), /page read failed/);
+  assert.equal(wd, 0, "no page withdrawn by the page read's results");
+});
+
+test("round 6 (review 6): an entity page found only by its links, not through source_entities, is returned for regeneration", async () => {
+  const out = await hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(1) }], fetchEntityIds: async () => [{ entity_id: 5 }], withdraw: async () => 1,
+    fetchRows: async () => [{ slug: "content/tool/a", page_class: "entity", frontmatter: { entity_id: 5 }, links: [] }, { slug: "content/tool/b", page_class: "entity", frontmatter: { entity_id: 6 }, links: [] }],
+    isRegenerable: regen, withdrawSlugs: async (s) => s.length });
+  assert.deepEqual(out.sort(), [5, 6]);
 });
 
 test("round 5 ledger: an entry is retried until the page is back, and not for ever (6 h)", () => {
@@ -234,4 +285,53 @@ test("round 5: notes/, leaves and thoughts are excluded by slug even if a class 
   const rows = [{ slug: "notes/mine", page_class: "note" }, { slug: "content/source/" + uuid(3), page_class: "source" }, { slug: "content/thought/5", page_class: "thought" }, { slug: "content/tool/t", page_class: "entity" }];
   const got = await findPagesReferencing({ ids: [uuid(1)], isRegenerable: () => true, fetchRows: async () => rows });
   assert.deepEqual([...got.keys()], ["content/tool/t"]);
+});
+
+// ── round 6 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+import { watchGate } from "./retry-backoff.mjs";
+import { readStateFile, writeStateFile } from "./state-file.mjs";
+import { mkdtempSync as mk2, writeFileSync as wf2, readdirSync as rd2, readFileSync as rf2 } from "node:fs";
+
+test("round 6 (review 3): a compile that COMPLETED with failures never delays the next change compile; only a compile that THREW does", () => {
+  const B = 120_000, C = 900_000;
+  // completed-with-failures (watermark advanced, lastStatus.ok false in the service): proceeds at once, state reset
+  const done = watchGate({ attempts: 3, notBefore: 5e12 }, { lastCompileThrew: false, nowMs: 1000, baseMs: B, capMs: C });
+  assert.deepEqual([done.proceed, done.state], [true, { attempts: 0, notBefore: 0 }]);
+  // threw: the first call waits the base, then fires, then backs off
+  let g = watchGate({ attempts: 0, notBefore: 0 }, { lastCompileThrew: true, nowMs: 1000, baseMs: B, capMs: C });
+  assert.equal(g.proceed, false);
+  g = watchGate(g.state, { lastCompileThrew: true, nowMs: 1000 + B, baseMs: B, capMs: C });
+  assert.equal(g.proceed, true);
+  assert.equal(g.state.notBefore, 1000 + B + 2 * B);
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  assert.ok(!/lastStatus\s*&&\s*lastStatus\.ok\s*===\s*false/.test(src), "the gate no longer reads lastStatus.ok");
+  const catchAt = src.indexOf("lastCompileThrew = true;");
+  assert.ok(catchAt > 0 && src.slice(catchAt - 400, catchAt + 120).includes("compile FAILED") || src.slice(catchAt - 1500, catchAt).includes("compile FAILED ("), "set only on the thrown-compile path");
+  assert.equal(src.split("lastCompileThrew = true;").length - 1, 1);
+});
+
+test("round 6 (review 5): the state file is written atomically and an unreadable one fails closed; no file = no baseline", async () => {
+  const d = mk2(join(tmpdir(), "hid-state-"));
+  const f = join(d, ".wikistate.json");
+  assert.deepEqual(await readStateFile(f), {}, "no file = a first run");
+  await writeStateFile(f, { last_compile_iso: "2026-12-02T00:00:00.000Z", mode: "incremental" });
+  assert.equal((await readStateFile(f)).last_compile_iso, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual(rd2(d), [".wikistate.json"], "no temp file left behind (written beside, renamed)");
+  for (const bad of ["", "{\"last_compile_iso\": \"2026-12", "null", "[]", "not json"]) {
+    wf2(f, bad);
+    await assert.rejects(() => readStateFile(f), /unreadable/, `a state file ${JSON.stringify(bad)} must fail closed, not read as "no baseline"`);
+  }
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  assert.ok(/const readState = \(\) => readStateFile\(STATE_FILE\)/.test(src) && /const writeState = \(s\) => writeStateFile\(STATE_FILE, s\)/.test(src));
+  assert.ok(/state file unreadable, retry/.test(src), "the watch retries an unreadable state file through the backoff instead of going quiet");
+});
+
+test("round 6 (review c): the ledger carries the visible leaves a withdrawn hub linked, and the orphan-leaf sweep keeps them while it is pending", () => {
+  const led = mergeWithdrawn([], [{ slug: "content/notebooks/a/a", leaves: [uuid(8)] }, "content/notebooks/index"], 5);
+  assert.deepEqual(led.map((e) => [e.slug, e.leaves]), [["content/notebooks/a/a", [uuid(8)]], ["content/notebooks/index", []]]);
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  const sweep = src.indexOf("async function sweepOrphanLeafPages()");
+  const keep = src.indexOf("for (const id of e.leaves || []) keptSources.add(", sweep);
+  const del = src.indexOf("for (const [dir, kept, isSource] of [", sweep);
+  assert.ok(sweep > 0 && keep > sweep && del > keep, "the pending hub's leaves join the kept set BEFORE the delete loop");
 });

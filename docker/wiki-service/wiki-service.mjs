@@ -60,7 +60,8 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // rw-wiki-hidden-source round 5: which vault files are compiler-owned output (never notes/, never AI notes)
 import { isRegenerable } from "file:///recipes/_shared/page-classes.mjs";
 // rw-wiki-hidden-source round 3: a bounded retry of failed entities.
-import { planRetry } from "./lib/retry-backoff.mjs";
+import { planRetry, watchGate } from "./lib/retry-backoff.mjs";
+import { readStateFile, writeStateFile } from "./lib/state-file.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
 import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
@@ -174,6 +175,7 @@ let outage = null; // createOutageNotifier(...), made once WIKI_OUT_DIR is known
 // this rather than "last success" on purpose: a compile that fails but keeps
 // cycling is a different problem from a chain that has stopped cycling.
 let lastCompileEndedAt = Date.now();
+let lastCompileThrew = false; // the last compile THREW (the watermark was held); set in compile()
 let lastStatus = { state: "idle", at: null, ok: null, summary: null, error: null };
 let backfillContinueTimer = null; // single continuation timer (see compile())
 
@@ -184,16 +186,9 @@ async function git(args) {
 const NOTES_DIR = `${WIKI_GIT_DIR}/notes`;
 const STATE_FILE = `${WIKI_GIT_DIR}/.wikistate.json`;
 
-async function readState() {
-  try {
-    return JSON.parse(await readFile(STATE_FILE, "utf8"));
-  } catch {
-    return {};
-  }
-}
-async function writeState(s) {
-  await writeFile(STATE_FILE, JSON.stringify(s, null, 2) + "\n");
-}
+// round 6 (review 5): see lib/state-file.mjs - atomic write, and an unreadable file fails the compile closed
+const readState = () => readStateFile(STATE_FILE);
+const writeState = (s) => writeStateFile(STATE_FILE, s);
 
 let _stagedSwept = false;
 async function ensureRepo() {
@@ -827,6 +822,11 @@ async function sweepOrphanLeafPages() {
     while ((m = reThought.exec(text)) !== null) keptThoughts.add(m[1]);
     while ((m = reSource.exec(text)) !== null) keptSources.add(m[1].toLowerCase());
   }
+  // rw-wiki-hidden-source round 6 (review c): a notebook hub withdrawn for a hidden source and not back yet (the model is down)
+  // takes its VISIBLE leaves with it in this sweep (no page links them). Keep the leaves the ledger says it linked.
+  try {
+    for (const e of await pendingWithdrawnPages()) for (const id of e.leaves || []) keptSources.add(String(id).toLowerCase());
+  } catch { /* the ledger is best effort; the leaves come back with the hub */ }
   let deleted = 0;
   for (const [dir, kept, isSource] of [
     [thoughtDir, keptThoughts, false],
@@ -952,6 +952,7 @@ function outageNotifier() {
 async function compile(reason) {
   if (running) return { skipped: true, reason: "compile already in progress" };
   running = true;
+  lastCompileThrew = false;
   lastStatus = { state: "running", at: new Date().toISOString(), ok: null, summary: null, error: null };
   console.log(`[wiki-service] compile start (${reason})`);
   try {
@@ -1015,7 +1016,7 @@ async function compile(reason) {
       fetchRows: (q) => obFetch("GET", q),
       isRegenerable,
       withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWikiPages }),
-      record: (slugs) => recordWithdrawn(slugs),
+      record: (items) => recordWithdrawn(items),
       log: (m) => console.log(`[wiki-service] ${m}`),
     }) };
     const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);
@@ -1161,25 +1162,28 @@ async function compile(reason) {
       // the final on-disk page set (deleted entity pages no longer count as
       // citing their leaves).
       sweepLeaves = await sweepOrphanLeafPages();
-      // rw-wiki-hidden-source: a leaf of a source the database hides (suppressed, cut loose) goes even while a page links it.
-      // Non-fatal and fail-closed on the lookup: nothing is removed on an error, and the next compile retries.
-      try {
-        const hid = await sweepHiddenSourceLeaves({
-          sourceDir: `${WIKI_OUT_DIR}/source`,
-          fetchHiddenIds: async (ids) => new Set((await obFetch("GET", hiddenIdsQuery(ids))).map((r) => r.id)),
-          remove: (p) => rm(p, { force: true }),
-          deleteRows: deleteWikiPages,
-        });
-        if (hid.deleted) { sweepLeaves = { ...sweepLeaves, deleted: sweepLeaves.deleted + hid.deleted }; tail += ` | removed ${hid.deleted} hidden-source leaf page(s)`; }
-      } catch (e) {
-        console.error("[wiki-service] hidden-source leaf sweep failed (non-fatal; retried next compile):", e?.message || e);
-      }
       if (sweepEntities.deleted || sweepNotebooks.deleted || sweepLeaves.deleted) {
         tail += ` | swept ${sweepEntities.deleted}+${sweepNotebooks.deleted}+${sweepLeaves.deleted} orphan(s)`;
       }
     } catch (e) {
       console.error("[wiki-service] orphan-sweep failed (non-fatal):",
         e?.message || e);
+    }
+
+    // rw-wiki-hidden-source: the full-directory sweep of leaves of sources the database hides (second line; the prelude already
+    // withdrew the leaves of everything hidden since the last compile). Round 6 (review blocker 1): it is OUTSIDE the non-fatal
+    // blocks above and FAILS THE COMPILE when it errors - no watermark, the change watch retries through the backoff - instead
+    // of logging "non-fatal" and letting the watermark pass a hide whose leaf is still served.
+    try {
+      const hid = await sweepHiddenSourceLeaves({
+        sourceDir: `${WIKI_OUT_DIR}/source`,
+        fetchHiddenIds: async (ids) => new Set((await obFetch("GET", hiddenIdsQuery(ids))).map((r) => r.id)),
+        remove: (p) => rm(p, { force: true }),
+        deleteRows: deleteWikiPages,
+      });
+      if (hid.deleted) { sweepLeaves = { ...sweepLeaves, deleted: sweepLeaves.deleted + hid.deleted }; tail += ` | removed ${hid.deleted} hidden-source leaf page(s)`; }
+    } catch (e) {
+      throw new Error(`hidden-source leaf sweep failed (the compile fails closed, the watermark is not written): ${e?.message || e}`);
     }
 
     // rw-wiki-hidden-source round 5: a compile that leaves an artefact unregenerated says so and the retry is already
@@ -1329,6 +1333,7 @@ async function compile(reason) {
     } catch (ne) {
       console.error(`[wiki-service] outage notification FAILED: ${ne?.message || ne}`);
     }
+    lastCompileThrew = true; // the watermark was held: the change watch retries through the capped backoff
     return { ok: false, error: msg, recovery_committed: recoveryCommitted };
   } finally {
     running = false;
@@ -1390,10 +1395,10 @@ const withdrawnFile = () => `${WIKI_OUT_DIR}/${WITHDRAWN_FILE}`;
 async function readWithdrawnLedger() {
   try { const j = JSON.parse(await readFile(withdrawnFile(), "utf8")); return Array.isArray(j) ? j : []; } catch { return []; }
 }
-function recordWithdrawn(slugs) {
+function recordWithdrawn(items) {
   let prev = [];
   try { prev = JSON.parse(readFileSync(withdrawnFile(), "utf8")); } catch { /* none yet */ }
-  writeIfChanged(withdrawnFile(), JSON.stringify(mergeWithdrawn(prev, slugs, Date.now())) + "\n");
+  writeIfChanged(withdrawnFile(), JSON.stringify(mergeWithdrawn(prev, items, Date.now())) + "\n");
 }
 // withdrawn pages still absent (and young enough to be worth retrying)
 async function pendingWithdrawnPages() {
@@ -1413,7 +1418,20 @@ async function changeWatchTick() {
     // re-detect the same rows forever (infinite-loop bug). Let the
     // running compile finish and advance the watermark first.
     if (running) return;
-    const st = await readState();
+    let st;
+    try {
+      st = await readState();
+    } catch (e) {
+      // an unreadable state file: do not go quiet - retry the (failing-closed) compile through the capped backoff
+      console.error(`[wiki-service] change-watch: ${e?.message || e}`);
+      const gate = watchGate(_failedCompile, { lastCompileThrew: true, nowMs: Date.now(), baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
+      _failedCompile = gate.state;
+      if (gate.proceed) {
+        console.log(`[wiki-service] change-watch: state file unreadable, retry ${_failedCompile.attempts} (next not before ${new Date(_failedCompile.notBefore).toISOString()})`);
+        await compile("retry").catch(() => ({ skipped: true }));
+      }
+      return;
+    }
     const since = st.last_compile_iso;
     if (!since) return; // no baseline yet (pre-first-compile)
     const enc = encodeURIComponent(since);
@@ -1446,16 +1464,14 @@ async function changeWatchTick() {
       // compile() advances last_compile_iso on success, so the next
       // tick's query returns ~0 and the watcher goes quiet.
       console.log(`[wiki-service] change-watch: ${n} new since last compile, settled → compiling`);
-      if (lastStatus && lastStatus.ok === false) {
-        // the last compile FAILED (it threw, e.g. the hidden-source read): retry through the same capped backoff, never every tick
-        const plan = planRetry(_failedCompile, { nowMs: Date.now(), failedCount: 1, baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
-        _failedCompile = plan.state;
-        if (!plan.fire) {
-          console.log(`[wiki-service] change-watch: last compile failed; retry not before ${new Date(_failedCompile.notBefore).toISOString()}`);
-          return;
-        }
-        console.log(`[wiki-service] change-watch: last compile failed, retry ${_failedCompile.attempts} (next not before ${new Date(_failedCompile.notBefore).toISOString()})`);
-      } else _failedCompile = { attempts: 0, notBefore: 0 };
+      // back off ONLY after a compile that THREW (watermark held); a compile that completed with failures does not delay a hide
+      const gate = watchGate(_failedCompile, { lastCompileThrew, nowMs: Date.now(), baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
+      _failedCompile = gate.state;
+      if (!gate.proceed) {
+        console.log(`[wiki-service] change-watch: last compile failed; retry not before ${new Date(_failedCompile.notBefore).toISOString()}`);
+        return;
+      }
+      if (lastCompileThrew) console.log(`[wiki-service] change-watch: last compile failed, retry ${_failedCompile.attempts} (next not before ${new Date(_failedCompile.notBefore).toISOString()})`);
       _watchPrevCount = -1;
       const r = await compile("change").catch(() => ({ skipped: true }));
       // If it skipped (a compile slipped in), keep the count so the

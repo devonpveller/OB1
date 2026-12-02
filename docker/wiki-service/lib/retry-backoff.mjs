@@ -18,3 +18,15 @@ export function planRetry(state, { nowMs, failedCount, baseMs, capMs }) {
   const attempts = state.attempts + 1;
   return { fire: true, state: { attempts, notBefore: nowMs + retryDelayMs(attempts + 1, baseMs, capMs) } };
 }
+
+/**
+ * The settled-change compile's gate (round 6, review finding 3). Back off ONLY when the last compile THREW (it held the
+ * watermark, so the same work is due again and hammering it helps nobody). A compile that COMPLETED, even with failures
+ * (recipe / synthesis / row failures: ledgered, watermark advanced), must not delay the next real change - a suppress waits for
+ * nothing but its own settle. Returns { proceed, state, attempts }.
+ */
+export function watchGate(state, { lastCompileThrew, nowMs, baseMs, capMs }) {
+  if (!lastCompileThrew) return { proceed: true, state: { attempts: 0, notBefore: 0 }, attempts: 0 };
+  const plan = planRetry(state, { nowMs, failedCount: 1, baseMs, capMs });
+  return { proceed: plan.fire, state: plan.state, attempts: plan.state.attempts };
+}

@@ -105,31 +105,58 @@ export async function withdrawEntityPages({ ids, fetchEntities, slugifyEntity, o
  *   isRegenerable(rel) -> boolean                  (recipes/_shared/page-classes.mjs)
  */
 const REF_CHUNK = 20;
-export const referencingPagesQuery = (ids) =>
-  `wiki_pages?select=slug,page_class&or=(${ids.map((id) => `body.ilike.*${id}*`).join(",")})&limit=2000`;
+const REF_PAGE = 1000;
+const REF_CEILING = 200_000;
+// How a page "names" a source: the matcher is a wiki_pages filter. "links" = containment on the GIN-indexed links column
+// (every writer prints `[[content/source/<id>|...]]`, which extractLinks stores as `content/source/<id>`); "body" = a
+// full-scan ILIKE on the markdown (also catches a bare id in prose). The default is chosen by a timed run (findings).
+export const REF_MATCH = "links";
+export const referencingFilter = (ids, by = REF_MATCH) =>
+  by === "body"
+    ? `or=(${ids.map((id) => `body.ilike.*${id}*`).join(",")})`
+    : `or=(${ids.map((id) => `links.cs.["content/source/${id}"]`).join(",")})`;
+// ORDERED, and paged by the caller: a flat limit silently clips (the obFetchAll lesson, 2026-08-23)
+export const referencingPagesQuery = (ids, { offset = 0, limit = REF_PAGE, by = REF_MATCH } = {}) =>
+  `wiki_pages?select=slug,page_class,frontmatter,links&${referencingFilter(ids, by)}&order=slug.asc&limit=${limit}&offset=${offset}`;
 export const ownedBySourceLeafSweep = (slug) => slug.startsWith("content/source/") || slug.startsWith("content/thought/");
 
-export async function findPagesReferencing({ ids, fetchRows, isRegenerable }) {
+// -> Map slug -> { page_class, entityId (an entity page's frontmatter entity_id), leaves (the source ids the page links, hidden or not) }
+export async function findPagesReferencing({ ids, fetchRows, isRegenerable, by = REF_MATCH }) {
   const out = new Map();
   const list = [...new Set((ids || []).filter((id) => UUID.test(String(id))))];
   for (let i = 0; i < list.length; i += REF_CHUNK) {
-    for (const r of await fetchRows(referencingPagesQuery(list.slice(i, i + REF_CHUNK)))) {
-      const slug = String(r.slug || "");
-      if (!slug || ownedBySourceLeafSweep(slug) || slug.startsWith("notes/")) continue;
-      if (!isRegenerable(`${slug}.md`)) continue;
-      out.set(slug, r.page_class || null);
+    const chunk = list.slice(i, i + REF_CHUNK);
+    for (let offset = 0; ; offset += REF_PAGE) {
+      const rows = await fetchRows(referencingPagesQuery(chunk, { offset, limit: REF_PAGE, by }));
+      for (const r of rows) {
+        const slug = String(r.slug || "");
+        if (!slug || ownedBySourceLeafSweep(slug) || slug.startsWith("notes/")) continue;
+        if (!isRegenerable(`${slug}.md`)) continue;
+        const fm = r.frontmatter && typeof r.frontmatter === "object" ? r.frontmatter : {};
+        const links = Array.isArray(r.links) ? r.links : [];
+        out.set(slug, {
+          page_class: r.page_class || null,
+          entityId: Number.isInteger(fm.entity_id) ? fm.entity_id : null,
+          leaves: links.map((l) => /^content\/source\/([0-9a-fA-F-]{36})$/.exec(String(l))?.[1]?.toLowerCase()).filter(Boolean),
+        });
+      }
+      if (rows.length < REF_PAGE) break;
+      if (offset + REF_PAGE > REF_CEILING) throw new Error(`page read exceeded ${REF_CEILING} rows`);
     }
   }
-  return out; // slug -> page_class
+  return out;
 }
 
 /** the ledger of withdrawn pages that are not entity pages (entities have their own failed-entity ledger) */
 export const WITHDRAWN_FILE = ".withdrawn-pages.json";
 const LEDGER_MAX_AGE_MS = 6 * 3600_000;
-export function mergeWithdrawn(prev, slugs, nowMs) {
+export function mergeWithdrawn(prev, items, nowMs) {
   const m = new Map((Array.isArray(prev) ? prev : []).map((e) => [e.slug, e]));
-  for (const s of slugs) m.set(s, { slug: s, at: nowMs });
-  return [...m.values()].sort((a, b) => a.slug.localeCompare(b.slug));
+  for (const it of items) {
+    const e = typeof it === "string" ? { slug: it, leaves: [] } : it;
+    m.set(e.slug, { slug: e.slug, at: nowMs, leaves: e.leaves || [] });
+  }
+  return [...m.values()].sort((x, y) => x.slug.localeCompare(y.slug));
 }
 /** entries still to be retried: the page is not back yet, and the entry is not older than 6 h (a page that never returns, e.g. a swept notebook, must not retry for ever) */
 export function pendingWithdrawn(entries, { exists, nowMs }) {
@@ -148,25 +175,36 @@ export function pendingWithdrawn(entries, { exists, nowMs }) {
 export async function hiddenPrelude({ sinceIso, fetchHiddenSince, fetchEntityIds, withdraw, fetchRows = null, isRegenerable = () => false, withdrawSlugs = null, record = () => {}, log = () => {} }) {
   if (!sinceIso) return [];
   const hidden = (await fetchHiddenSince(sinceIso)).map((r) => r.id).filter((id) => UUID.test(String(id)));
+  // The hidden sources' own LEAVES go first, here, fail closed (round 6, review blocker 1): the full-directory sweep after the
+  // recipe is a second line, but it sits in non-fatal blocks, so a swallowed error there must never be the only thing between
+  // a hidden source's text and the viewer. A throw here fails the compile before the watermark is written.
+  if (withdrawSlugs && hidden.length) {
+    await withdrawSlugs(hidden.map((id) => `content/source/${id}`));
+    log(`withdrew the leaf page(s) of ${hidden.length} newly hidden source(s)`);
+  }
   const citing = new Set();
   for (let i = 0; i < hidden.length; i += CHUNK) {
     for (const r of await fetchEntityIds(hidden.slice(i, i + CHUNK))) citing.add(r.entity_id);
   }
-  const ids = [...citing];
-  if (ids.length) {
-    const n = await withdraw(ids);
+  if (citing.size) {
+    const n = await withdraw([...citing]);
     if (n) log(`withdrew ${n} entity page(s) citing a newly hidden source (regenerated below; a failure leaves them withdrawn)`);
   }
   if (fetchRows && withdrawSlugs && hidden.length) {
     const refs = await findPagesReferencing({ ids: hidden, fetchRows, isRegenerable });
     if (refs.size) {
       await withdrawSlugs([...refs.keys()]);
-      const ledgered = [...refs].filter(([, cls]) => cls !== "entity").map(([slug]) => slug);
+      const hiddenSet = new Set(hidden.map((x) => x.toLowerCase()));
+      const ledgered = [...refs].filter(([, v]) => v.page_class !== "entity")
+        .map(([slug, v]) => ({ slug, leaves: v.leaves.filter((id) => !hiddenSet.has(id)) }));
       if (ledgered.length) record(ledgered);
-      log(`withdrew ${refs.size} page(s) that name a newly hidden source (${ledgered.length} ledgered for retry; e.g. ${[...refs.keys()].slice(0, 3).join(", ")})`);
+      // an entity page found only by its links (the source link was deleted before the hide) is regenerated too
+      let extra = 0;
+      for (const [, v] of refs) if (v.page_class === "entity" && v.entityId != null && !citing.has(v.entityId)) { citing.add(v.entityId); extra++; }
+      log(`withdrew ${refs.size} page(s) that name a newly hidden source (${ledgered.length} ledgered for retry, ${extra} extra entity id(s) made dirty; e.g. ${[...refs.keys()].slice(0, 3).join(", ")})`);
     }
   }
-  return ids;
+  return [...citing];
 }
 
 /** remove pages by slug: the file under the vault root and the wiki_pages row */
