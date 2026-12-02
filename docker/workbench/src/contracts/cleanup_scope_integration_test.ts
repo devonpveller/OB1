@@ -479,6 +479,9 @@ Deno.test({ name: "P 500 listed sources, ~3000 jobs, 1500 sessions: the listing 
       assertEquals(row.counts.report_citation ?? 0, (i % 2 === 0) === (who === A) ? 1 : 0, `${who} source ${i}: the report counts for its own owner only`);
     }
   }
+  // the isolation sweep runs after this file in the same lab and harvests ids from A's listing: 500 extra listed sources would
+  // be re-suppressed by its routes and push its own planted source off the page. Leave the listing as found.
+  await sql(`UPDATE public.sources SET retraction_committed_at = NULL, suppression_reason = NULL WHERE url LIKE $1`, [`https://example.org/perf/${tag}/%`]);
   console.log(`P: GET cleanup/sources?limit=500 over ${N} listed sources, ~${N * 2 + 2000} jobs, ${N * 3} sessions: A ${times[A]} ms, B ${times[B]} ms`);
   for (const who of [A, B]) assert(times[who] < 15000, `${who}: the listing took ${times[who]} ms (bar 15000)`);
 } });
