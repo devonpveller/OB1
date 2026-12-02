@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery } from "./hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages } from "./hidden-leaves.mjs";
 
 const V = "00000000-0000-4000-8000-0000000000b1";
 const H1 = "00000000-0000-4000-8000-0000000000b2";
@@ -107,9 +107,38 @@ test("entities citing a source hidden since the last compile are dirty (every ch
 test("race: the change watermark is taken before the dirty set / sweeps read the database, never at the end of the compile", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   const mark = src.indexOf("const compileWatermarkIso = new Date().toISOString();");
-  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso);");
+  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo);");
   const sweep = src.indexOf("await sweepHiddenSourceLeaves(");
   const state = src.indexOf("last_compile_iso: compileWatermarkIso");
   assert.ok(mark > 0 && dirty > mark && sweep > dirty && state > sweep, "mark < dirty set < hidden sweep < writeState(mark)");
   assert.ok(!/last_compile_iso:\s*new Date\(\)/.test(src), "writeState never stamps the end-of-compile time");
+});
+
+test("fail closed: pages of entities citing a newly hidden source are withdrawn (file + row), pinned slug or canonical, every chunk", async () => {
+  const out = mkdtempSync(join(tmpdir(), "hid-wd-"));
+  mkdirSync(join(out, "tool"), { recursive: true });
+  const ents = Array.from({ length: 205 }, (_, i) => ({ id: i + 1, canonical_name: `Name ${i + 1}`, entity_type: "tool", metadata: i === 0 ? { wiki_slug: "tool-pinned" } : {} }));
+  const slugifyEntity = (name, type) => `${type}-${name.toLowerCase().replace(/\s+/g, "-")}`;
+  for (const e of ents) writeFileSync(join(out, "tool", `${e.metadata.wiki_slug || slugifyEntity(e.canonical_name, e.entity_type)}.md`), "Grounded by [[content/source/x|HIDDEN TITLE]]");
+  writeFileSync(join(out, "tool", "tool-untouched.md"), "keep");
+  const chunks = [], rows = [];
+  const n = await withdrawEntityPages({
+    ids: ents.map((e) => e.id), slugifyEntity, outDir: out,
+    fetchEntities: async (ids) => { chunks.push(ids.length); return ents.filter((e) => ids.includes(e.id)); },
+    remove: (f) => rm(f, { force: true }), deleteRows: async (s) => { rows.push(...s); return true; },
+  });
+  assert.equal(n, 205);
+  assert.deepEqual(chunks, [100, 100, 5]);
+  assert.ok(!existsSync(join(out, "tool", "tool-pinned.md")) && !existsSync(join(out, "tool", "tool-name-205.md")), "files gone, first and last chunk");
+  assert.ok(existsSync(join(out, "tool", "tool-untouched.md")));
+  assert.ok(rows.includes("content/tool/tool-pinned") && rows.includes("content/tool/tool-name-205") && rows.length === 205);
+  assert.equal(await withdrawEntityPages({ ids: [], fetchEntities: async () => { throw new Error("no"); }, slugifyEntity, outDir: out, remove: async () => {}, deleteRows: async () => true }), 0);
+});
+
+test("fail closed order: the withdrawal runs after the dirty set and BEFORE the recipe is spawned", () => {
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo);");
+  const wd = src.indexOf("await withdrawEntityPages(");
+  const run = src.indexOf('await pexec("node", args');
+  assert.ok(dirty > 0 && wd > dirty && run > wd, "dirty set < withdrawal < recipe run");
 });

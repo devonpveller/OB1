@@ -57,9 +57,11 @@ import {
 // rw-p1a-deploy-prep (RV-5): the vault .gitignore is MERGED, never rewritten.
 import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
+// rw-wiki-hidden-source round 3: a bounded retry of failed entities.
+import { planRetry } from "./lib/retry-backoff.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery } from "./lib/hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -563,7 +565,7 @@ async function ingestNotes(prevCommit) {
 // Entities that FAILED last compile (ledger written by generate-wiki) are
 // unioned in — before this, a failure exited 0, the watermark advanced, and
 // the page froze stale forever.
-async function dirtyEntityIds(prevIso) {
+async function dirtyEntityIds(prevIso, out = null) {
   if (!prevIso) return null; // null → full rebuild
   try {
     const rows = await obFetchAll(
@@ -572,11 +574,13 @@ async function dirtyEntityIds(prevIso) {
     const ids = new Set(rows.map((r) => r.id));
     // rw-wiki-hidden-source: an entity page that cites a source hidden since the last compile is regenerated (or swept)
     // too - a suppress never touches entities.updated_at, so the query above cannot see it.
-    for (const id of await entitiesCitingNewlyHidden({
+    const citing = await entitiesCitingNewlyHidden({
       sinceIso: prevIso,
       fetchHiddenSince: (iso) => obFetchAll(hiddenSinceQuery(iso)),
       fetchEntityIds: (list) => obFetch("GET", entitiesOfSourcesQuery(list)),
-    })) ids.add(id);
+    });
+    if (out) out.hiddenCiting = citing; // withdrawn before the recipe runs (fail closed)
+    for (const id of citing) ids.add(id);
     try {
       const failed = JSON.parse(
         await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"),
@@ -993,7 +997,26 @@ async function compile(reason) {
     // at the end of the compile. A source hidden after this point is then newer than the watermark and the change watch
     // sees it (taken at the end, one hidden during the compile's tail was older than the mark and no tick ever counted it).
     const compileWatermarkIso = new Date().toISOString();
-    const dirty = await dirtyEntityIds(prevIso);
+    const hiddenInfo = { hiddenCiting: [] };
+    const dirty = await dirtyEntityIds(prevIso, hiddenInfo);
+    // rw-wiki-hidden-source round 3 (fail closed): the page of an entity that cites a newly hidden source is withdrawn
+    // (file + row) BEFORE the recipe regenerates it. A transient LLM failure is ledgered and retried later; until then the
+    // viewer shows the pending screen, never the hidden source's title, url or text from the old page.
+    try {
+      const n = await withdrawEntityPages({
+        ids: hiddenInfo.hiddenCiting,
+        fetchEntities: (list) => obFetch("GET", `entities?select=id,canonical_name,entity_type,metadata&id=in.(${list.join(",")})`),
+        slugifyEntity,
+        outDir: WIKI_OUT_DIR,
+        remove: (f) => rm(f, { force: true }),
+        deleteRows: deleteWikiPages,
+      });
+      if (n) console.log(`[wiki-service] withdrew ${n} entity page(s) citing a newly hidden source (regenerated below; a failure leaves them withdrawn)`);
+    } catch (e) {
+      // the withdrawal could not run: do not compile on top of stale pages that quote a hidden source - the compile fails
+      // as a whole and the watermark does not advance, so the next tick retries
+      throw new Error(`hidden-source page withdrawal failed: ${e?.message || e}`);
+    }
     const fullRebuild = dirty === null || dirty.length > Number(BATCH_LIMIT);
     // Bounded backfill: drain the planned queue (LAST compile's manifest —
     // freshly diffed against disk below after this run's pages land) a slice
@@ -1345,6 +1368,17 @@ httpServer.listen(PORT, () => {
 // tick (so a research burst coalesces into one compile a few minutes
 // after it stops landing) — no GPU churn while nothing changed.
 let _watchPrevCount = -1;
+// rw-wiki-hidden-source round 3: while the failed-entity ledger is not empty the watch retries the compile, with a doubling
+// capped backoff (never a tight loop); an empty ledger resets it.
+const RETRY_BASE_MS = Math.max(1, Number(ENV.WIKI_RETRY_BASE_MIN || "2")) * 60_000;
+const RETRY_CAP_MS = Math.max(RETRY_BASE_MS, Number(ENV.WIKI_RETRY_MAX_MIN || "15") * 60_000);
+let _retryState = { attempts: 0, notBefore: 0 };
+async function failedLedgerCount() {
+  try {
+    const failed = JSON.parse(await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"));
+    return Array.isArray(failed) ? failed.length : 0;
+  } catch { return 0; }
+}
 async function changeWatchTick() {
   try {
     // Stand down entirely while ANY compile (boot/on-demand/change/backfill)
@@ -1371,7 +1405,16 @@ async function changeWatchTick() {
       const { stdout } = await git(["status", "--porcelain", "--", ...NOTE_TREES]);
       n += stdout.split("\n").filter(Boolean).length;
     } catch { /* status failure — DB signal still applies */ }
-    if (n === 0) { _watchPrevCount = -1; return; }
+    if (n === 0) {
+      _watchPrevCount = -1;
+      const plan = planRetry(_retryState, { nowMs: Date.now(), failedCount: await failedLedgerCount(), baseMs: RETRY_BASE_MS, capMs: RETRY_CAP_MS });
+      _retryState = plan.state;
+      if (plan.fire) {
+        console.log(`[wiki-service] change-watch: failed entities from the last compile, retry ${_retryState.attempts} (next not before ${new Date(_retryState.notBefore).toISOString()})`);
+        await compile("retry").catch(() => ({ skipped: true }));
+      }
+      return;
+    }
     if (_watchPrevCount === n) {
       // Settled (no new arrivals since the previous tick) → compile.
       // compile() advances last_compile_iso on success, so the next

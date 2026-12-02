@@ -16,6 +16,7 @@
  *   deleteRows(slugs)   -> removes the wiki_pages rows
  */
 import { readdir } from "node:fs/promises";
+import { entitySlug } from "./entity-links.mjs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHUNK = 100;
@@ -67,4 +68,27 @@ export async function entitiesCitingNewlyHidden({ sinceIso, fetchHiddenSince, fe
     for (const r of await fetchEntityIds(ids.slice(i, i + CHUNK))) out.add(r.entity_id);
   }
   return [...out];
+}
+
+/**
+ * FAIL CLOSED (round 3): withdraw the page of every entity that cites a newly hidden source BEFORE the compile regenerates
+ * it. If the regeneration then fails (a transient LLM failure is ledgered, the watermark advances, a retry comes later), the
+ * page stays withdrawn - the viewer shows the pending screen - instead of serving the hidden source's title, url and text
+ * from the old page. The regeneration writes the page again when it succeeds. File and wiki_pages row both go.
+ *   fetchEntities(ids)  -> [{ id, canonical_name, entity_type, metadata }]  (ids at most CHUNK long)
+ *   remove(absPath)     -> removes the file;  deleteRows(slugs) -> removes the rows
+ * Returns the number of pages withdrawn (a page with no file and no row counts too - the call is idempotent).
+ */
+export async function withdrawEntityPages({ ids, fetchEntities, slugifyEntity, outDir, remove, deleteRows }) {
+  const list = [...new Set(ids || [])];
+  const slugs = [];
+  for (let i = 0; i < list.length; i += CHUNK) {
+    for (const e of await fetchEntities(list.slice(i, i + CHUNK))) {
+      const rel = `${e.entity_type}/${entitySlug(e, slugifyEntity)}`;
+      await remove(`${outDir}/${rel}.md`);
+      slugs.push(`content/${rel}`);
+    }
+  }
+  if (slugs.length) await deleteRows(slugs);
+  return slugs.length;
 }
