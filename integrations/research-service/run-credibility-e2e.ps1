@@ -247,7 +247,8 @@ try {
   Save 'before-after-fixture-view.txt' $o
 
   Write-Host "[6] $wbTag + database B + the workbench integration tests (P0 + P3a quality)"
-  $o = Dk build --build-arg "OB1_SHA=$sha" --label $label -t $wbTag $wb
+  # the workbench runtime stage ships no tests: build the test stage, as run-contract-tests.ps1 does
+  $o = Dk build --build-arg "OB1_SHA=$sha" --label $label --target test -t $wbTag $wb
   Save 'workbench-build.log' $o
   Check ($script:rc -eq 0) "image $wbTag built"
   if ($script:rc -eq 0) { $made.images += $wbTag }
