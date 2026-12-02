@@ -25,7 +25,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, writeFile, readFile, copyFile, chmod, rm, readdir, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 // Canonical slug algorithm — shared single source of truth (G5, plan §14.1).
 // Imported from the bind-mounted recipes dir (../recipes:/recipes:ro), the
 // same mount this service already reads the recipe from (RECIPE_PATH). The
@@ -57,11 +57,13 @@ import {
 // rw-p1a-deploy-prep (RV-5): the vault .gitignore is MERGED, never rewritten.
 import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
+// rw-wiki-hidden-source round 5: which vault files are compiler-owned output (never notes/, never AI notes)
+import { isRegenerable } from "file:///recipes/_shared/page-classes.mjs";
 // rw-wiki-hidden-source round 3: a bounded retry of failed entities.
 import { planRetry } from "./lib/retry-backoff.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages } from "./lib/hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -1008,6 +1010,12 @@ async function compile(reason) {
         remove: (f) => rm(f, { force: true }),
         deleteRows: deleteWikiPages,
       }),
+      // round 5: every other compiler-owned page that names a newly hidden source (the notebook hub above all) is
+      // withdrawn the same way and ledgered, so the retry fires until it is back
+      fetchRows: (q) => obFetch("GET", q),
+      isRegenerable,
+      withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWikiPages }),
+      record: (slugs) => recordWithdrawn(slugs),
       log: (m) => console.log(`[wiki-service] ${m}`),
     }) };
     const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);
@@ -1174,6 +1182,16 @@ async function compile(reason) {
         e?.message || e);
     }
 
+    // rw-wiki-hidden-source round 5: a compile that leaves an artefact unregenerated says so and the retry is already
+    // scheduled (the withdrawn-page ledger and the failed-entity ledger both feed the change watch). Never "ok" in silence.
+    try {
+      const unreg = await pendingWithdrawnPages();
+      if (unreg.length) {
+        console.log(`[wiki-service] ${unreg.length} withdrawn page(s) not regenerated this compile (ledgered, the change watch retries): ` +
+          unreg.slice(0, 5).map((e) => e.slug).join(", "));
+        tail += ` | ${unreg.length} withdrawn page(s) pending regeneration`;
+      }
+    } catch { /* the ledger is best effort here; the watch reads it itself */ }
     // AFTER pages + sweeps, so the on-disk diff is accurate.
     const plannedRemaining = await writePlannedManifest(linkData);
 
@@ -1368,11 +1386,24 @@ const RETRY_BASE_MS = Math.max(1, Number(ENV.WIKI_RETRY_BASE_MIN || "2")) * 60_0
 const RETRY_CAP_MS = Math.max(RETRY_BASE_MS, Number(ENV.WIKI_RETRY_MAX_MIN || "15") * 60_000);
 let _retryState = { attempts: 0, notBefore: 0 };
 let _failedCompile = { attempts: 0, notBefore: 0 };
+const withdrawnFile = () => `${WIKI_OUT_DIR}/${WITHDRAWN_FILE}`;
+async function readWithdrawnLedger() {
+  try { const j = JSON.parse(await readFile(withdrawnFile(), "utf8")); return Array.isArray(j) ? j : []; } catch { return []; }
+}
+function recordWithdrawn(slugs) {
+  let prev = [];
+  try { prev = JSON.parse(readFileSync(withdrawnFile(), "utf8")); } catch { /* none yet */ }
+  writeIfChanged(withdrawnFile(), JSON.stringify(mergeWithdrawn(prev, slugs, Date.now())) + "\n");
+}
+// withdrawn pages still absent (and young enough to be worth retrying)
+async function pendingWithdrawnPages() {
+  return pendingWithdrawn(await readWithdrawnLedger(), { exists: (slug) => existsSync(`${WIKI_GIT_DIR}/${slug}.md`), nowMs: Date.now() });
+}
 async function failedLedgerCount() {
   try {
     const failed = JSON.parse(await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"));
-    return Array.isArray(failed) ? failed.length : 0;
-  } catch { return 0; }
+    return (Array.isArray(failed) ? failed.length : 0) + (await pendingWithdrawnPages()).length;
+  } catch { return (await pendingWithdrawnPages()).length; }
 }
 async function changeWatchTick() {
   try {

@@ -94,17 +94,84 @@ export async function withdrawEntityPages({ ids, fetchEntities, slugifyEntity, o
 }
 
 /**
- * The compile's hidden-source prelude, FAIL CLOSED (round 4): read the entities that cite a newly hidden source, then
- * withdraw their pages. A failed read THROWS before anything else runs - the compile fails (no recipe, no full-rebuild
- * fallback, the watermark is not written) and the change watch retries through its capped backoff. Returns the entity ids.
- * (Pages whose entities could not be read stay as they were; that happens when the database is failing, and the viewer then
- * shows its database screen, not pages.)
+ * ROUND 5 - every compiler-owned page that REFERENCES a newly hidden source, not only the entity pages (the notebook hub kept
+ * the hidden title, url and id while the model was down: a hub-only source has no citing entity, so no entity was dirty and
+ * no ledger entry existed). The rule is by CONTENT, not by page type: a page whose body names the hidden source's id (every
+ * place the wiki writes a source - a `[[content/source/<id>|<title>]]` link, `source_doc_ids`, an evolution line - carries the
+ * id) is withdrawn (file + row) before the compile regenerates anything, and ledgered so the change watch retries until the
+ * page is back. Leaves of sources (content/source/*, their own sweep; a research report's id-only "Source N" links are not
+ * content), thoughts and everything not regenerable compile output (notes/, AI notes) are never touched.
+ *   fetchRows(query)   -> [{ slug, page_class }]   (PostgREST read of wiki_pages)
+ *   isRegenerable(rel) -> boolean                  (recipes/_shared/page-classes.mjs)
  */
-export async function hiddenPrelude({ sinceIso, fetchHiddenSince, fetchEntityIds, withdraw, log = () => {} }) {
-  const citing = await entitiesCitingNewlyHidden({ sinceIso, fetchHiddenSince, fetchEntityIds });
-  if (citing.length) {
-    const n = await withdraw(citing);
+const REF_CHUNK = 20;
+export const referencingPagesQuery = (ids) =>
+  `wiki_pages?select=slug,page_class&or=(${ids.map((id) => `body.ilike.*${id}*`).join(",")})&limit=2000`;
+export const ownedBySourceLeafSweep = (slug) => slug.startsWith("content/source/") || slug.startsWith("content/thought/");
+
+export async function findPagesReferencing({ ids, fetchRows, isRegenerable }) {
+  const out = new Map();
+  const list = [...new Set((ids || []).filter((id) => UUID.test(String(id))))];
+  for (let i = 0; i < list.length; i += REF_CHUNK) {
+    for (const r of await fetchRows(referencingPagesQuery(list.slice(i, i + REF_CHUNK)))) {
+      const slug = String(r.slug || "");
+      if (!slug || ownedBySourceLeafSweep(slug) || slug.startsWith("notes/")) continue;
+      if (!isRegenerable(`${slug}.md`)) continue;
+      out.set(slug, r.page_class || null);
+    }
+  }
+  return out; // slug -> page_class
+}
+
+/** the ledger of withdrawn pages that are not entity pages (entities have their own failed-entity ledger) */
+export const WITHDRAWN_FILE = ".withdrawn-pages.json";
+const LEDGER_MAX_AGE_MS = 6 * 3600_000;
+export function mergeWithdrawn(prev, slugs, nowMs) {
+  const m = new Map((Array.isArray(prev) ? prev : []).map((e) => [e.slug, e]));
+  for (const s of slugs) m.set(s, { slug: s, at: nowMs });
+  return [...m.values()].sort((a, b) => a.slug.localeCompare(b.slug));
+}
+/** entries still to be retried: the page is not back yet, and the entry is not older than 6 h (a page that never returns, e.g. a swept notebook, must not retry for ever) */
+export function pendingWithdrawn(entries, { exists, nowMs }) {
+  return (Array.isArray(entries) ? entries : []).filter((e) => e && e.slug && nowMs - Number(e.at || 0) < LEDGER_MAX_AGE_MS && !exists(e.slug));
+}
+
+/**
+ * The compile's hidden-source prelude, FAIL CLOSED: read the newly hidden sources, the entities that cite them and every
+ * other compiler-owned page that names them; withdraw all those pages; ledger the non-entity ones. A failed read or
+ * withdrawal THROWS before anything else runs - the compile fails (no recipe, no full-rebuild fallback, the watermark is not
+ * written) and the change watch retries through its capped backoff. Returns the citing entity ids.
+ *   withdraw(ids)      -> number   withdraws the citing entities' pages (entity slug mapping lives with the caller)
+ *   withdrawSlugs(s[]) -> number   withdraws pages by slug (file + row)
+ *   record(slugs)      -> void     writes the ledger of withdrawn non-entity pages
+ */
+export async function hiddenPrelude({ sinceIso, fetchHiddenSince, fetchEntityIds, withdraw, fetchRows = null, isRegenerable = () => false, withdrawSlugs = null, record = () => {}, log = () => {} }) {
+  if (!sinceIso) return [];
+  const hidden = (await fetchHiddenSince(sinceIso)).map((r) => r.id).filter((id) => UUID.test(String(id)));
+  const citing = new Set();
+  for (let i = 0; i < hidden.length; i += CHUNK) {
+    for (const r of await fetchEntityIds(hidden.slice(i, i + CHUNK))) citing.add(r.entity_id);
+  }
+  const ids = [...citing];
+  if (ids.length) {
+    const n = await withdraw(ids);
     if (n) log(`withdrew ${n} entity page(s) citing a newly hidden source (regenerated below; a failure leaves them withdrawn)`);
   }
-  return citing;
+  if (fetchRows && withdrawSlugs && hidden.length) {
+    const refs = await findPagesReferencing({ ids: hidden, fetchRows, isRegenerable });
+    if (refs.size) {
+      await withdrawSlugs([...refs.keys()]);
+      const ledgered = [...refs].filter(([, cls]) => cls !== "entity").map(([slug]) => slug);
+      if (ledgered.length) record(ledgered);
+      log(`withdrew ${refs.size} page(s) that name a newly hidden source (${ledgered.length} ledgered for retry; e.g. ${[...refs.keys()].slice(0, 3).join(", ")})`);
+    }
+  }
+  return ids;
+}
+
+/** remove pages by slug: the file under the vault root and the wiki_pages row */
+export async function withdrawSlugPages({ slugs, vaultRoot, remove, deleteRows }) {
+  for (const s of slugs) await remove(`${vaultRoot}/${s}.md`);
+  if (slugs.length) await deleteRows(slugs);
+  return slugs.length;
 }

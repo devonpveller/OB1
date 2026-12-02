@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, hiddenPrelude } from "./hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, hiddenPrelude, findPagesReferencing, referencingPagesQuery, mergeWithdrawn, pendingWithdrawn, withdrawSlugPages } from "./hidden-leaves.mjs";
 
 const V = "00000000-0000-4000-8000-0000000000b1";
 const H1 = "00000000-0000-4000-8000-0000000000b2";
@@ -167,4 +167,71 @@ test("FAIL CLOSED: a failing citing / hidden read fails the compile before anyth
   assert.deepEqual(events, ["withdraw 1", "recipe", "writeState"], "a good read withdraws first, then the recipe, then the watermark");
   // a failure while withdrawing also fails the compile (nothing after it runs)
   await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(2) }], fetchEntityIds: async () => [{ entity_id: 2 }], withdraw: async () => { throw new Error("rm failed"); } }), /rm failed/);
+});
+
+const regen = (rel) => /^content\/(tool|person)\/[^/]+\.md$/.test(rel) || /^content\/notebooks\/([^/]+)\/\1\.md$/.test(rel) || rel === "content/notebooks/index.md";
+
+test("round 5: pages that NAME a hidden source are found by content: hubs and entities yes; leaves, thoughts, notes, AI notes and non-regenerable never", async () => {
+  const asked = [];
+  const ids = Array.from({ length: 45 }, (_, i) => uuid(i + 1));
+  const rows = [
+    { slug: "content/notebooks/big-2/big-2", page_class: "note" }, { slug: "content/tool/tool-x", page_class: "entity" },
+    { slug: "content/source/" + uuid(9), page_class: "source" }, { slug: "content/thought/12", page_class: "thought" },
+    { slug: "notes/mine", page_class: "note" }, { slug: "content/notebooks/big-2/ai-note", page_class: "note" }, { slug: "index", page_class: "root" },
+  ];
+  const got = await findPagesReferencing({ ids: [...ids, "not-a-uuid"], isRegenerable: regen, fetchRows: async (q) => { asked.push(q); return asked.length === 3 ? rows : []; } });
+  assert.equal(asked.length, 3, "45 ids = 3 chunks of 20: the LAST chunk is asked too");
+  assert.ok(asked.every((q) => q === referencingPagesQuery(ids.slice(asked.indexOf(q) * 20, asked.indexOf(q) * 20 + 20))));
+  assert.deepEqual([...got].sort(), [["content/notebooks/big-2/big-2", "note"], ["content/tool/tool-x", "entity"]]);
+});
+
+test("round 5 HUB-ONLY (the tester scenario): a hub that names a hidden source no entity cites is withdrawn and ledgered; the entity page is withdrawn but not ledgered", async () => {
+  const hub = "content/notebooks/big-2/big-2", ent = "content/tool/tool-x";
+  const removed = [], rowsDeleted = [], ledger = [], logs = [];
+  const n = await hiddenPrelude({
+    sinceIso: "2026-12-01T00:00:00.000Z",
+    fetchHiddenSince: async () => [{ id: uuid(7) }],
+    fetchEntityIds: async () => [],            // no entity cites it: 0 dirty entities, exactly the tester run
+    withdraw: async () => { throw new Error("no entity to withdraw"); },
+    fetchRows: async () => [{ slug: hub, page_class: "note" }, { slug: ent, page_class: "entity" }],
+    isRegenerable: regen,
+    withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: "/wiki", remove: async (f) => { removed.push(f); }, deleteRows: async (r) => { rowsDeleted.push(...r); return true; } }),
+    record: (slugs) => ledger.push(...slugs), log: (m) => logs.push(m),
+  });
+  assert.deepEqual(n, []);
+  assert.deepEqual(removed.sort(), [`/wiki/${hub}.md`, `/wiki/${ent}.md`]);
+  assert.deepEqual(rowsDeleted.sort(), [hub, ent]);
+  assert.deepEqual(ledger, [hub], "only the non-entity page is ledgered (entities have their own ledger)");
+  assert.ok(logs.some((m) => /withdrew 2 page\(s\) that name a newly hidden source \(1 ledgered/.test(m)), "logged");
+});
+
+test("round 5 fail closed: a failing page read fails the prelude before anything is withdrawn by slug", async () => {
+  let wd = 0;
+  await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(1) }], fetchEntityIds: async () => [], withdraw: async () => 0,
+    fetchRows: async () => { throw new Error("page read failed"); }, isRegenerable: regen, withdrawSlugs: async () => { wd++; } }), /page read failed/);
+  assert.equal(wd, 0);
+});
+
+test("round 5 ledger: an entry is retried until the page is back, and not for ever (6 h)", () => {
+  const t0 = 1_000_000_000;
+  const led = mergeWithdrawn([{ slug: "a", at: t0 }], ["b"], t0 + 5);
+  assert.deepEqual(led.map((e) => e.slug), ["a", "b"]);
+  const back = new Set(["a"]);
+  assert.deepEqual(pendingWithdrawn(led, { exists: (s) => back.has(s), nowMs: t0 + 60_000 }).map((e) => e.slug), ["b"], "a page that is back drops out");
+  assert.deepEqual(pendingWithdrawn(led, { exists: () => false, nowMs: t0 + 7 * 3600_000 }), [], "older than 6 h: given up (a swept notebook never returns)");
+  assert.deepEqual(pendingWithdrawn(null, { exists: () => false, nowMs: t0 }), []);
+});
+
+test("round 5 order: the page withdrawal is part of the prelude (before the dirty set and the recipe), the ledger feeds the watch, the compile logs what is left", () => {
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  const pre = src.indexOf("await hiddenPrelude({"), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
+  assert.ok(pre > 0 && ws > pre && dirty > ws);
+  assert.ok(/pendingWithdrawnPages\(\)\)\.length/.test(src), "failedLedgerCount counts withdrawn pages still absent");
+  assert.ok(/withdrawn page\(s\) not regenerated this compile/.test(src));
+});
+
+test("round 5: notes/, leaves and thoughts are excluded by slug even if a class claims them regenerable", async () => {
+  const rows = [{ slug: "notes/mine", page_class: "note" }, { slug: "content/source/" + uuid(3), page_class: "source" }, { slug: "content/thought/5", page_class: "thought" }, { slug: "content/tool/t", page_class: "entity" }];
+  const got = await findPagesReferencing({ ids: [uuid(1)], isRegenerable: () => true, fetchRows: async () => rows });
+  assert.deepEqual([...got.keys()], ["content/tool/t"]);
 });
