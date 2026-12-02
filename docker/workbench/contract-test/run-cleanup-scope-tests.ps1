@@ -287,15 +287,15 @@ try {
   $allCases = @('S1-S3', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'M3', 'F', 'C1', 'C2', 'K document_link', 'K reference_record', 'K report_session', 'K report_citation', 'E', 'P')
   # on the base (counts are global) every case about hiding another user's private work fails; M3 (shared runs count for everyone) and E
   # (a fresh user reads only shared counts, a loop over the K sources) are not expected to fail there
-  $redCases = @('S1-S3', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'F', 'C1', 'C2', 'K document_link', 'K reference_record', 'K report_session', 'K report_citation', 'P')
+  $mustFail = @('S1-S3', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'F', 'C1', 'C2', 'K document_link', 'K reference_record', 'K report_session', 'K report_citation', 'P')
   $lines = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' })
   $okLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. ok') }).Count -ge 1 }
   $failLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. FAILED') }).Count -ge 1 }
   # -RedCases 'M1,M2' narrows the expected failures (a base nearer this tree, e.g. -BaseSha a56e6241, fails only the cases its code still gets wrong)
-  if ($RedCases) { $redCases = @($RedCases -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+  if ($RedCases) { $mustFail = @($RedCases -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
   if ($Red) {
-    $notRed = @($redCases | Where-Object { -not (& $failLine $_) })
-    Check ($notRed.Count -eq 0) "RED: every case that must fail on the base FAILED ($($redCases.Count - $notRed.Count) of $($redCases.Count)$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
+    $notRed = @($mustFail | Where-Object { -not (& $failLine $_) })
+    Check ($notRed.Count -eq 0) "RED: every case that must fail on the base FAILED ($($mustFail.Count - $notRed.Count) of $($mustFail.Count)$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
   }
   else {
     $notOk = @($allCases | Where-Object { -not (& $okLine $_) })
