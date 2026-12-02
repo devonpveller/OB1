@@ -475,7 +475,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
   // rw-hidden-source-reads (coordinator, round 4): the credibility figures of a hidden or erased source are the source's own data: a non-admin reads
   // its ids and state (and the reason), and nothing else - no score, family, claim kind, signals, factors, history or the sources that corroborate it
   return reduceIfHidden(full, isHiddenLifecycle(s.lifecycle), seesHiddenSources(who), ["source_id", "lifecycle", "state"],
-    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [], contradicted_by: [], history: [], factors: [] });
+    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [], contradicted_by: [], history: [], factors: [], signals: {} });
 }
 
 // REAL columns read back as 0.40000000596; the contract carries 4 decimals.

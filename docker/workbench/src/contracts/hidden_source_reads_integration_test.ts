@@ -738,7 +738,7 @@ t("D1 a hidden source's revision numbers: the reader's revision and the timeline
   assert(adm.json.events.some((e: any) => e.kind === "source_revision" && /@\d+$/.test(e.ref) && /^revision \d+ by /.test(e.summary)), `the admin reads the revision number and editor: ${adm.text}`);
   assertEquals((await ask(CALLERS[6], "GET", `${C}/sources/${SUP.id}/reader`)).json.revision, 1);
   // quality(): a hidden source's credibility figures are its own; a non-admin reads ids and state (and the reason) only - an ALLOW-LIST scan
-  const QKEEP = new Set(["source_id", "lifecycle", "state", "state_detail", "corroborated_by", "contradicted_by", "history", "factors"]);
+  const QKEEP = new Set(["source_id", "lifecycle", "state", "state_detail", "corroborated_by", "contradicted_by", "history", "factors", "signals"]);
   for (const c of NON_ADMINS) {
     for (const p of [SUP, CUT]) {
       const q = await ask(c, "GET", `${C}/sources/${p.id}/quality`);
@@ -746,6 +746,7 @@ t("D1 a hidden source's revision numbers: the reader's revision and the timeline
       for (const [k, v] of Object.entries(q.json)) {
         if (!QKEEP.has(k)) assertEquals(v, null, `${c.name}: quality ${k} of a hidden source: ${q.text}`);
         else if (Array.isArray(v)) assertEquals(v.length, 0, `${c.name}: quality ${k}: ${q.text}`);
+        else if (k === "signals") assertEquals(v, {}, `${c.name}: quality signals: ${q.text}`);
       }
       assertEquals(q.json.state_detail, { reason: p.reason }, c.name);
     }
@@ -765,7 +766,7 @@ t("R3 an idea's refinery: a hidden user source reaches a non-admin as ids and st
   await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R3 idea', 'seed me', 'researched', 1, $2, $2, $3)`, [idea, SUB.b, DOS.id]);
   await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3), ($1, $4, 'active', $3)`, [idea, Z.id, SUB.b, G.id]);
   // G corroborates Z, so Z's row carries givers and an amount until Z is hidden
-  await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'strong', 0.5, 'c', 'general', 'entails', 'm')`, [G.id, Z.id]);
+  await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'weak', 0.1, 'c', 'general_theory', 'supports', 'd15 weights v1 paper p1')`, [G.id, Z.id]);
   const B = CALLERS[1];
   const row = async (c: Caller) => {
     const r = await ask(c, "GET", `${C}/ideas/${idea}`);
