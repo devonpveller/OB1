@@ -77,3 +77,19 @@ Deno.test("hiddenLast: hidden rows go last in a neutral order (their id), so a b
   const other = [{ id: "3", title: "", hidden: true }, { id: "9", title: "Apple", hidden: false }, { id: "1", title: "", hidden: true }, { id: "7", title: "Cherry", hidden: false }, { id: "5", title: "Zebra", hidden: false }];
   assertEquals(hiddenLast(other, (r) => r.hidden, (r) => r.id).map((r) => r.id), hiddenLast(rows, (r) => r.hidden, (r) => r.id).map((r) => r.id));
 });
+
+Deno.test("reduceReference: a hidden source's revision numbers and its record's pin, chunk and selectors are masked (nothing source-side is left)", () => {
+  const hidden: Record<string, unknown> = {
+    id: "1", kind: "reference", state: "suppressed", lifecycle: "suppressed", state_detail: { reason: "r" }, version: 4, requested_version: 2,
+    source: { title: "T" }, tombstone: null, held: null,
+    record: { id: "r1", source_id: "s1", scope: "span", provenance: "user", pinned_revision: 2, chunk_idx: 3, state: "pinned", selectors: { quote: { exact: "Q" } }, created_by: null, created_at: "x" },
+  };
+  const out = reduceReference(hidden)!;
+  assertEquals([out.version, out.requested_version], [null, null]);
+  const rec = out.record as Record<string, unknown>;
+  assertEquals([rec.selectors, rec.pinned_revision, rec.chunk_idx], [null, null, null]);
+  assertEquals([rec.id, rec.source_id], ["r1", "s1"], "the record's ids stay");
+  // an active source is left as it was
+  const active = { ...hidden, state: "active", lifecycle: "active", state_detail: {} };
+  assertEquals(reduceReference(active), active);
+});

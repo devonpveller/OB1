@@ -531,7 +531,7 @@ export type DiffCheckRequest = {
 export type DiffCheckResult = {
   reference_id: string | null;
   source_id: string;
-  pinned_revision: number;
+  pinned_revision: number | null;
   current_revision: number | null;
   out_of_date: boolean;
   chunk_idx: number | null;
@@ -1390,7 +1390,7 @@ export type Reference = {
     source_id: string;
     scope: string; /** registry: reference_scopes */
     provenance: string; /** registry: reference_provenances */
-    pinned_revision: number;
+    pinned_revision: number | null;
     chunk_idx: number | null;
     state: string; /** registry: reference_states */
     selectors: {
@@ -1463,7 +1463,7 @@ export type ReferenceRecord = {
   source_id: string;
   scope: string; /** registry: reference_scopes */
   provenance: string; /** registry: reference_provenances */
-  pinned_revision: number;
+  pinned_revision: number | null;
   chunk_idx: number | null;
   state: string; /** registry: reference_states */
   selectors: {

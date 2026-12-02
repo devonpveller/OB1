@@ -734,11 +734,16 @@ function result(r: DiffRow) {
 // diffCheck(references | holder). A metadata filter (the cloud door) fails closed for reference
 // records and holders, which carry no metadata; a bare pin is answered only for a source (never a
 // held source) whose metadata contains the filter.
-// rw-hidden-source-reads: a hidden or erased source's current revision, whether it moved on and where the quote went are an admin's
-const maskHidden = (r: Record<string, unknown>) =>
-  r.lifecycle === "suppressed" || r.lifecycle === "unlinked" || r.lifecycle === "erased" || r.state === "erased"
-    ? { ...r, current_revision: null, out_of_date: false, equivalent_current_chunk_id: null, anchor: "none", state: r.state === "erased" ? "erased" : "current" }
-    : r;
+// rw-hidden-source-reads: for a hidden or erased source a non-admin reads the ids and the state, and NOTHING source-side: not its current
+// revision, not the revision the reference was pinned at, not the chunk (an index into the source's text), not whether it moved on or
+// where the quote went. An ALLOW-LIST: every key a result carries is null unless it is named here, so a field added to a result later is
+// masked until someone decides it is not the source's.
+const KEEP_HIDDEN = new Set(["reference_id", "source_id", "lifecycle"]);
+const maskHidden = (r: Record<string, unknown>) => {
+  if (!(r.lifecycle === "suppressed" || r.lifecycle === "unlinked" || r.lifecycle === "erased" || r.state === "erased")) return r;
+  const out: Record<string, unknown> = Object.fromEntries(Object.keys(r).map((k) => [k, KEEP_HIDDEN.has(k) ? r[k] : null]));
+  return { ...out, out_of_date: false, anchor: "none", state: r.state === "erased" ? "erased" : "current" };
+};
 
 export async function diffCheck(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
   const out = await diffCheckFull(db, input, f, who);

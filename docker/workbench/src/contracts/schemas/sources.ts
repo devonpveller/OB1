@@ -126,7 +126,7 @@ export const DiffCheckRequest = z.object({
 export const DiffCheckResult = z.object({
   reference_id: uuid(FX.referenceSpan).nullable().openapi({ description: "null for a bare pin" }),
   source_id: uuid(),
-  pinned_revision: z.number().int(),
+  pinned_revision: z.number().int().nullable().openapi({ description: "the revision the reference was pinned at; null for a caller who is not an admin when the source is hidden or erased" }),
   current_revision: z.number().int().nullable(),
   out_of_date: z.boolean(),
   chunk_idx: z.number().int().nullable(),

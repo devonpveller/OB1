@@ -318,8 +318,9 @@
               },
               "pinned_revision": {
                 "type": "integer",
+                "nullable": true,
                 "minimum": 1,
-                "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1)"
+                "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1); null for a caller who is not an admin when the source is hidden or erased"
               },
               "chunk_idx": {
                 "type": "integer",
@@ -621,7 +622,9 @@
             "description": "uuid"
           },
           "pinned_revision": {
-            "type": "integer"
+            "type": "integer",
+            "nullable": true,
+            "description": "the revision the reference was pinned at; null for a caller who is not an admin when the source is hidden or erased"
           },
           "current_revision": {
             "type": "integer",
@@ -3753,8 +3756,9 @@
           },
           "pinned_revision": {
             "type": "integer",
+            "nullable": true,
             "minimum": 1,
-            "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1)"
+            "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1); null for a caller who is not an admin when the source is hidden or erased"
           },
           "chunk_idx": {
             "type": "integer",

@@ -378,5 +378,65 @@
         "replace": "OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN COALESCE(s.title, '')"
       }
     ]
+  },
+  {
+    "name": "M36 D1: the diff-check of a hidden source gives the revision it was pinned at",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\"]);",
+        "replace": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\", \"pinned_revision\"]);"
+      }
+    ]
+  },
+  {
+    "name": "M37 D1: the diff-check of a hidden source gives the chunk index",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\"]);",
+        "replace": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\", \"chunk_idx\"]);"
+      }
+    ]
+  },
+  {
+    "name": "M38 D1: a hidden source's reference answer gives its revision count",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "  out.version = null;\n  out.requested_version = null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M39 D1: a hidden source's reference record gives its pin and chunk",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "for (const k of [\"selectors\", \"pinned_revision\", \"chunk_idx\"])",
+        "replace": "for (const k of [\"selectors\"])"
+      }
+    ]
+  },
+  {
+    "name": "M40 D1: the reader of a hidden source gives its revision",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "state_detail: reducedStateDetail(base.state_detail, s.lifecycle), revision: null, title: \"\"",
+        "replace": "state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: \"\""
+      }
+    ]
+  },
+  {
+    "name": "M41 D1: the timeline's revision event of a hidden source carries its revision number",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "      ref: !seeHidden && e.kind === \"source_revision\" && e.sid && isHiddenLifecycle(e.lifecycle ?? \"erased\") ? e.sid : e.ref,",
+        "replace": "      ref: e.ref,"
+      }
+    ]
   }
 ]

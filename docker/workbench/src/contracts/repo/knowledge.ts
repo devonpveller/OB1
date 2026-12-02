@@ -460,7 +460,7 @@ async function searchHeld(db: Db, q: string, refineryId: string, limit: number, 
 // typed prompt to its owner only, as sessions() does; rw-p4b-sessions round 3: and a steer's text only to
 // its actor and to who may act on the session (OWN_QUERY's one rule, contracts/repo/sessions.ts).
 export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
-  claimOwner: string | null = null) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
+  claimOwner: string | null = null, seeHidden = false) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
   const events = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
     `SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
@@ -486,7 +486,12 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
   return {
     from, to,
     events: events.map((e) => ({
-      at: e.at, kind: e.kind, ref: e.ref, summary: e.summary, source_id: e.sid ?? null,
+      // rw-hidden-source-reads: a revision event of a hidden or erased source carries its revision number and editor: an admin's. The event stays
+      // (count, order, kind, time); its ref is the source id and its summary the kind.
+      at: e.at, kind: e.kind,
+      ref: !seeHidden && e.kind === "source_revision" && e.sid && isHiddenLifecycle(e.lifecycle ?? "erased") ? e.sid : e.ref,
+      summary: !seeHidden && e.kind === "source_revision" && e.sid && isHiddenLifecycle(e.lifecycle ?? "erased") ? "revision" : e.summary,
+      source_id: e.sid ?? null,
       // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
       lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
     })),

@@ -680,7 +680,28 @@ t("2b a document linking a hidden source: its owner reads no source-side field o
   const diff = await ask(B, "POST", `${C}/diff-check`, { holder: { kind: "user_document", ref: bPath } });
   assertEquals(diff.status, 200, diff.text);
   noMarkers("the diff-check", diff.json);
-  for (const r of diff.json.results) assertEquals([r.current_revision, r.out_of_date, r.equivalent_current_chunk_id], [null, false, null], JSON.stringify(r));
+  // an ALLOW-LIST scan of the whole result: only the ids, the state and the two fixed flags may be non-null; any other field (a revision, a chunk
+  // index, a chunk id, one added later) must be null, so a field nobody thought of fails closed
+  const KEEP = new Set(["reference_id", "source_id", "lifecycle", "out_of_date", "anchor", "state"]);
+  assert(diff.json.results.length === 2, `both links are answered: ${diff.text}`);
+  for (const r of diff.json.results) {
+    for (const [k, v] of Object.entries(r)) if (!KEEP.has(k)) assertEquals(v, null, `diff-check ${k} of a hidden source: ${JSON.stringify(r)}`);
+    assertEquals([r.out_of_date, r.anchor], [false, "none"], JSON.stringify(r));
+  }
+  const adminDiff = await ask(ADMIN, "POST", `${C}/diff-check`, { holder: { kind: "user_document", ref: aPath } });
+  assert(adminDiff.json.results.every((r: any) => typeof r.pinned_revision === "number" && typeof r.current_revision === "number"), `an admin's own diff-check keeps its numbers: ${adminDiff.text}`);
+  // the record behind each link, and the source's own revision count, read by the document's owner
+  for (const l of bLinks) {
+    const rec = await ask(B, "GET", `${C}/references/${l.reference_id}`);
+    assertEquals(rec.status, 200, rec.text);
+    assertEquals([rec.json.version, rec.json.requested_version, rec.json.source], [null, null, null], rec.text);
+    assertEquals([rec.json.record.selectors, rec.json.record.pinned_revision, rec.json.record.chunk_idx], [null, null, null], rec.text);
+    noMarkers("a reference record of a hidden source", rec.json);
+  }
+  for (const l of aLinks) {
+    const rec = await ask(ADMIN, "GET", `${C}/references/${l.reference_id}`);
+    assert(typeof rec.json.record.pinned_revision === "number" && rec.json.record.selectors, `the admin reads the record: ${rec.text}`);
+  }
   // the document itself holds only what B wrote
   const file = await ask(B, "GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`);
   noMarkers("the file", file.json);
@@ -702,6 +723,20 @@ t("2b a document linking a hidden source: its owner reads no source-side field o
   await sql(`DELETE FROM public.reference_holders WHERE holder_ref = ANY($1::text[])`, [[bPath, aPath]]);
   await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[SUP.id, CUT.id]]);
   await sql(`DELETE FROM public.user_document_listings WHERE path = ANY($1::text[])`, [[bPath, aPath]]);
+});
+
+t("D1 a hidden source's revision numbers: the reader's revision and the timeline's revision events carry none for a non-admin", async () => {
+  for (const c of NON_ADMINS) {
+    const rd = await ask(c, "GET", `${C}/sources/${SUP.id}/reader`);
+    assertEquals([rd.status, rd.json.revision], [200, null], `${c.name}: ${rd.text}`);
+    const tl = await ask(c, "GET", `${C}/timeline?source_id=${SUP.id}&limit=100`);
+    const rev = tl.json.events.filter((e: any) => e.kind === "source_revision");
+    assert(rev.length >= 1, `${c.name}: the revision event is still listed (count and order unchanged)`);
+    for (const e of rev) assertEquals([e.ref, e.summary], [SUP.id, "revision"], `${c.name}: ${JSON.stringify(e)}`);
+  }
+  const adm = await ask(CALLERS[6], "GET", `${C}/timeline?source_id=${SUP.id}&limit=100`);
+  assert(adm.json.events.some((e: any) => e.kind === "source_revision" && /@\d+$/.test(e.ref) && /^revision \d+ by /.test(e.summary)), `the admin reads the revision number and editor: ${adm.text}`);
+  assertEquals((await ask(CALLERS[6], "GET", `${C}/sources/${SUP.id}/reader`)).json.revision, 1);
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────

@@ -69,14 +69,18 @@ export function reduceReference(r: Record<string, unknown> | null): Record<strin
   if (!hidden) return r;
   const out: Record<string, unknown> = { ...r, state_detail: reducedStateDetail(r.state_detail as Record<string, unknown>, lifecycle ?? "erased") };
   out.source = null;
+  // the source's own revision count, and the revision the caller asked for, are the source's
+  out.version = null;
+  out.requested_version = null;
   if (out.tombstone) out.tombstone = reduceTombstone(out.tombstone as { title?: unknown; url?: unknown });
   // a reference RECORD's selectors carry a quote of the hidden source's own text
   if (out.record && typeof out.record === "object") out.record = stripRecord(out.record as Record<string, unknown>);
   return out;
 }
 
+// a reference RECORD of a hidden source: its ids stay; its anchor (the quote and position), the revision it was pinned at and the chunk are the source's
 function stripRecord(rec: Record<string, unknown>): Record<string, unknown> {
   const o = { ...rec };
-  if ("selectors" in o) o.selectors = null;
+  for (const k of ["selectors", "pinned_revision", "chunk_idx"]) if (k in o) o[k] = null;
   return o;
 }

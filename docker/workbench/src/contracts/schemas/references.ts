@@ -56,8 +56,8 @@ export const ReferenceRecordShape = z.object({
   source_id: uuid(FX.refSource, "the source pointer (a source or a held source)"),
   scope: registryValue(REGISTRY.referenceScopes, "span"),
   provenance: registryValue(REGISTRY.referenceProvenances, "user"),
-  pinned_revision: z.number().int().min(1).openapi({
-    description: "the revision of the source the reference was placed on; it never moves (a held source is always 1)",
+  pinned_revision: z.number().int().min(1).nullable().openapi({
+    description: "the revision of the source the reference was placed on; it never moves (a held source is always 1); null for a caller who is not an admin when the source is hidden or erased",
   }),
   chunk_idx: z.number().int().nullable().openapi({ description: "the chunk of the pinned revision the quote sits in" }),
   state: registryValue(REGISTRY.referenceStates, "pinned"),
