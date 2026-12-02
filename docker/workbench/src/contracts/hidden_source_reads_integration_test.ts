@@ -25,6 +25,8 @@ import { identitySeam, seamDeps } from "../middleware/identity.ts";
 import { sources as legacySources } from "../routes/sources.ts";
 import { search as wikiSearch } from "../routes/search.ts";
 import { noteRefs } from "../routes/note-refs.ts";
+import { documentsRouter } from "../routes/documents.ts";
+import { ensureVaultRepo } from "../util/vault.ts";
 import { placeReference } from "./repo/references.ts";
 import { extractRows, listJobs } from "../intake/repo.ts";
 import { hiddenSourceUrls } from "./repo/sources.ts";
@@ -63,6 +65,10 @@ const front = db
     h.route("/workbench/search", wikiSearch);
     h.route("/workbench/graph", wikiGraph);
     h.route("/workbench/note-refs", noteRefs);
+    h.route("/workbench/documents", documentsRouter({
+      db, reg: new RegistryReader(db, 0), embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))),
+      chunk: chunkText, research: null, refetch: null,
+    }));
     return h;
   })()
   : null;
@@ -569,7 +575,13 @@ t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden sour
   await plantSource(OWN);
   const sup = await ask(CALLERS[1], "POST", `${C}/sources/${OWN.id}/suppress`, { reason: "b hides its own" });
   assertEquals(sup.status, 200, sup.text);
-  assertEquals((await ask(CALLERS[0], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 403, "another person is refused");
+  const other = await ask(CALLERS[0], "POST", `/workbench/sources/${OWN.id}/restore`, {});
+  assertEquals(other.status, 403, "another person is refused");
+  assertEquals(leaks(other.text).concat([OWN.title, OWN.url, OWN.exc, OWN.body].filter((m) => other.text.includes(m))), [], `the refusal names the source: ${other.text}`);
+  assertEquals(other.json.source, null);
+  assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [OWN.id]))[0].l, "suppressed",
+    "nothing changed: a source B hid is still hidden after A's refused restore");
+  assertEquals((await sql(`SELECT count(*)::int AS n FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [OWN.id]))[0].n, 0, "no restore was recorded");
   assertEquals((await ask(CALLERS[1], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 200, "the person who hid it restores it");
   await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [OWN.id]);
   await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(OWN.id)]);
@@ -624,6 +636,72 @@ t("erase and lift answers: a non-admin who erases or lifts a cut-loose source re
 t("a research run's link to a hidden or erased source is found by URL (the run detail blanks exactly these)", async () => {
   const hid = await hiddenSourceUrls(db!, [SUP.url, CUT.url, ERA.url, ACTIVE.url, "https://example.org/never-seen"]);
   assertEquals([...hid].sort(), [SUP.url, CUT.url, ERA.url].sort());
+});
+
+// ── round 2, condition 2b: a document that links a hidden source ───────────────────────────────────────
+t("2b a document linking a hidden source: its owner reads no source-side field of it (title, link, quote, revision numbers), nor does anyone else", async () => {
+  await ensureVaultRepo();
+  const lc = (x: unknown) => JSON.stringify(x).toLowerCase();
+  const markers = [SUP, CUT].flatMap((p) => [p.title, p.url, p.exc, p.body]).map((m) => m.toLowerCase());
+  const noMarkers = (label: string, x: unknown) => {
+    const text = lc(x);
+    for (const m of markers) assert(!text.includes(m), `${label} carries ${m}: ${text.slice(0, 400)}`);
+  };
+  const mk = async (c: Caller) => {
+    const r = await ask(c, "POST", "/workbench/documents", { title: `hs doc ${c.name}`, body: `See [[source:${SUP.id}|my own words]] and [[source:${CUT.id}|more of mine]].\n` });
+    assert(r.status === 201 || r.status === 207, `${c.name}: ${r.status} ${r.text}`);
+    return r.json.path as string;
+  };
+  const B = CALLERS[1], A = CALLERS[0], ADMIN = CALLERS[6];
+  const bPath = await mk(B);
+  const aPath = await mk(ADMIN);
+  const links = (list: any, path: string) => (list.documents.find((d: any) => d.path === path)?.outbound_links ?? []).filter((l: any) => l.kind === "source");
+  // the contract's listing
+  const bList = await ask(B, "GET", `${C}/documents?limit=500`);
+  assertEquals(bList.status, 200, bList.text);
+  const bLinks = links(bList.json, bPath);
+  assertEquals(bLinks.map((l: any) => l.id).sort(), [SUP.id, CUT.id].sort(), "the document's own links are listed");
+  for (const l of bLinks) assertEquals([l.pin, typeof l.reference_id], [null, "string"], `the pin of a hidden source is masked: ${JSON.stringify(l)}`);
+  noMarkers("the listing", bList.json);
+  // the admin's own document: the same links keep their pins (the mask is for non-admins)
+  const aLinks = links((await ask(ADMIN, "GET", `${C}/documents?limit=500`)).json, aPath);
+  assert(aLinks.length === 2 && aLinks.every((l: any) => typeof l.pin === "number"), `an admin's links keep their pins: ${JSON.stringify(aLinks)}`);
+  // the references panel
+  const panel = await ask(B, "GET", `/workbench/documents/references?path=${encodeURIComponent(bPath)}`);
+  assertEquals(panel.status, 200, panel.text);
+  noMarkers("the references panel", panel.json);
+  for (const r of panel.json.references) assertEquals([r.title, r.pinned_revision], ["", null], JSON.stringify(r));
+  for (const r of panel.json.listed) assertEquals(r.title, "", JSON.stringify(r));
+  // the body-less holder list and the diff-check of the holder
+  const hold = await ask(B, "GET", `${C}/holders/user_document/references?ref=${encodeURIComponent(bPath)}`);
+  assertEquals(hold.status, 200, hold.text);
+  noMarkers("the holder list", hold.json);
+  for (const r of hold.json.references) assertEquals(r.pinned_revision, null, JSON.stringify(r));
+  const diff = await ask(B, "POST", `${C}/diff-check`, { holder: { kind: "user_document", ref: bPath } });
+  assertEquals(diff.status, 200, diff.text);
+  noMarkers("the diff-check", diff.json);
+  for (const r of diff.json.results) assertEquals([r.current_revision, r.out_of_date, r.equivalent_current_chunk_id], [null, false, null], JSON.stringify(r));
+  // the document itself holds only what B wrote
+  const file = await ask(B, "GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`);
+  noMarkers("the file", file.json);
+  // a viewer who does not own the document reads nothing of it (404, the same as a missing path)
+  const missing = `documents/${SUB.b}/no-such-doc-${R}.md`;
+  for (const path of [`/workbench/documents/file?path=${encodeURIComponent(bPath)}`, `/workbench/documents/references?path=${encodeURIComponent(bPath)}`,
+    `/workbench/documents/state?path=${encodeURIComponent(bPath)}`, `${C}/holders/user_document/references?ref=${encodeURIComponent(bPath)}`]) {
+    const r = await ask(A, "GET", path);
+    assert(r.status === 404 || r.status === 403, `${path} for another user: ${r.status} ${r.text}`);
+    noMarkers(`a non-owner on ${path}`, r.json);
+    assert(!r.text.includes(bPath) || r.status >= 400, "no document path of B is echoed on success");
+    void missing;
+  }
+  const aDiff = await ask(A, "POST", `${C}/diff-check`, { holder: { kind: "user_document", ref: bPath } });
+  assert(aDiff.status >= 400, `another user's holder diff-check is refused: ${aDiff.status} ${aDiff.text}`);
+  const aList = await ask(A, "GET", `${C}/documents?limit=500`);
+  assert(!aList.text.includes(bPath), "another user's listing does not name B's document");
+  noMarkers("another user's listing", aList.json);
+  await sql(`DELETE FROM public.reference_holders WHERE holder_ref = ANY($1::text[])`, [[bPath, aPath]]);
+  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[SUP.id, CUT.id]]);
+  await sql(`DELETE FROM public.user_document_listings WHERE path = ANY($1::text[])`, [[bPath, aPath]]);
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────

@@ -162,7 +162,10 @@ export function documentsRouter(rdeps: DocumentsDeps) {
     // source's (or held source's) current title. Before P6b the panel showed the current title, so a
     // source retitled after the pin read differently on screen and in the file.
     const rows = await db.query(
-      `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id, r.pinned_revision, r.scope,
+      `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id,
+              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
+                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN NULL
+                ELSE r.pinned_revision END AS pinned_revision, r.scope,
               CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
                    OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''
                 ELSE COALESCE(NULLIF(rr.csl ->> 'title', ''), NULLIF(rv.title, ''), s.title, hs.title, '') END AS title

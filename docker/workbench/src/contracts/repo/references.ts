@@ -22,7 +22,7 @@ import {
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { reduceReference, seesHiddenSources } from "../logic/hidden.ts";
-import { getHeld, getSource, omitted, reference, sourceReference, tombstoneBySource, tombstoneOut } from "./sources.ts";
+import { getHeld, getSource, hiddenSourceIds, omitted, reference, sourceReference, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
 export const LEGACY_NOTE = "legacy_note";
@@ -309,10 +309,14 @@ async function lockHolder(db: Db, kind: string, ref: string) {
 }
 
 // GET /holders/{kind}/references - body-less: ids, pins and order, never selectors or text.
-export async function holderReferences(db: Db, kind: string, ref: string) {
+// rw-hidden-source-reads: `seeHidden` (an admin) - else the pinned revision of a hidden or erased source is masked (null): the number says
+// how often the source was revised, which is the source's own and not the user's
+export async function holderReferences(db: Db, kind: string, ref: string, seeHidden = false) {
   const st = await holderState(db, kind, ref);
-  const refs = await heldRows(db, kind, ref);
-  if (!st && !refs.length) return null;
+  const refsAll = await heldRows(db, kind, ref);
+  if (!st && !refsAll.length) return null;
+  const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, refsAll.map((r) => r.source_id ?? ""));
+  const refs = refsAll.map((r) => (r.source_id && hid.has(r.source_id) ? { ...r, pinned_revision: null } : r));
   return {
     holder_kind: kind, holder_ref: ref,
     state: st?.removed_at ? "erased" : "current",
@@ -730,7 +734,18 @@ function result(r: DiffRow) {
 // diffCheck(references | holder). A metadata filter (the cloud door) fails closed for reference
 // records and holders, which carry no metadata; a bare pin is answered only for a source (never a
 // held source) whose metadata contains the filter.
+// rw-hidden-source-reads: a hidden or erased source's current revision, whether it moved on and where the quote went are an admin's
+const maskHidden = (r: Record<string, unknown>) =>
+  r.lifecycle === "suppressed" || r.lifecycle === "unlinked" || r.lifecycle === "erased" || r.state === "erased"
+    ? { ...r, current_revision: null, out_of_date: false, equivalent_current_chunk_id: null, anchor: "none", state: r.state === "erased" ? "erased" : "current" }
+    : r;
+
 export async function diffCheck(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
+  const out = await diffCheckFull(db, input, f, who);
+  return seesHiddenSources(who) ? out : { ...out, results: (out.results as Record<string, unknown>[]).map(maskHidden) };
+}
+
+async function diffCheckFull(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
   if (input.holder) {
     if (f) return { results: [] };
     const ids = (await db.query<{ id: string }>(

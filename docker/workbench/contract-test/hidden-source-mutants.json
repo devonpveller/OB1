@@ -224,7 +224,7 @@
     "edits": [
       {
         "file": "contracts/repo/references.ts",
-        "find": "if (s && s.hidden && who !== null && !seesHiddenSources(who)) return null;",
+        "find": "if (s && s.hidden && who !== null && !allowHidden && !seesHiddenSources(who)) return null;",
         "replace": ""
       }
     ]
@@ -326,6 +326,56 @@
         "file": "contracts/logic/hidden.ts",
         "find": "  if (w.kind === \"user\") return w.admin",
         "replace": "  if (w.kind === \"default\") return true;\n  if (w.kind === \"user\") return w.admin"
+      }
+    ]
+  },
+  {
+    "name": "M31 2b: the document listing's link pin of a hidden source is left in",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "pin: l.kind === \"source\" && hid.has(l.id) ? null : l.pin ?? null, reference_id",
+        "replace": "pin: l.pin ?? null, reference_id"
+      }
+    ]
+  },
+  {
+    "name": "M32 2b: the holder list's pinned revision of a hidden source is left in",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "(r.source_id && hid.has(r.source_id) ? { ...r, pinned_revision: null } : r)",
+        "replace": "r"
+      }
+    ]
+  },
+  {
+    "name": "M33 2b: the diff-check of a hidden source gives its current revision",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "return seesHiddenSources(who) ? out : { ...out, results: (out.results as Record<string, unknown>[]).map(maskHidden) };",
+        "replace": "return out;"
+      }
+    ]
+  },
+  {
+    "name": "M34 2b: the references panel's pinned revision of a hidden source is left in",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "THEN NULL\n                ELSE r.pinned_revision END AS pinned_revision",
+        "replace": "THEN r.pinned_revision\n                ELSE r.pinned_revision END AS pinned_revision"
+      }
+    ]
+  },
+  {
+    "name": "M35 2b: the references panel names a hidden source",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''",
+        "replace": "OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN COALESCE(s.title, '')"
       }
     ]
   }

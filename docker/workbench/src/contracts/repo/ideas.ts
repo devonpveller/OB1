@@ -244,6 +244,7 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
     [sessionIds, docSourceIds, refineryId],
   );
   if (!seeHidden) src.splice(0, src.length, ...hiddenLast(src, (s) => isHiddenLifecycle(s.state), (s) => s.id));
+  const hiddenDoc = seeHidden ? new Set<string>() : await hiddenSourceIds(db, docLinks.filter((l) => l.kind === "source").map((l) => l.id));
   const ids = src.map((s) => s.id);
   const grounds = await db.query<{ claim_id: string; text: string; source_id: string }>(
     `SELECT c.id::text AS claim_id, left(c.text, 200) AS text, cs.source_id::text AS source_id
@@ -259,7 +260,7 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
   ].map((n) => ({ ...n, hidden: hidden.has(`${n.kind}:${n.id}`) }));
   const links = [
     ...grounds.map((g) => ({ source: g.claim_id, target: g.source_id, kind: "grounds", pin: null })),
-    ...docLinks.map((l) => ({ source: "document", target: l.id, kind: "document_link", pin: l.pin ?? null })),
+    ...docLinks.map((l) => ({ source: "document", target: l.id, kind: "document_link", pin: l.kind === "source" && hiddenDoc.has(l.id) ? null : l.pin ?? null })),
   ];
   return { nodes, links };
 }
@@ -563,17 +564,19 @@ export async function removeHeld(db: Db, refineryId: string, sourceId: string, o
 
 // D12: id, title, path, updated, outbound links. Nothing else is selected, so nothing else can leak.
 // User documents are per user (rw-p2b-workspace): only the requesting identity's are listed.
-export async function documents(db: Db, limit: number, owner: string) {
+// rw-hidden-source-reads: `seeHidden` (an admin) - else the pin (a revision number) of a link to a hidden or erased source is null
+export async function documents(db: Db, limit: number, owner: string, seeHidden = false) {
   const rows = await db.query<{ id: string; title: string; path: string; updated: string; outbound_links: Link[] }>(
     `SELECT d.id::text AS id, d.title, d.path, d.updated_at AS updated, ${RESOLVED_LINKS("d")} AS outbound_links
        FROM public.user_document_listings d WHERE d.owner_sub = $2 ORDER BY d.updated_at DESC LIMIT $1`,
     [limit, owner],
   );
+  const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, rows.flatMap((r) => (r.outbound_links ?? []).filter((l) => l.kind === "source").map((l) => l.id)));
   return {
     documents: rows.map((r) => ({
       id: r.id, title: r.title, path: r.path, updated: r.updated,
       outbound_links: (r.outbound_links ?? []).map((l) => ({
-        kind: l.kind, id: l.id, pin: l.pin ?? null, reference_id: l.reference_id ?? null,
+        kind: l.kind, id: l.id, pin: l.kind === "source" && hid.has(l.id) ? null : l.pin ?? null, reference_id: l.reference_id ?? null,
       })),
     })),
   };

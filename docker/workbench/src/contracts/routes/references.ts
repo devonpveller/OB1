@@ -12,6 +12,7 @@ import { HolderReferences, ReferenceCreated, ReferenceCreateRequest } from "../s
 import { FX } from "../schemas/fixtures.ts";
 import { EX } from "../schemas/examples.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { seesHiddenSources } from "../logic/hidden.ts";
 import { documentPathsIn, ownsDocumentPaths } from "../../documents/ownership.ts";
 import { authorOf, body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
@@ -56,7 +57,7 @@ export function registerReferences(app: ContractApp, deps: ContractDeps) {
       if (!(await ownsDocumentPaths(deps.db, documentPathsIn(ref), await identityOf(c)))) {
         return c.json({ error: "this holder holds no references" }, 404);
       }
-      const r = await refs.holderReferences(deps.db, c.req.valid("param").kind, ref);
+      const r = await refs.holderReferences(deps.db, c.req.valid("param").kind, ref, seesHiddenSources(await identityOf(c)));
       if (!r) return c.json({ error: "this holder holds no references" }, 404);
       return send(c, HolderReferences, r);
     } catch (e) {

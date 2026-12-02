@@ -345,7 +345,7 @@ try {
   $hsEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
     '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)", '-e', 'WIKI_GIT_DIR=/tmp/hs-wiki')
   $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts')
-  $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read --allow-write @hsFiles
+  $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read --allow-write --allow-run @hsFiles
   Save 'hidden-source-reads.log' $o
   $hsClean = ($o -replace '\x1b\[[0-9;]*m', '')
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($hsClean)
@@ -367,7 +367,7 @@ try {
       [System.IO.File]::WriteAllText($f, $txt.Replace($e.find, $e.replace), (New-Object System.Text.UTF8Encoding $false))
     }
     if (-not $applied) { Fail "$($m.name): the mutation did not apply (the text it replaces is gone)"; continue }
-    $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read --allow-write @hsFiles
+    $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read --allow-write --allow-run @hsFiles
     $rcM = $script:rc
     $cl = ($o -replace '\x1b\[[0-9;]*m', '')
     $failed = @(($cl -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() })
