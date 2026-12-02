@@ -366,7 +366,7 @@ Deno.test({ name: "C1 a child job (root_job_id = B's run) that files a session c
     await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [sess, S]);
     const root = await liveJob(B);
     const child = crypto.randomUUID();
-    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, root_job_id, parent_job_id, created_at) VALUES ($1, 'done', 'owui', 'child step', $2, $2, now())`, [child, root]);
+    await sql(`INSERT INTO public.research_jobs (id, status, origin, query, root_job_id, parent_job_id, branch_kind, rooted_step_id, anchor, created_at) VALUES ($1, 'done', 'owui', 'child step', $2, $2, 'steer', 's1', 'child anchor', now())`, [child, root]);
     await tieFiled(child, sess, null);
   });
 } });
@@ -447,15 +447,18 @@ Deno.test({ name: "P 520 listed sources, ~3000 jobs, 1560 sessions: the listing 
   await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt)
              SELECT ${id("job", "i || '-' || k")}, CASE WHEN k = 0 THEN $1 ELSE $2 END, CASE WHEN k = 0 THEN $1 ELSE $2 END, 'perf'
                FROM generate_series(1, ${N}) i, generate_series(0, 1) k`, [A, B]);
+  // one 'filed' event per job (uq_research_job_events_filed; the CHECK wants synthesis_id and research_key): A's job files its session, and the report of every even
+  // source; B's job (its session is tied by its persist result) files the report of every odd source
   await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload)
-             SELECT ${id("job", "i || '-0'")}, ${id("job", "i || '-0'")}, 'filed', 'due_process', jsonb_build_object('session_id', ${id("sess", "i || '-0'")}::text, 'thread_id', null, 'sources_written', 1)
+             SELECT ${id("job", "i || '-0'")}, ${id("job", "i || '-0'")}, 'filed', 'due_process',
+                    jsonb_build_object('session_id', ${id("sess", "i || '-0'")}::text, 'synthesis_id', CASE WHEN i % 2 = 0 THEN ${id("syn", "i::text")}::text END, 'research_key', 'perf-' || i || '-a', 'thread_id', NULL::text, 'sources_written', 1)
                FROM generate_series(1, ${N}) i`);
-  // a report per source, filed by A's job for even i and B's for odd i
   await sql(`INSERT INTO public.sources (id, title, content, content_type, metadata)
              SELECT ${id("syn", "i::text")}, 'perf report', 'report', 'research_synthesis', jsonb_build_object('source_ids', jsonb_build_array(${id("src", "i::text")}::text))
                FROM generate_series(1, ${N}) i`);
   await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload)
-             SELECT ${id("job", "i || '-' || (i % 2)")}, ${id("job", "i || '-' || (i % 2)")}, 'filed', 'due_process', jsonb_build_object('synthesis_id', ${id("syn", "i::text")}::text, 'thread_id', null, 'sources_written', 1)
+             SELECT ${id("job", "i || '-1'")}, ${id("job", "i || '-1'")}, 'filed', 'due_process',
+                    jsonb_build_object('synthesis_id', CASE WHEN i % 2 = 1 THEN ${id("syn", "i::text")}::text END, 'research_key', 'perf-' || i || '-b', 'thread_id', NULL::text, 'sources_written', 1)
                FROM generate_series(1, ${N}) i`);
   // filler jobs so the job tables are a realistic size (some with the persist shape, none tied to a listed source)
   await sql(`INSERT INTO public.research_jobs (id, status, origin, query, caller, created_at, result)
