@@ -47,4 +47,6 @@ test("the service wires the retry only when nothing else changed, and compiles w
   const { fileURLToPath } = await import("node:url");
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   assert.ok(/planRetry\(_retryState/.test(src) && /compile\("retry"\)/.test(src));
+  assert.ok(/planRetry\(_failedCompile/.test(src), "a FAILED compile is retried through the same backoff, not every tick");
+  assert.ok(/change-watch: last compile failed, retry \$\{_failedCompile\.attempts\}/.test(src) && /change-watch: failed entities from the last compile, retry \$\{_retryState\.attempts\}/.test(src), "one log line per retry, both paths");
 });

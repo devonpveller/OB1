@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages } from "./hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, hiddenPrelude } from "./hidden-leaves.mjs";
 
 const V = "00000000-0000-4000-8000-0000000000b1";
 const H1 = "00000000-0000-4000-8000-0000000000b2";
@@ -107,7 +107,7 @@ test("entities citing a source hidden since the last compile are dirty (every ch
 test("race: the change watermark is taken before the dirty set / sweeps read the database, never at the end of the compile", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
   const mark = src.indexOf("const compileWatermarkIso = new Date().toISOString();");
-  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo);");
+  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
   const sweep = src.indexOf("await sweepHiddenSourceLeaves(");
   const state = src.indexOf("last_compile_iso: compileWatermarkIso");
   assert.ok(mark > 0 && dirty > mark && sweep > dirty && state > sweep, "mark < dirty set < hidden sweep < writeState(mark)");
@@ -135,10 +135,36 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
   assert.equal(await withdrawEntityPages({ ids: [], fetchEntities: async () => { throw new Error("no"); }, slugifyEntity, outDir: out, remove: async () => {}, deleteRows: async () => true }), 0);
 });
 
-test("fail closed order: the withdrawal runs after the dirty set and BEFORE the recipe is spawned", () => {
+test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo);");
-  const wd = src.indexOf("await withdrawEntityPages(");
+  const pre = src.indexOf("await hiddenPrelude({");
+  const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
   const run = src.indexOf('await pexec("node", args');
-  assert.ok(dirty > 0 && wd > dirty && run > wd, "dirty set < withdrawal < recipe run");
+  const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
+  assert.ok(pre > 0 && wd > pre && dirty > wd && run > dirty, "prelude < withdraw < dirty set < recipe run");
+  const between = src.slice(pre - 400, pre);
+  assert.ok(!/try\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, dirty)), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
+  assert.equal(src.split("entitiesCitingNewlyHidden").length - 1, 0, "the service reads the citing set only through hiddenPrelude");
+});
+
+test("FAIL CLOSED: a failing citing / hidden read fails the compile before anything is withdrawn or run, and the watermark is not written", async () => {
+  // model of compile(): prelude -> recipe -> writeState(watermark). The prelude's throw must skip everything after it.
+  const events = [];
+  const compile = async (read) => {
+    const hiddenCiting = await hiddenPrelude({
+      sinceIso: "2026-12-01T00:00:00.000Z",
+      fetchHiddenSince: read, fetchEntityIds: async () => [{ entity_id: 1 }],
+      withdraw: async (ids) => { events.push(`withdraw ${ids}`); return ids.length; },
+    });
+    events.push("recipe"); events.push("writeState");
+    return hiddenCiting;
+  };
+  await assert.rejects(() => compile(async () => { throw new Error("db read failed"); }), /db read failed/);
+  assert.deepEqual(events, [], "no withdrawal, no recipe (so no full-rebuild fallback), no watermark write");
+  await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(1) }], fetchEntityIds: async () => { throw new Error("link read failed"); }, withdraw: async () => { events.push("withdraw"); return 1; } }), /link read failed/);
+  assert.deepEqual(events, []);
+  assert.deepEqual(await compile(async () => [{ id: uuid(1) }]), [1]);
+  assert.deepEqual(events, ["withdraw 1", "recipe", "writeState"], "a good read withdraws first, then the recipe, then the watermark");
+  // a failure while withdrawing also fails the compile (nothing after it runs)
+  await assert.rejects(() => hiddenPrelude({ sinceIso: "x", fetchHiddenSince: async () => [{ id: uuid(2) }], fetchEntityIds: async () => [{ entity_id: 2 }], withdraw: async () => { throw new Error("rm failed"); } }), /rm failed/);
 });

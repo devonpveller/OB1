@@ -92,3 +92,19 @@ export async function withdrawEntityPages({ ids, fetchEntities, slugifyEntity, o
   if (slugs.length) await deleteRows(slugs);
   return slugs.length;
 }
+
+/**
+ * The compile's hidden-source prelude, FAIL CLOSED (round 4): read the entities that cite a newly hidden source, then
+ * withdraw their pages. A failed read THROWS before anything else runs - the compile fails (no recipe, no full-rebuild
+ * fallback, the watermark is not written) and the change watch retries through its capped backoff. Returns the entity ids.
+ * (Pages whose entities could not be read stay as they were; that happens when the database is failing, and the viewer then
+ * shows its database screen, not pages.)
+ */
+export async function hiddenPrelude({ sinceIso, fetchHiddenSince, fetchEntityIds, withdraw, log = () => {} }) {
+  const citing = await entitiesCitingNewlyHidden({ sinceIso, fetchHiddenSince, fetchEntityIds });
+  if (citing.length) {
+    const n = await withdraw(citing);
+    if (n) log(`withdrew ${n} entity page(s) citing a newly hidden source (regenerated below; a failure leaves them withdrawn)`);
+  }
+  return citing;
+}
