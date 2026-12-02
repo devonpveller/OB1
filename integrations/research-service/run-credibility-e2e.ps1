@@ -164,7 +164,13 @@ function Start-Db([string]$name, [bool]$fixtures) {
     # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
     . (Join-Path $wb 'contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $name $dockerDir
     $null = Dk cp (Join-Path $wb 'contract-test\fixtures.sql') "${name}:/tmp/fixtures.sql"
+    # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the lab switches 470's guards off around this
+    # load only and ALWAYS-on again right after (as run-contract-tests.ps1 does; the migration has no escape hatch)
+    $null = Dk exec $name psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
     $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures.sql
+    $fxrc = $script:rc
+    $null = Dk exec $name psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
+    $script:rc = $fxrc
     Save "$name-fixtures.log" $o
     Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "$name P0 contract fixtures applied"
   }
