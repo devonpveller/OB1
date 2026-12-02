@@ -161,6 +161,8 @@ function Start-Db([string]$name, [bool]$fixtures) {
   if ($fixtures) {
     $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
     Check ($script:rc -eq 0) "$name has ob_app_memory (non-superuser, service_role member)"
+    # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
+    . (Join-Path $wb 'contract-testun-owner-slot.ps1'); Use-RunOwnerSlot $name $dockerDir
     $null = Dk cp (Join-Path $wb 'contract-test\fixtures.sql') "${name}:/tmp/fixtures.sql"
     $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures.sql
     Save "$name-fixtures.log" $o

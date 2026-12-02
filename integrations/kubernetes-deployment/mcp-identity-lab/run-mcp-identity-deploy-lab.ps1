@@ -1,3 +1,4 @@
+# run-owner-slot: not-needed - mcp/ext servers only: no workbench, research service or run-owner function is reached
 # run-mcp-identity-deploy-lab.ps1 - rw-mcp-identity round 2 (tester attempt 1, F4 / F6): the live deploy's image, network,
 # key and Open WebUI-connection steps, and their ROLLBACK, rehearsed in a disposable lab.
 #

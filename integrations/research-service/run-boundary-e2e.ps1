@@ -161,6 +161,8 @@ try {
   $null = Dk cp (Join-Path $dockerDir 'init-request-boundary.sql') "${db}:/tmp/b-init0.sql"
   $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/b-init0.sql
   Check ($script:rc -eq 0) "420 re-run after ob_app_memory exists (the grants)$(if ($script:rc) { ': ' + $o })"
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
+  . (Join-Path $dockerDir 'workbench\contract-testun-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $pages = "rwbnd-pages-$rand"
   $o = Dk run -d --name $pages --label $label --network $net --network-alias news.example.org --network-alias blog.example.org -e PORT=8080 `
     $testTag deno run --allow-net --allow-env --allow-read fixtures/boundary-lab-pages.ts

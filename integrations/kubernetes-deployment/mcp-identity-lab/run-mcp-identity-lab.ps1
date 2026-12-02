@@ -243,6 +243,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON family_members, activities, important_da
 SELECT 'seeded';
 "@
   $o = Sql $seed 'seed'
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists (the seed made it) - re-run it
+  . (Join-Path $dockerDir 'workbench\contract-testun-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   Save 'seed.log' (Redact $o)
   Check ($o -match 'seeded') 'seeded: a shared thought, A''s private thought, A''s idea, A''s household date'
 

@@ -161,6 +161,8 @@ try {
     $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f "/tmp/$f"
     Check ($script:rc -eq 0) "$f re-run after ob_app_memory exists (the grants)$(if ($script:rc) { ': ' + $o })"
   }
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too (RED bases have no 780: the helper skips)
+  . (Join-Path $dockerDir 'workbench\contract-testun-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $o = Dk run -d --name $pages --label $label --network $net --network-alias news.example.org `
     --network-alias meet.google.com --network-alias drive.google.com --network-alias docs.google.com --network-alias sites.google.com `
     --network-alias calendar.google.com --network-alias zoom.us --network-alias teams.microsoft.com --network-alias www.dropbox.com `
