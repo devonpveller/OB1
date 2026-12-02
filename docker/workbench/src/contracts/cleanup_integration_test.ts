@@ -169,7 +169,7 @@ t("reopen candidates: user-erased returns that cleared their bar and deliberate 
   const credUrl = `https://example.org/cleanup/reopen/${rnd()}?score=high`;
   const cred = await newSource("reopen-cred", { chunk: false, claim: false, url: credUrl });
   await suppress(cred);
-  await sql(`UPDATE public.sources SET suppression_context = suppression_context || '{"score_at_removal":{"value":0.3,"version":"v1"}}'::jsonb WHERE id = $1`, [cred]);
+  await sql(`UPDATE public.sources SET suppression_context = suppression_context || '{"score_at_removal":{"value":0.3,"version":"claim-confidence-mean-v2"}}'::jsonb WHERE id = $1`, [cred]);
   const ce = await call(A, "POST", `${CL}/sources/${cred}/erase`, { reason_type: "credibility" });
   assertEquals(ce.status, 200, ce.text);
   const cb = await call(A, "POST", `${C}/admission`, { url: credUrl, path: "watch", candidate: { content: "revised content" } });

@@ -116,7 +116,7 @@ export const ReopenCandidate = z.object({
     eraser_kind: registryValue(REGISTRY.erasers, "user"),
     erased_by_you: z.boolean(),
     erased_at: Iso,
-    confidence: z.number().nullable(),
+    confidence: z.number().nullable().openapi({ description: "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone" }),
     score_version: z.string().nullable(),
   }),
   evidence: z.array(CandidateEvidence).min(1),

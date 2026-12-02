@@ -179,7 +179,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",
@@ -2083,7 +2084,8 @@
             "type": "object",
             "additionalProperties": {
               "nullable": true
-            }
+            },
+            "description": "the suppression snapshot; score_at_removal.value is the mean confidence of the SHARED claims (version claim-confidence-mean-v2), or null on a row written under any other version"
           },
           "rescored_claims": {
             "type": "integer"
@@ -2261,7 +2263,8 @@
           },
           "confidence": {
             "type": "number",
-            "nullable": true
+            "nullable": true,
+            "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
           },
           "score_version": {
             "type": "string",
@@ -2469,7 +2472,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",
@@ -6276,7 +6280,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",

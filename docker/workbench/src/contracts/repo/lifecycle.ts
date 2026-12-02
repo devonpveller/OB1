@@ -135,7 +135,7 @@ async function settleUnlinked(db: Db, id: string, actor: string | null): Promise
 // the tombstone), so it is a mean over SHARED claims only (claimNotPrivate: a private-only claim of someone's idea report is
 // left out; a mixed claim is shared knowledge and stays in). A row written before this fix carries HISTORIC_SCORE_VERSION:
 // its mean also counted private-only claims and the claim confidences have moved since (the suppression re-scored them), so
-// it cannot be recomputed - sources.ts maskHistoricContext / maskHistoricTombstone nulls it for every reader, the owner included (no oracle).
+// it cannot be recomputed - sources.ts maskHistoricContext / maskHistoricConfidence null it for every reader, the owner included (no oracle).
 // Stage 1. The committed retraction IS the suppressed state, so every consumer that already
 // filters retraction_committed_at excludes it from that moment; claims it grounded are
 // re-scored now (claim_confidence ignores suppressed edges since 230-init-research-contract).
@@ -403,6 +403,11 @@ export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionSc
     tombstone: { confidence: tb.confidence === null ? null : maskHistoricConfidence(Number(tb.confidence), tb.score_version), score_version: tb.score_version, fingerprint: tb.fingerprint },
     candidateFingerprint: c.content ? await sha256(c.content) : null,
   });
+  // a pre-fix (not SCORE_VERSION) bar was masked to null above, so barCheck says the tombstone "lacks" a confidence; it has one, and
+  // the honest reason (no number) is that the old score is not comparable. Only a lift reopens it.
+  if (path === "bar_check" && tb.confidence !== null && tb.score_version !== SCORE_VERSION) {
+    decision = { outcome: "refused", admits: false, reason: "the bar cannot be compared: the removal score predates the shared-claims fix (pre-fix score); reopen by a lift" };
+  }
   if (decision.admits && !c.content) {
     decision = { outcome: "refused", admits: false, reason: `${decision.reason}; but no candidate content was given to admit` };
   }

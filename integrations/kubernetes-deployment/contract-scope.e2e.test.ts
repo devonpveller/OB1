@@ -404,8 +404,8 @@ Deno.test({
         await sql(`INSERT INTO public.source_tombstone_attempts (tombstone_id, path, outcome, session_id, note)
                    VALUES ($1, 'intake', 'refused', $2, $3)`, [tb, X.session, `${LOCAL} attempt ${tb}`]);
       }
-      // its removal score (normally the suppression snapshot's mean over every claim it grounded)
-      await sql(`UPDATE public.source_tombstones SET readmitted_source_id = $2, confidence = 0.42 WHERE id = $1`, [tomb.cloud, X.srcLocal]);
+      // its removal score (normally the suppression snapshot's mean over the shared claims it grounded)
+      await sql(`UPDATE public.source_tombstones SET readmitted_source_id = $2, confidence = 0.42, score_version = 'claim-confidence-mean-v2' WHERE id = $1`, [tomb.cloud, X.srcLocal]);
     }
 
     async function cleanup() {

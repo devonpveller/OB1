@@ -27,7 +27,7 @@ const TombstoneShape = z.object({
   eraser_kind: registryValue(REGISTRY.erasers, "automation"),
   eraser_run_id: z.string().nullable(),
   eraser_user: z.string().nullable(),
-  confidence: z.number().nullable(),
+  confidence: z.number().nullable().openapi({ description: "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone" }),
   score_version: z.string().nullable(),
   fingerprint: z.string().nullable(),
   erased_at: Iso,
@@ -235,7 +235,7 @@ export const SuppressResult = z.object({
   source_id: uuid(FX.sourceToSuppress),
   lifecycle: lifecycle("suppressed"),
   reason: z.string(),
-  context: Json,
+  context: Json.openapi({ description: "the suppression snapshot; score_at_removal.value is the mean confidence of the SHARED claims (version claim-confidence-mean-v2), or null on a row written under any other version" }),
   rescored_claims: z.number().int(),
   blocking: z.number().int(),
 }).openapi("SuppressResult");

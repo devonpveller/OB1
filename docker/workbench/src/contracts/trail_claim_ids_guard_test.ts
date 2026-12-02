@@ -114,6 +114,12 @@ export function scanTs(files: F[]): Scan {
       if (!bal) { unparsed.push(`${where}: the bound-values array is not directly after the SQL`); continue; }
       writers.push({ kind: kindLit, detail: bal.inner, where });
     }
+    // (B2) the fail-closed backstop: a loose, case-insensitive, whitespace-tolerant, schema-optional count of every INSERT into
+    // source_trail_events in the file must equal the strict (B) matches above. A form (B) does not recognise - lowercase, no schema,
+    // a line break between INSERT and INTO - is a count mismatch, i.e. a violation, never a silent skip.
+    const strictN = [...t.matchAll(/INSERT INTO public\.source_trail_events/g)].length;
+    const looseN = [...t.matchAll(/insert\s+into\s+(?:"?\w+"?\s*\.\s*)?"?source_trail_events\b/gi)].length;
+    if (looseN !== strictN) unparsed.push(`${f.path}: ${looseN} INSERT INTO source_trail_events forms, ${strictN} recognised`);
     // (C) the suppress doors' extra detail (the 5th argument) rides on the 'suppressed' event through `...extra`
     for (const m of t.matchAll(/(?<![\w$])(?:[\w$]+\.)?suppress\(/g)) {
       if (prose(t, m.index!) || /function\s+$/.test(t.slice(Math.max(0, m.index! - 24), m.index!))) continue;
@@ -131,10 +137,10 @@ export const KNOWN_KINDS = ["erased", "lifted", "readmitted", "reopen_attempt", 
 
 const flat = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
 
-export function violations(s: Scan): string[] {
+export function violations(s: Scan, known: string[] = KNOWN_KINDS): string[] {
   const bad = s.unparsed.map((u) => `cannot parse a trail writer (fails closed): ${u}`);
   const kinds = [...new Set(s.writers.map((x) => x.kind))].sort();
-  if (JSON.stringify(kinds) !== JSON.stringify(KNOWN_KINDS)) bad.push(`the writer kinds are ${kinds.join(",")}, expected ${KNOWN_KINDS.join(",")}`);
+  if (JSON.stringify(kinds) !== JSON.stringify(known)) bad.push(`the writer kinds are ${kinds.join(",")}, expected ${known.join(",")}`);
   for (const x of s.writers) {
     for (const sp of x.detail.matchAll(/\.\.\.\s*([\w$.]+)/g)) {
       if (!ALLOWED_SPREADS.has(sp[1])) bad.push(`${x.kind} (${x.where}) spreads '${sp[1]}', which the guard cannot see into`);
@@ -150,13 +156,14 @@ export function violations(s: Scan): string[] {
   return bad;
 }
 
-// The writers outside workbench/src: SQL functions and the research service. A text check on each INSERT statement; claim_kind is
-// a label ('descriptive'), not an id. These kinds (found_via, folded, the SQL reopen_attempt) are not in KNOWN_KINDS: /trail returns
-// them, and none carries a claim id today.
+// The writers outside workbench/src: SQL functions and the research service. A .ts file there gets the SAME scan as workbench/src
+// (so the bound detail object of integrations/research-service/kb.ts is read, and the loose-count backstop applies); any other file
+// (SQL, py, js) gets a text check of each INSERT statement. claim_kind is a label ('descriptive'), not an id. These kinds (found_via,
+// folded, the SQL reopen_attempt) are not in KNOWN_KINDS: /trail returns them, and none carries a claim id today.
 export function outsideWriters(files: F[]): { where: string; stmt: string }[] {
   const out: { where: string; stmt: string }[] = [];
   for (const f of files) {
-    for (const m of f.text.matchAll(/INSERT INTO public\.source_trail_events[\s\S]*?(?:;|`\s*,)/g)) {
+    for (const m of f.text.matchAll(/insert\s+into\s+(?:"?\w+"?\s*\.\s*)?"?source_trail_events\b[\s\S]*?(?:;|`\s*,)/gi)) {
       out.push({ where: `${f.path}:${lineOf(f.text, m.index!)}`, stmt: m[0] });
     }
   }
@@ -165,20 +172,28 @@ export function outsideWriters(files: F[]): { where: string; stmt: string }[] {
 export const outsideViolations = (w: { where: string; stmt: string }[]) =>
   w.filter((x) => /claim/i.test(x.stmt.replace(/claim_kind/gi, ""))).map((x) => `${x.where}: a trail writer outside workbench/src names a claim`);
 
-function outsideFiles(): F[] {
+export const OUTSIDE_TS_KINDS = ["found_via"];
+// the .ts writers outside workbench/src: the full scan, expecting exactly the kinds listed above
+export const outsideTsViolations = (files: F[]) => violations(scanTs(files.filter((f) => f.path.endsWith(".ts"))), OUTSIDE_TS_KINDS);
+
+// docker/, integrations/ and recipes/, walked recursively. The workbench image holds only src/ (those directories are not copied
+// in): `present` is false there and the outside test is skipped; on the host (and in every tester run) it is true and a scan that
+// finds NO writer is a failure, not a pass.
+function outsideFiles(): { files: F[]; present: boolean } {
   const files: F[] = [];
-  const add = (dir: string, re: RegExp) => {
-    // the workbench image holds only src/ (docker/ and integrations/ are not copied in): there the outside check has nothing to read
-    // and is skipped; the host run (deno test on the OB1 checkout) and every tester run read them
+  const present = (() => { try { return Deno.statSync(new URL("docker/", OB1)).isDirectory; } catch { return false; } })();
+  const walkOut = (dir: URL, rel: string) => {
     let entries: Deno.DirEntry[];
-    try { entries = [...Deno.readDirSync(new URL(dir, OB1))]; } catch { return; }
+    try { entries = [...Deno.readDirSync(dir)]; } catch { return; }
     for (const e of entries) {
-      if (e.isFile && re.test(e.name) && !/(_test|\.test)\./.test(e.name)) files.push({ path: dir + e.name, text: Deno.readTextFileSync(new URL(dir + e.name, OB1)) });
+      if (e.isDirectory) { if (!["node_modules", ".git", "generated"].includes(e.name)) walkOut(new URL(e.name + "/", dir), rel + e.name + "/"); continue; }
+      if (!/\.(sql|ts|py|js|mjs)$/.test(e.name) || /(_test|\.test|\.e2e\.test)\./.test(e.name) || rel.startsWith("docker/workbench/")) continue;
+      const text = Deno.readTextFileSync(new URL(e.name, dir));
+      if (/source_trail_events/i.test(text)) files.push({ path: rel + e.name, text });
     }
   };
-  add("docker/", /\.sql$/);
-  add("integrations/research-service/", /\.ts$/);
-  return files;
+  if (present) for (const d of ["docker/", "integrations/", "recipes/"]) walkOut(new URL(d, OB1), d);
+  return { files, present };
 }
 
 Deno.test("trail guard: every non-test file under workbench/src is scanned; every kind is enumerated; only 'severed' names claims, only in 'claims'", () => {
@@ -187,11 +202,15 @@ Deno.test("trail guard: every non-test file under workbench/src is scanned; ever
   assertEquals(violations(s), []);
 });
 
-Deno.test("trail guard: the writers outside workbench/src (SQL, research service) name no claim id", () => {
-  const w = outsideWriters(outsideFiles());
-  if (w.length === 0) return; // inside the workbench image: not present (see outsideFiles)
-  assert(w.length >= 3, `found the SQL and research-service writers (${w.length})`);
+Deno.test("trail guard: the writers outside workbench/src (SQL, research service) name no claim id; on the host the scan finds them", () => {
+  const { files, present } = outsideFiles();
+  if (!present) return; // inside the workbench image: docker/ is not there (see outsideFiles)
+  const w = outsideWriters(files.filter((f) => !f.path.endsWith(".ts")));
+  assert(w.some((x) => x.stmt.includes("reopen_attempt")) && w.some((x) => x.stmt.includes("'folded'")), `found the SQL writers reopen_attempt and folded (${w.length}); zero would be a scan that read nothing`);
   assertEquals(outsideViolations(w), []);
+  const ts = scanTs(files.filter((f) => f.path.endsWith(".ts")));
+  assert(ts.writers.some((x) => x.kind === "found_via" && x.where.includes("kb.ts")), "the research service's found_via writer (kb.ts) was parsed, detail included");
+  assertEquals(outsideTsViolations(files), []);
 });
 
 // in-memory mutants: the tester's Ga (multi-line detail) and Gc (a new writer in another file with a new kind), and the rest
@@ -210,12 +229,27 @@ Deno.test("trail guard: it can fail - a claim field on any kind but 'severed', a
   assert(withFile({ path: "z.ts", text: 'await trail(t, id, "lifted", detailVar, null);' }).some((v) => v.includes("fails closed")), "a non-literal detail fails closed");
   assert(withFile({ path: "z.ts", text: 'await trail(t, id, "lifted", { ...fromCaller, a: 1 }, null);' }).some((v) => v.includes("spreads 'fromCaller'")), "an unknown spread fails closed");
   assert(withFile({ path: "z.ts", text: "await lc.suppress(t, id, r, by, { door: 'x', claim_id: c });" }).some((v) => v.includes("suppressed (z.ts")), "a claim field in a suppress door's extra is caught");
+  // the tester's forms that the strict entry pattern does not match: lowercase, no schema, a line break inside the statement
+  const form = (head: string) => "await t.query(`" + head + " (source_id, kind, detail) VALUES ($1, 'lifted', $2::jsonb)`, [id, JSON.stringify({ claim_id: c })]);";
+  for (const [name, head] of [["lowercase", "insert into public.source_trail_events"], ["schema-less", "INSERT INTO source_trail_events"], ["line-break", "INSERT\n  INTO public.source_trail_events"], ["quoted", 'INSERT INTO "public"."source_trail_events"']]) {
+    assert(withFile({ path: "contracts/repo/other.ts", text: form(head) }).some((v) => v.includes("INSERT INTO source_trail_events forms")), `a ${name} INSERT form is a count mismatch, not a silent skip`);
+  }
   const lifeless = base.filter((f) => !f.path.endsWith("contracts/repo/lifecycle.ts"));
   const sev = (d: string) => violations(scanTs([...lifeless, { path: "contracts/repo/lifecycle.ts", text: `await trail(t, id, "severed", ${d}, null);` }]));
   assert(sev("{ kind: c.kind, claims: r.claims, claim_ids: r.claims }").some((v) => v.includes("outside 'claims'")), "a second claim field on severed is caught");
   const sql = (d: string) => [{ path: "a.sql", text: "INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES (s, 'x', jsonb_build_object(" + d + "));" }];
   assertEquals(outsideViolations(outsideWriters(sql("'claim_id', c"))).length, 1, "a claim id in an outside writer is caught");
   assertEquals(outsideViolations(outsideWriters(sql("'claim_kind', k"))), [], "claim_kind is a label, not an id");
+  // the live research-service writer: a claim id inside the bound JSON.stringify detail (kb.ts) is read and caught
+  const { files, present } = outsideFiles();
+  if (present) {
+    const kb = files.find((f) => f.path.endsWith("research-service/kb.ts"))!;
+    assert(kb.text.includes("job_id: jobId })"), "kb.ts still has the shape this mutant edits");
+    const mutated = files.map((f) => f === kb ? { ...f, text: f.text.replace("job_id: jobId })", "job_id: jobId, claim_id: c })") } : f);
+    assert(outsideTsViolations(mutated).some((v) => v.includes("found_via") && v.includes("claim")), "a claim_id added to kb.ts's found_via detail turns the outside check red");
+    const lower = files.map((f) => f === kb ? { ...f, text: f.text.replace("INSERT INTO public.source_trail_events", "insert into source_trail_events") } : f);
+    assert(outsideTsViolations(lower).length > 0, "a lowercase, schema-less form in the research service is a count mismatch");
+  }
 });
 
 Deno.test("trail guard: the trail route filters exactly the 'claims' list", () => {

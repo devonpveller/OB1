@@ -19,7 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { maskHistoricConfidence } from "./sources.ts";
+import { historicBarSql, maskHistoricConfidence } from "./sources.ts";
 
 interface ListedRow {
   id: string;
@@ -220,6 +220,9 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
                        WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended')), '[]'::jsonb) AS attempts
        FROM public.source_tombstones t
       WHERE t.lifted_at IS NULL AND t.readmitted_source_id IS NULL
+        -- a pre-fix bar (sources.ts historicBarSql) is not comparable: its stored attempts quote the old mean and show its yes/no,
+        -- so such a tombstone is no candidate for anyone (a lift reopens it); uniform, so absence says nothing about a private claim
+        AND NOT ${historicBarSql("t")}
         AND EXISTS (SELECT 1 FROM public.source_tombstone_attempts a
                      WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended'))
       ORDER BY (SELECT max(a.attempted_at) FROM public.source_tombstone_attempts a WHERE a.tombstone_id = t.id) DESC, t.id

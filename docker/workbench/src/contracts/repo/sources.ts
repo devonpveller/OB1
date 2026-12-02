@@ -100,12 +100,42 @@ export interface TombstoneRow {
   attempts: unknown[];
 }
 
+// rw-trail-score-shared: SCORE_VERSION labels a score_at_removal that is a mean over SHARED claims only (lifecycle.ts suppress).
+// HISTORIC_SCORE_VERSION labels one written before that, which also counted private-only claims; it cannot be recomputed (the
+// suppression re-scored the claims). The mask is an ALLOW-LIST on SCORE_VERSION: a value under any other label (v1, none, a
+// future one that forgot its mask) reads null for every reader - the owner too, and a source with no private claim too, so null
+// never says "a private claim sat here". The version label stays.
+export const SCORE_VERSION = "claim-confidence-mean-v2";
+export const HISTORIC_SCORE_VERSION = "claim-confidence-mean-v1";
+
+export function maskHistoricContext<T extends Record<string, unknown> | null>(ctx: T): T {
+  const sc = ctx?.score_at_removal as Record<string, unknown> | undefined;
+  if (!ctx || !sc || typeof sc !== "object" || sc.version === SCORE_VERSION) return ctx;
+  return { ...ctx, score_at_removal: { ...sc, value: null } };
+}
+
+export function maskHistoricConfidence(confidence: number | null, version: string | null): number | null {
+  return version === SCORE_VERSION ? confidence : null;
+}
+
+// A tombstone whose stored bar is NOT comparable: it has a confidence, under a label other than SCORE_VERSION, and its reason
+// reopens by the bar_check path (the registry says so). Admission attempts on it that were stored before round 2 quote that bar in
+// their note and reason and show its yes/no as the outcome, so every reader gets them masked at read time. `t` is the tombstone alias.
+export const HISTORIC_BAR_NOTE = "the bar of a pre-fix removal score cannot be compared; reopen by a lift";
+export const historicBarSql = (t: string) =>
+  `(${t}.confidence IS NOT NULL AND ${t}.score_version IS DISTINCT FROM '${SCORE_VERSION}'
+    AND EXISTS (SELECT 1 FROM public.contract_registry_entries re WHERE re.registry = 'erasure_reasons' AND re.key = ${t}.reason_type
+                  AND re.definition ->> 'reopen_path' = 'bar_check'))`;
+
 const TOMBSTONE_SELECT = `
   SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.batch_run_id, t.eraser_kind,
          t.eraser_run_id, t.eraser_user, t.confidence, t.score_version, t.fingerprint, t.erased_at,
          t.lifted_at, t.lifted_by, t.readmitted_source_id,
-         COALESCE((SELECT jsonb_agg(jsonb_build_object('path', a.path, 'outcome', a.outcome,
-                     'session_id', a.session_id, 'note', a.note, 'attempted_at', a.attempted_at)
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('path', a.path,
+                     'outcome', CASE WHEN a.path <> 'query' AND ${historicBarSql("t")} THEN 'refused' ELSE a.outcome END,
+                     'session_id', a.session_id,
+                     'note', CASE WHEN a.path <> 'query' AND ${historicBarSql("t")} THEN '${HISTORIC_BAR_NOTE}' ELSE a.note END,
+                     'attempted_at', a.attempted_at)
                      ORDER BY a.attempted_at, a.id)
                      FROM public.source_tombstone_attempts a WHERE a.tombstone_id = t.id), '[]'::jsonb) AS attempts
     FROM public.source_tombstones t`;
@@ -121,8 +151,8 @@ export async function tombstoneBySource(db: Db, sourceId: string): Promise<Tombs
 // (attempt 2, tester finding N4): attempts[].session_id and .note (a session carries no metadata;
 // the note is the door's free text about it), batch_run_id and eraser_run_id (runs are jobs,
 // which carry no metadata), readmitted_source_id unless that source is itself in scope, and
-// confidence (the score_at_removal snapshot: a mean over every claim the source grounded, in and
-// out of scope - the same value the scoped suppression context drops).
+// confidence (the score_at_removal snapshot: since rw-trail-score-shared a mean over the SHARED claims the
+// source grounded, in and out of scope; a pre-fix one reads null - the same value the scoped suppression context drops).
 export async function tombstoneById(db: Db, id: string, f: MetadataFilter = null): Promise<TombstoneRow | null> {
   const mf = f ? JSON.stringify(f) : null;
   const t = (await db.query<TombstoneRow & { readmitted_in_scope: boolean }>(
@@ -236,26 +266,9 @@ export async function sourceReference(db: Db, s: SourceRow, version: number | nu
 
 // The suppression context is a snapshot taken at suppress time (lifecycle.ts suppress()). Beside
 // the source's own title / url / who / when it counts notebooks and citing pages (records with no
-// metadata) and averages the claims the source grounded (in and out of scope). Under a filter only
+// metadata) and averages the SHARED claims the source grounded (in and out of scope; a private-only claim is left out). Under a filter only
 // the source's own fields are kept - an ALLOW-LIST, so a key a later snapshot gains is dropped
 // (rw-p0-contract2 attempt 2, tester finding N4).
-// rw-trail-score-shared: SCORE_VERSION labels a score_at_removal that is a mean over shared claims only (lifecycle.ts suppress);
-// HISTORIC_SCORE_VERSION labels one written before that, which also counted private-only claims. It cannot be recomputed (the
-// suppression re-scored the claims), so every reader gets it as null - the owner too, and a source with no private claim too, so
-// null never says "a private claim sat here". The version label stays.
-export const SCORE_VERSION = "claim-confidence-mean-v2";
-export const HISTORIC_SCORE_VERSION = "claim-confidence-mean-v1";
-
-export function maskHistoricContext<T extends Record<string, unknown> | null>(ctx: T): T {
-  const sc = ctx?.score_at_removal as Record<string, unknown> | undefined;
-  if (!ctx || !sc || typeof sc !== "object" || sc.version !== HISTORIC_SCORE_VERSION) return ctx;
-  return { ...ctx, score_at_removal: { ...sc, value: null } };
-}
-
-export function maskHistoricConfidence(confidence: number | null, version: string | null): number | null {
-  return version === HISTORIC_SCORE_VERSION ? null : confidence;
-}
-
 const SCOPED_CONTEXT_KEYS = ["title", "url", "suppressed_by", "suppressed_at", "retracted_by", "committed_at"];
 
 export function sourceStateDetail(s: SourceRow, f: MetadataFilter = null): Record<string, unknown> {

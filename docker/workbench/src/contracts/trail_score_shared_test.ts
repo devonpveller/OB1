@@ -10,7 +10,7 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import type { Db } from "./db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { suppress } from "./repo/lifecycle.ts";
-import { maskHistoricConfidence, maskHistoricContext, sourceStateDetail, SCORE_VERSION } from "./repo/sources.ts";
+import { HISTORIC_BAR_NOTE, historicBarSql, maskHistoricConfidence, maskHistoricContext, sourceStateDetail, SCORE_VERSION, tombstoneById } from "./repo/sources.ts";
 
 const A = "lab-owner-aaaa-0001";
 const SRC = "d2000000-0000-4000-8000-000000000001";
@@ -49,7 +49,9 @@ Deno.test("masks: a v1 context and tombstone confidence read null; a v2 one is u
   assertEquals(maskHistoricContext(null), null);
   assertEquals(maskHistoricConfidence(0.4, "claim-confidence-mean-v1"), null);
   assertEquals(maskHistoricConfidence(0.4, SCORE_VERSION), 0.4);
-  assertEquals(maskHistoricConfidence(0.4, "v1"), 0.4);
+  assertEquals(maskHistoricConfidence(0.4, "v1"), null, "any label but v2 reads null (allow-list)");
+  assertEquals(maskHistoricConfidence(0.4, null), null, "no label reads null");
+  assertEquals(maskHistoricContext<Record<string, any>>({ score_at_removal: { value: 0.4 } }), { score_at_removal: { value: null } }, "a value with no label reads null");
   const s = { lifecycle: "suppressed", suppression_context: v1, suppression_reason: "x", metadata: {} } as never;
   assertEquals((sourceStateDetail(s) as { context: any }).context.score_at_removal.value, null);
 });
@@ -79,4 +81,16 @@ Deno.test("trail: a pre-fix suppressed row shows a null score to the owner, B, t
     assert(!text.includes("0.4333"), `${label}: the historic value is not in the body`);
     assertEquals(JSON.parse(text).entries[0].context.score_at_removal, { value: null, version: "claim-confidence-mean-v1" }, label);
   }
+});
+
+Deno.test("tombstone reads: the attempts of a pre-fix bar are masked in the SQL every tombstone answer uses (note, outcome), and a candidate list leaves such a tombstone out", async () => {
+  let sql = "";
+  const db: Db = { query: <T>(q: string) => { sql = q; return Promise.resolve([] as T[]); }, tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db) };
+  await tombstoneById(db, "66666666-6666-4666-8666-666666666666");
+  assert(sql.includes(historicBarSql("t")), "the attempts select carries the historic-bar condition");
+  assert(sql.includes(`THEN '${HISTORIC_BAR_NOTE}'`) && /THEN 'refused' ELSE a\.outcome/.test(sql), "note and outcome are replaced for such a tombstone");
+  assert(/a\.path <> 'query'/.test(sql), "a user's own query-path note is left alone");
+  assert(!/at removal/.test(HISTORIC_BAR_NOTE) && !/\d/.test(HISTORIC_BAR_NOTE), "the fixed text names no number");
+  const cl = Deno.readTextFileSync(new URL("./repo/cleanup.ts", import.meta.url));
+  assert(cl.includes('NOT ${historicBarSql("t")}'), "the reopen-candidates read excludes such a tombstone");
 });

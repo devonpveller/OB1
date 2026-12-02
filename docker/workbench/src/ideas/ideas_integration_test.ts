@@ -790,9 +790,9 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
     assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "score", by: "tester" })).status, 200);
     const read = async (who: Record<string, string>) => {
       const r = await call("GET", `/workbench/contract/references/${src}`, undefined, who);
-      assertEquals(r.status, 200, r.text);
+      assertEquals(r.status, 200, `references status ${r.status}`);
       const t = await call("GET", `/workbench/contract/trail?source_id=${src}&limit=50`, undefined, who);
-      assertEquals(t.status, 200, t.text);
+      assertEquals(t.status, 200, `trail status ${t.status}`);
       const sup = (t.json.entries as any[]).find((e) => e.kind === "suppressed");
       return [r.json.state_detail.context.score_at_removal, sup.context.score_at_removal];
     };
@@ -801,21 +801,24 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
   };
   const lo = await run(0.05), hi = await run(0.95);
   for (const r of [lo, hi]) {
-    assertEquals(r.stored.version, "claim-confidence-mean-v2");
-    assert(Math.abs(Number(r.stored.value) - 0.6) < 1e-6, `the stored mean is over the two shared claims only: ${JSON.stringify(r.stored)}`);
+    assert(r.stored.version === "claim-confidence-mean-v2", `the stored label is v2 -> ${r.stored.version === "claim-confidence-mean-v2"}`);
+    assert(Math.abs(Number(r.stored.value) - 0.6) < 1e-6, `the stored mean is the two shared claims only (0.6000) -> ${Number(r.stored.value).toFixed(4)}`);
   }
-  assertEquals(lo.seen, hi.seen, "what B, the lane and A read does not change with the private claim's confidence");
-  for (const w of ["B", "lane", "A"] as const) for (const x of lo.seen[w]) assertEquals(x, lo.stored, `${w} reads the shared-only snapshot`);
+  const vals = (x: Record<string, any[]>) => Object.entries(x).map(([w, a]) => `${w}:${a.map((v) => Number(v.value).toFixed(4)).join("/")}`).join(" ");
+  assert(JSON.stringify(lo.seen) === JSON.stringify(hi.seen), `what B, the lane and A read is the same for private 0.05 and 0.95 -> false (lo ${vals(lo.seen)} | hi ${vals(hi.seen)})`);
+  for (const w of ["B", "lane", "A"] as const) {
+    for (const x of lo.seen[w]) assert(JSON.stringify(x) === JSON.stringify(lo.stored), `${w} reads the stored shared-only snapshot -> false (${Number(x.value).toFixed(4)})`);
+  }
   // the erase path copies the same value onto the tombstone
   const sev = await call("POST", `/workbench/contract/sources/${lo.src}/sever`, { all: true });
-  assertEquals(sev.status, 200, sev.text);
+  assertEquals(sev.status, 200, `sever status ${sev.status}`);
   const er = await call("POST", `/workbench/contract/sources/${lo.src}/erase`, { reason_type: "debunked", eraser: { kind: "user", user: "t" } });
-  assertEquals(er.status, 200, er.text);
-  assert(Math.abs(Number(er.json.tombstone.confidence) - 0.6) < 1e-6, `the tombstone carries the shared-only mean: ${er.text}`);
+  assertEquals(er.status, 200, `erase status ${er.status}`);
+  assert(Math.abs(Number(er.json.tombstone.confidence) - 0.6) < 1e-6, `the tombstone carries the shared-only mean (0.6000) -> ${Number(er.json.tombstone.confidence).toFixed(4)}`);
   // a row written before the fix (version v1, a mean that counted the private claim): null for B, the lane and A, on both reads
   await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', '{"value":0.4333,"version":"claim-confidence-mean-v1"}'::jsonb) WHERE id = $1`, [hi.src]);
   for (const who of [B, {}, A]) {
-    for (const x of await hi.read(who)) assertEquals(x, { value: null, version: "claim-confidence-mean-v1" }, "a historic score is masked");
+    for (const x of await hi.read(who)) assert(x.value === null && x.version === "claim-confidence-mean-v1", `a historic score reads null -> ${x.value === null} (value ${x.value})`);
   }
 });
 
@@ -842,6 +845,7 @@ t("I16d (rw-trail-score-shared round 2): a pre-fix (v1) tombstone's confidence r
   assertEquals(has(adm.text), "none", "the admission answer carries no historic number");
   assertEquals(adm.json.outcome, "refused", "a historic bar is not computable: refused, no compare");
   assertEquals(adm.json.admits, false);
+  assert(String(adm.json.reason).includes("pre-fix"), "the refusal names the pre-fix score, not a missing confidence");
   for (const [who, h] of [["B", B], ["lane", {}], ["A", A]] as const) {
     const tb = await call("GET", `/workbench/contract/tombstones/${v1.tid}`, undefined, h);
     assertEquals(tb.status, 200, `${who} tombstone ${tb.status}`);
@@ -855,6 +859,44 @@ t("I16d (rw-trail-score-shared round 2): a pre-fix (v1) tombstone's confidence r
   const a2 = await call("POST", `/workbench/contract/admission`, { url: v2.url, path: "watch", candidate: { content: `revised ${rnd()}` } }, B);
   assertEquals(a2.status, 200, `v2 admission ${a2.status}`);
   assertEquals(a2.json.outcome, "candidate", "a v2 bar is compared and clears: a candidate");
+});
+
+t("I16e (rw-trail-score-shared review 1): attempts stored BEFORE the fix on a pre-fix (v1) bar tombstone - number, reason and the old yes/no outcome - read masked at read time for B, the lane and A, on the tombstone, the answer that embeds it and the reopen candidates", async () => {
+  const has = (s: string) => (s.match(/0\.4333\d*/) ?? ["none"])[0];
+  const url = `https://example.org/tp/i16e/${rnd()}?score=high`;
+  const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type, url) VALUES ($1, $2, 'manual', $3) RETURNING id::text AS id`,
+    [`I16eSource${rnd()}`, `i16e body ${rnd()}`, url]))[0].id;
+  assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "i16e", by: "tester" })).status, 200);
+  await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', '{"value":0.4333,"version":"claim-confidence-mean-v1"}'::jsonb) WHERE id = $1`, [src]);
+  await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
+  const er = await call("POST", `/workbench/contract/sources/${src}/erase`, { reason_type: "credibility", eraser: { kind: "user", user: "t" } });
+  assertEquals(er.status, 200, `erase status ${er.status}`);
+  const tid = er.json.tombstone.id as string;
+  // what the pre-fix admission stored: the raw bar in the note and detail.reason, and the bar's yes/no as the outcome
+  const reason = "now 0.9 > 0.4333 at removal and >= floor; user-erased: awaits the operator";
+  await sql(`INSERT INTO public.source_tombstone_attempts (tombstone_id, path, outcome, session_id, note, detail) VALUES ($1, 'watch', 'candidate', NULL, $2, $3::jsonb)`,
+    [tid, reason, JSON.stringify({ reason, score: { value: 0.9 } })]);
+  // a user's own note on the query path is not the bar's and stays
+  await sql(`INSERT INTO public.source_tombstone_attempts (tombstone_id, path, outcome, session_id, note) VALUES ($1, 'query', 'note_appended', NULL, 'user note 77')`, [tid]);
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.source_tombstone_attempts WHERE tombstone_id = $1 AND note LIKE '%0.4333%'`, [tid]))[0].n, 1, "the planted pre-fix attempt carries the number");
+  for (const [who, h] of [["B", B], ["lane", {}], ["A", A]] as const) {
+    const tb = await call("GET", `/workbench/contract/tombstones/${tid}`, undefined, h);
+    assertEquals(tb.status, 200, `${who} tombstone status ${tb.status}`);
+    assertEquals(has(tb.text), "none", `${who}: the tombstone carries no historic number`);
+    const att = tb.json.attempts as any[];
+    const watch = att.find((a) => a.path === "watch");
+    assert(!!watch && watch.outcome === "refused", `${who}: the pre-fix attempt's outcome reads refused, not candidate -> ${!!watch && watch.outcome === "refused"}`);
+    assert(att.some((a) => a.path === "query" && a.note === "user note 77"), `${who}: the query-path note is untouched`);
+    const rf = await call("GET", `/workbench/contract/references/${src}`, undefined, h);
+    assertEquals(has(rf.text), "none", `${who}: the reference carries no historic number`);
+    const rc = await call("GET", `/workbench/contract/cleanup/reopen-candidates?limit=500`, undefined, h);
+    assertEquals(rc.status, 200, `${who} candidates status ${rc.status}`);
+    assertEquals(has(rc.text), "none", `${who}: the reopen candidates carry no historic number`);
+    assert(!((rc.json.candidates ?? []) as any[]).some((c) => c.tombstone?.id === tid), `${who}: the pre-fix bar tombstone is no candidate`);
+  }
+  // the answer that embeds the tombstone (a fresh admission) carries the masked attempts too
+  const adm = await call("POST", `/workbench/contract/admission`, { url, path: "watch", candidate: { content: `revised ${rnd()}` } }, B);
+  assertEquals(has(adm.text), "none", "the admission answer carries no historic number");
 });
 
 t("I17 (rw-report-isolation): a non-idea research report is still a shared source, exactly as before - every user follows its claims to it", async () => {
