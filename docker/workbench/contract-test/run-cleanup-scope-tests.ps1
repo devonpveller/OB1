@@ -291,6 +291,8 @@ try {
   $lines = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' })
   $okLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. ok') }).Count -ge 1 }
   $failLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. FAILED') }).Count -ge 1 }
+  # -RedCases 'M1,M2' narrows the expected failures (a base nearer this tree, e.g. -BaseSha a56e6241, fails only the cases its code still gets wrong)
+  if ($RedCases) { $redCases = @($RedCases -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
   if ($Red) {
     $notRed = @($redCases | Where-Object { -not (& $failLine $_) })
     Check ($notRed.Count -eq 0) "RED: every case that must fail on the base FAILED ($($redCases.Count - $notRed.Count) of $($redCases.Count)$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
