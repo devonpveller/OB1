@@ -1,13 +1,13 @@
 # run-cleanup-scope-tests.ps1 - the disposable lab run for rwr-cleanup-counts-scoped: GET contract/cleanup/sources
 # counts only the caller's own private dependence (two users), then the two-user isolation sweep over every
 # route the app registers. Copied from run-trust-tests.ps1 (same lab shim); -Red runs THIS tree's test against
-# images built from -BaseSha (1be7f14a: slot 780's run-steer tree plus V4 round 2's test-only fixes, before this item): the case must FAIL there.
+# images built from -BaseSha (75f11cfa: rw-research-run-steer's final tested tree, before this item): the case must FAIL there.
 #
 #   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-cleanup-scope-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red]
 #
 # -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16);
 # -Evidence must be absent or empty. -Red runs THIS tree's tests against a workbench and viewer built from
-# -BaseSha (1be7f14a, the tree before this item): the two-identity case must FAIL there.
+# -BaseSha (75f11cfa, run-steer's final tree, before this item): the two-identity case must FAIL there.
 #
 # The same lab shim as run-workspace-tests.ps1 (copied): it REFUSES a published port, a network other than
 # this run's, a network that is not --internal or not on the pinned subnet, macvlan / ipvlan, any 192.168.x
@@ -36,7 +36,7 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
-  [string]$BaseSha = '1be7f14a',
+  [string]$BaseSha = '75f11cfa',
   [switch]$Red,
   [string]$RedCases = '',
   [switch]$SkipSweep,
