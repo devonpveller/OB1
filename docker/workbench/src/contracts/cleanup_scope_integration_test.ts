@@ -470,6 +470,7 @@ Deno.test({ name: "P 500 listed sources, ~3000 jobs, 1500 sessions: the listing 
     const t0 = performance.now();
     const r = await call(who, "GET", LIST);
     times[who] = Math.round(performance.now() - t0);
+    console.log(`P: ${who === A ? "A" : "B"}'s GET cleanup/sources?limit=500 over ${N} listed sources, ${N * 2 + 2000} jobs: ${times[who]} ms`);
     assertEquals(r.status, 200, r.text);
     const rows = r.json.sources.filter((x: any) => String(x.url ?? "").includes(`/perf/${tag}/`));
     assertEquals(rows.length, N, "every perf source is listed");

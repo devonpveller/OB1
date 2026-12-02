@@ -279,7 +279,7 @@ try {
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/contracts/cleanup_scope_integration_test.ts')
   $clean = ($o -replace '\[[0-9;]*m', '')
-  Save 'cleanup-scope.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|^error|AssertionError|Values are not equal|actual|expected|B private|counts after B|\[Diff\]|^\s+[-+] ' } | Select-Object -First 140) -join "`n")
+  Save 'cleanup-scope.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|^error|AssertionError|Values are not equal|actual|expected|B private|counts after B|^P: |\[Diff\]|^\s+[-+] ' } | Select-Object -First 140) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   # review 1 (F5): the green check names EVERY case and counts them; the red check names every case that must fail on the base.
