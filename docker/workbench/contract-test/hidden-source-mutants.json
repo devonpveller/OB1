@@ -578,5 +578,35 @@
         "replace": "[\"source_id\", \"lifecycle\", \"state\", \"score\", \"family\"],\n    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by"
       }
     ]
+  },
+  {
+    "name": "M55 R4/F1: a hidden giver is counted in a visible user source's corroboration",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($2::boolean OR (gs.id IS NOT NULL",
+        "replace": "AND (TRUE OR (gs.id IS NOT NULL"
+      }
+    ]
+  },
+  {
+    "name": "M56 R4: a hidden dossier's claims are kept in produced.claims",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "WHERE $5::boolean OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id",
+        "replace": "WHERE TRUE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
+      }
+    ]
+  },
+  {
+    "name": "M57 R4/F1 class: quality() lists a cut-loose giver to a non-admin",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "const noHid = (a: string) => seesHiddenSources(who) ? \"\" : `AND ${a}.unlinked_at IS NULL`;",
+        "replace": "const noHid = (_a: string) => \"\";"
+      }
+    ]
   }
 ]

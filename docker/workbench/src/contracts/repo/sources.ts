@@ -371,6 +371,9 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
        FROM k LEFT JOIN LATERAL public.source_credibility($1::uuid) sc ON TRUE`,
     [id, typeof cred?.claim_kind === "string" ? cred.claim_kind : null, mf],
   );
+  // rw-hidden-source-reads (attempt 4, F1 class): a cut-loose (unlinked) source is hidden like a suppressed one; neither lends
+  // a non-admin's answer a giver, a contradictor or a co-grounder (the suppressed ones were already left out for everyone)
+  const noHid = (a: string) => seesHiddenSources(who) ? "" : `AND ${a}.unlinked_at IS NULL`;
   const corroborated = await db.query<QSourceRow>(
     `SELECT g.id AS source_id, g.title, g.url, gc.family,
             CASE sc.strength WHEN 'strong' THEN 'strong corroboration (entailment ' || sc.verdict || ')'
@@ -382,7 +385,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
                                  AND lc.metadata @> $2::jsonb AND ${claimVisibleTo("lc", "$3")}) THEN sc.claim_text
                  ELSE NULL END AS claim
        FROM public.source_corroborations sc
-       JOIN public.sources g ON g.id = sc.from_source_id AND g.retraction_committed_at IS NULL
+       JOIN public.sources g ON g.id = sc.from_source_id AND g.retraction_committed_at IS NULL ${noHid("g")}
             AND ($2::jsonb IS NULL OR g.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(g.id) gc ON TRUE
       WHERE sc.to_source_id = $1::uuid
@@ -391,7 +394,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
        FROM public.claim_sources mine
        JOIN public.claim_sources other ON other.claim_id = mine.claim_id AND other.source_id <> mine.source_id
             AND other.edge_type IN ('states', 'corroborates')
-       JOIN public.sources o ON o.id = other.source_id AND o.retraction_committed_at IS NULL
+       JOIN public.sources o ON o.id = other.source_id AND o.retraction_committed_at IS NULL ${noHid("o")}
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        JOIN public.claims cl ON cl.id = mine.claim_id AND cl.status = 'active'
             AND ($2::jsonb IS NULL OR cl.metadata @> $2::jsonb) AND ${claimVisibleTo("cl", "$3")}
@@ -407,7 +410,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             AND ($2::jsonb IS NULL OR cl.metadata @> $2::jsonb) AND ${claimVisibleTo("cl", "$3")}
        JOIN public.claim_sources against ON against.claim_id = mine.claim_id AND against.edge_type = 'contradicts'
             AND against.source_id IS NOT NULL AND against.source_id <> mine.source_id
-       JOIN public.sources o ON o.id = against.source_id AND o.retraction_committed_at IS NULL
+       JOIN public.sources o ON o.id = against.source_id AND o.retraction_committed_at IS NULL ${noHid("o")}
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type <> 'contradicts'
@@ -420,7 +423,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
        JOIN public.claims other ON other.id = cc.parent_claim_id AND other.status = 'active'
             AND ($2::jsonb IS NULL OR other.metadata @> $2::jsonb) AND ${claimVisibleTo("other", "$3")}
        JOIN public.claim_sources theirs ON theirs.claim_id = other.id AND theirs.edge_type <> 'contradicts' AND theirs.source_id IS NOT NULL
-       JOIN public.sources o ON o.id = theirs.source_id AND o.retraction_committed_at IS NULL AND o.id <> $1::uuid
+       JOIN public.sources o ON o.id = theirs.source_id AND o.retraction_committed_at IS NULL ${noHid("o")} AND o.id <> $1::uuid
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type <> 'contradicts'`,

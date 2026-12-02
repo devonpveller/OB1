@@ -106,7 +106,7 @@ async function producedOf(db: Db, sessionIds: string[], dossierId: string | null
   if (!seeHidden) sources.splice(0, sources.length, ...hiddenLast(sources, (r) => isHiddenLifecycle(r.lifecycle), (r) => r.id));
   const claims = await db.query<{ id: string; text: string; confidence: number }>(
     `SELECT x.id, x.text, x.confidence FROM (
-       SELECT c.id, c.text, c.confidence
+       SELECT c.id, c.text, c.confidence, c.synthesis_id
          FROM public.claims c
         WHERE c.synthesis_id IN (SELECT ss.source_id FROM public.session_sources ss
                                   JOIN public.sources s ON s.id = ss.source_id AND s.content_type = 'research_synthesis'
@@ -117,8 +117,12 @@ async function producedOf(db: Db, sessionIds: string[], dossierId: string | null
            OR c.id IN (SELECT pc.claim_id FROM public.research_private_report_claims pc
                          JOIN public.research_private_reports p ON p.id = pc.report_id
                         WHERE p.idea_id = $3::uuid AND p.owner_sub = $4)
-     ) x ORDER BY x.text LIMIT 200`,
-    [sessionIds, dossierId, ideaId, owner],
+     ) x
+      -- rw-hidden-source-reads (attempt 4, coordinator decision): the claims of a hidden dossier or synthesis go with it
+      WHERE $5::boolean OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id
+              AND public.source_lifecycle_state(y.retraction_committed_at, y.unlinked_at) IN ('suppressed', 'unlinked', 'erased'))
+      ORDER BY x.text LIMIT 200`,
+    [sessionIds, dossierId, ideaId, owner, seeHidden],
   );
   // rw-private-report-claims (slot 570): the claims drawn from the idea's private reports live in the owner's store;
   // the owner-checked read gives the owner theirs and nobody else anything. Read on its own (round 2, tester F2): when
@@ -175,14 +179,19 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
        LEFT JOIN LATERAL (
          SELECT count(DISTINCT sc.from_source_id) AS givers, sum(sc.amount) AS amount
            FROM public.source_corroborations sc
+           -- rw-hidden-source-reads (attempt 4, F1): a hidden giver (suppressed, cut loose, erased) lends a non-admin's
+           -- figure nothing; an admin keeps the full count
+           LEFT JOIN public.sources gs ON gs.id = sc.from_source_id
           WHERE sc.to_source_id = rus.source_id
+            AND ($2::boolean OR (gs.id IS NOT NULL
+                 AND public.source_lifecycle_state(gs.retraction_committed_at, gs.unlinked_at) NOT IN ('suppressed', 'unlinked', 'erased')))
             AND (sc.from_source_id IN (SELECT ss.source_id FROM public.session_sources ss
                                          JOIN public.research_jobs j ON j.session_id = ss.session_id WHERE j.refinery_id = $1)
                  OR sc.from_source_id IN (SELECT x.source_id FROM public.refinery_user_sources x WHERE x.refinery_id = $1))
        ) c ON s.id IS NOT NULL
       WHERE rus.refinery_id = $1
       ORDER BY rus.added_at`,
-    [refineryId],
+    [refineryId, seesHiddenSources(viewerIn)],
   );
   const ids = rows.map((r) => r.source_id);
   // review RV1: an admission recorded by ANOTHER user's research tree is withheld (FOREIGN_JOB, the leads() rule of

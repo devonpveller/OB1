@@ -814,6 +814,59 @@ t("R3 an idea's refinery: a hidden user source reaches a non-admin as ids and st
   await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[Z.id, G.id, DOS.id, VIS.id]]).catch(() => {});
 });
 
+// ── round 4 (re-test 4, F1): a hidden contributor lends a visible row's aggregate nothing; a hidden dossier's claims go with it ────
+t("R4 aggregates: a hidden giver (suppressed or cut loose) is not counted in a visible user source's corroboration, nor listed by quality(); a hidden dossier's claims are not produced.claims", async () => {
+  const V = mkPlan("AVIS"), Z = mkPlan("AZSUP"), U = mkPlan("AUCUT"), W = mkPlan("AWVIS"), DOS = mkPlan("ADOS"), VD = mkPlan("AVDOS");
+  for (const p of [V, Z, U, W, DOS, VD]) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [[V.id, Z.id, U.id, W.id, DOS.id, VD.id]]);
+  const idea = uuid(), idea2 = uuid(), K1 = uuid(), K2 = uuid();
+  const K1T = `AKCLAIM hidden dossier ${R}`, K2T = `AKCLAIM visible dossier ${R}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6)`, [K1, K1T, DOS.id, K2, K2T, VD.id]);
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R4 idea', 's', 'researched', 1, $2, $2, $3), ($4, 'R4 idea two', 's', 'researched', 1, $2, $2, $5)`, [idea, SUB.b, DOS.id, idea2, VD.id]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3), ($1, $4, 'active', $3), ($1, $5, 'active', $3), ($1, $6, 'active', $3)`, [idea, V.id, SUB.b, Z.id, U.id, W.id]);
+  for (const [g, amt] of [[Z, 0.2], [U, 0.3], [W, 0.1]] as const) {
+    await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'weak', $3, 'c', 'general_theory', 'supports', 'd15 weights v1 paper p1')`, [g.id, V.id, amt]);
+  }
+  const B = CALLERS[1];
+  const vRow = async (c: Caller) => {
+    const r = await ask(c, "GET", `${C}/ideas/${idea}`);
+    assertEquals(r.status, 200, `${c.name}: ${r.text}`);
+    return { r, v: (r.json.refinery.user_sources as any[]).find((u) => u.source_id === V.id) };
+  };
+  const before = await vRow(B);
+  assertEquals([before.v.corroboration.givers, Math.round(before.v.corroboration.amount * 100)], [3, 60], `all three givers count while visible: ${JSON.stringify(before.v)}`);
+  assert(before.r.json.produced.claims.some((k: any) => k.id === K1), "the dossier's claim is produced while the dossier is visible");
+  const qb = await ask(B, "GET", `${C}/sources/${V.id}/quality`);
+  assertEquals((qb.json.corroborated_by as any[]).map((x) => x.source_id).sort(), [Z.id, U.id, W.id].sort(), "all three givers are listed while visible");
+  await suppress(Z);
+  await suppress(U);
+  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [U.id]);
+  await suppress(DOS);
+  for (const c of [CALLERS[1], CALLERS[2], CALLERS[3]]) {
+    const { r, v } = await vRow(c);
+    assertEquals([v.corroboration.givers, Math.round(v.corroboration.amount * 100)], [1, 10], `${c.name}: only the visible giver counts: ${JSON.stringify(v)}`);
+    assertEquals((r.json.produced.claims as any[]).filter((k) => k.id === K1 || k.text === K1T), [], `${c.name}: a hidden dossier's claims go with it`);
+    assert(!r.text.includes(K1T), `${c.name} reads the hidden dossier's claim text`);
+    const q = await ask(c, "GET", `${C}/sources/${V.id}/quality`);
+    assertEquals((q.json.corroborated_by as any[]).map((x) => x.source_id), [W.id], `${c.name}: quality lists only the visible giver`);
+    for (const m of [Z.title, Z.url, U.title, U.url]) assert(!q.text.includes(m) && !r.text.includes(m), `${c.name} reads ${m}`);
+  }
+  // the admin reads the full view: the cut-loose giver is still listed by quality (a suppressed one never is: its credit is withdrawn for everyone)
+  const aq = await ask(CALLERS[6], "GET", `${C}/sources/${V.id}/quality`);
+  assert((aq.json.corroborated_by as any[]).some((x) => x.source_id === U.id), `an admin sees the cut-loose giver: ${aq.text.slice(0, 300)}`);
+  // the control: a visible dossier's claims stay
+  const c2 = await ask(B, "GET", `${C}/ideas/${idea2}`);
+  assert((c2.json.produced.claims as any[]).some((k) => k.id === K2), "a visible dossier's claims are produced (the control)");
+  await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]);
+  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = $1`, [V.id]);
+  await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[K1, K2]]).catch(() => {});
+  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[DOS.id, VD.id]]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [[V, Z, U, W, DOS, VD].map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[V.id, Z.id, U.id, W.id, DOS.id, VD.id]]).catch(() => {});
+});
+
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────
 t("teardown: the planted rows are removed", async () => {
   const ids = [SUP, CUT, ERA, ACTIVE].map((p) => p.id);

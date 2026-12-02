@@ -160,6 +160,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
             (SELECT GREATEST(count(DISTINCT e.source_id) - 1, 0)::int
                FROM public.claim_sources e JOIN public.sources es ON es.id = e.source_id
               WHERE e.claim_id = c.id AND e.edge_type IN ('states', 'corroborates') AND es.retraction_committed_at IS NULL
+                AND ($9::boolean OR es.unlinked_at IS NULL)
                 AND ($6::jsonb IS NULL OR es.metadata @> $6::jsonb)) AS corroborations,
             -- P3b: contradicted by something NEWER than the claim - an active claim (round 2, D3: a retracted one no
             -- longer counts, as a suppressed source does not), or a (non-suppressed) source
@@ -169,7 +170,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
                      WHERE x.claim_id = c.id AND x.edge_type = 'contradicts'
                        AND ((n.id IS NOT NULL AND n.status = 'active' AND n.created_at > c.created_at AND ($6::jsonb IS NULL OR n.metadata @> $6::jsonb)
                             AND ${claimVisibleTo("n", "$8")})
-                         OR (xs.id IS NOT NULL AND xs.retraction_committed_at IS NULL AND xs.created_at > c.created_at
+                         OR (xs.id IS NOT NULL AND xs.retraction_committed_at IS NULL AND ($9::boolean OR xs.unlinked_at IS NULL) AND xs.created_at > c.created_at
                              AND ($6::jsonb IS NULL OR xs.metadata @> $6::jsonb)))) AS contradicted_by_newer,
             -- rwr-research-sources (slot 750): grounded only in community sources / two independent communities state
             -- it. Over EVERY edge, so under a metadata filter (a scoped caller) they are null, never a fact about
@@ -189,7 +190,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
         AND ${claimVisibleTo("c", "$8")}
       ORDER BY c.confidence DESC, c.created_at DESC
       LIMIT $7`,
-    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null],
+    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null, !!q.seeHidden],
   );
   // rw-p3b-trust2 (review B1): research_jobs carry no metadata, so under a filter the verdict is null - no
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)
