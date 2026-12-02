@@ -135,6 +135,11 @@ async function treeResults(db: Db, rootId: string, sub: string): Promise<JobResu
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// rw-hidden-source-reads: a run's source whose link is a hidden or erased source's keeps its stages; its link is "" and its title null (the reducer)
+export function maskRunSources<T extends { url: string }>(sources: T[], hidden: Set<string>): T[] {
+  return sources.map((s) => reduceIfHidden(s, hidden.has(s.url), false, ["stages"], { url: "" }));
+}
+
 /** One run: its tree, each node with its sources and the shared claims its result reused. Null = not the caller's. */
 export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string, owui: string) {
   const run = await ownRun(db, who, id);
@@ -184,7 +189,7 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
   // entry and its stages, the link and title are blank for everyone else (the run's owner included)
   if (!seesHiddenSources(who)) {
     const hid = await hiddenSourceUrls(db, nodes.flatMap((n) => n.sources.map((s) => s.url)));
-    if (hid.size) for (const n of nodes) n.sources = n.sources.map((s) => reduceIfHidden(s, hid.has(s.url), false, ["stages"], { url: "" }));
+    if (hid.size) for (const n of nodes) n.sources = maskRunSources(n.sources, hid);
   }
   return {
     run, can_act: c.card.can_act, running: c.card.state === "loading", next_steering_point: c.card.next_steering_point, nodes,

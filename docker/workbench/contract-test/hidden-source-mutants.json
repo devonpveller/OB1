@@ -534,7 +534,7 @@
     "edits": [
       {
         "file": "contracts/repo/research_runs.ts",
-        "find": "reduceIfHidden(s, hid.has(s.url), false, [\"stages\"]",
+        "find": "reduceIfHidden(s, hidden.has(s.url), false, [\"stages\"]",
         "replace": "reduceIfHidden(s, false, false, [\"stages\"]"
       }
     ]

@@ -4,6 +4,7 @@ import {
   HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, reducedStateDetail, reduceReference, reduceTombstone, seesHiddenSources, stripNaming,
 } from "./logic/hidden.ts";
 import { hiddenLast } from "./repo/ideas.ts";
+import { maskRunSources } from "./repo/research_runs.ts";
 
 const user = (over: Record<string, unknown> = {}) => ({ sub: "u1", actor: "u1", name: "u", key: "u1", kind: "user", admin: false, impersonating: null, ...over });
 
@@ -92,4 +93,14 @@ Deno.test("reduceReference: a hidden source's revision numbers and its record's 
   // an active source is left as it was
   const active = { ...hidden, state: "active", lifecycle: "active", state_detail: {} };
   assertEquals(reduceReference(active), active);
+});
+
+Deno.test("maskRunSources: a research run's source whose link is a hidden source's keeps its stages and loses its link and title", () => {
+  const rows: { url: string; title: string | null; stages: string[] }[] = [
+    { url: "https://hidden.example/a", title: "Secret title", stages: ["lead", "admitted"] },
+    { url: "https://open.example/b", title: "Open title", stages: ["lead"] },
+  ];
+  const out = maskRunSources(rows, new Set(["https://hidden.example/a"]));
+  assertEquals(out[0], { url: "", title: null, stages: ["lead", "admitted"] });
+  assertEquals(out[1], rows[1], "a visible source is left as it was");
 });
