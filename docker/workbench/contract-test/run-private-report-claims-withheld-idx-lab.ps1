@@ -20,8 +20,8 @@
 #       insert with the build running against the control run without it; the index is valid
 #   [5] (-DerivedGuardInit) slot 667 applied on top: its function body hash is the same with and without 668, its check says OK
 #   [6] slot 669 (the cost change to own_text_shows) on that stress state: the answers digest identical to [3]'s, every other function
-#       and table byte-identical, the heavy and the party case within max(2 x 570's, 570's + 5 ms) of 570's store-only check measured on the
-#       same data (or at least 20x lower than 660's), the checks OK; the revert puts 660's function back byte for byte; a 669 again
+#       and table byte-identical, the party case within max(2 x 570's, 570's + 5 ms) of 570's store-only check measured on the
+#       same data (party case) and the heavy case at a median of 3 calls <= 25.65 ms absolute, the checks OK; the revert puts 660's function back byte for byte; a 669 again
 param(
   [string]$Id = 'wt-rw-withheld-archive-idx',
   [string]$Subnet = '',
@@ -425,9 +425,9 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
   Write-Host "    heavy: 669 $($tC -join ' ') | 570 $($t570h -join ' ') | 660 $($tB -join ' ')"
   Write-Host "    party: 669 $($tP -join ' ') | 570 $($t570p -join ' ')"
   $mC = Median $tC; $m570 = Median $t570h; $mP = Median $tP; $mP570 = Median $t570p
-  $bound = [Math]::Max(2 * $m570, $m570 + 5); $boundP = [Math]::Max(2 * $mP570, $mP570 + 5)
-  # the operator's target (2026-12-01): 25.65 ms = run 7's 660 median (513 ms) / 20; 660's own median moves +-15% between runs (418-513 ms over runs 7-9), so a run-relative 20x alone flakes
-  Check ($mC -le $bound -or $mC -le ($mB / 20) -or $mC -le 25.65) "COST, heavy case (party to $partyN): 669 median $mC ms; bound max(2 x 570's $m570, 570's + 5) = $bound ms, or 660's $mB / 20 = $([math]::Round($mB / 20, 2)) ms, or the operator's 25.65 ms; measured $([math]::Round($mB / [math]::Max($mC, 0.01), 1))x lower than 660's"
+  $boundP = [Math]::Max(2 * $mP570, $mP570 + 5)
+  # the heavy-case bar (anchor, amended 2026-12-01): the median of 3 calls at or below 25.65 ms, an absolute figure (no ratio: 660's own median moves 418-513 ms between runs)
+  Check ($mC -le 25.65) "COST, heavy case (party to $partyN): 669 median of 3 calls $mC ms (bar: <= 25.65 ms absolute; 660's median on this run $mB ms, 570's store-only $m570 ms, for the record)"
   Check ($mP -le $boundP) "COST, party case (a background owner): 669 median $mP ms; bound $boundP ms (570's store-only $mP570 ms)"
   $c3 = Checks3; $c9 = Psql-Lines $check669 'check669.log'
   Check ($c3 -match 'check: OK' -and $c3 -match 'scope: OK' -and $c3 -match 'withheld: OK') 'the 570, 575 and 660 checks say OK with 669 applied'
