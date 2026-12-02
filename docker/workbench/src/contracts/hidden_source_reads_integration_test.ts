@@ -26,7 +26,9 @@ import { sources as legacySources } from "../routes/sources.ts";
 import { search as wikiSearch } from "../routes/search.ts";
 import { noteRefs } from "../routes/note-refs.ts";
 import { documentsRouter } from "../routes/documents.ts";
-import { ensureVaultRepo } from "../util/vault.ts";
+import { ensureVaultRepo, vaultCommitPath, vaultDelete, vaultWrite } from "../util/vault.ts";
+import { noteHistory } from "../routes/note-history.ts";
+import { grounding } from "../routes/grounding.ts";
 import { placeReference } from "./repo/references.ts";
 import { extractRows, listJobs } from "../intake/repo.ts";
 import { hiddenSourceUrls } from "./repo/sources.ts";
@@ -65,6 +67,8 @@ const front = db
     h.route("/workbench/search", wikiSearch);
     h.route("/workbench/graph", wikiGraph);
     h.route("/workbench/note-refs", noteRefs);
+    h.route("/workbench/note-history", noteHistory);
+    h.route("/workbench/grounding", grounding);
     h.route("/workbench/documents", documentsRouter({
       db, reg: new RegistryReader(db, 0), embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))),
       chunk: chunkText, research: null, refetch: null,
@@ -851,17 +855,100 @@ t("R4 aggregates: a hidden giver (suppressed or cut loose) is not counted in a v
     assertEquals((q.json.corroborated_by as any[]).map((x) => x.source_id), [W.id], `${c.name}: quality lists only the visible giver`);
     for (const m of [Z.title, Z.url, U.title, U.url]) assert(!q.text.includes(m) && !r.text.includes(m), `${c.name} reads ${m}`);
   }
+  // the admin acting as themselves, on their OWN idea (ideas are their owner's): the full view - every giver counts, the hidden dossier's claims are produced
+  const V3 = mkPlan("A3VIS"), Z3 = mkPlan("A3ZSUP"), DOS3 = mkPlan("A3DOS");
+  for (const p of [V3, Z3, DOS3]) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [[V3.id, Z3.id, DOS3.id]]);
+  const idea3 = uuid(), K3 = uuid();
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3)`, [K3, `A3CLAIM admin own ${R}`, DOS3.id]);
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R4 admin idea', 's', 'researched', 1, $2, $2, $3)`, [idea3, SUB.admin, DOS3.id]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3), ($1, $4, 'active', $3)`, [idea3, V3.id, SUB.admin, Z3.id]);
+  await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'weak', 0.2, 'c', 'general_theory', 'supports', 'd15 weights v1 paper p1')`, [Z3.id, V3.id]);
+  await suppress(Z3);
+  await suppress(DOS3);
+  const adm = await ask(CALLERS[6], "GET", `${C}/ideas/${idea3}`);
+  assertEquals(adm.status, 200, adm.text);
+  const av = (adm.json.refinery.user_sources as any[]).find((u) => u.source_id === V3.id);
+  assertEquals([av.corroboration.givers, Math.round(av.corroboration.amount * 100)], [1, 20], `an admin's count keeps the hidden giver: ${JSON.stringify(av)}`);
+  assert((adm.json.produced.claims as any[]).some((k) => k.id === K3), "an admin's produced.claims keeps the hidden dossier's claims");
+  const az = (adm.json.refinery.user_sources as any[]).find((u) => u.source_id === Z3.id);
+  assertEquals(az.title, Z3.title, "an admin reads a hidden user source's title");
   // the control: a visible dossier's claims stay
   const c2 = await ask(B, "GET", `${C}/ideas/${idea2}`);
   assert((c2.json.produced.claims as any[]).some((k) => k.id === K2), "a visible dossier's claims are produced (the control)");
-  await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]);
-  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = $1`, [V.id]);
-  await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
-  await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
-  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[K1, K2]]).catch(() => {});
-  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[DOS.id, VD.id]]);
-  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [[V, Z, U, W, DOS, VD].map((p) => OWNER(p.id))]);
-  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[V.id, Z.id, U.id, W.id, DOS.id, VD.id]]).catch(() => {});
+  await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2, idea3]]);
+  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = ANY($1::uuid[])`, [[V.id, V3.id]]);
+  await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2, idea3]]).catch(() => {});
+  await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2, idea3]]).catch(() => {});
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[K1, K2, K3]]).catch(() => {});
+  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[DOS.id, VD.id, DOS3.id]]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [[V, Z, U, W, DOS, VD, V3, Z3, DOS3].map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[V.id, Z.id, U.id, W.id, DOS.id, VD.id, V3.id, Z3.id, DOS3.id]]).catch(() => {});
+});
+
+// ── review 1, blocker: the vault leaf page of a hidden or erased source and its git history ──────────────────────
+t("N1 note-history: the leaf page file of a hidden or erased source (and its past versions) is a missing note to a non-admin, in every path form and letter case", async () => {
+  await ensureVaultRepo();
+  const leafText = (p: Planted, v: string) => `---
+title: ${p.title}
+url: ${p.url}
+---
+${v} ${p.exc} ${p.body}
+`;
+  const OLD = `LEAFOLDVERSION${R}`;
+  const planted: { p: Planted; rels: string[] }[] = [];
+  for (const p of [SUP, CUT, ERA]) planted.push({ p, rels: [`content/source/${p.id}.md`, ...(p === SUP ? [`source/${p.id}.md`] : [])] });
+  for (const { p, rels } of planted) {
+    for (const rel of rels) {
+      await vaultWrite(rel, leafText(p, OLD));
+      await vaultCommitPath(rel, `leaf ${rel} v1`);
+      await vaultWrite(rel, leafText(p, "LEAFNEWVERSION"));
+      await vaultCommitPath(rel, `leaf ${rel} v2`);
+    }
+  }
+  // the control: an active source's leaf is readable
+  const actRel = `content/source/${ACTIVE.id}.md`;
+  await vaultWrite(actRel, leafText(ACTIVE, OLD));
+  await vaultCommitPath(actRel, "leaf active");
+  const missing = await ask(CALLERS[1], "GET", `/workbench/note-history?path=${encodeURIComponent(`content/source/${uuid()}.md`)}`);
+  assertEquals(missing.status, 404, missing.text);
+  const forms = (rel: string) => [rel, rel.replace(/[0-9a-f]{8}-.*\.md$/, (m) => m.slice(0, -3).toUpperCase() + ".md"), rel.toUpperCase().replace(/\.MD$/, ".md"), `./${rel.replace("/", "//")}`, rel.replaceAll("/", "\\"), `/${rel}`];
+  for (const { p, rels } of planted) {
+    for (const rel of rels) {
+      for (const form of forms(rel)) {
+        for (const c of NON_ADMINS) {
+          const r = await ask(c, "GET", `/workbench/note-history?path=${encodeURIComponent(form)}`);
+          assertEquals([r.status, r.text], [404, missing.text], `${c.name} reads the leaf of a hidden source (${form}): ${r.text.slice(0, 200)}`);
+          assert(!r.text.includes(p.title) && !r.text.includes(OLD), `${c.name} reads the leaf text (${form})`);
+        }
+      }
+      // an admin acting as themselves keeps the full view: the file and its history
+      const a = await ask(CALLERS[6], "GET", `/workbench/note-history?path=${encodeURIComponent(rel)}`);
+      assertEquals(a.status, 200, `the admin reads the leaf ${rel}: ${a.text.slice(0, 200)}`);
+      assert(a.text.includes(p.title) && a.text.includes(OLD), "the admin reads the leaf and its history");
+    }
+  }
+  const ok = await ask(CALLERS[1], "GET", `/workbench/note-history?path=${encodeURIComponent(actRel)}`);
+  assertEquals(ok.status, 200, `an active source's leaf stays readable (the control): ${ok.text.slice(0, 200)}`);
+  assert(ok.text.includes(ACTIVE.title), "the active leaf's title is served");
+  for (const { rels } of planted) for (const rel of rels) await vaultDelete(rel);
+  await vaultDelete(actRel);
+});
+
+// ── review 1, finding 8: the grounding backlog does not count a hidden source's queued extraction ──────────────────
+t("G1 grounding: an entity's extraction backlog counts only an active source's queued extraction", async () => {
+  const ent = (await sql(`INSERT INTO public.entities (entity_type, canonical_name, normalized_name) VALUES ('topic', $1, $1) RETURNING id`, [`hs-ent-${R}`]))[0].id;
+  await sql(`INSERT INTO public.source_entities (source_id, entity_id) VALUES ($1, $3), ($2, $3)`, [SUP.id, ACTIVE.id, ent]);
+  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending')`, [SUP.id]);
+  const hidden = await ask(CALLERS[1], "GET", `/workbench/grounding/${ent}`);
+  assertEquals(hidden.status, 200, hidden.text);
+  assertEquals(hidden.json.extraction_backlog, 0, `a suppressed source's queued extraction is not a backlog: ${hidden.text}`);
+  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending')`, [ACTIVE.id]);
+  const act = await ask(CALLERS[1], "GET", `/workbench/grounding/${ent}`);
+  assertEquals(act.json.extraction_backlog, 1, `an active source's queued extraction is (the control): ${act.text}`);
+  await sql(`DELETE FROM public.source_extraction_queue WHERE source_id = ANY($1::uuid[])`, [[SUP.id, ACTIVE.id]]);
+  await sql(`DELETE FROM public.source_entities WHERE entity_id = $1`, [ent]);
+  await sql(`DELETE FROM public.entities WHERE id = $1`, [ent]);
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────

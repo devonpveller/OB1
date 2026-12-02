@@ -598,5 +598,85 @@
         "replace": "WHERE TRUE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
       }
     ]
+  },
+  {
+    "name": "M57 review 1: the leaf-page guard is not applied (note-history serves a hidden source's leaf file and history)",
+    "edits": [
+      {
+        "file": "documents/ownership.ts",
+        "find": "const leaf = p ? sourceLeafId(p) : null;",
+        "replace": "const leaf: string | null = null;"
+      }
+    ]
+  },
+  {
+    "name": "M58 review 1: the leaf-page guard also hides it from an admin",
+    "edits": [
+      {
+        "file": "documents/ownership.ts",
+        "find": "if (leaf && !seesHiddenSources(seamIdentity(c)) &&",
+        "replace": "if (leaf &&"
+      }
+    ]
+  },
+  {
+    "name": "M59 review 1: the admin's own idea loses a hidden dossier's claims",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "WHERE $5::boolean OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id",
+        "replace": "WHERE FALSE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
+      }
+    ]
+  },
+  {
+    "name": "M60 review 1: the admin's own idea loses a hidden giver from its count",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($2::boolean OR (gs.id IS NOT NULL",
+        "replace": "AND (FALSE OR (gs.id IS NOT NULL"
+      }
+    ]
+  },
+  {
+    "name": "M61 review 1: the grounding backlog counts a hidden source's queued extraction",
+    "edits": [
+      {
+        "file": "routes/grounding.ts",
+        "find": "JOIN public.sources hs ON hs.id = q.source_id AND hs.retraction_committed_at IS NULL",
+        "replace": "JOIN public.sources hs ON hs.id = q.source_id"
+      }
+    ]
+  },
+  {
+    "name": "M62 review 1: a trail context keeps every key (a deny-list again)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (CONTEXT_KEEP.has(k)) o[k] = reduceContext(x);",
+        "replace": "o[k] = reduceContext(x);"
+      }
+    ]
+  },
+  {
+    "name": "M63 review 1: the bibliography ordering is handed the hidden items (their titles rank them)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const ordered = await order(items.filter((t) => !hidden(t)));",
+        "replace": "const ordered = await order(items);"
+      }
+    ]
+  },
+  {
+    "name": "M64 review 1: the leaf id is matched case-sensitively",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "[0-9a-f]{12})\\.md$/i.exec(",
+        "replace": "[0-9a-f]{12})\\.md$/.exec("
+      }
+    ]
   }
 ]

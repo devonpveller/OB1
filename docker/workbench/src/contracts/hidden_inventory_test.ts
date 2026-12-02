@@ -20,7 +20,7 @@ const REDUCED: Record<string, string> = {
   "contracts/repo/sources.ts": "reference(), chunkContext(), quality(), tombstone reads: reduceReference / reduceTombstone / reducedStateDetail; hiddenSourceIds, hiddenSourceUrls",
   "contracts/repo/references.ts": "referenceById, holderReferences, diffCheck (maskHidden), noteRefsView, anyTarget (a hidden source is not a target): maskSourceRow / reduceIfHidden",
   "contracts/repo/source_reader.ts": "the reader's reduced answer: maskSourceRow",
-  "contracts/repo/knowledge.ts": "neighbours, search (hidden excluded), claims edges, timeline, trail, leads, sourceStates: reduceIfHidden, stripNaming, SQL filters",
+  "contracts/repo/knowledge.ts": "neighbours, search (hidden excluded), claims edges, timeline, trail, leads, sourceStates: reduceIfHidden, reduceContext, SQL filters",
   "contracts/repo/ideas.ts": "userSources, produced sources, dossier, document links, context graph: reduceIfHidden",
   "contracts/repo/cleanup.ts": "listSources, candidates: reduceIfHidden",
   "contracts/repo/cast.ts": "grounding labels, share preview: reduceIfHidden",
@@ -31,7 +31,7 @@ const REDUCED: Record<string, string> = {
   "intake/repo.ts": "extract and import rows: reduceIfHidden",
   "repositories/notebooks.ts": "active sources only (retraction_committed_at IS NULL)",
   "rooms/context.ts": "active sources only (retraction_committed_at IS NULL)",
-  "routes/grounding.ts": "active sources only (retraction_committed_at IS NULL)",
+  "routes/grounding.ts": "active sources only: every query, the extraction-queue backlog count included, joins sources with retraction_committed_at IS NULL",
   "routes/documents.ts": "the references panel: SQL mask of title and pinned revision, titles of listed rows",
   "routes/graph.ts": "wiki graph titles of a hidden leaf: seesHiddenSources",
   "routes/search.ts": "wiki search: hidden leaf pages are not hits",
@@ -96,4 +96,42 @@ Deno.test("maskSourceRow: every key is null unless named, and a field added late
   assertEquals(reduceIfHidden(row, false, false, ["id"]), row, "a visible source is returned as it was");
   assertEquals(reduceIfHidden(row, true, true, ["id"]), row, "an admin reads the row");
   assertEquals((reduceIfHidden(row, true, false, ["id"]) as Record<string, unknown>).brand_new_field, null);
+});
+
+// ── the VAULT reads (review 1, blocker): a source's leaf page is a file (source/<uuid>.md) with its title, link and text, and a git history of its
+// past versions. A route that reads a vault file by a caller's path reads it outside every table above, so it is inventoried here: every file that
+// reads the vault names how the path is scoped. The two routes that accept ANY vault .md path (export, note-history) are guarded by
+// ownedPathParam, which answers a hidden or erased source's leaf as a missing note to a non-admin.
+const VAULT_READS = /\bvault(?:Read|FileHistory|GitShow|FolderHistory)\b|\breadNote\(/;
+const VAULT: Record<string, string> = {
+  "documents/refinery.ts": "documents/ paths of the caller's own documents (ownedPath)",
+  "documents/repo.ts": "documents/ paths of the caller's own documents (ownedPath)",
+  "documents/seed.ts": "the caller's own seeded document",
+  "documents/versions.ts": "documents/ paths of the caller's own documents (ownedPath)",
+  "repositories/notes.ts": "every path is notes/-prefixed (notesRel); a note is not a source leaf",
+  "routes/documents.ts": "documents/ paths (ownedPath)",
+  "routes/export.ts": "ANY vault .md: ownedPathParam (the leaf guard) is mounted on the router",
+  "export/exporter.ts": "readNote(rel) is called with the path export.ts already passed through ownedPathParam",
+  "routes/note-history.ts": "ANY vault .md for the read-only history: ownedPathParam (the leaf guard) is mounted on the router",
+  "routes/notes.ts": "notes/-prefixed paths only (repo.readNote -> notesRel)",
+  "routes/note-refs.ts": "notes/*.md only (notePath)",
+  "util/changeslog.ts": "the notes/Changes log",
+  "util/vault.ts": "the primitives (no route)",
+};
+
+Deno.test("every file that reads the vault by a path is in the vault inventory, and the routes that take any .md path carry the leaf guard", async () => {
+  const root = new URL("../", import.meta.url);
+  const rootPath = decodeURIComponent(root.pathname).replace(/^\/([A-Za-z]:)/, "$1");
+  const found: string[] = [];
+  for (const f of await walk(root)) {
+    const p = decodeURIComponent(f).replace(/^\/([A-Za-z]:)/, "$1");
+    if (VAULT_READS.test(await Deno.readTextFile(p))) found.push(p.slice(rootPath.length));
+  }
+  assertEquals(found.filter((f) => !(f in VAULT)).sort(), [], "a file reads the vault by a path and is not in the vault inventory: say how its path is scoped (a source leaf page is a vault file)");
+  assertEquals(Object.keys(VAULT).filter((f) => !found.includes(f)).sort(), [], "a vault inventory entry names a file that no longer reads the vault (stale)");
+  const own = await Deno.readTextFile(rootPath + "documents/ownership.ts");
+  assert(/sourceLeafId/.test(own) && /hiddenSourceIds/.test(own) && /seesHiddenSources/.test(own), "ownedPathParam no longer carries the leaf guard");
+  for (const r of ["routes/export.ts", "routes/note-history.ts"]) {
+    assert(/\.use\("\*", ownedPathParam\(/.test(await Deno.readTextFile(rootPath + r)), `${r} must mount ownedPathParam (the leaf guard) on its router`);
+  }
 });

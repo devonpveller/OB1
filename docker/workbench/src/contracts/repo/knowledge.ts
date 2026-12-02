@@ -9,7 +9,7 @@ import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, stripNaming } from "../logic/hidden.ts";
+import { HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceContext } from "../logic/hidden.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -534,7 +534,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
     entries: rows.map((r) => {
       const lifecycle = r.lifecycle ?? "erased";
       return reduceIfHidden({ ...r, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
-        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: stripNaming(r.context) });
+        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceContext(r.context) });
     }),
     leads: await leads(db, sourceId, limit, who, seeHidden),
   };

@@ -608,6 +608,9 @@ Deno.test({
         assertEquals(f.state, "suppressed", JSON.stringify(f));
         // rw-hidden-source-reads (operator 2026-11-30): a service is not an admin, so the cloud door AND the local door read a hidden source as
         // its state and reason only: no context at all (no title, link, counts or removal score), and no source body
+        // (review 1, finding 10: this step can no longer reach the metadata-filter allow-list of a suppressed source's context - SCOPED_CONTEXT_KEYS in
+        // contracts/repo/sources.ts - because only an admin gets an unreduced answer and no door gives an admin a filter. That allow-list is
+        // tested where it still applies: hidden_test.ts, "sourceStateDetail under a metadata filter keeps only the source's own context keys".)
         assertEquals(f.state_detail.context, undefined, JSON.stringify(f.state_detail));
         assertEquals(typeof f.state_detail.reason, "string");
         assertEquals(f.source, null);

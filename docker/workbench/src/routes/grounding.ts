@@ -48,6 +48,8 @@ grounding.get("/:entityId", async (c) => {
     `SELECT count(*)::int AS n
        FROM public.source_extraction_queue q
        JOIN public.source_entities se ON se.source_id = q.source_id
+       -- rw-hidden-source-reads (review 1, finding 8): a hidden (suppressed, cut loose) or erased source's queued extraction is not counted
+       JOIN public.sources hs ON hs.id = q.source_id AND hs.retraction_committed_at IS NULL
       WHERE se.entity_id = $1 AND q.status IN ('pending','started')`,
     [entityId],
   ).catch(() => [{ n: 0 }]);

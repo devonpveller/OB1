@@ -1,10 +1,11 @@
 // deno test src/contracts/hidden_test.ts - rw-hidden-source-reads: who is an admin for the hidden-source read, and the one reduction.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, reducedStateDetail, reduceReference, reduceTombstone, seesHiddenSources, stripNaming,
+  HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, reducedStateDetail, reduceReference, reduceTombstone, seesHiddenSources, reduceContext, sourceLeafId, orderHiddenLast,
 } from "./logic/hidden.ts";
 import { hiddenLast } from "./repo/ideas.ts";
 import { maskRunSources } from "./repo/research_runs.ts";
+import { sourceStateDetail } from "./repo/sources.ts";
 
 const user = (over: Record<string, unknown> = {}) => ({ sub: "u1", actor: "u1", name: "u", key: "u1", kind: "user", admin: false, impersonating: null, ...over });
 
@@ -40,11 +41,22 @@ Deno.test("reducedStateDetail keeps the reason and drops the context", () => {
   assertEquals(reducedStateDetail(undefined, "unlinked"), {});
 });
 
-Deno.test("stripNaming removes title, url, excerpt, text and domain at any depth and keeps the rest", () => {
+Deno.test("reduceContext is a keep-list: only the named keys survive, at any depth; a key nobody named is dropped", () => {
   assertEquals(
-    stripNaming({ title: "T", url: "U", suppressed_by: "x", notebooks: 2, nested: { url: "U2", n: 1, list: [{ title: "T2", k: 1 }] } }),
-    { suppressed_by: "x", notebooks: 2, nested: { n: 1, list: [{ k: 1 }] } },
+    reduceContext({ title: "T", url: "U", suppressed_by: "x", notebooks: 2, brand_new_key: "leak", score_at_removal: { value: 0.5, version: "v1", excerpt: "E" }, nested: { url: "U2", n: 1 } }),
+    { suppressed_by: "x", notebooks: 2, score_at_removal: { value: 0.5, version: "v1" } },
   );
+  assertEquals(reduceContext([{ kind: "chunk", ref: "r", title: "T" }]), [{ kind: "chunk", ref: "r" }]);
+});
+
+Deno.test("sourceLeafId reads a vault path as a source leaf whatever its form or letter case", () => {
+  const id = "0123abcd-4567-89ab-cdef-0123456789ab";
+  for (const p of [`content/source/${id}.md`, `source/${id}.md`, `./content//source/${id}.md`, "content\\source\\" + id + ".md", `Content/SOURCE/${id.toUpperCase()}.md`, `/content/source/${id}.md`]) {
+    assertEquals(sourceLeafId(p), id, p);
+  }
+  for (const p of [`content/source/${id}.txt`, `content/sources/${id}.md`, `notes/${id}.md`, `content/source/${id}/x.md`, `content/source/nope.md`, `source.md`, ""]) {
+    assertEquals(sourceLeafId(p), null, p);
+  }
 });
 
 Deno.test("reduceReference: a hidden source loses source, context and quote; an active one is returned as it was", () => {
@@ -103,4 +115,23 @@ Deno.test("maskRunSources: a research run's source whose link is a hidden source
   const out = maskRunSources(rows, new Set(["https://hidden.example/a"]));
   assertEquals(out[0], { url: "", title: null, stages: ["lead", "admitted"] });
   assertEquals(out[1], rows[1], "a visible source is left as it was");
+});
+
+// review 1, finding 10: the cloud-scope e2e step N4 no longer reaches the metadata-filter allow-list of a suppressed source's context (a service
+// is not an admin, so no door asks an unreduced answer under a filter); this keeps the allow-list tested where it still applies.
+Deno.test("sourceStateDetail under a metadata filter keeps only the source's own context keys (an allow-list: a key a later snapshot gains is dropped)", () => {
+  const s = {
+    lifecycle: "suppressed", suppression_reason: "r", retracted_by: "x", retraction_committed_at: null, metadata: {}, staged_retract: false,
+    suppression_context: { title: "T", url: "U", suppressed_by: "op", suppressed_at: "t", notebooks: 3, citing_pages: 2, score_at_removal: { value: 1 }, brand_new_key: "x" },
+  } as unknown as Parameters<typeof sourceStateDetail>[0];
+  assertEquals(sourceStateDetail(s, { share: "cloud" }), { reason: "r", context: { title: "T", url: "U", suppressed_by: "op", suppressed_at: "t" } });
+  assertEquals((sourceStateDetail(s, null).context as Record<string, unknown>).notebooks, 3);
+});
+
+Deno.test("orderHiddenLast: the ordering is handed the visible items only, and the hidden ones follow in id order (a hidden title gives no rank)", async () => {
+  const items = [{ id: "z", title: "Alpha", h: true }, { id: "b", title: "Beta", h: false }, { id: "a", title: "Aardvark", h: true }, { id: "c", title: "Gamma", h: false }];
+  let handed: string[] = [];
+  const out = await orderHiddenLast(items, (x) => x.h, (x) => x.id, (v) => { handed = v.map((x) => x.id); return Promise.resolve([...v].sort((p, q) => (p.title < q.title ? -1 : 1))); });
+  assertEquals(handed, ["b", "c"]);
+  assertEquals(out.map((x) => x.id), ["b", "c", "a", "z"]);
 });

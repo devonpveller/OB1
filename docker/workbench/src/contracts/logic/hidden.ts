@@ -58,14 +58,38 @@ export function reduceIfHidden<T extends object>(row: T, hidden: boolean, seeHid
   return (hidden && !seeHidden ? maskSourceRow(row, keep, fixed) : row) as T;
 }
 
-// the keys of a stored context that name the source (its title, link, text): dropped wherever they are nested
-const NAMING = new Set(["title", "url", "excerpt", "content", "text", "domain", "snippet"]);
-export function stripNaming<T>(v: T): unknown {
-  if (Array.isArray(v)) return v.map(stripNaming);
+// rw-hidden-source-reads (review 1, blocker): a source's leaf page in the vault is `source/<uuid>.md` (under the vault root, or
+// `content/source/<uuid>.md`): its file carries the title, link and text, and its git history every earlier version. The id a vault
+// path names as a leaf, lower-cased (a path is matched whatever its letter case, its `./` and `//` and backslashes), else null.
+export function sourceLeafId(path: string): string | null {
+  const parts = String(path).replace(/\\/g, "/").split("/").filter((p) => p.length > 0 && p !== ".");
+  if (parts.length < 2 || parts[parts.length - 2].toLowerCase() !== "source") return null;
+  const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.md$/i.exec(parts[parts.length - 1]);
+  return m ? m[1].toLowerCase() : null;
+}
+
+// review 1, finding 5: a bibliography ordered by title or author must not place a hidden source's row where its real title sorts (that gives its
+// alphabetical rank away). The ordering is handed the visible items only; the hidden ones follow, in a neutral order (their id).
+export async function orderHiddenLast<T>(items: T[], hidden: (t: T) => boolean, idOf: (t: T) => string, order: (visible: T[]) => Promise<T[]>): Promise<T[]> {
+  const ordered = await order(items.filter((t) => !hidden(t)));
+  const tail = items.filter(hidden).sort((a, b) => (idOf(a) < idOf(b) ? -1 : idOf(a) > idOf(b) ? 1 : 0));
+  return [...ordered, ...tail];
+}
+
+// the keys of a stored context or trail detail that a non-admin reads of a hidden source (review 1, finding 6: a KEEP-list, so a key added to the
+// suppression snapshot later reaches nobody by default): who and when it was hidden, the counts, why, and the event's own bookkeeping.
+// Everything else - the title, link, text, any new key - is dropped, at any depth.
+const CONTEXT_KEEP = new Set([
+  "suppressed_by", "suppressed_at", "retracted_by", "notebooks", "citing_pages", "score_at_removal", "value", "version",
+  "reason", "reason_type", "note", "from", "to", "door", "blocking", "kind", "ref", "claims", "pages",
+  "tombstone_id", "source_id", "contesting", "path", "outcome", "batch_run_id", "eraser_kind",
+]);
+export function reduceContext<T>(v: T): unknown {
+  if (Array.isArray(v)) return v.map(reduceContext);
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      if (!NAMING.has(k)) o[k] = stripNaming(x);
+      if (CONTEXT_KEEP.has(k)) o[k] = reduceContext(x);
     }
     return o;
   }
