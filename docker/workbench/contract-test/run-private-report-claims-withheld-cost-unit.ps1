@@ -19,9 +19,13 @@
 #       M5 the early-exit threshold off by one, M6 the ASCII path without the ASCII test (the answers differ: the DIGEST catches them)
 #   [4] revert: 660's function back byte for byte (source, ACL, definer, comment), the digest and the counts are [1]'s, the check
 #       FAILS; again: the same; with 660 reverted first: 570's function back
+#   [6] (when -DerivedGuardDir holds slot 667) 667's own probe file prc-derived-guard-unit.sql, UNEDITED, on this stub (with its research_jobs /
+#       research_handbacks, 570's derived guard and its trigger): slot 667 applied on 660 + 669, the probe's answers, then 669 reverted and the
+#       probe again: the identical key / answer set, and the GREEN expectations of 667's own unit runner
 #   [5] heavy case (informational): 1000 withheld ASCII claims, 1000 with an entity, ms per call under 660's and 669's
 # Exit 0 = every check passed. Counts and digests only - never a claim's text.
 param(
+  [string]$DerivedGuardDir = 'D:\Open WebUI\ai-stack\.claude\worktrees\wt-rw-570-derived-q\OB1\docker',   # slot 667's docker dir (its init and probe file are read, never edited)
   [string]$Id = 'wt-rw-withheld-archive-idx',
   [string]$Evidence = '',
   [string]$PgImage = 'postgres:16'
@@ -113,15 +117,17 @@ $ref = $own660.Replace('private_report_claims_own_text_shows(', 'lab_own_ref(')
 $stub = @"
 CREATE ROLE prcc_app NOLOGIN;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO prcc_app;
-CREATE TABLE public.research_private_reports (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_sub TEXT);
+CREATE TABLE public.research_private_reports (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_sub TEXT, idea_id UUID);
 CREATE TABLE public.research_private_report_claims (report_id UUID NOT NULL, claim_id UUID NOT NULL, PRIMARY KEY (report_id, claim_id));
-CREATE TABLE public.inlet_private_claims (id UUID PRIMARY KEY, text TEXT, inlet_owner_sub TEXT);
+CREATE TABLE public.inlet_private_claims (id UUID PRIMARY KEY, text TEXT, inlet_owner_sub TEXT, confidence REAL NOT NULL DEFAULT 0);
+CREATE TABLE public.research_jobs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), query TEXT, anchor TEXT, request_kind TEXT);
+CREATE TABLE public.research_handbacks (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_sub TEXT NOT NULL, job_id UUID REFERENCES public.research_jobs(id) ON DELETE SET NULL, state TEXT NOT NULL);
 CREATE TABLE public.private_report_claims_archive (id BIGSERIAL PRIMARY KEY, batch UUID NOT NULL, tbl TEXT NOT NULL, action TEXT NOT NULL, ref TEXT,
     row_data JSONB NOT NULL, archived_at TIMESTAMPTZ NOT NULL DEFAULT now(), restored_at TIMESTAMPTZ);
 CREATE TABLE public.wiki_pages (slug TEXT PRIMARY KEY, page_class TEXT, title TEXT, body TEXT);
 CREATE FUNCTION public.wiki_guard_mark_withheld() RETURNS VOID LANGUAGE sql AS 'SELECT NULL::void';
 "@
-foreach ($n in 'private_report_claim_norm', 'private_report_claim_subject_ok', 'private_report_claims_caller_ok', 'private_report_claims_reader_ok', 'private_report_claims_page_shows', 'private_report_claims_own_text_shows') {
+foreach ($n in 'private_report_claim_norm', 'private_report_claim_subject_ok', 'private_report_claims_caller_ok', 'private_report_claims_reader_ok', 'private_report_claims_page_shows', 'private_report_claims_own_text_shows', 'trg_private_report_claims_derived_guard') {
   $stub += "`n" + (Get-Fn $s570 $n) + "`n"
 }
 foreach ($n in 'private_report_claims_person_note', 'trg_private_report_claims_wiki_guard', 'private_report_claims_note_refused') {
@@ -129,6 +135,7 @@ foreach ($n in 'private_report_claims_person_note', 'trg_private_report_claims_w
 }
 $stub += "`nDO `$d`$ DECLARE f regprocedure; BEGIN FOR f IN SELECT p.oid::regprocedure FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace LOOP EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, prcc_app', f); END LOOP; END `$d`$;`n"
 $stub += "`nCREATE TRIGGER trg_private_report_claims_wiki_guard BEFORE INSERT OR UPDATE ON public.wiki_pages FOR EACH ROW EXECUTE FUNCTION public.trg_private_report_claims_wiki_guard();`n"
+$stub += "CREATE TRIGGER trg_private_report_claims_derived_guard BEFORE INSERT OR UPDATE OF job_id, owner_sub ON public.research_handbacks FOR EACH ROW EXECUTE FUNCTION public.trg_private_report_claims_derived_guard();`n"
 
 # the expectations of the call counts (the probe's measurements)
 # 660 normalises the page inline per row too (a non-materialised CTE): 3 calls per row; no rows, no page norm
@@ -249,6 +256,30 @@ try {
   Check ($r.rc -eq 0 -and (State) -eq $st570) '660 reverted first, then 669: 570''s function (the store only) is back byte for byte'
   $r = Psql-Text $i660 'init-660-restore'; $r = Psql-Text $i669 'init-669-restore'
   Check ((State) -eq $st669) '660 and 669 re-applied'
+
+  Write-Host '[6] slot 667''s probe file (unedited) on this stub, with and without 669'
+  $d667 = Join-Path $DerivedGuardDir 'init-private-report-claims-derived-guard.sql'
+  $p667 = Join-Path (Join-Path $DerivedGuardDir 'workbench\contract-test') 'prc-derived-guard-unit.sql'
+  if (-not ((Test-Path $d667) -and (Test-Path $p667))) { Write-Host '    (skipped: slot 667 not found under -DerivedGuardDir)' } else {
+    function Probe667([string]$tag) {
+      $r = Psql-Text (ReadLf $p667) "probe667-$tag"
+      $h = @{}; foreach ($l in ($r.out -split "`n")) { if ($l -match '^([a-z0-9_]+)=(.*)$') { $h[$Matches[1]] = $Matches[2].Trim() } }
+      return $h
+    }
+    $r = Psql-Text $i669 'init-669-for-667'
+    $r = Psql-Text (ReadLf $d667) 'init-667'
+    Check ($r.rc -eq 0) "slot 667 applies on 660 + 669 (exit $($r.rc))"
+    $q1 = Probe667 'with-669'
+    $r = Psql-Text $r669 'revert-669-for-667'
+    $q0 = Probe667 'without-669'
+    $dd = @(($q0.Keys + $q1.Keys) | Sort-Object -Unique | Where-Object { "$($q0[$_])" -ne "$($q1[$_])" })
+    Check ($q0.Count -ge 20 -and $dd.Count -eq 0) "667's probe file: $($q1.Count) probes, the identical RED/GREEN set with and without 669$(if ($dd.Count) { ': ' + ($dd -join ',') })"
+    $want667 = @{ a_s_question = '23514'; a_s_anchor = '23514'; a_s_split = '23514'; b_s_question = '23514'; b_s_anchor = '23514'; c_s_question = 'accepted'; c_s_anchor = 'accepted'; a_nobody = 'accepted'; a_restored = 'accepted'; a_k_question = '23514'; b_k_question = 'accepted'; a_s_nonderived = 'accepted'; upd_job_a_s = '23514'; upd_job_c_s = 'accepted'; upd_owner_to_a = '23514' }
+    $bad = @($want667.Keys | Where-Object { "$($q1[$_])" -ne "$($want667[$_])" })
+    Check ($bad.Count -eq 0) "with 669 the probe gives 667's GREEN expectations (A and B refused for the withheld sentence, C accepted, a restored claim accepted)$(if ($bad.Count) { ': ' + ($bad -join ',') })"
+    $r = Psql-Text $i669 'init-669-after-667'
+    Check ((State) -eq $st669) '669 re-applied'
+  }
 
   Write-Host '[5] heavy case (informational; the lab measures it on the real chain)'
 

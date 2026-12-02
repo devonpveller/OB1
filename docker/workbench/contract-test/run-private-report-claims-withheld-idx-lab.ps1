@@ -21,8 +21,7 @@
 #   [5] (-DerivedGuardInit) slot 667 applied on top: its function body hash is the same with and without 668, its check says OK
 #   [6] slot 669 (the cost change to own_text_shows) on that stress state: the answers digest identical to [3]'s, every other function
 #       and table byte-identical, the heavy and the party case within max(2 x 570's, 570's + 5 ms) of 570's store-only check measured on the
-#       same data (or at least 20x lower than 660's), the checks OK, (with -DerivedGuardInit) 667's probe file gives the identical
-#       key / answer set with and without 669; the revert puts 660's function back byte for byte; a 669 again
+#       same data (or at least 20x lower than 660's), the checks OK; the revert puts 660's function back byte for byte; a 669 again
 param(
   [string]$Id = 'wt-rw-withheld-archive-idx',
   [string]$Subnet = '',
@@ -433,23 +432,8 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
   Check ($c3 -match 'check: OK' -and $c3 -match 'scope: OK' -and $c3 -match 'withheld: OK') 'the 570, 575 and 660 checks say OK with 669 applied'
   Check ($c9 -match 'withheld-cost: OK') '669''s check says OK'
   Check ((Psql-Lines $check668 '') -match 'withheld-idx: OK') '668''s check says OK'
-  if ($DerivedGuardInit -and (Test-Path $DerivedGuardInit)) {
-    $dp = Join-Path $ct 'prc-derived-guard-probe-lab.sql'   # a copy of 667's probe file with research_key on its plant (667's own file is not edited)
-    if (Test-Path $dp) {
-      function Derived-Probe([string]$tag) {
-        $r = Psql-File $dp "667 probe $tag"
-        $h = @{}; foreach ($l in ($r.out -split "`n")) { if ($l -match '^([a-z0-9_]+)=(.*)$') { $h[$Matches[1]] = $Matches[2].Trim() } }
-        Save "probe667-$tag.txt" $r.out
-        return $h
-      }
-      $d1 = Derived-Probe 'with-669'
-      $null = Psql-File $rev669 '669 revert for the 667 probe'
-      $d0 = Derived-Probe 'without-669'
-      $null = Psql-File $init669 '669 again after the 667 probe'
-      $dd = @(($d0.Keys + $d1.Keys) | Sort-Object -Unique | Where-Object { "$($d0[$_])" -ne "$($d1[$_])" })
-      Check ($d0.Count -ge 60 -and $dd.Count -eq 0) "667's probe file: $($d1.Count) probes, the identical RED/GREEN set with and without 669$(if ($dd.Count) { ': ' + ($dd -join ',') })"
-    } else { Fail "prc-derived-guard-probe-lab.sql (the copy of 667's probe file) not found" }
-  } else { Write-Host '    (667 probe: skipped, no -DerivedGuardInit)' }
+  # (667's probe file is a stub-schema fixture - its plant leaves out the real chain's NOT NULL columns and foreign keys - so it is not run here;
+  #  run-private-report-claims-withheld-cost-unit.ps1 phase [6] runs it, unedited, on a stub with 669 and without)
   # revert
   $r = Psql-File $rev669 '669 revert'
   Check ($r.rc -eq 0 -and (Q $srcQ) -eq $src660 -and (Q $hashQ) -eq $hFull) '669''s revert: 660''s function back byte for byte (source, ACL, definer, config, comment); no table or function moved'
