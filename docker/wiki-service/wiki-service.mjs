@@ -61,7 +61,7 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 import { isRegenerable } from "file:///recipes/_shared/page-classes.mjs";
 // rw-wiki-hidden-source round 3: a bounded retry of failed entities.
 import { planRetry, watchGate } from "./lib/retry-backoff.mjs";
-import { readStateFile, writeStateFile } from "./lib/state-file.mjs";
+import { readStateFile, writeStateFile, readStateWithdrawingOnFailure } from "./lib/state-file.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
 import { sweepHiddenSourceLeaves, hiddenIdsQuery, hiddenPrelude, hiddenSinceQuery, entitiesOfSourcesQuery, withdrawEntityPages, withdrawSlugPages, mergeWithdrawn, pendingWithdrawn, WITHDRAWN_FILE } from "./lib/hidden-leaves.mjs";
@@ -949,6 +949,33 @@ function outageNotifier() {
   return outage;
 }
 
+// the hidden-source prelude with this service's readers and withdrawers (used by compile() and, with an epoch baseline, when the
+// state file is unreadable)
+function runHiddenPrelude(sinceIso) {
+  return hiddenPrelude({
+      sinceIso,
+      fetchHiddenSince: (iso) => obFetchAll(hiddenSinceQuery(iso)),
+      fetchEntityIds: (list) => obFetch("GET", entitiesOfSourcesQuery(list)),
+      // the page of an entity that cites a newly hidden source is withdrawn (file + row) BEFORE the recipe regenerates it
+      // (round 3, fail closed): a failed regeneration leaves the pending screen, never the old page with the hidden title
+      withdraw: (ids) => withdrawEntityPages({
+        ids,
+        fetchEntities: (list) => obFetch("GET", `entities?select=id,canonical_name,entity_type,metadata&id=in.(${list.join(",")})`),
+        slugifyEntity,
+        outDir: WIKI_OUT_DIR,
+        remove: (f) => rm(f, { force: true }),
+        deleteRows: deleteWikiPages,
+      }),
+      // round 5: every other compiler-owned page that names a newly hidden source (the notebook hub above all) is
+      // withdrawn the same way and ledgered, so the retry fires until it is back
+      fetchRows: (q) => obFetch("GET", q),
+      isRegenerable,
+      withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWikiPages }),
+      record: (items) => recordWithdrawn(items),
+      log: (m) => console.log(`[wiki-service] ${m}`),
+    });
+}
+
 async function compile(reason) {
   if (running) return { skipped: true, reason: "compile already in progress" };
   running = true;
@@ -963,7 +990,8 @@ async function compile(reason) {
     await commitNoteEdits();
     // Pull the user's note commits first (evolving repo; no wipe/force).
     const pull = await gitPullRebase();
-    const state = await readState();
+    // an unreadable state file withdraws every hidden source's pages first, then fails the compile (round 6, coordinator)
+    const state = await readStateWithdrawingOnFailure({ read: readState, prelude: runHiddenPrelude, log: (m) => console.error(`[wiki-service] ${m}`) });
     const prevIso = state.last_compile_iso || null;
     const prevCommit = state.last_commit || null;
 
@@ -997,28 +1025,7 @@ async function compile(reason) {
     // the compile here - no recipe run, no full-rebuild fallback, the watermark is not written - so the next tick retries
     // (through the backoff in the change watch). A full rebuild, when needed, runs only after this read succeeded and the
     // pages were withdrawn.
-    const hiddenInfo = { hiddenCiting: await hiddenPrelude({
-      sinceIso: prevIso,
-      fetchHiddenSince: (iso) => obFetchAll(hiddenSinceQuery(iso)),
-      fetchEntityIds: (list) => obFetch("GET", entitiesOfSourcesQuery(list)),
-      // the page of an entity that cites a newly hidden source is withdrawn (file + row) BEFORE the recipe regenerates it
-      // (round 3, fail closed): a failed regeneration leaves the pending screen, never the old page with the hidden title
-      withdraw: (ids) => withdrawEntityPages({
-        ids,
-        fetchEntities: (list) => obFetch("GET", `entities?select=id,canonical_name,entity_type,metadata&id=in.(${list.join(",")})`),
-        slugifyEntity,
-        outDir: WIKI_OUT_DIR,
-        remove: (f) => rm(f, { force: true }),
-        deleteRows: deleteWikiPages,
-      }),
-      // round 5: every other compiler-owned page that names a newly hidden source (the notebook hub above all) is
-      // withdrawn the same way and ledgered, so the retry fires until it is back
-      fetchRows: (q) => obFetch("GET", q),
-      isRegenerable,
-      withdrawSlugs: (slugs) => withdrawSlugPages({ slugs, vaultRoot: WIKI_GIT_DIR, remove: (f) => rm(f, { force: true }), deleteRows: deleteWikiPages }),
-      record: (items) => recordWithdrawn(items),
-      log: (m) => console.log(`[wiki-service] ${m}`),
-    }) };
+    const hiddenInfo = { hiddenCiting: await runHiddenPrelude(prevIso) };
     const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);
     const fullRebuild = dirty === null || dirty.length > Number(BATCH_LIMIT);
     // Bounded backfill: drain the planned queue (LAST compile's manifest —

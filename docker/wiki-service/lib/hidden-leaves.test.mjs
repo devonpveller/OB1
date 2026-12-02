@@ -137,11 +137,11 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
 
 test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const pre = src.indexOf("await hiddenPrelude({");
+  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("await runHiddenPrelude(prevIso)");
   const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
   const run = src.indexOf('await pexec("node", args');
   const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
-  assert.ok(pre > 0 && wd > pre && dirty > wd && run > dirty, "prelude < withdraw < dirty set < recipe run");
+  assert.ok(fn > 0 && wd > fn && pre > wd && dirty > pre && run > dirty, "prelude (with its withdrawal) < dirty set < recipe run");
   const between = src.slice(pre - 400, pre);
   assert.ok(!/try\s*\{\s*$/.test(between.trimEnd()) && !/catch/.test(src.slice(pre, dirty)), "no catch between the prelude and the dirty set (no full-rebuild fallback)");
   assert.equal(src.split("entitiesCitingNewlyHidden").length - 1, 0, "the service reads the citing set only through hiddenPrelude");
@@ -275,8 +275,8 @@ test("round 5 ledger: an entry is retried until the page is back, and not for ev
 
 test("round 5 order: the page withdrawal is part of the prelude (before the dirty set and the recipe), the ledger feeds the watch, the compile logs what is left", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const pre = src.indexOf("await hiddenPrelude({"), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
-  assert.ok(pre > 0 && ws > pre && dirty > ws);
+  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("await runHiddenPrelude(prevIso)"), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
+  assert.ok(fn > 0 && ws > fn && pre > ws && dirty > pre);
   assert.ok(/pendingWithdrawnPages\(\)\)\.length/.test(src), "failedLedgerCount counts withdrawn pages still absent");
   assert.ok(/withdrawn page\(s\) not regenerated this compile/.test(src));
 });
@@ -334,4 +334,25 @@ test("round 6 (review c): the ledger carries the visible leaves a withdrawn hub 
   const keep = src.indexOf("for (const id of e.leaves || []) keptSources.add(", sweep);
   const del = src.indexOf("for (const [dir, kept, isSource] of [", sweep);
   assert.ok(sweep > 0 && keep > sweep && del > keep, "the pending hub's leaves join the kept set BEFORE the delete loop");
+});
+
+import { readStateWithdrawingOnFailure, EPOCH_ISO } from "./state-file.mjs";
+test("round 6 (coordinator): an unreadable state file withdraws EVERY hidden source's pages (epoch baseline) BEFORE the compile fails", async () => {
+  const events = [];
+  const boom = new Error("state file unreadable");
+  await assert.rejects(() => readStateWithdrawingOnFailure({ read: async () => { throw boom; }, prelude: async (iso) => { events.push(`prelude ${iso}`); }, log: (m) => events.push("log") }), (e) => e === boom);
+  assert.deepEqual(events, ["log", `prelude ${EPOCH_ISO}`], "the prelude ran with the epoch baseline, then the original error was thrown");
+  // a readable file: no withdrawal, state returned
+  events.length = 0;
+  assert.deepEqual(await readStateWithdrawingOnFailure({ read: async () => ({ a: 1 }), prelude: async () => { events.push("prelude"); } }), { a: 1 });
+  assert.deepEqual(events, []);
+  // the epoch baseline reads every hidden source and withdraws their leaf, citing entities and referencing pages
+  const withdrawn = [];
+  await hiddenPrelude({ sinceIso: EPOCH_ISO, fetchHiddenSince: async (iso) => { assert.equal(iso, EPOCH_ISO); return [{ id: uuid(1) }, { id: uuid(2) }]; }, fetchEntityIds: async () => [], withdraw: async () => 0,
+    fetchRows: async () => [{ slug: "content/notebooks/a/a", page_class: "note", frontmatter: {}, links: [] }], isRegenerable: regen, withdrawSlugs: async (s) => { withdrawn.push(...s); return s.length; } });
+  assert.ok(withdrawn.includes(`content/source/${uuid(1)}`) && withdrawn.includes(`content/source/${uuid(2)}`) && withdrawn.includes("content/notebooks/a/a"));
+  // a failing prelude also fails the compile (its own error wins)
+  await assert.rejects(() => readStateWithdrawingOnFailure({ read: async () => { throw boom; }, prelude: async () => { throw new Error("prelude failed"); } }), /prelude failed/);
+  const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
+  assert.ok(/readStateWithdrawingOnFailure\(\{ read: readState, prelude: runHiddenPrelude/.test(src), "compile() reads the state through it");
 });

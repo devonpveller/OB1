@@ -29,3 +29,21 @@ export async function writeStateFile(file, s) {
   await writeFile(tmp, JSON.stringify(s, null, 2) + "\n");
   await rename(tmp, file);
 }
+
+/**
+ * Read the watermark; when it is UNREADABLE, withdraw EVERYTHING hidden before failing (coordinator decision, round 6): run the
+ * hidden-source prelude with an epoch baseline - every source with a committed retraction, not only those since the last
+ * compile (cheap: the page read is a GIN containment) - and only THEN rethrow the read error, so the compile fails and the
+ * watch retries. A corrupt state file must never leave hidden content served with no bound. A failing prelude also fails the
+ * compile (its error is thrown; the unreadable-file error is logged with it).
+ */
+export const EPOCH_ISO = "1970-01-01T00:00:00.000Z";
+export async function readStateWithdrawingOnFailure({ read, prelude, log = () => {} }) {
+  try {
+    return await read();
+  } catch (e) {
+    log(`state file unreadable (${e?.message || e}); withdrawing every hidden source's pages before failing the compile`);
+    await prelude(EPOCH_ISO);
+    throw e;
+  }
+}
