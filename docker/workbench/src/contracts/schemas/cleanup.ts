@@ -176,7 +176,7 @@ export const CX = {
   candidates: {
     candidates: [{
       kind: "proposed_contesting",
-      tombstone: { id: FX.tombstoneAutomation, source_id: FX.sourceErased, url: FX.erasedUrl, title: "Erased fixture source", reason_type: "debunked", note: null, eraser_kind: "user", erased_by_you: true, erased_at: FX.at, confidence: 0.42, score_version: "claim-confidence-mean-v1" },
+      tombstone: { id: FX.tombstoneAutomation, source_id: FX.sourceErased, url: FX.erasedUrl, title: "Erased fixture source", reason_type: "debunked", note: null, eraser_kind: "user", erased_by_you: true, erased_at: FX.at, confidence: 0.42, score_version: "claim-confidence-mean-v2" },
       evidence: [{ path: "intake", outcome: "candidate", session_id: null, note: null, attempted_at: FX.at, reason: "re-scored 0.8 >= floor 0.5; user-erased: awaits the operator", score: { available: true, value: 0.8, floor: 0.5, version: "v2", reason: "scored" } }],
       dispute_preview: { criticism: { tombstone_id: FX.tombstoneAutomation, reason_type: "debunked", note: null, erased_at: FX.at }, score: { available: true, value: 0.8, floor: 0.5, version: "v2", reason: "scored" } },
     }],

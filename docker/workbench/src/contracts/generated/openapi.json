@@ -11284,7 +11284,7 @@
                         "title": "Suppressed fixture source",
                         "score_at_removal": {
                           "value": 0.6,
-                          "version": "claim-confidence-mean-v1"
+                          "version": "claim-confidence-mean-v2"
                         }
                       },
                       "at": "2026-10-17T12:00:00.000Z",
@@ -12384,7 +12384,7 @@
                     "suppressed_by": "dredd",
                     "score_at_removal": {
                       "value": null,
-                      "version": "claim-confidence-mean-v1"
+                      "version": "claim-confidence-mean-v2"
                     }
                   },
                   "rescored_claims": 0,
@@ -12619,7 +12619,7 @@
                     "eraser_run_id": null,
                     "eraser_user": "dredd",
                     "confidence": 0.6,
-                    "score_version": "claim-confidence-mean-v1",
+                    "score_version": "claim-confidence-mean-v2",
                     "fingerprint": "b7e223a6a50b173459c9111ada3dac1b6874113d671194471fff4cd7ca87a055",
                     "erased_at": "2026-10-17T12:00:00.000Z",
                     "lifted_at": null,
@@ -12759,7 +12759,7 @@
                   "eraser_run_id": "cleanup-run-fixture",
                   "eraser_user": null,
                   "confidence": 0.42,
-                  "score_version": "claim-confidence-mean-v1",
+                  "score_version": "claim-confidence-mean-v2",
                   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "erased_at": "2026-10-17T12:00:00.000Z",
                   "lifted_at": null,
@@ -13017,7 +13017,7 @@
                     "eraser_run_id": "cleanup-run-fixture",
                     "eraser_user": null,
                     "confidence": 0.42,
-                    "score_version": "claim-confidence-mean-v1",
+                    "score_version": "claim-confidence-mean-v2",
                     "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "erased_at": "2026-10-17T12:00:00.000Z",
                     "lifted_at": null,
@@ -17165,7 +17165,7 @@
                         "erased_by_you": true,
                         "erased_at": "2026-10-17T12:00:00.000Z",
                         "confidence": 0.42,
-                        "score_version": "claim-confidence-mean-v1"
+                        "score_version": "claim-confidence-mean-v2"
                       },
                       "evidence": [
                         {

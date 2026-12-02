@@ -165,7 +165,7 @@ export function sourceFamily(_contentType: string, metadata: Record<string, unkn
 export function tombstoneOut(t: TombstoneRow) {
   return {
     ...t,
-    confidence: t.confidence === null ? null : Number(t.confidence),
+    confidence: t.confidence === null ? null : maskHistoricConfidence(Number(t.confidence), t.score_version),
     attempts: Array.isArray(t.attempts) ? t.attempts : [],
   };
 }
@@ -239,11 +239,28 @@ export async function sourceReference(db: Db, s: SourceRow, version: number | nu
 // metadata) and averages the claims the source grounded (in and out of scope). Under a filter only
 // the source's own fields are kept - an ALLOW-LIST, so a key a later snapshot gains is dropped
 // (rw-p0-contract2 attempt 2, tester finding N4).
+// rw-trail-score-shared: SCORE_VERSION labels a score_at_removal that is a mean over shared claims only (lifecycle.ts suppress);
+// HISTORIC_SCORE_VERSION labels one written before that, which also counted private-only claims. It cannot be recomputed (the
+// suppression re-scored the claims), so every reader gets it as null - the owner too, and a source with no private claim too, so
+// null never says "a private claim sat here". The version label stays.
+export const SCORE_VERSION = "claim-confidence-mean-v2";
+export const HISTORIC_SCORE_VERSION = "claim-confidence-mean-v1";
+
+export function maskHistoricContext<T extends Record<string, unknown> | null>(ctx: T): T {
+  const sc = ctx?.score_at_removal as Record<string, unknown> | undefined;
+  if (!ctx || !sc || typeof sc !== "object" || sc.version !== HISTORIC_SCORE_VERSION) return ctx;
+  return { ...ctx, score_at_removal: { ...sc, value: null } };
+}
+
+export function maskHistoricConfidence(confidence: number | null, version: string | null): number | null {
+  return version === HISTORIC_SCORE_VERSION ? null : confidence;
+}
+
 const SCOPED_CONTEXT_KEYS = ["title", "url", "suppressed_by", "suppressed_at", "retracted_by", "committed_at"];
 
 export function sourceStateDetail(s: SourceRow, f: MetadataFilter = null): Record<string, unknown> {
   if (s.lifecycle === "suppressed" || s.lifecycle === "unlinked") {
-    const context: Record<string, unknown> = s.suppression_context ?? { retracted_by: s.retracted_by, committed_at: s.retraction_committed_at };
+    const context: Record<string, unknown> = maskHistoricContext(s.suppression_context) ?? { retracted_by: s.retracted_by, committed_at: s.retraction_committed_at };
     return {
       reason: s.suppression_reason ?? (s.metadata?.purged ? "purged (legacy, no reason recorded)" : "retracted (legacy, no reason recorded)"),
       context: f ? Object.fromEntries(Object.entries(context).filter(([k]) => SCOPED_CONTEXT_KEYS.includes(k))) : context,

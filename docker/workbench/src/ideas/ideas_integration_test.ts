@@ -767,6 +767,58 @@ t("I16b (rw-claim-actas-trail, F2): after a sever, /trail names no private claim
   }
 });
 
+t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims - it does not move when only a private-only claim's confidence does, for B, the lane, A, the trail, the tombstone; a pre-fix (v1) row is null for everyone", async () => {
+  const tag = rnd();
+  const ideaId = await captured(sub(A), `score idea ${tag}`);
+  const mk = { report: `ScReport${tag}`, title: `ScTitle${tag}`, prose: `ScProse${tag}`, key: `rk-sc-${tag}`, word: `scclaimword${tag}` };
+  const { ref: report } = await plantIdeaReport(sub(A), ideaId, mk);
+  const claim = async (text: string, conf: number, src: string) => {
+    const id = (await sql<{ id: string }>(`SELECT f.id::text AS id FROM public.find_or_create_claim($1, NULL, NULL, 'sourced', NULL, NULL, NULL, '{"claim_kind":"descriptive"}'::jsonb) f`, [text]))[0].id;
+    await sql(`SELECT public.link_claim_to_source($1::uuid, $2::uuid, 'states', 1.0)`, [id, src]);
+    await sql(`UPDATE public.claims SET confidence = $2 WHERE id = $1`, [id, conf]);
+    return id;
+  };
+  // one source: two shared claims (0.4, 0.8 -> mean 0.6) and one private-only claim whose confidence is the variable
+  const run = async (privConf: number) => {
+    const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type) VALUES ($1, $2, 'manual') RETURNING id::text AS id`,
+      [`ScSource${rnd()}`, `score source body ${rnd()}`]))[0].id;
+    await claim(`The ${mk.word} shared one ${rnd()} held.`, 0.4, src);
+    await claim(`The ${mk.word} shared two ${rnd()} held.`, 0.8, src);
+    const priv = await claim(`The ${mk.word} private ${rnd()} held.`, privConf, src);
+    await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [report, priv]);
+    assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.claim_sources WHERE source_id = $1`, [src]))[0].n, 3, "three edges on the source");
+    assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "score", by: "tester" })).status, 200);
+    const read = async (who: Record<string, string>) => {
+      const r = await call("GET", `/workbench/contract/references/${src}`, undefined, who);
+      assertEquals(r.status, 200, r.text);
+      const t = await call("GET", `/workbench/contract/trail?source_id=${src}&limit=50`, undefined, who);
+      assertEquals(t.status, 200, t.text);
+      const sup = (t.json.entries as any[]).find((e) => e.kind === "suppressed");
+      return [r.json.state_detail.context.score_at_removal, sup.context.score_at_removal];
+    };
+    return { src, stored: (await sql<{ v: any }>(`SELECT suppression_context -> 'score_at_removal' AS v FROM public.sources WHERE id = $1`, [src]))[0].v,
+      seen: { B: await read(B), lane: await read({}), A: await read(A) }, read };
+  };
+  const lo = await run(0.05), hi = await run(0.95);
+  for (const r of [lo, hi]) {
+    assertEquals(r.stored.version, "claim-confidence-mean-v2");
+    assert(Math.abs(Number(r.stored.value) - 0.6) < 1e-6, `the stored mean is over the two shared claims only: ${JSON.stringify(r.stored)}`);
+  }
+  assertEquals(lo.seen, hi.seen, "what B, the lane and A read does not change with the private claim's confidence");
+  for (const w of ["B", "lane", "A"] as const) for (const x of lo.seen[w]) assertEquals(x, lo.stored, `${w} reads the shared-only snapshot`);
+  // the erase path copies the same value onto the tombstone
+  const sev = await call("POST", `/workbench/contract/sources/${lo.src}/sever`, { all: true });
+  assertEquals(sev.status, 200, sev.text);
+  const er = await call("POST", `/workbench/contract/sources/${lo.src}/erase`, { reason_type: "debunked", eraser: { kind: "user", user: "t" } });
+  assertEquals(er.status, 200, er.text);
+  assert(Math.abs(Number(er.json.tombstone.confidence) - 0.6) < 1e-6, `the tombstone carries the shared-only mean: ${er.text}`);
+  // a row written before the fix (version v1, a mean that counted the private claim): null for B, the lane and A, on both reads
+  await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', '{"value":0.4333,"version":"claim-confidence-mean-v1"}'::jsonb) WHERE id = $1`, [hi.src]);
+  for (const who of [B, {}, A]) {
+    for (const x of await hi.read(who)) assertEquals(x, { value: null, version: "claim-confidence-mean-v1" }, "a historic score is masked");
+  }
+});
+
 t("I17 (rw-report-isolation): a non-idea research report is still a shared source, exactly as before - every user follows its claims to it", async () => {
   const tag = rnd();
   const job = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, finished_at) VALUES ('done', 'manual', 'shared research', now()) RETURNING id::text AS id`))[0].id;

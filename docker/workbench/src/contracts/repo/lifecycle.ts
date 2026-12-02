@@ -8,12 +8,12 @@ import { aggregateDependence, type DependenceRow, kindDefs } from "../logic/depe
 import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
-import { tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { SCORE_VERSION, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { ownsRef } from "./actions.ts";
-import { claimIdVisibleTo } from "./private_claims.ts";
+import { claimIdVisibleTo, claimNotPrivate } from "./private_claims.ts";
 
 export class Conflict extends Error {
   constructor(message: string, public detail: Record<string, unknown> = {}) {
@@ -131,6 +131,11 @@ async function settleUnlinked(db: Db, id: string, actor: string | null): Promise
   return { lifecycle: cur.lifecycle, blocking: b };
 }
 
+// rw-trail-score-shared: the snapshot is stored in suppression_context and shown to every reader (and the erase copies it to
+// the tombstone), so it is a mean over SHARED claims only (claimNotPrivate: a private-only claim of someone's idea report is
+// left out; a mixed claim is shared knowledge and stays in). A row written before this fix carries HISTORIC_SCORE_VERSION:
+// its mean also counted private-only claims and the claim confidences have moved since (the suppression re-scored them), so
+// it cannot be recomputed - sources.ts maskHistoricContext / maskHistoricTombstone nulls it for every reader, the owner included (no oracle).
 // Stage 1. The committed retraction IS the suppressed state, so every consumer that already
 // filters retraction_committed_at excludes it from that moment; claims it grounded are
 // re-scored now (claim_confidence ignores suppressed edges since 230-init-research-contract).
@@ -148,8 +153,8 @@ export async function suppress(db: Db, id: string, reason: string, by: string | 
           'citing_pages', (SELECT count(*) FROM public.source_dependence(s.id) d WHERE d.kind = 'citing_page'),
           'score_at_removal', jsonb_build_object(
               'value', (SELECT avg(c.confidence) FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-                         WHERE cs.source_id = s.id AND cs.edge_type <> 'contradicts'),
-              'version', 'claim-confidence-mean-v1')) AS ctx
+                         WHERE cs.source_id = s.id AND cs.edge_type <> 'contradicts' AND ${claimNotPrivate("c")}),
+              'version', '${SCORE_VERSION}')) AS ctx
          FROM public.sources s WHERE s.id = $1`,
       [id, by],
     ))[0].ctx;

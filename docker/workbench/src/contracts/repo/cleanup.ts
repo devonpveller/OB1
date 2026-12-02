@@ -19,6 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
+import { maskHistoricConfidence } from "./sources.ts";
 
 interface ListedRow {
   id: string;
@@ -246,7 +247,7 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
         tombstone: {
           id: r.id, source_id: r.source_id, url: r.url, title: r.title, reason_type: r.reason_type, note: r.note,
           eraser_kind: r.eraser_kind, erased_by_you: r.erased_by_you, erased_at: r.erased_at,
-          confidence: r.confidence === null ? null : Number(r.confidence), score_version: r.score_version,
+          confidence: r.confidence === null ? null : maskHistoricConfidence(Number(r.confidence), r.score_version), score_version: r.score_version,
         },
         evidence: c.evidence,
         dispute_preview: c.dispute_preview,
