@@ -66,6 +66,7 @@ function Pass([string]$m) { Write-Host "  PASS  $m"; $script:log += "PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:log += "FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 function Save([string]$name, [string]$text) { [System.IO.File]::WriteAllText((Join-Path $Evidence $name), $text, $utf8) }
+function ReadLf([string]$p) { return ([System.IO.File]::ReadAllText($p, $utf8)) -replace "`r`n", "`n" }
 
 # -- the lab docker shim (the 660 lab's rules; this lab builds nothing) ------------------------------------------------
 function Test-LabDockerArgs([string[]]$a) {
@@ -168,7 +169,7 @@ SELECT string_agg(t || '=' || h, ' ' ORDER BY t) FROM (
   UNION ALL SELECT 'private_claims', md5(coalesce(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id), '')) FROM public.inlet_private_claims x
   UNION ALL SELECT 'private_reports', md5(coalesce(string_agg(to_jsonb(x)::text, '|' ORDER BY x.id), '')) FROM public.research_private_reports x
   UNION ALL SELECT 'archive', md5(coalesce((SELECT string_agg(to_jsonb(a)::text, '|' ORDER BY a.id) FROM public.private_report_claims_archive a), ''))
-  UNION ALL SELECT 'functions', md5(coalesce((SELECT string_agg(p.proname || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' ORDER BY p.proname, p.oid) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%'), ''))
+  UNION ALL SELECT 'functions', md5(coalesce((SELECT string_agg(p.proname || md5(replace(p.prosrc, chr(13), '')) || coalesce(p.proacl::text, ''), '|' ORDER BY p.proname, p.oid) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%'), ''))
 ) s
 "@ -split "`r?`n") -join ' '
 $hashQ2 = $hashQ.Replace("WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%'", "WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'private_report_claim%' AND p.proname <> 'private_report_claims_own_text_shows'")
@@ -433,8 +434,7 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
   Check ($c9 -match 'withheld-cost: OK') '669''s check says OK'
   Check ((Psql-Lines $check668 '') -match 'withheld-idx: OK') '668''s check says OK'
   if ($DerivedGuardInit -and (Test-Path $DerivedGuardInit)) {
-    $dp = Join-Path (Split-Path -Parent (Split-Path -Parent $DerivedGuardInit)) 'docker\workbench\contract-test\prc-derived-guard-unit.sql'
-    if (-not (Test-Path $dp)) { $dp = Join-Path (Split-Path -Parent $DerivedGuardInit) 'workbench\contract-test\prc-derived-guard-unit.sql' }
+    $dp = Join-Path $ct 'prc-derived-guard-probe-lab.sql'   # a copy of 667's probe file with research_key on its plant (667's own file is not edited)
     if (Test-Path $dp) {
       function Derived-Probe([string]$tag) {
         $r = Psql-File $dp "667 probe $tag"
@@ -448,7 +448,7 @@ SELECT 'stress archive=' || (SELECT count(*) FROM public.private_report_claims_a
       $null = Psql-File $init669 '669 again after the 667 probe'
       $dd = @(($d0.Keys + $d1.Keys) | Sort-Object -Unique | Where-Object { "$($d0[$_])" -ne "$($d1[$_])" })
       Check ($d0.Count -ge 60 -and $dd.Count -eq 0) "667's probe file: $($d1.Count) probes, the identical RED/GREEN set with and without 669$(if ($dd.Count) { ': ' + ($dd -join ',') })"
-    } else { Fail "667's probe file prc-derived-guard-unit.sql not found beside -DerivedGuardInit" }
+    } else { Fail "prc-derived-guard-probe-lab.sql (the copy of 667's probe file) not found" }
   } else { Write-Host '    (667 probe: skipped, no -DerivedGuardInit)' }
   # revert
   $r = Psql-File $rev669 '669 revert'

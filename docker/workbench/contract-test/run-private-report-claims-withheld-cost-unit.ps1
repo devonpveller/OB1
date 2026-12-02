@@ -204,7 +204,7 @@ try {
   $muts = [ordered]@{
     M1 = @{ text = $i669.Replace('WHEN length((SELECT t FROM page)) < 24 THEN false', 'WHEN false THEN false'); kind = 'counts'; what = 'no early exit' }
     M2 = @{ text = $i669.Replace("SELECT 1 FROM n`n             WHERE length(n.nt) >= 24`n               AND position(n.nt IN (SELECT t FROM page)) > 0)", "SELECT 1 FROM n`n             WHERE length(public.private_report_claim_norm(n.nt)) >= 24`n               AND position(public.private_report_claim_norm(n.nt) IN (SELECT t FROM page)) > 0)"); kind = 'counts'; what = 'normalised twice per row again' }
-    M3 = @{ text = $i669.Replace("CASE WHEN k.plain AND", "CASE WHEN false AND"); kind = 'timing'; what = 'no ASCII path (the cheaper tier)' }
+    M3 = @{ text = $i669.Replace("CASE WHEN (SELECT k.plain FROM k) AND", "CASE WHEN false AND"); kind = 'timing'; what = 'no ASCII path (the cheaper tier)' }
     M4 = @{ text = $i669.Replace(" AND strpos(o.text, '&') = 0", ''); kind = 'answers'; what = 'the ASCII path without the entity / link / tag guard' }
     M6 = @{ text = $i669.Replace(" AND octet_length(o.text) = length(o.text)", ''); kind = 'answers'; what = 'the ASCII path without the ASCII test (accents take it)' }
     M7 = @{ text = $i669.Replace("WHEN strpos(o.text, '&') = 0 AND strpos(o.text, '<') = 0 AND strpos(o.text, '[') = 0`n                            THEN regexp_replace(normalize(", "WHEN true`n                            THEN regexp_replace(normalize("); kind = 'answers'; what = 'the normaliser''s last step on texts with an entity / link / tag' }
