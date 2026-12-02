@@ -59,7 +59,7 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
-import { sweepHiddenSourceLeaves, hiddenIdsQuery } from "./lib/hidden-leaves.mjs";
+import { sweepHiddenSourceLeaves, hiddenIdsQuery, entitiesCitingNewlyHidden, hiddenSinceQuery, entitiesOfSourcesQuery } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -570,6 +570,13 @@ async function dirtyEntityIds(prevIso) {
       `entities?select=id&updated_at=gte.${encodeURIComponent(prevIso)}&order=id.asc`,
     );
     const ids = new Set(rows.map((r) => r.id));
+    // rw-wiki-hidden-source: an entity page that cites a source hidden since the last compile is regenerated (or swept)
+    // too - a suppress never touches entities.updated_at, so the query above cannot see it.
+    for (const id of await entitiesCitingNewlyHidden({
+      sinceIso: prevIso,
+      fetchHiddenSince: (iso) => obFetchAll(hiddenSinceQuery(iso)),
+      fetchEntityIds: (list) => obFetch("GET", entitiesOfSourcesQuery(list)),
+    })) ids.add(id);
     try {
       const failed = JSON.parse(
         await readFile(`${WIKI_OUT_DIR}/.failed-entity-ids.json`, "utf8"),
@@ -982,6 +989,10 @@ async function compile(reason) {
     // Incremental: regenerate only entities touched since last compile.
     // First run (no state) or huge delta → full batch. graph.json +
     // index.md are whole-graph aggregates the recipe always rewrites.
+    // rw-wiki-hidden-source: the change watermark is taken HERE, before the dirty set and every sweep read the database, not
+    // at the end of the compile. A source hidden after this point is then newer than the watermark and the change watch
+    // sees it (taken at the end, one hidden during the compile's tail was older than the mark and no tick ever counted it).
+    const compileWatermarkIso = new Date().toISOString();
     const dirty = await dirtyEntityIds(prevIso);
     const fullRebuild = dirty === null || dirty.length > Number(BATCH_LIMIT);
     // Bounded backfill: drain the planned queue (LAST compile's manifest —
@@ -1207,7 +1218,7 @@ async function compile(reason) {
     let head = "";
     try { head = (await git(["rev-parse", "HEAD"])).stdout.trim(); } catch { /* */ }
     await writeState({
-      last_compile_iso: new Date().toISOString(),
+      last_compile_iso: compileWatermarkIso,
       last_commit: head || prevCommit || null,
       mode: fullRebuild ? "full" : "incremental",
     }).catch(() => {});

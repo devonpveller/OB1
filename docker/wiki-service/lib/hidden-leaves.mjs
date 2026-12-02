@@ -44,3 +44,27 @@ export async function sweepHiddenSourceLeaves({ sourceDir, fetchHiddenIds, remov
   if (slugs.length) await deleteRows(slugs);
   return { checked: leaves.length, deleted: slugs.length };
 }
+
+/**
+ * The entities whose pages cite a source that became hidden since `sinceIso` (rw-wiki-hidden-source, round 2).
+ * An entity page quotes its sources (the "Grounded by [[content/source/<id>|<title>]]" line, any quoted text, its
+ * graph links), and a suppress never touches entities.updated_at, so the compile's dirty set (entities updated since the
+ * last compile) misses it: the page would keep the hidden title for ever. These are added to the dirty set, so the page
+ * is regenerated - the generator already drops a committed-retracted source - or, with no evidence left, swept.
+ * Both reads are handed in (PostgREST):
+ *   fetchHiddenSince(iso) -> [{ id }]   sources with a committed retraction whose row changed since iso
+ *   fetchEntityIds(ids)   -> [{ entity_id }] their source_entities links (ids is at most CHUNK long)
+ * A failure throws: the caller falls back to a full rebuild, which regenerates every page.
+ */
+export const hiddenSinceQuery = (iso) => `sources?select=id&retraction_committed_at=not.is.null&updated_at=gte.${encodeURIComponent(iso)}&order=id.asc`;
+export const entitiesOfSourcesQuery = (ids) => `source_entities?select=entity_id&source_id=in.(${ids.join(",")})`;
+
+export async function entitiesCitingNewlyHidden({ sinceIso, fetchHiddenSince, fetchEntityIds }) {
+  if (!sinceIso) return [];
+  const ids = (await fetchHiddenSince(sinceIso)).map((r) => r.id).filter((id) => UUID.test(String(id)));
+  const out = new Set();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    for (const r of await fetchEntityIds(ids.slice(i, i + CHUNK))) out.add(r.entity_id);
+  }
+  return [...out];
+}
