@@ -58,6 +58,8 @@ import {
 import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 // research-workbench P1c (rw-p1b-ready review R-1): a hard kill's staged leftovers.
 import { sweepStaged } from "./lib/staged-sweep.mjs";
+// rw-wiki-hidden-source: a suppressed / cut-loose source's leaf page is removed, linked or not.
+import { sweepHiddenSourceLeaves, hiddenIdsQuery } from "./lib/hidden-leaves.mjs";
 // rw-p1a-render attempt 4 (tester NA3-3): a compile the database outage
 // stopped sends one transient notification per outage (lib/outage-notify.mjs).
 import { notify, forgetNotification } from "file:///recipes/_shared/compile-notify.mjs";
@@ -1123,6 +1125,19 @@ async function compile(reason) {
       // the final on-disk page set (deleted entity pages no longer count as
       // citing their leaves).
       sweepLeaves = await sweepOrphanLeafPages();
+      // rw-wiki-hidden-source: a leaf of a source the database hides (suppressed, cut loose) goes even while a page links it.
+      // Non-fatal and fail-closed on the lookup: nothing is removed on an error, and the next compile retries.
+      try {
+        const hid = await sweepHiddenSourceLeaves({
+          sourceDir: `${WIKI_OUT_DIR}/source`,
+          fetchHiddenIds: async (ids) => new Set((await obFetch("GET", hiddenIdsQuery(ids))).map((r) => r.id)),
+          remove: (p) => rm(p, { force: true }),
+          deleteRows: deleteWikiPages,
+        });
+        if (hid.deleted) { sweepLeaves = { ...sweepLeaves, deleted: sweepLeaves.deleted + hid.deleted }; tail += ` | removed ${hid.deleted} hidden-source leaf page(s)`; }
+      } catch (e) {
+        console.error("[wiki-service] hidden-source leaf sweep failed (non-fatal; retried next compile):", e?.message || e);
+      }
       if (sweepEntities.deleted || sweepNotebooks.deleted || sweepLeaves.deleted) {
         tail += ` | swept ${sweepEntities.deleted}+${sweepNotebooks.deleted}+${sweepLeaves.deleted} orphan(s)`;
       }

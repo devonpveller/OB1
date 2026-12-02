@@ -283,7 +283,7 @@ async function backfillNotebooks(sb, threads) {
 // Confirmed, non-retracted sources for a thread (P4 4.5 tombstone filter).
 async function confirmedSources(sb, threadId) {
   const rows = await sb.get(
-    `thread_sources?select=source_id,sources!inner(id,title,url,content,content_type,created_at,notebook,metadata,research_query)` +
+    `thread_sources?select=source_id,sources!inner(id,title,url,content,content_type,created_at,notebook,metadata,research_query,retraction_committed_at)` +
       `&thread_id=eq.${threadId}&status=eq.confirmed&sources.retraction_committed_at=is.null&limit=200`,
   );
   return rows.filter((r) => r.sources).map((r) => r.sources);

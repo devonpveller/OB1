@@ -91,6 +91,15 @@ export function breakAccidentalLinks(s) {
   return String(s ?? "").replace(/\]\((?!https?:\/\/)/g, "] (");
 }
 
+// A source the database hides: suppressed or cut loose. The database's own derivation is
+// public.source_lifecycle_state (init-research-contract.sql): a committed retraction is suppressed, and unlinked is a
+// suppressed source whose dependence reached zero (unlinked_at only counts with a committed retraction) - so hidden is
+// exactly "retraction_committed_at is set". A hidden source gets no leaf (rw-wiki-hidden-source); a row read without
+// that column is visible, so every caller's select must carry it.
+export function isHiddenSource(r) {
+  return !!(r && r.retraction_committed_at);
+}
+
 // Render one source row → the full `content/source/<id>.md` file body.
 // Expects: { id, title?, url?, content?, content_type?, notebook?, created_at? }.
 export function renderSourceLeaf(r) {
@@ -168,7 +177,7 @@ export function writeSourceLeaves(rows, outDir) {
   fs.mkdirSync(dir, { recursive: true });
   let n = 0;
   for (const r of rows) {
-    if (!r || !r.id) continue;
+    if (!r || !r.id || isHiddenSource(r)) continue;
     const lp = path.join(dir, `${r.id}.md`);
     const lmd = renderSourceLeaf(r);
     if (writeWikiPage(lp, lmd)) n++; // row first for an update (rw-p1b-ready round 2), and the row queued

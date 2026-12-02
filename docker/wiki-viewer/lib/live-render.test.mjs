@@ -780,3 +780,31 @@ test("RV-1: a row for a path Quartz does not build (private/, templates/, a dot-
     nav._resetForTests();
   }
 });
+
+test("rw-wiki-hidden-source: a source leaf swept for a hidden source answers exactly as an id that never existed", async () => {
+  mode = "up";
+  seed();
+  const ID = "00000000-0000-4000-8000-00000000dead";
+  const GONE = "00000000-0000-4000-8000-00000000beef";
+  const leaf = rows.find((r) => r.slug === "content/source/00000000-0000-4000-8000-000000000001");
+  rows.push({ ...leaf, slug: `content/source/${ID}`, title: "HIDDEN-TITLE-MARKER", body: "HIDDEN-BODY-MARKER https://hidden.example/marker" });
+  // a row is presented only while its file is in the vault (an orphan row is never presented)
+  mkdirSync(join(vaultTmp, "content/source"), { recursive: true });
+  const f = join(vaultTmp, `content/source/${ID}.md`);
+  writeFileSync(f, "# hidden\n"); utimesSync(f, PAST, PAST);
+  nav._resetForTests();
+  const shown = await renderLive(`/content/source/${ID}`);
+  assert.equal(shown.status, 200, "control: a leaf row is rendered");
+  assert.ok(shown.body.includes("HIDDEN-TITLE-MARKER"));
+  // the compile's hidden-leaf sweep (docker/wiki-service/lib/hidden-leaves.mjs) deletes the row with the file
+  rows = rows.filter((r) => r.slug !== `content/source/${ID}`);
+  rmSync(f, { force: true });
+  nav._resetForTests();
+  const after = await renderLive(`/content/source/${ID}`);
+  const never = await renderLive(`/content/source/${GONE}`);
+  assert.equal(after.status, never.status);
+  assert.equal(after.headers["x-wiki-render"], never.headers["x-wiki-render"]);
+  assert.equal(after.headers["cache-control"], never.headers["cache-control"]);
+  assert.equal(after.body.split(ID).join("X"), never.body.split(GONE).join("X"), "same page shape, whichever id");
+  for (const m of ["HIDDEN-TITLE-MARKER", "HIDDEN-BODY-MARKER", "hidden.example"]) assert.ok(!after.body.includes(m), `${m} is gone`);
+});
