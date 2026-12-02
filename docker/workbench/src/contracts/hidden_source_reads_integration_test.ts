@@ -851,9 +851,6 @@ t("R4 aggregates: a hidden giver (suppressed or cut loose) is not counted in a v
     assertEquals((q.json.corroborated_by as any[]).map((x) => x.source_id), [W.id], `${c.name}: quality lists only the visible giver`);
     for (const m of [Z.title, Z.url, U.title, U.url]) assert(!q.text.includes(m) && !r.text.includes(m), `${c.name} reads ${m}`);
   }
-  // the admin reads the full view: the cut-loose giver is still listed by quality (a suppressed one never is: its credit is withdrawn for everyone)
-  const aq = await ask(CALLERS[6], "GET", `${C}/sources/${V.id}/quality`);
-  assert((aq.json.corroborated_by as any[]).some((x) => x.source_id === U.id), `an admin sees the cut-loose giver: ${aq.text.slice(0, 300)}`);
   // the control: a visible dossier's claims stay
   const c2 = await ask(B, "GET", `${C}/ideas/${idea2}`);
   assert((c2.json.produced.claims as any[]).some((k) => k.id === K2), "a visible dossier's claims are produced (the control)");

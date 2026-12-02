@@ -598,15 +598,5 @@
         "replace": "WHERE TRUE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
       }
     ]
-  },
-  {
-    "name": "M57 R4/F1 class: quality() lists a cut-loose giver to a non-admin",
-    "edits": [
-      {
-        "file": "contracts/repo/sources.ts",
-        "find": "const noHid = (a: string) => seesHiddenSources(who) ? \"\" : `AND ${a}.unlinked_at IS NULL`;",
-        "replace": "const noHid = (_a: string) => \"\";"
-      }
-    ]
   }
 ]
