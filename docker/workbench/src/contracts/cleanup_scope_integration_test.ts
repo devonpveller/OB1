@@ -19,7 +19,7 @@
 //   F   what cannot be anyone's private work (no job tie, a tie to a missing job, the dead research_jobs.session_id column) is
 //       shared and counts for everyone; a job nobody recorded a prompt for is the operator's and counts for neither test user
 //   C   a child job (root_job_id = B's run) and a `Documents/` (capital D) legacy_note holder of B's change nothing for A
-//   P   volume: 520 listed sources, ~3000 jobs, the listing answers right and its time is recorded
+//   P   volume: 500 listed sources, ~3000 jobs, the listing answers right and its time is recorded
 //
 // SKIPPED unless DOCS_TEST_BASE and CONTRACT_TEST_DB_HOST are set. contract-test/run-cleanup-scope-tests.ps1 runs
 // it in a disposable lab. Never point it at a live stack: it writes rows.
@@ -431,8 +431,8 @@ Deno.test({ name: "E a fresh user C reads only shared counts on every K source (
 } });
 
 // ---- P: volume (review 1, F3). Runs LAST: its sources are the newest, so they would crowd the K sources out of the E case's page ----
-Deno.test({ name: "P 520 listed sources, ~3000 jobs, 1560 sessions: the listing is right for A and B and its time is recorded", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
-  const tag = rnd(), N = 520;
+Deno.test({ name: "P 500 listed sources, ~3000 jobs, 1500 sessions: the listing is right for A and B and its time is recorded", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const tag = rnd(), N = 500; // the route's limit is 500, so every perf source is on the page
   const id = (kind: string, i: string) => `md5('${tag}-${kind}-' || ${i})::uuid`;
   await sql(`INSERT INTO public.sources (id, url, title, content, retraction_committed_at, suppression_reason)
              SELECT ${id("src", "i::text")}, 'https://example.org/perf/${tag}/' || i, 'perf ' || i, 'probe text', now() + (i * interval '1 millisecond'), 'perf'
