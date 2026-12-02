@@ -819,6 +819,44 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
   }
 });
 
+t("I16d (rw-trail-score-shared round 2): a pre-fix (v1) tombstone's confidence reaches no reader through the admission gate - not its reason, not the attempt note, not the reopen candidates; the bar is not computable, so admit/refuse is no oracle; a v2 bar still compares", async () => {
+  const V1 = "claim-confidence-mean-v1", V2 = "claim-confidence-mean-v2";
+  const has = (s: string) => (s.match(/0\.4333\d*/) ?? ["none"])[0];
+  // a credibility-erased source whose stored score was written pre-fix (v1, 0.4333); its URL scores high (0.9) in the lab stub.
+  // Only numbers and booleans go into assertion messages (the evidence gate redacts quoted text).
+  const tomb = async (label: string, version: string) => {
+    const url = `https://example.org/tp/${label}/${rnd()}?score=high`;
+    const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type, url) VALUES ($1, $2, 'manual', $3) RETURNING id::text AS id`,
+      [`I16dSource${rnd()}`, `i16d body ${rnd()}`, url]))[0].id;
+    assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: label, by: "tester" })).status, 200);
+    await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', $2::jsonb) WHERE id = $1`,
+      [src, JSON.stringify({ value: 0.4333, version })]);
+    await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
+    const er = await call("POST", `/workbench/contract/sources/${src}/erase`, { reason_type: "credibility", eraser: { kind: "user", user: "t" } });
+    assertEquals(er.status, 200, `erase ${er.status}`);
+    return { url, tid: er.json.tombstone.id as string };
+  };
+  const v1 = await tomb("i16d-v1", V1);
+  const adm = await call("POST", `/workbench/contract/admission`, { url: v1.url, path: "watch", candidate: { content: `revised ${rnd()}` } }, B);
+  assertEquals(adm.status, 200, `admission ${adm.status}`);
+  assertEquals(has(adm.text), "none", "the admission answer carries no historic number");
+  assertEquals(adm.json.outcome, "refused", "a historic bar is not computable: refused, no compare");
+  assertEquals(adm.json.admits, false);
+  for (const [who, h] of [["B", B], ["lane", {}], ["A", A]] as const) {
+    const tb = await call("GET", `/workbench/contract/tombstones/${v1.tid}`, undefined, h);
+    assertEquals(tb.status, 200, `${who} tombstone ${tb.status}`);
+    assertEquals(has(tb.text), "none", `${who}: the tombstone and its attempts carry no historic number`);
+    const rc = await call("GET", `/workbench/contract/cleanup/reopen-candidates?limit=500`, undefined, h);
+    assertEquals(rc.status, 200, `${who} candidates ${rc.status}`);
+    assertEquals(has(rc.text), "none", `${who}: the reopen candidates carry no historic number`);
+  }
+  // non-vacuous: the same shape with a v2 (shared-only) bar is still compared (0.9 > 0.4333 -> a candidate for the operator)
+  const v2 = await tomb("i16d-v2", V2);
+  const a2 = await call("POST", `/workbench/contract/admission`, { url: v2.url, path: "watch", candidate: { content: `revised ${rnd()}` } }, B);
+  assertEquals(a2.status, 200, `v2 admission ${a2.status}`);
+  assertEquals(a2.json.outcome, "candidate", "a v2 bar is compared and clears: a candidate");
+});
+
 t("I17 (rw-report-isolation): a non-idea research report is still a shared source, exactly as before - every user follows its claims to it", async () => {
   const tag = rnd();
   const job = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, finished_at) VALUES ('done', 'manual', 'shared research', now()) RETURNING id::text AS id`))[0].id;

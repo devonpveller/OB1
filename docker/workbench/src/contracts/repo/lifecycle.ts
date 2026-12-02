@@ -8,7 +8,7 @@ import { aggregateDependence, type DependenceRow, kindDefs } from "../logic/depe
 import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
-import { SCORE_VERSION, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { maskHistoricConfidence, SCORE_VERSION, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
@@ -398,7 +398,9 @@ export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionSc
     : await scorer.score({ url: req.url, title: c.title ?? tb.title, content: c.content ?? "", content_type: c.content_type ?? "web_article" });
   let decision = decideReopen({
     path, gate, score,
-    tombstone: { confidence: tb.confidence === null ? null : Number(tb.confidence), score_version: tb.score_version, fingerprint: tb.fingerprint },
+    // rw-trail-score-shared (tester attempt 1, TP4): a pre-fix (v1) bar counted private claims, so it is NOT computable here - no
+    // numeric compare (the admit/refuse outcome would be a yes/no oracle on the old mean) and no number in the stored reason text.
+    tombstone: { confidence: tb.confidence === null ? null : maskHistoricConfidence(Number(tb.confidence), tb.score_version), score_version: tb.score_version, fingerprint: tb.fingerprint },
     candidateFingerprint: c.content ? await sha256(c.content) : null,
   });
   if (decision.admits && !c.content) {
