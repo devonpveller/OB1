@@ -16665,7 +16665,7 @@
         "tags": [
           "cleanup view (D5)"
         ],
-        "summary": "every suppressed and unlinked source, with its status and dependence counts (the caller's own private connections only)",
+        "summary": "every suppressed and unlinked source, with its status and dependence counts (counts leave out other users' private work)",
         "parameters": [
           {
             "schema": {
@@ -16682,7 +16682,7 @@
         ],
         "responses": {
           "200": {
-            "description": "the listing (the sources are shared; the counts cover shared connections and the caller's own work, never another user's)",
+            "description": "the listing (the sources are shared; the counts cover shared connections, shared runs and the caller's own work, never another user's private documents, references, sessions or reports)",
             "content": {
               "application/json": {
                 "example": {

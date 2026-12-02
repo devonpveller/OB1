@@ -19,7 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { adminSeesOwnerless, FOREIGN_DOC, JOBS_OF_SESSION, JOBS_OF_SYNTHESIS, ownerlessOwner, SET_ALL_MINE_RUNS } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_DOC, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 
 interface ListedRow {
   id: string;
@@ -33,44 +33,46 @@ interface ListedRow {
 }
 
 // Every suppressed and unlinked source with its dependence counts (D5 item 5), newest first.
-// rwr-cleanup-counts-scoped: the sources are shared, but four kinds of connection are a person's own work - a
+// rwr-cleanup-counts-scoped: the sources are shared, but four kinds of connection can be ANOTHER USER'S PRIVATE work - a
 // user document that links the source (document_link), a reference a document holds (reference_record), and the
 // research sessions / reports of a run another user owns (report_session, report_citation). A count of those is a
-// hint about someone's private work, so the listing counts only the CALLER'S own (and the shared kinds);
-// blocking / severable / total / erase_allowed follow from those counts, so another user's rows change nothing in
-// this answer. The erase WRITE still refuses on every user's connections (lifecycle.ts), so erase_allowed can be
-// true where the write then answers 409: it never reveals a count.
+// hint about someone's private work, so the listing leaves out exactly those (and counts the caller's own, shared runs'
+// and untied ones, and the shared kinds); blocking / severable / total / erase_allowed follow from those counts, so another
+// user's private rows change nothing in this answer. The erase WRITE still refuses on every user's connections
+// (lifecycle.ts), so erase_allowed can be true where the write then answers 409: it never reveals a count.
 //
-// Whose a research session or report is: ONE rule beside FOREIGN_JOB (documents/ownership.ts, JOBS_OF_SESSION /
-// JOBS_OF_SYNTHESIS: the curator's persist result, the 'filed' event, the admission trail; never research_jobs.session_id,
-// which nothing writes) and slot 780's run_owned_by for a Start-dialog run. DEPENDS ON SLOT 780 (rw-research-run-steer).
-// The doors that SHOW a session (rw-cleanup-doors-scope) treat a session with no linked job as shared (no one's). A COUNT
-// is the stricter question and FAILS CLOSED: a session or report counts toward the caller only when it is tied to at
-// least one job and EVERY job it is tied to is proven the caller's (SET_ALL_MINE_RUNS); one whose owner cannot be
-// established (no job tie, a job with no recorded owner, a foreign job) counts toward no one.
-const mineOnly = (admin: boolean) => `
+// Whose a research session or report is: ONE rule per job (documents/ownership.ts JOB_SEEN: not foreign by FOREIGN_JOB or slot
+// 780's run_owned_by), then one per set. A session or report is left out for the caller only when it is tied to a job and NO tied
+// job is seen by the caller. The decision is made on each job alone, so another user's job tied to the same report (the same
+// prompt re-files the same synthesis) never changes the caller's count. A session tied to no job (a legacy manual session, the
+// research_jobs.session_id column nothing writes) and the runs of shared callers (service / digest, a derived run nobody owns)
+// count for everyone, as before this item; a non-derived job nobody recorded a prompt for is the operator's (rw-identity). The ties are read by the links PRODUCTION
+// writes (the curator's persist result, the 'filed' event, the admission trail), once per request (HIDDEN_RUN_SETS_CTE), never
+// per row. DEPENDS ON SLOT 780 (rw-research-run-steer).
+const mineOnly = () => `
   NOT (
        (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$2", "$3")})
     OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$2", "$3")})
-    OR (d.kind = 'report_session' AND NOT ${SET_ALL_MINE_RUNS(JOBS_OF_SESSION("d.ref"), "$2", "$3", "$4", admin)})
-    OR (d.kind = 'report_citation' AND NOT ${SET_ALL_MINE_RUNS(JOBS_OF_SYNTHESIS("d.ref"), "$2", "$3", "$4", admin)})
+    OR (d.kind = 'report_session' AND d.ref::text IN (SELECT id FROM hidden_sessions))
+    OR (d.kind = 'report_citation' AND d.ref::text IN (SELECT id FROM hidden_reports))
   )`;
 
 export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
   const rows = await db.query<ListedRow>(
-    `SELECT s.id, s.title, s.url,
+    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSeesOwnerless(who))}
+     SELECT s.id, s.title, s.url,
             public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
             s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
-                               WHERE ${mineOnly(adminSeesOwnerless(who))} GROUP BY d.kind) x),
+                               WHERE ${mineOnly()} GROUP BY d.kind) x),
                      '{}'::jsonb) AS counts
        FROM public.sources s
       WHERE s.retraction_committed_at IS NOT NULL
       ORDER BY s.retraction_committed_at DESC, s.id
       LIMIT $1`,
-    [limit, who.sub, who.key, ownerlessOwner()],
+    [limit, who.sub, who.key],
   );
   const total = (await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM public.sources WHERE retraction_committed_at IS NOT NULL`,

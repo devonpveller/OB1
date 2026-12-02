@@ -282,10 +282,23 @@ try {
   Save 'cleanup-scope.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||passed|failed|^error|AssertionError|Values are not equal|actual|expected|B private|counts after B|\[Diff\]|^\s+[-+] ' } | Select-Object -First 140) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-  $scopeLine = @(($clean -split "`n") | Where-Object { $_ -match '^\s*S1-S3.*\.\.\. (ok|FAILED)' })
-  $liveFailed = @(($clean -split "`n") | Where-Object { $_ -match '^\s*L[0-9].*\.\.\. FAILED' })
-  if ($Red) { Check ($scopeLine.Count -gt 0 -and $scopeLine[0] -match 'FAILED' -and $liveFailed.Count -gt 0) "RED: the two-identity case and the live-shape cases fail on the base (S1-S3: $($scopeLine[0]); live-shape L cases FAILED: $($liveFailed.Count))" }
-  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[2].Value -ge 14 -and [int]$sum.Groups[3].Value -eq 0) "cleanup_scope_integration_test.ts, every case (S, L1-L9, F, K x4, E) ($($sum.Value))" }
+  # review 1 (F5): the green check names EVERY case and counts them; the red check names every case that must fail on the base.
+  # 22 tests: S1-S3, L1-L4, L6-L9, M1-M3, F, C1, C2, K x4, E, P, and the pool close.
+  $allCases = @('S1-S3', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'M3', 'F', 'C1', 'C2', 'K document_link', 'K reference_record', 'K report_session', 'K report_citation', 'E', 'P')
+  # on the base (counts are global) every case about hiding another user's private work fails; M3 (shared runs count for everyone) and E
+  # (a fresh user reads only shared counts, a loop over the K sources) are not expected to fail there
+  $redCases = @('S1-S3', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'F', 'C1', 'C2', 'K document_link', 'K reference_record', 'K report_session', 'K report_citation', 'P')
+  $lines = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' })
+  $okLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. ok') }).Count -ge 1 }
+  $failLine = { param($c) @($lines | Where-Object { $_ -match ('^\s*' + [regex]::Escape($c) + '[ :].*\.\.\. FAILED') }).Count -ge 1 }
+  if ($Red) {
+    $notRed = @($redCases | Where-Object { -not (& $failLine $_) })
+    Check ($notRed.Count -eq 0) "RED: every case that must fail on the base FAILED ($($redCases.Count - $notRed.Count) of $($redCases.Count)$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
+  }
+  else {
+    $notOk = @($allCases | Where-Object { -not (& $okLine $_) })
+    Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[2].Value -eq 22 -and [int]$sum.Groups[3].Value -eq 0 -and $notOk.Count -eq 0) "cleanup_scope_integration_test.ts, ALL 22 tests (S, L1-L9, M1-M3, F, C1-C2, K x4, E, P) ok ($($sum.Value)$(if ($notOk.Count) { '; not ok: ' + ($notOk -join ', ') }))"
+  }
   if (-not $sum.Success -or [int]$sum.Groups[3].Value -gt 0) { Save 'cleanup-scope-tail.log' (($clean -split "`n" | Select-Object -Last 80) -join "`n") }
 
   if (-not $SkipSweep) {

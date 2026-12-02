@@ -61,11 +61,16 @@ export interface Viewer {
   key: string;
 }
 
-// `p` (a text expression) is a documents/ path that is NOT the viewer's.
-export const FOREIGN_DOC = (p: string, sub: string, key: string) =>
-  `(COALESCE(${p}, '') LIKE '${DOCUMENTS_ROOT}/%' AND split_part(${p}, '/', 2) <> ${key}
+// `p` (a text expression) is a documents/ path that is NOT the viewer's. The root `documents/` is matched in ANY letter case
+// (rwr-cleanup-counts-scoped review 1, F4: a legacy_note holder at `Documents/<other>/x.md` is reachable through POST
+// contract/references, the same rule as isDocumentsPath / ownsDocumentPaths below); the listing rows are lower-case, so the
+// path is compared with its root lower-cased and the rest byte-exact.
+export const FOREIGN_DOC = (p: string, sub: string, key: string) => {
+  const norm = `('${DOCUMENTS_ROOT}/' || substr(${p}, ${DOCUMENTS_ROOT.length + 2}))`;
+  return `(lower(left(COALESCE(${p}, ''), ${DOCUMENTS_ROOT.length + 1})) = '${DOCUMENTS_ROOT}/' AND split_part(${p}, '/', 2) <> ${key}
      AND NOT EXISTS (SELECT 1 FROM public.user_document_listings own_l WHERE own_l.owner_sub = ${sub}
-                      AND own_l.path IN (${p}, regexp_replace(${p}, '^${DOCUMENTS_ROOT}/\.(trash|archive)/', '${DOCUMENTS_ROOT}/'))))`;
+                      AND own_l.path IN (${norm}, regexp_replace(${norm}, '^${DOCUMENTS_ROOT}/\.(trash|archive)/', '${DOCUMENTS_ROOT}/'))))`;
+};
 
 // `id` (an expression) is an idea (refinery) another user owns.
 export const FOREIGN_IDEA = (id: string, sub: string) =>
@@ -133,27 +138,46 @@ export const JOBS_OF_SYNTHESIS = (y: string) => `(
 export const FOREIGN_RUN = (j: string, sub: string, key: string, adminSees = false) =>
   `(${FOREIGN_JOB(j, sub, key, adminSees)} OR public.run_owned_by(${ROOT(j)}, ${sub}) = 'other')`;
 
-// `set` (a JOBS_OF_* fragment) holds a job that is foreign to the caller. A set with no job is NOT foreign (no linked job =
-// no one's; the anchor's "stays shared"): the doors that SHOW a session use this.
-export const SET_HAS_FOREIGN_RUN = (set: string, sub: string, key: string, adminSees = false) =>
-  `EXISTS (SELECT 1 FROM ${set} fs(id) JOIN public.research_jobs fj ON fj.id = fs.id WHERE ${FOREIGN_RUN("fj", sub, key, adminSees)})`;
-export const FOREIGN_SESSION = (s: string, sub: string, key: string, adminSees = false) => SET_HAS_FOREIGN_RUN(JOBS_OF_SESSION(s), sub, key, adminSees);
-export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, adminSees = false) => SET_HAS_FOREIGN_RUN(JOBS_OF_SYNTHESIS(y), sub, key, adminSees);
+// ONE rule per job, then one per set (rwr-cleanup-counts-scoped review 1, F1/F2/F6): a job is SEEN by the caller unless it is
+// foreign (FOREIGN_RUN) - the caller's own, a shared run (service / digest), a derived run nobody owns. An unknowable answer
+// (NULL) reads as foreign (fail closed). A session or report is HIDDEN from the caller when it is tied to at least one job and
+// NO tied job is seen by the caller: it is another user's private work and nothing else. The decision is made on each job
+// alone, so another user's job tied to the same report (the same prompt, the curator's ON CONFLICT (research_key) supersede)
+// never changes what the caller sees, and a session tied to no job at all (a legacy manual session, the research_jobs.session_id
+// column nothing writes) is shared, as before this item. The doors that SHOW a session and the counts a user is told use this
+// one rule.
+export const JOB_SEEN = (j: string, sub: string, key: string, adminSees = false) => `NOT coalesce(${FOREIGN_RUN(j, sub, key, adminSees)}, true)`;
+// `set` (a JOBS_OF_* fragment) is tied to a job and no job in it is seen by the caller
+export const SET_ONLY_FOREIGN_RUNS = (set: string, sub: string, key: string, adminSees = false) =>
+  `(EXISTS (SELECT 1 FROM ${set} fs(id) JOIN public.research_jobs fj ON fj.id = fs.id)
+    AND NOT EXISTS (SELECT 1 FROM ${set} ms(id) JOIN public.research_jobs mj ON mj.id = ms.id WHERE ${JOB_SEEN("mj", sub, key, adminSees)}))`;
+export const FOREIGN_SESSION = (s: string, sub: string, key: string, adminSees = false) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SESSION(s), sub, key, adminSees);
+export const FOREIGN_SYNTHESIS = (y: string, sub: string, key: string, adminSees = false) => SET_ONLY_FOREIGN_RUNS(JOBS_OF_SYNTHESIS(y), sub, key, adminSees);
 
-// The stricter question a COUNT asks (fail closed): the set has at least one job and EVERY job in it is PROVEN the caller's -
-// not foreign, and theirs by a prompt on its root, by run_owned_by = 'mine' (their Start-dialog / personal-inlet run), or (the
-// ownerless default subject `ownerless`, or an admin who sees ownerless jobs) a non-derived root nobody recorded. A session
-// with no linked job, or a job with no recorded owner, is proven no one's: it counts toward nobody.
-export const SET_ALL_MINE_RUNS = (set: string, sub: string, key: string, ownerless: string, adminSees = false) => `(
-    EXISTS (SELECT 1 FROM ${set} t0(id) JOIN public.research_jobs tj0 ON tj0.id = t0.id)
-    AND NOT EXISTS (SELECT 1 FROM ${set} t1(id) JOIN public.research_jobs mj ON mj.id = t1.id
-                     WHERE NOT coalesce(
-                       (NOT ${FOREIGN_RUN("mj", sub, key, adminSees)}
-                        AND (EXISTS (SELECT 1 FROM public.research_prompts mp WHERE mp.job_id IN (mj.id, ${ROOT("mj")}) AND mp.owner_sub = ${sub})
-                             OR public.run_owned_by(${ROOT("mj")}, ${sub}) = 'mine'
-                             OR (mj.request_kind <> 'derived'
-                                 AND NOT EXISTS (SELECT 1 FROM public.research_prompts np WHERE np.job_id IN (mj.id, ${ROOT("mj")}))
-                                 AND (${adminSees ? "true" : "false"} OR coalesce(${ownerless}::text = ${sub}, false))))), false)))`;
+// The same rule for a whole LISTING, once per request (review 1, F3): the per-row JOBS_OF_* lookups above read TOASTed result
+// JSON, event payloads and an unindexed admission-trail column for every row. These CTEs read each of the three links once, find
+// the jobs the caller sees once, and leave two small sets: the sessions and the reports (syntheses) HIDDEN from the caller.
+// A row is excluded with `d.ref::text IN (SELECT id FROM hidden_sessions)` (a hashed uncorrelated subplan). Same rule as
+// FOREIGN_SESSION / FOREIGN_SYNTHESIS: tied to a job and no tied job is seen; a tie to a missing job is no tie.
+export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, adminSees = false) => `
+  tie_s(job_id, id) AS (
+    SELECT j.id, j.result -> 'curator' -> 'persist' ->> 'session_id' FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'session_id' IS NOT NULL
+    UNION SELECT e.job_id, e.payload ->> 'session_id' FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
+           WHERE e.type = 'filed' AND e.payload ->> 'session_id' IS NOT NULL
+    UNION SELECT t.job_id, t.session_id::text FROM public.research_admission_trail t JOIN public.research_jobs j ON j.id = t.job_id
+           WHERE t.session_id IS NOT NULL),
+  tie_y(job_id, id) AS (
+    SELECT j.id, j.result -> 'curator' -> 'persist' ->> 'synthesis_id' FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'synthesis_id' IS NOT NULL
+    UNION SELECT e.job_id, e.payload ->> 'synthesis_id' FROM public.research_job_events e JOIN public.research_jobs j ON j.id = e.job_id
+           WHERE e.type = 'filed' AND e.payload ->> 'synthesis_id' IS NOT NULL
+    UNION SELECT ts.job_id, rs.source_id::text FROM public.session_sources rs JOIN tie_s ts ON ts.id = rs.session_id::text),
+  seen_job(job_id) AS (
+    SELECT mj.id FROM public.research_jobs mj
+     WHERE mj.id IN (SELECT job_id FROM tie_s UNION SELECT job_id FROM tie_y) AND ${JOB_SEEN("mj", sub, key, adminSees)}),
+  hidden_sessions(id) AS (
+    SELECT t.id FROM tie_s t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0),
+  hidden_reports(id) AS (
+    SELECT t.id FROM tie_y t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0)`;
 
 // The same rule in code, for a path a route is handed (holders, diff-check, export, note-history).
 // Every path must be the viewer's own directory, or a pre-P2b documents/<file> (also its .trash /
