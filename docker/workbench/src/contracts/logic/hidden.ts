@@ -42,6 +42,22 @@ export function reducedStateDetail(detail: Record<string, unknown> | undefined |
   return "reason" in d ? { reason: d.reason } : {};
 }
 
+// THE allow-list reducer for a ROW THAT DESCRIBES A SOURCE (round 3, coordinator stopping rule): every key of the row is null unless the caller
+// names it in `keep` (ids, lifecycle, state and the like), and `fixed` sets the few values that must be fixed rather than null (a title is "",
+// a flag is false). A field a row gains later is therefore masked until someone names it: a new field or a new route cannot leak by default.
+// Every route or repo function that emits such a row for a source that may be hidden or erased goes through this (the inventory is in the
+// findings and is checked by hidden_inventory_test.ts).
+export function maskSourceRow<T extends object>(row: T, keep: readonly string[], fixed: Record<string, unknown> = {}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(row)) out[k] = keep.includes(k) ? (row as Record<string, unknown>)[k] : null;
+  return { ...out, ...fixed };
+}
+
+// the same, applied only when the source is hidden or erased and the caller is not an admin; any other row is returned as it was
+export function reduceIfHidden<T extends object>(row: T, hidden: boolean, seeHidden: boolean, keep: readonly string[], fixed: Record<string, unknown> = {}): T {
+  return (hidden && !seeHidden ? maskSourceRow(row, keep, fixed) : row) as T;
+}
+
 // the keys of a stored context that name the source (its title, link, text): dropped wherever they are nested
 const NAMING = new Set(["title", "url", "excerpt", "content", "text", "domain", "snippet"]);
 export function stripNaming<T>(v: T): unknown {
@@ -57,8 +73,11 @@ export function stripNaming<T>(v: T): unknown {
 }
 
 // the reduced tombstone: its state, reason and dates stay; the title and link of what was erased are null
-export function reduceTombstone<T extends { title?: unknown; url?: unknown }>(t: T): T & { title: null; url: null } {
-  return { ...t, title: null, url: null };
+// the keys of a tombstone a non-admin reads (the reason, the eraser, the dates, the attempts); its title and link are null
+const TOMBSTONE_KEEP = ["id", "source_id", "reason_type", "note", "batch_run_id", "eraser_kind", "eraser_run_id", "eraser_user", "confidence", "score_version",
+  "fingerprint", "erased_at", "lifted_at", "lifted_by", "readmitted_source_id", "attempts", "may_lift", "erased_by_you"] as const;
+export function reduceTombstone<T extends object>(t: T): T & { title: null; url: null } {
+  return maskSourceRow(t, TOMBSTONE_KEEP, { title: null, url: null }) as T & { title: null; url: null };
 }
 
 // the reduced reference answer for a hidden or erased source (state, lifecycle, version, reason: nothing about the source)
@@ -67,20 +86,15 @@ export function reduceReference(r: Record<string, unknown> | null): Record<strin
   const lifecycle = (r.lifecycle ?? null) as string | null;
   const hidden = isHiddenLifecycle(lifecycle) || (r.state === "erased");
   if (!hidden) return r;
-  const out: Record<string, unknown> = { ...r, state_detail: reducedStateDetail(r.state_detail as Record<string, unknown>, lifecycle ?? "erased") };
-  out.source = null;
-  // the source's own revision count, and the revision the caller asked for, are the source's
-  out.version = null;
-  out.requested_version = null;
-  if (out.tombstone) out.tombstone = reduceTombstone(out.tombstone as { title?: unknown; url?: unknown });
-  // a reference RECORD's selectors carry a quote of the hidden source's own text
-  if (out.record && typeof out.record === "object") out.record = stripRecord(out.record as Record<string, unknown>);
-  return out;
+  // ids, kind, state and lifecycle only; the source's own revision count and the revision the caller asked for are null with the rest
+  return maskSourceRow(r, ["id", "kind", "state", "lifecycle"], {
+    state_detail: reducedStateDetail(r.state_detail as Record<string, unknown>, lifecycle ?? "erased"), source: null, held: null,
+    tombstone: r.tombstone ? reduceTombstone(r.tombstone as object) : null,
+    record: r.record && typeof r.record === "object" ? stripRecord(r.record as Record<string, unknown>) : null,
+  });
 }
 
 // a reference RECORD of a hidden source: its ids stay; its anchor (the quote and position), the revision it was pinned at and the chunk are the source's
 function stripRecord(rec: Record<string, unknown>): Record<string, unknown> {
-  const o = { ...rec };
-  for (const k of ["selectors", "pinned_revision", "chunk_idx"]) if (k in o) o[k] = null;
-  return o;
+  return maskSourceRow(rec, ["id", "source_id", "scope", "provenance", "state", "created_by", "created_at"]);
 }

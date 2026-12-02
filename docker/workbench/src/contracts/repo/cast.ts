@@ -25,6 +25,7 @@ import { BadRequest } from "../logic/scope.ts";
 import { Conflict, Forbidden, NotFound } from "./lifecycle.ts";
 import { MAX_SEATS } from "../schemas/cast.ts";
 import { hiddenSourceIds } from "./sources.ts";
+import { reduceIfHidden } from "../logic/hidden.ts";
 
 type Row = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -152,7 +153,7 @@ async function shapePresenter(db: Db, sub: string, row: Row, seeHidden = false) 
   const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, (grounding ?? []).filter((g) => g.kind === "source").map((g) => g.ref));
   for (const g of grounding ?? []) {
     if (g.kind !== "source") grounded_in.push({ kind: g.kind, ref: g.ref, label: g.ref, private: false });
-    else if (g.is_shared) grounded_in.push({ kind: g.kind, ref: g.ref, label: hid.has(g.ref) ? "" : g.title ?? "", private: false });
+    else if (g.is_shared) grounded_in.push(reduceIfHidden({ kind: g.kind, ref: g.ref, label: g.title ?? "", private: false }, hid.has(g.ref), false, ["kind", "ref", "private"], { label: "" }));
     else if (rest.mine) {
       // the owner's own private link (the SQL lists it to the owner only)
       grounded_in.push({ kind: g.kind, ref: g.ref, label: (await privateSourceTitle(db, sub, g.ref)) ?? "(a private source)", private: true });
@@ -746,7 +747,7 @@ async function previewOf(t: Db, sub: string, kind: ShareKind, row: Row, seeHidde
     never = ["whether it is your default"];
   }
   const at = row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at);
-  const wouldPublic = would.map((w, i) => (hiddenAt.has(i) ? { ...w, label: "" } : w));
+  const wouldPublic = would.map((w, i) => reduceIfHidden(w, hiddenAt.has(i), false, ["detail"], { label: "" }));
   const share_digest = await sha256Hex(JSON.stringify({ kind, id: row.id, at, would: wouldPublic, blocked }));
   return { id: String(row.id), already_shared: !!row.shared, shareable: blocked.length === 0, would_share: seeHidden ? would : wouldPublic, blocked_by: blocked, never_shared: never, share_digest };
 }

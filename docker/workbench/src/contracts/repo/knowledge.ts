@@ -9,7 +9,7 @@ import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, stripNaming } from "../logic/hidden.ts";
+import { HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, stripNaming } from "../logic/hidden.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -80,12 +80,11 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
   }
   return {
     root: slug, depth, truncated: rows.length >= limit, links,
-    nodes: rows.map((r) => ({
-      kind: "page", id: r.slug,
-      title: !seeHidden && isHiddenLifecycle(r.lifecycle) ? (r.slug.split("/").pop() || r.slug) : r.title || r.slug.split("/").pop() || r.slug,
+    nodes: rows.map((r) => reduceIfHidden({
+      kind: "page", id: r.slug, title: r.title || r.slug.split("/").pop() || r.slug,
       page_class: r.page_class, state: r.state, distance: Number(r.d),
       lifecycle: r.lifecycle ?? null, contested: !!r.contested,
-    })),
+    }, isHiddenLifecycle(r.lifecycle), seeHidden, ["kind", "id", "page_class", "state", "distance", "lifecycle"], { title: r.slug.split("/").pop() || r.slug, contested: false })),
   };
 }
 
@@ -196,7 +195,7 @@ export async function claims(db: Db, q: ClaimsQuery) {
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)
   if (!q.seeHidden) {
     for (const r of rows) {
-      r.edges = (r.edges ?? []).map((e) => isHiddenLifecycle(e.lifecycle) ? { ...e, title: "", url: null } : e);
+      r.edges = (r.edges ?? []).map((e) => reduceIfHidden(e, isHiddenLifecycle(e.lifecycle), false, ["edge_id", "source_id", "edge_type", "lifecycle"], { title: "" }));
     }
   }
   const verdicts = mf ? new Map<string, string>() : await verdictsOf(db, rows);
@@ -488,12 +487,12 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
     events: events.map((e) => ({
       // rw-hidden-source-reads: a revision event of a hidden or erased source carries its revision number and editor: an admin's. The event stays
       // (count, order, kind, time); its ref is the source id and its summary the kind.
-      at: e.at, kind: e.kind,
-      ref: !seeHidden && e.kind === "source_revision" && e.sid && isHiddenLifecycle(e.lifecycle ?? "erased") ? e.sid : e.ref,
-      summary: !seeHidden && e.kind === "source_revision" && e.sid && isHiddenLifecycle(e.lifecycle ?? "erased") ? "revision" : e.summary,
-      source_id: e.sid ?? null,
-      // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
-      lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
+      ...reduceIfHidden({
+        at: e.at, kind: e.kind, ref: e.ref, summary: e.summary, source_id: e.sid ?? null,
+        // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
+        lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
+      }, e.kind === "source_revision" && !!e.sid && isHiddenLifecycle(e.lifecycle ?? "erased"), seeHidden, ["at", "kind", "source_id", "lifecycle"],
+      { ref: e.sid, summary: "revision" }),
     })),
   };
 }
@@ -534,7 +533,8 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
     // rw-hidden-source-reads: the entry of a hidden or erased source names it (title, link) only to an admin
     entries: rows.map((r) => {
       const lifecycle = r.lifecycle ?? "erased";
-      return { ...r, lifecycle, context: !seeHidden && isHiddenLifecycle(lifecycle) ? stripNaming(r.context) : r.context, counts_as_evidence: false };
+      return reduceIfHidden({ ...r, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
+        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: stripNaming(r.context) });
     }),
     leads: await leads(db, sourceId, limit, who, seeHidden),
   };

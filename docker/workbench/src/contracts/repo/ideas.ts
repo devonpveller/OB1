@@ -10,7 +10,7 @@
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneForUrl, tombstoneOut } from "./sources.ts";
-import { isHiddenLifecycle, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
+import { isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
@@ -102,7 +102,7 @@ async function producedOf(db: Db, sessionIds: string[], dossierId: string | null
          OR s.id = $2::uuid
       ORDER BY s.title`,
     [sessionIds, dossierId],
-  )).map((r) => (!seeHidden && isHiddenLifecycle(r.lifecycle) ? { ...r, title: "" } : r));
+  )).map((r) => reduceIfHidden(r, isHiddenLifecycle(r.lifecycle), seeHidden, ["id", "lifecycle"], { title: "" }));
   if (!seeHidden) sources.splice(0, sources.length, ...hiddenLast(sources, (r) => isHiddenLifecycle(r.lifecycle), (r) => r.id));
   const claims = await db.query<{ id: string; text: string; confidence: number }>(
     `SELECT x.id, x.text, x.confidence FROM (
@@ -203,14 +203,13 @@ export async function userSources(db: Db, refineryId: string, viewerIn: IdeaView
   // rw-hidden-source-reads: a hidden source's title and link, and the URLs found through it, are an admin's
   const seeHidden = seesHiddenSources(viewerIn);
   const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, [...ids, ...via.map((v) => v.source_id ?? "")]);
-  return rows.map(({ givers, amount, ...r }) => ({
+  return rows.map(({ givers, amount, ...r }) => reduceIfHidden({
     ...r,
-    ...(!seeHidden && isHiddenLifecycle(r.state) ? { title: "", url: null } : {}),
     corroboration: r.state === "held"
       ? { state: "not_run" as const, givers: 0, amount: 0 }
       : { state: "scoped" as const, givers: Number(givers), amount: Number(amount) },
     found_via: via.filter((v) => v.from_id === r.source_id).map((v) => ({ trail_id: v.trail_id, url: !seeHidden && v.source_id && hid.has(v.source_id) ? "" : v.url, source_id: v.source_id, at: v.at })),
-  }));
+  }, isHiddenLifecycle(r.state), seeHidden, ["source_id", "refinery_id", "status", "state", "found_via"], { title: "" }));
 }
 
 interface Link { kind: string; id: string; pin: number | null; reference_id?: string | null }
@@ -253,14 +252,14 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
     [ids, owner],
   );
   const nodes = [
-    ...src.map((s) => ({ kind: "source", id: s.id, title: !seeHidden && isHiddenLifecycle(s.state) ? "" : s.title, state: s.state })),
+    ...src.map((s) => reduceIfHidden({ kind: "source", id: s.id, title: s.title, state: s.state }, isHiddenLifecycle(s.state), seeHidden, ["kind", "id", "state"], { title: "" })),
     ...[...new Map(grounds.map((g) => [g.claim_id, g])).values()]
       .map((g) => ({ kind: "claim", id: g.claim_id, title: g.text, state: "current" })),
     ...docLinks.filter((l) => l.kind === "page").map((l) => ({ kind: "page", id: l.id, title: l.id, state: "current" })),
   ].map((n) => ({ ...n, hidden: hidden.has(`${n.kind}:${n.id}`) }));
   const links = [
     ...grounds.map((g) => ({ source: g.claim_id, target: g.source_id, kind: "grounds", pin: null })),
-    ...docLinks.map((l) => ({ source: "document", target: l.id, kind: "document_link", pin: l.kind === "source" && hiddenDoc.has(l.id) ? null : l.pin ?? null })),
+    ...docLinks.map((l) => reduceIfHidden({ source: "document", target: l.id, kind: "document_link", pin: l.pin ?? null }, l.kind === "source" && hiddenDoc.has(l.id), false, ["source", "target", "kind"])),
   ];
   return { nodes, links };
 }
@@ -302,13 +301,13 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
   const members = await db.query<{ member_kind: string; member_ref: string }>(
     `SELECT member_kind, member_ref FROM public.refinery_members WHERE refinery_id = $1 ORDER BY added_at`, [id],
   );
-  const dossier = row.dossier_source_id
+  const dossierRaw = row.dossier_source_id
     ? (await db.query<{ source_id: string; title: string; lifecycle: string }>(
       `SELECT id AS source_id, title, public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS lifecycle
          FROM public.sources WHERE id = $1`, [row.dossier_source_id],
     ))[0] ?? null
     : null;
-  if (dossier && !seesHiddenSources(viewerIn) && isHiddenLifecycle(dossier.lifecycle)) dossier.title = "";
+  const dossier = dossierRaw && reduceIfHidden(dossierRaw, isHiddenLifecycle(dossierRaw.lifecycle), seesHiddenSources(viewerIn), ["source_id", "lifecycle"], { title: "" });
   // rw-report-isolation (operator 2026-11-02): the idea's research report is PRIVATE to its owner - filed in
   // research_private_reports (slot 390), never a shared source; the latest one is the dossier's report
   const reportRow = (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
@@ -575,9 +574,9 @@ export async function documents(db: Db, limit: number, owner: string, seeHidden 
   return {
     documents: rows.map((r) => ({
       id: r.id, title: r.title, path: r.path, updated: r.updated,
-      outbound_links: (r.outbound_links ?? []).map((l) => ({
-        kind: l.kind, id: l.id, pin: l.kind === "source" && hid.has(l.id) ? null : l.pin ?? null, reference_id: l.reference_id ?? null,
-      })),
+      outbound_links: (r.outbound_links ?? []).map((l) => reduceIfHidden({
+        kind: l.kind, id: l.id, pin: l.pin ?? null, reference_id: l.reference_id ?? null,
+      }, l.kind === "source" && hid.has(l.id), false, ["kind", "id", "reference_id"])),
     })),
   };
 }

@@ -3365,10 +3365,13 @@
             "nullable": true
           },
           "revision": {
-            "type": "integer"
+            "type": "integer",
+            "nullable": true,
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "corroboration": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "state": {
                 "type": "string",
@@ -3386,7 +3389,8 @@
               "state",
               "givers",
               "amount"
-            ]
+            ],
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "found_via": {
             "type": "array",

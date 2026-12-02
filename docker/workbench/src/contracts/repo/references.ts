@@ -21,7 +21,7 @@ import {
   requiredSelectorKinds,
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
-import { reduceReference, seesHiddenSources } from "../logic/hidden.ts";
+import { isHiddenLifecycle, reduceIfHidden, reduceReference, seesHiddenSources } from "../logic/hidden.ts";
 import { getHeld, getSource, hiddenSourceIds, omitted, reference, sourceReference, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
@@ -316,7 +316,7 @@ export async function holderReferences(db: Db, kind: string, ref: string, seeHid
   const refsAll = await heldRows(db, kind, ref);
   if (!st && !refsAll.length) return null;
   const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, refsAll.map((r) => r.source_id ?? ""));
-  const refs = refsAll.map((r) => (r.source_id && hid.has(r.source_id) ? { ...r, pinned_revision: null } : r));
+  const refs = refsAll.map((r) => reduceIfHidden(r, !!r.source_id && hid.has(r.source_id), false, ["seq", "number", "origin", "cited_ref", "reference_id", "source_id"]));
   return {
     holder_kind: kind, holder_ref: ref,
     state: st?.removed_at ? "erased" : "current",
@@ -375,7 +375,8 @@ async function legacyNoteRefsView(db: Db, content: string): Promise<{ added: Res
 export async function noteRefsView(db: Db, ref: string, kind = LEGACY_NOTE, seeHidden = false) {
   const rows = await db.query<ResolvedRow & { origin: string }>(
     `SELECT s.id::text AS id, CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.title ELSE '' END AS title,
-            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url, s.content_type, h.origin
+            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url,
+            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.content_type END AS content_type, h.origin
        FROM public.reference_holders h
        JOIN public.reference_records r ON r.id = h.reference_id
        JOIN public.sources s ON s.id = r.source_id
@@ -738,12 +739,9 @@ function result(r: DiffRow) {
 // revision, not the revision the reference was pinned at, not the chunk (an index into the source's text), not whether it moved on or
 // where the quote went. An ALLOW-LIST: every key a result carries is null unless it is named here, so a field added to a result later is
 // masked until someone decides it is not the source's.
-const KEEP_HIDDEN = new Set(["reference_id", "source_id", "lifecycle"]);
-const maskHidden = (r: Record<string, unknown>) => {
-  if (!(r.lifecycle === "suppressed" || r.lifecycle === "unlinked" || r.lifecycle === "erased" || r.state === "erased")) return r;
-  const out: Record<string, unknown> = Object.fromEntries(Object.keys(r).map((k) => [k, KEEP_HIDDEN.has(k) ? r[k] : null]));
-  return { ...out, out_of_date: false, anchor: "none", state: r.state === "erased" ? "erased" : "current" };
-};
+const maskHidden = (r: Record<string, unknown>) =>
+  reduceIfHidden(r, isHiddenLifecycle(r.lifecycle) || r.state === "erased", false, ["reference_id", "source_id", "lifecycle"],
+    { out_of_date: false, anchor: "none", state: r.state === "erased" ? "erased" : "current" });
 
 export async function diffCheck(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
   const out = await diffCheckFull(db, input, f, who);

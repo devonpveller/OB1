@@ -18,7 +18,7 @@ import { card, flow, type Who } from "../../sessions/repo.ts";
 import { claimNotPrivate } from "./private_claims.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { OWN_QUERY } from "./sessions.ts";
-import { seesHiddenSources } from "../logic/hidden.ts";
+import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
 import { hiddenSourceUrls } from "./sources.ts";
 
 export const MAX_RUNS = 1000;
@@ -184,7 +184,7 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
   // entry and its stages, the link and title are blank for everyone else (the run's owner included)
   if (!seesHiddenSources(who)) {
     const hid = await hiddenSourceUrls(db, nodes.flatMap((n) => n.sources.map((s) => s.url)));
-    if (hid.size) for (const n of nodes) for (const s of n.sources) if (hid.has(s.url)) { s.url = ""; s.title = null; }
+    if (hid.size) for (const n of nodes) n.sources = n.sources.map((s) => reduceIfHidden(s, hid.has(s.url), false, ["stages"], { url: "" }));
   }
   return {
     run, can_act: c.card.can_act, running: c.card.state === "loading", next_steering_point: c.card.next_steering_point, nodes,

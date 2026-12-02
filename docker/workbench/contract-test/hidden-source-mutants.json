@@ -74,8 +74,13 @@
     "edits": [
       {
         "file": "contracts/logic/hidden.ts",
-        "find": "return { ...t, title: null, url: null };",
-        "replace": "return { ...t, title: null };"
+        "find": "{ title: null, url: null }) as T",
+        "replace": "{ title: null }) as T"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const TOMBSTONE_KEEP = [\"id\",",
+        "replace": "const TOMBSTONE_KEEP = [\"url\", \"id\","
       }
     ]
   },
@@ -84,8 +89,13 @@
     "edits": [
       {
         "file": "contracts/logic/hidden.ts",
-        "find": "return { ...t, title: null, url: null };",
-        "replace": "return { ...t, url: null };"
+        "find": "{ title: null, url: null }) as T",
+        "replace": "{ url: null }) as T"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const TOMBSTONE_KEEP = [\"id\",",
+        "replace": "const TOMBSTONE_KEEP = [\"title\", \"id\","
       }
     ]
   },
@@ -154,8 +164,8 @@
     "edits": [
       {
         "file": "contracts/repo/knowledge.ts",
-        "find": "context: !seeHidden && isHiddenLifecycle(lifecycle) ? stripNaming(r.context) : r.context",
-        "replace": "context: r.context"
+        "find": "\"counts_as_evidence\", \"lifecycle\"], { context: stripNaming(r.context) });",
+        "replace": "\"counts_as_evidence\", \"lifecycle\"], { context: r.context });"
       }
     ]
   },
@@ -164,8 +174,8 @@
     "edits": [
       {
         "file": "contracts/repo/cleanup.ts",
-        "find": "title: seeHidden ? r.title : \"\", url: seeHidden ? r.url : null,",
-        "replace": "title: r.title, url: r.url,"
+        "find": "erase_allowed: eraseOffered(r.lifecycle, t.blocking) }, true, seeHidden,",
+        "replace": "erase_allowed: eraseOffered(r.lifecycle, t.blocking) }, false, seeHidden,"
       }
     ]
   },
@@ -244,8 +254,8 @@
     "edits": [
       {
         "file": "intake/repo.ts",
-        "find": "'title', CASE WHEN $6::boolean OR s.retraction_committed_at IS NULL THEN COALESCE(s.title, '') ELSE '' END,",
-        "replace": "'title', COALESCE(s.title, ''),"
+        "find": "r.detail = reduceIfHidden(r.detail, hid.has(r.id), false, [\"source_id\", \"attempts\", \"error\"], { title: \"\" });",
+        "replace": "r.detail = r.detail;"
       }
     ]
   },
@@ -254,8 +264,8 @@
     "edits": [
       {
         "file": "intake/repo.ts",
-        "find": "r.detail = { ...r.detail, url: null, filename: null };",
-        "replace": "r.detail = r.detail;"
+        "find": "reduceIfHidden(r.detail, hid.has(String(r.detail.source_id ?? \"\")), false,",
+        "replace": "reduceIfHidden(r.detail, false, false,"
       }
     ]
   },
@@ -334,8 +344,8 @@
     "edits": [
       {
         "file": "contracts/repo/ideas.ts",
-        "find": "pin: l.kind === \"source\" && hid.has(l.id) ? null : l.pin ?? null, reference_id",
-        "replace": "pin: l.pin ?? null, reference_id"
+        "find": "}, l.kind === \"source\" && hid.has(l.id), false, [\"kind\", \"id\", \"reference_id\"])),",
+        "replace": "}, false, false, [\"kind\", \"id\", \"reference_id\"])),"
       }
     ]
   },
@@ -344,8 +354,8 @@
     "edits": [
       {
         "file": "contracts/repo/references.ts",
-        "find": "(r.source_id && hid.has(r.source_id) ? { ...r, pinned_revision: null } : r)",
-        "replace": "r"
+        "find": "reduceIfHidden(r, !!r.source_id && hid.has(r.source_id), false, [\"seq\"",
+        "replace": "reduceIfHidden(r, false, false, [\"seq\""
       }
     ]
   },
@@ -384,8 +394,8 @@
     "edits": [
       {
         "file": "contracts/repo/references.ts",
-        "find": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\"]);",
-        "replace": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\", \"pinned_revision\"]);"
+        "find": "[\"reference_id\", \"source_id\", \"lifecycle\"],",
+        "replace": "[\"reference_id\", \"source_id\", \"lifecycle\", \"pinned_revision\"],"
       }
     ]
   },
@@ -394,8 +404,8 @@
     "edits": [
       {
         "file": "contracts/repo/references.ts",
-        "find": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\"]);",
-        "replace": "const KEEP_HIDDEN = new Set([\"reference_id\", \"source_id\", \"lifecycle\", \"chunk_idx\"]);"
+        "find": "[\"reference_id\", \"source_id\", \"lifecycle\"],",
+        "replace": "[\"reference_id\", \"source_id\", \"lifecycle\", \"chunk_idx\"],"
       }
     ]
   },
@@ -404,8 +414,8 @@
     "edits": [
       {
         "file": "contracts/logic/hidden.ts",
-        "find": "  out.version = null;\n  out.requested_version = null;\n",
-        "replace": ""
+        "find": "maskSourceRow(r, [\"id\", \"kind\", \"state\", \"lifecycle\"], {",
+        "replace": "maskSourceRow(r, [\"id\", \"kind\", \"state\", \"lifecycle\", \"version\"], {"
       }
     ]
   },
@@ -414,8 +424,8 @@
     "edits": [
       {
         "file": "contracts/logic/hidden.ts",
-        "find": "for (const k of [\"selectors\", \"pinned_revision\", \"chunk_idx\"])",
-        "replace": "for (const k of [\"selectors\"])"
+        "find": "[\"id\", \"source_id\", \"scope\", \"provenance\", \"state\", \"created_by\", \"created_at\"])",
+        "replace": "[\"id\", \"source_id\", \"scope\", \"provenance\", \"state\", \"created_by\", \"created_at\", \"pinned_revision\", \"chunk_idx\"])"
       }
     ]
   },
@@ -424,8 +434,8 @@
     "edits": [
       {
         "file": "contracts/repo/source_reader.ts",
-        "find": "state_detail: reducedStateDetail(base.state_detail, s.lifecycle), revision: null, title: \"\"",
-        "replace": "state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: \"\""
+        "find": "maskSourceRow(base, [\"source_id\", \"state\", \"lifecycle\", \"private\"],",
+        "replace": "maskSourceRow(base, [\"source_id\", \"state\", \"lifecycle\", \"private\", \"revision\"],"
       }
     ]
   },
@@ -434,8 +444,118 @@
     "edits": [
       {
         "file": "contracts/repo/knowledge.ts",
-        "find": "      ref: !seeHidden && e.kind === \"source_revision\" && e.sid && isHiddenLifecycle(e.lifecycle ?? \"erased\") ? e.sid : e.ref,",
-        "replace": "      ref: e.ref,"
+        "find": "{ ref: e.sid, summary: \"revision\" }),",
+        "replace": "{ ref: e.ref, summary: e.summary }),"
+      }
+    ]
+  },
+  {
+    "name": "M42 R3: an idea's hidden user source is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "isHiddenLifecycle(r.state), seeHidden, [\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"]",
+        "replace": "false, seeHidden, [\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"]"
+      }
+    ]
+  },
+  {
+    "name": "M43 R3: an idea's hidden user source keeps its revision",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"], { title: \"\" }",
+        "replace": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\", \"revision\"], { title: \"\" }"
+      }
+    ]
+  },
+  {
+    "name": "M44 R3: an idea's hidden user source keeps its corroboration",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"], { title: \"\" }",
+        "replace": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\", \"corroboration\"], { title: \"\" }"
+      }
+    ]
+  },
+  {
+    "name": "M45 R3: an idea's hidden dossier is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "reduceIfHidden(dossierRaw, isHiddenLifecycle(dossierRaw.lifecycle), seesHiddenSources(viewerIn),",
+        "replace": "reduceIfHidden(dossierRaw, false, seesHiddenSources(viewerIn),"
+      }
+    ]
+  },
+  {
+    "name": "M46 R3: the reducer returns every key (a field nobody named leaks)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "out[k] = keep.includes(k) ? (row as Record<string, unknown>)[k] : null;",
+        "replace": "out[k] = (row as Record<string, unknown>)[k];"
+      }
+    ]
+  },
+  {
+    "name": "M47 R3: claim edges of a hidden source are not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "reduceIfHidden(e, isHiddenLifecycle(e.lifecycle), false, [",
+        "replace": "reduceIfHidden(e, false, false, ["
+      }
+    ]
+  },
+  {
+    "name": "M48 R3: neighbours do not reduce a hidden leaf page's node",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "}, isHiddenLifecycle(r.lifecycle), seeHidden, [\"kind\", \"id\", \"page_class\"",
+        "replace": "}, false, seeHidden, [\"kind\", \"id\", \"page_class\""
+      }
+    ]
+  },
+  {
+    "name": "M49 R3: cast share preview entries are not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/cast.ts",
+        "find": "reduceIfHidden(w, hiddenAt.has(i), false, [\"detail\"]",
+        "replace": "reduceIfHidden(w, false, false, [\"detail\"]"
+      }
+    ]
+  },
+  {
+    "name": "M50 R3: a research run's link to a hidden source is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/research_runs.ts",
+        "find": "reduceIfHidden(s, hid.has(s.url), false, [\"stages\"]",
+        "replace": "reduceIfHidden(s, false, false, [\"stages\"]"
+      }
+    ]
+  },
+  {
+    "name": "M51 R3: a hidden dossier's opening text is copied into a seeded document",
+    "edits": [
+      {
+        "file": "documents/seed.ts",
+        "find": "const hiddenDossier = !seesHiddenSources(who) && (await",
+        "replace": "const hiddenDossier = false && (await"
+      }
+    ]
+  },
+  {
+    "name": "M52 R3: note-refs gives a hidden source's content type",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.content_type END AS content_type",
+        "replace": "s.content_type AS content_type"
       }
     ]
   }

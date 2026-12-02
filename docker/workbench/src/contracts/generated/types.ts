@@ -2085,12 +2085,12 @@ export type UserSource = {
   state: string; /** registry: record_states */
   title: string;
   url: string | null;
-  revision: number;
+  revision: number | null;
   corroboration: {
     state: string;
     givers: number;
     amount: number;
-  };
+  } | null;
   found_via: Array<{
     trail_id: string;
     url: string;

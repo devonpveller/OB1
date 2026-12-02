@@ -470,7 +470,7 @@ t("L1 GET /workbench/note-refs: an old note citing a hidden source names it by n
     assertEquals(cited.length, 3, `${c.name}: the citations are still listed`);
     for (const x of cited) {
       if (x.id === ACTIVE.id) assertEquals(x.title, ACTIVE.title, c.name);
-      else assertEquals([x.title, x.url], ["", null], c.name);
+      else assertEquals([x.title, x.url, x.content_type], ["", null, null], c.name);
     }
   }
   const adm = await ask(CALLERS[6], "GET", `/workbench/note-refs?path=${encodeURIComponent(rel)}`);
@@ -737,6 +737,65 @@ t("D1 a hidden source's revision numbers: the reader's revision and the timeline
   const adm = await ask(CALLERS[6], "GET", `${C}/timeline?source_id=${SUP.id}&limit=100`);
   assert(adm.json.events.some((e: any) => e.kind === "source_revision" && /@\d+$/.test(e.ref) && /^revision \d+ by /.test(e.summary)), `the admin reads the revision number and editor: ${adm.text}`);
   assertEquals((await ask(CALLERS[6], "GET", `${C}/sources/${SUP.id}/reader`)).json.revision, 1);
+});
+
+// ── round 3 (re-test 3): an idea's user sources carry no revision or corroboration of a hidden source; the one reducer ────
+t("R3 an idea's refinery: a hidden user source reaches a non-admin as ids and state only (no revision, no corroboration), its dossier likewise; a hidden dossier is not copied into a seeded document", async () => {
+  await ensureVaultRepo();
+  const Z = mkPlan("HUSR"), G = mkPlan("HGIV"), DOS = mkPlan("HDOS");
+  for (const p of [Z, G, DOS]) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [[Z.id, G.id, DOS.id]]);
+  await sql(`INSERT INTO public.source_revisions (source_id, revision, content, title, edited_by) VALUES ($1, 2, 'x', $2, 'e')`, [Z.id, Z.title]);
+  const idea = uuid(), idea2 = uuid();
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R3 idea', 'seed me', 'researched', 1, $2, $2, $3)`, [idea, SUB.b, DOS.id]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3), ($1, $4, 'active', $3)`, [idea, Z.id, SUB.b, G.id]);
+  // G corroborates Z, so Z's row carries givers and an amount until Z is hidden
+  await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'strong', 0.5, 'c', 'general', 'entails', 'm')`, [G.id, Z.id]);
+  const B = CALLERS[1];
+  const row = async (c: Caller) => {
+    const r = await ask(c, "GET", `${C}/ideas/${idea}`);
+    assertEquals(r.status, 200, `${c.name}: ${r.text}`);
+    return { r, z: (r.json.refinery.user_sources as any[]).find((u) => u.source_id === Z.id), g: (r.json.refinery.user_sources as any[]).find((u) => u.source_id === G.id) };
+  };
+  const before = await row(B);
+  assertEquals([before.z.revision, before.z.corroboration.givers, before.z.title], [2, 1, Z.title], `the planted data is non-zero while Z is visible: ${JSON.stringify(before.z)}`);
+  await suppress(Z);
+  await suppress(DOS);
+  const KEEP = new Set(["source_id", "refinery_id", "status", "state", "found_via", "title"]);
+  for (const c of [CALLERS[1], CALLERS[2], CALLERS[3]]) {
+    const { r, z, g } = await row(c);
+    assert(z, `${c.name}: the row is still listed`);
+    assertEquals([z.state, z.title], ["suppressed", ""], `${c.name}: ${JSON.stringify(z)}`);
+    for (const [k, v] of Object.entries(z)) if (!KEEP.has(k)) assertEquals(v, null, `${c.name}: user_sources ${k} of a hidden source: ${JSON.stringify(z)}`);
+    assertEquals(typeof g.revision, "number", `${c.name}: an active user source keeps its revision`);
+    assertEquals(g.corroboration?.state, "scoped", c.name);
+    const d = r.json.dossier;
+    assertEquals([d.source_id, d.title, d.lifecycle], [DOS.id, "", "suppressed"], `${c.name}: the dossier: ${JSON.stringify(d)}`);
+    for (const m of [Z.title, Z.url, Z.exc, Z.body, DOS.title, DOS.url, DOS.exc, DOS.body]) assert(!r.text.includes(m), `${c.name} reads ${m}`);
+  }
+  // seeding a document from the idea: the hidden dossier is a chip only, its opening text is not copied in
+  const seed = await ask(B, "POST", "/workbench/documents/seed", { idea_id: idea });
+  assertEquals(seed.status, 201, seed.text);
+  const file = await ask(B, "GET", `/workbench/documents/file?path=${encodeURIComponent(seed.json.path)}`);
+  for (const m of [DOS.title, DOS.exc, DOS.body, Z.exc]) assert(!file.text.includes(m), `the seeded document copied ${m}`);
+  // the control: a visible dossier IS transcluded
+  const VIS = mkPlan("HVIS");
+  await plantSource(VIS);
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R3 idea two', 'seed me too', 'researched', 1, $2, $2, $3)`, [idea2, SUB.b, VIS.id]);
+  const seed2 = await ask(B, "POST", "/workbench/documents/seed", { idea_id: idea2 });
+  assertEquals(seed2.status, 201, seed2.text);
+  const file2 = await ask(B, "GET", `/workbench/documents/file?path=${encodeURIComponent(seed2.json.path)}`);
+  assert(file2.text.includes(VIS.exc), `a visible dossier's opening text is copied (the control): ${file2.text.slice(0, 300)}`);
+  // teardown
+  await sql(`DELETE FROM public.user_document_listings WHERE path = ANY($1::text[])`, [[seed.json.path, seed2.json.path]]);
+  await sql(`DELETE FROM public.reference_holders WHERE holder_ref = ANY($1::text[])`, [[seed.json.path, seed2.json.path]]);
+  await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]);
+  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = $1`, [Z.id]);
+  await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.reference_records WHERE source_id = ANY($1::uuid[]) AND id NOT IN (SELECT reference_id FROM public.reference_holders WHERE reference_id IS NOT NULL)`, [[DOS.id, VIS.id]]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [[Z, G, DOS, VIS].map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[Z.id, G.id, DOS.id, VIS.id]]).catch(() => {});
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────

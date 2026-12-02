@@ -21,7 +21,7 @@
 // never listed, and by id it is not found (404) - so its retry and cancel are refused too.
 import type { Db } from "../contracts/db.ts";
 import { adminSeesOwnerless, ownerlessOwner } from "../documents/ownership.ts";
-import { seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { reduceIfHidden, seesHiddenSources } from "../contracts/logic/hidden.ts";
 import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 
 export const INTAKE_KINDS = ["import", "add", "chunk", "extract", "entity"] as const;
@@ -116,10 +116,13 @@ export async function importRows(db: Db, who: Who, mode: "import" | "add", state
       ORDER BY j.created_at DESC LIMIT $5`,
     [mode, who.sub, seesOwnerless(who), state, limit, id],
   );
-  // rw-hidden-source-reads: the link and file name of an import whose source is now hidden or erased are an admin's, the uploader's included
+  // rw-hidden-source-reads: the link, file name and type of an import whose source is now hidden or erased are an admin's, the uploader's included
   if (!seesHiddenSources(who)) {
     const hid = await hiddenSourceIds(db, rows.map((r) => String(r.detail.source_id ?? "")));
-    for (const r of rows) if (hid.has(String(r.detail.source_id ?? ""))) r.detail = { ...r.detail, url: null, filename: null };
+    for (const r of rows) {
+      r.detail = reduceIfHidden(r.detail, hid.has(String(r.detail.source_id ?? "")), false,
+        ["mode", "origin", "source_id", "target_notebook", "error", "staged", "committed", "duplicate", "refinery_id", "doc_path", "held_source_id", "attempts"]);
+    }
   }
   return rows.map((r) => shape(mode, r));
 }
@@ -149,16 +152,16 @@ export async function chunkRows(db: Db, who: Who, state: string | null, limit: n
 export async function extractRows(db: Db, who: Who, state: string | null, limit: number, id: string | null = null): Promise<IntakeJob[]> {
   const rows = await db.query<Row>(
     `SELECT q.source_id::text AS id, q.status, q.queued_at AS created_at, COALESCE(q.processed_at, q.started_at, q.queued_at) AS updated_at,
-            jsonb_build_object('source_id', q.source_id,
-              -- rw-hidden-source-reads: a hidden source's title is an admin's, the uploader's included
-              'title', CASE WHEN $6::boolean OR s.retraction_committed_at IS NULL THEN COALESCE(s.title, '') ELSE '' END,
-              'attempts', q.attempt_count, 'error', q.last_error) AS detail
+            jsonb_build_object('source_id', q.source_id, 'title', COALESCE(s.title, ''), 'attempts', q.attempt_count, 'error', q.last_error) AS detail
        FROM public.source_extraction_queue q JOIN public.sources s ON s.id = q.source_id
       WHERE q.status NOT IN ('complete') AND ($3::text IS NULL OR q.status = $3) AND ($4::text IS NULL OR q.source_id::text = $4)
         AND ${SOURCE_MINE("q.source_id", "$1", "$2")}
       ORDER BY q.queued_at DESC LIMIT $5`,
-    [who.sub, seesOwnerless(who), state, id, limit, seesHiddenSources(who)],
+    [who.sub, seesOwnerless(who), state, id, limit],
   );
+  // rw-hidden-source-reads: a hidden source's title is an admin's, the uploader's included (the job's own state stays)
+  const hid = seesHiddenSources(who) ? new Set<string>() : await hiddenSourceIds(db, rows.map((r) => r.id));
+  for (const r of rows) r.detail = reduceIfHidden(r.detail, hid.has(r.id), false, ["source_id", "attempts", "error"], { title: "" });
   return rows.map((r) => shape("extract", r));
 }
 

@@ -19,7 +19,7 @@ import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from 
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { seesHiddenSources } from "../logic/hidden.ts";
+import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
 
 interface ListedRow {
   id: string;
@@ -56,7 +56,9 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, se
     total,
     sources: rows.map((r) => {
       const t = tallyCounts(fullCounts(r.counts ?? {}), defs);
-      return { ...r, title: seeHidden ? r.title : "", url: seeHidden ? r.url : null, ...t, erase_allowed: eraseOffered(r.lifecycle, t.blocking) };
+      // the cleanup view's own purpose names the reason and the dependence counts; the title and link are an admin's
+      return reduceIfHidden({ ...r, ...t, erase_allowed: eraseOffered(r.lifecycle, t.blocking) }, true, seeHidden,
+        ["id", "lifecycle", "reason", "suppressed_at", "unlinked_at", "counts", "blocking", "severable", "total", "erase_allowed"], { title: "" });
     }),
   };
 }
