@@ -11293,8 +11293,6 @@
                       "state": "suppressed",
                       "reason": "misattributed quote",
                       "context": {
-                        "url": "https://example.org/suppressed",
-                        "title": "Suppressed fixture source",
                         "score_at_removal": {
                           "value": 0.6,
                           "version": "claim-confidence-mean-v1"
