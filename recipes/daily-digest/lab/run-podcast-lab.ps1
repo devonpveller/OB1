@@ -250,7 +250,7 @@ try {
   Check (($logs -match 'PostgreSQL init process complete') -and $errs.Count -eq 0) "the database ran the initdb chain, no ERROR ($($errs.Count))"
   $null = Dk exec $script:db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
   # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it (the workbench runs as it)
-  . (Join-Path $dockerDir 'workbench\contract-testun-owner-slot.ps1'); Use-RunOwnerSlot $script:db $dockerDir
+  . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $script:db $dockerDir
   # rw-inlet-stamp (slot 470): the inlet owner record - the podcast's inlet connection belongs to the lab's subject
   $null = Dk exec $script:db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.inlet_connections (id, kind, owner_sub) VALUES ('gmail', 'gmail', '$labSub') ON CONFLICT (id) DO NOTHING"
   $null = Dk cp (Join-Path $dockerDir 'init-podcasts.sql') "$($script:db):/tmp/init-podcasts.sql"
