@@ -463,6 +463,14 @@ try {
   $noMount = @($itRunners | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'Get-PodcastArchiveMountArgs' } | ForEach-Object { $_.Name })
   Ok ($itRunners.Count -ge 3 -and $noMount.Count -eq 0) "every runner of integration_test.ts mounts the fixture podcast archive ($($itRunners.Count) runners; without: $($noMount -join ', '))"
 
+  # V5 landing attempt 2: the references runner counts Dredd's expected transactions with the contract runner's hook-skip list;
+  # the two lists must not drift (the references runner went red on a stale operation-count comparison).
+  $skipRx = [regex]'(?s)\$skipOps = @\((.*?)\n[ ]*\)\n'
+  $skipC = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-contract-tests.ps1')) -replace "`r`n", "`n"))
+  $skipR = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -replace "`r`n", "`n"))
+  $normSkip = { param($m) (($m.Groups[1].Value -split "`n" | ForEach-Object { $_.Trim() }) -join "`n") }
+  Ok ($skipC.Success -and $skipR.Success -and ((& $normSkip $skipC) -ceq (& $normSkip $skipR))) "the references runner's Dredd skip list is the contract runner's"
+
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
   $st = Join-Path $root 'stage'; New-Item -ItemType Directory -Force $st | Out-Null

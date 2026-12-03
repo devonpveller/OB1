@@ -34,6 +34,15 @@ function Invoke-PvCheckSql {
   $null = Dk cp (Join-Path $dockerDir 'check-owner-private-view.sql') "${db}:/tmp/pvcheck.sql"
   return ((Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/pvcheck.sql) | Out-String).Trim()
 }
+# V5 landing attempt 2: slot 530 (init-own-thoughts-search.sql, rwr-own-thoughts-search-api) adds ONE more function under the
+# owner_private_* name, executable by ob_workbench alone (its own check-own-thoughts-search.sql / lab prove that). The catalog probe
+# below keeps its LIKE 'owner\_private\_%' pattern on purpose (a stray function under that name must still show up as a diff), so the
+# expected list ACCOUNTS for 530's function whenever the compose chain mounts slot 530, rather than the probe being narrowed.
+# The 480 revert must NOT touch it (530's header: re-run 530 after 480's revert), so 7.3 counts the 480 functions by name and
+# asserts 530's separately.
+$script:pv480Fns = @('owner_private_subject_ok', 'owner_private_source_kind', 'owner_private_claims', 'owner_private_source_text', 'owner_private_source_knn', 'owner_private_has_sources', 'owner_private_jobs')
+$script:pv530Fn = 'owner_private_thoughts_search'
+$script:pvHas530 = ((Get-Content -Raw (Join-Path $dockerDir 'docker-compose.yml')) -match '530-init-own-thoughts-search\.sql')
 # the catalog probe: every non-superuser role that can run each function (case 3.1)
 $script:pvCatalogQ = @"
 SELECT p.proname || '=' || coalesce((SELECT string_agg(r.rolname, ',' ORDER BY r.rolname) FROM pg_roles r
@@ -118,7 +127,8 @@ function Invoke-OwnerPrivateViewLab {
   $catLines = @($cat -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   $want = @('inlet_private_job=ob_workbench', 'inlet_private_source=ob_workbench', 'owner_private_claims=ob_workbench', 'owner_private_has_sources=ob_workbench',
     'owner_private_jobs=ob_workbench', 'owner_private_source_kind=-', 'owner_private_source_knn=ob_workbench', 'owner_private_source_text=ob_workbench', 'owner_private_subject_ok=-')
-  Check ((($catLines | Sort-Object) -join ';') -eq (($want | Sort-Object) -join ';')) "[5s] 3.1 every 480 function and PD1's two reads execute for ob_workbench alone (the helpers for nobody) across pg_roles ($($catLines -join '; '))"
+  if ($script:pvHas530) { $want += "$($script:pv530Fn)=ob_workbench" }
+  Check ((($catLines | Sort-Object) -join ';') -eq (($want | Sort-Object) -join ';')) "[5s] 3.1 every 480 function, PD1's two reads and (chain mounts it) slot 530's own-thoughts search execute for ob_workbench alone (the helpers for nobody) across pg_roles ($($catLines -join '; '))"
   # 3.7: the role's shape
   $shape = Invoke-PvQ "SELECT rolcanlogin::text || rolsuper::text || rolbypassrls::text || rolinherit::text || '|' || (SELECT string_agg(g.rolname, ',' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid) FROM pg_roles r WHERE rolname = 'ob_workbench'"
   Check ($shape -eq 'truefalsefalsetrue|ob_app_memory') "[5s] 3.7 ob_workbench: LOGIN, NOSUPERUSER, NOBYPASSRLS, INHERIT, a member of ob_app_memory only ($shape)"
@@ -239,11 +249,12 @@ function Invoke-OwnerPrivateViewRevert {
   foreach ($n in @("$P-pvs", "$P-pvu", "$P-pvembed")) { $null = Dk rm -f -v $n }
   $before = Invoke-PvQ "SELECT string_agg(p.proname || ':' || coalesce(array_to_string(p.proacl, ' '), '-'), ';' ORDER BY p.proname) FROM pg_proc p WHERE p.proname IN ('inlet_private_source', 'inlet_private_job')"
   $v1 = Invoke-PvPsql (Join-Path $dockerDir 'revert-owner-private-view.sql') 'revert'
-  $fns = Invoke-PvQ "SELECT count(*) FROM pg_proc WHERE proname LIKE 'owner\_private\_%'"
+  $fns = Invoke-PvQ "SELECT count(*) FROM pg_proc WHERE proname IN ($(($script:pv480Fns | ForEach-Object { "'$_'" }) -join ', '))"
+  $fns530 = Invoke-PvQ "SELECT count(*) FROM pg_proc WHERE proname = '$($script:pv530Fn)'"
   $pd1 = Invoke-PvQ "SELECT has_function_privilege('ob_app_memory', 'public.inlet_private_source(uuid,text)', 'EXECUTE')::text || has_function_privilege('ob_app_memory', 'public.inlet_private_job(uuid,text)', 'EXECUTE')::text"
   $role = Invoke-PvQ "SELECT coalesce((SELECT CASE WHEN rolcanlogin THEN 'login' ELSE 'nologin' END FROM pg_roles WHERE rolname = 'ob_workbench'), 'gone')"
   $v2 = Invoke-PvPsql (Join-Path $dockerDir 'revert-owner-private-view.sql') 'revert again'
-  Check ($v1.rc -eq 0 -and $v2.rc -eq 0 -and $fns -eq '0' -and $pd1 -eq 'truetrue' -and ($role -eq 'gone' -or ($role -eq 'nologin' -and $v1.msg -match 'session'))) "[5s] 7.3 the revert (twice): the 480 functions gone ($fns), PD1's reads back on ob_app_memory ($pd1), ob_workbench $role (kept NOLOGIN only while a session uses it)"
+  Check ($v1.rc -eq 0 -and $v2.rc -eq 0 -and $fns -eq '0' -and $fns530 -eq $(if ($script:pvHas530) { '1' } else { '0' }) -and $pd1 -eq 'truetrue' -and ($role -eq 'gone' -or ($role -eq 'nologin' -and $v1.msg -match 'session'))) "[5s] 7.3 the revert (twice): the 480 functions gone ($fns), slot 530's function untouched by it ($fns530), PD1's reads back on ob_app_memory ($pd1), ob_workbench $role (kept NOLOGIN only while a session uses it)"
   $i = Invoke-PvPsql (Join-Path $dockerDir 'init-owner-private-view.sql') 'init again after the revert'
   $cat = Invoke-PvQ $script:pvCatalogQ
   $role2 = Invoke-PvQ "SELECT rolcanlogin::text FROM pg_roles WHERE rolname = 'ob_workbench'"

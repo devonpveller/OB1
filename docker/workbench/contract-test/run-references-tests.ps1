@@ -152,11 +152,21 @@ function Wait-Health([string]$name) {
   }
   return $false
 }
-function Start-Workbench([string]$name, [string]$image, [string]$db, [string]$vault) {
+# The role each database's workbench logs in as ($script:wbRole[$db], set by Start-Db -WorkbenchRole through
+# ob-workbench-role.ps1, the same seam run-contract-tests.ps1 uses): ob_workbench where slot 480 exists, as compose does.
+# A database without an entry keeps ob_app_memory (the smoke databases: the pre-change image predates slot 480).
+$script:wbRole = @{}
+function Start-Workbench([string]$name, [string]$image, [string]$db, [string]$vault, [switch]$Door) {
+  $role = 'ob_app_memory'; $rolePw = $appPw
+  if ($script:wbRole.ContainsKey($db)) { $role = $script:wbRole[$db].role; $rolePw = $script:wbRole[$db].pw }
+  # -Door (the Dredd workbench): the production-shaped extras run-contract-tests.ps1's Dredd workbench has -
+  # WORKSPACE_IDENTITY_HEADER (dredd-hooks.js sends X-Test-Sub) and the read-only fixture podcast archive
+  $extra = @()
+  if ($Door) { $extra = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-v', "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro") }
   $o = Dk run -d --name $name --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
-    -e "DB_HOST=$db" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
+    -e "DB_HOST=$db" -e "DB_USER=$role" -e "DB_PASSWORD=$rolePw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
     -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/wiki -e WIKI_ASSETS_DIR=/wiki/assets `
-    -e CONTRACT_MOUNTS_ROOT=/mounts -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $image
+    -e CONTRACT_MOUNTS_ROOT=/mounts @extra -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $image
   if ($script:rc -ne 0) { Fail "workbench $name did not start: $o"; return $false }
   $script:made.containers += $name
   return (Wait-Health $name)
@@ -180,7 +190,7 @@ function DanglingVolumes { @((Dk volume ls -q --filter dangling=true | Out-Strin
 $volBefore = DanglingVolumes
 $made = @{ net = $false; containers = @(); images = @(); smokeDir = $null }
 
-function Start-Db([string]$name) {
+function Start-Db([string]$name, [switch]$WorkbenchRole) {
   $o = Dk run -d --name $name --label $label --network $net -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain `
     -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
   if ($script:rc -ne 0) { Fail "postgres $name did not start: $o"; return $false }
@@ -204,6 +214,13 @@ function Start-Db([string]$name) {
   $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
   . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $name $dockerDir
   Check ($script:rc -eq 0) "$name has ob_app_memory (non-superuser, service_role member)"
+  if ($WorkbenchRole) {
+    # the workbench's own login (slot 480), as run-contract-tests.ps1 sets it up: integration_test.ts writes a setting through
+    # admin_setting_write, which slot 730 grants to ob_workbench only
+    $db = $name
+    . (Join-Path $ct 'ob-workbench-role.ps1')
+    $script:wbRole[$name] = Use-ObWorkbenchRole $appPw
+  }
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${name}:/tmp/fixtures.sql"
   # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the LAB switches 470's guards off
   # around this load only and on again right after (the migration has no escape hatch)
@@ -305,7 +322,13 @@ try {
   $gate = TestSummary $o
   $gateHow = 'from the build log'
   if (-not $gate.Success) {
-    $o2 = Dk run --rm --label $label $testTag deno test --allow-net --allow-env --allow-read src/routes/search_test.ts src/routes/graph_test.ts src/util/ src/contracts/
+    # The command is READ from the Dockerfile's gate RUN (the `full)` arm), never copied: a copy went stale after P2a (it
+    # lacked --allow-write/--allow-run and most of the test directories, so 29 tests failed that the gate passes).
+    $dfText = ([System.IO.File]::ReadAllText((Join-Path $wb 'Dockerfile')) -replace "`r`n", "`n") -replace '[\x5c]\n\s*', ' '
+    $gm = [regex]::Match($dfText, 'full\) (deno test [^&;]+?)\s+&& touch /app/\.test-gate-passed')
+    Check $gm.Success "the Dockerfile's gate command was read (full arm)"
+    if (-not $gm.Success) { throw 'gate command' }
+    $o2 = Dk run --rm --label $label $testTag sh -c $gm.Groups[1].Value
     Save 'image-gate.log' $o2
     $gate = TestSummary $o2
     $gateHow = 'build layer cached; gate command re-run in the built image'
@@ -313,11 +336,16 @@ try {
   Check ($gate.Success -and $gate.Groups[3].Value -eq '0') "image test gate: $($gate.Value) ($gateHow)"
 
   # ---------------------------------------------------------------- 4. integration tests
-  Write-Host '[4] database A + integration_test.ts (P0) + references_integration_test.ts (P2a), as ob_app_memory'
-  if (-not (Start-Db $dbA)) { throw 'db A' }
+  Write-Host '[4] database A + integration_test.ts (P0) as ob_workbench + references_integration_test.ts (P2a) as ob_app_memory'
+  if (-not (Start-Db $dbA -WorkbenchRole)) { throw 'db A' }
+  # Each file runs as the role that does its work in production, as run-contract-tests.ps1 does: integration_test.ts drives the
+  # workbench's routes, and contracts/repo/system.ts writes a setting through admin_setting_write, which slot 730 grants to
+  # ob_workbench only (the archive-destination test, integration_test.ts:47); references_integration_test.ts stays ob_app_memory.
+  $roleOf = @{ 'integration_test.ts' = $script:wbRole[$dbA]; 'references_integration_test.ts' = @{ role = 'ob_app_memory'; pw = $appPw } }
   foreach ($f in @('integration_test.ts', 'references_integration_test.ts')) {
-    $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
-      @(Get-PodcastArchiveMountArgs $ct) -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
+    $r = $roleOf[$f]
+    $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($r.role)" `
+      @(Get-PodcastArchiveMountArgs $ct) -e "CONTRACT_TEST_DB_PASSWORD=$($r.pw)" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
     Save "$f.log" $o
     $sum = TestSummary $o
     Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "${f}: $($sum.Value)"
@@ -330,7 +358,7 @@ try {
   if ($script:rc -eq 0) { $made.containers += $embName }
   if (-not $SkipDredd) {
     Write-Host '[5] database B + the :wt workbench + Dredd over every example'
-    if (-not (Start-Db $dbB)) { throw 'db B' }
+    if (-not (Start-Db $dbB -WorkbenchRole)) { throw 'db B' }
     $vB = Join-Path $env:TEMP "rwp2a-vault-b-$rand"; New-Item -ItemType Directory -Force $vB | Out-Null
     # the two fixture documents' files (fixtures.sql lists them): the workbench's start-up reconcile removes a listing
     # whose file is missing, so Dredd's GET /ideas/{id} saw members.document null and the documented POST /references
@@ -339,7 +367,7 @@ try {
     foreach ($d in @(@('fixture-refinery.md', 'Fixture refinery document'), @('links-suppressed.md', 'Document linking a suppressed source'))) {
       [IO.File]::WriteAllText((Join-Path (Join-Path $vB 'documents') $d[0]), "---`ntitle: $($d[1])`n---`n`nA fixture document.`n")
     }
-    Check (Start-Workbench $wbName $tag $dbB $vB) "workbench $wbName answers /health"
+    Check (Start-Workbench $wbName $tag $dbB $vB -Door) "workbench $wbName answers /health"
     $null = Dk cp (Join-Path $ct 'fixtures-documents.sql') "${dbB}:/tmp/fixtures-documents.sql"
     $o = Dk exec $dbB psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures-documents.sql
     Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "fixture document listings re-listed on $dbB"
@@ -359,7 +387,31 @@ try {
     $ops = 0
     $docJson = Get-Content -Raw (Join-Path $gen 'openapi.json') | ConvertFrom-Json
     foreach ($p in $docJson.paths.PSObject.Properties) { $ops += @($p.Value.PSObject.Properties).Count }
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $ops) "Dredd: $($dm.Value) (operations in the document: $ops)"
+    # Expected passing transactions, counted from the document exactly as run-contract-tests.ps1 counts them (V5 landing attempt 2:
+    # this runner compared against the operation count, but dredd-hooks.js skips operations and one operation can carry two
+    # transactions). The skip list below must stay identical to that runner's: lab-throughput.test.ps1 checks the two blocks.
+    $skipOps = @(
+      @{ re = '/sessions/\{id\}/(steer|cancel)$' },
+      @{ re = '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' },
+      @{ re = '/cleanup/dismissals/\{id\}$' },  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
+      @{ re = '/private/(claims|jobs)/\{id\}$' },  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID)
+      @{ re = '/research/runs/\{id\}/document$' },  # rwr-research-runs: POST .../document writes a vault file the lab does not mount (RUN_DOCUMENT in dredd-hooks.js)
+      @{ re = '/documents/pending-refs/\{id\}(/place)?$' },  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js)
+      @{ re = '/cast/voices/\{id\}/sample$' },  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js)
+      @{ re = '^/workbench/research(/preview)?$' },  # rwr-research-start-api (isResearchStart in dredd-hooks.js)
+      @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
+      @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
+    )
+    $expected = 0; $hookSkipped = 0
+    foreach ($p in $docJson.paths.PSObject.Properties) {
+      foreach ($op in $p.Value.PSObject.Properties) {
+        $skip = $false
+        foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
+        if ($skip) { $hookSkipped++; continue }
+        $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
+      }
+    }
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $expected) "Dredd: $($dm.Value) (expected passing 2xx/501 transactions: $expected; operations in the document: $ops, skipped by the hooks: $hookSkipped)"
     $null = Dk rm -f $wbName
     Remove-Item $vB -Recurse -Force -ErrorAction SilentlyContinue
   }
