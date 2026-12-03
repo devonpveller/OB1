@@ -140,7 +140,7 @@ function registerSourceReads(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(Quality, EX.quality, "factors and score, version-stamped"), ...errors },
   }), async (c) => {
     try {
-      const r = await src.quality(deps.db, deps.registry, c.req.valid("param").id, parseMetadataFilter(c.req.valid("query").metadata_filter), await identityOf(c), claimOwner(c));
+      const r = await src.quality(deps.db, deps.registry, c.req.valid("param").id, parseMetadataFilter(c.req.valid("query").metadata_filter), await identityOf(c), claimOwner(c), seesHiddenSources(await identityOf(c)));
       if (!r) return c.json({ error: "no source with this id" }, 404);
       return send(c, Quality, r);
     } catch (e) {

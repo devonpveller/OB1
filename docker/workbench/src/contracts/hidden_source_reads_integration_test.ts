@@ -1004,6 +1004,92 @@ t("D1 claims: the claims filed from a hidden synthesis are not listed, found, da
   await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[HS.id, VS.id]]).catch(() => {});
 });
 
+// ── D1 round 7: the claims of a hidden synthesis are hidden through an ACTIVE source too ───────────────────────────────
+// (attempt 6 case 3: reader and quality of an active source, and the reader of a source with a contradicts edge, quoted them)
+t("D1 round 7: an active source's reader and quality, the reader of a source that contradicts such a claim, an idea's context graph and a document's hub never quote or name a hidden synthesis's claim; the admin and the control claim still read", async () => {
+  const HS = mkPlan("R7HSYN"), HC = mkPlan("R7HCUT"), VS = mkPlan("R7VSYN"), V = mkPlan("R7ACTV"), W = mkPlan("R7ACTW"), X = mkPlan("R7ACTX"), Z = mkPlan("R7ACTZ");
+  const WA = mkPlan("R7ACTWA"), XC = mkPlan("R7ACTXC"), XA = mkPlan("R7ACTXA"), ZA = mkPlan("R7ACTZA"); // one source per claim: a quality row names one claim per source
+  const ALL = [HS, HC, VS, V, W, WA, X, XC, XA, Z, ZA];
+  for (const p of ALL) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]);
+  const KH = uuid(), KC = uuid(), KA = uuid(), KM = uuid();
+  const KHT = `R7KCLAIM suppressed synthesis ${R}`, KCT = `R7KCLAIM cut loose synthesis ${R}`, KAT = `R7KCLAIM active synthesis ${R}`, KMT = `R7KCLAIM mine ${R}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6), ($7, $8, 'sourced', $9), ($10, $11, 'sourced', $9)`,
+    [KH, KHT, HS.id, KC, KCT, HC.id, KA, KAT, VS.id, KM, KMT]);
+  const edge = (claim: string, src: string, type: string) =>
+    sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, $3)`, [claim, src, type]);
+  // V (active) grounds the hidden claims and the control; X, XC, XA (active) co-ground KH, KC, KA; W contradicts KH, WA contradicts KA
+  for (const [k, o] of [[KH, X], [KC, XC], [KA, XA]] as const) { await edge(k, V.id, "states"); await edge(k, o.id, "states"); }
+  await edge(KH, W.id, "contradicts"); await edge(KA, WA.id, "contradicts");
+  // the parent-claim branch of quality(): V grounds KM, and KM contradicts KH (a claim edge), which Z (active) grounds; likewise KA via Z
+  await edge(KM, V.id, "states"); await edge(KH, Z.id, "states"); await edge(KA, ZA.id, "states");
+  await sql(`INSERT INTO public.claim_sources (claim_id, parent_claim_id, edge_type) VALUES ($1, $2, 'contradicts'), ($1, $3, 'contradicts')`, [KM, KH, KA]);
+  await suppress(HS); await suppress(HC);
+  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [HC.id]);
+  const hidden = [[KH, KHT], [KC, KCT]] as const;
+  const scan = (name: string, text: string) => {
+    const low = text.toLowerCase();
+    for (const [id, tx] of hidden) {
+      assert(!low.includes(tx.toLowerCase()), `${name}: reads the text of ${tx}`);
+      assert(!low.includes(id.toLowerCase()) && !text.includes(id.toUpperCase()), `${name}: names the claim ${id}`);
+    }
+  };
+  for (const c of NON_ADMINS) {
+    const rv = await ask(c, "GET", `${C}/sources/${V.id}/reader`);
+    assertEquals(rv.status, 200, `${c.name}: ${rv.text}`);
+    scan(`${c.name} reader of V`, rv.text);
+    assert(rv.text.includes(KAT) && rv.text.includes(KMT), `${c.name}: the control claims of V are still in its reader: ${rv.text.slice(0, 300)}`);
+    const rw = await ask(c, "GET", `${C}/sources/${W.id}/reader`);
+    assertEquals(rw.status, 200, `${c.name}: ${rw.text}`);
+    scan(`${c.name} reader of W (contradicts edge)`, rw.text);
+    const rwa = await ask(c, "GET", `${C}/sources/${WA.id}/reader`);
+    assert(rwa.text.includes(KAT), `${c.name}: the control claim WA contradicts is in its reader: ${rwa.text.slice(0, 300)}`);
+    const q = await ask(c, "GET", `${C}/sources/${V.id}/quality`);
+    assertEquals(q.status, 200, `${c.name}: ${q.text}`);
+    scan(`${c.name} quality of V`, q.text);
+    const claimsOf = (list: any[]) => list.map((x) => x.claim);
+    assert(claimsOf(q.json.corroborated_by).includes(KAT), `${c.name}: quality co-grounds keeps the control claim: ${q.text.slice(0, 400)}`);
+    assert(claimsOf(q.json.contradicted_by).includes(KAT), `${c.name}: quality contradicted_by keeps the control claim: ${q.text.slice(0, 400)}`);
+  }
+  // the admin reads them all (the full view)
+  const adm = CALLERS[6];
+  const arv = await ask(adm, "GET", `${C}/sources/${V.id}/reader`);
+  assert(arv.text.includes(KHT) && arv.text.includes(KCT) && arv.text.includes(KAT), `the admin reads V's reader in full: ${arv.text.slice(0, 300)}`);
+  assert((await ask(adm, "GET", `${C}/sources/${W.id}/reader`)).text.includes(KHT), "the admin reads the claim W contradicts");
+  const aq = await ask(adm, "GET", `${C}/sources/${V.id}/quality`);
+  assert(aq.text.includes(KHT) && aq.text.includes(KCT), `the admin reads quality co-grounds: ${aq.text.slice(0, 400)}`);
+  assert((aq.json.contradicted_by as any[]).some((x) => x.claim === KHT), "the admin reads quality contradicted_by (a source contradicts the claim)");
+  assert((aq.json.contradicted_by as any[]).some((x) => x.source_id === Z.id && x.claim === KHT), "the admin reads quality contradicted_by (the parent-claim branch)");
+  // an idea's context graph (the idea's own reader): V is a user source; its hidden-synthesis claims are not nodes
+  const idea = uuid(), idea2 = uuid();
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R7 idea', 's', 'researched', 1, $2, $2, $3), ($4, 'R7 idea hub', 's', 'researched', 1, $2, $2, $3)`, [idea, SUB.b, VS.id, idea2]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3)`, [idea, V.id, SUB.b]);
+  const g = await ask(CALLERS[1], "GET", `${C}/ideas/${idea}`);
+  assertEquals(g.status, 200, g.text);
+  scan("B idea", g.text);
+  const graph = JSON.stringify(g.json.refinery?.context_graph ?? {});
+  assert(graph.includes(KAT), `the control claim is in the idea's graph: ${graph.slice(0, 300)}`);
+  // a document's hub: a document of B's linking W (contradicts KH) and WA (contradicts the control KA): its contested claims
+  const seed = await ask(CALLERS[1], "POST", "/workbench/documents/seed", { idea_id: idea2 });
+  assertEquals(seed.status, 201, seed.text);
+  await sql(`UPDATE public.user_document_listings SET outbound_links = $2::jsonb WHERE path = $1`, [seed.json.path, JSON.stringify([{ kind: "source", id: W.id, pin: null }, { kind: "source", id: WA.id, pin: null }])]);
+  const hub = await ask(CALLERS[1], "GET", `/workbench/documents/hub-context?path=${encodeURIComponent(seed.json.path)}`);
+  assertEquals(hub.status, 200, hub.text);
+  scan("B hub-context", hub.text);
+  assert(hub.text.includes(KAT), `the control claim is a contested claim of the hub: ${hub.text.slice(0, 400)}`);
+  // teardown
+  await sql(`DELETE FROM public.user_document_listings WHERE path = $1`, [seed.json.path]);
+  await sql(`DELETE FROM public.reference_holders WHERE holder_ref = $1`, [seed.json.path]);
+  await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]);
+  await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
+  await sql(`DELETE FROM public.claim_sources WHERE claim_id = ANY($1::uuid[]) OR parent_claim_id = ANY($1::uuid[])`, [[KH, KC, KA, KM]]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KC, KA, KM]]);
+  const all = ALL;
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [all.map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [all.map((p) => p.id)]).catch(() => {});
+});
+
 // ── D2 (operator 2026-12-02): a hidden source's removal-time figures are an admin's, as quality() is ──────────────────
 t("D2 scores: a tombstone's fingerprint and confidence, a reopen candidate's confidence and the trail's score_at_removal are not a non-admin's; an admin reads all four", async () => {
   await sql(`UPDATE public.source_tombstones SET confidence = 0.42, fingerprint = $2 WHERE id = $1`, [ERA.tomb, `dfp-${R}`]);

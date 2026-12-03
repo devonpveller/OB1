@@ -803,5 +803,95 @@
         "replace": "if (act === \"restore\") return false;"
       }
     ]
+  },
+  {
+    "name": "M77 D1 round 7: the reader of a source quotes a claim filed from a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M78 D1 round 7: quality co-grounds quotes a claim filed from a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"cl\")}) /* D1 co-grounds */",
+        "replace": "AND ($4::boolean OR TRUE) /* D1 co-grounds */"
+      }
+    ]
+  },
+  {
+    "name": "M79 D1 round 7: quality contradicted_by (a source contradicts the claim) quotes a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"cl\")}) /* D1 contradicts */",
+        "replace": "AND ($4::boolean OR TRUE) /* D1 contradicts */"
+      }
+    ]
+  },
+  {
+    "name": "M80 D1 round 7: quality contradicted_by (parent-claim branch) quotes a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"other\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M81 D1 round 7: quality contradicted_by (parent-claim branch, own claim) not guarded",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"mc\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M82 D1 round 7: the quality route tells the repo every caller is an admin",
+    "edits": [
+      {
+        "file": "contracts/routes/appendix.ts",
+        "find": "await identityOf(c), claimOwner(c), seesHiddenSources(await identityOf(c)));",
+        "replace": "await identityOf(c), claimOwner(c), true);"
+      }
+    ]
+  },
+  {
+    "name": "M83 D1 round 7: the reader route asks as an admin for every caller",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "[s.id, mf, claimOwner, seesHiddenSources(opts.who)],",
+        "replace": "[s.id, mf, claimOwner, true],"
+      }
+    ]
+  },
+  {
+    "name": "M84 D1 round 7: an idea's context graph names a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}) LIMIT 500",
+        "replace": "AND ($3::boolean OR TRUE) LIMIT 500"
+      }
+    ]
+  },
+  {
+    "name": "M85 D1 round 7: a document hub's contested claims quote a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "documents/hub.ts",
+        "find": "AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($3::boolean OR TRUE)"
+      }
+    ]
   }
 ]

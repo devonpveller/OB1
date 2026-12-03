@@ -16,7 +16,7 @@
 import type { Db } from "../contracts/db.ts";
 import type { OutboundLink } from "./listing.ts";
 import { LEAF_LIFECYCLE } from "../contracts/repo/knowledge.ts";
-import { isHiddenLifecycle } from "../contracts/logic/hidden.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle } from "../contracts/logic/hidden.ts";
 import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
 
 export const THIN_SOURCES = 3;
@@ -103,7 +103,7 @@ async function neighboursOf(db: Db, seeds: string[]): Promise<Neighbour[]> {
   );
 }
 
-async function markers(db: Db, centre: string, hubSources: string[], viewer: string | null) {
+async function markers(db: Db, centre: string, hubSources: string[], viewer: string | null, seeHidden = false) {
   const around = await db.query<{ n: number }>(
     `SELECT count(DISTINCT x.slug)::int AS n FROM (
        SELECT t.target AS slug FROM public.wiki_pages w CROSS JOIN LATERAL jsonb_array_elements_text(w.links) AS t(target) WHERE w.slug = $1
@@ -118,9 +118,9 @@ async function markers(db: Db, centre: string, hubSources: string[], viewer: str
       `SELECT DISTINCT c.id::text AS claim_id, left(c.text, 160) AS text
          FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
         WHERE cs.source_id::text = ANY($1::text[]) AND (c.contradicted OR cs.edge_type = 'contradicts')
-          AND ${claimVisibleTo("c", "$2")}
+          AND ${claimVisibleTo("c", "$2")} AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
         ORDER BY 1 LIMIT 20`,
-      [ids, viewer],
+      [ids, viewer, seeHidden],
     )
     : [];
   const sources = around[0]?.n ?? 0;
@@ -145,7 +145,7 @@ export async function hubContext(db: Db, path: string, links: OutboundLink[], vi
   ) : []).map((r) => [r.slug, r.lifecycle ?? null]));
   const hubs = [];
   for (const c of clusters) {
-    const m = await markers(db, c.centre.slug, c.seeds, viewer);
+    const m = await markers(db, c.centre.slug, c.seeds, viewer, seeHidden);
     hubs.push({
       centre: { slug: c.centre.slug, title: !seeHidden && isHiddenLifecycle(life.get(c.centre.slug)) ? (c.centre.slug.split("/").pop() ?? c.centre.slug) : c.centre.title, page_class: c.centre.page_class, in_degree: c.centre.in_degree, lifecycle: life.get(c.centre.slug) ?? null },
       seeds: c.seeds,

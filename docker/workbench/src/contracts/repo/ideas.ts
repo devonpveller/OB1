@@ -10,7 +10,7 @@
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { hiddenSourceIds, tombstoneForUrl, tombstoneOut } from "./sources.ts";
-import { isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
@@ -257,8 +257,9 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
   const grounds = await db.query<{ claim_id: string; text: string; source_id: string }>(
     `SELECT c.id::text AS claim_id, left(c.text, 200) AS text, cs.source_id::text AS source_id
        FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-      WHERE cs.source_id::text = ANY($1::text[]) AND ${claimVisibleTo("c", "$2")} LIMIT 500`,
-    [ids, owner],
+      WHERE cs.source_id::text = ANY($1::text[]) AND ${claimVisibleTo("c", "$2")}
+        AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")}) LIMIT 500`,
+    [ids, owner, seeHidden],
   );
   const nodes = [
     ...src.map((s) => reduceIfHidden({ kind: "source", id: s.id, title: s.title, state: s.state }, isHiddenLifecycle(s.state), seeHidden, ["kind", "id", "state"], { title: "" })),
