@@ -385,7 +385,9 @@ SELECT o.k || ' ' || o.name || ' -> ' || COALESCE((SELECT string_agg(d.rolname |
     ob_rest_gmail_prune = @('entities', 'thought_entities', 'thoughts')
     ob_rest_import = @('thoughts')
   }
-  # round 6: since slot 470 the prune reads and deletes only through its per-connection view, never thoughts itself
+  # round 6: since slot 470 the prune reads and deletes only through its per-connection view. rw-prune-door-thoughts: it also holds
+  # SELECT (id) on thoughts (column only, so table-level SELECT stays false and thoughts is not in this set), for the delete trigger's
+  # entity touch; run-prune-door-thoughts-lab.ps1 proves the column bound and the row bound
   if ($cat.has470) { $expected['ob_rest_gmail_prune'] = @('entities', 'inlet_connection_mail', 'thought_entities') }
   $cfg = [ordered]@{
     rest = 'http://openbrain-rest'; pgrst = 'http://openbrain-postgrest:3000'; red = [bool]$Red; secret = $door.Secret
