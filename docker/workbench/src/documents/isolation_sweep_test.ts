@@ -30,6 +30,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
 import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
+import { citedByOf, citedByProblems, sharedReadsDiffer, sharedText } from "./isolation_sweep_shared.ts";
 
 const BASE = (Deno.env.get("SWEEP_BASE") ?? "").replace(/\/+$/, "");
 const VIEWER = (Deno.env.get("SWEEP_VIEWER") ?? "").replace(/\/+$/, "");
@@ -118,11 +119,6 @@ async function call(base: string, method: string, path: string, body?: unknown, 
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
 // diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ, so a "reads differently" failure names the field
-// deno-lint-ignore no-explicit-any
-// cited_by is the one per-viewer field of a search row: the count of the CALLER'S OWN documents citing the source (contracts/repo/knowledge.ts,
-// "Every field is shared knowledge EXCEPT cited_by"). It differs between two users by design, so the shared-knowledge comparison drops it; every
-// other field must still read alike, and the sweep's privacy walk (hits on B's markers) is untouched.
-const stripCitedBy = (t: string): string => t.replace(/"cited_by"\s*:\s*(null|\d+)/g, '"cited_by":_');
 const firstJsonDiff = (ta: string, tb: string): string => {
   // deno-lint-ignore no-explicit-any
   const walk = (a: any, b: any, path: string): string => {
@@ -271,6 +267,10 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assertEquals(madeTrash.status, 201, madeTrash.text);
   const bTrashed: string = (await wb("POST", "/workbench/documents/trash", { path: madeTrash.json.path }, B)).json.trashed;
   assert(bTrashed, "B's trashed document planted");
+  // rw-sweep-admin-trash: B's trail is read RELATIVE to here (the sessions lab runs the sweep several times on one
+  // database with the same B, so an earlier run's lines are residue, not a leak); likewise B's admin_audit rows
+  const bTrailBefore = (await wb("GET", "/workbench/documents/trail", undefined, B)).json.total as number;
+  const bAuditBefore = Number((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.admin_audit WHERE subject_sub = $1`, [bSub]))[0].n);
   // rw-p4b-sessions round 3 (tester t-p4b-sessions2): an ADMIN steers a SERVICE's job with a marker. The
   // service's job is shared, but the steer's text is the admin's (and who may act's): for a non-admin A every
   // route below must carry none of it (the timeline leaked it in attempt 2). Only where the lab passes the
@@ -824,7 +824,9 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const a = await wb("GET", p);
     const b = await wb("GET", p, undefined, B);
     if (a.status !== b.status) sharedDiffs.push(`${p}: status ${a.status} vs ${b.status}`);
-    else if (stripCitedBy(a.text) !== stripCitedBy(b.text)) {
+    // cited_by is per-caller by design (it counts only the caller's own documents), so it is left out of the comparison;
+    // the per-caller check below judges it. Every other field must read alike.
+    else if (sharedReadsDiffer(a.text, b.text)) {
       // deno-lint-ignore no-explicit-any
       const rows = (t: any) => (Array.isArray(t?.results) ? t.results : Array.isArray(t?.sources) ? t.sources : []).map((r: any) => `${r.kind ?? ""}:${r.id ?? r.slug ?? ""}`);
       // rw-private-claim-reads: a PRIVATE-ONLY claim (marked, no shared synthesis: slot 570's definition) is not shared knowledge - its owner
@@ -834,10 +836,25 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       const privOnly = new Set((await sql<{ id: string }>(
         `SELECT c.id::text AS id FROM public.claims c WHERE c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`)).map((x) => `claim:${x.id}`));
       const ra = rows(a.json).filter((x: string) => !privOnly.has(x)), rb = rows(b.json).filter((x: string) => !privOnly.has(x));
-      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(stripCitedBy(a.text), stripCitedBy(b.text))})`);
+      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(sharedText(a.text), sharedText(b.text))})`);
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
+  // cited_by is the caller's own: it counts only the caller's own non-trash documents that cite the source. Each caller must read
+  // EXACTLY the DB's count for its own subject (A's from the product's own answer to who A is, GET /workbench/auth/me). A is not
+  // assumed to own none: in the workspace lab A is the default subject, whose earlier suites' documents cite the fixture source.
+  // An upper bound ("not B's") is too loose to see the leak: A shown B's citation reads 7 where 6 is right and 7 <= 7 passes.
+  {
+    const sp = `/workbench/contract/search?q=fixture`;
+    const ca = citedByOf((await wb("GET", sp)).json, "source", FX_ACTIVE), cb = citedByOf((await wb("GET", sp, undefined, B)).json, "source", FX_ACTIVE);
+    const aSub = String((await wb("GET", "/workbench/auth/me")).json.subject_sub ?? "");
+    const own = async (sub: string): Promise<number> => (await sql<{ n: number }>(
+      `SELECT count(DISTINCT l.path)::int AS n FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk
+        WHERE l.owner_sub = $2 AND lk ->> 'kind' = 'source' AND lk ->> 'id' = $1 AND l.path !~ '^documents/([^./][^/]*/)?[.]trash/'`, [FX_ACTIVE, sub]))[0].n;
+    const dbA = await own(aSub), dbB = await own(bSub);
+    console.log(`sweep: cited_by for the fixture source: A (${aSub}) reads ${ca}, B reads ${cb}; documents citing it in the DB: A's ${dbA}, B's ${dbB}`);
+    sharedDiffs.push(...citedByProblems({ path: sp, ca, cb, dbA, dbB, aSub, bSub }));
+  }
   assertEquals((await wb("GET", `/workbench/contract/search?q=fixture`)).status, 200, "shared search answers");
   // rw-boundary-core: a derived job's question is public - A reads it on its session (the positive control of the
   // reader rule: the zero above is not the reader hiding every question)
@@ -851,11 +868,22 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assertEquals(await heldSnap(), bHeldBefore, "user A's calls left B's held source (title, url, text, revision, chunks) byte-identical");
   const bHeldJobs = await wb("GET", "/workbench/contract/jobs?kinds=held&limit=500", undefined, B);
   assert(bHeldJobs.json.jobs?.some((j: any) => j.id === bHeld && j.detail?.title === M.heldTitle), `B still lists its own held source: ${bHeldJobs.status}`);
-  const trashedStill = await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false);
-  const bTrail = await wb("GET", "/workbench/documents/trail", undefined, B);
-  if (!trashedStill || bTrail.json.total !== 0) console.log(`sweep: DIAG B's trashed file present=${trashedStill}; B's trail total=${bTrail.json.total}: ${bTrail.text.slice(0, 600)}`);
-  assert(trashedStill, "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
-  assertEquals(bTrail.json.total, 0, "nothing of B's was removed: B's trail is empty");
+  const bTrashedThere = await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false);
+  const bTrailAfter = (await wb("GET", "/workbench/documents/trail", undefined, B)).json;
+  if (aIsAdmin) {
+    // a real admin MAY delete another user's trashed document forever (audited, attributed to its owner): that is
+    // the designed behaviour, so the sweep asserts it happened exactly so - not that it did not happen
+    assert(!bTrashedThere, "a real admin's confirmed delete-forever removed B's trashed document (allowed, audited)");
+    assertEquals(bTrailAfter.total, bTrailBefore + 1, "B's trail grew by exactly one line (the admin's delete-forever)");
+    const newest = bTrailAfter.lines?.[0];
+    assertEquals(newest?.kind, "delete_forever", "the new trail line is a delete_forever");
+    assert(newest?.actor_sub && newest.actor_sub !== bSub, `the delete_forever line names the admin as actor, not B: ${newest?.actor_sub}`);
+    const bAuditAfter = Number((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.admin_audit WHERE subject_sub = $1`, [bSub]))[0].n);
+    assert(bAuditAfter > bAuditBefore, "an admin_audit row names B as the subject of the admin's delete-forever");
+  } else {
+    assert(bTrashedThere, "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
+    assertEquals(bTrailAfter.total, bTrailBefore, "nothing of B's was removed: B's trail is unchanged since before A's calls");
+  }
   assertEquals((await wb("GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`, undefined, B)).status, 200);
   // rw-p8a3-room: B's room is B's - B still reads its transcript and draft, and A's calls added nothing to it
   const bRoomRead = await wb("GET", `/workbench/rooms/${bRoom}`, undefined, B);
