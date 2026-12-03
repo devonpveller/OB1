@@ -13,7 +13,7 @@
  * (OB1/docker/workbench/contract-test/run-sessions-tests.ps1).
  */
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { actorOf, HIDDEN_STEER_TEXTS_SQL, MAY_ACT_SQL, nonActorView } from "./viewer.ts";
+import { actorOf, HIDDEN_STEER_TEXTS_SQL, LISTED_FOR, MAY_ACT_SQL, nonActorView } from "./viewer.ts";
 import { createSteer, GAP_ACTOR, learningRecords, openGapBranches, recordCancel, SteerError, type Q, type Tree, type TreeNode } from "./tree.ts";
 import type { Caller } from "./origin.ts";
 
@@ -46,6 +46,15 @@ Deno.test("P4b actorOf: any other key naming an actor or an admin is refused 403
   // an admin flag without a user it acts for (the workspace's service identity) is refused
   const r = actorOf(ws, h({ "x-actor-admin": "1" }), "service:workspace");
   assert("error" in r && r.status === 400, JSON.stringify(r));
+});
+
+Deno.test("rw-research-run-steer MAY_ACT_SQL: a started or private-inlet run is its owner's alone (run_owned_by), and a non-owner of a private run never acts", () => {
+  const q = MAY_ACT_SQL.replace(/\s+/g, " ");
+  assert(q.includes("public.run_owned_by(r.root, $2)"), q);
+  assert(q.includes("= 'mine'"), "owned by someone: only the owner acts");
+  assert(q.includes("public.run_private_to_other(r.root, $2) AS pv") && q.includes("AND NOT (SELECT pv FROM s)"), "a private run is acted on by its owner alone, whatever the prompt rows say");
+  assert(q.indexOf("run_owned_by") < q.indexOf("ELSE ($3 <> '' AND $2 = $3)"), "the ownerless default-subject arm comes last");
+  assert(q.includes("$4::boolean AND o.owner_sub LIKE 'service:%'"), "the admin clause is still tied to a service owner");
 });
 
 Deno.test("P4b MAY_ACT_SQL: an admin acts on a service's job only; a user's job stays owner-only", () => {
@@ -235,4 +244,21 @@ Deno.test("P4b round 5: the tree route asks learningRecords for the non-actor's 
   assert(/learningRecords\(t, \{ hideSteps: steer\.hide \}\)/.test(src), "learning_records: learningRecords(t, { hideSteps: steer.hide })");
   const v = Deno.readTextFileSync(new URL("./viewer.ts", import.meta.url));
   assert(!/TREE_STEP_IDS_SQL|\(a step\)/.test(v), "viewer.ts carries no value regex for step ids");
+});
+
+Deno.test("rw-research-run-steer F5: the research service's own list never names a private run, even to the default subject", () => {
+  const q = LISTED_FOR("j", "$3", "$4").replace(/\s+/g, " ");
+  assert(q.includes("AND NOT public.run_private_to_other(coalesce(j.root_job_id, j.id), $3)"), q);
+});
+
+Deno.test("rw-research-run-steer review 1 R1: GET /research/jobs/:id/stream answers a private run with the missing-id answer (a 200 event stream with one error event), not a 404", () => {
+  const src = Deno.readTextFileSync(new URL("./index.ts", import.meta.url)).split("\r\n").join("\n");
+  const start = src.indexOf("function notFoundStream(): Response {");
+  const fn = start < 0 ? "" : src.slice(start, src.indexOf("\n}\n", start));
+  const ev = 'event: error\\ndata: {"error":"not found"}\\n\\n';
+  assert(fn.includes(ev) && fn.includes('"content-type": "text/event-stream"'), "the helper writes the missing-id event");
+  // the stream loop writes the very same event for a job that is not found, and a private run takes the helper on the stream route
+  assert(src.includes("if (!job) { ctrl.enqueue(enc.encode(`" + ev + "`)); break; }"), "the missing-id event of the stream loop");
+  assert(src.includes('if (scope.privateOther) return jobMatch[2] ? notFoundStream() : Response.json({ error: "not found" }, { status: 404 });'),
+    "a private run is answered as a missing id, on /stream as on /{id}");
 });

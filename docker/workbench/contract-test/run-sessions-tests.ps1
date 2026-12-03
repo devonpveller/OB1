@@ -292,7 +292,7 @@ try {
   . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbDb = Use-ObWorkbenchRole $appPw # rw-owner-private-view: the workbench's own role
   # rw-sessions-lab-pd0b: the boundary slots grant EXECUTE to ob_app_memory only and initdb ran them before the role existed - re-run each
   # one the chain mounted (idempotent, as production does) so the research service's idea drain (42501 otherwise) can run
-  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas)\.sql$' })) {
+  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas|run-owner)\.sql$' })) {
     $null = Dk cp (Join-Path $stage $m[1]) "${db}:/tmp/$($m[1])"
     $null = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f "/tmp/$($m[1])"
     Check ($script:rc -eq 0) "$($m[1]) re-run after ob_app_memory exists (its grants)"
@@ -321,7 +321,7 @@ try {
   $door = if ($Red) { Start-LabRestDoor -Db $db -Pw $pw -Legacy } else { Start-LabRestDoor -Db $db -Pw $pw }
   $viewerRestToken = if ($door.Tokens.ContainsKey('VIEWER')) { $door.Tokens['VIEWER'] } else { '' }
   $null = Run-Detached "$P-rs" @('-e', "DB_HOST=$db", '-e', 'DB_USER=ob_app_memory', '-e', "DB_PASSWORD=$appPw", '-e', "MCP_ACCESS_KEY=$key",
-      '-e', "RESEARCH_CALLERS=owui-tool=owui:$kOwui;agent-org=mattermost:$kAo;digest=notebook:$kNb;workspace=workspace:$wsKey", '-e', "WORKSPACE_DEFAULT_SUB=$profSub",
+      '-e', "RESEARCH_CALLERS=owui-tool=owui:$kOwui;agent-org=mattermost:$kAo;digest=notebook:$kNb;workspace=workspace:$wsKey", '-e', "WORKSPACE_DEFAULT_SUB=$profSub", '-e', 'RESEARCH_SERVICE_CALLERS=agent-org',
       '-e', 'CHAT_API_BASE=http://stub-gateway:8080/v1', '-e', 'EMBEDDING_API_BASE=http://stub-gateway:8080/v1',
       '-e', 'CURATOR_URL=http://unreachable.invalid', '-e', 'SEARCH_API_BASE=http://unreachable.invalid',
       '-e', 'BOUNDARY_PROPOSE_TIMEOUT_MS=4000', $rsTag)
@@ -395,7 +395,13 @@ try {
     $tmJob = ((Q "insert into research_jobs (status, origin, caller, query, anchor, branch_kind, refinery_id, inlet_ref, options) values ('queued', 'mattermost', 'idea-engagement', 'TM3 idea pre 320', 'TM3 idea pre 320', 'idea', '$tmIdea', jsonb_build_object('kind', 'idea', 'id', '$tmIdea'), jsonb_build_object('idea_revision', 1, 'lane', 'research-branch')) returning id") -split "`n")[0].Trim()
     $null = Q "update ideas set last_job_id = '$tmJob' where id = '$tmIdea'"
     Check ($tmJob -match '^[0-9a-f-]{36}$') "T-M3 fixture: the legacy idea job exists ($tmJob)"
-    $null = F 'init-identity.sql' '-c workspace.default_sub=tm3-default-sub'
+    # rw-research-run-steer: S17-S36 plant DERIVED runs (a started run has, by slot 420's guard, no research_prompts row). 290's back-fill gives
+    # EVERY promptless root a prompt, which that guard refuses on a derived run - the whole file then fails and the probe reads an empty owner.
+    # The probe is about its own legacy job, so the planted derived runs are removed first (their hand-backs keep their rows: job_id is set null).
+    # (the planted runs have events, steers and branches referencing them: FK checks are off for this one delete, as a lab-only cleanup)
+    $tmDel = Q "set session_replication_role = replica; delete from research_jobs where request_kind = 'derived'; set session_replication_role = origin"
+    $tmId = F 'init-identity.sql' '-c workspace.default_sub=tm3-default-sub'
+    Save 'migration-tm3-290.log' "delete derived: $tmDel`n290 (init-identity.sql) exit $($script:rc): $tmId"
     $a290 = Q "select owner_sub || ' ' || actor_sub from research_prompts where job_id = '$tmJob'"
     $null = F 'init-research-sessions.sql'; $ra = $script:rc
     $a320 = Q "select owner_sub || ' ' || actor_sub from research_prompts where job_id = '$tmJob'"
@@ -448,6 +454,23 @@ try {
     Check ($clean -match 'sweep: an admin steered a service''s session: 201') "the sweep planted an admin's steer on a service job (A=$($sw[0]), walk $($sw[2]))"
     if ($Red) { Check ($r.Success -and $r.Groups[1].Value -eq 'FAILED' -and $clean -match 'HIT adminSteer') "RED: the sweep finds the admin's steer text on the base $BaseSha ($($r.Value))"; continue }
     Check ($r.Success -and $r.Groups[1].Value -eq 'ok' -and [int]$r.Groups[3].Value -eq 0 -and $clean -match 'sweep: \d+ routes' -and $clean -match 'sweep: real sessions') "the isolation sweep, real sessions, A=$($sw[0]), walk $($sw[2]) ($($r.Value))"
+  }
+
+  if (-not $Red) {
+    # rw-research-run-steer: init-run-owner.sql (slot number provisional) round trip - forward twice (idempotent), revert twice, forward;
+    # the functions and their grants compare equal after the second forward
+    $fnq = "select string_agg(p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-'), ';' order by p.proname) from pg_proc p where p.proname in ('run_started_by', 'run_private_to_other', 'run_owned_by')"
+    foreach ($f in @('init-run-owner.sql', 'revert-run-owner.sql')) { $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/$f" }
+    $steps = @(@('init', 'init-run-owner.sql'), @('init', 'init-run-owner.sql'), @('after-init', $null), @('revert', 'revert-run-owner.sql'), @('revert', 'revert-run-owner.sql'), @('after-revert', $null), @('init', 'init-run-owner.sql'), @('final', $null))
+    $snap = @{}; $rtOk = $true
+    foreach ($st in $steps) {
+      if ($st[1]) { $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f "/tmp/$($st[1])"; if ($script:rc -ne 0 -or $o -cmatch 'ERROR:') { $rtOk = $false; Write-Host "    $($st[0]) $($st[1]): $o" } }
+      else { $snap[$st[0]] = (Dk exec $db psql -U postgres -d openbrain -tAc $fnq).Trim() }
+    }
+    Save 'run-owner-roundtrip.log' ($snap | Out-String)
+    Check ($rtOk) 'init-run-owner.sql / revert-run-owner.sql: init x2, revert x2, init all ran without an error'
+    Check ($snap['after-revert'] -eq '') 'the reverted database has neither function'
+    Check ($snap['after-init'] -match 'run_started_by' -and $snap['after-init'] -match 'run_private_to_other' -and $snap['after-init'] -eq $snap['final']) 'the forward schema and grants are byte-identical after revert and re-init'
   }
 
   if (-not $Red) {

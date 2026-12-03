@@ -182,7 +182,7 @@ Deno.test({ name: "S2-S7. preview writes nothing; start forms the same request i
     const pj = JSON.parse(pvText);
     assert(pj.ok === true && typeof pj.question === "string", pvText.slice(0, 400));
     for (const [k, m] of Object.entries(PERSONAL)) assertFalse(pvText.includes(m), `a marker (${k}) is in the preview`);
-    assertEquals(Object.keys(pj).sort(), ["depth", "links", "ok", "question", "topic"]);
+    assertEquals(Object.keys(pj).sort(), ["depth", "links", "ok", "question", "sources", "topic"]);  // rwr-research-sources (slot 750): the preview echoes the run's source choice
     assertEquals(await counts(), before, "the preview created no job and no hand-back");
     assert(st.log.proposer.length >= 1 && st.log.proposer.some((r) => r.includes(MK.SUM)), "the hostile proposer WAS given the personal text (the zero below is not vacuous)");
     assertEquals(pj.depth.budget, { rounds: CEIL.rounds, max_fetch: CEIL.max_fetch, wall_ms: CEIL.wall_ms }, "deep under lower ceilings previews as the ceilings");

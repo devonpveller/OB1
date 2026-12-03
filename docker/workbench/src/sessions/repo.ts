@@ -7,10 +7,10 @@
 // (a person's own words) is read only by who may act and by the steer's actor (STEER_TEXT_HIDDEN).
 // The owner's subject is read to decide who may act and never leaves this module.
 import type { Db } from "../contracts/db.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, ownerlessOwner, type Viewer } from "../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, ownerlessOwner, PRIVATE_RUN_OF_OTHER, type Viewer } from "../documents/ownership.ts";
 import { identityConfig } from "../middleware/identity.ts";
 import {
-  adminOf, type BranchRow, cardOf, type Card, type EventRow, type EventView, type InletRef, isOpen, mayActOn, ownsSession, redactEvents,
+  adminOf, type BranchRow, cardOf, type Card, type EventRow, type EventView, type InletRef, isOpen, mayActOn, ownsSession, redactEvents, type Started,
 } from "./cards.ts";
 
 export interface Who extends Viewer {
@@ -37,6 +37,9 @@ interface JobRow {
   idea_inlet: boolean;
   foreign_: boolean;
   owner_sub: string | null;
+  // rw-research-run-steer: run_started_by for the viewer, and option A (the run was formed from another person's idea / document)
+  started: Started;
+  private_other: boolean;
 }
 
 export function isAdmin(who: Who): boolean {
@@ -71,7 +74,9 @@ async function job(db: Db, id: string, who: Who): Promise<JobRow | null> {
             CASE WHEN j.status = 'queued' THEN (SELECT count(*) + 1 FROM public.research_jobs q
                                                  WHERE q.status = 'queued' AND q.created_at < j.created_at)::int END AS queue_position,
             o.others AS foreign_,
-            (SELECT p.owner_sub FROM public.research_prompts p WHERE p.job_id = coalesce(j.root_job_id, j.id)) AS owner_sub
+            (SELECT p.owner_sub FROM public.research_prompts p WHERE p.job_id = coalesce(j.root_job_id, j.id)) AS owner_sub,
+            public.run_owned_by(coalesce(j.root_job_id, j.id), $2) AS started,
+            ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
        FROM public.research_jobs j
        CROSS JOIN LATERAL (SELECT ${FOREIGN_JOB("j", "$2", "$3", adminSeesOwnerless(who))} AS others) o
       WHERE j.id = $1`,
@@ -132,13 +137,16 @@ export interface Loaded {
   own: ReadonlySet<string>;
   // the root's recorded owner (null = none) - for the route's audit of an admin's act; never sent
   owner: string | null;
+  // option A: formed from another person's private inlet - the session list drops it (no card, no id)
+  privateOther: boolean;
 }
 
 // One job's card, as `who` may see it; null = no such job.
 export async function card(db: Db, id: string, who: Who, owui: string): Promise<Loaded | null> {
   const j = await job(db, id, who);
   if (!j) return null;
-  const canAct = mayActOn(j.owner_sub, who, ownerlessOwner(), isAdmin(who));
+  // a private run is acted on by its owner alone (private_other is false for the owner): a non-owner's steer / cancel is the missing-id 404
+  const canAct = !j.private_other && mayActOn(j.owner_sub, who, ownerlessOwner(), isAdmin(who), j.started);
   const view: EventView = j.foreign_ ? "foreign" : canAct ? "none" : "nonactor";
   const own = j.foreign_ ? new Set<string>() : await ownSteers(db, j.root_id, who);
   const tree = await branches(db, j.root_id);
@@ -147,9 +155,9 @@ export async function card(db: Db, id: string, who: Who, owui: string): Promise<
     id: j.id, status: j.status, origin: j.origin, caller: j.caller, inlet_ref: j.inlet_ref, refinery_id: j.refinery_id,
     query: j.query, progress: { phase: j.phase ?? j.status }, created_at: j.created_at, started_at: j.started_at,
     finished_at: j.finished_at, queue_position: j.queue_position, foreign: j.foreign_, idea_inlet: j.idea_inlet,
-    can_act: canAct, mine: ownsSession(j.owner_sub, who, ownerlessOwner()), own_steers: own, branches: tree, events: ev,
+    can_act: canAct, mine: ownsSession(j.owner_sub, who, ownerlessOwner(), j.started), own_steers: own, branches: tree, events: ev,
   }, owui);
-  return { card: c, rootId: j.root_id, foreign: j.foreign_, view, own, owner: j.owner_sub };
+  return { card: c, rootId: j.root_id, foreign: j.foreign_, view, own, owner: j.owner_sub, privateOther: j.private_other };
 }
 
 // sessions(state): the root sessions that are running (queued or running, or with an open branch) -
@@ -158,16 +166,17 @@ export async function sessions(db: Db, state: string, limit: number, who: Who, o
   const ids = await db.query<{ id: string }>(
     `SELECT j.id::text FROM public.research_jobs j
       WHERE j.parent_job_id IS NULL
+        AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")}
         AND (j.status IN ('queued', 'running')
              OR EXISTS (SELECT 1 FROM public.research_jobs c WHERE c.root_job_id = j.id AND c.status IN ('queued', 'running'))
              OR ($1 = 'recent' AND j.finished_at > now() - interval '1 day'))
       ORDER BY j.created_at DESC, j.id LIMIT $2`,
-    [state, limit],
+    [state, limit, who.sub, who.key],
   );
   const out: Card[] = [];
   for (const { id } of ids) {
     const l = await card(db, id, who, owui);
-    if (l) out.push(l.card);
+    if (l && !l.privateOther) out.push(l.card); // option A: a non-owner cannot tell a private run exists
   }
   return { sessions: out };
 }
@@ -177,7 +186,7 @@ export async function sessions(db: Db, state: string, limit: number, who: Who, o
 // A source carries no step id and no steer text: shared research, the same for whoever may read it.
 export async function flow(db: Db, id: string, who: Who) {
   const j = await job(db, id, who);
-  if (!j) return null;
+  if (!j || j.private_other) return null; // option A (operator 2026-11-29): the same 404 as a missing id
   const tree = await branches(db, j.root_id);
   const running = tree.some((b) => isOpen(b.status));
   if (j.foreign_) return { session_id: j.id, running, withheld: true, sources: [] };

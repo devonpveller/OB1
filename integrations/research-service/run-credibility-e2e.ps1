@@ -161,8 +161,19 @@ function Start-Db([string]$name, [bool]$fixtures) {
   if ($fixtures) {
     $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
     Check ($script:rc -eq 0) "$name has ob_app_memory (non-superuser, service_role member)"
+    # rw-research-run-steer (review 2): the workbench logs in as ob_workbench, as compose does (slot 480; slot 730's admin_setting_write is
+    # granted to it only). Use-ObWorkbenchRole also re-runs slot 780, whose grants go to ob_app_memory only once it exists
+    $db = $name
+    . (Join-Path $wb 'contract-test\ob-workbench-role.ps1')
+    $script:wbRole = Use-ObWorkbenchRole $appPw
     $null = Dk cp (Join-Path $wb 'contract-test\fixtures.sql') "${name}:/tmp/fixtures.sql"
+    # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the lab switches 470's guards off around this
+    # load only and ALWAYS-on again right after (as run-contract-tests.ps1 does; the migration has no escape hatch)
+    $null = Dk exec $name psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
     $o = Dk exec $name psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures.sql
+    $fxrc = $script:rc
+    $null = Dk exec $name psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
+    $script:rc = $fxrc
     Save "$name-fixtures.log" $o
     Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "$name P0 contract fixtures applied"
   }
@@ -239,13 +250,14 @@ try {
   Save 'before-after-fixture-view.txt' $o
 
   Write-Host "[6] $wbTag + database B + the workbench integration tests (P0 + P3a quality)"
-  $o = Dk build --build-arg "OB1_SHA=$sha" --label $label -t $wbTag $wb
+  # the workbench runtime stage ships no tests: build the test stage, as run-contract-tests.ps1 does
+  $o = Dk build --build-arg "OB1_SHA=$sha" --label $label --target test -t $wbTag $wb
   Save 'workbench-build.log' $o
   Check ($script:rc -eq 0) "image $wbTag built"
   if ($script:rc -eq 0) { $made.images += $wbTag }
   if (-not (Start-Db $dbB $true)) { throw 'db B' }
-  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbB" -e CONTRACT_TEST_DB_USER=ob_app_memory `
-    -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $wbTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
+  $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbB" -e "CONTRACT_TEST_DB_USER=$($script:wbRole.role)" `
+    -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole.pw)" $wbTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'workbench-integration-test.log' $o
   $sum = Summary $o
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "workbench integration tests: $($sum.Value)"

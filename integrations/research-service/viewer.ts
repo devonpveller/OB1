@@ -46,9 +46,12 @@ export function readViewer(caller: Caller, header: string | null): Viewer {
  *  owner and the viewer is WORKSPACE_DEFAULT_SUB (`dflt`; blank = an ownerless job is listed for nobody).
  *  rw-identity round 3 (operator 2026-10-28: all existing private content is the one operator's). */
 export const LISTED_FOR = (j: string, param: string, dflt: string) =>
-  `(EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id) AND p.owner_sub = ${param})
+  `((EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id) AND p.owner_sub = ${param})
      OR (NOT EXISTS (SELECT 1 FROM research_prompts p WHERE p.job_id = coalesce(${j}.root_job_id, ${j}.id))
-         AND ${dflt} <> '' AND ${param} = ${dflt}))`;
+         AND ${dflt} <> '' AND ${param} = ${dflt}))
+    -- rw-research-run-steer (option A, F5): never another person's private run (an idea / document / Gmail / Google activity /
+    -- brainstorm hand-back), not even to the default subject - the list carries its id and question
+    AND NOT public.run_private_to_other(coalesce(${j}.root_job_id, ${j}.id), ${param}))`;
 
 /** SQL ($1 job, $2 viewer, $3 WORKSPACE_DEFAULT_SUB or ''): the texts to omit - the root's prompt and
  *  every query of the tree (steer texts are the owner's too) - when the tree belongs to another USER:
@@ -122,12 +125,17 @@ export function sharedEvents(rows: Obj[]): Obj[] {
  *  subject. Anyone else is answered as if the job did not exist. */
 /* rw-p4b-sessions (operator 2026-10-30, option "Admins"): $4 = the actor is an admin, which only the
  *  workspace's key may assert (actorOf). An admin may act on a job a SERVICE owns (service:<caller>,
- *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not. */
+ *  e.g. a Mattermost / agent-org job); a USER's job stays its owner's alone, admin or not.
+ *  rw-research-run-steer: a run started from the Start dialog is a derived job with no prompt row; its owner is the person
+ *  its user-start hand-back names, read ONLY through public.run_owned_by (and a private run of someone else's inlet is never acted on: run_private_to_other) (slot 780: a table no app role reads;
+ *  the workbench's card calls the same function). 'mine' acts; 'other' never does - not the default subject, not an admin. */
 export const MAY_ACT_SQL =
   `WITH r AS (SELECT coalesce(root_job_id, id) AS root FROM research_jobs WHERE id = $1::uuid),
-        o AS (SELECT p.owner_sub FROM research_prompts p JOIN r ON p.job_id = r.root)
-   SELECT EXISTS (SELECT 1 FROM r) AND CASE WHEN EXISTS (SELECT 1 FROM o)
+        o AS (SELECT p.owner_sub FROM research_prompts p JOIN r ON p.job_id = r.root),
+        s AS (SELECT public.run_owned_by(r.root, $2) AS st, public.run_private_to_other(r.root, $2) AS pv FROM r)
+   SELECT EXISTS (SELECT 1 FROM r) AND NOT (SELECT pv FROM s) AND CASE WHEN EXISTS (SELECT 1 FROM o)
                                             THEN EXISTS (SELECT 1 FROM o WHERE o.owner_sub = $2 OR ($4::boolean AND o.owner_sub LIKE 'service:%'))
+                                            WHEN (SELECT st FROM s) <> 'none' THEN (SELECT st FROM s) = 'mine'
                                             ELSE ($3 <> '' AND $2 = $3) END AS ok`;
 
 /**

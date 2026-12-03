@@ -161,6 +161,8 @@ try {
   $null = Dk cp (Join-Path $dockerDir 'init-request-boundary.sql') "${db}:/tmp/b-init0.sql"
   $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/b-init0.sql
   Check ($script:rc -eq 0) "420 re-run after ob_app_memory exists (the grants)$(if ($script:rc) { ': ' + $o })"
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
+  . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $pages = "rwbnd-pages-$rand"
   $o = Dk run -d --name $pages --label $label --network $net --network-alias news.example.org --network-alias blog.example.org -e PORT=8080 `
     $testTag deno run --allow-net --allow-env --allow-read fixtures/boundary-lab-pages.ts
@@ -281,6 +283,10 @@ try {
     'docker/init-research-start.sql', 'docker/revert-research-start.sql', 'integrations/research-service/start.e2e.test.ts',
     'integrations/research-service/fixtures/boundary-drill-check.sql', 'integrations/research-service/run-boundary-e2e.ps1', 'integrations/research-service/README.md', 'docker/docker-compose.yml',
     'docker/workbench/src/documents/isolation_sweep_test.ts', 'integrations/research-service/fixtures/boundary-pgrst-probe.ts',
+    # rw-research-run-steer (slot 780) and the run views: the run-owner functions read research_handbacks to name a run's
+    # starter / hand-back owner; the run-view slot and the tests that exercise them name it too
+    'docker/init-run-owner.sql', 'docker/init-research-run-views.sql', 'docker/workbench/src/contracts/research_runs_integration_test.ts',
+    'docker/workbench/src/contracts/research_runs_test.ts', 'docker/workbench/src/sessions/sessions_integration_test.ts',
     # rw-boundary-digest (slot 460): the migration that adds handback_deliver, and the digest lab's tests
     'docker/init-boundary-digest.sql', 'docker/revert-boundary-digest.sql', 'integrations/research-service/boundary-digest.e2e.test.ts',
     'recipes/daily-digest/lab/boundary-digest-460-check.sql', 'recipes/daily-digest/lab/run-digest-boundary-lab.ps1',

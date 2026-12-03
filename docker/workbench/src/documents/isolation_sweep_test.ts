@@ -117,6 +117,24 @@ async function call(base: string, method: string, path: string, body?: unknown, 
 
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
+// diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ, so a "reads differently" failure names the field
+// deno-lint-ignore no-explicit-any
+// cited_by is the one per-viewer field of a search row: the count of the CALLER'S OWN documents citing the source (contracts/repo/knowledge.ts,
+// "Every field is shared knowledge EXCEPT cited_by"). It differs between two users by design, so the shared-knowledge comparison drops it; every
+// other field must still read alike, and the sweep's privacy walk (hits on B's markers) is untouched.
+const stripCitedBy = (t: string): string => t.replace(/"cited_by"\s*:\s*(null|\d+)/g, '"cited_by":_');
+const firstJsonDiff = (ta: string, tb: string): string => {
+  // deno-lint-ignore no-explicit-any
+  const walk = (a: any, b: any, path: string): string => {
+    if (JSON.stringify(a) === JSON.stringify(b)) return "";
+    if (a && b && typeof a === "object" && typeof b === "object") {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = walk(a[k], b[k], `${path}.${k}`); if (d) return d; }
+    }
+    return `${path}: ${JSON.stringify(a)?.slice(0, 120)} vs ${JSON.stringify(b)?.slice(0, 120)}`;
+  };
+  try { return walk(JSON.parse(ta), JSON.parse(tb), "$"); } catch { return "(not json)"; }
+};
+
 Deno.test({ name: "isolation sweep: as user A, every route the app registers shows nothing of user B's private context", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const B: Record<string, string> = OIDC ? await signIn(OIDC_B) : { [SUB_HEADER]: `sweep-bee-${rnd()}` };
   const bSub = OIDC ? (Deno.env.get("SWEEP_USER_B_SUB") ?? "") : B[SUB_HEADER];
@@ -185,6 +203,12 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   await sql(`UPDATE public.research_jobs SET anchor = $2, result = COALESCE(result, '{}'::jsonb) || jsonb_build_object(
       'needs_status', jsonb_build_array(jsonb_build_object('need', $2::text, 'status', 'open')), 'gaps', jsonb_build_array($2::text))
     WHERE id = $1::uuid`, [bJob, M.prompt]);
+  // option A (rw-research-run-steer): B's DOCUMENT research (bJob) is private to B, so A's job list no longer names it. The positive control is a
+  // SHARED run of B's (a prompt-owned OWUI question, no inlet): A's list still names its id (blanked question), and the strict check below
+  // keeps B's private id out of every bare list A reads.
+  const bSharedJob: string = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, caller, started_at, finished_at)
+    VALUES ('done', 'owui', $1, 'owui-tool', now(), now()) RETURNING id::text AS id`, [`${M.prompt} shared run`]))[0].id;
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1::uuid, $2, $2, $3)`, [bSharedJob, bSub, `${M.prompt} shared run`]);
   const held = await wb("POST", "/workbench/documents/user-sources", {
     refinery_id: bRefinery, title: M.heldTitle, url: `https://example.org/sweep/${M.heldUrl}`,
     content: `${M.heldBody} - B's private held text for the sweep. A second sentence, also private.`,
@@ -614,7 +638,9 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     }
   }
   // job ids are shared knowledge: A's own job list names B's job (the harvest is not vacuous)
-  assert(harvested.has(bJob.toLowerCase()), "user A's job list names B's job id (job ids are shared)");
+  assert(harvested.has(bSharedJob.toLowerCase()), "user A's job list names B's shared run's id (a shared run's id is shared knowledge; the positive control)");
+  assert(!harvested.has(bJob.toLowerCase()), "user A reads no bare list that names B's PRIVATE (document) run's id (option A)");
+  harvested.add(bJob.toLowerCase()); // the id-only walk below still tries it as a path parameter
 
   // 3. ID-ONLY: every read route with a path parameter, filled with each REAL id (harvested, plus B's
   // own ids handed to A directly) and nothing else of B's in the request
@@ -798,7 +824,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const a = await wb("GET", p);
     const b = await wb("GET", p, undefined, B);
     if (a.status !== b.status) sharedDiffs.push(`${p}: status ${a.status} vs ${b.status}`);
-    else if (a.text !== b.text) {
+    else if (stripCitedBy(a.text) !== stripCitedBy(b.text)) {
       // deno-lint-ignore no-explicit-any
       const rows = (t: any) => (Array.isArray(t?.results) ? t.results : Array.isArray(t?.sources) ? t.sources : []).map((r: any) => `${r.kind ?? ""}:${r.id ?? r.slug ?? ""}`);
       // rw-private-claim-reads: a PRIVATE-ONLY claim (marked, no shared synthesis: slot 570's definition) is not shared knowledge - its owner
@@ -808,7 +834,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       const privOnly = new Set((await sql<{ id: string }>(
         `SELECT c.id::text AS id FROM public.claims c WHERE c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`)).map((x) => `claim:${x.id}`));
       const ra = rows(a.json).filter((x: string) => !privOnly.has(x)), rb = rows(b.json).filter((x: string) => !privOnly.has(x));
-      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))})`);
+      sharedDiffs.push(`${p}: shared knowledge reads differently for the two users (A only: ${ra.filter((x: string) => !rb.includes(x)).join(",") || "-"}; B only: ${rb.filter((x: string) => !ra.includes(x)).join(",") || "-"}; same rows, other fields: ${ra.length === rb.length && ra.every((x: string) => rb.includes(x))}; first difference ${firstJsonDiff(stripCitedBy(a.text), stripCitedBy(b.text))})`);
     }
   }
   for (const d of sharedDiffs) console.log(`sweep: ${d}`);
@@ -825,8 +851,11 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   assertEquals(await heldSnap(), bHeldBefore, "user A's calls left B's held source (title, url, text, revision, chunks) byte-identical");
   const bHeldJobs = await wb("GET", "/workbench/contract/jobs?kinds=held&limit=500", undefined, B);
   assert(bHeldJobs.json.jobs?.some((j: any) => j.id === bHeld && j.detail?.title === M.heldTitle), `B still lists its own held source: ${bHeldJobs.status}`);
-  assert(await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false), "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
-  assertEquals((await wb("GET", "/workbench/documents/trail", undefined, B)).json.total, 0, "nothing of B's was removed: B's trail is empty");
+  const trashedStill = await Deno.stat(`${VAULT}/${bTrashed}`).then(() => true, () => false);
+  const bTrail = await wb("GET", "/workbench/documents/trail", undefined, B);
+  if (!trashedStill || bTrail.json.total !== 0) console.log(`sweep: DIAG B's trashed file present=${trashedStill}; B's trail total=${bTrail.json.total}: ${bTrail.text.slice(0, 600)}`);
+  assert(trashedStill, "user A's confirmed delete-forever / empty-trash calls left B's trashed document in B's trash");
+  assertEquals(bTrail.json.total, 0, "nothing of B's was removed: B's trail is empty");
   assertEquals((await wb("GET", `/workbench/documents/file?path=${encodeURIComponent(bPath)}`, undefined, B)).status, 200);
   // rw-p8a3-room: B's room is B's - B still reads its transcript and draft, and A's calls added nothing to it
   const bRoomRead = await wb("GET", `/workbench/rooms/${bRoom}`, undefined, B);

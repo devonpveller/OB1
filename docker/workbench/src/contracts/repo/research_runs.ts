@@ -63,7 +63,9 @@ export const OWN_RUNS_SQL = `
     FROM public.research_jobs j
    WHERE j.parent_job_id IS NULL AND ($3::uuid IS NULL OR j.id = $3::uuid)
      AND (EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id AND p.owner_sub = $1)
-          OR EXISTS (SELECT 1 FROM public.run_handbacks_of($1) hb WHERE hb.job_id = j.id)
+          -- rw-research-run-steer: the started-run owner is read through the ONE function the sessions card and the research
+          -- service's may-act check call too (run_started_by), not a copy of the hand-back read
+          OR public.run_started_by(j.id, $1) = 'mine'
           OR ($2::text IS NOT NULL AND $2::text = $1 AND j.request_kind <> 'derived'
               AND NOT EXISTS (SELECT 1 FROM public.research_prompts p WHERE p.job_id = j.id)))
      -- ANOTHER person's job is never theirs, whichever arm named it (their own prompt on a run whose inlet document or idea is

@@ -213,6 +213,9 @@ try {
   $vec = "'[' || array_to_string(array_fill(0.03125::float8, ARRAY[1024]), ',') || ']'"
   $seed = @"
 CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role;
+-- rw-inlet-stamp (slot 470): this seed is legacy-shaped (an unowned shared thought, the lab's whole point); the LAB switches 470's guards off for
+-- the seed only and ALWAYS-on again at its end (as run-contract-tests.ps1 does around fixtures.sql; the migration has no escape hatch)
+DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources; END IF; END `$`$;
 -- live parity (read on live 2026-11-04, grants only): service_role holds DML on the agent memory tables there; a fresh
 -- chain grants them only to roles created before it ran
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_memories, agent_memory_artifacts, agent_memory_audit_events, agent_memory_recall_items,
@@ -240,9 +243,12 @@ DO `$`$ DECLARE t text; BEGIN
   END LOOP;
 END `$`$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON family_members, activities, important_dates TO service_role;
+DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$;
 SELECT 'seeded';
 "@
   $o = Sql $seed 'seed'
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists (the seed made it) - re-run it
+  . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   Save 'seed.log' (Redact $o)
   Check ($o -match 'seeded') 'seeded: a shared thought, A''s private thought, A''s idea, A''s household date'
 

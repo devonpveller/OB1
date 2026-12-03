@@ -13,7 +13,7 @@
 // session is 404 (FOREIGN_JOB, documents/ownership.ts), another user's document is 404 (ownedPath),
 // and a document lists only the subject's own sessions. Nothing here reads a caller-supplied user.
 import type { Db } from "../db.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, type Viewer } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, PRIVATE_RUN_OF_OTHER, type Viewer } from "../../documents/ownership.ts";
 import { hubContext } from "../../documents/hub.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
@@ -101,19 +101,23 @@ export type Rollup = ReturnType<typeof shapeRollup>;
 // read. The job that filed it is found by scanning research_jobs (no index on result->curator->persist - a schema
 // change, recorded in the findings). Exported so the lab can EXPLAIN both (trust_integration_test.ts T7).
 export const REPORT_SOURCE_SQL = `SELECT id::text AS id FROM public.sources WHERE id = $1::uuid AND content_type = 'research_synthesis'`;
-export const REPORT_JOB_SQL = `SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility
+export const REPORT_JOB_SQL = `SELECT j.id::text AS id, j.metrics -> 'credibility' AS credibility,
+             -- rw-research-run-steer (option A): the run that persisted the report may be another person's private run - its id is not named
+             ${PRIVATE_RUN_OF_OTHER("j", "$2", "$3")} AS private_other
        FROM public.research_jobs j
       WHERE ${JOB_OF_REPORT} = $1
       ORDER BY (j.metrics -> 'credibility') IS NOT NULL DESC, j.finished_at DESC NULLS LAST, j.created_at DESC
       LIMIT 1`;
 
 // The roll-up of a report (shared knowledge): the latest finished job that filed it.
-export async function reportCredibility(db: Db, reportId: string): Promise<Rollup | null> {
+export async function reportCredibility(db: Db, reportId: string, who?: Viewer): Promise<Rollup | null> {
   if (!UUID.test(reportId)) return null;
   const src = await db.query<{ id: string }>(REPORT_SOURCE_SQL, [reportId]);
   if (!src.length) return null;
-  const jobs = await db.query<{ id: string; credibility: RollupRecord | null }>(REPORT_JOB_SQL, [reportId.toLowerCase()]);
-  return shapeRollup(jobs[0]?.credibility ?? null, reportId.toLowerCase(), jobs[0]?.id ?? null);
+  const jobs = await db.query<{ id: string; credibility: RollupRecord | null; private_other: boolean }>(REPORT_JOB_SQL, [reportId.toLowerCase(), who?.sub ?? "", who?.key ?? ""]);
+  // no viewer (the export's own wiring) or a private run of someone else: the roll-up is shared knowledge, the run's id is not
+  const jobId = who && jobs[0] && !jobs[0].private_other ? jobs[0].id : null;
+  return shapeRollup(jobs[0]?.credibility ?? null, reportId.toLowerCase(), jobId);
 }
 
 // The section an exported research report carries (P3b acceptance 4; P6b's gate checks for it): at the
@@ -213,7 +217,7 @@ function gapsOf(v: unknown): string[] {
 // rule and the steer-text rule) - never the stored j.anchor copy and never a raw .query column.
 const JOB_COLS = (who: string, key: string, admin: boolean, viewer: Who, actor: string) => `
   j.id::text AS id, j.status, j.created_at,
-  ${FOREIGN_JOB("j", who, key, admin)} AS others,
+  (${FOREIGN_JOB("j", who, key, admin)} OR ${PRIVATE_RUN_OF_OTHER("j", who, key)}) AS others,
   j.result -> 'needs_status' AS needs_status, j.result -> 'gaps' AS gaps,
   COALESCE(j.topic_estimate, r.topic_estimate) AS topic_estimate,
   (j.parent_job_id IS NOT NULL) AS is_branch,

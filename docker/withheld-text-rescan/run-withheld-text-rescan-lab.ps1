@@ -1,3 +1,4 @@
+# run-owner-slot: not-needed - SQL only: wiki_pages rescan, no service as ob_app_memory
 # run-withheld-text-rescan-lab.ps1 - rw-withheld-text-rescan's disposable lab: the stored wiki rows that already carry
 # withheld text are withheld by rescan-withheld-text.sql, with 440's text rule unchanged; resumable; revert byte-identical.
 #

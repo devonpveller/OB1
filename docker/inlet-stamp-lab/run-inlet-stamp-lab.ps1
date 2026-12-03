@@ -1,3 +1,4 @@
+# run-owner-slot: not-needed - SQL only: psql as ob_app_memory on thoughts, never the research/session functions
 # run-inlet-stamp-lab.ps1 - rw-inlet-stamp's disposable lab (plan 08 PD2, slot 470: every personal row is written with
 # its owner, and the database refuses one without).
 #

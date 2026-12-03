@@ -31,7 +31,7 @@ export function registerTrust(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       if (parseMetadataFilter(c.req.valid("query").metadata_filter)) return c.json({ error: "not found in scope" }, 404);
-      const r = await trust.reportCredibility(deps.db, c.req.valid("param").id);
+      const r = await trust.reportCredibility(deps.db, c.req.valid("param").id, await identityOf(c));
       if (!r) return c.json({ error: "no research report with this id" }, 404);
       return send(c, ReportCredibility, r);
     } catch (e) {

@@ -130,6 +130,8 @@ try {
     $o = Psql "/tmp/$f"
     Check ($script:rc -eq 0) "$f re-run after ob_app_memory exists (its grants)$(if ($script:rc) { ': ' + $o })"
   }
+  # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
+  . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $pre = ''
   if (-not $Red) {
     $pre = DState

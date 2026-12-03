@@ -374,7 +374,10 @@ Deno.test({ name: "C1 two signed-in users: each sees only their own documents; s
   assertEquals((await bo.req("GET", `/workbench/documents/file?path=${encodeURIComponent(alicePath)}`)).status, 404);
   const sa = await a.req("GET", "/workbench/contract/search?q=fixture");
   const sb = await bo.req("GET", "/workbench/contract/search?q=fixture");
-  assertEquals([sa.status, sa.text], [sb.status, sb.text], "shared knowledge reads the same");
+  // cited_by is the one per-viewer field of a search row: the count of the CALLER'S OWN documents citing the source (contracts/repo/knowledge.ts);
+  // every other field must read alike
+  const noCited = (t: string) => t.replace(/"cited_by"\s*:\s*(null|\d+)/g, '"cited_by":_');
+  assertEquals([sa.status, noCited(sa.text)], [sb.status, noCited(sb.text)], "shared knowledge reads the same");
   const row = await sql<{ owner_sub: string; actor_sub: string }>(`SELECT owner_sub, actor_sub FROM public.user_document_listings WHERE path = $1`, [alicePath]);
   assertEquals([row[0].owner_sub, row[0].actor_sub], [sub("alice"), sub("alice")]);
 } });

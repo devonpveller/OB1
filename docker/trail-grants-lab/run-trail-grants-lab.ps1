@@ -1,3 +1,4 @@
+# run-owner-slot: not-needed - SQL only: grants of the trail table, no service as ob_app_memory
 # run-trail-grants-lab.ps1 - disposable lab for rwr-trail-grants-exact (slot 510: the removal trail is append-only for the app).
 #   powershell -NoProfile -File OB1\docker\trail-grants-lab\run-trail-grants-lab.ps1 [-Id wt-rwr-trail-grants-exact] [-Evidence <dir>] [-OldSha 68d24a7]
 # One postgres container (--network none, no published port, labelled ai-stack.harness.owner=<Id>) running the REAL initdb chain

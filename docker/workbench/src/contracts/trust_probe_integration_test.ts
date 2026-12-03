@@ -298,7 +298,9 @@ t("R1 the roll-up of B's report: shared, byte-identical for A and B, no private 
   const ra = await call("GET", `/workbench/contract/reports/${p.bReport}/credibility`, A);
   const rb = await call("GET", `/workbench/contract/reports/${p.bReport}/credibility`, B);
   console.log(`PROBE R1 A ${ra.status} / B ${rb.status}; identical=${ra.text === rb.text}; leaks=${JSON.stringify(leaks(ra.text))}; job_id named=${ra.json.job_id === p.bJob}: ${ra.text.slice(0, 300)}`);
-  assertEquals(ra.text, rb.text);
+  // option A: the roll-up is shared, but it names the run (job_id) only to its owner; a non-owner reads null there
+  assertEquals(ra.json.job_id, null);
+  assertEquals(JSON.stringify({ ...ra.json, job_id: null }), JSON.stringify({ ...rb.json, job_id: null }));
   assertEquals(leaks(ra.text), []);
   const ea = await fetch(`${BASE}/workbench/export?path=${encodeURIComponent(`content/source/${p.bReport}.md`)}&format=md&style=ieee`, { headers: { "x-brain-key": KEY, ...A } });
   const eat = await ea.text();

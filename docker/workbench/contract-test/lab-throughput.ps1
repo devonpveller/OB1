@@ -432,9 +432,9 @@ function Invoke-LabImage {
   return @{ tag = $tag; reused = $false; rc = $brc; log = $o; key = $key }
 }
 
-# The lab docker shim's build-tag rule: this run's :wt-<short>[-suffix], or a reuse tag :wt-tree-<tree12>-<args12>.
+# The lab docker shim's build-tag rule: this run's :wt-<short>[-suffix...] (a red run's base test image is :wt-<short>-test-base: more than one suffix segment), or a reuse tag :wt-tree-<tree12>-<args12>.
 function Test-LabBuildTag([string]$Tag, [string]$Short) {
-  return ($Tag -match ":wt-$([regex]::Escape($Short))(-[a-z0-9]+)?$" -or $Tag -match ':wt-tree-[0-9a-f]{12}-[0-9a-f]{12}$')
+  return ($Tag -match ":wt-$([regex]::Escape($Short))(-[a-z0-9]+)*$" -or $Tag -match ':wt-tree-[0-9a-f]{12}-[0-9a-f]{12}$')
 }
 # A cloned lab database still carries the template's postgres password: set the run's own (local socket, trust).
 function Set-LabDbPassword([string]$Db, [string]$Pw) {
