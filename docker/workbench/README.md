@@ -703,6 +703,17 @@ image change. Check: `check-private-report-claims-withheld.sql`; tests: `src/inl
 `contract-test/run-private-report-claims-withheld-lab.ps1` (the chain, the HTTP door, the live-size rehearsal); revert:
 `revert-private-report-claims-withheld.sql` FIRST, then 575's, then 570's. Re-run 660 after any 570 re-run.
 
+**Slot 665 lists a withheld claim in its owners' claim lists (rw-claims-list-withheld; a forward slot on 570 and 660; lands after 660).**
+`private_report_claims_of_idea` (the dossier's owner read, `src/contracts/repo/ideas.ts`) listed only the owner's store, so a
+two-owner withheld sentence vanished from each owner's list while their report text still showed it, which told the owner that
+another valid user holds it. 665 UNIONs in `private_report_claims_withheld_of(sub)` for the subject's own reports of the requested
+idea, with the archived claim's confidence (570 archives the shared claim whole), so a withheld row has the same fields and the
+same kind of value as a one-owner row and nothing marks it. A third user, and the owner asking for another user's idea, see
+nothing of it. 570's grants, owner, SECURITY DEFINER and search_path are kept; no row moves and no table is locked; no image
+change. Check: `check-private-report-claims-withheld-list.sql`; tests: `contract-test/run-private-report-claims-withheld-list-unit.ps1`
+(stub schema, `--network none`, no lease) and `contract-test/run-private-report-claims-withheld-list-lab.ps1` (the chain); revert:
+`revert-private-report-claims-withheld-list.sql` FIRST, then 660's. Re-run 665 after any 570 or 660 re-run.
+
 **Existing personal data is its owner's, and private (rw-inlet-owner, plan 08 PD1, slot 440, after 430).** `init-inlet-owner.sql`
 (run with `-v owner_sub=<WORKSPACE_DEFAULT_SUB>`; the subject is recorded once in `inlet_owner`) gives every thought an
 owner (`thoughts.user_id`; only that column changes), moves the email-body sources (url mail.google.com) and the podcast
