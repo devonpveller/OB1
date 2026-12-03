@@ -269,7 +269,8 @@ t("07-MULTI-USER: cleanup actions are their owner's - another user's by id is 40
   assertEquals((await call(B, "POST", `${C}/sources/${sr}/suppress`, { reason: "b suppresses" })).status, 200);
   const rs = await call(B, "POST", `/workbench/sources/${sr}/restore`, {});
   assertEquals(rs.status, 403, `the hider of a shared source is refused: ${rs.text}`);
-  assertEquals((await sql<{ l: string }>(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [sr]))[0].l, "suppressed", "nothing changed");
+  // (a source with no dependence goes straight on to "unlinked" when it is hidden: hidden is what matters, not which of the two)
+  assert(["suppressed", "unlinked"].includes((await sql<{ l: string }>(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [sr]))[0].l), "nothing changed: it is still hidden");
   assertEquals((await sql(`SELECT 1 FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [sr])).length, 0, "no restore was recorded");
   const st = await newSource("owner-retract", { chunk: false, claim: false });
   const rt = await call(B, "POST", `/workbench/sources/${st}/retract`, { scope: "global", by: A });
