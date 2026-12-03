@@ -6,6 +6,7 @@ import {
 import { hiddenLast } from "./repo/ideas.ts";
 import { maskRunSources } from "./repo/research_runs.ts";
 import { sourceStateDetail } from "./repo/sources.ts";
+import { maySourceAct, singleUserOwner } from "./repo/source_authority.ts";
 
 const user = (over: Record<string, unknown> = {}) => ({ sub: "u1", actor: "u1", name: "u", key: "u1", kind: "user", admin: false, impersonating: null, ...over });
 
@@ -134,4 +135,40 @@ Deno.test("orderHiddenLast: the ordering is handed the visible items only, and t
   const out = await orderHiddenLast(items, (x) => x.h, (x) => x.id, (v) => { handed = v.map((x) => x.id); return Promise.resolve([...v].sort((p, q) => (p.title < q.title ? -1 : 1))); });
   assertEquals(handed, ["b", "c"]);
   assertEquals(out.map((x) => x.id), ["b", "c", "a", "z"]);
+});
+
+Deno.test("reduceTombstone (D2): a non-admin reads no fingerprint and no confidence", () => {
+  const r = reduceTombstone({ title: "T", url: "U", reason_type: "d", fingerprint: "abc", confidence: 0.4, score_version: "v1", erased_at: "x" }) as Record<string, unknown>;
+  assertEquals([r.fingerprint, r.confidence, r.title, r.url], [null, null, null, null]);
+  assertEquals([r.reason_type, r.score_version, r.erased_at], ["d", "v1", "x"]);
+});
+
+// D3 + D4 (operator 2026-12-02): who may act on a source
+const fakeDb = (owner: string | null) => ({ query: () => Promise.resolve(owner === null ? [] : [{ owner_sub: owner }]) }) as unknown as Parameters<typeof maySourceAct>[0];
+const CFG = { defaultSub: "op", defaultName: "Op", header: "", nameHeader: "", signIn: false };
+const ID = "0123abcd-4567-89ab-cdef-0123456789ab";
+Deno.test("maySourceAct: a shared source - restore is an admin's (or the single-user default's), whoever hid it; hide, sever and erase keep their permissions", async () => {
+  const shared = fakeDb(null);
+  const admin = user({ admin: true }), plain = user({ sub: "u2", actor: "u2" });
+  const dflt = { sub: "op", actor: "op", name: "Op", key: "op", kind: "default", admin: false, impersonating: null };
+  const header = { ...dflt, kind: "header" };
+  assertEquals(await maySourceAct(shared, admin as never, ID, "restore", CFG), true);
+  assertEquals(await maySourceAct(shared, plain as never, ID, "restore", CFG), false, "the hider is no admin");
+  assertEquals(await maySourceAct(shared, dflt as never, ID, "restore", CFG), true, "D4: sign-in off, the default may restore");
+  assertEquals(await maySourceAct(shared, dflt as never, ID, "restore", { ...CFG, signIn: true }), false, "signed in, the default is nobody");
+  assertEquals(await maySourceAct(shared, header as never, ID, "restore", CFG), false, "a header identity is a user like any other");
+  for (const act of ["hide", "sever", "erase"] as const) assertEquals(await maySourceAct(shared, plain as never, ID, act, CFG), true, act);
+  assertEquals(singleUserOwner(dflt as never, CFG), true);
+  assertEquals(singleUserOwner({ ...dflt, impersonating: { reason: "r" } } as never, CFG), false);
+});
+
+Deno.test("maySourceAct: an owned source (none reaches the lifecycle today) - its owner or an admin, nobody else", async () => {
+  const owned = fakeDb("u1");
+  const u1 = user({ sub: "u1", actor: "u1" }), u2 = user({ sub: "u2", actor: "u2" });
+  for (const act of ["hide", "restore", "sever", "erase"] as const) {
+    assertEquals(await maySourceAct(owned, u1 as never, ID, act, CFG), true, `owner ${act}`);
+    assertEquals(await maySourceAct(owned, u2 as never, ID, act, CFG), false, `other ${act}`);
+    assertEquals(await maySourceAct(owned, user({ admin: true }) as never, ID, act, CFG), true, `admin ${act}`);
+  }
+  assertEquals(await maySourceAct(owned, user({ sub: "u1", actor: "adm", admin: true, impersonating: { reason: "r" } }) as never, ID, "restore", CFG), false, "an admin impersonating the owner is not the owner or an admin");
 });

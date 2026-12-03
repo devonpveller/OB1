@@ -574,7 +574,8 @@ t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden sour
     assertEquals(leaks(r.text), [], c.name);
     assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [SUP.id]))[0].l, "suppressed", c.name);
   }
-  // the person who hid a source may undo their own hiding (and nobody else who is not an admin may)
+  // D3 (operator 2026-12-02): a source is shared knowledge unless a user owns it, and whoever hid a SHARED source has no more authority over it than
+  // anyone else: the hider is refused too (restore is an admin's)
   const OWN = mkPlan("HOWN");
   await plantSource(OWN);
   const sup = await ask(CALLERS[1], "POST", `${C}/sources/${OWN.id}/suppress`, { reason: "b hides its own" });
@@ -586,7 +587,12 @@ t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden sour
   assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [OWN.id]))[0].l, "suppressed",
     "nothing changed: a source B hid is still hidden after A's refused restore");
   assertEquals((await sql(`SELECT count(*)::int AS n FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [OWN.id]))[0].n, 0, "no restore was recorded");
-  assertEquals((await ask(CALLERS[1], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 200, "the person who hid it restores it");
+  const hider = await ask(CALLERS[1], "POST", `/workbench/sources/${OWN.id}/restore`, {});
+  assertEquals(hider.status, 403, `the person who hid a shared source is refused too: ${hider.text}`);
+  assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [OWN.id]))[0].l, "suppressed", "nothing changed after the hider's refused restore");
+  assertEquals((await sql(`SELECT count(*)::int AS n FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [OWN.id]))[0].n, 0, "no restore was recorded for the hider");
+  // an admin restores it
+  assertEquals((await ask(CALLERS[6], "POST", `/workbench/sources/${OWN.id}/restore`, {})).status, 200, "an admin restores it");
   await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [OWN.id]);
   await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(OWN.id)]);
   await sql(`DELETE FROM public.sources WHERE id = $1`, [OWN.id]);
@@ -949,6 +955,89 @@ t("G1 grounding: an entity's extraction backlog counts only an active source's q
   await sql(`DELETE FROM public.source_extraction_queue WHERE source_id = ANY($1::uuid[])`, [[SUP.id, ACTIVE.id]]);
   await sql(`DELETE FROM public.source_entities WHERE entity_id = $1`, [ent]);
   await sql(`DELETE FROM public.entities WHERE id = $1`, [ent]);
+});
+
+// ── D1 (operator 2026-12-02): a hidden source's claims are an admin's, on every route ────────────────────────────────
+t("D1 claims: the claims filed from a hidden synthesis are not listed, found, dated or quoted for a non-admin; an id that names a hidden source answers like a missing id; an admin keeps them", async () => {
+  const HS = mkPlan("DHSYN"), VS = mkPlan("DVSYN");
+  for (const p of [HS, VS]) await plantSource(p);
+  const KH = uuid(), KV = uuid();
+  const KHT = `DKCLAIM hidden synthesis ${R}`, KVT = `DKCLAIM visible synthesis ${R}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6)`, [KH, KHT, HS.id, KV, KVT, VS.id]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, 'states')`, [KH, HS.id]);
+  await suppress(HS);
+  const ids = (r: { json: Record<string, any> }) => (r.json.claims as any[]).map((c) => c.id);
+  const q = encodeURIComponent("DKCLAIM");
+  const missing = await ask(CALLERS[1], "GET", `${C}/claims?synthesis_id=${uuid()}`);
+  for (const c of NON_ADMINS) {
+    const list = await ask(c, "GET", `${C}/claims?q=${q}&limit=100`);
+    assertEquals(list.status, 200, list.text);
+    assertEquals([ids(list).includes(KH), ids(list).includes(KV)], [false, true], `${c.name}: claims list: ${list.text.slice(0, 200)}`);
+    for (const sel of [`synthesis_id=${HS.id}`, `source_id=${HS.id}`]) {
+      const r = await ask(c, "GET", `${C}/claims?${sel}`);
+      assertEquals([r.status, r.text], [missing.status, missing.text], `${c.name}: ?${sel} answers like a missing id`);
+    }
+    const found = await ask(c, "GET", `${C}/search?q=${q}&kinds=claim`);
+    assert(!found.text.includes(KHT) && !found.text.includes(KH), `${c.name}: search claim hit: ${found.text.slice(0, 200)}`);
+    assert(found.text.includes(KV), `${c.name}: the visible synthesis's claim is still found (the control)`);
+    const tl = await ask(c, "GET", `${C}/timeline?limit=500`);
+    assert(!tl.text.includes(KH) && !tl.text.includes(KHT), `${c.name}: timeline claim_created`);
+    assert(tl.text.includes(KV), `${c.name}: the visible claim's creation is in the timeline (the control)`);
+    const dep = await ask(c, "GET", `${C}/sources/${HS.id}/dependence`);
+    assertEquals(dep.status, 200, dep.text);
+    assert(!dep.text.includes(KHT), `${c.name}: dependence claim_text of a hidden source`);
+  }
+  const adm = CALLERS[6];
+  assert(ids(await ask(adm, "GET", `${C}/claims?q=${q}&limit=100`)).includes(KH), "an admin lists the hidden synthesis's claim");
+  assert((await ask(adm, "GET", `${C}/claims?synthesis_id=${HS.id}`)).text.includes(KHT), "an admin selects by the hidden id");
+  assert((await ask(adm, "GET", `${C}/search?q=${q}&kinds=claim`)).text.includes(KHT), "an admin finds it");
+  assert((await ask(adm, "GET", `${C}/timeline?limit=500`)).text.includes(KH), "an admin sees its creation");
+  assert((await ask(adm, "GET", `${C}/sources/${HS.id}/dependence`)).text.includes(KHT), "an admin reads the dependence claim text");
+  await sql(`DELETE FROM public.claim_sources WHERE claim_id = ANY($1::uuid[])`, [[KH, KV]]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KV]]);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [[HS.id, VS.id]]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [[HS, VS].map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[HS.id, VS.id]]).catch(() => {});
+});
+
+// ── D2 (operator 2026-12-02): a hidden source's removal-time figures are an admin's, as quality() is ──────────────────
+t("D2 scores: a tombstone's fingerprint and confidence, a reopen candidate's confidence and the trail's score_at_removal are not a non-admin's; an admin reads all four", async () => {
+  await sql(`UPDATE public.source_tombstones SET confidence = 0.42, fingerprint = $2 WHERE id = $1`, [ERA.tomb, `dfp-${R}`]);
+  const adm = CALLERS[6];
+  const at = await ask(adm, "GET", `${C}/tombstones/${ERA.tomb}`);
+  assertEquals([at.json.fingerprint, Math.round(at.json.confidence * 100)], [`dfp-${R}`, 42], `the admin reads the tombstone's fingerprint and confidence: ${at.text.slice(0, 300)}`);
+  const ac = (await ask(adm, "GET", `${C}/cleanup/reopen-candidates?limit=500`)).json.candidates.find((x: any) => x.tombstone.id === ERA.tomb);
+  assertEquals(Math.round(ac.tombstone.confidence * 100), 42, "the admin reads the candidate's confidence");
+  const atr = (await ask(adm, "GET", `${C}/trail?limit=500`)).json.entries.find((x: any) => x.source_id === SUP.id && x.kind === "suppressed");
+  assert(atr.context.score_at_removal !== undefined, `the admin reads the removal score: ${JSON.stringify(atr.context)}`);
+  for (const c of NON_ADMINS) {
+    const tb = await ask(c, "GET", `${C}/tombstones/${ERA.tomb}`);
+    assertEquals([tb.json.fingerprint, tb.json.confidence], [null, null], `${c.name}: tombstone: ${tb.text.slice(0, 300)}`);
+    assert(!tb.text.includes(`dfp-${R}`), c.name);
+    const cand = (await ask(c, "GET", `${C}/cleanup/reopen-candidates?limit=500`)).json.candidates.find((x: any) => x.tombstone.id === ERA.tomb);
+    assertEquals(cand.tombstone.confidence, null, `${c.name}: candidate confidence`);
+    const tr = (await ask(c, "GET", `${C}/trail?limit=500`)).json.entries.find((x: any) => x.source_id === SUP.id && x.kind === "suppressed");
+    assertEquals(tr.context.score_at_removal, undefined, `${c.name}: trail context ${JSON.stringify(tr.context)}`);
+  }
+});
+
+// ── D4 (operator 2026-12-02): sign-in off, the single-user default may restore (the 400-A4 rule); its reads stay masked ──
+t("D4 single-user: the default identity (sign-in off) restores a hidden shared source, and still reads it reduced; another user does not", async () => {
+  const DEF = mkPlan("HDEF");
+  await plantSource(DEF);
+  await suppress(DEF);
+  const def = CALLERS[7];
+  const read = await ask(def, "GET", `${C}/references/${DEF.id}`);
+  assertEquals(read.status, 200, read.text);
+  assert(!read.text.includes(DEF.title) && !read.text.includes(DEF.url), `the default identity still reads a hidden source reduced: ${read.text.slice(0, 200)}`);
+  const other = await ask(CALLERS[1], "POST", `/workbench/sources/${DEF.id}/restore`, {});
+  assertEquals(other.status, 403, other.text);
+  const r = await ask(def, "POST", `/workbench/sources/${DEF.id}/restore`, {});
+  assertEquals(r.status, 200, `the single-user default restores: ${r.text}`);
+  assertEquals((await sql(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [DEF.id]))[0].l, "active");
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [DEF.id]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(DEF.id)]);
+  await sql(`DELETE FROM public.sources WHERE id = $1`, [DEF.id]);
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────

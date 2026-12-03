@@ -9,7 +9,8 @@ import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceContext } from "../logic/hidden.ts";
+import { hiddenSourceIds } from "./sources.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceContext } from "../logic/hidden.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -58,14 +59,15 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
               CASE WHEN w.slug ~ ${LEAF_RX} THEN ${LIFECYCLE_OF(LEAF_ID("w.slug"))} END AS lifecycle,
               CASE WHEN w.slug ~ ${LEAF_RX} THEN EXISTS (
                 SELECT 1 FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts') AND ${claimVisibleTo("c", "$5")})
+                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts') AND ${claimVisibleTo("c", "$5")}
+                   AND ($6::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")}))
                    ELSE false END AS contested
          FROM public.wiki_pages w
          JOIN (SELECT slug, min(d) AS d FROM nbr GROUP BY slug) k ON k.slug = w.slug
         WHERE (cardinality($4::text[]) = 0 OR w.page_class = ANY($4::text[]) OR w.slug = $1)
         ORDER BY k.d ASC, w.slug ASC
         LIMIT $3`,
-      [slug, depth, limit, classes, viewer],
+      [slug, depth, limit, classes, viewer, seeHidden],
     )
   );
   const present = new Set(rows.map((r) => r.slug));
@@ -141,6 +143,11 @@ interface ClaimRow {
 // recomputed per caller.
 export async function claims(db: Db, q: ClaimsQuery) {
   const mf = q.filter ? JSON.stringify(q.filter) : null;
+  // D1 (operator 2026-12-02): a hidden source's claims are an admin's. A selector that names a hidden or erased source answers like a missing id
+  // (no claim) for anyone else, so the id is not a way to ask what a hidden source says
+  if (!q.seeHidden && (q.source_id || q.synthesis_id)) {
+    if ((await hiddenSourceIds(db, [q.source_id ?? "", q.synthesis_id ?? ""])).size) return { count: 0, claims: [] };
+  }
   const rows = await db.query<ClaimRow>(
     `SELECT c.id, c.text, c.epistemic_tag, c.status, c.confidence, c.contradicted,
             CASE WHEN $6::jsonb IS NULL THEN public.claim_is_grounded(c.id)
@@ -187,9 +194,10 @@ export async function claims(db: Db, q: ClaimsQuery) {
         AND ($5::text IS NULL OR c.text ILIKE '%' || $5 || '%')
         AND ($6::jsonb IS NULL OR c.metadata @> $6::jsonb)
         AND ${claimVisibleTo("c", "$8")}
+        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
       ORDER BY c.confidence DESC, c.created_at DESC
       LIMIT $7`,
-    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null],
+    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null, !!q.seeHidden],
   );
   // rw-p3b-trust2 (review B1): research_jobs carry no metadata, so under a filter the verdict is null - no
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)
@@ -399,8 +407,9 @@ export async function search(db: Db, s: SearchQuery) {
               'current' AS state, NULL::text AS lifecycle, NULL::text AS page_class
          FROM public.claims c WHERE c.text ILIKE '%' || $1 || '%' AND ($3::jsonb IS NULL OR c.metadata @> $3::jsonb)
           AND ${claimVisibleTo("c", "$4")}
+          AND ($5::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
         ORDER BY c.confidence DESC LIMIT $2`,
-      [s.q, s.limit, mf, "claimOwner" in s ? s.claimOwner ?? null : s.owner ?? s.viewer ?? null],
+      [s.q, s.limit, mf, "claimOwner" in s ? s.claimOwner ?? null : s.owner ?? s.viewer ?? null, !!s.seeHidden],
     ));
   }
   if (want("source")) {
@@ -473,14 +482,14 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
          FROM public.research_jobs j WHERE j.finished_at IS NOT NULL
        UNION ALL
        SELECT c.created_at, 'claim_created', c.id::text, left(c.text, 120), NULL FROM public.claims c
-        WHERE ${claimVisibleTo("c", "$7")}
+        WHERE ${claimVisibleTo("c", "$7")} AND ($8::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
        UNION ALL
        SELECT te.created_at, 'trail', te.source_id::text, te.kind, te.source_id FROM public.source_trail_events te
      ) e
      WHERE ($1::timestamptz IS NULL OR e.at >= $1) AND ($2::timestamptz IS NULL OR e.at <= $2)
        AND ($3::uuid IS NULL OR e.sid = $3)
      ORDER BY e.at DESC LIMIT $4`,
-    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner],
+    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner, seeHidden],
   );
   return {
     from, to,

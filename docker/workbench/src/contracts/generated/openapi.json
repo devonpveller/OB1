@@ -11303,12 +11303,7 @@
                       "tombstone_id": null,
                       "state": "suppressed",
                       "reason": "misattributed quote",
-                      "context": {
-                        "score_at_removal": {
-                          "value": 0.6,
-                          "version": "claim-confidence-mean-v1"
-                        }
-                      },
+                      "context": {},
                       "at": "2026-10-17T12:00:00.000Z",
                       "counts_as_evidence": false,
                       "lifecycle": "suppressed"

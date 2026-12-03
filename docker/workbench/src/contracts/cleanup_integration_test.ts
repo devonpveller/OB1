@@ -261,16 +261,16 @@ t("reopen candidates: user-erased returns that cleared their bar and deliberate 
 t("07-MULTI-USER: cleanup actions are their owner's - another user's by id is 404, never listed, never named in a shared row", async () => {
   const s = await newSource("owner");
   await suppress(s);
-  // rw-p8a2-cleanup2 (review M2 / N2): B restores a source B suppressed, and B stages a retract (naming A in a body
-  // `by`, which is ignored) and restores it - the restore's trail actor and retracted_by are B's private refs
+  // rw-p8a2-cleanup2 (review M2 / N2): B stages a retract (naming A in a body `by`, which is ignored) and restores it - the retracted_by is B's private ref.
+  // rw-hidden-source-reads D3 (operator 2026-12-02): a SHARED source B suppressed is not B's to restore - whoever hid it has no more authority over it than
+  // anyone else; restore of a hidden source is an admin's (this lab has no admin, so B is refused and nothing changes). The restore's trail actor being
+  // a private ref is checked at the source (cleanup_round3c_test.ts) and, for an admin's restore, in hidden_source_reads_integration_test.ts (L7).
   const sr = await newSource("owner-restore", { chunk: false, claim: false });
   assertEquals((await call(B, "POST", `${C}/sources/${sr}/suppress`, { reason: "b suppresses" })).status, 200);
   const rs = await call(B, "POST", `/workbench/sources/${sr}/restore`, {});
-  assertEquals([rs.status, rs.json.transition?.to], [200, "active"], rs.text);
-  const [restored] = await sql<{ actor: string }>(`SELECT actor FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [sr]);
-  assert(/^cleanup-action:/.test(restored.actor), `restore trail actor ${restored.actor}`);
-  assertEquals((await sql<{ o: string }>(`SELECT owner_sub AS o FROM public.cleanup_actions WHERE 'cleanup-action:' || id::text = $1`, [restored.actor]))[0]?.o, B,
-    "the restore's private row is B's");
+  assertEquals(rs.status, 403, `the hider of a shared source is refused: ${rs.text}`);
+  assertEquals((await sql<{ l: string }>(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = $1`, [sr]))[0].l, "suppressed", "nothing changed");
+  assertEquals((await sql(`SELECT 1 FROM public.source_trail_events WHERE source_id = $1 AND kind = 'restored'`, [sr])).length, 0, "no restore was recorded");
   const st = await newSource("owner-retract", { chunk: false, claim: false });
   const rt = await call(B, "POST", `/workbench/sources/${st}/retract`, { scope: "global", by: A });
   assertEquals(rt.status, 200, rt.text);

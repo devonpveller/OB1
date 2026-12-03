@@ -27,6 +27,10 @@ const HIDDEN = new Set(["suppressed", "unlinked", "erased"]);
 export const isHiddenLifecycle = (l: unknown): boolean => typeof l === "string" && HIDDEN.has(l);
 // SQL: the states above, for an expression that holds a lifecycle string
 export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'unlinked', 'erased')`;
+// D1 (operator 2026-12-02): the claims of a hidden source go with it. SQL: true for a claim (alias) whose synthesis - the report or dossier it was
+// filed from - is a hidden (suppressed or cut loose) source. An erased source's claims lose their synthesis_id (ON DELETE SET NULL) and stay as knowledge.
+export const CLAIM_OF_HIDDEN_SYNTHESIS = (alias: string) =>
+  `EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = ${alias}.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)`;
 
 // What a non-admin reads of a hidden or erased source: the state and the reason, as a state_detail. `reason` for a
 // hidden (suppressed / cut loose) source; reason_type, note for an erased one (the note is the reason's own text).

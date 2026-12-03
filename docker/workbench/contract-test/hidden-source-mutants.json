@@ -678,5 +678,130 @@
         "replace": "[0-9a-f]{12})\\.md$/.exec("
       }
     ]
+  },
+  {
+    "name": "M65 D1: the claims list keeps the claims of a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($9::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M66 D1: a selector naming a hidden source does not answer like a missing id",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": ".size) return { count: 0, claims: [] };",
+        "replace": ".size > 999) return { count: 0, claims: [] };"
+      }
+    ]
+  },
+  {
+    "name": "M67 D1: search claim hits keep the claims of a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($5::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($5::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M68 D1: the timeline keeps claim_created of a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($8::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($8::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M69 D1: dependence keeps a hidden source's claim text",
+    "edits": [
+      {
+        "file": "contracts/repo/lifecycle.ts",
+        "find": "for (const r of edges) if (own ||",
+        "replace": "for (const r of edges) if (false &&"
+      }
+    ]
+  },
+  {
+    "name": "M70 D2: a non-admin's tombstone keeps its fingerprint",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"eraser_user\", \"score_version\",",
+        "replace": "\"eraser_user\", \"score_version\", \"fingerprint\","
+      }
+    ]
+  },
+  {
+    "name": "M71 D2: a non-admin's tombstone keeps its confidence",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"eraser_user\", \"score_version\",",
+        "replace": "\"eraser_user\", \"score_version\", \"confidence\","
+      }
+    ]
+  },
+  {
+    "name": "M72 D2: a non-admin's reopen candidate keeps its confidence",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence),",
+        "replace": "confidence: r.confidence === null ? null : Number(r.confidence),"
+      }
+    ]
+  },
+  {
+    "name": "M73 D2: a non-admin's trail context keeps score_at_removal",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"suppressed_by\", \"suppressed_at\", \"retracted_by\", \"notebooks\", \"citing_pages\",",
+        "replace": "\"suppressed_by\", \"suppressed_at\", \"retracted_by\", \"notebooks\", \"citing_pages\", \"score_at_removal\", \"value\", \"version\","
+      }
+    ]
+  },
+  {
+    "name": "M74 D3: the hider's right to restore a shared source is back",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "if (restore && who && (await maySourceAct(contractDb, who, c.req.param(\"id\") ?? \"\", \"restore\"))) return await next();",
+        "replace": "if (restore && who && ((await maySourceAct(contractDb, who, c.req.param(\"id\") ?? \"\", \"restore\")) || (signedIn(who) && (await ownsRef(contractDb, s.retracted_by, who.sub))))) return await next();"
+      },
+      {
+        "file": "routes/sources.ts",
+        "find": "import { maySourceAct } from \"../contracts/repo/source_authority.ts\";",
+        "replace": "import { maySourceAct } from \"../contracts/repo/source_authority.ts\";\nimport { ownsRef } from \"../contracts/repo/actions.ts\";"
+      }
+    ]
+  },
+  {
+    "name": "M75 D3: an admin no longer overrides the authority rule",
+    "edits": [
+      {
+        "file": "contracts/repo/source_authority.ts",
+        "find": "if (seesHiddenSources(who)) return true; // an admin overrides everything",
+        "replace": "if (false) return true; // an admin overrides everything"
+      }
+    ]
+  },
+  {
+    "name": "M76 D4: the single-user default may not restore",
+    "edits": [
+      {
+        "file": "contracts/repo/source_authority.ts",
+        "find": "if (act === \"restore\") return singleUserOwner(who, cfg);",
+        "replace": "if (act === \"restore\") return false;"
+      }
+    ]
   }
 ]

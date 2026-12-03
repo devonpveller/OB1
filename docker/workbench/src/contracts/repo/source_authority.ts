@@ -39,6 +39,7 @@ export async function maySourceAct(db: Db, who: Identity, id: string, act: Sourc
   if (seesHiddenSources(who)) return true; // an admin overrides everything
   const owner = await sourceOwner(db, id);
   if (owner !== null) {
+    // kept for the future: NO owned source reaches this branch today (the lifecycle routes act on public.sources, which holds shared rows only)
     // an owned source: its owner, acting as themselves
     return owner !== "" && (["user", "header", "default"] as (string | undefined)[]).includes(who.kind) && !who.impersonating && who.actor === who.sub && who.sub === owner;
   }
