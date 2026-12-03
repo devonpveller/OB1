@@ -87,7 +87,7 @@ async function sessionsOf(db: Db, i: IdeaRow) {
   );
 }
 
-async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, owner: string) {
+async function producedOf(db: Db, sessionIds: string[], dossierId: string | null, ideaId: string, claimOwner: string | null) {
   const sources = await db.query<{ id: string; title: string; lifecycle: string }>(
     `SELECT DISTINCT s.id, s.title, public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle
        FROM public.sources s
@@ -108,14 +108,16 @@ async function producedOf(db: Db, sessionIds: string[], dossierId: string | null
            -- shared, slot 570's "mixed" claim), through the owner's link back
            OR c.id IN (SELECT pc.claim_id FROM public.research_private_report_claims pc
                          JOIN public.research_private_reports p ON p.id = pc.report_id
-                        WHERE p.idea_id = $3::uuid AND p.owner_sub = $4)
+                        WHERE p.idea_id = $3::uuid AND p.owner_sub = $4::text)
      ) x ORDER BY x.text LIMIT 200`,
-    [sessionIds, dossierId, ideaId, owner],
+    [sessionIds, dossierId, ideaId, claimOwner],
   );
   // rw-private-report-claims (slot 570): the claims drawn from the idea's private reports live in the owner's store;
   // the owner-checked read gives the owner theirs and nobody else anything. Read on its own (round 2, tester F2): when
   // the read is absent (slot 570 not applied, or reverted) or refused, the dossier still answers, without them.
-  const own = await ownPrivateReportClaims(db, ideaId, owner);
+  // rw-private-claim-d2-dossier: both claim reads here bind the D2 subject (null for a refused caller: the owner's link
+  // back matches nothing and the private-store read is skipped), never the idea's owner as the raw subject.
+  const own = claimOwner === null ? [] : await ownPrivateReportClaims(db, ideaId, claimOwner);
   const seen = new Set(claims.map((c) => c.id));
   const extra = own.filter((c) => !seen.has(c.id));
   const all = extra.length
@@ -214,7 +216,7 @@ const RESOLVED_LINKS = (alias: string) => `COALESCE((
 // The context graph: a subgraph over the knowledge graph - the sources and claims of the
 // refinery's sessions, its user sources, and every link picked up from its document. A link
 // carries a pin only where the document pinned it; hidden is read from refinery_hidden only.
-async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[], owner: string) {
+async function contextGraph(db: Db, refineryId: string, sessionIds: string[], docLinks: Link[], claimOwner: string | null) {
   const hidden = new Set((await db.query<{ k: string }>(
     `SELECT node_kind || ':' || node_ref AS k FROM public.refinery_hidden WHERE refinery_id = $1`, [refineryId],
   )).map((r) => r.k));
@@ -236,7 +238,7 @@ async function contextGraph(db: Db, refineryId: string, sessionIds: string[], do
     `SELECT c.id::text AS claim_id, left(c.text, 200) AS text, cs.source_id::text AS source_id
        FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
       WHERE cs.source_id::text = ANY($1::text[]) AND ${claimVisibleTo("c", "$2")} LIMIT 500`,
-    [ids, owner],
+    [ids, claimOwner],
   );
   const nodes = [
     ...src.map((s) => ({ kind: "source", id: s.id, title: s.title, state: s.state })),
@@ -267,7 +269,27 @@ async function pickedLinks(db: Db, refineryId: string, owner: string): Promise<L
   );
 }
 
-export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
+// rw-private-claim-d2-dossier (tester attempt 1 Case 4, review 1 R1): a claim-kind ref in the picked-up links or the hidden set names a
+// claim by id. FAIL CLOSED for a refused caller (claimOwner null): keep a claim ref only when it is a row of public.claims that is
+// visible with no owner (a shared or mixed claim). Every other ref is dropped - a private-only row, and above all a ref with NO
+// public.claims row: after slot 570 a private report's claims live in inlet_private_claims (or, withheld, in no table), and the
+// promoted document's [[claim:<id>]] links (seed.ts) carry exactly those ids. The owner (claimOwner non-null) keeps all of theirs.
+// Returns null = keep every claim ref, else the set of refs that may be kept.
+async function keptClaimRefs(db: Db, refs: string[], claimOwner: string | null): Promise<Set<string> | null> {
+  if (claimOwner !== null) return null;
+  const uniq = [...new Set(refs)];
+  if (!uniq.length) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `SELECT c.id::text AS id FROM public.claims c WHERE c.id::text = ANY($1::text[]) AND ${claimVisibleTo("c", null)}`,
+    [uniq],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
+// `claimOwner` is the D2 subject (rw-private-claim-d2-dossier): whose private-only claims the dossier and its context graph may
+// show. The idea row itself stays the viewer's own (owner = viewer.sub). REQUIRED (review 1 FU-1): no default, so a caller cannot
+// inherit the raw subject; the contract route passes the D2 subject (null for a refused caller), the seed passes the viewer's own.
+export async function idea(db: Db, id: string, viewerIn: IdeaViewer, claimOwner: string | null) {
   const viewer = viewerOf(viewerIn);
   const owner = viewer.sub;
   const row = (await db.query<IdeaRow>(`SELECT ${IDEA_COLS} FROM public.ideas i WHERE i.id = $1 AND i.owner_sub = $2`, [id, owner]))[0];
@@ -298,11 +320,15 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
   // research_private_reports (slot 390), never a shared source; the latest one is the dossier's report
   const reportRow = (await db.query<{ job_id: string | null; title: string; content: string; prose: string | null; claims: number; updated_at: string }>(
     `SELECT p.job_id::text AS job_id, p.title, p.content, p.metadata ->> 'prose_synthesis' AS prose, p.updated_at,
-            (SELECT count(*)::int FROM public.research_private_report_claims pc WHERE pc.report_id = p.id) AS claims
+            -- rw-private-claim-d2-dossier: the count of the report's claims is itself a signal that private claims exist, so a refused
+            -- caller ($3 NULL: not the D2 subject) is counted only the shared ones (a claim a shared synthesis also filed, "mixed")
+            (SELECT count(*)::int FROM public.research_private_report_claims pc
+              WHERE pc.report_id = p.id
+                AND ($3::text IS NOT NULL OR EXISTS (SELECT 1 FROM public.claims cc WHERE cc.id = pc.claim_id AND cc.synthesis_id IS NOT NULL))) AS claims
        FROM public.research_private_reports p
       WHERE p.idea_id = $1::uuid AND p.owner_sub = $2
       ORDER BY p.updated_at DESC LIMIT 1`,
-    [id, owner],
+    [id, owner, claimOwner],
   ))[0] ?? null;
   // rw-p8a4-ideas: the idea's ONE long-lived room (workspace_rooms, slot 340; owner = the idea's owner), its
   // accreting draft a field on it; the Mattermost thread (thread_root) is the room's inlet, linked, never a mirror
@@ -321,6 +347,12 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
       ORDER BY r.created_at`,
     [id, owner, sessions.map((s) => s.id)],
   );
+  const picked = await pickedLinks(db, id, owner);
+  const hiddenRows = await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
+    `SELECT node_kind, node_ref, hidden_at FROM public.refinery_hidden WHERE refinery_id = $1 ORDER BY hidden_at`, [id],
+  );
+  const kept = await keptClaimRefs(db, [...picked.filter((l) => l.kind === "claim").map((l) => l.id),
+    ...hiddenRows.filter((h) => h.node_kind === "claim").map((h) => h.node_ref)], claimOwner);
   return {
     id: row.id, title: row.title, state: "current", state_detail: {}, status: row.status, summary: row.summary,
     current_revision: row.current_revision, created_at: row.created_at, updated_at: row.updated_at,
@@ -334,7 +366,7 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
       inlet: row.thread_root ? `mattermost:thread:${row.thread_root}` : null,
       entries: roomRow?.entries ?? 0, dossiers: roomRow?.dossiers ?? 0,
     },
-    produced: await producedOf(db, sessionPoolIds, row.dossier_source_id, id, owner),
+    produced: await producedOf(db, sessionPoolIds, row.dossier_source_id, id, claimOwner),
     refinery: {
       origin: { kind: state?.origin_kind ?? "captured_idea", document_path: state?.path ?? null },
       members: {
@@ -345,10 +377,8 @@ export async function idea(db: Db, id: string, viewerIn: IdeaViewer) {
         room: roomRow?.id ?? members.find((m) => m.member_kind === "room")?.member_ref ?? null,
         chats: chats.map((c) => c.id),
       },
-      context_graph: await contextGraph(db, id, sessionPoolIds, await pickedLinks(db, id, owner), owner),
-      hidden: await db.query<{ node_kind: string; node_ref: string; hidden_at: string }>(
-        `SELECT node_kind, node_ref, hidden_at FROM public.refinery_hidden WHERE refinery_id = $1 ORDER BY hidden_at`, [id],
-      ),
+      context_graph: await contextGraph(db, id, sessionPoolIds, picked.filter((l) => l.kind !== "claim" || !kept || kept.has(l.id)), claimOwner),
+      hidden: hiddenRows.filter((h) => h.node_kind !== "claim" || !kept || kept.has(h.node_ref)),
       user_sources: await userSources(db, id, viewer),
       // D17 archive: a resting refinery (engagement skips it, nothing is deleted)
       archived: row.status === "archived",
