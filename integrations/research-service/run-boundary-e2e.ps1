@@ -301,6 +301,19 @@ try {
     # the row's owner and job only); its revert drops it, its check script counts it, its lab test calls handback_open
     'docker/init-private-report-claims.sql', 'docker/revert-private-report-claims.sql', 'docker/check-private-report-claims.sql',
     'docker/workbench/src/inlet/private_report_claims_integration_test.ts',
+    # rw-570-derived-question-guard (slot 667): the migration widens 570's derived-question guard FUNCTION; the trigger on
+    # research_handbacks stays as 570 made it. init names the table to check it exists and to count (read-only, in the migration's
+    # own report) the derived-job hand-backs; revert and the check script only describe the trigger; the unit SQL INSERTs and
+    # UPDATEs hand-back rows in a scratch DB to drive the trigger; the unit runner stubs the table and the trigger it needs
+    'docker/init-private-report-claims-derived-guard.sql', 'docker/revert-private-report-claims-derived-guard.sql',
+    'docker/check-private-report-claims-derived-guard.sql', 'docker/workbench/contract-test/prc-derived-guard-unit.sql',
+    'docker/workbench/contract-test/run-private-report-claims-derived-guard-unit.ps1',
+    # rw-withheld-archive-idx (slot 669): its cost-unit runner stubs research_handbacks and 570's derived-guard trigger in a scratch DB
+    # so slot 667 can be applied for the probe; a lab runner, no application path
+    'docker/workbench/contract-test/run-private-report-claims-withheld-cost-unit.ps1',
+    # rwr-cleanup-counts-scoped: its integration test INSERTs one user-start hand-back as the lab's superuser to give the cleanup
+    # counts a hand-back-linked job to scope; a test, no application path
+    'docker/workbench/src/contracts/cleanup_scope_integration_test.ts',
     # rwr-idea-capture-api (landed on development with OB1 b81eedd): the ideas integration test reads the hand-back
     # through slot 580's owner-scoped idea_handback_* functions and asserts one row as the lab's superuser
     'docker/workbench/src/ideas/ideas_integration_test.ts')
