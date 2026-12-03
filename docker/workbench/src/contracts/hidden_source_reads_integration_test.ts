@@ -1009,13 +1009,14 @@ t("D1 claims: the claims filed from a hidden synthesis are not listed, found, da
 t("D1 round 7: an active source's reader and quality, the reader of a source that contradicts such a claim, an idea's context graph and a document's hub never quote or name a hidden synthesis's claim; the admin and the control claim still read", async () => {
   const HS = mkPlan("R7HSYN"), HC = mkPlan("R7HCUT"), VS = mkPlan("R7VSYN"), V = mkPlan("R7ACTV"), W = mkPlan("R7ACTW"), X = mkPlan("R7ACTX"), Z = mkPlan("R7ACTZ");
   const WA = mkPlan("R7ACTWA"), XC = mkPlan("R7ACTXC"), XA = mkPlan("R7ACTXA"), ZA = mkPlan("R7ACTZA"); // one source per claim: a quality row names one claim per source
-  const ALL = [HS, HC, VS, V, W, WA, X, XC, XA, Z, ZA];
+  const ZB = mkPlan("R7ACTZB");
+  const ALL = [HS, HC, VS, V, W, WA, X, XC, XA, Z, ZA, ZB];
   for (const p of ALL) await plantSource(p);
   await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]);
-  const KH = uuid(), KC = uuid(), KA = uuid(), KM = uuid();
-  const KHT = `R7KCLAIM suppressed synthesis ${R}`, KCT = `R7KCLAIM cut loose synthesis ${R}`, KAT = `R7KCLAIM active synthesis ${R}`, KMT = `R7KCLAIM mine ${R}`;
-  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6), ($7, $8, 'sourced', $9), ($10, $11, 'sourced', $9)`,
-    [KH, KHT, HS.id, KC, KCT, HC.id, KA, KAT, VS.id, KM, KMT]);
+  const KH = uuid(), KC = uuid(), KA = uuid(), KM = uuid(), KM2 = uuid(), KB = uuid();
+  const KHT = `R7KCLAIM suppressed synthesis ${R}`, KCT = `R7KCLAIM cut loose synthesis ${R}`, KAT = `R7KCLAIM active synthesis ${R}`, KMT = `R7KCLAIM mine ${R}`, KBT = `R7KCLAIM only through a hidden claim ${R}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6), ($7, $8, 'sourced', $9), ($10, $11, 'sourced', $9), ($12, $13, 'sourced', $3), ($14, $15, 'sourced', $9)`,
+    [KH, KHT, HS.id, KC, KCT, HC.id, KA, KAT, VS.id, KM, KMT, KM2, `R7KCLAIM own hidden ${R}`, KB, KBT]);
   const edge = (claim: string, src: string, type: string) =>
     sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, $3)`, [claim, src, type]);
   // V (active) grounds the hidden claims and the control; X, XC, XA (active) co-ground KH, KC, KA; W contradicts KH, WA contradicts KA
@@ -1024,6 +1025,9 @@ t("D1 round 7: an active source's reader and quality, the reader of a source tha
   // the parent-claim branch of quality(): V grounds KM, and KM contradicts KH (a claim edge), which Z (active) grounds; likewise KA via Z
   await edge(KM, V.id, "states"); await edge(KH, Z.id, "states"); await edge(KA, ZA.id, "states");
   await sql(`INSERT INTO public.claim_sources (claim_id, parent_claim_id, edge_type) VALUES ($1, $2, 'contradicts'), ($1, $3, 'contradicts')`, [KM, KH, KA]);
+  // V grounds KM2 (filed from the suppressed synthesis), KM2 contradicts KB, which ZB (active) grounds: no row for a non-admin (the own-claim guard)
+  await edge(KM2, V.id, "states"); await edge(KB, ZB.id, "states");
+  await sql(`INSERT INTO public.claim_sources (claim_id, parent_claim_id, edge_type) VALUES ($1, $2, 'contradicts')`, [KM2, KB]);
   await suppress(HS); await suppress(HC);
   await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [HC.id]);
   const hidden = [[KH, KHT], [KC, KCT]] as const;
@@ -1047,6 +1051,7 @@ t("D1 round 7: an active source's reader and quality, the reader of a source tha
     const q = await ask(c, "GET", `${C}/sources/${V.id}/quality`);
     assertEquals(q.status, 200, `${c.name}: ${q.text}`);
     scan(`${c.name} quality of V`, q.text);
+    assert(!q.text.includes(KBT) && !(q.json.contradicted_by as any[]).some((x) => x.source_id === ZB.id), `${c.name}: quality names a source through a hidden claim of V's own: ${q.text.slice(0, 300)}`);
     const claimsOf = (list: any[]) => list.map((x) => x.claim);
     assert(claimsOf(q.json.corroborated_by).includes(KAT), `${c.name}: quality co-grounds keeps the control claim: ${q.text.slice(0, 400)}`);
     assert(claimsOf(q.json.contradicted_by).includes(KAT), `${c.name}: quality contradicted_by keeps the control claim: ${q.text.slice(0, 400)}`);
@@ -1060,6 +1065,7 @@ t("D1 round 7: an active source's reader and quality, the reader of a source tha
   assert(aq.text.includes(KHT) && aq.text.includes(KCT), `the admin reads quality co-grounds: ${aq.text.slice(0, 400)}`);
   assert((aq.json.contradicted_by as any[]).some((x) => x.claim === KHT), "the admin reads quality contradicted_by (a source contradicts the claim)");
   assert((aq.json.contradicted_by as any[]).some((x) => x.source_id === Z.id && x.claim === KHT), "the admin reads quality contradicted_by (the parent-claim branch)");
+  assert((aq.json.contradicted_by as any[]).some((x) => x.source_id === ZB.id && x.claim === KBT), "the admin reads the row through V's own hidden claim");
   // an idea's context graph (the idea's own reader): V is a user source; its hidden-synthesis claims are not nodes
   const idea = uuid(), idea2 = uuid();
   await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub, dossier_source_id) VALUES ($1, 'R7 idea', 's', 'researched', 1, $2, $2, $3), ($4, 'R7 idea hub', 's', 'researched', 1, $2, $2, $3)`, [idea, SUB.b, VS.id, idea2]);
@@ -1083,8 +1089,8 @@ t("D1 round 7: an active source's reader and quality, the reader of a source tha
   await sql(`DELETE FROM public.refinery_user_sources WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]);
   await sql(`DELETE FROM public.refinery_state WHERE refinery_id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
   await sql(`DELETE FROM public.ideas WHERE id = ANY($1::uuid[])`, [[idea, idea2]]).catch(() => {});
-  await sql(`DELETE FROM public.claim_sources WHERE claim_id = ANY($1::uuid[]) OR parent_claim_id = ANY($1::uuid[])`, [[KH, KC, KA, KM]]);
-  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KC, KA, KM]]);
+  await sql(`DELETE FROM public.claim_sources WHERE claim_id = ANY($1::uuid[]) OR parent_claim_id = ANY($1::uuid[])`, [[KH, KC, KA, KM, KM2, KB]]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KC, KA, KM, KM2, KB]]);
   const all = ALL;
   await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [all.map((p) => OWNER(p.id))]);
   await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [all.map((p) => p.id)]).catch(() => {});
