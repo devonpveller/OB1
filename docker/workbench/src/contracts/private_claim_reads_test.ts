@@ -54,6 +54,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
   ],
   "contracts/repo/lifecycle.ts": [
     ["c", "not shared", "scoped dependence: an existence test inside a metadata filter; returns the source's own rows"],
+    ["c", "not shared", "dependence (D1): the ids of the listed claim edges whose synthesis is a hidden source, to blank their text for a non-admin; no text, no private-report claim shown"],
     ["c", "not shared", "suppress: the mean confidence of the source's edges, an aggregate stored in the suppression record; no text"],
     ["c", "not shared", "sever: a DELETE of an edge by id with the claim's synthesis id; the admin acts on the source's own edge"],
   ],
