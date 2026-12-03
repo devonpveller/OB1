@@ -433,6 +433,29 @@ try {
   Ok ($curText -match '(?m)^ARG WORKBENCH_TEST_GATE=full$' -and @([regex]::Matches($curText, '(?m)^LABEL ai-stack\.lab\.gate="\$\{WORKBENCH_TEST_GATE\}"$')).Count -eq 2) 'the default is full and both the test and runtime stages carry the label'
   Ok ($curText -match '\*\) echo "WORKBENCH_TEST_GATE must be full or skipped') 'any other value fails the build'
 
+  # Every Dockerfile COPY into /app (from the build context, not --from) must be covered by the guard's expected-input list:
+  # $script:LabAppInputs (every stage) or $script:LabAppTestOnlyInputs (only the `test` stage), else the guard refuses every
+  # runner's green/landing image as having an "extra" file (V5 landing attempt 1: migrate-legacy-note-owner.ts).
+  $dfLines = @($curText -split "`n")
+  $stage = ''; $uncovered = @(); $wrongStage = @(); $nCopy = 0
+  foreach ($ln in $dfLines) {
+    if ($ln -match '^FROM\s+\S+\s+AS\s+(\S+)') { $stage = $Matches[1]; continue }
+    if (-not ($ln -match '^COPY\s+(?!--)(.+)$')) { continue }
+    $tok = @($Matches[1].Trim() -split '\s+'); if ($tok.Count -lt 2) { continue }
+    $dest = $tok[-1]
+    if ($dest -notmatch '^(\./?|/app/?|\./\S*|/app/\S*)$') { continue }   # outside /app (e.g. /tmp, /usr/local) is not the guard's
+    foreach ($src in $tok[0..($tok.Count - 2)]) {
+      $nCopy++
+      $src = $src.TrimStart('.', '/').TrimEnd('/')
+      $isAll = $script:LabAppInputs -contains $src; $isTest = $script:LabAppTestOnlyInputs -contains $src
+      if (-not ($isAll -or $isTest)) { $uncovered += "$src ($stage)" }
+      elseif ($isTest -and $stage -ne 'test') { $wrongStage += "$src ($stage)" }
+    }
+  }
+  Ok ($nCopy -ge 6 -and $uncovered.Count -eq 0) "every Dockerfile COPY into /app is in the guard's expected inputs ($nCopy copies; not listed: $($uncovered -join ', '))"
+  Ok ($wrongStage.Count -eq 0) "a test-only input is copied only by the test stage ($($wrongStage -join ', '))"
+  Ok (($script:LabAppTestOnlyInputs | Where-Object { $script:LabWbInputs -notcontains "docker/workbench/$_" }).Count -eq 0) 'and every test-only input is in the dirty-check inputs (a change to it makes the tree dirty)'
+
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
   $st = Join-Path $root 'stage'; New-Item -ItemType Directory -Force $st | Out-Null

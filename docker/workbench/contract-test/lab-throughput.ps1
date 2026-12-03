@@ -152,9 +152,12 @@ function Get-LabImageLabels([string]$Tag) {
 $script:LabDirtyLabel = 'ai-stack.lab.dirty'
 # The inputs of the workbench image (the Dockerfile's COPY sources): a change anywhere else in OB1 never makes it dirty.
 $script:LabWbInputs = @('docker/workbench/Dockerfile', 'docker/workbench/deno.json', 'docker/workbench/deno.lock', 'docker/workbench/THIRD-PARTY-NOTICES.md',
-  'docker/workbench/gate', 'docker/workbench/csl', 'docker/workbench/src')
+  'docker/workbench/gate', 'docker/workbench/csl', 'docker/workbench/src', 'docker/workbench/migrate-legacy-note-owner.ts')
 # What the Dockerfile copies into /app (relative to docker/workbench): the files the image must hold exactly.
 $script:LabAppInputs = @('deno.json', 'deno.lock', 'THIRD-PARTY-NOTICES.md', 'gate', 'csl', 'src')
+# What ONLY the test stage copies into /app (Dockerfile `FROM app AS test`): the runtime image must NOT hold these
+# (rw-note-legacy-owner: the legacy-owner migration CLI that legacy_note_owner_test.ts spawns).
+$script:LabAppTestOnlyInputs = @('migrate-legacy-note-owner.ts')
 # The viewer image's inputs (docker/wiki-viewer and its recipes build context).
 $script:LabViewerInputs = @('docker/wiki-viewer', 'recipes')
 
@@ -190,7 +193,8 @@ function Get-LabAppExpected([string]$Ob1, [string]$Kind) {
   $h = New-LabOrdinalMap
   $latin1 = [System.Text.Encoding]::GetEncoding(28591)
   $sha = [System.Security.Cryptography.SHA256]::Create()
-  $paths = @($script:LabAppInputs | ForEach-Object { "docker/workbench/$_" })
+  $inputs = @($script:LabAppInputs); if ($Kind -eq 'test') { $inputs += @($script:LabAppTestOnlyInputs) }
+  $paths = @($inputs | ForEach-Object { "docker/workbench/$_" })
   try {
     foreach ($r in ((Invoke-LabGitRaw $Ob1 (@('ls-files', '-z', '--') + $paths)) -split [char]0)) {
       if (-not $r) { continue }
