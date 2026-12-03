@@ -164,7 +164,7 @@
     "edits": [
       {
         "file": "contracts/repo/knowledge.ts",
-        "find": "\"counts_as_evidence\", \"lifecycle\"], { context: stripNaming(r.context) });",
+        "find": "\"counts_as_evidence\", \"lifecycle\"], { context: reduceContext(r.context) });",
         "replace": "\"counts_as_evidence\", \"lifecycle\"], { context: r.context });"
       }
     ]
