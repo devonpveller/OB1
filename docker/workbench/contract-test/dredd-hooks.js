@@ -73,6 +73,10 @@ const isSampleSkipped = (t) => process.env.DREDD_SAMPLE !== '1' && /\/cast\/voic
 //    (src/inlet/owner_private_view_integration_test.ts) exercises them as the owner, as other users and per identity mode.
 const PRIVATE_BY_ID = /\/private\/(claims|jobs)\/\{id\}/;
 
+// 8. rwr-podcast-audio-api: the episode audio's 206 example is the first 4 bytes of the fixture file; its request
+//    asks for exactly those (the 200 transaction asks for none and gets the whole file).
+const AUDIO = /\/podcasts\/\{id\}\/audio/;
+
 // 8. rwr-idea-archive-api: archive / reopen act on an idea of the caller's own; the fixture idea bbbbbbbb-...-bbb4 is owned
 //    by the lab subject lab-ideas-0001 (fixtures.sql), so these two are called as that subject; they run in document
 //    order (archive, then reopen), which leaves the idea as it was.
@@ -170,6 +174,9 @@ hooks.beforeEach((transaction, done) => {
   }
   if (PODCAST_MODEL.test(String(transaction.name || '')) && transaction.request && transaction.request.headers) {
     transaction.request.headers['X-Test-Sub'] = 'lab-podcaster-0001';
+  }
+  if (AUDIO.test(String(transaction.name || '')) && String(transaction.expected && transaction.expected.statusCode) === '206') {
+    transaction.request.headers['Range'] = 'bytes=0-3';
   }
   if (CAST.test(String(transaction.name || '')) && transaction.request && transaction.request.headers) {
     transaction.request.headers['X-Test-Sub'] = 'lab-caster-0001';

@@ -279,7 +279,9 @@ try {
   # set up through ob-workbench-role.ps1). library_integration_test.ts also files a private report's claim (private_report_claim_file /
   # _edge), a writer of the research service that slot 570's guard allows only to ob_app_memory (or a superuser): as ob_workbench it
   # fails "private report claims: not for this caller". Neither file asserts anything about the role.
+  # rwr-podcast-audio-api: the fixture podcast archive, READ-ONLY as in production, under the test's mounts root (integration_test.ts's audio tests)
   $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)" `
+    -v "$(Join-Path $ct 'podcast-archive'):/tmp/contract-mounts/podcast-archive:ro" `
     -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'integration-test.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))
@@ -381,7 +383,8 @@ try {
   $o = Dk run -d --name $wbName --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
     -e "DB_HOST=$dbB" -e "DB_USER=$($script:wbRole[$dbB].role)" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e OPEN_BRAIN_URL=http://unreachable.invalid `
     -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/tmp/wiki -e WIKI_ASSETS_DIR=/tmp/wiki/assets `
-    -e CONTRACT_MOUNTS_ROOT=/mounts -e WORKSPACE_IDENTITY_HEADER=X-Test-Sub -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $tag
+    -e CONTRACT_MOUNTS_ROOT=/mounts -e WORKSPACE_IDENTITY_HEADER=X-Test-Sub -v "$(Join-Path $ob1 'recipes'):/recipes:ro" `
+    -v "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro" $tag
   Check ($script:rc -eq 0) "workbench $wbName started"
   if ($script:rc -eq 0) { $made.containers += $wbName }
   $up = $false
@@ -392,6 +395,9 @@ try {
   }
   Check $up 'workbench /health answers'
   Check (Seed-Vault $wbName) "fixture vault seeded in $wbName"
+  # rwr-podcast-audio-api: the archive mount is read-only to the workbench (as compose mounts it): a write fails
+  $o = Dk exec $wbName sh -c '(echo x > /mounts/podcast-archive/renders/fixture/write-probe) 2>&1; echo rc=$?'
+  Check ((($o -join ' ') -match 'rc=[1-9]') -and (($o -join ' ') -match 'Read-only')) "the podcast archive mount refuses a write: $(($o -join ' ').Trim())"
   # the workbench's start-up reconcile removed the fixture document listings (their files were not there yet):
   # re-list them now the files are (fixtures-documents.sql; the owner of both is the default identity Dredd uses)
   $null = Dk cp (Join-Path $ct 'fixtures-documents.sql') "${dbB}:/tmp/fixtures-documents.sql"
@@ -471,16 +477,33 @@ try {
   # rwr-research-start-api: POST /workbench/research and /workbench/research/preview (one operation each; dredd-hooks.js
   # isResearchStart skips exactly these two - they act through the research service, which this lab does not run)
   # rwr-upload-sessions (fix round 2, D9): nothing of /uploads is skipped by the hooks any more (their by-id transactions are seeded and run),
-  # so no term for it below; the six operations count as run
-  $hookSkipped = @($docJson.paths.PSObject.Properties | Where-Object { $_.Name -match '/sessions/\{id\}/(steer|cancel)$' -or
-    $_.Name -match '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' -or
-    $_.Name -match '/cleanup/dismissals/\{id\}$' -or  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
-    $_.Name -match '/private/(claims|jobs)/\{id\}$' -or
-    $_.Name -match '/research/runs/\{id\}/document$' -or  # rwr-research-runs: POST .../document writes a vault file the lab does not mount (RUN_DOCUMENT in dredd-hooks.js)
-    $_.Name -match '/documents/pending-refs/\{id\}(/place)?$' -or  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js): two operations
-    $_.Name -match '/cast/voices/\{id\}/sample$' -or  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js; run-cast-tests.ps1 checks it with a podcast stand-in): one operation
-    $_.Name -match '^/workbench/research(/preview)?$' }).Count + 2 + 5  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID); rwr-flags-api: +2 = GET and PATCH /flags/{id} (FLAG_BY_ID; one path, two operations); rwr-doc-gaps-api: +5 = POST /gaps, POST /gaps/research and GET, PATCH, DELETE /gaps/{id} (isGapSkipped in dredd-hooks.js; only the list GET is run)
-  Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq ($ops - $hookSkipped)) "Dredd: $($dm.Value) (operations in the document: $ops; skipped by the hooks: $hookSkipped)"
+  # so no entry for it below
+  # Expected passing transactions = every 2xx or typed-501 response of every operation the hooks do not skip (Dredd
+  # makes one transaction per response example, so an operation with a 200 and a 206 - rwr-podcast-audio-api - is two).
+  # Counted from the document, never a hard-coded +N: a skipped or missing transaction still fails this check.
+  # Each entry is a path pattern and, when only some of its operations are skipped, their methods.
+  $skipOps = @(
+    @{ re = '/sessions/\{id\}/(steer|cancel)$' },
+    @{ re = '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' },
+    @{ re = '/cleanup/dismissals/\{id\}$' },  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
+    @{ re = '/private/(claims|jobs)/\{id\}$' },  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID)
+    @{ re = '/research/runs/\{id\}/document$' },  # rwr-research-runs: POST .../document writes a vault file the lab does not mount (RUN_DOCUMENT in dredd-hooks.js)
+    @{ re = '/documents/pending-refs/\{id\}(/place)?$' },  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js)
+    @{ re = '/cast/voices/\{id\}/sample$' },  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js)
+    @{ re = '^/workbench/research(/preview)?$' },  # rwr-research-start-api (isResearchStart in dredd-hooks.js)
+    @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
+    @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
+  )
+  $expected = 0; $hookSkipped = 0
+  foreach ($p in $docJson.paths.PSObject.Properties) {
+    foreach ($op in $p.Value.PSObject.Properties) {
+      $skip = $false
+      foreach ($e in $skipOps) { if ($p.Name -match $e.re -and (-not $e.methods -or $e.methods -contains $op.Name)) { $skip = $true } }
+      if ($skip) { $hookSkipped++; continue }
+      $expected += @($op.Value.responses.PSObject.Properties | Where-Object { $_.Name -match '^2\d\d$' -or $_.Name -eq '501' }).Count
+    }
+  }
+  Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -eq $expected) "Dredd: $($dm.Value) (expected passing 2xx/501 transactions: $expected; operations in the document: $ops, skipped by the hooks: $hookSkipped)"
 
   # ---------------------------------------------------------------- 6. eleven-router smoke
   Write-Host '[6] the eleven-router smoke against the :wt workbench (capture twice, compare)'
