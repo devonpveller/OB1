@@ -223,7 +223,8 @@ t("an erased source resolves to a tombstone (URL, reason type, note, batch run i
   // erased source's URL and title are not read back to it (title and url null); everything else the erase records is unchanged
   assertEquals([tb.url, tb.title, tb.reason_type, tb.note, tb.batch_run_id, tb.eraser_kind, tb.eraser_run_id],
     [null, null, "credibility", "low credibility", "batch-7", "automation", "run-7"]);
-  assert(tb.fingerprint && tb.fingerprint.length === 64);
+  // D2 (operator 2026-12-02): a service reads no fingerprint and no confidence of a tombstone (an admin does, below)
+  assertEquals([tb.fingerprint, tb.confidence], [null, null]);
   // an admin still reads the URL; the service and the default identity read none
   const ref = await call("GET", `/references/${s}`, undefined, { admin: true });
   assertEquals([ref.status, ref.json.state, ref.json.tombstone.url], [200, "erased", url]);
@@ -232,6 +233,7 @@ t("an erased source resolves to a tombstone (URL, reason type, note, batch run i
   assertEquals([svcRef.status, svcJson.state, svcJson.tombstone.url, svcJson.tombstone.title, svcJson.tombstone.reason_type], [200, "erased", null, null, "credibility"]);
   const adminTomb = await call("GET", `/tombstones/${tb.id}`, undefined, { admin: true });
   assertEquals([adminTomb.status, adminTomb.json.url], [200, url]);
+  assertEquals(adminTomb.json.fingerprint.length, 64, "an admin reads the fingerprint");
   assertEquals((await call("GET", `/tombstones/${tb.id}`)).json.url, null, "the default identity is reduced too");
   // every door: the sources gate refuses the URL (find_or_create_source is how the doors insert)
   let refused = "";
@@ -342,7 +344,7 @@ t("the tombstone stores eraser, reason type, confidence, score version, fingerpr
   const { url, tomb } = await erased("debunked", { kind: "automation", run_id: "run-e" });
   await call("POST", `/admission`, { url, path: "intake" });
   await call("POST", `/admission`, { url, path: "watch" });
-  const r = await call("GET", `/tombstones/${tomb.id}`);
+  const r = await call("GET", `/tombstones/${tomb.id}`, undefined, { admin: true }); // D2: the fingerprint and confidence are an admin's
   assertEquals([r.json.eraser_kind, r.json.eraser_run_id, r.json.reason_type, r.json.score_version], ["automation", "run-e", "debunked", "v1"]);
   assertEquals(Number(r.json.confidence).toFixed(1), "0.3");
   assertEquals(r.json.fingerprint.length, 64);

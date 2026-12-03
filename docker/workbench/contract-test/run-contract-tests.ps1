@@ -118,6 +118,13 @@ function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard (T2-6)
   [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
 }
+# a log the evidence gate would drop for its size (16384 bytes) is kept whole: colour codes stripped, split in parts of at most 15000 characters
+function SaveParts([string]$name, [string]$text) {
+  $plain = [regex]::Replace($text, "$([char]27)\[[0-9;]*m", '')
+  $stem = [System.IO.Path]::GetFileNameWithoutExtension($name)
+  $n = 1
+  for ($i = 0; $i -lt $plain.Length; $i += 15000) { Save ("{0}.part{1}.log" -f $stem, $n) $plain.Substring($i, [Math]::Min(15000, $plain.Length - $i)); $n++ }
+}
 # rw-p6a-resolve attempt 2 (tester near-miss 8), kept with rw-p0b's required -Subnet: after the
 # network is created its subnet is read back and must be the pinned one, outside 192.168.0.0/16.
 function Test-SubnetAllowed([string]$s) {
@@ -346,7 +353,7 @@ try {
     '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)", '-e', 'WIKI_GIT_DIR=/tmp/hs-wiki')
   $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts')
   $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read --allow-write --allow-run @hsFiles
-  Save 'hidden-source-reads.log' $o
+  SaveParts 'hidden-source-reads.log' $o
   $hsClean = ($o -replace '\x1b\[[0-9;]*m', '')
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($hsClean)
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 30) "hidden-source read tests (unit + two identities, an admin, an impersonating admin, the mcp lane, a service, anonymous): $($sum.Value)"

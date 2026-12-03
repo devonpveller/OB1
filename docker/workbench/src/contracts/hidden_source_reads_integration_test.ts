@@ -568,7 +568,9 @@ t("L6 intake: the uploader of a now-hidden source reads no title, link or file n
 });
 
 t("L7 POST /workbench/sources/<id>/restore: only an admin un-hides a hidden source; anyone else is refused and it stays hidden", async () => {
-  for (const c of NON_ADMINS) {
+  // D4 (operator 2026-12-02): the single-user default identity (sign-in off) MAY restore - it is the install's one person; it has its own test (D4 below,
+  // on a source of its own, so this planted one stays hidden for the tests after this one)
+  for (const c of NON_ADMINS.filter((x) => x !== CALLERS[7])) {
     const r = await ask(c, "POST", `/workbench/sources/${SUP.id}/restore`, {});
     assertEquals(r.status, 403, `${c.name}: ${r.text}`);
     assertEquals(leaks(r.text), [], c.name);
@@ -945,11 +947,13 @@ ${v} ${p.exc} ${p.body}
 t("G1 grounding: an entity's extraction backlog counts only an active source's queued extraction", async () => {
   const ent = (await sql(`INSERT INTO public.entities (entity_type, canonical_name, normalized_name) VALUES ('topic', $1, $1) RETURNING id`, [`hs-ent-${R}`]))[0].id;
   await sql(`INSERT INTO public.source_entities (source_id, entity_id) VALUES ($1, $3), ($2, $3)`, [SUP.id, ACTIVE.id, ent]);
-  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending')`, [SUP.id]);
+  // (a new source is queued by the source graph's trigger already: set the status instead of inserting)
+  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending') ON CONFLICT (source_id) DO UPDATE SET status = 'pending'`, [SUP.id]);
+  await sql(`UPDATE public.source_extraction_queue SET status = 'done' WHERE source_id = $1`, [ACTIVE.id]);
   const hidden = await ask(CALLERS[1], "GET", `/workbench/grounding/${ent}`);
   assertEquals(hidden.status, 200, hidden.text);
   assertEquals(hidden.json.extraction_backlog, 0, `a suppressed source's queued extraction is not a backlog: ${hidden.text}`);
-  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending')`, [ACTIVE.id]);
+  await sql(`INSERT INTO public.source_extraction_queue (source_id, status) VALUES ($1, 'pending') ON CONFLICT (source_id) DO UPDATE SET status = 'pending'`, [ACTIVE.id]);
   const act = await ask(CALLERS[1], "GET", `/workbench/grounding/${ent}`);
   assertEquals(act.json.extraction_backlog, 1, `an active source's queued extraction is (the control): ${act.text}`);
   await sql(`DELETE FROM public.source_extraction_queue WHERE source_id = ANY($1::uuid[])`, [[SUP.id, ACTIVE.id]]);

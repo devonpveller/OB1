@@ -631,7 +631,8 @@ Deno.test({
         assertEquals(f.readmitted_source_id, null);
         assertEquals(f.confidence, null);
         const u = get("contract_tombstone", { id: "$tombCloud" }, true).json;
-        assert(Math.abs(u.confidence - 0.42) < 1e-6, `unscoped confidence ${u.confidence}`);
+        // D2 (operator 2026-12-02): the removal-time confidence is an admin's; the unscoped local door is a service too, so it reads null as well
+        assertEquals(u.confidence, null, `unscoped confidence ${u.confidence}`);
         assertEquals(u.attempts[0].session_id, X.session);
         assertEquals(u.batch_run_id, FX_JOB);
         assertEquals(u.readmitted_source_id, X.srcLocal);
