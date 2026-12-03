@@ -17,6 +17,10 @@ export function createGapsFake(opts?: {
   rows(): GapRowStored[];
   setQueue(v: "ok" | "off" | "fail"): void;
   finishRun(job: string, o?: { covers?: string[]; status?: string }): void;
+  plantHubs(owner: { sub: string }, path: string, hubs: any[]): void;
+  plantCard(c: { owner_sub: string; id: string; query?: string; tree: { id: string; branch_kind: string; open: boolean; query: string }[] }): void;
+  plantPage(pg: { id: string; title: string; page_class?: string; links?: string[] }): void;
+  plantSourceTitle(id: string, title: string, owner_sub?: string): void;
   plantSession(s: { owner_sub: string; path: string; id: string; status?: string; created_at?: string; needs?: { need: string; status: string }[]; gaps?: string[] }): void;
   plantGap(owner: { sub: string }, g: { path: string; text: string; origin?: string; state?: string; job_id?: string | null; created_at?: string }): any;
 };

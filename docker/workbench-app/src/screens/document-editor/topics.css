@@ -1,0 +1,13 @@
+/* The Topics tab (rwr-doc-topics). Every rule applies only inside .tpc; colours come from the shared tokens (light and dark).
+   Nothing is wider than the side panel: text wraps anywhere, rows wrap. */
+.tpc { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tpc * { min-width: 0; }
+.tpc-sec { display: flex; flex-direction: column; gap: 8px; }
+.tpc .tpc-h { margin: 0; font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.tpc .tpc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tpc .tpc-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.tpc .tpc-title { overflow-wrap: anywhere; word-break: break-word; }
+.tpc .tpc-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tpc .tpc-via, .tpc .meta { overflow-wrap: anywhere; }
+.tpc .btn.sm { height: 28px; padding: 0 10px; white-space: normal; }
+.tpc .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
