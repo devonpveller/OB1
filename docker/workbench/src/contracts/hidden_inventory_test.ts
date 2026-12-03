@@ -39,6 +39,7 @@ const REDUCED: Record<string, string> = {
 
 const EXEMPT: Record<string, string> = {
   "contracts/migrate-references.ts": "the batch migration tool (run by an operator or a service); no read route",
+  "contracts/repo/source_authority.ts": "who may hide / restore / sever / erase (D3, D4): an ownership lookup of a held source; no source row is returned",
   "contracts/repo/flags.ts": "an existence check of the flagged source only; nothing is returned",
   "contracts/repo/gaps.ts": "counts distinct domains of active grounding; no source row is returned",
   "contracts/repo/sessions.ts": "held sources and wiki page marks of a session; a held source is not hidden",

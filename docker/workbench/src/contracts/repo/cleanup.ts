@@ -251,7 +251,7 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
         tombstone: {
           id: r.id, source_id: r.source_id, url: seeHidden ? r.url : null, title: seeHidden ? r.title : null, reason_type: r.reason_type, note: r.note,
           eraser_kind: r.eraser_kind, erased_by_you: r.erased_by_you, erased_at: r.erased_at,
-          confidence: r.confidence === null ? null : Number(r.confidence), score_version: r.score_version,
+          confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence), score_version: r.score_version, // D2: the removal-time figure is an admin's
         },
         evidence: c.evidence,
         dispute_preview: c.dispute_preview,

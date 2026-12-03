@@ -78,9 +78,11 @@ export async function orderHiddenLast<T>(items: T[], hidden: (t: T) => boolean, 
 
 // the keys of a stored context or trail detail that a non-admin reads of a hidden source (review 1, finding 6: a KEEP-list, so a key added to the
 // suppression snapshot later reaches nobody by default): who and when it was hidden, the counts, why, and the event's own bookkeeping.
-// Everything else - the title, link, text, any new key - is dropped, at any depth.
+// Everything else - the title, link, text, any new key - is dropped, at any depth. The removal-time score (score_at_removal: value, version) is NOT kept
+// (operator decision D2, 2026-12-02: a hidden source's score figures are an admin's, as quality() is); likewise a tombstone's fingerprint (a hash of the
+// erased text) and confidence.
 const CONTEXT_KEEP = new Set([
-  "suppressed_by", "suppressed_at", "retracted_by", "notebooks", "citing_pages", "score_at_removal", "value", "version",
+  "suppressed_by", "suppressed_at", "retracted_by", "notebooks", "citing_pages",
   "reason", "reason_type", "note", "from", "to", "door", "blocking", "kind", "ref", "claims", "pages",
   "tombstone_id", "source_id", "contesting", "path", "outcome", "batch_run_id", "eraser_kind",
 ]);
@@ -98,8 +100,8 @@ export function reduceContext<T>(v: T): unknown {
 
 // the reduced tombstone: its state, reason and dates stay; the title and link of what was erased are null
 // the keys of a tombstone a non-admin reads (the reason, the eraser, the dates, the attempts); its title and link are null
-const TOMBSTONE_KEEP = ["id", "source_id", "reason_type", "note", "batch_run_id", "eraser_kind", "eraser_run_id", "eraser_user", "confidence", "score_version",
-  "fingerprint", "erased_at", "lifted_at", "lifted_by", "readmitted_source_id", "attempts", "may_lift", "erased_by_you"] as const;
+const TOMBSTONE_KEEP = ["id", "source_id", "reason_type", "note", "batch_run_id", "eraser_kind", "eraser_run_id", "eraser_user", "score_version",
+  "erased_at", "lifted_at", "lifted_by", "readmitted_source_id", "attempts", "may_lift", "erased_by_you"] as const;
 export function reduceTombstone<T extends object>(t: T): T & { title: null; url: null } {
   return maskSourceRow(t, TOMBSTONE_KEEP, { title: null, url: null }) as T & { title: null; url: null };
 }

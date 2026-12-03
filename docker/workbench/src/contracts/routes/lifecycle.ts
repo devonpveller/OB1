@@ -15,6 +15,7 @@ import { identityOf } from "../../middleware/identity.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import { reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { ACTION_REF, recordAction, signedIn } from "../repo/actions.ts";
+import { maySourceAct } from "../repo/source_authority.ts";
 
 const T = ["source lifecycle (D5)"];
 const idParam = (example: string) => z.object({ id: pathParam("id", example, "source id") });
@@ -57,6 +58,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const b = c.req.valid("json");
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "hide"))) throw new lc.NotFound("source not found"); // D3: a source another user owns
       // rw-p8a2-cleanup round 3b: a signed-in caller is named in the shared rows (retracted_by, the context's
       // suppressed_by, the trail actor) only by a private action ref - never its subject, never a body `by`
       // (not signed in - the single-user default or a service: authorOf's answer would be null; a body `by` is kept)
@@ -83,6 +85,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       if (!b.all && !(b.kind && b.ref)) return c.json({ error: "give {kind, ref} or {all: true}" }, 400);
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "sever"))) throw new lc.NotFound("source not found"); // D3
       // round 3b: the trail actor of a signed-in caller's severance is a private action ref
       if (!signedIn(who)) return send(c, SeverResult, await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }));
       return send(c, SeverResult, await deps.db.tx(async (t) => {
@@ -112,6 +115,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const b = c.req.valid("json");
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "erase"))) throw new lc.NotFound("source not found"); // D3
       if (b.eraser.kind !== "user") {
         // rw-p8a2-cleanup2 (review M1): an eraser other than a user (an automation with its run id, a fixture) is a
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that

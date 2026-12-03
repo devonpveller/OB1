@@ -43,8 +43,8 @@ Deno.test("reducedStateDetail keeps the reason and drops the context", () => {
 
 Deno.test("reduceContext is a keep-list: only the named keys survive, at any depth; a key nobody named is dropped", () => {
   assertEquals(
-    reduceContext({ title: "T", url: "U", suppressed_by: "x", notebooks: 2, brand_new_key: "leak", score_at_removal: { value: 0.5, version: "v1", excerpt: "E" }, nested: { url: "U2", n: 1 } }),
-    { suppressed_by: "x", notebooks: 2, score_at_removal: { value: 0.5, version: "v1" } },
+    reduceContext({ title: "T", url: "U", suppressed_by: "x", notebooks: 2, brand_new_key: "leak", score_at_removal: { value: 0.5, version: "v1" }, nested: { url: "U2", n: 1 } }),
+    { suppressed_by: "x", notebooks: 2 }, // D2: the removal-time score is not kept
   );
   assertEquals(reduceContext([{ kind: "chunk", ref: "r", title: "T" }]), [{ kind: "chunk", ref: "r" }]);
 });
