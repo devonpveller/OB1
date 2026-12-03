@@ -312,20 +312,26 @@ Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery
     }
     assert(dl.some((d) => d.idea_id === ids.L) && dl.some((d) => d.idea_id === ids.A) && dl.some((d) => d.job_id === pj), `deliverables: ${dl.length}`);
     assertEquals((await q(app, `SELECT * FROM public.idea_handback_deliverables(50)`)).length, 0, "each closed once");
-    // ── acceptance 2: the derived report is SHARED (no report owner) and readable by the second user; nothing ties it to the idea
-    const read = async (path: string) => {
-      const r = await fetch(`${svc.base}${path}`, { headers: { "x-brain-key": OWUI, "x-on-behalf-of": BEE } });
+    // ── acceptance 2 (operator decision 2026-12-03, "report shared, run private"; rw-research-run-steer option A): the RUN of a
+    // derived idea job is the idea owner's alone. The second user's job view is the missing-id 404, identical to a random id; the
+    // owner still reads it. The report has no report owner (it is shared knowledge). The second user's SHARED READ of that report
+    // is NOT asserted here: no shared read of an idea-derived report exists yet - it is the follow-up item rw-idea-report-shared-read
+    // (a report-only read, and JOBS_OF_SYNTHESIS / FOREIGN_RUN relaxed for those reports, exposing no idea id or owner).
+    const read = async (path: string, who = BEE) => {
+      const r = await fetch(`${svc.base}${path}`, { headers: { "x-brain-key": OWUI, "x-on-behalf-of": who } });
       return { status: r.status, text: await r.text() };
     };
+    const randomId = await read(`/research/jobs/${crypto.randomUUID()}`);
+    assertEquals(randomId.status, 404, "a random id is the missing-id 404");
     for (const j of [L.last, okJob]) {
       assertEquals((await q(app, `SELECT * FROM public.research_job_report_owner($1::uuid)`, [j])).length, 0, "a derived job's report has no owner: it is shared");
       const r = await read(`/research/jobs/${j}`);
-      assertEquals(r.status, 200);
-      const stored = (await q<{ s: string | null }>(su, `SELECT result ->> 'synthesis' AS s FROM public.research_jobs WHERE id = $1::uuid`, [j]))[0].s ?? "";
-      assert(stored.length > 0 && JSON.parse(r.text).result?.synthesis === stored, "the second user reads the shared report, whole");
+      assertEquals([r.status, r.text], [randomId.status, randomId.text], "the second user's job view of a run formed from another's idea is the missing-id 404, identical to a random id");
+      const mine = await read(`/research/jobs/${j}`, OWNER.sub);
+      assertEquals(mine.status, 200, "the idea's owner still reads their own derived run");
     }
     const curated = st.log.curator.filter((x) => x.includes(L.last) || x.includes(okJob));
-    out.push(`derived reports: shared (no report owner), the second user reads both; curator packages for them: ${curated.length}`);
+    out.push(`derived runs: private to the idea's owner (the second user gets the missing-id 404, the owner 200), reports ownerless; curator packages for them: ${curated.length}`);
     const personalRead = await read(`/research/jobs/${pj}`);
     assertFalse(personalRead.text.includes(PRV), "the second user never reads the private run's question");
     assertFalse(String(JSON.parse(personalRead.text).result?.synthesis ?? "").includes("Community"), "nor its report");
