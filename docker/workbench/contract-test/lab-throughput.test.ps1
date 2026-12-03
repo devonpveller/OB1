@@ -456,6 +456,13 @@ try {
   Ok ($wrongStage.Count -eq 0) "a test-only input is copied only by the test stage ($($wrongStage -join ', '))"
   Ok (($script:LabAppTestOnlyInputs | Where-Object { $script:LabWbInputs -notcontains "docker/workbench/$_" }).Count -eq 0) 'and every test-only input is in the dirty-check inputs (a change to it makes the tree dirty)'
 
+  # rwr-podcast-audio-api (V5 landing attempt 1, Case 5e): every runner that runs src/contracts/integration_test.ts mounts the
+  # read-only fixture podcast archive through the one helper, or its audio cases 404.
+  $itRunners = @(Get-ChildItem -Path $wbDir, (Join-Path (Split-Path -Parent (Split-Path -Parent $wbDir)) 'integrations') -Recurse -Filter 'run-*.ps1' -File |
+    Where-Object { (Get-Content -Raw $_.FullName) -match "(contracts/integration_test\.ts|@\('integration_test\.ts')" })
+  $noMount = @($itRunners | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'Get-PodcastArchiveMountArgs' } | ForEach-Object { $_.Name })
+  Ok ($itRunners.Count -ge 3 -and $noMount.Count -eq 0) "every runner of integration_test.ts mounts the fixture podcast archive ($($itRunners.Count) runners; without: $($noMount -join ', '))"
+
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
   $st = Join-Path $root 'stage'; New-Item -ItemType Directory -Force $st | Out-Null

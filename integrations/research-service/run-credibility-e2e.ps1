@@ -48,6 +48,7 @@ $ob1 = Split-Path -Parent (Split-Path -Parent $rs)    # .../OB1
 $dockerDir = Join-Path $ob1 'docker'
 $wb = Join-Path $dockerDir 'workbench'
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+. (Join-Path $wb 'contract-test\podcast-archive-mount.ps1')
 $net = "rwp3a-net-$rand"
 $dbA = "rwp3a-dba-$rand"; $dbB = "rwp3a-dbb-$rand"
 $short = ($Id -replace '^wt-', '')
@@ -257,7 +258,7 @@ try {
   if ($script:rc -eq 0) { $made.images += $wbTag }
   if (-not (Start-Db $dbB $true)) { throw 'db B' }
   $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbB" -e "CONTRACT_TEST_DB_USER=$($script:wbRole.role)" `
-    -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole.pw)" $wbTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
+    @(Get-PodcastArchiveMountArgs (Join-Path $wb 'contract-test')) -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole.pw)" $wbTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'workbench-integration-test.log' $o
   $sum = Summary $o
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "workbench integration tests: $($sum.Value)"

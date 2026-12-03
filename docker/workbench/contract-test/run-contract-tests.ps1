@@ -94,6 +94,7 @@ if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).
 $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot                                  # .../workbench/contract-test
 $wb = Split-Path -Parent $ct                         # .../OB1/docker/workbench
+. (Join-Path $ct 'podcast-archive-mount.ps1')
 $dockerDir = Split-Path -Parent $wb                  # .../OB1/docker
 $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
@@ -305,7 +306,7 @@ try {
   # fails "private report claims: not for this caller". Neither file asserts anything about the role.
   # rwr-podcast-audio-api: the fixture podcast archive, READ-ONLY as in production, under the test's mounts root (integration_test.ts's audio tests)
   $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)" `
-    -v "$(Join-Path $ct 'podcast-archive'):/tmp/contract-mounts/podcast-archive:ro" `
+    @(Get-PodcastArchiveMountArgs $ct) `
     -e "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)" $testTag deno test --allow-net --allow-env --allow-read src/contracts/integration_test.ts
   Save 'integration-test.log' $o
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match(($o -replace '\x1b\[[0-9;]*m', ''))

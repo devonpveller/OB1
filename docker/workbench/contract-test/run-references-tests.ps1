@@ -79,6 +79,7 @@ if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).
 $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot                                  # .../workbench/contract-test
 $wb = Split-Path -Parent $ct                         # .../OB1/docker/workbench
+. (Join-Path $ct 'podcast-archive-mount.ps1')
 $dockerDir = Split-Path -Parent $wb                  # .../OB1/docker
 $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
@@ -316,7 +317,7 @@ try {
   if (-not (Start-Db $dbA)) { throw 'db A' }
   foreach ($f in @('integration_test.ts', 'references_integration_test.ts')) {
     $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e CONTRACT_TEST_DB_USER=ob_app_memory `
-      -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
+      @(Get-PodcastArchiveMountArgs $ct) -e "CONTRACT_TEST_DB_PASSWORD=$appPw" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
     Save "$f.log" $o
     $sum = TestSummary $o
     Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "${f}: $($sum.Value)"
