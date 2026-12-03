@@ -7,6 +7,7 @@ export type Doc = {
   raw?: string;        // the whole file once a save wrote it (else its front matter + body)
   committed?: string;  // the file as of the last commit
   hdates?: string[];   // the date of each history line
+  blobs?: Record<number, string>; // the file's text at each history line that changed it (versions-fake.mjs)
 };
 export type Ref = { source_id: string; title: string; pinned_revision: number; current: number; chunk_idx: number | null; quote: string; chunks: string[]; held?: boolean };
 export type FakeDb = {
