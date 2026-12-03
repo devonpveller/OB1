@@ -9,7 +9,7 @@ import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { maskHistoricContext } from "./sources.ts";
+import { maskHistoricContext, trailEventDetailSql } from "./sources.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -509,7 +509,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
                                  'eraser_kind', t.eraser_kind), t.erased_at
          FROM public.source_tombstones t
        UNION ALL
-       SELECT te.kind, te.source_id, te.tombstone_id, 'current', NULL, te.detail, te.created_at
+       SELECT te.kind, te.source_id, te.tombstone_id, 'current', NULL, ${trailEventDetailSql("te")}, te.created_at
          FROM public.source_trail_events te WHERE te.kind NOT IN ('suppressed', 'erased')
      ) x
      WHERE ($1::uuid IS NULL OR x.source_id = $1)

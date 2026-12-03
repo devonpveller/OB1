@@ -899,6 +899,57 @@ t("I16e (rw-trail-score-shared review 1): attempts stored BEFORE the fix on a pr
   assertEquals(has(adm.text), "none", "the admission answer carries no historic number");
 });
 
+t("I16f (rw-trail-score-shared attempt 3, TP6): the pre-fix reopen_attempt TRAIL EVENT of a v1 bar tombstone ({path, outcome}) shows the same outcome whether the old bar said candidate or refused - on /trail?source_id= and the global /trail - for B, the lane, A and the service", async () => {
+  const V1 = "claim-confidence-mean-v1";
+  const svc = { "x-brain-key": Deno.env.get("DOCS_TEST_SERVICE_KEY") ?? "" };
+  const who: [string, Record<string, string>][] = [["B", B], ["lane", {}], ["A", A], ...(svc["x-brain-key"] ? [["svc", svc] as [string, Record<string, string>]] : [])];
+  // numbers and booleans only in messages (the evidence gate redacts quoted text)
+  const tomb = async (val: number, outcome: string) => {
+    const url = `https://example.org/tp/i16f/${rnd()}?score=high`;
+    const src = (await sql<{ id: string }>(`INSERT INTO public.sources (title, content, content_type, url) VALUES ($1, $2, 'manual', $3) RETURNING id::text AS id`,
+      [`I16fSource${rnd()}`, `i16f body ${rnd()}`, url]))[0].id;
+    assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "i16f", by: "tester" })).status, 200);
+    await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', $2::jsonb) WHERE id = $1`, [src, JSON.stringify({ value: val, version: V1 })]);
+    await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
+    const er = await call("POST", `/workbench/contract/sources/${src}/erase`, { reason_type: "credibility", eraser: { kind: "user", user: "t" } });
+    assertEquals(er.status, 200, `erase status ${er.status}`);
+    const tid = er.json.tombstone.id as string;
+    // what the pre-fix admission wrote besides the attempt row: the trail event {path, outcome} (outcome = the old bar's yes/no)
+    await sql(`INSERT INTO public.source_trail_events (source_id, tombstone_id, kind, detail) VALUES ($1, $2, 'reopen_attempt', $3::jsonb)`, [src, tid, JSON.stringify({ path: "watch", outcome })]);
+    // and a query-path event (no outcome), which must stay as it is
+    await sql(`INSERT INTO public.source_trail_events (source_id, tombstone_id, kind, detail) VALUES ($1, $2, 'reopen_attempt', $3::jsonb)`, [src, tid, JSON.stringify({ path: "query", session_id: null })]);
+    return { src, tid };
+  };
+  const x1 = await tomb(0.2137, "candidate");
+  const x2 = await tomb(0.9561, "refused");
+  const shape = async (x: { src: string; tid: string }, h: Record<string, string>) => {
+    const per = await call("GET", `/workbench/contract/trail?source_id=${x.src}&limit=100`, undefined, h);
+    const glob = await call("GET", `/workbench/contract/trail?limit=500`, undefined, h);
+    assertEquals([per.status, glob.status], [200, 200], `trail status ${per.status}/${glob.status}`);
+    const ev = (r: any) => ((r.json.entries ?? []) as any[]).filter((e) => e.kind === "reopen_attempt" && e.tombstone_id === x.tid)
+      .map((e) => JSON.stringify(e.context)).sort();
+    return { per: ev(per), glob: ev(glob), perText: per.text, globText: glob.text };
+  };
+  for (const [name, h] of who) {
+    const s1 = await shape(x1, h), s2 = await shape(x2, h);
+    assertEquals(s1.per.length, 2, `${name}: per-source trail shows both events -> ${s1.per.length}`);
+    assertEquals(s1.glob.length, 2, `${name}: global trail shows both events -> ${s1.glob.length}`);
+    assertEquals(JSON.stringify(s1.per), JSON.stringify(s2.per), `${name}: per-source trail shape is the same for the candidate and the refused plant -> false`);
+    assertEquals(JSON.stringify(s1.glob), JSON.stringify(s2.glob), `${name}: global trail shape is the same for the candidate and the refused plant -> false`);
+    assertEquals(s1.per.some((c) => c.includes("candidate")), false, `${name}: no candidate outcome on the per-source trail`);
+    assertEquals(s1.glob.some((c) => c.includes("candidate")), false, `${name}: no candidate outcome on the global trail`);
+    assert(s1.per.some((c) => c.includes("refused")), `${name}: the masked outcome reads refused`);
+    assert(s1.per.some((c) => !c.includes("outcome") && c.includes("query")), `${name}: the query-path event is untouched`);
+    // numbers: the planted v1 values appear nowhere on either read
+    for (const txt of [s1.perText, s1.globText, s2.perText, s2.globText]) assertEquals((txt.match(/0\.2137\d*|0\.9561\d*/) ?? ["none"])[0], "none", `${name}: a planted v1 number is on a trail read`);
+    // attribution of 0.4333 (TP6 unattributed hits): count on the global trail by entry kind; only a v2 suppression snapshot (I16d) may carry it
+    const g = await call("GET", `/workbench/contract/trail?limit=500`, undefined, h);
+    const carrying = ((g.json.entries ?? []) as any[]).filter((e) => JSON.stringify(e).includes("0.4333"));
+    console.log(`  + I16f ${name}: 0.4333 on the global trail in ${carrying.length} entries, kinds ${[...new Set(carrying.map((e) => `${e.kind}/${e.context?.score_at_removal?.version ?? "-"}`))].join(",")}`);
+    assert(carrying.every((e) => e.kind === "suppressed" && e.context?.score_at_removal?.version === "claim-confidence-mean-v2"), `${name}: 0.4333 on the trail only as a v2 snapshot`);
+  }
+});
+
 t("I17 (rw-report-isolation): a non-idea research report is still a shared source, exactly as before - every user follows its claims to it", async () => {
   const tag = rnd();
   const job = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query, finished_at) VALUES ('done', 'manual', 'shared research', now()) RETURNING id::text AS id`))[0].id;

@@ -10,7 +10,8 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import type { Db } from "./db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { suppress } from "./repo/lifecycle.ts";
-import { HISTORIC_BAR_NOTE, historicBarSql, maskHistoricConfidence, maskHistoricContext, sourceStateDetail, SCORE_VERSION, tombstoneById } from "./repo/sources.ts";
+import { HISTORIC_BAR_NOTE, historicBarSql, maskHistoricConfidence, maskHistoricContext, sourceStateDetail, SCORE_VERSION, tombstoneById, trailEventDetailSql } from "./repo/sources.ts";
+import { trail } from "./repo/knowledge.ts";
 
 const A = "lab-owner-aaaa-0001";
 const SRC = "d2000000-0000-4000-8000-000000000001";
@@ -93,4 +94,18 @@ Deno.test("tombstone reads: the attempts of a pre-fix bar are masked in the SQL 
   assert(!/at removal/.test(HISTORIC_BAR_NOTE) && !/\d/.test(HISTORIC_BAR_NOTE), "the fixed text names no number");
   const cl = Deno.readTextFileSync(new URL("./repo/cleanup.ts", import.meta.url));
   assert(cl.includes('NOT ${historicBarSql("t")}'), "the reopen-candidates read excludes such a tombstone");
+});
+
+// attempt 3 (Case 6): the pre-fix reopen_attempt trail event {path, outcome} carries the old bar's yes/no; /trail must mask it.
+Deno.test("trail reads: a pre-fix bar tombstone's reopen_attempt events are masked in the SQL both /trail reads use", async () => {
+  const sqls: string[] = [];
+  const db: Db = { query: <T>(q: string) => { sqls.push(q); return Promise.resolve([] as T[]); }, tx: async <T>(fn: (t: Db) => Promise<T>) => await fn(db) };
+  await trail(db, null, 10, null);
+  await trail(db, SRC, 10, null);
+  const trailSql = sqls.filter((q) => q.includes("source_trail_events"));
+  assertEquals(trailSql.length, 2, "the global and the per-source read share one select");
+  for (const q of trailSql) assert(q.includes(trailEventDetailSql("te")), "the event detail goes through the historic-bar mask");
+  const m = trailEventDetailSql("te");
+  assert(m.includes(historicBarSql("hb")) && /THEN jsonb_set\(te\.detail, '\{outcome\}', '"refused"'/.test(m), "a pre-fix bar's outcome reads refused");
+  assert(/<> 'query'/.test(m), "a query-path event is left alone");
 });

@@ -127,6 +127,14 @@ export const historicBarSql = (t: string) =>
     AND EXISTS (SELECT 1 FROM public.contract_registry_entries re WHERE re.registry = 'erasure_reasons' AND re.key = ${t}.reason_type
                   AND re.definition ->> 'reopen_path' = 'bar_check'))`;
 
+// rw-trail-score-shared (tester attempt 3, Case 6): the pre-fix admission also wrote a trail event reopen_attempt {path, outcome}
+// whose outcome IS the old bar's yes/no. /trail returns that detail verbatim, so it is masked the same way as the tombstone's attempts:
+// for a tombstone of a pre-fix bar (historicBarSql), a non-query reopen_attempt event reads outcome `refused`. `te` is the event alias.
+export const trailEventDetailSql = (te: string) =>
+  `CASE WHEN ${te}.kind = 'reopen_attempt' AND jsonb_exists(${te}.detail, 'outcome') AND COALESCE(${te}.detail ->> 'path', '') <> 'query'
+         AND EXISTS (SELECT 1 FROM public.source_tombstones hb WHERE hb.source_id = ${te}.source_id AND ${historicBarSql("hb")})
+        THEN jsonb_set(${te}.detail, '{outcome}', '"refused"'::jsonb) ELSE ${te}.detail END`;
+
 const TOMBSTONE_SELECT = `
   SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.batch_run_id, t.eraser_kind,
          t.eraser_run_id, t.eraser_user, t.confidence, t.score_version, t.fingerprint, t.erased_at,
