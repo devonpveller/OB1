@@ -355,6 +355,11 @@ async function plantTombstones(w: World, withB: boolean) {
   for (const [name, attempts] of [
     ["TA", [["2026-02-01", aSess], ["2026-02-02", bSess], ["2026-02-03", null], ["2026-02-04", orphan]]],
     ["TB", [["2026-02-05", bSess], ["2026-02-06", bSess]]],
+    // ordering: B's attempt is the NEWEST of TC1, so the order of the caller's list must come from the caller's own attempts (TC2 03-05 before TC1 03-01)
+    ["TC1", [["2026-03-01", null], ["2026-03-10", bSess]]],
+    ["TC2", [["2026-03-05", null]]],
+    // TD: read through POST admission and the reference door (the extra doors that carry a tombstone's attempts)
+    ["TD", [["2026-02-07", aSess], ["2026-02-08", bSess], ["2026-02-09", null]]],
   ] as [string, [string, string | null][]][]) {
     const T = tid(name), srcId = uid(`tomb/${name}/src`);
     const url = `https://example.org/doors-scope/tomb/${name}`;
@@ -461,7 +466,7 @@ T("N reopen-candidates, GET tombstone and the trail's reopen_attempt events: ano
     const mine = (x: typeof r) => x.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/"));
     assertEquals(norm(mine(r)), norm(mine(rn)), `${c.name}: reopen-candidates`);
     assert(!JSON.stringify(mine(r)).includes(bAtt[0]), `${c.name}: B's session id in the candidates`);
-    assertEquals(mine(r).map((k) => k.tombstone.id), [tid("TA")], `${c.name}: TB (only B's attempts) is not a candidate`);
+    assertEquals(mine(r).map((k) => k.tombstone.id), [tid("TC2"), tid("TC1"), tid("TD"), tid("TA")], `${c.name}: TB (only B's attempts) is not a candidate; the order comes from the caller's own attempts`);
     for (const name of ["TA", "TB"]) {
       const t1 = await tombstoneAs(W1!.db, (await src.tombstoneById(W1!.db, tid(name)))!, c.who);
       const t2 = await tombstoneAs(W2!.db, (await src.tombstoneById(W2!.db, tid(name)))!, c.who);
@@ -481,7 +486,7 @@ T("N reopen-candidates, GET tombstone and the trail's reopen_attempt events: ano
   const bc = await cl.candidates(W1!.db, W1!.reg, BCALL.who, 500);
   const evidence = JSON.stringify(bc.candidates.filter((k) => k.tombstone.id === tid("TB")));
   assert(evidence.includes(uid("tomb/b-sess")), "B reads its own attempts");
-  assertEquals(bc.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/")).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB")].sort());
+  assertEquals(bc.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/")).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB"), tid("TC1"), tid("TC2"), tid("TD")].sort());
   const bt = await tombstoneAs(W1!.db, (await src.tombstoneById(W1!.db, tid("TA")))!, BCALL.who);
   assert(JSON.stringify(bt.attempts).includes(uid("tomb/b-sess")) && !JSON.stringify(bt.attempts).includes(uid("tomb/a-sess")), "B's tombstone read: its own attempt, not A's");
 });
@@ -666,6 +671,22 @@ T("H B signed in directly reads its own work through the doors", async () => {
   for (const k of ["report_session", "report_citation", "document_link", "reference_record", "found_via_lead"]) assert((kinds[k] ?? 0) >= 1, `B (HTTP) does not see its own ${k}: ${d.text}`);
   const t = await http(W1!, "B", "GET", `${C}/tombstones/${tid("TB")}`);
   assert(t.text.includes(uid("tomb/b-sess")), "B reads its own attempts");
+});
+
+T("X POST admission's tombstone and the reference door's erased-source tombstone carry no attempt of another person's run (null-world equal)", async () => {
+  const scorer: any = { score: () => Promise.reject(new Error("a deliberate-path admission is not scored")) };
+  const url = "https://example.org/doors-scope/tomb/TD";
+  for (const c of NON_OWNERS) {
+    const adm = async (w: World): Promise<any> => (await lc.admission(w.db, w.reg, scorer, { url, path: "query", note: `reopen note by ${c.name}` }, c.who)).tombstone;
+    const t1 = await adm(W1!), t2 = await adm(W2!);
+    assert(!JSON.stringify(t1).includes(uid("tomb/b-sess")), `${c.name}: POST admission's tombstone carries B's run's attempt`);
+    assertEquals(norm(t1.attempts), norm(t2.attempts), `${c.name}: POST admission's tombstone attempts equal the null world's`);
+    const ref = async (w: World) => (await src.reference(w.db, uid("tomb/TD/src"), { version: null, evidenceOnly: false, visible: new Set(), filter: null, who: { sub: c.who.sub, key: c.who.key } }) as any);
+    const r1 = await ref(W1!), r2 = await ref(W2!);
+    assertEquals(r1.state, "erased");
+    assert(!JSON.stringify(r1).includes(uid("tomb/b-sess")), `${c.name}: the reference door's tombstone carries B's run's attempt`);
+    assertEquals(norm(r1.tombstone.attempts), norm(r2.tombstone.attempts), `${c.name}: the reference door's tombstone attempts equal the null world's`);
+  }
 });
 
 Deno.test({ name: "close the pools and leave the listing as found", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {

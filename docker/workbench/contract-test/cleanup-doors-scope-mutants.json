@@ -188,5 +188,38 @@
     "replace": "return real;"
    }
   ]
+ },
+ {
+  "name": "M16",
+  "what": "reopen-candidates ordered by every attempt's time (B's attempt orders A's list)",
+  "edits": [
+   {
+    "file": "contracts/repo/cleanup.ts",
+    "find": "WHERE a.tombstone_id = t.id AND ${seen}) DESC, t.id",
+    "replace": "WHERE a.tombstone_id = t.id) DESC, t.id"
+   }
+  ]
+ },
+ {
+  "name": "M17",
+  "what": "POST admission's tombstone shows every attempt",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "tombstoneOut(who ? await tombstoneAs(t, (await tombstoneById(t, tb.id))!, who) : (await tombstoneById(t, tb.id))!),",
+    "replace": "tombstoneOut((await tombstoneById(t, tb.id))!),"
+   }
+  ]
+ },
+ {
+  "name": "M18",
+  "what": "the reference door's erased-source tombstone shows every attempt",
+  "edits": [
+   {
+    "file": "contracts/repo/sources.ts",
+    "find": "tombstone: tombstoneOut(await tombstoneAs(db, t, opts.who)),",
+    "replace": "tombstone: tombstoneOut(t),"
+   }
+  ]
  }
 ]
