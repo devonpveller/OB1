@@ -959,7 +959,8 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
       calls++;
       const row = (await call(door, "GET", "/workbench/contract/cleanup/sources?limit=500")).json.sources?.find((x: any) => x.id === s2);
       if (!row) hits.push(`HIT cleanup-sources GET /workbench/contract/cleanup/sources (${doorName(door)}) does not list the planted shared source`);
-      else if (row.total !== 0 || row.blocking !== 0 || Object.values(row.counts).some((n) => n !== 0)) {
+      // R2 (rw-cleanup-doors-scope): the source reads unlinked, as the null world's does, so it carries the shared, non-blocking `unlinked` trail event
+      else if (row.total - (row.counts.trail_event ?? 0) !== 0 || row.blocking !== 0 || Object.entries(row.counts).some(([k, n]) => k !== "trail_event" && n !== 0)) {
         hits.push(`HIT cleanup-sources GET /workbench/contract/cleanup/sources (${doorName(door)}) counts B's private dependence: ${JSON.stringify(row.counts)}`);
       }
     }
@@ -978,7 +979,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     for (const door of [BASE, VIEWER]) {
       const d = await call(door, "GET", `/workbench/contract/sources/${s2}/dependence`);
       const text = d.text;
-      if (d.status !== 200 || text.includes(sess) || (bDocPath && text.includes(bDocPath)) || text.includes(bSub) || Object.values(d.json.counts ?? {}).some((n: any) => n !== 0) || d.json.blocking !== 0) {
+      if (d.status !== 200 || text.includes(sess) || (bDocPath && text.includes(bDocPath)) || text.includes(bSub) || Object.entries(d.json.counts ?? {}).some(([k, n]: any) => k !== "trail_event" && n !== 0) || d.json.blocking !== 0) {
         hits.push(`HIT dependence GET /workbench/contract/sources/<planted>/dependence (${doorName(door)}) shows B's connections: ${d.status} ${text.slice(0, 200)}`);
       }
       calls++;
