@@ -58,6 +58,9 @@ export const REGISTRY = {
   gapStates: "gap_states",
   // rwr-cleanup (init-cleanup-dismissals.sql, slot 710): what a person can tell Cleanup not to show again
   dismissalKinds: "dismissal_kinds",
+  // rwr-saved (init-saved-items.sql, slot 791): the reading list and favourites
+  savedKinds: "saved_kinds",
+  savedItemKinds: "saved_item_kinds",
   // rwr-cast-edit-api (init-cast.sql, slot 560): the cast model's new fields
   podcastFormatKinds: "podcast_format_kinds",
   podcastFormatUses: "podcast_format_uses",

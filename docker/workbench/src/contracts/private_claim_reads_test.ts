@@ -60,6 +60,10 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "not shared", "sever: a DELETE of an edge by id with the claim's synthesis id; the admin acts on the source's own edge"],
   ],
   "contracts/repo/pending_refs.ts": [["c", "filtered", "add: a private-report claim not the caller's answers as a missing claim"]],
+  "contracts/repo/saved.ts": [
+    ["c", "filtered", "visible(): may the caller save this claim: claimVisibleTo, the same 404 as a missing claim"],
+    ["c", "filtered", "claimViews(): the Saved list shows a claim only to the owner of its private report: claimVisibleTo"],
+  ],
   "contracts/repo/source_reader.ts": [["c", "filtered", "sourceReader shared branch: claimVisibleTo(D2-eligible owner)"]],
   "contracts/repo/research_runs.ts": [["c", "filtered", "runDetail: the text of a claim a run node reused, claimNotPrivate (a private-report claim stays in public.claims; never shown here)"]],
   "contracts/repo/sources.ts": [
