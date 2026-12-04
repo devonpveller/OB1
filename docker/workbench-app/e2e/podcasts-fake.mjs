@@ -1,0 +1,206 @@
+// The fake back end of the Podcasts screen (rwr-podcasts): ONE module the vitest suite (test/podcasts.test.tsx) and the headless-Chromium
+// lab (e2e/podcasts.stub.mjs) both use, so the two never disagree about the server. It copies the real server's behaviour, with the
+// code it copies named (test/podcasts-drift.test.ts reads that code and fails on a difference):
+//   GET  /podcasts             repo/podcasts.ts podcasts(): origin 'render' and (owner or shared), newest first; team_id only for the owner
+//   GET  /podcasts/requests    repo/podcasts.ts requests(): the requester's own, newest first
+//   POST /podcasts/requests    repo/podcasts.ts createRequest(): one of transcript | from; the team is the caller's own (else 404 "no such team");
+//                              kind `discussion` is registered, not usable (409); another person's source, a missing one and an id that cannot
+//                              exist are one 404 "no such input"; the request is queued, and the episode it makes starts private
+//   POST /podcasts/requests/{id}/retry   repo/podcasts.ts retryRequest(): failed -> queued for the requester; another person's and a missing one are the
+//                              one 404 "no such request" (a non-uuid too); the requester's own request in another state is a 409
+//   GET  /podcasts/{id}/audio  routes/podcasts.ts + logic/audio.ts: the owner's, or a shared one for any signed-in user; else the one 404
+//                              "no such episode"; one byte range answers 206 with Content-Range, a range past the end 416; private, no-store
+// The shell's own reads (whoami, auth/me, the menu counts) answer here too, for the e2e lab. Test hooks (never on the real server): hook().
+
+export const NO_SUCH_EPISODE = "no such episode";
+export const NO_SUCH_REQUEST = "no such request";
+export const NO_SUCH_TEAM = "no such team";
+export const NO_INPUT = "no such input";
+export const KINDS = ["run", "report", "document", "idea", "topic", "discussion"];
+export const AVAILABLE = ["run", "report", "document", "idea", "topic"];
+export const AUDIO_CACHE_CONTROL = "private, no-store";
+export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+// logic/audio.ts parseRange, as the server has it
+export function parseRange(header, size) {
+  if (!header) return { kind: "full" };
+  const m = /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(header);
+  if (!m || (m[1] === "" && m[2] === "")) return { kind: "full" };
+  if (m[1] === "") {
+    const n = Number(m[2]);
+    if (!Number.isSafeInteger(n)) return { kind: "full" };
+    if (n === 0 || size === 0) return { kind: "unsatisfiable" };
+    return { kind: "partial", start: Math.max(0, size - n), end: size - 1 };
+  }
+  const start = Number(m[1]);
+  const end = m[2] === "" ? size - 1 : Number(m[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return { kind: "full" };
+  if (m[2] !== "" && end < start) return { kind: "full" };
+  if (start >= size) return { kind: "unsatisfiable" };
+  return { kind: "partial", start, end: Math.min(end, size - 1) };
+}
+
+export function createFake({ now = () => Date.now() } = {}) {
+  let tick = 0;
+  const iso = () => new Date(now() + ++tick * 1000).toISOString();
+  const people = {
+    alice: { sub: "u-alice", name: "Alice Lab" },
+    bob: { sub: "u-bob", name: "Bob Builder" },
+    nobody: { sub: "u-nobody", name: "Nina Nobody" },
+  };
+  let seq = 0;
+  const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+  const t = { teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
+  const log = [];
+  const state = { mode: "alice", failList: false, failRequests: false, retryFail: false, audioBytes: 4096, handedOff: [] };
+  const mine = (m, sub, key = "owner_sub") => [...m.values()].filter((r) => r[key] === sub);
+
+  const seed = {
+    team: (sub, x = {}) => { const r = { id: uid("a1"), owner_sub: sub, name: "Team", ...x }; t.teams.set(r.id, r); return r.id; },
+    // an episode: `private` is what the render makes (shared = false); a shared one is a row the owner chose to share
+    episode: (sub, x = {}) => {
+      const r = { id: uid("e7"), owner_sub: sub, title: "Episode", team_id: null, audio_format: "mp3", seconds: 12.5, shared: false, origin: "render", created_at: iso(), ...x };
+      t.episodes.set(r.id, r); return r.id;
+    },
+    request: (sub, x = {}) => {
+      const r = { id: uid("e8"), requester_sub: sub, team_id: "", title: "Request", state: "queued", episode_id: null, error: null, from: null, created_at: iso(), updated_at: iso(), ...x };
+      t.requests.set(r.id, r); return r.id;
+    },
+    run: (sub, x = {}) => { const r = { id: uid("a2"), owner_sub: sub, question: "A question", status: "done", group: "done", created_at: iso(), archived: false, ...x }; t.runs.set(r.id, r); return r.id; },
+    idea: (sub, x = {}) => { const r = { id: uid("b1"), owner_sub: sub, title: "An idea", status: "researched", summary: "", ...x }; t.ideas.set(r.id, r); return r.id; },
+    document: (sub, x = {}) => { const r = { id: uid("d1"), owner_sub: sub, path: "documents/k-1/Note.md", title: "A note", ...x }; t.documents.set(r.id, r); return r.id; },
+    page: (slug, title) => { t.pages.set(slug, { slug, title }); return slug; },
+    report: (sub, x = {}) => { const r = { id: uid("c1"), owner_sub: sub, ...x }; t.reports.set(r.id, r); return r.id; },
+  };
+
+  const err = (status, error) => ({ status, body: { error } });
+
+  const episodeView = (e, sub) => ({
+    id: e.id, title: e.title, team_id: e.owner_sub === sub ? e.team_id : null, audio_format: e.audio_format, seconds: e.seconds, shared: e.shared, mine: e.owner_sub === sub, created_at: e.created_at,
+  });
+  const requestView = (r) => ({
+    id: r.id, team_id: r.team_id, title: r.title, state: r.state, episode_id: r.episode_id, error: r.error, turns: 0, created_at: r.created_at, updated_at: r.updated_at,
+  });
+  const limitOf = (q) => Math.min(Math.max(parseInt(q.get("limit") ?? "50", 10) || 50, 1), 200);
+
+  // the thing a `from` names, as the caller's own (repo/episode_inputs.ts: every resolver filters by the subject)
+  function resolves(sub, from) {
+    if (from.kind === "run") return UUID_RE.test(from.id) && t.runs.get(from.id)?.owner_sub === sub && t.runs.get(from.id).status === "done";
+    if (from.kind === "idea") return UUID_RE.test(from.id) && t.ideas.get(from.id)?.owner_sub === sub;
+    if (from.kind === "report") return UUID_RE.test(from.id) && t.reports.get(from.id)?.owner_sub === sub;
+    if (from.kind === "document") return [...t.documents.values()].some((d) => d.owner_sub === sub && d.path === from.id);
+    if (from.kind === "topic") return t.pages.has(from.id);
+    return false;
+  }
+
+  function createRequest(sub, b) {
+    if (!b || typeof b !== "object" || typeof b.team_id !== "string" || !b.team_id || typeof b.title !== "string" || !b.title || b.title.length > 200) return err(400, "invalid request");
+    if ((b.transcript === undefined) === (b.from === undefined)) return err(400, "send either a transcript or from, not both and not neither");
+    if (t.teams.get(b.team_id)?.owner_sub !== sub) return err(404, NO_SUCH_TEAM);
+    if (b.from !== undefined) {
+      const f = b.from;
+      if (!f || typeof f.kind !== "string" || typeof f.id !== "string" || !f.id.trim() || f.id.length > 512) return err(400, "from is {kind, id}");
+      if (!KINDS.includes(f.kind)) return err(400, `from.kind is one of ${KINDS.join(", ")}`);
+      if (!AVAILABLE.includes(f.kind)) return err(409, "episodes from this kind are not available yet");
+      if (!resolves(sub, f)) return err(404, NO_INPUT);
+    }
+    const id = seed.request(sub, { team_id: b.team_id, title: b.title, from: b.from ?? null });
+    state.handedOff.push(id);
+    return { status: 202, body: requestView(t.requests.get(id)) };
+  }
+
+  function retry(sub, id) {
+    if (!UUID_RE.test(id)) return err(404, NO_SUCH_REQUEST);
+    const r = t.requests.get(id);
+    if (!r || r.requester_sub !== sub) return err(404, NO_SUCH_REQUEST);
+    if (r.state !== "failed") return { status: 409, body: { error: `only a failed request can be retried: this one is ${r.state}`, detail: { state: r.state } } };
+    if (state.retryFail) return err(500, "internal");
+    r.state = "queued"; r.error = null; r.updated_at = iso();
+    state.handedOff.push(r.id);
+    return { status: 200, body: requestView(r) };
+  }
+
+  // handle(method, url, body, mode, headers) -> {status, body} or {status, audio: {bytes, type}, headers}
+  function handle(method, url, body, mode, headers = {}) {
+    const who = people[mode];
+    const sub = who.sub;
+    const [path, qs = ""] = url.split("?");
+    const q = new URLSearchParams(qs);
+    log.push({ method, url, who: mode });
+    if (path === "/workbench/workspace/whoami") return { status: 200, body: { subject_sub: sub, name: who.name, kind: "user" } };
+    if (path === "/workbench/auth/me") return { status: 200, body: { kind: "user", name: who.name } };
+    if (path === "/workbench/contract/sessions") return { status: 200, body: { sessions: [] } };
+    if (path === "/workbench/intake/jobs") return { status: 200, body: { jobs: [] } };
+    if (path === "/workbench/contract/cleanup/sources") return { status: 200, body: { total: 0, sources: [] } };
+    if (path === "/workbench/contract/cleanup/reopen-candidates") return { status: 200, body: { candidates: [] } };
+    if (path === "/workbench/settings") return { status: 200, body: { settings: [], admin: false } };
+    if (method === "GET" && path === "/workbench/contract/teams") {
+      return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: [], formats: [] })) } };
+    }
+    // the pickers' own reads: each scoped to the caller, as the real routes are
+    if (method === "GET" && path === "/workbench/contract/research/runs") {
+      const rows = mine(t.runs, sub).map((r) => ({ id: r.id, question: r.question, topic: null, document: null, status: r.status, group: r.group, branches: 1, created_at: r.created_at, finished_at: r.created_at, archived: r.archived, archived_at: null }));
+      return { status: 200, body: { runs: rows, counts: { running: 0, queued: 0, done: rows.length, stopped: 0, archived: 0, total: rows.length } } };
+    }
+    if (method === "GET" && path === "/workbench/contract/ideas") {
+      return { status: 200, body: { ideas: mine(t.ideas, sub).map((i) => ({ id: i.id, title: i.title, status: i.status, summary: i.summary, current_revision: 1, updated_at: iso(), last_session_at: "" })) } };
+    }
+    if (method === "GET" && path === "/workbench/contract/documents") {
+      return { status: 200, body: { documents: mine(t.documents, sub).map((d) => ({ id: d.id, title: d.title, path: d.path, updated: iso(), outbound_links: [] })) } };
+    }
+    if (method === "GET" && path === "/workbench/contract/search") {
+      const needle = (q.get("q") ?? "").toLowerCase();
+      return { status: 200, body: { results: [...t.pages.values()].filter((p) => p.title.toLowerCase().includes(needle)).map((p) => ({ kind: "page", id: p.slug, title: p.title, snippet: "", state: "current", lifecycle: null, page_class: "entity" })) } };
+    }
+
+    if (path === "/workbench/contract/podcasts" && method === "GET") {
+      if (state.failList) return err(500, "internal");
+      const rows = [...t.episodes.values()].filter((e) => e.origin === "render" && (e.owner_sub === sub || e.shared)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return { status: 200, body: { podcasts: rows.slice(0, limitOf(q)).map((e) => episodeView(e, sub)) } };
+    }
+    if (path === "/workbench/contract/podcasts/requests") {
+      if (method === "GET") {
+        if (state.failRequests) return err(500, "internal");
+        const rows = mine(t.requests, sub, "requester_sub").sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return { status: 200, body: { requests: rows.slice(0, limitOf(q)).map(requestView) } };
+      }
+      if (method === "POST") return createRequest(sub, body);
+    }
+    let m = path.match(/^\/workbench\/contract\/podcasts\/requests\/([^/]+)\/retry$/);
+    if (m && method === "POST") return retry(sub, decodeURIComponent(m[1]));
+    m = path.match(/^\/workbench\/contract\/podcasts\/([^/]+)\/audio$/);
+    if (m && (method === "GET" || method === "HEAD")) {
+      const id = decodeURIComponent(m[1]);
+      if (!UUID_RE.test(id)) return err(404, NO_SUCH_EPISODE);
+      const e = t.episodes.get(id);
+      if (!e || e.origin !== "render" || !(e.owner_sub === sub || e.shared)) return err(404, NO_SUCH_EPISODE);
+      const size = state.audioBytes;
+      const r = parseRange(headers.range, size);
+      const base = { "content-type": "audio/mpeg", "accept-ranges": "bytes", "cache-control": AUDIO_CACHE_CONTROL, "x-content-type-options": "nosniff", "content-disposition": "inline" };
+      if (r.kind === "unsatisfiable") return { status: 416, body: { error: "the range selects no byte of this episode" }, headers: { "content-range": `bytes */${size}`, "cache-control": AUDIO_CACHE_CONTROL } };
+      const [start, end, status] = r.kind === "partial" ? [r.start, r.end, 206] : [0, size - 1, 200];
+      return { status, audio: { start, end, size }, headers: { ...base, "content-length": String(end - start + 1), ...(status === 206 ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) } };
+    }
+    return err(404, "no such route in the fake: " + method + " " + path);
+  }
+
+  function hook(name, arg = {}) {
+    if (name === "fail-list") { state.failList = !!arg.on; return { failList: state.failList }; }
+    if (name === "fail-requests") { state.failRequests = !!arg.on; return { failRequests: state.failRequests }; }
+    if (name === "retry-fail") { state.retryFail = !!arg.on; return { retryFail: state.retryFail }; }
+    // the renderer's side: a queued request becomes rendering, then done with an episode (private), or failed
+    if (name === "render") {
+      const r = t.requests.get(arg.id);
+      if (!r) throw new Error("no such request");
+      if (arg.to === "rendering") r.state = "rendering";
+      else if (arg.to === "failed") { r.state = "failed"; r.error = arg.error ?? "the voice engine stopped"; }
+      else if (arg.to === "done") { const e = seed.episode(r.requester_sub, { title: r.title, team_id: r.team_id, shared: false }); r.state = "done"; r.episode_id = e; }
+      r.updated_at = iso();
+      return { state: r.state };
+    }
+    if (name === "share") { const e = t.episodes.get(arg.id); e.shared = !!arg.on; return { shared: e.shared }; }
+    throw new Error("no such hook " + name);
+  }
+
+  return { people, state, log, seed, handle, hook, iso, t, requestView, episodeView };
+}
