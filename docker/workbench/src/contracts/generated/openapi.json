@@ -7617,6 +7617,122 @@
           "id"
         ]
       },
+      "DataExportList": {
+        "type": "object",
+        "properties": {
+          "exports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataExportJob"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "the caller's own exports, not only this page"
+          }
+        },
+        "required": [
+          "exports",
+          "total"
+        ]
+      },
+      "DataExportJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "5b0e0000-0000-4000-8000-000000000001",
+            "description": "export id"
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "data_export_scopes",
+            "example": "all",
+            "description": "A key of the `data_export_scopes` registry (GET /workbench/contract/registries/data_export_scopes)."
+          },
+          "format": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "data_export_formats",
+            "example": "markdown_json",
+            "description": "A key of the `data_export_formats` registry (GET /workbench/contract/registries/data_export_formats)."
+          },
+          "state": {
+            "type": "string",
+            "example": "ready",
+            "description": "queued | running | ready | failed | expired; only a ready export has a file"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "ready_at": {
+            "type": "string",
+            "nullable": true,
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true,
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "when the file is deleted; null until it is ready"
+          },
+          "size_bytes": {
+            "type": "number",
+            "nullable": true
+          },
+          "entries": {
+            "type": "integer",
+            "nullable": true,
+            "description": "how many files the zip holds"
+          },
+          "problem": {
+            "type": "string",
+            "nullable": true,
+            "description": "why a failed export failed, in the workbench's own words; null otherwise"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "format",
+          "state",
+          "created_at",
+          "ready_at",
+          "expires_at",
+          "size_bytes",
+          "entries",
+          "problem"
+        ]
+      },
+      "DataExportCreate": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "data_export_scopes",
+            "example": "all",
+            "description": "A key of the `data_export_scopes` registry (GET /workbench/contract/registries/data_export_scopes)."
+          },
+          "format": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "data_export_formats",
+            "example": "markdown_json",
+            "description": "A key of the `data_export_formats` registry (GET /workbench/contract/registries/data_export_formats)."
+          }
+        },
+        "required": [
+          "scope",
+          "format"
+        ],
+        "additionalProperties": false
+      },
       "InletConnections": {
         "type": "object",
         "properties": {
@@ -20853,6 +20969,370 @@
           },
           "422": {
             "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/data-exports": {
+      "get": {
+        "operationId": "dataExportList",
+        "tags": [
+          "data export (everything that is mine, as a zip)"
+        ],
+        "summary": "the caller's own exports, newest first, with how long each file stays",
+        "description": "`total` is the caller's own, never a shared count. A file is deleted when it expires; the line stays, as expired.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-200, default 50"
+            },
+            "required": false,
+            "description": "1-200, default 50",
+            "name": "limit",
+            "in": "query",
+            "example": "50"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the caller's exports",
+            "content": {
+              "application/json": {
+                "example": {
+                  "exports": [
+                    {
+                      "id": "5b0e0000-0000-4000-8000-000000000001",
+                      "scope": "all",
+                      "format": "markdown_json",
+                      "state": "ready",
+                      "created_at": "2026-12-04T12:00:00.000Z",
+                      "ready_at": "2026-12-04T12:00:00.000Z",
+                      "expires_at": "2026-12-11T12:00:00.000Z",
+                      "size_bytes": 2048,
+                      "entries": 14,
+                      "problem": null
+                    }
+                  ],
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DataExportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "dataExportCreate",
+        "tags": [
+          "data export (everything that is mine, as a zip)"
+        ],
+        "summary": "ask for an export of the caller's own data; it is made in the background and a notification says when it is ready",
+        "description": "scope and format are keys of registries; anything else is refused (422). One export at a time per person (409 while one is being made). Only the person themselves can ask: an admin acting as them is refused (403). The export holds the caller's own data and the shared knowledge they are entitled to, never another person's.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "scope": "all",
+                "format": "markdown_json"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/DataExportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "the export, queued for the caller",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "5b0e0000-0000-4000-8000-000000000001",
+                  "scope": "all",
+                  "format": "markdown_json",
+                  "state": "queued",
+                  "created_at": "2026-12-04T12:00:00.000Z",
+                  "ready_at": null,
+                  "expires_at": null,
+                  "size_bytes": null,
+                  "entries": null,
+                  "problem": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DataExportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "an admin acting as a person, or a caller on their behalf: an export is made by the person it is for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/data-exports/{id}": {
+      "get": {
+        "operationId": "dataExportGet",
+        "tags": [
+          "data export (everything that is mine, as a zip)"
+        ],
+        "summary": "one of the caller's own exports; another person's is not found",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "export id"
+            },
+            "required": true,
+            "description": "export id",
+            "name": "id",
+            "in": "path",
+            "example": "5b0e0000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the export",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "5b0e0000-0000-4000-8000-000000000001",
+                  "scope": "all",
+                  "format": "markdown_json",
+                  "state": "ready",
+                  "created_at": "2026-12-04T12:00:00.000Z",
+                  "ready_at": "2026-12-04T12:00:00.000Z",
+                  "expires_at": "2026-12-11T12:00:00.000Z",
+                  "size_bytes": 2048,
+                  "entries": 14,
+                  "problem": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DataExportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/data-exports/{id}/file": {
+      "get": {
+        "operationId": "dataExportFile",
+        "tags": [
+          "data export (everything that is mine, as a zip)"
+        ],
+        "summary": "the zip of one of the caller's own ready exports",
+        "description": "Only the owner can download it. Another person's export (an admin who is not the owner included), an id that is nothing, an export that is not ready and one that has expired are the same 404, with no file bytes. Cache-Control is always `private, no-store`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "export id"
+            },
+            "required": true,
+            "description": "export id",
+            "name": "id",
+            "in": "path",
+            "example": "5b0e0000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the zip",
+            "content": {
+              "application/zip": {
+                "example": "PK",
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
             "content": {
               "application/json": {
                 "schema": {

@@ -78,7 +78,8 @@ Deno.test("every registry in registry.ts is seeded by the migrations (when the m
       await Deno.readTextFile(new URL("../../../init-cast.sql", import.meta.url)) + // rwr-cast-edit-api
       await Deno.readTextFile(new URL("../../../init-document-gaps.sql", import.meta.url)) + // rwr-doc-gaps-api
       await Deno.readTextFile(new URL("../../../init-cleanup-dismissals.sql", import.meta.url)) + // rwr-cleanup
-      await Deno.readTextFile(new URL("../../../init-saved-items.sql", import.meta.url)); // rwr-saved
+      await Deno.readTextFile(new URL("../../../init-saved-items.sql", import.meta.url)) + // rwr-saved
+      await Deno.readTextFile(new URL("../../../init-data-export.sql", import.meta.url)); // rwr-data-export
   } catch {
     return; // inside the image the migrations are not in the build context
   }

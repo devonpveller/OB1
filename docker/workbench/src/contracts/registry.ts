@@ -61,6 +61,9 @@ export const REGISTRY = {
   // rwr-saved (init-saved-items.sql, slot 791): the reading list and favourites
   savedKinds: "saved_kinds",
   savedItemKinds: "saved_item_kinds",
+  // rwr-data-export (init-data-export.sql, slot 793): what an export holds and what it is made of
+  dataExportScopes: "data_export_scopes",
+  dataExportFormats: "data_export_formats",
   // rwr-cast-edit-api (init-cast.sql, slot 560): the cast model's new fields
   podcastFormatKinds: "podcast_format_kinds",
   podcastFormatUses: "podcast_format_uses",

@@ -498,6 +498,29 @@ export type ContextNode = {
   hidden: boolean;
 };
 
+export type DataExportCreate = {
+  scope: string; /** registry: data_export_scopes */
+  format: string; /** registry: data_export_formats */
+};
+
+export type DataExportJob = {
+  id: string;
+  scope: string; /** registry: data_export_scopes */
+  format: string; /** registry: data_export_formats */
+  state: string;
+  created_at: string;
+  ready_at: string | null;
+  expires_at: string | null;
+  size_bytes: number | null;
+  entries: number | null;
+  problem: string | null;
+};
+
+export type DataExportList = {
+  exports: Array<DataExportJob>;
+  total: number;
+};
+
 export type Dependence = {
   source_id: string;
   lifecycle: string | null; /** registry: source_states */

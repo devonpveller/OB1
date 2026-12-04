@@ -43,6 +43,9 @@ export interface ContractDeps {
   // rwr-upload-sessions: the caller's upload sessions (src/uploads/sessions.ts), built by src/app.ts with the intake add path
   // injected; absent = the upload routes answer 503
   uploads?: import("../../uploads/sessions.ts").UploadSessions;
+  // rwr-data-export: the caller's own documents with their versions (documents/ module; injected by src/app.ts for the same reason as
+  // readOwnDocument). Absent = the export's documents file is empty.
+  exportDocuments?: (sub: string) => Promise<import("../../data_export/catalog.ts").ExportDocument[]>;
 }
 
 export const PREFIX = "/workbench/contract";

@@ -40,3 +40,6 @@ e2e
 # the shared fake Saved back end is used by the vitest suite too (test/saved.test.tsx, test/library.test.tsx)
 !e2e/saved-fake.mjs
 !e2e/saved-fake.d.mts
+# the shared fake data-export back end is used by the vitest suite too (test/your-data.test.tsx)
+!e2e/export-fake.mjs
+!e2e/export-fake.d.mts
