@@ -14,11 +14,13 @@ import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
 import {
   createLibraryFake, SRC, SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER,
 } from "../e2e/library-fake.mjs";
+import { createSavedFake } from "../e2e/saved-fake.mjs";
 
 type Person = "alice" | "bob";
 const CPU = "documents/k-a/Hardware/cpu.md";
 const docs = createFake();
 const lib = createLibraryFake({ docs });
+const saved = createSavedFake();
 let who: Person;
 let seen: { method: string; url: string; body: any; who: Person }[];
 let failSettings = 0;
@@ -38,7 +40,7 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (failSettings && p === "/workbench/settings" && method === "GET") { failSettings--; return j(500, { error: "down" }); }
-    const r = lib.handle(who, method, url, body) ?? docs.handle(who, method, url, body);
+    const r = lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     return j(r.status, r.body);
   });
@@ -46,7 +48,7 @@ function wire() {
 
 async function boot(path = "/library", plant?: () => void) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); who = "alice"; seen = []; failSettings = 0;
+  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = []; failSettings = 0;
   plant?.();
   window.history.pushState({}, "", path);
   wire();
@@ -77,11 +79,10 @@ describe("the tabs", () => {
     expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library");
   });
-  it("each tab has its address and says plainly that it is not built yet: it never looks like it works", async () => {
+  it("each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
     const want: [string, string, RegExp][] = [
       ["/library", "discover", /Discover is not built yet/],
       ["/library/for-document", "fordoc", /For my document is not built yet/],
-      ["/library/saved", "saved", /Saved is not built yet/],
       ["/library/insights", "insights", /Insights is not built yet/],
     ];
     for (const [path, tab, re] of want) {
@@ -93,9 +94,13 @@ describe("the tabs", () => {
       expect(c.querySelector("button, input, a")).toBeNull(); // nothing in it to press or type into
     }
     expect(screen.getByTestId("panel-coming").textContent).toMatch(/phase 8/); // Insights: phase 8
+    await boot("/library/saved");
+    expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
+    expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
   it("the unbuilt tabs ask the back end for nothing of their own", async () => {
-    await boot("/library/saved");
+    await boot("/library/insights");
     const mine = requestLog().filter((r) => /search|source-states|pending-refs|saved|discover|insights/.test(r.url));
     expect(mine).toEqual([]);
   });
@@ -417,14 +422,26 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
 });
 
 describe("save all", () => {
-  it("is off, with the reason: Saved is not built yet, so there is nowhere to save them", async () => {
+  it("is off, with the reason, while the strip holds nothing that can be saved; it sends nothing", async () => {
     await boot();
-    await open("source", SRC(1));
     const b = screen.getByTestId("save-all") as HTMLButtonElement;
     expect(b.disabled).toBe(true);
-    expect(screen.getByTestId("save-all-why").textContent).toMatch(/Saved is not built yet/);
+    expect(screen.getByTestId("save-all-why").textContent).toMatch(/Nothing in Recently viewed can be saved/);
     fireEvent.click(b);
-    expect(seen.filter((r) => /saved|favourite|reading/.test(r.url))).toEqual([]);
+    expect(seen.filter((r) => r.method === "POST" && /\/saved/.test(r.url))).toEqual([]);
+  });
+  it("saves every source and claim in the strip to the reading list, one save each, and says how many", async () => {
+    await boot();
+    await open("source", SRC(1)); await open("source", SRC(2));
+    const b = screen.getByTestId("save-all") as HTMLButtonElement;
+    await waitFor(() => expect(b.disabled).toBe(false));
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.getByTestId("save-all-status").textContent).toMatch(/Saved 2 for reading/));
+    const posts = seen.filter((r) => r.method === "POST" && /\/contract\/saved$/.test(r.url));
+    expect(posts.map((r) => r.body)).toEqual([
+      { item_kind: "source", item_id: SRC(2), kind: "reading" }, { item_kind: "source", item_id: SRC(1), kind: "reading" },
+    ]);
+    expect(saved.rows().map((r) => r.owner_sub)).toEqual(["u-alice", "u-alice"]);
   });
 });
 
@@ -448,7 +465,7 @@ describe("a source or claim opens as its own tab", () => {
     fireEvent.click(within(chip(`source:${SRC(1)}`)).getByTestId("chip-open"));
     await waitFor(() => expect(screen.getByTestId("item").getAttribute("data-id")).toBe(SRC(1)));
     fireEvent.click(screen.getByTestId("tab-saved"));
-    await waitFor(() => expect(screen.getByTestId("panel-coming").textContent).toMatch(/Saved/));
+    await waitFor(() => expect(screen.getByTestId("saved")).toBeTruthy());
     expect(keys()).toHaveLength(2); // the strip is on every tab
   });
   it("a hidden source's tab shows its state and not its title, and cannot be cited", async () => {
@@ -579,7 +596,7 @@ describe("cloud and local: this item sends nothing to any model", () => {
     await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
-    const ok = /^\/workbench\/(settings(\/|$)|contract\/(source-states|documents|search|sessions|cleanup\/)|documents\/(state|file)|workspace\/whoami|auth\/me|intake\/jobs)/;
+    const ok = /^\/workbench\/(settings(\/|$)|contract\/(source-states|documents|search|sessions|cleanup\/|saved\/)|documents\/(state|file)|workspace\/whoami|auth\/me|intake\/jobs)/;
     for (const r of seen) expect(r.url, r.method + " " + r.url).toMatch(ok);
     expect(seen.some((r) => /chat|completion|model|llm|v1\//.test(r.url))).toBe(false);
   });

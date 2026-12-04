@@ -4,6 +4,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
 import { PickerResults } from "../../components/picker";
+import { SaveButtons } from "../../components/saved/SaveButtons";
 import { titles } from "../../lib/recent";
 import { itemUrl } from "../library/library-data";
 import {
@@ -46,7 +47,7 @@ const pillOf = (status: string, waiting: string): [string, string] =>
 
 // The ask box, in phase 0: a library search (pages, claims and sources; never a user document). Home does not search
 // itself: the results are the shared picker's read-only view (one search hook, one query shape, one hit mapping).
-function AskBox() {
+function AskBox({ subject }: { subject: string }) {
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState("");
   const [n, setN] = useState(0); // every Ask is a fresh read, even of the same words
@@ -81,7 +82,11 @@ function AskBox() {
               item.kind === "source"
                 ? <Link to={itemUrl("source", item.id)} className="row" data-testid="hit" onClick={() => titles.remember("source", item.id, item.title)}>{content}</Link>
                 : <Link to="/library" className="row" data-testid="hit">{content}</Link>
-            )} />
+            )}
+            // the Save buttons beside a source or claim hit (a held source is a refinery's, not the library's: nothing to save)
+            extra={(i) => (i.kind === "source" || i.kind === "claim") && i.lifecycle !== "held"
+              ? <SaveButtons item={{ kind: i.kind, id: i.id }} subject={subject} what={"this " + i.kind} />
+              : null} />
         )}
       </div>
     </section>
@@ -106,10 +111,10 @@ export function Home({ subject, whoAnswered, onRetry = () => window.location.rel
       </div>
     );
   }
-  return <HomeCards key={known} />;
+  return <HomeCards key={known} subject={known} />;
 }
 
-function HomeCards() {
+function HomeCards({ subject }: { subject: string }) {
   const [docs, rDocs] = useCard(readDocuments);
   const [ses, rSes] = useCard(readSessions);
   const [pod, rPod] = useCard(readPodcasts);
@@ -121,7 +126,7 @@ function HomeCards() {
 
   return (
     <div className="screen home" data-testid="home">
-      <AskBox />
+      <AskBox subject={subject} />
       <div className="grid3">
         <Card id="docs" title="Continue writing" to="/documents" more={<Link to="/documents">All documents</Link>} state={docs} retry={rDocs}
           empty={d && d.length === 0 ? { text: "You have no documents yet.", to: "/documents", action: "New document" } : null}>
