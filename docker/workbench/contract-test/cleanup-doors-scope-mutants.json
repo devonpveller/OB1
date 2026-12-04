@@ -309,5 +309,38 @@
     "replace": "rows.splice(0, 0, derived.dependenceRow);"
    }
   ]
+ },
+ {
+  "name": "M27",
+  "what": "dependence skips the derived state under a metadata filter (the guard restored)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "const derived = who && real === \"suppressed\" ? (await",
+    "replace": "const derived = who && real === \"suppressed\" && mf === null ? (await"
+   }
+  ]
+ },
+ {
+  "name": "M28",
+  "what": "the reference door skips the derived state under a metadata filter",
+  "edits": [
+   {
+    "file": "contracts/repo/sources.ts",
+    "find": "if (!s || s.lifecycle !== \"suppressed\") return s;",
+    "replace": "if (!s || s.lifecycle !== \"suppressed\" || opts.filter) return s;"
+   }
+  ]
+ },
+ {
+  "name": "M29",
+  "what": "GET tombstone under a filter shows other people's attempts (filtered only after the redaction)",
+  "edits": [
+   {
+    "file": "contracts/repo/sources.ts",
+    "find": "const row = who ? await tombstoneAs(db, row0, who) : row0;",
+    "replace": "const row = row0;"
+   }
+  ]
  }
 ]

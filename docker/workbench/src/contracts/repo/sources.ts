@@ -124,7 +124,7 @@ export async function tombstoneBySource(db: Db, sourceId: string): Promise<Tombs
 // which carry no metadata), readmitted_source_id unless that source is itself in scope, and
 // confidence (the score_at_removal snapshot: a mean over every claim the source grounded, in and
 // out of scope - the same value the scoped suppression context drops).
-export async function tombstoneById(db: Db, id: string, f: MetadataFilter = null): Promise<TombstoneRow | null> {
+export async function tombstoneById(db: Db, id: string, f: MetadataFilter = null, who?: Viewer & { admin?: boolean; impersonating?: unknown }): Promise<TombstoneRow | null> {
   const mf = f ? JSON.stringify(f) : null;
   const t = (await db.query<TombstoneRow & { readmitted_in_scope: boolean }>(
     `SELECT x.*, EXISTS (SELECT 1 FROM public.sources r WHERE r.id = x.readmitted_source_id AND r.metadata @> $2::jsonb)
@@ -133,7 +133,10 @@ export async function tombstoneById(db: Db, id: string, f: MetadataFilter = null
     [id, mf],
   ))[0];
   if (!t) return null;
-  const { readmitted_in_scope, ...row } = t;
+  const { readmitted_in_scope, ...row0 } = t;
+  // rw-cleanup-doors-scope: the attempts another person's run made are dropped BEFORE the filter blanks their session ids (a blanked
+  // attempt could no longer be recognised as hidden)
+  const row = who ? await tombstoneAs(db, row0, who) : row0;
   if (!mf) return row;
   return {
     ...row,
@@ -187,7 +190,7 @@ export function tombstoneOut(t: TombstoneRow) {
 export async function sourceAsSeenBy<S extends { id: string; lifecycle: string } | null>(
   db: Db, s: S, opts: { who: Viewer & { admin?: boolean; impersonating?: unknown }; claimOwner?: string | null; filter?: MetadataFilter },
 ): Promise<S> {
-  if (!s || s.lifecycle !== "suppressed" || opts.filter) return s;
+  if (!s || s.lifecycle !== "suppressed") return s;
   return (await derivedUnlinked(db, opts.who, opts.claimOwner ?? null, [s.id])).has(s.id) ? { ...s, lifecycle: "unlinked" } : s;
 }
 

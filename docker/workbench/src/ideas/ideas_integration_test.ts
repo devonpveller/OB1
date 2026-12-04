@@ -1477,6 +1477,10 @@ t("rw-held-record-residuals F5: another user's link to a held source does not bl
   assertEquals(depShared.status, 200, depShared.text);
   assertEquals(foreignLinks(depShared.json), 0, `F5b control: B's link to a shared source is not in A's dependence: ${depShared.text}`);
   assert(!depShared.text.includes(b.path), `A's dependence names B's document: ${depShared.text}`);
+  // the control's original purpose (review F1): B's link to an ADMITTED source is not excluded by the held-target rule - the database still counts it,
+  // so the write gate (the internal view) still refuses an erase on it
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.source_dependence($1) WHERE kind = 'document_link' AND ref = $2`, [FX.active, b.path]))[0].n, 1,
+    "B's link to a shared source still counts in the internal view (the write gate)");
   const rm1 = await call("DELETE", `${D}/user-sources/${one.hid}?refinery_id=${a.rid}`, undefined, A);
   assertEquals(rm1.status, 200, `F5: A's remove is blocked by B's link to A's held source: ${rm1.text}`);
   assert(!rm1.text.includes(b.path) && !rm1.text.includes("other_users_documents"), `A's remove names B's document: ${rm1.text}`);

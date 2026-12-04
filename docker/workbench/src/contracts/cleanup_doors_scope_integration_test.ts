@@ -159,10 +159,10 @@ async function restamp(w: World, S: string) {
 // ---- planting: the shapes production writes ----
 const edgeId = (tag: string, base: number) => String(base + (parseInt(uid(tag).slice(9, 13), 16) % 50_000) * 4 + ((tag.length * 7) % 4));
 const hex64 = (s: string) => (uid(s + "1") + uid(s + "2")).replace(/-/g, "");
-async function mkSource(w: World, tag: string, extra: { chunk?: boolean; claim?: boolean } = {}): Promise<string> {
+async function mkSource(w: World, tag: string, extra: { chunk?: boolean; claim?: boolean; meta?: Record<string, unknown> } = {}): Promise<string> {
   const S = uid(`${tag}/S`);
-  await w.sql(`INSERT INTO public.sources (id, url, title, content) VALUES ($1, $2, $3, 'doors scope text')`,
-    [S, `https://example.org/doors-scope/${tag}/${S}`, `doors scope ${tag}`]);
+  await w.sql(`INSERT INTO public.sources (id, url, title, content, metadata) VALUES ($1, $2, $3, 'doors scope text', $4::jsonb)`,
+    [S, `https://example.org/doors-scope/${tag}/${S}`, `doors scope ${tag}`, JSON.stringify(extra.meta ?? {})]);
   if (extra.chunk !== false) await w.sql(`INSERT INTO public.source_chunks (source_id, idx, content) VALUES ($1, 0, 'a chunk')`, [S]);
   if (extra.claim) {
     const c = uid(`${tag}/shared-claim`);
@@ -212,10 +212,10 @@ async function docLink(w: World, owner: string, name: string, S: string): Promis
 }
 
 // the parts of a case: shared (a chunk, a shared claim), A's own (a document link, a run's session and report), B's private work.
-interface Plan { tag: string; shared: boolean; a: boolean; b: "all" | { sessions?: number; docs?: number; kinds?: string[] } | false; dead?: boolean }
+interface Plan { meta?: Record<string, unknown>; tag: string; shared: boolean; a: boolean; b: "all" | { sessions?: number; docs?: number; kinds?: string[] } | false; dead?: boolean }
 interface Planted { S: string; b: { session?: string[]; edge?: string; report?: string; lead?: string; doc?: string[]; ref?: string; sessionRows?: number } }
 async function plant(w: World, p: Plan, withB: boolean): Promise<Planted> {
-  const S = await mkSource(w, p.tag, { chunk: p.shared, claim: p.shared });
+  const S = await mkSource(w, p.tag, { chunk: p.shared, claim: p.shared, meta: p.meta });
   const out: Planted = { S, b: {} };
   if (p.a) {
     await docLink(w, A, `a-${p.tag}`, S);
@@ -348,6 +348,8 @@ const CASES: Record<string, Plan> = {
   // A's own link and a shared chunk, plus B's: the refusal is the real scoped one (what the null world answers)
   "mixed": { tag: "mixed", shared: true, a: true, b: { sessions: 1, kinds: ["session", "doc"] } },
   // P3a: a shared chunk holds it at suppress; A's sever later frees it for A (only B's session remains)
+  // under the cloud door's metadata_filter: a source of share=cloud held only by B's session
+  "onlyb-cloud": { tag: "onlyb-cloud", shared: false, a: false, b: { sessions: 1, kinds: ["session"] }, meta: { share: "cloud" } },
   p3a: { tag: "p3a", shared: true, a: false, b: { sessions: 1, kinds: ["session"] } },
   "plain": { tag: "plain", shared: true, a: true, b: false },
   // a source held by a session linked ONLY by the dead research_jobs.session_id: no one's
@@ -382,11 +384,14 @@ async function plantTombstones(w: World, withB: boolean) {
     ["TC2", [["2026-03-05", null]]],
     // TD: read through POST admission and the reference door (the extra doors that carry a tombstone's attempts)
     ["TD", [["2026-02-07", aSess], ["2026-02-08", bSess], ["2026-02-09", null]]],
+    // TF: its erased source carried share=cloud (metadata snapshot): read through the filter, B's only attempt must still be absent
+    ["TF", [["2026-03-20", bSess]]],
   ] as [string, [string, string | null][]][]) {
     const T = tid(name), srcId = uid(`tomb/${name}/src`);
     const url = `https://example.org/doors-scope/tomb/${name}`;
     await w.sql(`INSERT INTO public.source_tombstones (id, source_id, url, url_key, title, reason_type, eraser_kind, eraser_user, erased_at, original_context)
                  VALUES ($1, $2, $3, public.contract_url_key($3), $4, 'deliberate', 'user', $5, '2026-01-15', '{}'::jsonb)`, [T, srcId, url, `tomb ${name}`, `cleanup-action:${uid(`tomb/${name}/act`)}`]);
+    if (name === "TF") await w.sql(`UPDATE public.source_tombstones SET metadata = '{"share":"cloud"}'::jsonb WHERE id = $1`, [T]);
     for (const [at, s] of attempts) {
       // in the null world B's attempts (made from B's run) do not exist at all
       if (!withB && s === bSess) continue;
@@ -508,7 +513,7 @@ T("N reopen-candidates, GET tombstone and the trail's reopen_attempt events: ano
   const bc = await cl.candidates(W1!.db, W1!.reg, BCALL.who, 500);
   const evidence = JSON.stringify(bc.candidates.filter((k) => k.tombstone.id === tid("TB")));
   assert(evidence.includes(uid("tomb/b-sess")), "B reads its own attempts");
-  assertEquals(bc.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/")).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB"), tid("TC1"), tid("TC2"), tid("TD")].sort());
+  assertEquals(bc.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/")).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB"), tid("TC1"), tid("TC2"), tid("TD"), tid("TF")].sort());
   const bt = await tombstoneAs(W1!.db, (await src.tombstoneById(W1!.db, tid("TA")))!, BCALL.who);
   assert(JSON.stringify(bt.attempts).includes(uid("tomb/b-sess")) && !JSON.stringify(bt.attempts).includes(uid("tomb/a-sess")), "B's tombstone read: its own attempt, not A's");
 });
@@ -818,6 +823,26 @@ T("R2 re-suppressed history (suppress, A severs, restore, suppress again; the ea
   await consistent(CALL.A, S, "re-suppressed");
   assertEquals(stampOf((await rowOf(W1!, CALL.A, S)).unlinked_at), last.getTime(), "unlinked_at is the LAST suppress, not the earlier sever");
 });
+
+const CLOUD = { share: "cloud" };
+for (const c of NON_OWNERS) {
+  T(`F ${c.name}: under metadata_filter {"share":"cloud"} GET dependence and GET references answer as the null world (derived unlinked state and its trail_event included), erase_allowed stays false`, async () => {
+    const p = pl("onlyb-cloud"), n = pl("onlyb-cloud", W2!);
+    const d1 = await lc.dependence(W1!.db, W1!.reg, p.S, CLOUD, c.who, c.claimOwner), d2 = await lc.dependence(W2!.db, W2!.reg, n.S, CLOUD, c.who, c.claimOwner);
+    assertEquals(d1.lifecycle, "unlinked");
+    assertEquals(norm(d1), norm(d2), `${c.name}: filtered dependence`);
+    assertEquals([d1.erase_allowed, d2.erase_allowed], [false, false]);
+    assert(d1.connections.some((x: any) => x.kind === "trail_event" && x.detail.kind === "unlinked"), "the read-time unlinked row");
+    const ref = async (w: World, S: string) => { const r: any = await refs.referenceById(w.db, S, { version: null, evidenceOnly: false, visible: new Set(), filter: CLOUD, who: { sub: c.who.sub, key: c.who.key }, claimOwner: c.claimOwner }); return { state: r.state, lifecycle: r.lifecycle }; };
+    assertEquals(norm(await ref(W1!, p.S)), norm(await ref(W2!, n.S)), `${c.name}: filtered references`);
+    assertEquals((await ref(W1!, p.S)).lifecycle, "unlinked");
+  });
+  T(`F ${c.name}: GET tombstone under metadata_filter shows no attempt of another person's run (null-world equal)`, async () => {
+    const t1 = (await src.tombstoneById(W1!.db, tid("TF"), CLOUD, c.who))!, t2 = (await src.tombstoneById(W2!.db, tid("TF"), CLOUD, c.who))!;
+    assertEquals(t1.attempts, [], `${c.name}: B's attempt through the filter`);
+    assertEquals(norm(src.tombstoneOut(t1)), norm(src.tombstoneOut(t2)), `${c.name}: filtered tombstone`);
+  });
+}
 
 T("X POST admission's tombstone and the reference door's erased-source tombstone carry no attempt of another person's run (null-world equal)", async () => {
   const scorer: any = { score: () => Promise.reject(new Error("a deliberate-path admission is not scored")) };

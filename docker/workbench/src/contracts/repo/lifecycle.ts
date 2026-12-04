@@ -120,8 +120,8 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     : await db.query<DependenceRow>(INTERNAL_DEPENDENCE, [id, mf]);
   // O2 / R2 (rw-cleanup-doors-scope, operator option A): a suppressed source held ONLY by other users' private work reads to this caller as
   // the null world reads it - ONE derived state shared by every door (repo/derived_unlinked.ts): lifecycle unlinked and the read-time
-  // 'unlinked' trail event. Not under a filter (the filtered view cannot prove zero dependence). Nothing is written.
-  const derived = who && real === "suppressed" && mf === null ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;
+  // 'unlinked' trail event. Under a metadata filter too (the decision is made on the UNFILTERED dependence; the filtered view only cannot prove erase_allowed). Nothing is written.
+  const derived = who && real === "suppressed" ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;
   if (derived) {
     // the null world's 'unlinked' row sits right after the event row it follows (stored rows are read in id order)
     const at = derived.anchor_id ? rows.findIndex((r) => r.kind === "trail_event" && r.ref === derived.anchor_id) : -1;

@@ -140,13 +140,12 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const f = parseMetadataFilter(c.req.valid("query").metadata_filter);
-      const t0 = await src.tombstoneById(deps.db, c.req.valid("param").id, f);
-      if (!t0) return c.json({ error: f ? "not found in scope" : "no tombstone with this id" }, 404);
+      const who = await identityOf(c);
+      // rw-cleanup-doors-scope: the attempts another person's research run made are not the caller's to read (dropped inside the read, before any filter redaction)
+      const t = await src.tombstoneById(deps.db, c.req.valid("param").id, f, who);
+      if (!t) return c.json({ error: f ? "not found in scope" : "no tombstone with this id" }, 404);
       // round 3: whether THIS caller may lift it (the one rule, logic/lift.ts)
       // round 3b: answered for the viewer from the eraser ref's private record
-      const who = await identityOf(c);
-      // rw-cleanup-doors-scope: the attempts another person's research run made are not the caller's to read
-      const t = await src.tombstoneAs(deps.db, t0, who);
       const facts = await lc.liftFacts(deps.db, t, who);
       return send(c, Tombstone, { ...src.tombstoneOut(t), may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
     } catch (e) {
