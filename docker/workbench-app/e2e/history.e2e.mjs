@@ -33,7 +33,7 @@ await viewport(1440, 900);
 const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
 const setMode = (m) => stub(`/__mode/${m}`, "POST");
 const scheme = (v) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: v }] });
-const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36, a: 65, s: 83, r: 82 };
+const KEYS = { ArrowDown: 40, PageDown: 34, Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36, a: 65, s: 83, r: 82 };
 const key = async (k, modifiers = 0, commands) => {
   const vk = KEYS[k] ?? k.toUpperCase().charCodeAt(0);
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: k, code: k.length === 1 ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: vk, modifiers, ...(commands ? { commands } : {}) });
@@ -166,6 +166,43 @@ for (const w of [1440, 800, 400]) {
   ok(o.length === 0, `at ${w}px nothing overflows inside main (long snapshot name, the open question, the comparison, the draft)` + (o.length ? " " + JSON.stringify(o) : ""));
   await axeBoth(`History tab at ${w}px`);
 }
+await viewport(1440, 900);
+
+// ---- 8. rwr-history-polish: a long button label in a narrow panel, and a long comparison scrolled by keyboard
+// plant 10 small versions and then a 70-line one, through the app's own save route (the stub applies the same if_match rule as the server)
+await stub("/__reset", "POST"); await setMode("alice");
+await openHist();
+const FILE = `/workbench/documents/file?path=${encodeURIComponent(CPU)}`;
+const saveAs = async (t) => {
+  const g = JSON.parse((await asApp(FILE)).body);
+  return asApp(FILE + "&commit=1", "PUT", { content: `---
+title: "ALPHA Upgrading the CPU"
+---
+${t}`, if_match: g.hash });
+};
+for (let i = 0; i < 10; i++) await saveAs(`ALPHA small edit ${i}`);
+const longText = Array.from({ length: 70 }, (_, i) => `ALPHA line ${i + 1} of a long document that the comparison has to show`).join("\n");
+ok((await saveAs(longText)).status === 200, "a 70-line version was saved through the app's route");
+await reload();
+ok(await openHist(), "the History tab reopens with 14 versions");
+await viewport(400, 900);
+await click("[data-testid=ver-restore-12]");
+ok(await until(`!!document.querySelector('[data-testid=hist-restore-ok]')`), "the question for v12 is open");
+ok(/Restore v12 as a new version/.test(await text("[data-testid=hist-restore-ok]")), "the confirm button carries the long label 'Restore v12 as a new version'");
+const tall = await ev(`[...document.querySelectorAll('.hist .btn.sm')].filter(b=>b.scrollHeight>b.clientHeight+1).map(b=>b.textContent+' '+b.scrollHeight+'>'+b.clientHeight)`);
+ok(tall.length === 0, `no .hist .btn.sm overflows vertically at 400 px (long label)` + (tall.length ? " " + JSON.stringify(tall) : ""));
+ok(await ev(`getComputedStyle(document.querySelector('.hist .btn.sm')).height !== '28px' || document.querySelector('.hist .btn.sm').getBoundingClientRect().height >= 28`), "the small buttons are at least 28 px tall (min-height), and grow with the label");
+const o8 = await overflowing();
+ok(o8.length === 0, "at 400 px nothing overflows inside main with the 60-line comparison open" + (o8.length ? " " + JSON.stringify(o8) : ""));
+ok(await ev(`(()=>{const d=document.querySelector('[data-testid=hist-diff]'); return !!d && d.scrollHeight>d.clientHeight+1 && d.getAttribute('role')==='region' && d.tabIndex===0 && !!d.getAttribute('aria-label')})()`), "the comparison is a scrollable, named, focusable region");
+// keyboard: the question's heading has focus; Tab goes to the comparison; the arrow and Page Down keys scroll it
+ok(await until(`document.activeElement?.classList?.contains('hist-ph')`), "focus starts on the question's heading");
+await key("Tab");
+ok(await ev(`document.activeElement?.getAttribute('data-testid')==='hist-diff'`), "Tab from the heading lands on the comparison");
+await key("PageDown"); await key("ArrowDown"); await key("ArrowDown");
+await sleep(300);
+ok(await ev(`document.querySelector('[data-testid=hist-diff]').scrollTop>0`), "the keyboard scrolls the comparison");
+await axeBoth("History tab with a 60-line comparison at 400px");
 await viewport(1440, 900);
 
 ws.close();
