@@ -276,5 +276,38 @@
     "replace": "WHERE e.source_id = c.id AND e.kind IN ('suppressed')), c.rc) AS at,"
    }
   ]
+ },
+ {
+  "name": "M24",
+  "what": "the derived time ignores 'suppressed' events (a re-suppressed source)",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "WHERE e.source_id = c.id AND e.kind IN ('suppressed', 'severed')), c.rc) AS at,",
+    "replace": "WHERE e.source_id = c.id AND e.kind IN ('severed')), c.rc) AS at,"
+   }
+  ]
+ },
+ {
+  "name": "M25",
+  "what": "the read-time 'unlinked' entry placed BEFORE the entries of its time (the attempt-1 position)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "entries.push(...[...derived].map(([id, d]) => ({",
+    "replace": "entries.unshift(...[...derived].map(([id, d]) => ({"
+   }
+  ]
+ },
+ {
+  "name": "M26",
+  "what": "dependence puts the read-time 'unlinked' row first, not after the event it follows",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "rows.splice(at < 0 ? rows.length : at + 1, 0, derived.dependenceRow);",
+    "replace": "rows.splice(0, 0, derived.dependenceRow);"
+   }
+  ]
  }
 ]

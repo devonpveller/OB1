@@ -122,7 +122,11 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
   // the null world reads it - ONE derived state shared by every door (repo/derived_unlinked.ts): lifecycle unlinked and the read-time
   // 'unlinked' trail event. Not under a filter (the filtered view cannot prove zero dependence). Nothing is written.
   const derived = who && real === "suppressed" && mf === null ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;
-  if (derived) rows.push(derived.dependenceRow);
+  if (derived) {
+    // the null world's 'unlinked' row sits right after the event row it follows (stored rows are read in id order)
+    const at = derived.anchor_id ? rows.findIndex((r) => r.kind === "trail_event" && r.ref === derived.anchor_id) : -1;
+    rows.splice(at < 0 ? rows.length : at + 1, 0, derived.dependenceRow);
+  }
   const agg = aggregateDependence(rows, defs);
   const lifecycle = derived ? "unlinked" : real;
   return { source_id: id, lifecycle, ...agg, erase_allowed: mf === null && lifecycle === "unlinked" && agg.blocking === 0 };

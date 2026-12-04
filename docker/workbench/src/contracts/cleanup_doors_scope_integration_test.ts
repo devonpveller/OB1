@@ -704,9 +704,8 @@ async function doors(w: World, c: Caller, S: string) {
   const ref: any = await refs.referenceById(w.db, S, { version: null, evidenceOnly: false, visible: new Set(), filter: null, who: { sub: c.who.sub, key: c.who.key }, claimOwner: c.claimOwner });
   return {
     row, dep, ref: { state: ref.state, lifecycle: ref.lifecycle, state_detail: ref.state_detail },
-    // the trail as the caller reads it: time order, then kind (events of one transaction share their time)
-    trail: tr.map((e) => ({ kind: e.kind, state: e.state, lifecycle: e.lifecycle, at: e.at, context: e.context }))
-      .sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime() || x.kind.localeCompare(y.kind)),
+    // the trail as the caller reads it, in the RAW order GET trail answers (entries of one transaction tie on time: their POSITION is asserted)
+    trail: tr.map((e) => ({ kind: e.kind, state: e.state, lifecycle: e.lifecycle, at: e.at, context: e.context })),
   };
 }
 // exact: the null world's answer on every door, derived unlinked_at and the read-time 'unlinked' entry included
@@ -801,6 +800,23 @@ T("R2 Case E (another person's 'severed' events for their own invisible links ex
   assertEquals((await W1!.sql(`SELECT 1 FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [S])).length, 1, "B's sever left a 'severed' event");
   await consistent(CALL.A, S, "Case E");
   await consistent(CALL.SERVICE, S, "Case E (service)");
+});
+
+T("R2 re-suppressed history (suppress, A severs, restore, suppress again; the earlier cycle's 'unlinked' event is history the derivation cannot know: accepted residual) - every door agrees and the time is the LAST suppress", async () => {
+  const S = await mkSource(W1!, "resup", { chunk: true });
+  await plantB(W1!, { tag: "resup", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } }, S, { S, b: {} });
+  await lc.suppress(W1!.db, S, "dscope", null, {});
+  await cl.severFor(W1!.db, W1!.reg, CALL.A.who, S, { all: true }, CALL.A.claimOwner);
+  await W1!.sql(`UPDATE public.sources SET retraction_committed_at = NULL, retracted_at = NULL, unlinked_at = NULL, suppression_reason = NULL WHERE id = $1`, [S]);
+  await W1!.sql(`INSERT INTO public.source_trail_events (source_id, kind, detail) VALUES ($1, 'restored', '{}'::jsonb)`, [S]);
+  await new Promise((r) => setTimeout(r, 30));
+  await lc.suppress(W1!.db, S, "dscope", null, {});
+  await restamp(W1!, S);
+  const last = (await W1!.sql<{ at: Date }>(`SELECT max(created_at) AS at FROM public.source_trail_events WHERE source_id = $1 AND kind = 'suppressed'`, [S]))[0].at;
+  const first = (await W1!.sql<{ at: Date }>(`SELECT max(created_at) AS at FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [S]))[0].at;
+  assert(last.getTime() > first.getTime(), "the last suppress is later than the sever");
+  await consistent(CALL.A, S, "re-suppressed");
+  assertEquals(stampOf((await rowOf(W1!, CALL.A, S)).unlinked_at), last.getTime(), "unlinked_at is the LAST suppress, not the earlier sever");
 });
 
 T("X POST admission's tombstone and the reference door's erased-source tombstone carry no attempt of another person's run (null-world equal)", async () => {

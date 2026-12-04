@@ -526,12 +526,14 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
     const d = derived.get(String(r.source_id));
     return d ? { ...masked(r), state: r.state === "suppressed" ? "unlinked" : r.state, lifecycle: "unlinked" } : { ...masked(r), lifecycle: r.lifecycle ?? "erased" };
   };
-  const entries: any[] = [...derived].map(([id, d]) => ({
+  const entries: any[] = rows.map((r) => ({ ...seen(r), counts_as_evidence: false }));
+  // The null world's 'unlinked' event is the NEWEST stored event of its source (written by the settle after the event it follows), so among
+  // entries of the same time it comes AFTER them all (the sources-row 'suppressed' entry and the event rows ahead of it). The synthetic
+  // entries are appended after the rows and a STABLE sort by time (newest first) keeps every tie in that order.
+  entries.push(...[...derived].map(([id, d]) => ({
     kind: "unlinked", source_id: id, tombstone_id: null, state: "current", reason: null, context: { blocking: 0 }, at: d.at, lifecycle: "unlinked",
     counts_as_evidence: false,
-  }));
-  entries.push(...rows.map((r) => ({ ...seen(r), counts_as_evidence: false })));
-  // the synthetic entries were put first: a stable sort by time (newest first) leaves each right before the event it follows
+  })));
   entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {
     entries: entries.slice(0, Math.max(limit, 0)),
