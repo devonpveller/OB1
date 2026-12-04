@@ -78,8 +78,14 @@ Deno.test({
         await s.queryObject(`DO $$
           DECLARE th UUID; src UUID; rep UUID; cl UUID; cs UUID;
           BEGIN
+            -- a re-run plants afresh: the earlier run's claims (a claim whose marker is deleted would turn SHARED), their edges, source and thread go first
             DELETE FROM public.research_private_report_claims WHERE report_id IN (SELECT id FROM public.research_private_reports WHERE research_key = 'rk-sovl-a');
+            DELETE FROM public.research_private_report_claims WHERE claim_id IN (SELECT id FROM public.claims WHERE text LIKE '%SOVL-%');
             DELETE FROM public.research_private_reports WHERE research_key = 'rk-sovl-a';
+            DELETE FROM public.claim_sources WHERE claim_id IN (SELECT id FROM public.claims WHERE text LIKE '%SOVL-%');
+            DELETE FROM public.claims WHERE text LIKE '%SOVL-%';
+            DELETE FROM public.sources WHERE title = 'SOVL shared source';
+            DELETE FROM public.threads WHERE name = 'SOVL thread';
             INSERT INTO public.threads (name, description, status) VALUES ('SOVL thread', 'a shared thread', 'active') RETURNING id INTO th;
             INSERT INTO public.sources (title, content, content_type, url) VALUES ('SOVL shared source', 'shared page text', 'web_article', 'https://example.org/sovl/' || gen_random_uuid()) RETURNING id INTO src;
             INSERT INTO public.research_private_reports (research_key, owner_sub, title, content) VALUES ('rk-sovl-a', '${A}', 'a private report', 'the private report body') RETURNING id INTO rep;
@@ -118,9 +124,9 @@ Deno.test({
 
       // A finds their own: the private-report claim (they are its owner), their thought, their document
       const aLib = await lib(M.aClaim, await as(A));
-      assertEquals(aLib.status, 200, aLib.text);
+      assertEquals(aLib.status, 200, "A can search");
       assertEquals(J(aLib).count, 1, "A finds their own private-report claim");
-      assertEquals(ids(aLib), ["claim"]);
+      assert(ids(aLib).join() === "claim", "A's answer is that one claim");
       const aTh = await mine(M.aThought, await as(A));
       assertEquals(aTh.status, 200);
       assertEquals(J(aTh).results.length, 1);
@@ -135,15 +141,18 @@ Deno.test({
       for (const m of [M.aClaim, "twelve trials", "result held"]) {
         const r = await lib(m, await as(B));
         assertEquals(r.status, 200);
-        assertEquals(nothing(r), bNothingLib, `B asking the shared search for A's private-report words answers as for nothing (${m.length} chars)`);
-        assert(!r.text.includes(M.aClaim) && !r.text.includes("twelve trials"), "no word of A's private claim in B's answer");
+        // compared as text and reported as a sentence only: a failed deep-equal would print the planted words
+        assert(JSON.stringify(nothing(r)) === JSON.stringify(bNothingLib), `B asking the shared search for A's private-report words answers as for nothing (${m.length} chars)`);
+        const body = JSON.stringify(nothing(r)); // the caller's own query is echoed back to them: leave that out
+        assert(!body.includes(M.aClaim) && !body.includes("twelve trials") && !body.includes("result held"), "no word of A's private claim in B's answer");
         assertEquals(J(r).count, 0, "no count that says something exists");
       }
       for (const m of [M.aThought, "compost", "A note"]) {
         const r = await mine(m, await as(B));
         assertEquals(r.status, 200);
-        assertEquals(nothing(r), bNothingTh, "B asking own-thoughts for A's words answers as for nothing");
-        assert(!r.text.includes(M.aThought) && !r.text.includes("compost"));
+        assert(JSON.stringify(nothing(r)) === JSON.stringify(bNothingTh), "B asking own-thoughts for A's words answers as for nothing");
+        const body = JSON.stringify(nothing(r));
+        assert(!body.includes(M.aThought) && !body.includes("compost") && !body.includes("A note"), "no word of A's thought in B's answer");
       }
       const bDocs = await docs(await as(B));
       assert(!bDocs.text.includes(M.aDoc) && !bDocs.text.includes("k-a"), "B's document listing has none of A's");
@@ -163,7 +172,7 @@ Deno.test({
       const adm = await lib(M.aClaim, await as("root-admin", ["users", "admins"]));
       assertEquals(J(adm).count, 0, "an admin who is not the owner does not get A's private claim");
       const svc = await lib(M.aClaim, { "x-brain-key": "service-key-0123456789" });
-      assert(!svc.text.includes(M.aClaim), "a service key does not get A's private claim");
+      assert(!JSON.stringify(nothing(svc)).includes(M.aClaim), "a service key does not get A's private claim");
       assertEquals((await mine(M.aThought, { "x-brain-key": "service-key-0123456789" })).status, 403);
       assert([401, 403].includes((await lib(M.aClaim, { "x-brain-key": FA.WORKSPACE_DOOR_KEY })).status));
       assert(!(await docs({ "x-brain-key": "service-key-0123456789" })).text.includes(M.aDoc), "a service key lists nobody's documents");

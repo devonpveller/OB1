@@ -15,7 +15,7 @@
 #        M2 the own-thoughts function without its owner filter (the database function, replaced then restored from init-own-thoughts-search.sql)
 #        M3 the document listing without its owner filter (repo/ideas.ts, mounted over the image's)
 #   4. the test passes again with nothing mutated
-# It builds NO image (-Image must exist: the contract lab's test image, or `docker build --target test -t <tag> OB1\docker\workbench`) and runs no :local image.
+# It builds NO image (-Image must exist: the contract lab's test image, any `--target test` workbench image of a V5-or-later tree - this tree's src is mounted over it - or `docker build --target test -t <tag> OB1\docker\workbench`) and runs no :local image.
 # Teardown removes exactly what it created and checks nothing labelled <Id> is left. Never the live stack: no compose, no ai-stack_* / open-brain_*
 # network, no host port. Only counts and pass/fail are printed, never a marker.
 param(
@@ -57,7 +57,7 @@ function Snapshot { # every public function's definition + ACL except 530's own,
 function FnState { return (Psql "SELECT coalesce(md5(pg_get_functiondef(to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')) || coalesce((SELECT proacl::text FROM pg_proc WHERE oid = to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')),'') || coalesce(obj_description(to_regprocedure('public.owner_private_thoughts_search(text,text,integer)'), 'pg_proc'),'')), 'absent')").Trim() }
 function RunTest([string[]]$mounts = @()) {
   $args2 = @('run','--rm','--label',$label,'--network',$net,'-e',"OWN_DB_HOST=$db",'-e',"OWN_SU_PW=$pw",'-e',"OWN_WB_PW=$wbPw",'-e',"OWN_APP_PW=$appPw",
-    '-v',"$(Join-Path $wb 'src\contracts\search_overlay_integration_test.ts'):/app/src/contracts/search_overlay_integration_test.ts:ro")
+    '-v',"$(Join-Path $wb 'src'):/app/src:ro")  # THIS tree's whole src over the image's: the code under test is this tree's, whichever tree built the image (deno and its cache come from the image)
   foreach ($m in $mounts) { $args2 += @('-v', $m) }
   $args2 += @($Image,'deno','test','--allow-all','src/contracts/search_overlay_integration_test.ts')
   return (Dk @args2)
@@ -145,7 +145,7 @@ try {
   Write-Host '[6] mutant M3: the document listing without its owner filter (repo/ideas.ts)'
   $m3 = Join-Path $stage 'mutant-ideas.ts'
   $src = [System.IO.File]::ReadAllText((Join-Path $wb 'src\contracts\repo\ideas.ts'))
-  $mut = $src.Replace('FROM public.user_document_listings d WHERE d.owner_sub = $2 ORDER BY', 'FROM public.user_document_listings d WHERE $2 IS NOT NULL ORDER BY')
+  $mut = $src.Replace('FROM public.user_document_listings d WHERE d.owner_sub = $2 ORDER BY', 'FROM public.user_document_listings d WHERE $2::text IS NOT NULL ORDER BY')
   Check ($mut -ne $src) 'the M3 mutation applied'
   [System.IO.File]::WriteAllText($m3, $mut, (New-Object System.Text.UTF8Encoding $false))
   $out = RunTest @("${m3}:/app/src/contracts/repo/ideas.ts:ro")
@@ -155,6 +155,7 @@ try {
   Write-Host '[7] nothing mutated: the test passes again'
   $out = RunTest
   $clean = ($out -replace '\x1b\[[0-9;]*m', '')
+  Write-Host ($clean -split "`n" | Where-Object { $_ -match '\.\.\. |passed|failed|error|Assertion' } | Out-String)
   Check ($script:rc -eq 0 -and $clean -match '1 passed \| 0 failed') 'the test passes again after every restore'
 } finally {
   $null = Dk rm -f -v $db; $null = Dk network rm $net
