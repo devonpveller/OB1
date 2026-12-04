@@ -48,7 +48,7 @@
 .ip-trayh { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .ip-tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ip-ti { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-.ip-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
+.ip-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 .ip-kbd { margin-right: auto; }
 .ip-btn.pri { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--bg); }
 .ip-btn.pri:disabled { background: var(--sunken); border-color: var(--line-strong); color: var(--muted); }
@@ -56,3 +56,5 @@
 /* PickerResults: the screen's row, then the picker's own private marker beside it */
 .ip-rrow { display: flex; align-items: center; gap: 8px; }
 .ip-rrow > :first-child { flex: 1; min-width: 0; }
+
+.ip-linked { margin: 0; font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

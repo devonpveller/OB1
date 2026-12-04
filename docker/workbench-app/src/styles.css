@@ -88,6 +88,12 @@ button.danger { background: var(--danger); border-color: var(--danger); color: v
 .overlay-back { position: fixed; inset: 0; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 50; }
 .overlay { width: min(640px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .overlay-empty { margin: 0; color: var(--fg-2); }
+.overlay.wide { width: min(1120px, calc(100vw - 32px)); max-height: calc(100vh - 8vh - 16px); overflow: auto; align-items: stretch; padding: 12px; }
+.overlay-back:has(.overlay.wide) { padding-top: 4vh; }
+.overlay-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.overlay-said { min-height: 0; }
+.overlay-said p { margin: 0; font-size: 13px; color: var(--fg-2); overflow-wrap: anywhere; }
+.overlay-bad { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .brand { width: auto; }

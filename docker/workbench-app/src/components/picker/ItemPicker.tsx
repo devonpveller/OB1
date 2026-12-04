@@ -32,8 +32,27 @@ export type ItemPickerProps = {
   defaultSelected?: PickerItem[];
   /** keys ("kind:id") the caller already holds; offered as "hide what is already linked" and marked on rows */
   alreadyLinked?: ReadonlySet<string>;
-  /** the own-thoughts search (rwr-own-thoughts-search-api): absent until it lands */
+  /** the own-thoughts search (rwr-own-thoughts-search-api): asked only in the "library and my thoughts" scope */
   mineSearch?: MineSearch;
+  /** the person's own other things (their documents), asked in EVERY scope (rwr-search) */
+  ownSearch?: MineSearch;
+  // ---- the Ctrl+K overlay's use of the picker (rwr-search): the same list, the same filters, the same tray ----
+  /** given = Enter OPENS the active row (Ctrl+Enter still confirms the ticked ones), a double click opens a row, and Space ticks the
+   *  row the arrow keys moved to (a space typed into the box is still a space until an arrow key is pressed) */
+  onOpen?: (item: PickerItem) => void;
+  /** the picker sits inside a dialog that is already named (the overlay): it adds no second dialog of its own */
+  embedded?: boolean;
+  /** what a row already held by the caller is called ("already in your document"); with `linkedHiddenByDefault` those rows start hidden,
+   *  said in one line with a control that shows them */
+  linkedWord?: string;
+  linkedHiddenByDefault?: boolean;
+  /** the words for a private row ("private to you") */
+  privateLabel?: string;
+  /** extra controls beside the confirm button, given what is ticked */
+  footerExtra?: (chosen: PickerItem[]) => ReactNode;
+  /** a line of its own under the footer controls (the screen's result words) */
+  keysHint?: string;
+  onQueryChange?: (q: string) => void;
   onChange?: (selected: PickerItem[]) => void;
   onConfirm: (selected: PickerItem[]) => void;
   onCancel?: () => void;
@@ -76,8 +95,8 @@ function Opt({ on, label: l, count, onClick }: { on: boolean; label: string; cou
 
 // THE private marker: every view the picker exports (ItemPicker's rows and tray, PickerResults' rows) renders a private
 // item through this one component, so no view can show a private result unmarked (acceptance 3).
-export function PrivateTag({ item, testId }: { item: Pick<PickerItem, "private">; testId?: string }) {
-  return item.private ? <span className="ip-tag priv" data-testid={testId}>private</span> : null;
+export function PrivateTag({ item, testId, label = "private" }: { item: Pick<PickerItem, "private">; testId?: string; label?: string }) {
+  return item.private ? <span className="ip-tag priv" data-testid={testId}>{label}</span> : null;
 }
 
 export function ItemPicker(props: ItemPickerProps) {
@@ -86,16 +105,25 @@ export function ItemPicker(props: ItemPickerProps) {
   const [query, setQuery] = useState(props.initialQuery ?? "");
   const [scopeState, setScopeState] = useState<PickerScope>(props.scope ?? scopes?.[0] ?? LIB);
   const scope = scopeState; // `props.scope` is the INITIAL scope (remount with a key to reset it)
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const startFilters: Filters = props.linkedHiddenByDefault ? { ...NO_FILTERS, hideLinked: true } : NO_FILTERS;
+  const [filters, setFilters] = useState<Filters>(startFilters);
   const [sort, setSort] = useState<SortKey>("match");
   const [sel, setSel] = useState<Map<string, PickerItem>>(() => new Map((props.defaultSelected ?? []).map((i) => [keyOf(i), i])));
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const trayRef = useRef<HTMLUListElement>(null);
   const trayHeadRef = useRef<HTMLElement>(null);
+  const arrowed = useRef(false); // an arrow key moved the row since the last character typed: Space then ticks (overlay mode)
   const focusAfter = useRef<number | null>(null); // tray index to focus after a keyboard removal (-1 = the heading)
 
-  const found = useLibrarySearch(query, scope, { mineSearch, debounceMs: props.debounceMs });
+  // the screen may learn the document's topics after the picker is up (the overlay reads them): the chosen document scope takes them
+  const docScope = scopes?.find((x) => x.kind === "document");
+  const docTopicsKey = docScope && docScope.kind === "document" ? docScope.label + "\u0000" + docScope.topics.join("\u0000") : "";
+  useEffect(() => {
+    if (docScope && docScope.kind === "document") setScopeState((cur) => (cur.kind === "document" && cur.label === docScope.label ? docScope : cur));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docTopicsKey]);
+  const found = useLibrarySearch(query, scope, { mineSearch, ownSearch: props.ownSearch, debounceMs: props.debounceMs });
   const ctx = useMemo(() => ({ now: props.now ?? Date.now(), linked: alreadyLinked }), [props.now, alreadyLinked]);
   const onlyKinds = props.onlyKinds;
   const pool = useMemo(() => found.items.filter((i) => inScope(i, scope) && (!onlyKinds || onlyKinds.includes(i.kind))), [found.items, scope, onlyKinds]);
@@ -107,6 +135,9 @@ export function ItemPicker(props: ItemPickerProps) {
   const stateOpts = useMemo(() => countBy(pool, filters, ctx, "states", (i) => (i.lifecycle ? [i.lifecycle] : [])), [pool, filters, ctx]);
   const topicOpts = useMemo(() => countBy(pool, filters, ctx, "topics", (i) => i.topics ?? []), [pool, filters, ctx]);
   const hasPrivate = pool.some((i) => i.private);
+  const linkedHere = alreadyLinked ? pool.filter((i) => alreadyLinked.has(keyOf(i))).length : 0;
+  const linkedWord = props.linkedWord ?? "already linked";
+  const privWord = props.privateLabel ?? "private";
   const hasDate = !missing.includes("date") && pool.length > 0;
   const hasQuality = !missing.includes("quality") && pool.length > 0;
 
@@ -140,12 +171,13 @@ export function ItemPicker(props: ItemPickerProps) {
   const optId = (n: number) => `${uid}-opt-${n}`;
   const at = Math.min(active, Math.max(shown.length - 1, 0));
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive(Math.min(at + 1, shown.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(at - 1, 0)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); arrowed.current = true; setActive(Math.min(at + 1, shown.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); arrowed.current = true; setActive(Math.max(at - 1, 0)); }
+    else if (e.key === " " && props.onOpen && arrowed.current && shown[at]) { e.preventDefault(); pick(shown[at]); }
     else if (e.key === "Home" && e.ctrlKey) { e.preventDefault(); setActive(0); }
     else if (e.key === "End" && e.ctrlKey) { e.preventDefault(); setActive(Math.max(shown.length - 1, 0)); }
     else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); confirm(); }
-    else if (e.key === "Enter") { e.preventDefault(); if (shown[at]) pick(shown[at]); }
+    else if (e.key === "Enter") { e.preventDefault(); if (shown[at]) { if (props.onOpen) props.onOpen(shown[at]); else pick(shown[at]); } }
     else if (e.key === "Escape") { e.preventDefault(); onCancel?.(); }
   };
 
@@ -156,7 +188,7 @@ export function ItemPicker(props: ItemPickerProps) {
   const tooShort = q.length < MIN_QUERY;
 
   return (
-    <section className="ip" role="dialog" aria-label={props.title ?? "Find items"} data-testid="picker" data-mode={mode} onKeyDown={(e) => { if (e.key === "Escape" && e.target !== inputRef.current) onCancel?.(); }}>
+    <section className="ip" role={props.embedded ? "region" : "dialog"} aria-label={props.title ?? "Find items"} data-testid="picker" data-mode={mode} onKeyDown={(e) => { if (e.key === "Escape" && e.target !== inputRef.current) onCancel?.(); }}>
       <header className="ip-head">
         <h2>{props.title ?? "Find items"}</h2>
         {props.subtitle && <span className="ip-meta">{props.subtitle}</span>}
@@ -176,7 +208,7 @@ export function ItemPicker(props: ItemPickerProps) {
           aria-label="Search the library"
           placeholder="Search titles, claims and topics"
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+          onChange={(e) => { arrowed.current = false; setQuery(e.target.value); setActive(0); props.onQueryChange?.(e.target.value); }}
           onKeyDown={onKey}
           data-testid="picker-q"
         />
@@ -199,7 +231,11 @@ export function ItemPicker(props: ItemPickerProps) {
           Topics: {scope.topics.join(", ")}.{missing.includes("topic") && pool.length > 0 ? " The search does not return topics yet, so this shows the whole library." : ""}
         </p>
       )}
+      {scope.kind === "document" && scope.topics.length === 0 && (
+        <p className="ip-note" data-testid="picker-scope-note">This document has no topics to narrow by yet, so this shows the whole library.</p>
+      )}
       {found.mineUnavailable && <p className="ip-note" data-testid="picker-mine-note">Your own thoughts are not searchable here yet; showing the library only.</p>}
+      {found.ownUnavailable && <p className="ip-note" data-testid="picker-own-note">Your documents could not be searched just now; showing the rest.</p>}
 
       <div className="ip-body">
         <div className="ip-filters" role="group" aria-label="Filters">
@@ -237,7 +273,7 @@ export function ItemPicker(props: ItemPickerProps) {
               {VIS_OPTS.map(([v, l]) => <Opt key={v} on={filters.visibility === v} label={l} count={bucketCount(pool, filters, ctx, "visibility", v)} onClick={() => setF({ visibility: v })} />)}
             </FilterGroup>
           )}
-          {alreadyLinked && (
+          {alreadyLinked && props.linkedWord === undefined && (
             <FilterGroup name="Already linked">
               <label className="ip-switch">
                 <input type="checkbox" checked={filters.hideLinked} onChange={(e) => setF({ hideLinked: e.target.checked })} />
@@ -245,8 +281,16 @@ export function ItemPicker(props: ItemPickerProps) {
               </label>
             </FilterGroup>
           )}
+          {alreadyLinked && props.linkedWord !== undefined && (
+            <FilterGroup name={linkedWord}>
+              <p className="ip-linked" data-testid="linked-line">
+                <span data-testid="linked-state">{filters.hideLinked ? `${linkedWord}: hidden${linkedHere ? ` (${linkedHere})` : ""}` : `${linkedWord}: shown and marked`}</span>{" "}
+                <button type="button" className="ip-btn" aria-pressed={!filters.hideLinked} data-testid="linked-toggle" onClick={() => setF({ hideLinked: !filters.hideLinked })}>{filters.hideLinked ? "show" : "hide"}</button>
+              </p>
+            </FilterGroup>
+          )}
           {missing.length > 0 && <p className="ip-note" data-testid="picker-missing">Filters by {missing.join(", ")} appear when the search returns them.</p>}
-          <button type="button" className="ip-btn" onClick={() => { setFilters(NO_FILTERS); setSort("match"); setActive(0); }} disabled={!anyFilter(filters) && sort === "match"}>Clear all filters</button>
+          <button type="button" className="ip-btn" onClick={() => { setFilters(startFilters); setSort("match"); setActive(0); }} disabled={!anyFilter(filters, startFilters) && sort === "match"}>Clear all filters</button>
         </div>
 
         <div className="ip-results">
@@ -268,15 +312,16 @@ export function ItemPicker(props: ItemPickerProps) {
               const on = sel.has(k);
               const linked = alreadyLinked?.has(k);
               return (
-                <li key={k} id={optId(idx)} role="option" aria-selected={on} className={"ip-row" + (on ? " sel" : "") + (idx === at ? " act" : "")} data-key={k} onClick={() => { pick(i); setActive(idx); inputRef.current?.focus(); }}>
+                <li key={k} id={optId(idx)} role="option" aria-selected={on} className={"ip-row" + (on ? " sel" : "") + (idx === at ? " act" : "")} data-key={k} onClick={() => { pick(i); setActive(idx); inputRef.current?.focus(); }}
+                  onDoubleClick={props.onOpen ? () => props.onOpen!(i) : undefined}>
                   <span className={"ip-cb" + (mode === "single" ? " radio" : "")} aria-hidden="true">{on ? "✓" : ""}</span>
                   <span className="ip-main">
                     <span className="ip-line">
                       <span className="ip-title">{i.title}</span>
                       <span className="ip-tag">{kindLabel(i.kind)}</span>
                       {i.type && <span className="ip-meta">{i.type}</span>}
-                      <PrivateTag item={i} testId="private-tag" />
-                      {linked && <span className="ip-tag linked">already linked</span>}
+                      <PrivateTag item={i} testId="private-tag" label={privWord} />
+                      {linked && <span className="ip-tag linked">{linkedWord}</span>}
                     </span>
                     {(i.author || i.date) && <span className="ip-meta ip-blk">{[i.author, i.date?.slice(0, 10)].filter(Boolean).join(" · ")}</span>}
                     {i.topics && i.topics.length > 0 && <span className="ip-chips">{i.topics.map((t) => <span className="ip-chip" key={t}>{t}</span>)}</span>}
@@ -304,7 +349,7 @@ export function ItemPicker(props: ItemPickerProps) {
               <li key={keyOf(i)} className="ip-ti" data-key={keyOf(i)}>
                 <span className="ip-main">
                   <span className="ip-title">{i.title}</span>
-                  <span className="ip-meta ip-blk">{kindLabel(i.kind)}{i.private && " "}<PrivateTag item={i} /></span>
+                  <span className="ip-meta ip-blk">{kindLabel(i.kind)}{i.private && " "}<PrivateTag item={i} label={privWord} /></span>
                 </span>
                 <button type="button" className="ip-btn" aria-label={`Remove ${i.title}`} onClick={() => remove(keyOf(i))}>{"×"}</button>
               </li>
@@ -315,8 +360,9 @@ export function ItemPicker(props: ItemPickerProps) {
       </div>
 
       <footer className="ip-foot">
-        <span className="ip-meta ip-kbd">Up/Down move &middot; Enter picks &middot; Ctrl+Enter confirms &middot; Esc cancels</span>
+        <span className="ip-meta ip-kbd" data-testid="picker-keys">{props.keysHint ?? "Up/Down move \u00b7 Enter picks \u00b7 Ctrl+Enter confirms \u00b7 Esc cancels"}</span>
         {onCancel && <button type="button" className="ip-btn" onClick={onCancel}>Cancel</button>}
+        {props.footerExtra?.(chosen)}
         <button type="button" className="ip-btn pri" disabled={n === 0} onClick={confirm} data-testid="picker-ok">{label}</button>
       </footer>
     </section>

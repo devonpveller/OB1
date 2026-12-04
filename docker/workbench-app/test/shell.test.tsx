@@ -141,7 +141,7 @@ describe("Ctrl+K (acceptance 3)", () => {
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
       const dlg = screen.getByRole("dialog", { name: "Search" });
       expect(dlg.getAttribute("aria-modal")).toBe("true");
-      expect(within(dlg).queryAllByRole("listitem")).toHaveLength(0);
+      expect(within(dlg).queryAllByRole("option")).toHaveLength(0); // nothing typed yet: no result rows
       fireEvent.keyDown(dlg, { key: "Escape" });
       expect(screen.queryByRole("dialog")).toBeNull();
     });
@@ -152,7 +152,7 @@ describe("Ctrl+K (acceptance 3)", () => {
     box.focus();
     fireEvent.click(box);
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByTestId("search-close"));
+    expect(document.activeElement).toBe(screen.getByTestId("picker-q")); // rwr-search: focus goes to the search box
     fireEvent.click(screen.getByTestId("search-close"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(box);
@@ -165,6 +165,7 @@ describe("Ctrl+K (acceptance 3)", () => {
     render(<App load={load()} />);
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const close = screen.getByTestId("search-close");
+    (document.activeElement as HTMLElement | null)?.blur(); // focus fell out (a click on its own text): Tab brings it back to the first control
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Tab" });
     expect(document.activeElement).toBe(close);
   });

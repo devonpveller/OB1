@@ -53,8 +53,9 @@ export type Filters = {
 };
 export const NO_FILTERS: Filters = { kinds: [], types: [], states: [], topics: [], date: "any", quality: "any", visibility: "all", hideLinked: false };
 
-export function anyFilter(f: Filters): boolean {
-  return f.kinds.length > 0 || f.types.length > 0 || f.states.length > 0 || f.topics.length > 0 || f.date !== "any" || f.quality !== "any" || f.visibility !== "all" || f.hideLinked;
+// `base` is the filter set the screen starts from (the overlay starts with what the person already holds hidden): a filter is "on" when it differs from it
+export function anyFilter(f: Filters, base: Filters = NO_FILTERS): boolean {
+  return f.kinds.length > 0 || f.types.length > 0 || f.states.length > 0 || f.topics.length > 0 || f.date !== "any" || f.quality !== "any" || f.visibility !== "all" || f.hideLinked !== base.hideLinked;
 }
 
 export type Ctx = { now: number; linked?: ReadonlySet<string> };
@@ -94,6 +95,10 @@ function passes(i: PickerItem, f: Filters, c: Ctx, skip?: FacetKey): boolean {
 
 // The scope's own narrowing, only where the result carries topics (the back end cannot narrow by topic yet).
 export function inScope(i: PickerItem, scope: PickerScope): boolean {
+  // rwr-search acceptance 3: a thought (always private to its owner) belongs to the "library and my thoughts" scope ONLY. The search
+  // hook asks for thoughts only in that scope, but its previous answer is still held while a new one is awaited after a scope change,
+  // so this is the rule that keeps a thought out of every other scope at every moment, not just once the new answer lands.
+  if (i.kind === "thought") return scope.kind === "library+mine";
   if (scope.kind !== "document" || scope.topics.length === 0) return true;
   if (!i.topics || i.topics.length === 0) return true; // no topic data: not dropped (degrades to the library)
   const want = scope.topics.map((t) => t.toLowerCase());
