@@ -1,31 +1,35 @@
-# STATUS: adapted from run-saved-tests.ps1 for rwr-data-export (slot 793).
 # run-data-export-tests.ps1 - the disposable lab run for the research workbench redesign item rwr-data-export: "export everything that is
-# mine as a zip" (data_export_jobs / data_export_files, slot 793) as TWO users with a planted marker in every kind, against a real workbench and database.
+# mine as a zip" (data_export_jobs / data_export_files, slot 793) as TWO users with a planted marker in every kind, against a real
+# workbench and database.
 #
-#   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-data-export-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red] [-BaseSha <sha>]
+#   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-data-export-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red] [-NoSweep]
+#     [-Landing] [-Sweep] [-Mutant] [-WbMount 'src/<path>=<host file>'] [-SkipGate] [-NoReuse] [-NoDbTemplate]
 #
-# -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16);
-# -Evidence must be absent or empty. -Red runs THIS tree's data-export integration test against a workbench built from
-# -BaseSha (the OB1 pin before rwr-data-export): every case that reads the routes must FAIL there (the chain is this tree's, so the
-# tables exist; the base workbench has no routes over them; E10 and E11 read only the database grants and the function).
-# -Prebuilt uses images already built under this run's :wt-<id> tags (so a plane lease is held only while the lab
-# runs): openbrain-workbench:wt-<id> (or -base with -Red) and its -test tag. Removed at the end unless -KeepImages.
+# THROUGHPUT (rw-lab-throughput, lab-throughput.ps1): the isolation sweep runs once per LANDING - developer, mutant and red runs skip it by
+# default and say so; -Landing always sweeps and refuses -NoSweep; -Sweep opts a developer run in. Images are tagged by OB1 tree + build
+# args and reused by the next run on the same tree; the database is cloned from a template of the same chain at the same pin; builds hold
+# one slot of the harness 'build' lease class.
 #
-# LAB DOCKER SHIM (as run-room-tests.ps1): every docker call goes through Lab-Docker, which REFUSES a published
-# port, a network other than this run's, a network create that is not --internal on the pinned subnet, a macvlan /
-# ipvlan driver, any 192.168.x address, any ai-stack_* / open-brain_* name, any :local image, docker compose, and a
-# build tag that is not :wt-<id>[-suffix]. Everything is labelled ai-stack.harness.owner=<Id> and removed at the
-# end; the run checks nothing labelled <Id> is left and no :local image changed.
+# -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16); -Evidence must be absent or
+# empty. -Red runs THIS tree's integration test against a workbench built from -BaseSha (the OB1 pin before rwr-data-export): every case
+# that reads the routes must FAIL there (the chain is this tree's, so the tables exist; the base workbench has no routes over them; E10 and
+# E11 read only the database grants and the function).
+#
+# LAB DOCKER SHIM (as run-workspace-tests.ps1): every docker call goes through Lab-Docker, which REFUSES a published port, a network other
+# than this run's, a network create that is not --internal on the pinned subnet, a macvlan / ipvlan driver, any 192.168.x address, any
+# ai-stack_* / open-brain_* name, any :local image, docker compose, and a build tag that is not :wt-<id>[-suffix]. Everything is labelled
+# ai-stack.harness.owner=<Id> and removed at the end; the run checks nothing labelled <Id> is left and no :local image changed.
 #
 # What it does:
 #   1. stages the REAL initdb chain from docker-compose.yml (the 793 data-export slot included)
-#   2. one internal network on the pinned /25; 3. builds openbrain-workbench:wt-<id> (its build test gate runs
-#      src/contracts/ incl. data_export_test.ts) and its test stage
-#   4. the lab: database (chain + fixtures.sql; the workbench as ob_app_memory, non-superuser), stub embedder, stub
-#      research service, PostgREST + the OB1 rest Caddy, ONE workbench with WORKSPACE_IDENTITY_HEADER=X-Test-Sub
+#   2. one internal network on the pinned /25; 3. builds openbrain-workbench:wt-<id> (its build test gate runs src/contracts/ incl.
+#      data_export_test.ts) and its test stage (and the viewer, for the sweep)
+#   4. the lab: database (chain + fixtures.sql; the workbench as ob_workbench, non-superuser), stub embedder, stub research service,
+#      PostgREST + the OB1 rest Caddy, ONE workbench with WORKSPACE_IDENTITY_HEADER=X-Test-Sub, a vault
 #   5a. the data-export integration test (src/contracts/data_export_integration_test.ts: E1-E12)
-#   5b. the migration round trip: forward x2 (idempotent), revert, the schema is back to its pre-data-export dump, forward
-#       again; the schema dump after the second forward equals the first; revert.sql carries no other object
+#   5d. the sign-in probes P0-P5 (src/contracts/data_export_signin_test.ts): forward-auth, an admin who is not the owner, act-as, spoofed headers
+#   5b. the migration round trip: forward x2 (idempotent), revert x2, the schema is back to its pre-data-export dump, forward again
+#   5c. Dredd over the data-export routes; 5e. the route-wide isolation sweep (-Sweep / -Landing)
 #   6. the evidence gate, then teardown and the leftover checks
 # It never touches the live stack. Exit 0 = every check passed (with -Red: every case FAILED).
 param(
@@ -38,7 +42,15 @@ param(
   [string]$BaseSha = '412d8766',
   [switch]$Red,
   [switch]$Prebuilt,
-  [switch]$KeepImages
+  [switch]$NoSweep,
+  [switch]$KeepImages,
+  [switch]$Landing,
+  [switch]$Sweep,
+  [switch]$Mutant,
+  [string[]]$WbMount = @(),
+  [switch]$SkipGate,
+  [switch]$NoReuse,
+  [switch]$NoDbTemplate
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -47,6 +59,11 @@ $w = Test-HarnessSubnet $Subnet
 if ($w) { Write-Host "REFUSED: $w"; exit 2 }
 $subnets = Split-HarnessSubnet $Subnet
 if ($Evidence -and (Test-Path $Evidence) -and @(Get-ChildItem -Force $Evidence).Count) { Write-Host "REFUSED: -Evidence $Evidence is not empty"; exit 2 }
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
+$run = Resolve-LabRun -Red $Red -Landing $Landing -NoSweep $NoSweep -Sweep $Sweep -Mutant $Mutant -WbMount $WbMount -SkipGate $SkipGate -Prebuilt $Prebuilt
+if ($run.refused) { Write-Host "REFUSED: $($run.refused)"; exit 2 }
+if ($Prebuilt -and $SkipGate) { Write-Host 'REFUSED: -SkipGate builds an image; -Prebuilt uses images already built'; exit 2 }
+$NoSweep = -not $run.sweep
 
 $label = "ai-stack.harness.owner=$Id"
 $ct = $PSScriptRoot
@@ -58,7 +75,9 @@ $short = ($Id -replace '^wt-', '')
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
 $P = "rwdx-$rand"
 $net = "$P-net"
-$wbTag = "openbrain-workbench:wt-$short"; $wbTestTag = "openbrain-workbench:wt-$short-test"
+$wbTag = "openbrain-workbench:wt-$short"; $wbTestTag = "openbrain-workbench:wt-$short-test"; $viewerTag = "openbrain-wiki-viewer:wt-$short"
+$mount = Get-LabWbMountArgs $WbMount $wb
+if ($mount.refused) { Write-Host "REFUSED: $($mount.refused)"; exit 2 }
 if ($Red) { $wbTag = "openbrain-workbench:wt-$short-base" }
 $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
@@ -108,7 +127,7 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   if ($a.Count -and $a[0] -eq 'build') {
     for ($i = 0; $i -lt $a.Count; $i++) {
-      if ($a[$i] -eq '-t' -and $a[$i + 1] -notmatch ":wt-$([regex]::Escape($short))(-[a-z0-9]+)?$") { return "a build tag that is not :wt-$short ($($a[$i + 1]))" }
+      if ($a[$i] -eq '-t' -and -not (Test-LabBuildTag $a[$i + 1] $short)) { return "a build tag that is not :wt-$short or a :wt-tree- reuse tag ($($a[$i + 1]))" }
     }
   }
   return ''
@@ -131,8 +150,6 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $script:rc = $p.ExitCode
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
-# rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
-. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
 
@@ -163,6 +180,8 @@ function Wait-Http([string]$url, [int]$tries = 60) {
 
 try {
   Write-Host "== rwr-data-export lab run  owner=$Id  net=$net  red=$([bool]$Red)  evidence=$Evidence"
+  Write-Host "  $($run.note)"
+  foreach ($l in $mount.lines) { Write-Host "  $l" }
   $sha = (& git -C $ob1 rev-parse HEAD).Trim()
   Write-Host '[1] the initdb chain, from docker-compose.yml'
   $compose = Get-Content -Raw (Join-Path $dockerDir 'docker-compose.yml')
@@ -180,45 +199,38 @@ try {
 
   Write-Host '[3] images'
   if ($Prebuilt) {
-    foreach ($t in @($wbTag, $wbTestTag)) {
+    foreach ($t in @($wbTag, $wbTestTag) + $(if ($Red -or $NoSweep) { @() } else { @($viewerTag) })) {
       $null = Dk image inspect $t
       Check ($script:rc -eq 0) "prebuilt image $t is present"
       if ($script:rc -ne 0) { throw "prebuilt $t" }
       $script:made.images += $t
     }
-  } elseif ($Red) {
-    $tree = Join-Path $env:TEMP "$P-tree-$BaseSha"
-    New-Item -ItemType Directory -Force $tree | Out-Null
-    $script:made.dirs += $tree
-    $tar = Join-Path $env:TEMP "$P-$BaseSha.tar"
-    & git -C $ob1 archive --format=tar -o $tar $BaseSha
-    & tar -xf $tar -C $tree
-    Remove-Item -Force $tar
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
-    Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
-    $script:made.images += $wbTag
   } else {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb
-    $clean = ($o -replace '\x1b\[[0-9;]*m', '')
-    Save 'build-workbench.log' ((($clean -split "`n") | Where-Object { $_ -match 'flags|ok \||FAILED|passed|error' } | Select-Object -Last 120) -join "`n")
-    Check ($script:rc -eq 0) "$wbTag built at OB1 $($sha.Substring(0, 7)) (its build test gate passed, src/contracts/data_export_test.ts included)"
-    if ($script:rc -ne 0) { throw 'build workbench' }
-    $script:made.images += $wbTag
-    $gate = ([regex]'ok \| (\d+) passed \| (\d+) failed').Matches($clean)
-    if ($gate.Count) { Pass "the workbench build test gate: $($gate[$gate.Count - 1].Value)" }
+    $img = Invoke-LabWorkbenchImages -Run $run -Ob1 $ob1 -Wb $wb -Sha $sha -BaseSha $BaseSha -Short $short -Owner $Id -P $P `
+      -SkipGate $SkipGate -NoReuse $NoReuse -Viewer (-not $Red -and -not $NoSweep) -ViewerDir $viewerDir -GateNote ', src/contracts/data_export_test.ts included'
+    if (-not $img.ok) { throw 'images' }
+    $wbTag = $img.wb; $wbTestTag = $img.test; if ($img.viewer) { $viewerTag = $img.viewer }
   }
-  if (-not $Prebuilt) {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
-    Check ($script:rc -eq 0) "$wbTestTag (this tree's test stage) built"
-    $script:made.images += $wbTestTag
+  if ($Prebuilt) {
+    # rw-lab-throughput attempt 3 (test attempt 2, A6/A6b/A7): a prebuilt image is resolved to its ID once and the run uses
+    # that ID; a green run takes it only when it is this tree's full-gate image (tree label, gate markers, /app/src)
+    if ($run.mode -eq 'green' -or $run.mode -eq 'landing') { $wbTag = Assert-LabGreenImage $wbTag $run.mode $ob1 'runtime'; $wbTestTag = Assert-LabGreenImage $wbTestTag $run.mode $ob1 'test' }
+    else {
+      $wbTag = Resolve-LabImageId $wbTag; $wbTestTag = Resolve-LabImageId $wbTestTag
+      if (-not $wbTag -or -not $wbTestTag) { throw 'could not resolve the prebuilt images to image IDs' }
+    }
+    # attempt 4 (test attempt 3, X3): the prebuilt viewer is tree-bound and ID-pinned like the workbench
+    if (-not $Red -and -not $NoSweep) {
+        if ($run.mode -eq 'green' -or $run.mode -eq 'landing') { $viewerTag = Assert-LabViewerImage $viewerTag $run.mode $ob1 }
+        else { $viewerTag = Resolve-LabImageId $viewerTag; if (-not $viewerTag) { throw 'could not resolve the prebuilt viewer to an image ID' } }
+    }
   }
 
   Write-Host '[4] the lab'
   $db = "$P-db"
-  if (-not (Run-Detached $db @('--network-alias', 'openbrain-db', '-e', "POSTGRES_PASSWORD=$pw", '-e', 'POSTGRES_DB=openbrain', '-v', "${stage}:/docker-entrypoint-initdb.d:ro", $PgImage))) { throw 'db' }
-  for ($i = 0; $i -lt 150; $i++) { if ((Dk logs $db) -match 'PostgreSQL init process complete') { break }; Start-Sleep -Seconds 2 }
-  for ($i = 0; $i -lt 60; $i++) { $null = Dk exec $db pg_isready -h 127.0.0.1 -U postgres -d openbrain; if ($script:rc -eq 0) { break }; Start-Sleep -Seconds 2 }
-  $logs = Dk logs $db
+  $dbStart = Start-LabDb -Name $db -PgImage $PgImage -Stage $stage -Pin $sha -Pw $pw -Extra @('--network-alias', 'openbrain-db') -NoTemplate $NoDbTemplate -LabVol "$P-dbvol"
+  if (-not $dbStart.ok) { throw 'db' }
+  $logs = $dbStart.logs
   Check ($logs -match 'PostgreSQL init process complete') 'the database ran the initdb chain'
   $errs = @(($logs -split "`n") | Where-Object { $_ -match 'ERROR:' })
   Check ($errs.Count -eq 0) "initdb logged no ERROR ($($errs.Count))"
@@ -229,11 +241,14 @@ try {
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role)'
   . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbDb = Use-ObWorkbenchRole $appPw # rw-owner-private-view: the workbench's own role (live compose DB_USER: ob_workbench)
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${db}:/tmp/fixtures.sql"
-  # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped; the LAB switches 470's guards off around this load only
+  # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the LAB switches 470's guards off
+  # around this load only and on again right after (the migration has no escape hatch)
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
   $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures.sql
   Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'fixtures applied'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
+  $stampState = "$(Dk exec $db psql -U postgres -d openbrain -X -A -t -c "SELECT CASE WHEN to_regclass('public.inlet_connections') IS NULL THEN 'absent' WHEN (SELECT count(*) FROM pg_trigger WHERE tgname IN ('trg_inlet_stamp_thoughts', 'trg_inlet_stamp_sources') AND tgenabled = 'A') = 2 THEN 'on' ELSE 'off' END")".Trim()
+  Check ($stampState -eq 'on' -or ($stampState -eq 'absent' -and @($chain | Where-Object { $_[1] -eq '470-init-inlet-stamp.sql' }).Count -eq 0)) "rw-inlet-stamp: slot 470's guards are PRESENT and ALWAYS-enabled again after the fixture load ($stampState; absent passes only on a chain without slot 470)"
 
   $ctMount = "${ct}:/ct:ro"
   $null = Run-Detached "$P-embed" @('--network-alias', 'stub-embed', '-v', $ctMount, '--entrypoint', 'deno', $wbTestTag, 'run', '--allow-net', '/ct/stub-embed.ts')
@@ -242,14 +257,21 @@ try {
   $null = Run-Detached "$P-postgrest" @('--network-alias', 'openbrain-postgrest', '-e', "PGRST_DB_URI=postgres://postgres:$pw@openbrain-db:5432/openbrain",
       '-e', 'PGRST_DB_SCHEMAS=public', '-e', 'PGRST_DB_ANON_ROLE=service_role', '-e', 'PGRST_DB_POOL=4', '-e', 'PGRST_SERVER_PORT=3000', $PgrstImage)
   $null = Run-Detached "$P-rest" @('--network-alias', 'openbrain-rest', '-v', "$(Join-Path $dockerDir 'Caddyfile'):/etc/caddy/Caddyfile:ro", $CaddyImage)
+  if (-not $Red -and -not $NoSweep) {
+    $null = Run-Detached "$P-viewer" @('--network-alias', 'openbrain-wiki-viewer', '-e', 'OPEN_BRAIN_URL=http://openbrain-rest', '-e', 'WIKI_NAV_MIN_ROWS=0',
+        '-e', 'WIKI_BUILDER=0', '-e', 'WIKI_DB_TCP=openbrain-db:5432', '-e', 'WIKI_DB_PROBE_MS=1000', '-e', 'WIKI_RECONCILE_INTERVAL_MS=5000',
+        '-e', 'NODE_OPTIONS=--max-old-space-size=2048', '-e', 'WORKBENCH_URL=http://openbrain-workbench:8000', '-e', "WORKBENCH_KEY=$key",
+        '-e', "WIKI_VIEWER_ALLOWED_HOSTS=$P-viewer", '-v', "${vault}:/wiki:ro", $viewerTag)
+  }
   $wbArgs = @('-e', 'PORT=8000', '-e', "WORKBENCH_KEY=$key",
       '-e', "DB_HOST=$db", '-e', "DB_USER=$($wbDb.role)", '-e', "DB_PASSWORD=$($wbDb.pw)", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
       '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki',
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub',
-      '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+      '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro") + $mount.args
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
-  Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (DB role $($wbDb.role))"
+  Check (Wait-Http "http://$P-wb:8000/health" 90) 'the workbench is up'
+  if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
   Write-Host '[5a] the data-export integration test (E1-E12)'
   $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
@@ -358,12 +380,36 @@ try {
     # 4 operations; GET by id and GET file are skipped by the hooks (EXPORT_BY_ID); the list (200) and the ask (202) must PASS
     Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $flagNames.Count -ge 4 -and [int]$dm.Groups[1].Value -eq 2) "Dredd over the data-export routes: $($dm.Value) (data-export transactions: $($flagNames.Count), only those were run; by-id GET and the file are skipped by the hooks)"
   }
+  if (-not $Red -and -not $NoSweep) {
+    foreach ($walk in @('on', 'off')) {
+      if ($walk -eq 'off') {
+        $null = Dk rm -f "$P-wb"
+        $restart = @('--network-alias', 'openbrain-workbench') + $wbArgs + @('-e', 'WORKSPACE_RESPONSE_WALK=off', $wbTag)
+        $null = Dk run -d --name "$P-wb" --label $label --network $net @restart
+        Check (($script:rc -eq 0) -and (Wait-Http "http://$P-wb:8000/health" 90)) 'the workbench restarted with the response walk off'
+      }
+      Write-Host "[5e] the route-wide isolation sweep (as user A, every registered route - the new ones included - both doors; B's data planted; response walk $walk)"
+      $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${vault}:/vault",
+        '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro",
+        '-e', "SWEEP_BASE=http://$P-wb:8000", '-e', "SWEEP_VIEWER=http://$P-viewer:8080", '-e', "DOCS_TEST_KEY=$key", '-e', 'DOCS_TEST_VAULT=/vault',
+        '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+        '-e', "DB_HOST=$db", '-e', 'DB_USER=postgres', '-e', "DB_PASSWORD=$pw", '-e', 'WIKI_GIT_DIR=/vault', '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
+        $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', '--allow-run', 'src/documents/isolation_sweep_test.ts')
+      $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+      Save "isolation-sweep-walk-$walk.log" ((($clean -split "`n") | Where-Object { $_ -match '^sweep:|HIT |\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:' }) -join "`n")
+      foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^sweep:|HIT ' } | Select-Object -First 60) { Write-Host "    $l" }
+      $sw = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+      Check ($sw.Success -and $sw.Groups[1].Value -eq 'ok' -and [int]$sw.Groups[3].Value -eq 0 -and $clean -match 'sweep: \d+ routes') "the two-user isolation sweep, response walk $walk ($($sw.Value))"
+      if (-not $sw.Success -or $sw.Groups[1].Value -ne 'ok') { Save "isolation-sweep-walk-$walk-tail.log" (($clean -split "`n" | Select-Object -Last 40) -join "`n") }
+    }
+  }
   Save 'workbench.log' (Dk logs --tail 120 "$P-wb")
 } catch {
   Fail "the run stopped: $_"
 } finally {
   Write-Host '[6] teardown'
   foreach ($c in $script:made.containers) { $null = Dk rm -f -v $c }
+  if ($script:made.ContainsKey('vols')) { foreach ($v in $script:made.vols) { $null = Dk volume rm -f $v } }
   if ($script:made.net) { $null = Dk network rm $net }
   if (-not $KeepImages) { foreach ($i in $script:made.images) { $null = Dk rmi -f $i } }
   $left = (Dk ps -a --filter "label=$label" --format '{{.Names}}' | Out-String).Trim()
