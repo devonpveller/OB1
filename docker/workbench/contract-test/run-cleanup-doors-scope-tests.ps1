@@ -23,6 +23,7 @@ param(
   [switch]$Red,
   [string]$RedCases = '',
   [switch]$Dev,
+  [switch]$Quick,   # the full run with the workbench build's test gate SKIPPED (a development shortcut; the gate is the build's own unit tests)
   [string]$Mutants = '',
   [switch]$SkipSweep,
   [switch]$KeepImages
@@ -219,7 +220,8 @@ try {
       Check ($script:rc -eq 0) "$viewerTag built (DEV)"
     }
   } else {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb; Save 'build-workbench.log' ($o -split "`n" | Select-Object -Last 60 | Out-String)
+    $gateArg = if ($Quick) { @('--build-arg', 'WORKBENCH_TEST_GATE=skipped') } else { @() }
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @gateArg -t $wbTag $wb; Save 'build-workbench.log' ($o -split "`n" | Select-Object -Last 60 | Out-String)
     Check ($script:rc -eq 0) "$wbTag built at OB1 $($sha.Substring(0, 7)) (its test gate passed: src/contracts/ incl. every unit test)"
     if ($script:rc -ne 0) { throw 'build workbench' }
     $script:made.images += $wbTag
@@ -228,7 +230,7 @@ try {
     Check ($script:rc -eq 0) "$viewerTag built (its build gate: the renderer's node tests)"
     if ($script:rc -ne 0) { throw 'build viewer' }
     $script:made.images += $viewerTag
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 30 | Out-String)
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @gateArg --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 30 | Out-String)
     Check ($script:rc -eq 0) "$wbTestTag (the test stage of THIS tree) built"
     $script:made.images += $wbTestTag
   }
