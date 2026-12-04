@@ -35,6 +35,7 @@ import * as cl from "./repo/cleanup.ts";
 import * as lc from "./repo/lifecycle.ts";
 import * as src from "./repo/sources.ts";
 import * as kn from "./repo/knowledge.ts";
+import * as refs from "./repo/references.ts";
 import * as lcl from "./logic/cleanup.ts";
 import type { Identity } from "../middleware/identity.ts";
 
@@ -113,28 +114,46 @@ function uid(label: string): string {
   return `d00c5c0e-${s.slice(0, 4)}-4${s.slice(4, 7)}-8${s.slice(7, 10)}-${s.slice(10, 22)}`;
 }
 const FIXED = /d00c5c0e-/;
-// timestamps and database-generated ids are the only things two worlds may differ in
+// What the two worlds legitimately differ in, and ONLY that: (1) database-generated ids (a uuid that is not one of the deterministic
+// d00c5c0e-... ids; the sequence id of a stored trail_event row, which the null world's extra settle event shifts), and (2) the wall clock
+// of the lab run itself (a timestamp at or after RUN_START: a cleanup action's, an admission attempt's, a tombstone's). Every stored time of
+// the BUILD is made deterministic by restamp() (a fixed clock, the same in both worlds), so unlinked_at, suppressed_at, event times and the
+// read-time 'unlinked' entry are compared EXACTLY; the trail_event kind is compared too.
+const RUN_START = Date.now() - 60_000;
 function norm(v: unknown): string {
-  return JSON.stringify(v, (_k, x) => x === undefined ? null : x)
-    .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?/g, "<ts>")
+  const stripped = JSON.parse(JSON.stringify(v, (_k, x) => x === undefined ? null : x), (_k, x) => {
+    if (x && typeof x === "object" && !Array.isArray(x) && x.kind === "trail_event" && typeof x.ref === "string") return { ...x, ref: "<te-id>" };
+    return x;
+  });
+  return JSON.stringify(stripped)
+    .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?/g, (m) => {
+      const t = Date.parse(m.includes("T") ? m : m.replace(" ", "T"));
+      return Number.isFinite(t) && t >= RUN_START ? "<run-clock>" : m;
+    })
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (m) => FIXED.test(m) ? m : "<gen>");
 }
-
-// The ONE thing the two worlds legitimately differ in: the 'unlinked' trail event. The null world's settle wrote it when the last
-// holder went; here B still holds the source, so nothing unlinked it for real. trail_event is a shared, non-blocking kind
-// (registry: blocks_erase false), so it is left out of the comparison of rows and dependence reads (residual R2, findings).
-function nx(v: any): string {
-  const o: any = { ...v };
-  if (o.counts && o.counts.trail_event) {
-    if (typeof o.total === "number") o.total -= o.counts.trail_event;
-    o.counts = { ...o.counts, trail_event: 0 };
+const nx = norm;
+const globalNorm = norm;
+// The build's wall clock, made deterministic: every trail event of the source gets a fixed time (events of ONE transaction - one created_at -
+// keep ONE time), retraction_committed_at is the suppressed event's, and in a world that really unlinked (the null world) unlinked_at is the
+// 'unlinked' event's. The same call in both worlds, so the same times.
+async function restamp(w: World, S: string) {
+  const ev = await w.sql<{ id: string; kind: string; created_at: Date }>(`SELECT id::text, kind, created_at FROM public.source_trail_events WHERE source_id = $1 ORDER BY id`, [S]);
+  const groups: number[] = [];
+  const at = (d: Date) => {
+    let i = groups.indexOf(d.getTime());
+    if (i < 0) groups.push(d.getTime()), i = groups.length - 1;
+    return new Date(Date.UTC(2026, 3, 1, 0, 0, 0) + (i + 1) * 3600_000).toISOString();
+  };
+  let suppressed: string | null = null, unlinked: string | null = null;
+  for (const e of ev) {
+    const t = at(e.created_at);
+    await w.sql(`UPDATE public.source_trail_events SET created_at = $2::timestamptz WHERE id = $1::bigint`, [e.id, t]);
+    if (e.kind === "suppressed") suppressed = t;
+    if (e.kind === "unlinked") unlinked = t;
   }
-  if (Array.isArray(o.connections)) {
-    const dropped = o.connections.filter((c: any) => c.kind === "trail_event").length;
-    o.connections = o.connections.filter((c: any) => c.kind !== "trail_event");
-    if (typeof o.total === "number" && !o.counts) o.total -= dropped;
-  }
-  return norm(o);
+  if (suppressed) await w.sql(`UPDATE public.sources SET retraction_committed_at = $2::timestamptz, retracted_at = $2::timestamptz WHERE id = $1`, [S, suppressed]);
+  if (unlinked) await w.sql(`UPDATE public.sources SET unlinked_at = $2::timestamptz WHERE id = $1`, [S, unlinked]);
 }
 
 // ---- planting: the shapes production writes ----
@@ -222,6 +241,7 @@ async function plant(w: World, p: Plan, withB: boolean): Promise<Planted> {
   // B's work is planted BEFORE the suppress, so the settle sees it exactly as it would have in production
   if (withB && p.b) await plantB(w, p, S, out);
   await lc.suppress(w.db, S, "dscope", null, {});
+  await restamp(w, S);
   return out;
 }
 async function plantB(w: World, p: Plan, S: string, out: Planted) {
@@ -327,6 +347,8 @@ const CASES: Record<string, Plan> = {
   "onlyb-lead": { tag: "onlyb-lead", shared: false, a: false, b: { sessions: 0, docs: 0, kinds: ["lead"] } },
   // A's own link and a shared chunk, plus B's: the refusal is the real scoped one (what the null world answers)
   "mixed": { tag: "mixed", shared: true, a: true, b: { sessions: 1, kinds: ["session", "doc"] } },
+  // P3a: a shared chunk holds it at suppress; A's sever later frees it for A (only B's session remains)
+  p3a: { tag: "p3a", shared: true, a: false, b: { sessions: 1, kinds: ["session"] } },
   "plain": { tag: "plain", shared: true, a: true, b: false },
   // a source held by a session linked ONLY by the dead research_jobs.session_id: no one's
   "dead": { tag: "dead", shared: false, a: false, b: false, dead: true },
@@ -610,7 +632,7 @@ T("H the HTTP doors answer A and a service caller as the null workbench does: li
     assertEquals(l1.status, 200, l1.text);
     const pick = (j: any, ids: string[]) => j.sources.filter((s: any) => ids.includes(s.id));
     const ids = ["read", "mixed", "onlyb-1", "onlyb-3k", "plain"];
-    assertEquals(norm(pick(l1.json, ids.map((k) => pl(k).S)).map((x: any) => JSON.parse(nx(x)))), norm(pick(l2.json, ids.map((k) => pl(k, W2!).S)).map((x: any) => JSON.parse(nx(x)))), `${who}: GET cleanup/sources`);
+    assertEquals(norm(pick(l1.json, ids.map((k) => pl(k).S))), norm(pick(l2.json, ids.map((k) => pl(k, W2!).S))), `${who}: GET cleanup/sources`);
     const d1 = await http(W1!, who, "GET", `${C}/sources/${p.S}/dependence`), d2 = await http(W2!, who, "GET", `${C}/sources/${n.S}/dependence`);
     assertEquals(d1.status, 200, d1.text);
     assertEquals(nx(d1.json), nx(d2.json), `${who}: GET dependence`);
@@ -671,6 +693,114 @@ T("H B signed in directly reads its own work through the doors", async () => {
   for (const k of ["report_session", "report_citation", "document_link", "reference_record", "found_via_lead"]) assert((kinds[k] ?? 0) >= 1, `B (HTTP) does not see its own ${k}: ${d.text}`);
   const t = await http(W1!, "B", "GET", `${C}/tombstones/${tid("TB")}`);
   assert(t.text.includes(uid("tomb/b-sess")), "B reads its own attempts");
+});
+
+// ============================== R2: ONE derived state on every read door (operator option A) ==============================
+// every door a caller reads a source through, in one object (the doors the null world's database answers through)
+async function doors(w: World, c: Caller, S: string) {
+  const row = await rowOf(w, c, S);
+  const dep = await depOf(w, c, S);
+  const tr = (await kn.trail(w.db, S, 100, null, c.who, c.claimOwner)).entries as any[];
+  const ref: any = await refs.referenceById(w.db, S, { version: null, evidenceOnly: false, visible: new Set(), filter: null, who: { sub: c.who.sub, key: c.who.key }, claimOwner: c.claimOwner });
+  return {
+    row, dep, ref: { state: ref.state, lifecycle: ref.lifecycle, state_detail: ref.state_detail },
+    // the trail as the caller reads it: time order, then kind (events of one transaction share their time)
+    trail: tr.map((e) => ({ kind: e.kind, state: e.state, lifecycle: e.lifecycle, at: e.at, context: e.context }))
+      .sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime() || x.kind.localeCompare(y.kind)),
+  };
+}
+// exact: the null world's answer on every door, derived unlinked_at and the read-time 'unlinked' entry included
+// KNOWN, REPORTED (findings F-score): suppress() snapshots score_at_removal as the mean over EVERY claim the source grounds, a private claim
+// included, and that stored snapshot is read back by the trail's context and the reference door's state_detail. The onlyb-claim case alone
+// therefore differs in that one number; it is masked there (nothing else is) and the difference is a follow-up card, not hidden.
+const SCORE = /"score_at_removal":\{"value":[^,}]*/g;
+async function assertSameDoors(c: Caller, a: string, n: string, what: string) {
+  const d1 = await doors(W1!, c, a), d2 = await doors(W2!, c, n);
+  const norm = what === "onlyb-claim" ? (v: unknown) => globalNorm(v).replace(SCORE, '"score_at_removal":{"value":"<score>"') : globalNorm;
+  assertEquals(norm(d1.row), norm(d2.row), `${c.name} ${what}: listing row`);
+  assertEquals(norm(d1.dep), norm(d2.dep), `${c.name} ${what}: dependence (trail_event rows included)`);
+  assertEquals(norm(d1.trail), norm(d2.trail), `${c.name} ${what}: GET trail (the 'unlinked' entry, its time and position)`);
+  assertEquals(norm(d1.ref), norm(d2.ref), `${c.name} ${what}: GET references/{id}`);
+  return d1;
+}
+const stampOf = (d: any) => new Date(d).getTime();
+
+for (const c of NON_OWNERS) {
+  T(`R2 ${c.name}: Case A (freed at suppress) - listing, dependence, trail and references answer exactly as the null world, unlinked_at and the 'unlinked' entry included`, async () => {
+    for (const k of ["onlyb-1", "onlyb-5", "onlyb-3k", "onlyb-doc", "onlyb-claim", "onlyb-lead"]) {
+      const d = await assertSameDoors(c, pl(k).S, pl(k, W2!).S, k);
+      assertEquals([d.row.lifecycle, d.dep.lifecycle, d.ref.lifecycle], ["unlinked", "unlinked", "unlinked"], `${c.name} ${k}`);
+      const un = d.trail.filter((e: any) => e.kind === "unlinked");
+      assertEquals(un.length, 1, `${c.name} ${k}: one read-time 'unlinked' entry`);
+      assertEquals(stampOf(un[0].at), stampOf(d.row.unlinked_at), `${c.name} ${k}: the entry's time is the row's unlinked_at`);
+      assertEquals(await unlinkedAt(W1!, pl(k).S), null, "nothing was written: the real unlinked_at stays NULL");
+    }
+  });
+}
+
+T("R2 Case B (freed by a recorded sever): A severs the last visible link; every door answers as the null world (P3a: unlinked_at is the sever's time, not suppressed_at)", async () => {
+  const p = pl("p3a"), n = pl("p3a", W2!);
+  for (const w of worlds) {
+    const S = w === W1 ? p.S : n.S;
+    await cl.severFor(w.db, w.reg, CALL.A.who, S, { all: true }, CALL.A.claimOwner);
+    await restamp(w, S);
+  }
+  for (const c of NON_OWNERS) {
+    const d = await assertSameDoors(c, p.S, n.S, "p3a");
+    assertEquals(d.row.lifecycle, "unlinked");
+    assertNotEquals(stampOf(d.row.unlinked_at), stampOf(d.row.suppressed_at), "P3a: unlinked_at is the later sever's time, not suppressed_at");
+  }
+  assertEquals(await unlinkedAt(W1!, p.S), null, "B still holds it: the real unlinked_at is not set");
+});
+
+// Cases C-E (accepted residual R2): the null world may differ, so these assert only that EVERY door AGREES with the others
+async function consistent(c: Caller, S: string, what: string) {
+  const d = await doors(W1!, c, S);
+  assertEquals([d.row.lifecycle, d.dep.lifecycle, d.ref.lifecycle], ["unlinked", "unlinked", "unlinked"], `${what}: lifecycle on listing, dependence, references`);
+  const un = d.trail.filter((e: any) => e.kind === "unlinked");
+  assertEquals(un.length, 1, `${what}: one read-time 'unlinked' trail entry`);
+  const depUn = d.dep.connections.filter((x: any) => x.kind === "trail_event" && x.detail.kind === "unlinked");
+  assertEquals(depUn.length, 1, `${what}: dependence carries the same read-time 'unlinked' event`);
+  assertEquals(stampOf(depUn[0].detail.at), stampOf(d.row.unlinked_at), `${what}: dependence event time = listing unlinked_at`);
+  assertEquals(stampOf(un[0].at), stampOf(d.row.unlinked_at), `${what}: trail entry time = listing unlinked_at`);
+  const events = (await W1!.sql<{ at: Date }>(`SELECT max(created_at) AS at FROM public.source_trail_events WHERE source_id = $1 AND kind IN ('suppressed', 'severed')`, [S]))[0].at;
+  assertEquals(stampOf(d.row.unlinked_at), events.getTime(), `${what}: unlinked_at is the latest suppressed/severed event`);
+  assertEquals(d.row.erase_allowed, true);
+  assert(d.trail.filter((e: any) => e.kind === "suppressed").every((e: any) => e.state === "unlinked" && e.lifecycle === "unlinked"), `${what}: the trail's suppressed entry reads unlinked`);
+}
+async function caseSource(tag: string, withA: boolean): Promise<string> {
+  const S = await mkSource(W1!, tag, { chunk: false });
+  if (withA) await docLink(W1!, A, `a-${tag}`, S);
+  await plantB(W1!, { tag, shared: false, a: false, b: { sessions: 1, kinds: ["session"] } }, S, { S, b: {} });
+  await lc.suppress(W1!.db, S, "dscope", null, {});
+  await restamp(W1!, S);
+  return S;
+}
+T("R2 Case C (the caller's last visible link goes WITHOUT a settle: a document edit) - every door agrees", async () => {
+  const S = await caseSource("c-edit", true);
+  assertEquals((await rowOf(W1!, CALL.A, S)).lifecycle, "suppressed", "A's own document link still holds it");
+  await W1!.sql(`DELETE FROM public.user_document_listings WHERE path = $1`, [docPath(A, "a-c-edit")]);
+  await consistent(CALL.A, S, "Case C");
+});
+T("R2 Case D (a settle with no 'severed' event: a sever that matches nothing) - every door agrees", async () => {
+  const S = await caseSource("d-empty", true);
+  await W1!.sql(`DELETE FROM public.user_document_listings WHERE path = $1`, [docPath(A, "a-d-empty")]);
+  const r = await cl.severFor(W1!.db, W1!.reg, CALL.A.who, S, { all: true }, CALL.A.claimOwner).catch((e) => e);
+  void r; // unlinked for A: the sever is refused (nothing to sever) - either way no 'severed' event
+  await restamp(W1!, S);
+  assertEquals((await W1!.sql(`SELECT 1 FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [S])).length, 0);
+  await consistent(CALL.A, S, "Case D");
+});
+T("R2 Case E (another person's 'severed' events for their own invisible links exist) - every door agrees", async () => {
+  const S = await mkSource(W1!, "e-other", { chunk: false });
+  await plantB(W1!, { tag: "e-other", shared: false, a: false, b: { sessions: 2, kinds: ["session"] } }, S, { S, b: {} });
+  await lc.suppress(W1!.db, S, "dscope", null, {});
+  const bs = (await W1!.sql<{ session_id: string }>(`SELECT session_id::text FROM public.session_sources WHERE source_id = $1 ORDER BY 1`, [S]))[0].session_id;
+  await cl.severFor(W1!.db, W1!.reg, BCALL.who, S, { kind: "report_session", ref: bs }, BCALL.claimOwner);
+  await restamp(W1!, S);
+  assertEquals((await W1!.sql(`SELECT 1 FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [S])).length, 1, "B's sever left a 'severed' event");
+  await consistent(CALL.A, S, "Case E");
+  await consistent(CALL.SERVICE, S, "Case E (service)");
 });
 
 T("X POST admission's tombstone and the reference door's erased-source tombstone carry no attempt of another person's run (null-world equal)", async () => {

@@ -10,13 +10,15 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
 import { tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import {
-  adminSeesOwnerless, FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_LEAD, HIDDEN_RUN_SETS_CTE, type Viewer,
+  adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, HIDDEN_RUN_SETS_CTE, type Viewer,
 } from "../../documents/ownership.ts";
-import { ERASE_HELD_ELSEWHERE, shownLifecycle } from "../logic/cleanup.ts";
+import { ERASE_HELD_ELSEWHERE } from "../logic/cleanup.ts";
+import { type Caller, derivedUnlinked, FOREIGN_CONNECTION } from "./derived_unlinked.ts";
+export { FOREIGN_CONNECTION };
+export type { Caller };
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { ownsRef } from "./actions.ts";
-import { claimIdVisibleTo } from "./private_claims.ts";
 
 export class Conflict extends Error {
   constructor(message: string, public detail: Record<string, unknown> = {}) {
@@ -66,22 +68,6 @@ const SCOPED_DEPENDENCE = `
       OR (d.kind IN ('report_citation', 'found_via_lead') AND EXISTS (
             SELECT 1 FROM public.sources x WHERE x.id::text = d.ref AND x.metadata @> $2::jsonb))`;
 
-// FOREIGN_CONNECTION (rw-cleanup-doors-scope): the row `d` of source_dependence() is ANOTHER USER'S private work, one predicate per
-// kind. Needs the CTEs of HIDDEN_RUN_SETS_CTE(sub, key) in the same statement (hidden_sessions, hidden_reports).
-//   document_link, reference_record   FOREIGN_DOC on the document (the listing row's path / the holder's path)
-//   report_session, report_citation   the session rule (documents/ownership.ts: tied to a job and no tied job is seen by the caller)
-//   claim_edge                        the claim is private-only and not the D2 subject's (claimIdVisibleTo, rw-private-claim-d2)
-//   found_via_lead                    the lead source's finding job is another user's (FOREIGN_LEAD)
-// `sub` / `key` / `claimOwner` are bound parameters ($n). The shared kinds (chunk, citing_page, entity_grounding, trail_event)
-// are never foreign. `claimOwner` is the D2 subject, its OWN parameter: NULL = a non-owner's view (fail closed).
-export const FOREIGN_CONNECTION = (d: string, sub: string, key: string, claimOwner: string, adminSees = false) => `(
-     (${d}.kind = 'document_link' AND ${FOREIGN_DOC(`${d}.ref`, sub, key)})
-  OR (${d}.kind = 'reference_record' AND ${FOREIGN_DOC(`${d}.detail ->> 'holder_ref'`, sub, key)})
-  OR (${d}.kind = 'report_session' AND ${d}.ref::text IN (SELECT id FROM hidden_sessions))
-  OR (${d}.kind = 'report_citation' AND ${d}.ref::text IN (SELECT id FROM hidden_reports))
-  OR (${d}.kind = 'claim_edge' AND NOT ${claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)})
-  OR (${d}.kind = 'found_via_lead' AND ${FOREIGN_LEAD(`${d}.ref`, sub, key, adminSees)}))`;
-
 // A caller's view of a source's connections (rw-cleanup-doors-scope; before it this masked the other user's document links,
 // references and private claims but still COUNTED them, and listed the sessions, reports and leads of other users by their
 // real ref). A connection that is another user's private work (FOREIGN_CONNECTION) is not here at all: not listed, not counted,
@@ -100,7 +86,6 @@ const scopedDependence = (adminSees: boolean) => `
 
 // The caller of a cleanup write or read as the lifecycle code needs it: who (the identity seam's subject, its directory key and
 // admin flag) and the D2 subject (identity/private_view.ts; null for everyone who is not the owner signed in as themselves).
-export type Caller = Viewer & { admin?: boolean; impersonating?: unknown };
 export interface Scope {
   who: Caller;
   claimOwner: string | null;
@@ -133,14 +118,13 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
   const rows = who
     ? await db.query<DependenceRow>(scopedDependence(adminSeesOwnerless(who)), [id, mf, who.sub, who.key, claimOwner])
     : await db.query<DependenceRow>(INTERNAL_DEPENDENCE, [id, mf]);
+  // O2 / R2 (rw-cleanup-doors-scope, operator option A): a suppressed source held ONLY by other users' private work reads to this caller as
+  // the null world reads it - ONE derived state shared by every door (repo/derived_unlinked.ts): lifecycle unlinked and the read-time
+  // 'unlinked' trail event. Not under a filter (the filtered view cannot prove zero dependence). Nothing is written.
+  const derived = who && real === "suppressed" && mf === null ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;
+  if (derived) rows.push(derived.dependenceRow);
   const agg = aggregateDependence(rows, defs);
-  // O2 (rw-cleanup-doors-scope): a suppressed source held ONLY by other users' private work reads to this caller as the
-  // source reads when that work does not exist - unlinked - with the real unlinked_at kept internal. Not under a filter (the
-  // filtered view cannot prove zero dependence), not for a source nothing holds (that is suppressed in both worlds).
-  const global = who && real === "suppressed" && mf === null && agg.blocking === 0
-    ? (await db.query<{ n: number }>(`SELECT public.source_blocking_dependence($1) AS n`, [id]))[0].n
-    : 0;
-  const lifecycle = real === null ? null : shownLifecycle(real, who ? agg.blocking : 0, global);
+  const lifecycle = derived ? "unlinked" : real;
   return { source_id: id, lifecycle, ...agg, erase_allowed: mf === null && lifecycle === "unlinked" && agg.blocking === 0 };
 }
 

@@ -21,7 +21,7 @@ import {
   requiredSelectorKinds,
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
-import { getHeld, getSource, omitted, reference, sourceReference, tombstoneAs, tombstoneBySource, tombstoneOut } from "./sources.ts";
+import { getHeld, getSource, omitted, reference, sourceAsSeenBy, sourceReference, tombstoneAs, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
 export const LEGACY_NOTE = "legacy_note";
@@ -65,7 +65,7 @@ export async function getRecordFor(db: Db, id: string, who: Viewer): Promise<Rec
 export async function referenceById(
   db: Db,
   id: string,
-  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer; claimOwner?: string | null },
 ) {
   const rec = await getRecordFor(db, id, opts.who);
   if (!rec) return await reference(db, id, opts);
@@ -74,7 +74,7 @@ export async function referenceById(
     id: rec.id, kind: "reference", requested_version: rec.pinned_revision,
     source: null, tombstone: null, held: null, record: rec,
   };
-  const s = await getSource(db, rec.source_id, null);
+  const s = await sourceAsSeenBy(db, await getSource(db, rec.source_id, null), opts);
   if (s) {
     if (opts.evidenceOnly && !opts.visible.has(s.lifecycle)) return omitted({ ...base, record: null });
     // the filter is null here (a filtered caller returned above): records carry no metadata

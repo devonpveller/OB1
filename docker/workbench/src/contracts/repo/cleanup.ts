@@ -21,7 +21,7 @@ import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts
 import { Conflict, dependence, erase, FOREIGN_CONNECTION, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
-import { shownLifecycle } from "../logic/cleanup.ts";
+import { derivedUnlinked } from "./derived_unlinked.ts";
 
 interface ListedRow {
   id: string;
@@ -51,12 +51,11 @@ interface ListedRow {
 export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
   const adminSees = adminSeesOwnerless(who);
-  const rows = await db.query<ListedRow & { real_blocking: number }>(
+  const rows = await db.query<ListedRow>(
     `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
      SELECT s.id, s.title, s.url,
             public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
             s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at,
-            public.source_blocking_dependence(s.id) AS real_blocking,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
                                WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x),
@@ -70,15 +69,17 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, wh
   const total = (await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM public.sources WHERE retraction_committed_at IS NOT NULL`,
   ))[0].n;
+  // R2 (repo/derived_unlinked.ts): the ONE derived state of a source held only by other users' private work, shared with every read door
+  const derived = await derivedUnlinked(db, who, claimOwner, rows.filter((r) => r.lifecycle === "suppressed").map((r) => r.id));
   return {
     total,
-    sources: rows.map(({ real_blocking, ...r }) => {
-      const t = tallyCounts(fullCounts(r.counts ?? {}), defs);
-      const lifecycle = shownLifecycle(r.lifecycle, t.blocking, Number(real_blocking));
-      // a source shown unlinked only because the other holders are not the caller's: the real unlinked_at is NULL (the settle
-      // is global), so the answer carries the time it was suppressed - always set, as the null-world's unlinked_at is
-      const unlinked_at = r.unlinked_at ?? (lifecycle === "unlinked" ? r.suppressed_at : null);
-      return { ...r, lifecycle, unlinked_at, ...t, erase_allowed: eraseOffered(lifecycle, t.blocking) };
+    sources: rows.map((r) => {
+      const d = derived.get(r.id);
+      // the null world holds one more (non-blocking) trail event, the unlinked one
+      const counts = d ? { ...(r.counts ?? {}), trail_event: ((r.counts ?? {}).trail_event ?? 0) + 1 } : (r.counts ?? {});
+      const t = tallyCounts(fullCounts(counts), defs);
+      const lifecycle = d ? "unlinked" : r.lifecycle;
+      return { ...r, lifecycle, unlinked_at: d ? d.at : r.unlinked_at, ...t, erase_allowed: eraseOffered(lifecycle, t.blocking) };
     }),
   };
 }

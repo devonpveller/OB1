@@ -150,7 +150,7 @@
   "what": "the owner B is hidden from B's own rows (every document link counts as foreign)",
   "edits": [
    {
-    "file": "contracts/repo/lifecycle.ts",
+    "file": "contracts/repo/derived_unlinked.ts",
     "find": "(${d}.kind = 'document_link' AND ${FOREIGN_DOC(`${d}.ref`, sub, key)})",
     "replace": "(${d}.kind = 'document_link')"
    }
@@ -180,12 +180,12 @@
  },
  {
   "name": "M15",
-  "what": "a source held only by foreign links shows suppressed, not unlinked (O2 undone)",
+  "what": "dependence does not use the shared derived state (lifecycle and the 'unlinked' event as stored)",
   "edits": [
    {
-    "file": "contracts/logic/cleanup.ts",
-    "find": "return real === \"suppressed\" && scopedBlocking === 0 && realBlocking > 0 ? \"unlinked\" : real;",
-    "replace": "return real;"
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "const derived = who && real === \"suppressed\" && mf === null ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;",
+    "replace": "const derived = undefined as any;"
    }
   ]
  },
@@ -219,6 +219,61 @@
     "file": "contracts/repo/sources.ts",
     "find": "tombstone: tombstoneOut(await tombstoneAs(db, t, opts.who)),",
     "replace": "tombstone: tombstoneOut(t),"
+   }
+  ]
+ },
+ {
+  "name": "M19",
+  "what": "the listing does not use the shared derived state",
+  "edits": [
+   {
+    "file": "contracts/repo/cleanup.ts",
+    "find": "const derived = await derivedUnlinked(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\").map((r) => r.id));",
+    "replace": "const derived = new Map<string, any>();"
+   }
+  ]
+ },
+ {
+  "name": "M20",
+  "what": "the trail door does not use the shared derived state",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "const derived = await derivedUnlinked(db, who, claimOwner, [...new Set(rows.filter((r) => r.source_id).map((r) => String(r.source_id)))]);",
+    "replace": "const derived = new Map<string, any>();"
+   }
+  ]
+ },
+ {
+  "name": "M21",
+  "what": "the reference door does not use the shared derived state",
+  "edits": [
+   {
+    "file": "contracts/repo/sources.ts",
+    "find": "return (await derivedUnlinked(db, opts.who, opts.claimOwner ?? null, [s.id])).has(s.id) ? { ...s, lifecycle: \"unlinked\" } : s;",
+    "replace": "return s;"
+   }
+  ]
+ },
+ {
+  "name": "M22",
+  "what": "the listing's unlinked_at is suppressed_at (the P3a tell)",
+  "edits": [
+   {
+    "file": "contracts/repo/cleanup.ts",
+    "find": "unlinked_at: d ? d.at : r.unlinked_at",
+    "replace": "unlinked_at: d ? r.suppressed_at : r.unlinked_at"
+   }
+  ]
+ },
+ {
+  "name": "M23",
+  "what": "the derived unlinked_at ignores 'severed' events (suppressed event only)",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "WHERE e.source_id = c.id AND e.kind IN ('suppressed', 'severed')), c.rc) AS at,",
+    "replace": "WHERE e.source_id = c.id AND e.kind IN ('suppressed')), c.rc) AS at,"
    }
   ]
  }

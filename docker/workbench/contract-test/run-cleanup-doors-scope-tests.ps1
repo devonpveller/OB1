@@ -23,6 +23,8 @@ param(
   [switch]$Red,
   [string]$RedCases = '',
   [switch]$Dev,
+  [string]$TestFiles = 'cleanup_doors_scope_integration_test.ts',   # comma list under src/contracts (a tester's probe file can be run beside it)
+  [string]$RedMust = '',   # -Red: the case-name prefixes that must FAIL (default: the list below)
   [switch]$Quick,   # the full run with the workbench build's test gate SKIPPED (a development shortcut; the gate is the build's own unit tests)
   [string]$Mutants = '',
   [switch]$SkipSweep,
@@ -306,8 +308,9 @@ try {
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     '-e', 'CONTRACT_TEST_DB2_NAME=openbrain_null', '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw")
   $redMount = @(); $noCheck = @()
-  if ($Red) { $redMount = @('-v', "$(Join-Path $wb 'src/contracts/cleanup_doors_scope_integration_test.ts'):/app/src/contracts/cleanup_doors_scope_integration_test.ts:ro"); $noCheck = @('--no-check') }
-  $denoArgs = @('deno', 'test') + $noCheck + @('--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/contracts/cleanup_doors_scope_integration_test.ts')
+  $tfiles = @($TestFiles -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if ($Red) { $redMount = @($tfiles | ForEach-Object { @('-v', "$(Join-Path $wb "src/contracts/$_"):/app/src/contracts/$($_):ro") }); $noCheck = @('--no-check') }
+  $denoArgs = @('deno', 'test') + $noCheck + @('--allow-net', '--allow-env', '--allow-read', '--allow-write') + @($tfiles | ForEach-Object { "src/contracts/$_" })
   $o = Lab-Docker 2400 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${vault}:/vault") + $testEnv + $srcMount + $redMount + @($wbTestTag) + $denoArgs)
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save 'doors-scope-full.log' $clean
@@ -322,6 +325,7 @@ try {
     Save 'red-failed-cases.txt' ($failed -join "`n")
     $must = @('S A', 'S admin', 'S default subject', 'S service', 'S anonymous', 'S named', 'N A', 'N admin', 'N default subject', 'N service', 'N anonymous', 'N dependence DROPS', 'N process-all', 'N reopen-candidates', 'G the erase refusal', 'O2', 'H the HTTP doors', 'H sever and process-all')
     # not expected red on the base: 'B the owner' (the owner always saw its own rows), the L cases (the dead column was already no one's) and 'G suppress'
+    if ($RedMust) { $must = @($RedMust -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
     $notRed = @($must | Where-Object { $m = $_; -not (@($failed | Where-Object { $_.StartsWith($m) }).Count) })
     Check ($notRed.Count -eq 0) "RED: every case about the new behaviour FAILED on the base ($($must.Count - $notRed.Count) of $($must.Count); $nFail failed$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
   } else {

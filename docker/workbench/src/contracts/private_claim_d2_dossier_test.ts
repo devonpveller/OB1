@@ -106,8 +106,9 @@ Deno.test("dependence: every refused caller binds a NULL claim owner and keeps t
 Deno.test("dependence NULL trap: the claim visibility test reads $5, never $3 (the D2 subject in $3 would fail open)", async () => {
   const l = (await Deno.readTextFile(new URL("./repo/lifecycle.ts", import.meta.url))).replace(/\r\n/g, "\n");
   // rw-cleanup-doors-scope: OWNED_DEPENDENCE became FOREIGN_CONNECTION (a foreign claim edge is dropped, no longer masked)
-  const i = l.indexOf("export const FOREIGN_CONNECTION");
-  const body = l.slice(i, l.indexOf("export async function dependence(", i));
+  const f = (await Deno.readTextFile(new URL("./repo/derived_unlinked.ts", import.meta.url))).replace(/\r\n/g, "\n");
+  const i = f.indexOf("export const FOREIGN_CONNECTION");
+  const body = f.slice(i, f.indexOf("// R2 (operator decision", i));
   assertStringIncludes(body, "claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)");
   assert(!/claimIdVisibleTo\([^)]*"\$3"\)/.test(body), "no claim visibility test binds $3");
   assertStringIncludes(l, `FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)`);

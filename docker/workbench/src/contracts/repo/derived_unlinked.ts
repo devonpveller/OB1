@@ -1,0 +1,77 @@
+// rw-cleanup-doors-scope: the caller's view of a source's connections, and the ONE derived state every read door shares.
+import type { Db } from "../db.ts";
+import {
+  adminSeesOwnerless, FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_LEAD, HIDDEN_RUN_SETS_CTE, type Viewer,
+} from "../../documents/ownership.ts";
+import { claimIdVisibleTo } from "./private_claims.ts";
+
+export type Caller = Viewer & { admin?: boolean; impersonating?: unknown };
+
+// FOREIGN_CONNECTION (rw-cleanup-doors-scope): the row `d` of source_dependence() is ANOTHER USER'S private work, one predicate per
+// kind. Needs the CTEs of HIDDEN_RUN_SETS_CTE(sub, key) in the same statement (hidden_sessions, hidden_reports).
+//   document_link, reference_record   FOREIGN_DOC on the document (the listing row's path / the holder's path)
+//   report_session, report_citation   the session rule (documents/ownership.ts: tied to a job and no tied job is seen by the caller)
+//   claim_edge                        the claim is private-only and not the D2 subject's (claimIdVisibleTo, rw-private-claim-d2)
+//   found_via_lead                    the lead source's finding job is another user's (FOREIGN_LEAD)
+// `sub` / `key` / `claimOwner` are bound parameters ($n). The shared kinds (chunk, citing_page, entity_grounding, trail_event)
+// are never foreign. `claimOwner` is the D2 subject, its OWN parameter: NULL = a non-owner's view (fail closed).
+export const FOREIGN_CONNECTION = (d: string, sub: string, key: string, claimOwner: string, adminSees = false) => `(
+     (${d}.kind = 'document_link' AND ${FOREIGN_DOC(`${d}.ref`, sub, key)})
+  OR (${d}.kind = 'reference_record' AND ${FOREIGN_DOC(`${d}.detail ->> 'holder_ref'`, sub, key)})
+  OR (${d}.kind = 'report_session' AND ${d}.ref::text IN (SELECT id FROM hidden_sessions))
+  OR (${d}.kind = 'report_citation' AND ${d}.ref::text IN (SELECT id FROM hidden_reports))
+  OR (${d}.kind = 'claim_edge' AND NOT ${claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)})
+  OR (${d}.kind = 'found_via_lead' AND ${FOREIGN_LEAD(`${d}.ref`, sub, key, adminSees)}))`;
+
+
+// R2 (operator decision 2026-12-04, option A). A suppressed source whose every blocking connection is another user's private work
+// (the caller's scoped blocking is 0, the real one is above 0) reads, on EVERY door (listing, dependence, trail, references), as the null
+// world's database reads it after the settle that unlinked it:
+//   * lifecycle 'unlinked' (and the trail entries' / reference's state and lifecycle with it);
+//   * unlinked_at = the time of the LATEST 'suppressed' or 'severed' trail event of the source (a settle runs at the end of a suppress and
+//     of a sever, in the transaction that wrote those events, so the null world's unlinked_at is that transaction's time); a source with no
+//     such event (suppressed by SQL) falls back to retraction_committed_at;
+//   * one read-time 'unlinked' trail event {blocking: 0} at that same time, placed right after that event, id -<anchor event id> (a
+//     negative id cannot collide with a stored one).
+// Nothing is ever written; the real unlinked_at stays NULL. Accepted residual R2: the null world can differ when the caller's last visible
+// link went without a settle, when a settle left no 'severed' event, or when other people's 'severed' events for their own links exist.
+// A source nothing holds (real blocking 0) is not derived: it reads as stored. ONE query for any number of ids.
+export interface DerivedUnlinked {
+  at: Date;
+  at_json: string;
+  anchor_id: string | null;
+  dependenceRow: { kind: string; ref: string; detail: Record<string, unknown> };
+}
+export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | null, ids: string[]): Promise<Map<string, DerivedUnlinked>> {
+  const want = [...new Set(ids)];
+  const out = new Map<string, DerivedUnlinked>();
+  if (!want.length) return out;
+  const adminSees = adminSeesOwnerless(who);
+  const rows = await db.query<{ id: string; at: Date; at_json: string; anchor_id: string | null }>(
+    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+     cand AS (SELECT s.id, s.retraction_committed_at AS rc FROM public.sources s
+               WHERE s.id = ANY($4::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'suppressed'
+                 AND public.source_blocking_dependence(s.id) > 0)
+     SELECT c.id::text AS id, a.at, to_jsonb(a.at) #>> '{}' AS at_json, a.anchor_id::text AS anchor_id
+       FROM cand c
+      CROSS JOIN LATERAL (
+        SELECT COALESCE((SELECT max(e.created_at) FROM public.source_trail_events e WHERE e.source_id = c.id AND e.kind IN ('suppressed', 'severed')), c.rc) AS at,
+               (SELECT e2.id FROM public.source_trail_events e2 WHERE e2.source_id = c.id AND e2.kind IN ('suppressed', 'severed')
+                 ORDER BY e2.created_at DESC, e2.id DESC LIMIT 1) AS anchor_id) a
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.source_dependence(c.id) d
+          LEFT JOIN public.contract_registry_entries k ON k.registry = 'dependence_kinds' AND k.key = d.kind
+         WHERE COALESCE((k.definition ->> 'blocks_erase')::boolean, true)
+           AND NOT ${FOREIGN_CONNECTION("d", "$1", "$2", "$3", adminSees)}
+           AND NOT (d.kind = 'document_link' AND EXISTS (
+                 SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("c.id", "hl.owner_sub")})))`,
+    [who.sub, who.key, claimOwner, want],
+  );
+  for (const r of rows) {
+    out.set(r.id, {
+      at: r.at, at_json: r.at_json, anchor_id: r.anchor_id,
+      dependenceRow: { kind: "trail_event", ref: r.anchor_id ? `-${r.anchor_id}` : "0", detail: { at: r.at_json, kind: "unlinked" } },
+    });
+  }
+  return out;
+}

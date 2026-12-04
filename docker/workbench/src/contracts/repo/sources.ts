@@ -9,6 +9,7 @@ import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
 import { FOREIGN_IDEA, hiddenSessionIds, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
+import { derivedUnlinked } from "./derived_unlinked.ts";
 
 export interface SourceRow {
   id: string;
@@ -182,14 +183,22 @@ export function tombstoneOut(t: TombstoneRow) {
   };
 }
 
+// R2 (repo/derived_unlinked.ts): a suppressed source held only by other users' private work reads unlinked to this viewer, as on every read door.
+export async function sourceAsSeenBy<S extends { id: string; lifecycle: string } | null>(
+  db: Db, s: S, opts: { who: Viewer & { admin?: boolean; impersonating?: unknown }; claimOwner?: string | null; filter?: MetadataFilter },
+): Promise<S> {
+  if (!s || s.lifecycle !== "suppressed" || opts.filter) return s;
+  return (await derivedUnlinked(db, opts.who, opts.claimOwner ?? null, [s.id])).has(s.id) ? { ...s, lifecycle: "unlinked" } : s;
+}
+
 // reference(id, version?): sources -> held -> tombstone. null = unknown id.
 export async function reference(
   db: Db,
   id: string,
-  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer; claimOwner?: string | null },
 ) {
   const base = { id, kind: "source", requested_version: opts.version, source: null, tombstone: null, held: null, record: null };
-  const s = await getSource(db, id, opts.filter);
+  const s = await sourceAsSeenBy(db, await getSource(db, id, opts.filter), opts);
   if (s) {
     if (opts.evidenceOnly && !opts.visible.has(s.lifecycle)) return omitted(base);
     return await sourceReference(db, s, opts.version, base, opts.filter);

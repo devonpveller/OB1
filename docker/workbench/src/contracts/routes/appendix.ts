@@ -58,7 +58,7 @@ function registerSourceReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const r = await refs.referenceById(deps.db, c.req.valid("param").id, {
         version: q.version ? Number(q.version) : null, evidenceOnly: parseFlag(q.evidence_only),
-        visible: await visible(deps), filter: parseMetadataFilter(q.metadata_filter), who: await identityOf(c),
+        visible: await visible(deps), filter: parseMetadataFilter(q.metadata_filter), who: await identityOf(c), claimOwner: claimOwner(c),
       });
       if (!r) return c.json({ error: "no reference record, source, held source or tombstone with this id" }, 404);
       return send(c, Reference, r);
@@ -252,7 +252,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       // P8a-1: the leads are read for the caller (another user's research tree withholds its own)
       return send(c, Trail, await kn.trail(deps.db, q.source_id || null, parseLimit(q.limit, 100, 500), parseMetadataFilter(q.metadata_filter),
-        await identityOf(c)));
+        await identityOf(c), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }

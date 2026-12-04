@@ -8,6 +8,7 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
+import { derivedUnlinked } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
@@ -483,7 +484,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
 // recorded about the hits a research run met. Nothing on it counts as evidence.
 // `who`: the caller. The removal entries are shared knowledge; a lead entry of another user's research tree is
 // withheld (FOREIGN_JOB, the research flow's rule - 07-MULTI-USER).
-export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" }) {
+export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" }, claimOwner: string | null = null) {
   if (f) return { entries: [], leads: [] };
   const rows = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
@@ -518,8 +519,22 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   const hidden = await hiddenSessionIds(db, who, sids);
   const masked = (r: (typeof rows)[number]) =>
     r.kind === "reopen_attempt" && hidden.has(String(r.context?.session_id ?? "")) ? { ...r, context: { ...r.context, session_id: null } } : r;
+  // R2 (repo/derived_unlinked.ts): a source held only by other users' private work reads unlinked to this caller on every door - its entries'
+  // state and lifecycle, and ONE read-time 'unlinked' entry placed right after the event the null world's settle came with
+  const derived = await derivedUnlinked(db, who, claimOwner, [...new Set(rows.filter((r) => r.source_id).map((r) => String(r.source_id)))]);
+  const seen = (r: (typeof rows)[number]) => {
+    const d = derived.get(String(r.source_id));
+    return d ? { ...masked(r), state: r.state === "suppressed" ? "unlinked" : r.state, lifecycle: "unlinked" } : { ...masked(r), lifecycle: r.lifecycle ?? "erased" };
+  };
+  const entries: any[] = [...derived].map(([id, d]) => ({
+    kind: "unlinked", source_id: id, tombstone_id: null, state: "current", reason: null, context: { blocking: 0 }, at: d.at, lifecycle: "unlinked",
+    counts_as_evidence: false,
+  }));
+  entries.push(...rows.map((r) => ({ ...seen(r), counts_as_evidence: false })));
+  // the synthetic entries were put first: a stable sort by time (newest first) leaves each right before the event it follows
+  entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {
-    entries: rows.map((r) => ({ ...masked(r), lifecycle: r.lifecycle ?? "erased", counts_as_evidence: false })),
+    entries: entries.slice(0, Math.max(limit, 0)),
     leads: await leads(db, sourceId, limit, who),
   };
 }
