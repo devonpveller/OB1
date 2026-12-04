@@ -318,7 +318,8 @@ try {
     $nFail = if ($sum.Success) { [int]$sum.Groups[3].Value } else { -1 }
     $failed = @($lines | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -split ' \.\.\. ')[0].Trim() })
     Save 'red-failed-cases.txt' ($failed -join "`n")
-    $must = @('S A', 'S admin', 'S default subject', 'S service', 'S anonymous', 'S named', 'N A', 'N admin', 'N default subject', 'N service', 'N anonymous', 'N dependence DROPS', 'N process-all', 'N reopen-candidates', 'G the erase refusal', 'O2', 'B the owner', 'H the HTTP doors', 'H sever and process-all')
+    $must = @('S A', 'S admin', 'S default subject', 'S service', 'S anonymous', 'S named', 'N A', 'N admin', 'N default subject', 'N service', 'N anonymous', 'N dependence DROPS', 'N process-all', 'N reopen-candidates', 'G the erase refusal', 'O2', 'H the HTTP doors', 'H sever and process-all')
+    # not expected red on the base: 'B the owner' (the owner always saw its own rows), the L cases (the dead column was already no one's) and 'G suppress'
     $notRed = @($must | Where-Object { $m = $_; -not (@($failed | Where-Object { $_.StartsWith($m) }).Count) })
     Check ($notRed.Count -eq 0) "RED: every case about the new behaviour FAILED on the base ($($must.Count - $notRed.Count) of $($must.Count); $nFail failed$(if ($notRed.Count) { '; not failed: ' + ($notRed -join ', ') }))"
   } else {

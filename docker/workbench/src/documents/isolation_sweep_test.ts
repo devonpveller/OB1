@@ -967,6 +967,41 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     assertEquals([bRow?.counts.document_link, bRow?.counts.report_session], [1, 1],
       `B reads his own dependence on the shared source (B's row: ${JSON.stringify(bRow)}; the database: ${JSON.stringify(await sql(`SELECT kind, ref FROM public.source_dependence($1)`, [s2]))})`);
     console.log(`sweep: GET cleanup/sources counts none of B's private dependence for A (both doors); B reads his own`);
+    // rw-cleanup-doors-scope: every other door that answers from a connection or an attempt of B's. The same planted source (held ONLY by
+    // B's document and B's session) and a tombstone whose only attempt came from B's run (the session above).
+    const bDocPath: string = scopedDoc.json.path ?? scopedDoc.json.document?.path;
+    const tombSrc = crypto.randomUUID(), tomb = crypto.randomUUID(), tombUrl = `https://example.org/sweep-scope/tomb/${tomb}`;
+    await sql(`INSERT INTO public.source_tombstones (id, source_id, url, url_key, title, reason_type, eraser_kind, eraser_user, original_context)
+               VALUES ($1, $2, $3, public.contract_url_key($3), 'sweep tombstone', 'deliberate', 'user', $4, '{}'::jsonb)`, [tomb, tombSrc, tombUrl, `cleanup-action:${crypto.randomUUID()}`]);
+    await sql(`INSERT INTO public.source_tombstone_attempts (tombstone_id, path, outcome, session_id, note, detail) VALUES ($1, 'query', 'note_appended', $2, 'returned by a research run', '{}'::jsonb)`, [tomb, sess]);
+    await sql(`INSERT INTO public.source_trail_events (source_id, tombstone_id, kind, detail) VALUES ($1, $2, 'reopen_attempt', $3::jsonb)`, [tombSrc, tomb, JSON.stringify({ path: "query", session_id: sess })]);
+    for (const door of [BASE, VIEWER]) {
+      const d = await call(door, "GET", `/workbench/contract/sources/${s2}/dependence`);
+      const text = d.text;
+      if (d.status !== 200 || text.includes(sess) || (bDocPath && text.includes(bDocPath)) || text.includes(bSub) || Object.values(d.json.counts ?? {}).some((n: any) => n !== 0) || d.json.blocking !== 0) {
+        hits.push(`HIT dependence GET /workbench/contract/sources/<planted>/dependence (${doorName(door)}) shows B's connections: ${d.status} ${text.slice(0, 200)}`);
+      }
+      calls++;
+      const c = await call(door, "GET", "/workbench/contract/cleanup/reopen-candidates?limit=500");
+      if (c.text.includes(sess) || c.text.includes(tomb)) hits.push(`HIT reopen-candidates GET /workbench/contract/cleanup/reopen-candidates (${doorName(door)}) carries B's run's attempt`);
+      const t = await call(door, "GET", `/workbench/contract/tombstones/${tomb}`);
+      if (t.text.includes(sess)) hits.push(`HIT tombstone GET /workbench/contract/tombstones/<planted> (${doorName(door)}) carries B's run's attempt`);
+      const tr = await call(door, "GET", `/workbench/contract/trail?source_id=${tombSrc}&limit=100`);
+      if (tr.text.includes(sess)) hits.push(`HIT trail GET /workbench/contract/trail (${doorName(door)}) carries B's session in a reopen_attempt event`);
+      calls += 3;
+    }
+    // the writes: A's sever leaves B's links; A's erase is refused with one body that names nothing (and the source stays)
+    const sv = await wb("POST", `/workbench/contract/cleanup/sources/${s2}/sever`, { all: true });
+    if (sv.text.includes(sess) || sv.text.includes(bSub)) hits.push("HIT sever POST cleanup sever names B's connections");
+    const er = await wb("POST", `/workbench/contract/cleanup/sources/${s2}/erase`, { reason_type: "debunked" });
+    if (er.status !== 409 || /blocking|counts/.test(er.text) || er.text.includes(sess) || er.text.includes(bSub)) hits.push(`HIT erase POST cleanup erase refusal says more than the one fixed message: ${er.status} ${er.text.slice(0, 200)}`);
+    calls += 2;
+    assertEquals((await sql(`SELECT 1 FROM public.session_sources WHERE session_id = $1 AND source_id = $2`, [sess, s2])).length, 1, "A's sever left B's session row");
+    assertEquals((await sql(`SELECT 1 FROM public.sources WHERE id = $1`, [s2])).length, 1, "A's erase did not erase the source B still holds");
+    // B (the owner) reads its own attempt
+    const bt = await wb("GET", `/workbench/contract/tombstones/${tomb}`, undefined, B);
+    assert(bt.text.includes(sess), `B reads its own run's attempt on the tombstone: ${bt.status}`);
+    console.log(`sweep: dependence, reopen-candidates, tombstone, trail, sever and erase answer A nothing of B's (both doors); B reads its own attempt`);
   }
   await Deno.remove(`${VAULT}/${bDir}/${attachName}`).catch(() => {});
   await Deno.remove(`${VAULT}/${bDir}/${attachPng}`).catch(() => {});
