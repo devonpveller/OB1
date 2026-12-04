@@ -56,10 +56,11 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       // rw-p8a2-cleanup round 3b: a signed-in caller is named in the shared rows (retracted_by, the context's
       // suppressed_by, the trail actor) only by a private action ref - never its subject, never a body `by`
       // (not signed in - the single-user default or a service: authorOf's answer would be null; a body `by` is kept)
-      if (!signedIn(who)) return send(c, SuppressResult, await lc.suppress(deps.db, id, b.reason, b.by ?? null));
+      const view = { reg: deps.registry, who, claimOwner: claimOwner(c) };
+      if (!signedIn(who)) return send(c, SuppressResult, await lc.suppress(deps.db, id, b.reason, b.by ?? null, {}, view));
       return send(c, SuppressResult, await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
-        const r = await lc.suppress(t, id, b.reason, ACTION_REF(aid));
+        const r = await lc.suppress(t, id, b.reason, ACTION_REF(aid), {}, view);
         await recordAction(t, who, aid, "suppress", { source_id: id, detail: { door: "contract" } });
         return r;
       }));
@@ -80,10 +81,10 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
       // round 3b: the trail actor of a signed-in caller's severance is a private action ref
-      if (!signedIn(who)) return send(c, SeverResult, await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }));
+      if (!signedIn(who)) return send(c, SeverResult, await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }, { who, claimOwner: claimOwner(c) }));
       return send(c, SeverResult, await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
-        const r = await lc.sever(t, deps.registry, id, { ...b, by: ACTION_REF(aid) });
+        const r = await lc.sever(t, deps.registry, id, { ...b, by: ACTION_REF(aid) }, { who, claimOwner: claimOwner(c) });
         await recordAction(t, who, aid, "sever", { source_id: id, detail: { door: "contract", all: !!b.all, severed: r.severed.length } });
         return r;
       }));
@@ -113,11 +114,11 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that
         // only an admin may lift and that readmits itself (D5 item 7)
         if (who.kind !== "service" && !who.admin) throw new lc.Forbidden("only a service or an admin may record an eraser other than a user");
-        return send(c, EraseResult, await lc.erase(deps.db, deps.registry, id, b));
+        return send(c, EraseResult, await lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) }));
       }
       return send(c, EraseResult, await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
-        const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } });
+        const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } }, { who, claimOwner: claimOwner(c) });
         await recordAction(t, who, aid, "erase", { reason_type: b.reason_type, source_id: id, tombstone_id: r.tombstone.id, detail: { door: "contract" } });
         return r;
       }));
@@ -139,11 +140,13 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const f = parseMetadataFilter(c.req.valid("query").metadata_filter);
-      const t = await src.tombstoneById(deps.db, c.req.valid("param").id, f);
-      if (!t) return c.json({ error: f ? "not found in scope" : "no tombstone with this id" }, 404);
+      const t0 = await src.tombstoneById(deps.db, c.req.valid("param").id, f);
+      if (!t0) return c.json({ error: f ? "not found in scope" : "no tombstone with this id" }, 404);
       // round 3: whether THIS caller may lift it (the one rule, logic/lift.ts)
       // round 3b: answered for the viewer from the eraser ref's private record
       const who = await identityOf(c);
+      // rw-cleanup-doors-scope: the attempts another person's research run made are not the caller's to read
+      const t = await src.tombstoneAs(deps.db, t0, who);
       const facts = await lc.liftFacts(deps.db, t, who);
       return send(c, Tombstone, { ...src.tombstoneOut(t), may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
     } catch (e) {
@@ -191,7 +194,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(AdmissionDecision, EX.admission, "the decision"), ...errors },
   }), async (c) => {
     try {
-      return send(c, AdmissionDecision, await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json")));
+      return send(c, AdmissionDecision, await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json"), await identityOf(c)));
     } catch (e) {
       return fail(c, e);
     }

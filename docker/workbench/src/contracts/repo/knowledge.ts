@@ -7,7 +7,7 @@ import type { Db } from "../db.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
-import { adminSeesOwnerless, FOREIGN_JOB, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
@@ -511,8 +511,15 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
      ORDER BY x.at DESC LIMIT $2`,
     [sourceId, limit],
   );
+  // rw-cleanup-doors-scope: a reopen_attempt event carries the session of the research run that met the tombstoned URL; when that run
+  // is another person's (the session rule, documents/ownership.ts) the event stays - its kind, time and order - and its session_id is
+  // masked on this read (null). Read-time only; the stored events are not rewritten.
+  const sids = rows.filter((r) => r.kind === "reopen_attempt").map((r) => String(r.context?.session_id ?? ""));
+  const hidden = await hiddenSessionIds(db, who, sids);
+  const masked = (r: (typeof rows)[number]) =>
+    r.kind === "reopen_attempt" && hidden.has(String(r.context?.session_id ?? "")) ? { ...r, context: { ...r.context, session_id: null } } : r;
   return {
-    entries: rows.map((r) => ({ ...r, lifecycle: r.lifecycle ?? "erased", counts_as_evidence: false })),
+    entries: rows.map((r) => ({ ...masked(r), lifecycle: r.lifecycle ?? "erased", counts_as_evidence: false })),
     leads: await leads(db, sourceId, limit, who),
   };
 }

@@ -118,10 +118,11 @@ Deno.test("search, timeline and claims go through claimVisibleTo with the caller
   }
 });
 
-Deno.test("dependence for a user: a private-report claim's edge is counted but its id and text are withheld", async () => {
+Deno.test("dependence for a user: a private-report claim's edge that is not the caller's is DROPPED - not listed, not counted (rw-cleanup-doors-scope, O1)", async () => {
   const l = (await Deno.readTextFile(new URL("./repo/lifecycle.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  const i = l.indexOf("const OWNED_DEPENDENCE");
+  const i = l.indexOf("export const FOREIGN_CONNECTION");
   const body = l.slice(i, l.indexOf("export async function dependence(", i));
-  assert(body.includes("claimIdVisibleTo("), "OWNED_DEPENDENCE tests the claim edge's claim id");
-  assert(body.includes("'private-claim:'") && body.includes("'a private claim'"), "the row is shown as a private claim, not by id or text");
+  assert(body.includes("claimIdVisibleTo("), "FOREIGN_CONNECTION tests the claim edge's claim id");
+  assert(!body.includes("'private-claim:'") && !body.includes("'a private claim'"), "no placeholder row: the edge is not in the answer (it was counted but masked before)");
+  assert(l.includes(`WHERE NOT \${FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)}`), "the scoped read drops the foreign rows before they are counted");
 });

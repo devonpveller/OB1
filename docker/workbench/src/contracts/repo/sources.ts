@@ -7,7 +7,7 @@ import { sourceRecordState } from "../logic/state.ts";
 import { refineryScopedScore, termDef } from "../logic/credibility.ts";
 import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
-import { FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
+import { FOREIGN_IDEA, hiddenSessionIds, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 
 export interface SourceRow {
@@ -162,6 +162,18 @@ export function sourceFamily(_contentType: string, metadata: Record<string, unkn
   return (metadata?.scholarly as Record<string, unknown> | undefined)?.state === "resolved" ? "scholarly" : "general";
 }
 
+// rw-cleanup-doors-scope: a tombstone's attempts as THIS viewer may see them. An attempt made from another person's research run
+// (its session is hidden from the viewer by the session rule, documents/ownership.ts) is absent - path, outcome, session id, note,
+// time; an attempt with no session, or one no job is tied to, stays. Read-time only: the stored rows are not touched.
+export async function tombstoneAs<T extends { attempts: unknown[] }>(
+  db: Db, t: T, who: Viewer & { admin?: boolean; impersonating?: unknown },
+): Promise<T> {
+  const sid = (a: unknown) => String((a as { session_id?: unknown })?.session_id ?? "");
+  const hidden = await hiddenSessionIds(db, who, (Array.isArray(t.attempts) ? t.attempts : []).map(sid));
+  if (!hidden.size) return t;
+  return { ...t, attempts: t.attempts.filter((a) => !hidden.has(sid(a))) };
+}
+
 export function tombstoneOut(t: TombstoneRow) {
   return {
     ...t,
@@ -198,7 +210,7 @@ export async function reference(
   return {
     ...base, state: "erased", lifecycle: "erased", version: null,
     state_detail: { reason_type: t.reason_type, note: t.note, url: t.url },
-    tombstone: tombstoneOut(t),
+    tombstone: tombstoneOut(await tombstoneAs(db, t, opts.who)),
   };
 }
 

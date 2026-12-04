@@ -9,7 +9,7 @@
 // here; hiding a node touches refinery_hidden and nothing else.
 import type { Db } from "../db.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
-import { tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { tombstoneAs, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import { adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_JOB } from "../../documents/ownership.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { claimVisibleTo } from "./private_claims.ts";
@@ -433,7 +433,8 @@ export async function addHeld(
   await requireIdea(db, refineryId, opts.owner);
   if (req.url) {
     const tb = await tombstoneForUrl(db, req.url);
-    if (tb) throw new Conflict("this URL is tombstoned; it reopens through the admission call", { tombstone: tombstoneOut(tb) });
+    // rw-cleanup-doors-scope: another person's run's attempts are not in what this caller is told (no viewer = none at all)
+    if (tb) throw new Conflict("this URL is tombstoned; it reopens through the admission call", { tombstone: tombstoneOut(opts.viewer ? await tombstoneAs(db, tb, opts.viewer) : { ...tb, attempts: [] }) });
   }
   // P2b (operator 20:09): the same file added again - in this or another refinery - is deduped onto
   // the held source it matches (same URL, or for an upload the same title and type), validated like

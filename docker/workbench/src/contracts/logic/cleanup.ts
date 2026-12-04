@@ -51,6 +51,17 @@ export function eraseOffered(lifecycle: string, blocking: number): boolean {
   return lifecycle === "unlinked" && blocking === 0;
 }
 
+// rw-cleanup-doors-scope, decision O2: the lifecycle a CALLER is shown. A suppressed source whose every blocking connection is
+// another user's private work (the caller's blocking is 0, the real one is not) reads exactly as it reads when that work does
+// not exist - unlinked, so the erase is offered and the write then refuses with one fixed message. A source nothing holds
+// (real blocking 0) stays what it is (suppressed in both worlds); every other state is shared and passes through.
+export function shownLifecycle(real: string, scopedBlocking: number, realBlocking: number): string {
+  return real === "suppressed" && scopedBlocking === 0 && realBlocking > 0 ? "unlinked" : real;
+}
+
+// the one refusal an erase answers when only connections the caller may not see stand in its way: no count, kind, ref or owner
+export const ERASE_HELD_ELSEWHERE = "erase refused: this source is still held by something that is not yours to see";
+
 export interface AttemptScore {
   available?: boolean;
   value?: number | null;

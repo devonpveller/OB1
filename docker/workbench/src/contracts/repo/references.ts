@@ -21,7 +21,7 @@ import {
   requiredSelectorKinds,
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
-import { getHeld, getSource, omitted, reference, sourceReference, tombstoneBySource, tombstoneOut } from "./sources.ts";
+import { getHeld, getSource, omitted, reference, sourceReference, tombstoneAs, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
 export const LEGACY_NOTE = "legacy_note";
@@ -94,7 +94,7 @@ export async function referenceById(
   if (t) {
     return {
       ...base, state: "erased", lifecycle: "erased", version: null,
-      state_detail: { reason_type: t.reason_type, note: t.note, url: t.url }, tombstone: tombstoneOut(t),
+      state_detail: { reason_type: t.reason_type, note: t.note, url: t.url }, tombstone: tombstoneOut(await tombstoneAs(db, t, opts.who)),
     };
   }
   return {

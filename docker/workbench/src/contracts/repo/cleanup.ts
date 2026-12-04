@@ -1,13 +1,14 @@
 // The cleanup view's reads and writes (research-workbench P8a, rw-p8a2-cleanup; D5 items 5-7).
 //
-// Shared vs per user (07-MULTI-USER): sources, their dependence, their trail and the tombstones are
-// shared knowledge, read alike by every user. WHO took a cleanup action is the user's own context:
-// it lives only in public.cleanup_actions (owner_sub = the identity seam's subject_sub, actor_sub who
-// acted), and every shared row an action writes names the action (cleanup-action:<id>), never a
-// subject. Another user's action by id is not found. A reopen candidate's evidence (the admission
-// attempts: door, session id, the door's note, the score) is shared knowledge, exactly as the trail and
-// GET /tombstones/{id} carry it: the research doors write a fixed note and a job id (job ids are shared),
-// never a user's original prompt.
+// Shared vs per user (07-MULTI-USER): sources and the tombstones are shared knowledge. Another user's PRIVATE work is not: a
+// document that links a source, a reference a document holds, a research session / report of a run another person owns, a claim
+// only that person's private report marks, a lead that person's run found. rw-cleanup-doors-scope: every answer here - counts,
+// blocking, severable, lifecycle, unlinked_at, erase_allowed, the refusal's detail, process-all's items, the reopen candidates
+// and their attempts - is what it would be if no one else's private work existed, and every write (sever, process-all's sever)
+// touches only what the caller may see. The WRITE GATES (erase, unlink) stay global: another user's link still stops an erase,
+// with one fixed message that names nothing. WHO took a cleanup action is the user's own context: it lives only in
+// public.cleanup_actions (owner_sub = the identity seam's subject_sub, actor_sub who acted), and every shared row an action
+// writes names the action (cleanup-action:<id>), never a subject. Another user's action by id is not found.
 //
 // The writes go through the D5 single-source writes in repo/lifecycle.ts (sever, erase, lift), so
 // every gate there holds here unchanged: sever needs a suppressed source, erase an unlinked one with
@@ -17,9 +18,10 @@ import { kindDefs } from "../logic/dependence.ts";
 import { type CandidateAttempt, candidateOf, eraseOffered, fullCounts, tallyCounts } from "../logic/cleanup.ts";
 import { ACTION_COLS, ACTION_REF, type ActionRow, OWNS_REF, recordAction } from "./actions.ts";
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
-import { Conflict, erase, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
+import { Conflict, dependence, erase, FOREIGN_CONNECTION, liftTombstoneAs, NotFound, sever } from "./lifecycle.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { adminSeesOwnerless, FOREIGN_DOC, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
+import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
+import { shownLifecycle } from "../logic/cleanup.ts";
 
 interface ListedRow {
   id: string;
@@ -33,55 +35,50 @@ interface ListedRow {
 }
 
 // Every suppressed and unlinked source with its dependence counts (D5 item 5), newest first.
-// rwr-cleanup-counts-scoped: the sources are shared, but four kinds of connection can be ANOTHER USER'S PRIVATE work - a
-// user document that links the source (document_link), a reference a document holds (reference_record), and the
-// research sessions / reports of a run another user owns (report_session, report_citation). A count of those is a
-// hint about someone's private work, so the listing leaves out exactly those (and counts the caller's own, shared runs'
-// and untied ones, and the shared kinds); blocking / severable / total / erase_allowed follow from those counts, so another
-// user's private rows change nothing in this answer. The erase WRITE still refuses on every user's connections
-// (lifecycle.ts), so erase_allowed can be true where the write then answers 409: it never reveals a count.
+// The sources are shared; the connections of another user's private work are not counted (FOREIGN_CONNECTION, repo/lifecycle.ts:
+// one predicate per kind - document_link and reference_record by the document's owner, report_session and report_citation by
+// the SESSION RULE, claim_edge by the private-report claim rule, found_via_lead by the job that found the lead). blocking /
+// severable / total / erase_allowed follow from those counts, so another user's private rows change nothing in this answer,
+// and a suppressed source held ONLY by such rows shows what it shows when they do not exist - unlinked, with an unlinked_at
+// (decision O2; the real unlinked_at stays internal). The erase WRITE still refuses on every user's connections (lifecycle.ts),
+// so erase_allowed can be true where the write then answers 409 with the fixed message: it never reveals a count.
 //
-// Whose a research session or report is: ONE rule per job (documents/ownership.ts JOB_SEEN: not foreign by FOREIGN_JOB or slot
-// 780's run_owned_by), then one per set. A session or report is left out for the caller only when it is tied to a job and NO tied
-// job is seen by the caller. The decision is made on each job alone, so another user's job tied to the same report (the same
-// prompt re-files the same synthesis) never changes the caller's count. A session tied to no job (a legacy manual session, the
-// research_jobs.session_id column nothing writes) and the runs of shared callers (service / digest, a derived run nobody owns)
-// count for everyone, as before this item; a non-derived job nobody recorded a prompt for is the operator's (rw-identity). The ties are read by the links PRODUCTION
-// writes (the curator's persist result, the 'filed' event, the admission trail), once per request (HIDDEN_RUN_SETS_CTE), never
-// per row. DEPENDS ON SLOT 780 (rw-research-run-steer).
-const mineOnly = () => `
-  NOT (
-       (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$2", "$3")})
-    OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$2", "$3")})
-    OR (d.kind = 'report_session' AND d.ref::text IN (SELECT id FROM hidden_sessions))
-    OR (d.kind = 'report_citation' AND d.ref::text IN (SELECT id FROM hidden_reports))
-  )`;
-
-export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity) {
+// The session rule (documents/ownership.ts JOB_SEEN, HIDDEN_RUN_SETS_CTE): ONE rule per job - not foreign by FOREIGN_JOB or slot
+// 780's run_owned_by - then one per set. A session or report is left out for the caller only when it is tied to a job and NO tied
+// job is seen by the caller. The ties are read by the links PRODUCTION writes (the curator's persist result, the 'filed' event,
+// the admission trail), once per request, NEVER by research_jobs.session_id (nothing writes it). A session tied to no job, and the
+// runs of shared callers (service / digest, a derived run nobody owns), count for everyone. DEPENDS ON SLOT 780.
+export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
-  const rows = await db.query<ListedRow>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSeesOwnerless(who))}
+  const adminSees = adminSeesOwnerless(who);
+  const rows = await db.query<ListedRow & { real_blocking: number }>(
+    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
      SELECT s.id, s.title, s.url,
             public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
             s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at,
+            public.source_blocking_dependence(s.id) AS real_blocking,
             COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
                         FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
-                               WHERE ${mineOnly()} GROUP BY d.kind) x),
+                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x),
                      '{}'::jsonb) AS counts
        FROM public.sources s
       WHERE s.retraction_committed_at IS NOT NULL
       ORDER BY s.retraction_committed_at DESC, s.id
       LIMIT $1`,
-    [limit, who.sub, who.key],
+    [limit, who.sub, who.key, claimOwner],
   );
   const total = (await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM public.sources WHERE retraction_committed_at IS NOT NULL`,
   ))[0].n;
   return {
     total,
-    sources: rows.map((r) => {
+    sources: rows.map(({ real_blocking, ...r }) => {
       const t = tallyCounts(fullCounts(r.counts ?? {}), defs);
-      return { ...r, ...t, erase_allowed: eraseOffered(r.lifecycle, t.blocking) };
+      const lifecycle = shownLifecycle(r.lifecycle, t.blocking, Number(real_blocking));
+      // a source shown unlinked only because the other holders are not the caller's: the real unlinked_at is NULL (the settle
+      // is global), so the answer carries the time it was suppressed - always set, as the null-world's unlinked_at is
+      const unlinked_at = r.unlinked_at ?? (lifecycle === "unlinked" ? r.suppressed_at : null);
+      return { ...r, lifecycle, unlinked_at, ...t, erase_allowed: eraseOffered(lifecycle, t.blocking) };
     }),
   };
 }
@@ -110,10 +107,11 @@ export async function action(db: Db, who: Identity, id: string) {
 // Round 3 (reviewer RF1): each write and its action record are ONE transaction, so an action that cannot be
 // recorded rolls the sever / erase back (both are irreversible). sever() and erase() run their own tx(), which
 // nests into this one (db.ts: a nested tx reuses the open transaction).
-export async function severFor(db: Db, reg: RegistryReader, who: Identity, sourceId: string, req: { kind?: string; ref?: string; all?: boolean }) {
+export async function severFor(db: Db, reg: RegistryReader, who: Identity, sourceId: string, req: { kind?: string; ref?: string; all?: boolean },
+  claimOwner: string | null = null) {
   return await db.tx(async (t) => {
     const id = crypto.randomUUID();
-    const r = await sever(t, reg, sourceId, { ...req, by: ACTION_REF(id) });
+    const r = await sever(t, reg, sourceId, { ...req, by: ACTION_REF(id) }, { who, claimOwner });
     const a = await record(t, who, id, "sever", {
       source_id: sourceId, detail: { all: !!req.all, severed: r.severed.length, lifecycle: r.lifecycle, blocking: r.blocking },
     });
@@ -123,12 +121,13 @@ export async function severFor(db: Db, reg: RegistryReader, who: Identity, sourc
 
 // Round 3b: a user's erasure records its action ref as eraser_user - the private row maps it to the caller, and the
 // lift rule (logic/lift.ts) looks that row up. No subject reaches the shared tombstone or trail.
-export async function eraseFor(db: Db, reg: RegistryReader, who: Identity, sourceId: string, req: { reason_type: string; note?: string }) {
+export async function eraseFor(db: Db, reg: RegistryReader, who: Identity, sourceId: string, req: { reason_type: string; note?: string },
+  claimOwner: string | null = null) {
   await requireRegistered(reg, REGISTRY.erasureReasons, req.reason_type);
   const note = req.note?.trim() ? req.note.trim() : undefined;
   return await db.tx(async (t) => {
     const id = crypto.randomUUID();
-    const r = await erase(t, reg, sourceId, { reason_type: req.reason_type, note, eraser: { kind: "user", user: ACTION_REF(id) } });
+    const r = await erase(t, reg, sourceId, { reason_type: req.reason_type, note, eraser: { kind: "user", user: ACTION_REF(id) } }, { who, claimOwner });
     const a = await record(t, who, id, "erase", { reason_type: req.reason_type, source_id: sourceId, tombstone_id: r.tombstone.id });
     return { action: a, tombstone_id: r.tombstone.id, reason_type: r.tombstone.reason_type, note: r.tombstone.note };
   });
@@ -157,7 +156,8 @@ export async function liftFor(db: Db, who: Identity, tombstoneId: string, note: 
 // with zero blocking connections. A source the sever tool cannot clear (a user document links it, a
 // reference holds it) is left for its owner and reported `blocked`. Each tombstone records the run
 // (batch_run_id = cleanup-action:<id>).
-export async function processAll(db: Db, reg: RegistryReader, who: Identity, reasonType: string, sourceIds: string[]) {
+export async function processAll(db: Db, reg: RegistryReader, who: Identity, reasonType: string, sourceIds: string[], claimOwner: string | null = null) {
+  const scope = { who, claimOwner };
   await requireRegistered(reg, REGISTRY.erasureReasons, reasonType);
   const ids = [...new Set(sourceIds.map((s) => s.toLowerCase()))];
   const id = crypto.randomUUID();
@@ -177,8 +177,11 @@ export async function processAll(db: Db, reg: RegistryReader, who: Identity, rea
         continue;
       }
       let blocking = 0;
-      if (life === "suppressed") {
-        const s = await sever(db, reg, sid, { all: true, by: run });
+      // what THIS caller sees of a suppressed source (a source held only by other users' private work reads unlinked: erase it, the
+      // write gate refuses with its fixed message if something else still holds it)
+      const shown = life === "suppressed" ? (await dependence(db, reg, sid, null, who, claimOwner)).lifecycle : life;
+      if (shown === "suppressed") {
+        const s = await sever(db, reg, sid, { all: true, by: run }, scope);
         item.severed = s.severed.length;
         blocking = s.blocking;
         if (s.lifecycle !== "unlinked" || blocking !== 0) {
@@ -189,7 +192,7 @@ export async function processAll(db: Db, reg: RegistryReader, who: Identity, rea
           continue;
         }
       }
-      const e = await erase(db, reg, sid, { reason_type: reasonType, batch_run_id: run, eraser: { kind: "user", user: run } });
+      const e = await erase(db, reg, sid, { reason_type: reasonType, batch_run_id: run, eraser: { kind: "user", user: run } }, scope);
       item.outcome = "erased";
       item.tombstone_id = e.tombstone.id;
     } catch (err) {
@@ -234,8 +237,14 @@ interface CandRow {
   attempts: CandidateAttempt[];
 }
 
+// rw-cleanup-doors-scope: an attempt made from another person's research run (its session is HIDDEN from the caller by the session
+// rule, HIDDEN_RUN_SETS_CTE) is not here for the caller - not its path, outcome, session id, note, time or score - and a tombstone
+// whose only attempts are such is not a candidate for the caller. An attempt with no session, or a session no job is tied to, is
+// shared knowledge and stays. The evidence, the kind and the order are computed from the attempts the caller may see.
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
-  const sql = `SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
+  const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;
+  const sql = `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", adminSeesOwnerless(who))}
+       SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
             (t.eraser_kind = 'user' AND ${OWNS_REF("t.eraser_user", "$1")}) AS erased_by_you,
             t.erased_at, t.lifted_at, t.readmitted_source_id, t.confidence, t.score_version,
             COALESCE((SELECT jsonb_agg(jsonb_build_object(
@@ -243,12 +252,12 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
                         'attempted_at', a.attempted_at, 'reason', a.detail ->> 'reason', 'score', a.detail -> 'score')
                         ORDER BY a.attempted_at, a.id)
                         FROM public.source_tombstone_attempts a
-                       WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended')), '[]'::jsonb) AS attempts
+                       WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended') AND ${seen}), '[]'::jsonb) AS attempts
        FROM public.source_tombstones t
       WHERE t.lifted_at IS NULL AND t.readmitted_source_id IS NULL
         AND EXISTS (SELECT 1 FROM public.source_tombstone_attempts a
-                     WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended'))
-      ORDER BY (SELECT max(a.attempted_at) FROM public.source_tombstone_attempts a WHERE a.tombstone_id = t.id) DESC, t.id
+                     WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended') AND ${seen})
+      ORDER BY (SELECT max(a.attempted_at) FROM public.source_tombstone_attempts a WHERE a.tombstone_id = t.id AND ${seen}) DESC, t.id
       LIMIT $2 OFFSET $3`;
   const out = [];
   // Round 3 (reviewer RF2): the candidate rule (registry paths and gates, the stored score) is applied in code, so
@@ -256,7 +265,7 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
   // never push one off the page.
   const page = Math.max(limit, 50);
   for (let offset = 0; out.length < limit; offset += page) {
-    const rows = await db.query<CandRow>(sql, [who.sub, page, offset]);
+    const rows = await db.query<CandRow>(sql, [who.sub, page, offset, who.key]);
     for (const r of rows) {
       if (out.length >= limit) break;
       const path = await reg.definitionOf<string>("erasure_reasons", r.reason_type, "reopen_path", "");

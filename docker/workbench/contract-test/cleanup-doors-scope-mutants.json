@@ -1,0 +1,192 @@
+[
+ {
+  "name": "M1",
+  "what": "sever targets built from the unscoped dependence",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "const dep = scope ? await dependence(t, reg, id, null, scope.who, scope.claimOwner) : await dependence(t, reg, id);",
+    "replace": "const dep = await dependence(t, reg, id);"
+   }
+  ]
+ },
+ {
+  "name": "M2",
+  "what": "sever scoped for report_session only (claim_edge, report_citation, found_via_lead left unscoped)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "? dep.connections.filter((c) => c.severable)",
+    "replace": "? (await dependence(t, reg, id)).connections.filter((c) => c.severable && (c.kind !== \"report_session\" || dep.connections.some((d) => d.kind === c.kind && d.ref === c.ref)))"
+   }
+  ]
+ },
+ {
+  "name": "M3",
+  "what": "scoped sever, but the settle answer's blocking and lifecycle left global",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "      lifecycle: shown ? shown.lifecycle ?? settled.lifecycle : settled.lifecycle,",
+    "replace": "      lifecycle: settled.lifecycle,"
+   },
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "      blocking: shown ? shown.blocking : settled.blocking,",
+    "replace": "      blocking: settled.blocking,"
+   }
+  ]
+ },
+ {
+  "name": "M4",
+  "what": "the erase refusal's detail left unscoped (global counts and blocking on the fixed refusal)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "throw new Conflict(ERASE_HELD_ELSEWHERE);",
+    "replace": "throw new Conflict(ERASE_HELD_ELSEWHERE, { blocking: dep.blocking, counts: dep.counts });"
+   }
+  ]
+ },
+ {
+  "name": "M5",
+  "what": "the erase gate made scoped (erases a source another user still holds)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "    const dep = await dependence(t, reg, id);",
+    "replace": "    const dep = scope ? await dependence(t, reg, id, null, scope.who, scope.claimOwner) : await dependence(t, reg, id);"
+   },
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "if (s.lifecycle !== \"unlinked\" || dep.blocking !== 0) {",
+    "replace": "if ((scope ? dep.lifecycle : s.lifecycle) !== \"unlinked\" || dep.blocking !== 0) {"
+   }
+  ]
+ },
+ {
+  "name": "M6",
+  "what": "the dependence read keeps the foreign rows (counted) instead of dropping them",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "WHERE NOT ${FOREIGN_CONNECTION(\"d\", \"$3\", \"$4\", \"$5\", adminSees)}",
+    "replace": "WHERE true OR NOT ${FOREIGN_CONNECTION(\"d\", \"$3\", \"$4\", \"$5\", adminSees)}"
+   }
+  ]
+ },
+ {
+  "name": "M7",
+  "what": "the session rule joins research_jobs.session_id (the dead column) instead of the production links",
+  "edits": [
+   {
+    "file": "documents/ownership.ts",
+    "find": "SELECT j.id, j.result -> 'curator' -> 'persist' ->> 'session_id' FROM public.research_jobs j WHERE j.result -> 'curator' -> 'persist' ->> 'session_id' IS NOT NULL",
+    "replace": "SELECT j.id, j.session_id::text FROM public.research_jobs j WHERE j.session_id IS NOT NULL"
+   },
+   {
+    "file": "documents/ownership.ts",
+    "find": "WHERE e.type = 'filed' AND e.payload ->> 'session_id' IS NOT NULL",
+    "replace": "WHERE false"
+   },
+   {
+    "file": "documents/ownership.ts",
+    "find": "WHERE t.session_id IS NOT NULL),",
+    "replace": "WHERE false),"
+   }
+  ]
+ },
+ {
+  "name": "M8",
+  "what": "the session rule uses only research_prompts (misses the Start-dialog run)",
+  "edits": [
+   {
+    "file": "documents/ownership.ts",
+    "find": "FOREIGN_JOB(j, sub, key, adminSees)} OR public.run_owned_by(${ROOT(j)}, ${sub}) = 'other')",
+    "replace": "FOREIGN_JOB(j, sub, key, adminSees)})"
+   }
+  ]
+ },
+ {
+  "name": "M9",
+  "what": "admin treated as the owner of B's links (admin gets the internal view)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "const rows = who",
+    "replace": "const rows = who && !who.admin"
+   }
+  ]
+ },
+ {
+  "name": "M10",
+  "what": "the candidates filter applied to the listing but not to the tombstone read nor the trail event",
+  "edits": [
+   {
+    "file": "contracts/repo/sources.ts",
+    "find": "if (!hidden.size) return t;",
+    "replace": "return t;"
+   },
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "const hidden = await hiddenSessionIds(db, who, sids);",
+    "replace": "const hidden = new Set<string>();"
+   }
+  ]
+ },
+ {
+  "name": "M11",
+  "what": "a named {kind, ref} sever skips the ownership check",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": ": dep.connections.filter((c) => c.kind === req.kind && c.ref === req.ref);",
+    "replace": ": (await dependence(t, reg, id)).connections.filter((c) => c.kind === req.kind && c.ref === req.ref);"
+   }
+  ]
+ },
+ {
+  "name": "M12",
+  "what": "the owner B is hidden from B's own rows (every document link counts as foreign)",
+  "edits": [
+   {
+    "file": "contracts/repo/lifecycle.ts",
+    "find": "(${d}.kind = 'document_link' AND ${FOREIGN_DOC(`${d}.ref`, sub, key)})",
+    "replace": "(${d}.kind = 'document_link')"
+   }
+  ]
+ },
+ {
+  "name": "M13",
+  "what": "the candidates query shows every attempt",
+  "edits": [
+   {
+    "file": "contracts/repo/cleanup.ts",
+    "find": "const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;",
+    "replace": "const seen = `true`;"
+   }
+  ]
+ },
+ {
+  "name": "M14",
+  "what": "the listing counts every user's connections again",
+  "edits": [
+   {
+    "file": "contracts/repo/cleanup.ts",
+    "find": "WHERE NOT ${FOREIGN_CONNECTION(\"d\", \"$2\", \"$3\", \"$4\", adminSees)} GROUP BY d.kind",
+    "replace": "GROUP BY d.kind"
+   }
+  ]
+ },
+ {
+  "name": "M15",
+  "what": "a source held only by foreign links shows suppressed, not unlinked (O2 undone)",
+  "edits": [
+   {
+    "file": "contracts/logic/cleanup.ts",
+    "find": "return real === \"suppressed\" && scopedBlocking === 0 && realBlocking > 0 ? \"unlinked\" : real;",
+    "replace": "return real;"
+   }
+  ]
+ }
+]

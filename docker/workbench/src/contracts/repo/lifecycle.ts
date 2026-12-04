@@ -8,8 +8,11 @@ import { aggregateDependence, type DependenceRow, kindDefs } from "../logic/depe
 import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
-import { tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
-import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
+import { tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import {
+  adminSeesOwnerless, FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, FOREIGN_LEAD, HIDDEN_RUN_SETS_CTE, type Viewer,
+} from "../../documents/ownership.ts";
+import { ERASE_HELD_ELSEWHERE, shownLifecycle } from "../logic/cleanup.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { ownsRef } from "./actions.ts";
@@ -63,34 +66,47 @@ const SCOPED_DEPENDENCE = `
       OR (d.kind IN ('report_citation', 'found_via_lead') AND EXISTS (
             SELECT 1 FROM public.sources x WHERE x.id::text = d.ref AND x.metadata @> $2::jsonb))`;
 
-// Read for a user (rw-p2b-workspace round 3), a connection from ANOTHER user's document - its
-// document_link, or a reference_record held by it - is still counted (it blocks erasure for everyone)
-// but its ref and detail are not selected: the SQL answers "another user's document" and nothing of
-// the path or title. `who` null is the internal view (sever / erase decide on it; never returned).
-// rw-held-record-residuals (F5b, the sibling of F5): a held source is private to its owner until admitted, so a
-// document_link from a document whose owner cannot see it (another user's [[source:<held id>]], a link to nothing
-// for that user) is not a connection at all - not counted, not shown. The same rule as locateLinks; a link to an
-// admitted source still counts from every user's document.
-const OWNED_DEPENDENCE = `
-  SELECT d.kind,
-         CASE WHEN o.others THEN 'another-user-document:' || (row_number() OVER (ORDER BY d.ref))::text
-              WHEN o.privc THEN 'private-claim:' || (row_number() OVER (ORDER BY d.ref))::text ELSE d.ref END AS ref,
-         CASE WHEN o.others THEN jsonb_build_object('owner', 'another user')
-              -- rw-private-claim-reads: a private-report claim that is not the caller's is still COUNTED (it is a connection of the
-              -- source) but its id and text are not shown; the edge type stays, so claims_by_edge_type is unchanged
-              WHEN o.privc THEN jsonb_build_object('edge_type', d.detail -> 'edge_type', 'claim', 'a private claim')
-              ELSE d.detail END AS detail
+// FOREIGN_CONNECTION (rw-cleanup-doors-scope): the row `d` of source_dependence() is ANOTHER USER'S private work, one predicate per
+// kind. Needs the CTEs of HIDDEN_RUN_SETS_CTE(sub, key) in the same statement (hidden_sessions, hidden_reports).
+//   document_link, reference_record   FOREIGN_DOC on the document (the listing row's path / the holder's path)
+//   report_session, report_citation   the session rule (documents/ownership.ts: tied to a job and no tied job is seen by the caller)
+//   claim_edge                        the claim is private-only and not the D2 subject's (claimIdVisibleTo, rw-private-claim-d2)
+//   found_via_lead                    the lead source's finding job is another user's (FOREIGN_LEAD)
+// `sub` / `key` / `claimOwner` are bound parameters ($n). The shared kinds (chunk, citing_page, entity_grounding, trail_event)
+// are never foreign. `claimOwner` is the D2 subject, its OWN parameter: NULL = a non-owner's view (fail closed).
+export const FOREIGN_CONNECTION = (d: string, sub: string, key: string, claimOwner: string, adminSees = false) => `(
+     (${d}.kind = 'document_link' AND ${FOREIGN_DOC(`${d}.ref`, sub, key)})
+  OR (${d}.kind = 'reference_record' AND ${FOREIGN_DOC(`${d}.detail ->> 'holder_ref'`, sub, key)})
+  OR (${d}.kind = 'report_session' AND ${d}.ref::text IN (SELECT id FROM hidden_sessions))
+  OR (${d}.kind = 'report_citation' AND ${d}.ref::text IN (SELECT id FROM hidden_reports))
+  OR (${d}.kind = 'claim_edge' AND NOT ${claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)})
+  OR (${d}.kind = 'found_via_lead' AND ${FOREIGN_LEAD(`${d}.ref`, sub, key, adminSees)}))`;
+
+// A caller's view of a source's connections (rw-cleanup-doors-scope; before it this masked the other user's document links,
+// references and private claims but still COUNTED them, and listed the sessions, reports and leads of other users by their
+// real ref). A connection that is another user's private work (FOREIGN_CONNECTION) is not here at all: not listed, not counted,
+// not blocking, not in claims_by_edge_type - the answer is what it would be if that work did not exist. rw-held-record-residuals
+// (F5b): a document_link from a document whose owner cannot see a HELD target is not a connection either. `who` null is the
+// INTERNAL view (the write gates decide on it; never returned). The ref and detail of a kept row are the real ones.
+const INTERNAL_DEPENDENCE = `SELECT d.kind, d.ref, d.detail FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d ORDER BY d.n`;
+const scopedDependence = (adminSees: boolean) => `
+  WITH ${HIDDEN_RUN_SETS_CTE("$3", "$4", adminSees)}
+  SELECT d.kind, d.ref, d.detail
     FROM (SELECT s.*, row_number() OVER () AS n FROM (${SCOPED_DEPENDENCE}) s) d
-    CROSS JOIN LATERAL (SELECT $3::text IS NOT NULL AND (
-        (d.kind = 'document_link' AND ${FOREIGN_DOC("d.ref", "$3", "$4")})
-     OR (d.kind = 'reference_record' AND ${FOREIGN_DOC("d.detail ->> 'holder_ref'", "$3", "$4")})) AS others,
-      $3::text IS NOT NULL AND d.kind = 'claim_edge'
-        AND NOT ${claimIdVisibleTo("(d.detail ->> 'claim_id')::uuid", "$5")} AS privc) o
-   WHERE NOT ($3::text IS NOT NULL AND d.kind = 'document_link' AND EXISTS (
+   WHERE NOT ${FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)}
+     AND NOT (d.kind = 'document_link' AND EXISTS (
            SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("$1::uuid", "hl.owner_sub")}))
    ORDER BY d.n`;
 
-export async function dependence(db: Db, reg: RegistryReader, id: string, f: MetadataFilter = null, who: Viewer | null = null,
+// The caller of a cleanup write or read as the lifecycle code needs it: who (the identity seam's subject, its directory key and
+// admin flag) and the D2 subject (identity/private_view.ts; null for everyone who is not the owner signed in as themselves).
+export type Caller = Viewer & { admin?: boolean; impersonating?: unknown };
+export interface Scope {
+  who: Caller;
+  claimOwner: string | null;
+}
+
+export async function dependence(db: Db, reg: RegistryReader, id: string, f: MetadataFilter = null, who: Caller | null = null,
   // rw-private-claim-d2-dossier: whose private-only claims `who` may see - the D2 subject. Its OWN parameter ($5), never
   // $3: $3 NULL is the internal (unmasked) view, so binding the D2 subject there would fail open for every refused caller.
   // Default null = fail closed (a non-owner's answer); only the caller that knows the D2 subject passes one.
@@ -108,14 +124,23 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     `SELECT id FROM public.held_sources WHERE id = $1 AND ($2::text IS NULL OR NOT ${FOREIGN_IDEA("refinery_id", "$2")})`,
     [id, who?.sub ?? null],
   );
-  const lifecycle = life[0]?.lifecycle ?? (held && held[0] ? "held" : null);
+  const real = life[0]?.lifecycle ?? (held && held[0] ? "held" : null);
   const defs = kindDefs(await reg.entries("dependence_kinds"));
-  if (lifecycle === null && mf !== null) {
+  if (real === null && mf !== null) {
     // out of scope: nothing about it, not even its connection count
-    return { source_id: id, lifecycle, ...aggregateDependence([], defs), erase_allowed: false };
+    return { source_id: id, lifecycle: real, ...aggregateDependence([], defs), erase_allowed: false };
   }
-  const rows = await db.query<DependenceRow>(OWNED_DEPENDENCE, [id, mf, who?.sub ?? null, who?.key ?? null, claimOwner]);
+  const rows = who
+    ? await db.query<DependenceRow>(scopedDependence(adminSeesOwnerless(who)), [id, mf, who.sub, who.key, claimOwner])
+    : await db.query<DependenceRow>(INTERNAL_DEPENDENCE, [id, mf]);
   const agg = aggregateDependence(rows, defs);
+  // O2 (rw-cleanup-doors-scope): a suppressed source held ONLY by other users' private work reads to this caller as the
+  // source reads when that work does not exist - unlinked - with the real unlinked_at kept internal. Not under a filter (the
+  // filtered view cannot prove zero dependence), not for a source nothing holds (that is suppressed in both worlds).
+  const global = who && real === "suppressed" && mf === null && agg.blocking === 0
+    ? (await db.query<{ n: number }>(`SELECT public.source_blocking_dependence($1) AS n`, [id]))[0].n
+    : 0;
+  const lifecycle = real === null ? null : shownLifecycle(real, who ? agg.blocking : 0, global);
   return { source_id: id, lifecycle, ...agg, erase_allowed: mf === null && lifecycle === "unlinked" && agg.blocking === 0 };
 }
 
@@ -136,7 +161,9 @@ async function settleUnlinked(db: Db, id: string, actor: string | null): Promise
 // re-scored now (claim_confidence ignores suppressed edges since 230-init-research-contract).
 // The trail event carries from -> to, the reason and the actor; a door that calls this (the legacy
 // purge, rw-p0b-purge-door) adds its own detail (door, reason type, note) through `extra`.
-export async function suppress(db: Db, id: string, reason: string, by: string | null, extra: Record<string, unknown> = {}) {
+// `view`: the caller the ANSWER is for (blocking and lifecycle as that caller may see them; the settle itself stays global).
+export async function suppress(db: Db, id: string, reason: string, by: string | null, extra: Record<string, unknown> = {},
+  view?: Scope & { reg: RegistryReader }) {
   return await db.tx(async (t) => {
     const s = await lockSource(t, id);
     if (!s) throw new NotFound("source not found");
@@ -164,7 +191,11 @@ export async function suppress(db: Db, id: string, reason: string, by: string | 
     const rescored = (await t.query<{ n: number }>(`SELECT public.recompute_claims_for_source($1) AS n`, [id]))[0].n;
     await trail(t, id, "suppressed", { ...extra, from: s.lifecycle, to: "suppressed", reason }, by);
     const settled = await settleUnlinked(t, id, by);
-    return { source_id: id, lifecycle: settled.lifecycle, reason, context: ctx, rescored_claims: rescored, blocking: settled.blocking };
+    const shown = view ? await dependence(t, view.reg, id, null, view.who, view.claimOwner) : null;
+    return {
+      source_id: id, lifecycle: shown ? shown.lifecycle ?? settled.lifecycle : settled.lifecycle, reason, context: ctx,
+      rescored_claims: rescored, blocking: shown ? shown.blocking : settled.blocking,
+    };
   });
 }
 
@@ -226,19 +257,25 @@ async function severOne(db: Db, id: string, kind: string, ref: string): Promise<
   return out;
 }
 
+// `scope`: the caller. A caller's sever acts on the connections that caller may see (dependence's scoped view) and on nothing
+// else - another user's private link is not listed, not severed, and a named {kind, ref} of one answers the 404 of a ref that
+// does not exist (rw-cleanup-doors-scope). The settle (unlinked_at) stays on the GLOBAL blocking, so a source another user still
+// holds is never unlinked; the ANSWER (lifecycle, blocking) is the caller's. No scope = the internal view (tests, tools).
 export async function sever(
   db: Db,
   reg: RegistryReader,
   id: string,
   req: { kind?: string; ref?: string; all?: boolean; by?: string },
+  scope?: Scope,
 ) {
   return await db.tx(async (t) => {
     const s = await lockSource(t, id);
     if (!s) throw new NotFound("source not found");
-    if (s.lifecycle !== "suppressed") {
-      throw new Conflict(`sever needs a suppressed source; this one is ${s.lifecycle}`, { lifecycle: s.lifecycle });
+    const dep = scope ? await dependence(t, reg, id, null, scope.who, scope.claimOwner) : await dependence(t, reg, id);
+    const lifecycle = scope ? dep.lifecycle ?? s.lifecycle : s.lifecycle;
+    if (lifecycle !== "suppressed") {
+      throw new Conflict(`sever needs a suppressed source; this one is ${lifecycle}`, { lifecycle });
     }
-    const dep = await dependence(t, reg, id);
     const targets = req.all
       ? dep.connections.filter((c) => c.severable)
       : dep.connections.filter((c) => c.kind === req.kind && c.ref === req.ref);
@@ -254,13 +291,14 @@ export async function sever(
       done.push(r);
     }
     const settled = await settleUnlinked(t, id, req.by ?? null);
+    const shown = scope ? await dependence(t, reg, id, null, scope.who, scope.claimOwner) : null;
     return {
       source_id: id,
       severed: done.map((d) => ({ kind: d.kind, ref: d.ref })),
       rescored_claims: new Set(done.flatMap((d) => d.claims)).size,
       pending_compile: [...new Set(done.flatMap((d) => d.pages))],
-      lifecycle: settled.lifecycle,
-      blocking: settled.blocking,
+      lifecycle: shown ? shown.lifecycle ?? settled.lifecycle : settled.lifecycle,
+      blocking: shown ? shown.blocking : settled.blocking,
     };
   });
 }
@@ -284,16 +322,31 @@ async function validateErase(reg: RegistryReader, req: EraseInput) {
 
 // Stage 4. Refused unless the source is unlinked AND the recount is zero; the row, chunks and
 // revisions go (today's purge, cascading), the named tombstone stays, trail events re-point to it.
-export async function erase(db: Db, reg: RegistryReader, id: string, req: EraseInput) {
+// `scope`: the caller. The gate (unlinked AND a recount of zero) is decided on EVERY user's connections - a link of someone else's
+// must still stop an erase - but what the refusal says is the caller's: the lifecycle and the counts of the connections the
+// caller may see, exactly as when nothing else existed; and when only connections the caller may not see stand in the way, the
+// ONE fixed message with no count, kind or ref (ERASE_HELD_ELSEWHERE; residual R1: that something holds it is the one bit left).
+export async function erase(db: Db, reg: RegistryReader, id: string, req: EraseInput, scope?: Scope) {
   await validateErase(reg, req);
   return await db.tx(async (t) => {
     const s = await lockSource(t, id);
     if (!s) throw new NotFound("source not found");
     const dep = await dependence(t, reg, id);
     if (s.lifecycle !== "unlinked" || dep.blocking !== 0) {
-      throw new Conflict(`erase refused: the source is ${s.lifecycle} with ${dep.blocking} blocking connection(s)`, {
-        lifecycle: s.lifecycle, blocking: dep.blocking, counts: dep.counts,
-      });
+      if (!scope) {
+        throw new Conflict(`erase refused: the source is ${s.lifecycle} with ${dep.blocking} blocking connection(s)`, {
+          lifecycle: s.lifecycle, blocking: dep.blocking, counts: dep.counts,
+        });
+      }
+      const mine = await dependence(t, reg, id, null, scope.who, scope.claimOwner);
+      const shown = mine.lifecycle ?? s.lifecycle;
+      if (shown !== "unlinked" || mine.blocking !== 0) {
+        // the refusal the caller would get if no one else's work existed
+        throw new Conflict(`erase refused: the source is ${shown} with ${mine.blocking} blocking connection(s)`, {
+          lifecycle: shown, blocking: mine.blocking, counts: mine.counts,
+        });
+      }
+      throw new Conflict(ERASE_HELD_ELSEWHERE);
     }
     const tomb = await t.query<{ id: string }>(
       `INSERT INTO public.source_tombstones
@@ -340,7 +393,7 @@ export async function liftTombstoneAs(db: Db, tombstoneId: string, who: Identity
   if (!mayLiftTombstone(await liftFacts(db, tb, who), who)) {
     throw new Forbidden("only the user who erased this tombstone, or an admin, may lift it");
   }
-  return await lift(db, tombstoneId, author, note);
+  return await tombstoneAs(db, await lift(db, tombstoneId, author, note), who);
 }
 
 async function lift(db: Db, tombstoneId: string, by: string, note: string | null) {
@@ -371,7 +424,8 @@ async function sha256(text: string): Promise<string> {
 }
 
 // The gate every door calls before it intakes, watches or follows a URL (D5 items 4, 6, 7).
-export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionScorer, req: AdmissionInput) {
+// `who`: the caller the decision's tombstone is shown to (its attempts: another person's run's are absent, tombstoneAs).
+export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionScorer, req: AdmissionInput, who?: Caller) {
   if (!(await reg.has("admission_paths", req.path))) throw new Conflict(`path '${req.path}' is not registered`);
   const base = { url: req.url, path: req.path, tombstone: null, source_id: null, dispute_id: null, score: null };
   const tb = await tombstoneForUrl(db, req.url);
@@ -412,7 +466,8 @@ export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionSc
     if (decision.admits) ({ sourceId, disputeId } = await readmit(t, tb, req, decision.outcome));
     return {
       ...base, outcome: decision.outcome, admits: decision.admits, reason: decision.reason,
-      tombstone: tombstoneOut((await tombstoneById(t, tb.id))!), source_id: sourceId, dispute_id: disputeId, score,
+      tombstone: tombstoneOut(who ? await tombstoneAs(t, (await tombstoneById(t, tb.id))!, who) : (await tombstoneById(t, tb.id))!),
+      source_id: sourceId, dispute_id: disputeId, score,
     };
   });
 }

@@ -17,6 +17,7 @@ import { RegistryReader } from "../contracts/registry.ts";
 import * as lifecycle from "../contracts/repo/lifecycle.ts";
 import { ACTION_REF, recordAction, signedIn } from "../contracts/repo/actions.ts";
 import { seamIdentity } from "../middleware/identity.ts";
+import { privateEligible, privateViewConfig } from "../identity/private_view.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -281,7 +282,8 @@ sources.delete("/:id", async (c) => {
     res = await contractDb.tx(async (t) => {
       const r = await lifecycle.suppress(t, id, reasonType, by, {
         door: "DELETE /workbench/sources/:id", reason_type: reasonType, note,
-      });
+      // rw-cleanup-doors-scope: the answer's blocking and lifecycle are the caller's (no identity = nobody's: fail closed)
+      }, { reg: registry, who: who ?? { sub: "", key: "" }, claimOwner: privateEligible(who, privateViewConfig()) ? who!.sub : null });
       if (who && signedIn(who)) await recordAction(t, who, aid, "suppress", { source_id: id, detail: { door: "DELETE /workbench/sources/:id", reason_type: reasonType } });
       return r;
     });

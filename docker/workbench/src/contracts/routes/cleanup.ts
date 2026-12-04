@@ -12,12 +12,14 @@ import { FX } from "../schemas/fixtures.ts";
 import { parseLimit as lim } from "../logic/scope.ts";
 import { body, type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
+import { claimOwnerOf } from "./claim_owner.ts";
 
 const T = ["cleanup view (D5)"];
 const P = `${PREFIX}/cleanup`;
 const UUIDISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function registerCleanup(app: ContractApp, deps: ContractDeps) {
+  const claimOwner = claimOwnerOf(deps);
   // rw-p8a2-cleanup round 2 (tester N2): a cleanup write whose JSON body is missing or does not parse is the
   // caller's error - a 400 here, before the validator (whose malformed-JSON refusal escapes to the app's
   // last-resort 500). The body is read once; Hono caches it for the validator.
@@ -43,7 +45,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(CleanupSources, CX.sources, "the listing (the sources are shared; the counts cover shared connections, shared runs and the caller's own work, never another user's private documents, references, sessions or reports)"), ...errors },
   }), async (c) => {
     try {
-      return send(c, CleanupSources, await cl.listSources(deps.db, deps.registry, lim(c.req.valid("query").limit, 200, 500), await identityOf(c)));
+      return send(c, CleanupSources, await cl.listSources(deps.db, deps.registry, lim(c.req.valid("query").limit, 200, 500), await identityOf(c), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -58,7 +60,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     try {
       const b = c.req.valid("json");
       if (!b.all && !(b.kind && b.ref)) return c.json({ error: "give {kind, ref} or {all: true}" }, 400);
-      return send(c, CleanupSevered, await cl.severFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, b));
+      return send(c, CleanupSevered, await cl.severFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, b, claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -71,7 +73,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(CleanupErased, CX.erased, "erased; the named tombstone"), ...errors },
   }), async (c) => {
     try {
-      return send(c, CleanupErased, await cl.eraseFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, c.req.valid("json")));
+      return send(c, CleanupErased, await cl.eraseFor(deps.db, deps.registry, await identityOf(c), c.req.valid("param").id, c.req.valid("json"), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -87,7 +89,7 @@ export function registerCleanup(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       const b = c.req.valid("json");
-      return send(c, ProcessAllResult, await cl.processAll(deps.db, deps.registry, await identityOf(c), b.reason_type, b.source_ids));
+      return send(c, ProcessAllResult, await cl.processAll(deps.db, deps.registry, await identityOf(c), b.reason_type, b.source_ids, claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }

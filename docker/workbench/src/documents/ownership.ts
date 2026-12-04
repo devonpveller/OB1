@@ -179,6 +179,27 @@ export const HIDDEN_RUN_SETS_CTE = (sub: string, key: string, adminSees = false)
   hidden_reports(id) AS (
     SELECT t.id FROM tie_y t LEFT JOIN seen_job m ON m.job_id = t.job_id GROUP BY t.id HAVING count(m.job_id) = 0)`;
 
+// rw-cleanup-doors-scope: a LEAD source `x` (a sources row whose metadata found_via names the source being read) is another
+// user's private work by the same one rule, on the job that FOUND it - the job(s) whose admission trail names `x` as the admitted
+// source. A lead tied to a job and to no job the caller sees is hidden; a lead tied to no job (a manual import, a legacy row) is
+// shared. `x` is a SQL expression for the lead's source id (text or uuid).
+export const FOREIGN_LEAD = (x: string, sub: string, key: string, adminSees = false) =>
+  `(EXISTS (SELECT 1 FROM public.research_admission_trail la JOIN public.research_jobs lj ON lj.id = la.job_id WHERE la.source_id::text = (${x})::text)
+    AND NOT EXISTS (SELECT 1 FROM public.research_admission_trail lb JOIN public.research_jobs mj ON mj.id = lb.job_id
+                     WHERE lb.source_id::text = (${x})::text AND ${JOB_SEEN("mj", sub, key, adminSees)}))`;
+
+// Of these session ids (text), the ones HIDDEN from the caller (HIDDEN_RUN_SETS_CTE's rule, read once). For a read that carries a
+// session id out as a field - a tombstone's attempts, a trail event's detail - and so cannot join the CTE in its own SQL.
+export async function hiddenSessionIds(db: Db, who: { sub: string; key: string; admin?: boolean; impersonating?: unknown }, ids: string[]): Promise<Set<string>> {
+  const want = [...new Set(ids.filter((i) => typeof i === "string" && i !== ""))];
+  if (!want.length) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(who))} SELECT id FROM hidden_sessions WHERE id = ANY($3::text[])`,
+    [who.sub, who.key, want],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
 // The same rule in code, for a path a route is handed (holders, diff-check, export, note-history).
 // Every path must be the viewer's own directory, or a pre-P2b documents/<file> (also its .trash /
 // .archive form) whose listing row the viewer owns. A path outside documents/ is not per-user.

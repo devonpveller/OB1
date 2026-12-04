@@ -49,7 +49,7 @@ function rig(cfg: PrivateViewConfig, who: Identity | undefined) {
   return {
     dependence: async () => {
       await outer.request(`/workbench/contract/sources/${SRC}/dependence`);
-      const hit = calls.filter((c) => /FROM public\.source_dependence\(\$1\)/.test(c.sql) && /private-claim:/.test(c.sql));
+      const hit = calls.filter((c) => /FROM public\.source_dependence\(\$1\)/.test(c.sql) && /research_private_report_claims/.test(c.sql));
       assertEquals(hit.length, 1, "the dependence read ran");
       return hit[0];
     },
@@ -105,13 +105,15 @@ Deno.test("dependence: every refused caller binds a NULL claim owner and keeps t
 
 Deno.test("dependence NULL trap: the claim visibility test reads $5, never $3 (the D2 subject in $3 would fail open)", async () => {
   const l = (await Deno.readTextFile(new URL("./repo/lifecycle.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  const i = l.indexOf("const OWNED_DEPENDENCE");
+  // rw-cleanup-doors-scope: OWNED_DEPENDENCE became FOREIGN_CONNECTION (a foreign claim edge is dropped, no longer masked)
+  const i = l.indexOf("export const FOREIGN_CONNECTION");
   const body = l.slice(i, l.indexOf("export async function dependence(", i));
-  assertStringIncludes(body, `claimIdVisibleTo("(d.detail ->> 'claim_id')::uuid", "$5")`);
+  assertStringIncludes(body, "claimIdVisibleTo(`(${d}.detail ->> 'claim_id')::uuid`, claimOwner)");
   assert(!/claimIdVisibleTo\([^)]*"\$3"\)/.test(body), "no claim visibility test binds $3");
+  assertStringIncludes(l, `FOREIGN_CONNECTION("d", "$3", "$4", "$5", adminSees)`);
   const j = l.slice(l.indexOf("export async function dependence("));
   const fn = j.slice(0, j.indexOf("\n}\n"));
-  assert(fn.includes("who?.sub ?? null, who?.key ?? null, claimOwner]"), "$3 is the viewer's subject; the claim owner is its own $5");
+  assert(fn.includes("who.sub, who.key, claimOwner]"), "$3 is the viewer's subject; the claim owner is its own $5");
   assert(fn.includes("claimOwner: string | null = null"), "fails closed by default");
   // sever / erase call dependence(t, reg, id) with no viewer: the internal view, unchanged
   assertEquals((l.match(/await dependence\(t, reg, id\);/g) ?? []).length, 2);
@@ -228,11 +230,12 @@ Deno.test("dossier: idea()'s claimOwner has no default; the report count's share
   assertEquals((s.match(/readIdea\(db, ideaId, who, who\.sub\)/g) ?? []).length, 2, "the seed names its claim owner");
 });
 
-// T6 (tester attempt 1): the guard that keeps sever / erase on the internal view
-Deno.test("dependence: the privc guard `$3::text IS NOT NULL AND` stays, so a NULL viewer (sever / erase) is the internal view", async () => {
+// T6 (tester attempt 1): the guard that keeps the write gates on the internal view
+Deno.test("dependence: a NULL viewer (the write gates) runs the INTERNAL query, which carries no ownership predicate at all", async () => {
   const l = (await Deno.readTextFile(new URL("./repo/lifecycle.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  const i = l.indexOf("const OWNED_DEPENDENCE");
-  const body = l.slice(i, l.indexOf("export async function dependence(", i));
-  assert(/\$3::text IS NOT NULL AND d\.kind = 'claim_edge'\s+AND NOT \$\{claimIdVisibleTo/.test(body), "privc is false for a NULL $3");
-  assert(/\$3::text IS NOT NULL AND \(\s+\(d\.kind = 'document_link'/.test(body), "others is false for a NULL $3");
+  const internal = l.slice(l.indexOf("const INTERNAL_DEPENDENCE"), l.indexOf("const scopedDependence"));
+  assert(!internal.includes("FOREIGN_") && !internal.includes("hidden_sessions"), "the internal view drops nothing");
+  const fn = l.slice(l.indexOf("export async function dependence("));
+  assert(/const rows = who\s+\? await db\.query<DependenceRow>\(scopedDependence\(adminSeesOwnerless\(who\)\)/.test(fn), "a viewer runs the scoped query");
+  assert(/: await db\.query<DependenceRow>\(INTERNAL_DEPENDENCE, \[id, mf\]\)/.test(fn), "no viewer = the internal query");
 });
