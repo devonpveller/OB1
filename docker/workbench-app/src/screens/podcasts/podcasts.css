@@ -1,0 +1,39 @@
+/* Podcasts (rwr-podcasts). Every rule applies only inside .podcasts (test/podcasts-css-scope.test.ts). Colour only through the tokens
+   whose AA contrast pairs the app already tests. Nothing may be wider than the screen at 400 px: every flex row wraps, long text
+   breaks anywhere, the player is as wide as its card and no wider. */
+.podcasts { min-width: 0; }
+.podcasts button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.podcasts h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.podcasts .pc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.podcasts .pc-head h1 { margin: 0; }
+.podcasts .pc-head .meta { flex: 1 1 240px; min-width: 0; }
+.podcasts .pc-make { margin-left: auto; cursor: pointer; }
+.podcasts ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.podcasts .pc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.podcasts .pc-title { font-weight: 500; overflow-wrap: anywhere; flex: 1 1 200px; min-width: 0; }
+.podcasts .pc-row .meta { flex: 0 1 auto; min-width: 0; }
+.podcasts .pc-row .btn { cursor: pointer; }
+.podcasts .pc-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.podcasts .pc-tab { border-color: var(--line-strong); }
+.podcasts .pc-tab.on, .podcasts .pc-tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
+.podcasts .pc-search { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.podcasts .pc-label { font-weight: 600; font-size: 13px; }
+.podcasts input[type="text"] { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 10px; width: 100%; min-width: 0; box-sizing: border-box; }
+.podcasts fieldset.radios { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.podcasts fieldset.radios legend { font-weight: 600; font-size: 13px; padding: 0 6px; }
+.podcasts .opt { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.podcasts .opt input { width: 18px; height: 18px; flex: none; }
+.podcasts .pc-sources { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.podcasts .pc-pick { display: flex; }
+.podcasts .pc-teamlist { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.podcasts .pc-team { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.podcasts .pc-dialog { min-width: 0; }
+.podcasts .pc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.podcasts .pc-foot .btn { cursor: pointer; }
+.podcasts .f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.podcasts .pc-player audio { width: 100%; max-width: 100%; display: block; }
+.podcasts .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+.podcasts .pill.wait { white-space: normal; }
+@media (max-width: 760px) {
+  .podcasts .pc-make { margin-left: 0; }
+}

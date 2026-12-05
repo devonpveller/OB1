@@ -49,3 +49,6 @@ e2e
 # the owner-private routes fake: test/private.test.tsx, test/research-runs.test.tsx (rwr-lib-private)
 !e2e/private-fake.mjs
 !e2e/private-fake.d.mts
+# the shared fake podcasts back end is used by the vitest suite too (test/podcasts.test.tsx)
+!e2e/podcasts-fake.mjs
+!e2e/podcasts-fake.d.mts

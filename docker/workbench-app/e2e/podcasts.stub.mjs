@@ -1,0 +1,77 @@
+// Stub workbench for the Podcasts e2e lab (rwr-podcasts): the fake of podcasts-fake.mjs (the SAME module the vitest suite uses) behind an
+// HTTP door that, like the real one, answers only a request carrying the lab's door key. The audio route answers a real (silent, 300 s) WAV, with the
+// fake's own status and range headers (200 / 206 / 416), so the browser plays and seeks it; every audio request is recorded with its Range.
+//   POST /__mode/<alice|bob|nobody>     who the next requests belong to
+//   POST /__hook/<name>   {json}        a test hook of the fake (render, share, fail-list, retry-fail ...)
+//   GET  /__state                       the fake's own record: episodes, requests, who the renderer was handed
+//   GET  /__ids                         the seeded ids
+//   GET  /__log                         every request seen (method, url, who, range, status, whether the door key was present)
+import http from "node:http";
+import { createFake } from "./podcasts-fake.mjs";
+
+const KEY = process.env.LAB_KEY || "";
+const fake = createFake();
+const A = fake.people.alice.sub, B = fake.people.bob.sub;
+const LONG = "Unbroken" + "x".repeat(200);
+const ids = {};
+ids.teamA = fake.seed.team(A, { name: "ALPHA Morning team" });
+ids.teamB = fake.seed.team(B, { name: "BRAVO Bob's team" });
+ids.epA1 = fake.seed.episode(A, { title: "ALPHA private one", shared: false, seconds: 20 });
+ids.epA2 = fake.seed.episode(A, { title: "ALPHA shared two", shared: true, seconds: 20 });
+ids.epLong = fake.seed.episode(A, { title: "ALPHA " + LONG, shared: false, seconds: 20 });
+ids.epB1 = fake.seed.episode(B, { title: "BRAVO private", shared: false });
+ids.epB2 = fake.seed.episode(B, { title: "BRAVO shared", shared: true, seconds: 20 });
+ids.reqQ = fake.seed.request(A, { title: "ALPHA waiting", state: "queued", team_id: ids.teamA });
+ids.reqF = fake.seed.request(A, { title: "ALPHA broke", state: "failed", error: "engine down", team_id: ids.teamA });
+ids.reqBF = fake.seed.request(B, { title: "BRAVO broke", state: "failed", error: "engine down", team_id: ids.teamB });
+ids.runA = fake.seed.run(A, { question: "ALPHA run question" });
+ids.runB = fake.seed.run(B, { question: "BRAVO run question" });
+ids.ideaA = fake.seed.idea(A, { title: "ALPHA idea" });
+ids.ideaB = fake.seed.idea(B, { title: "BRAVO idea" });
+ids.docA = fake.seed.document(A, { path: "documents/k-a/Plan.md", title: "ALPHA plan" });
+ids.docB = fake.seed.document(B, { path: "documents/k-b/Secret.md", title: "BRAVO secret" });
+ids.reportA = fake.seed.report(A);
+ids.reportB = fake.seed.report(B);
+fake.seed.page("retrieval", "Retrieval");
+
+// 300 s of silence (14 MB: more than the browser loads ahead, so a far seek is a new range request): 24 kHz, mono, 16-bit
+function wav(seconds = 300) {
+  const n = 24000 * 2 * seconds, b = Buffer.alloc(44 + n);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(24000, 24); b.writeUInt32LE(48000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
+  return b;
+}
+const AUDIO = wav();
+fake.state.audioBytes = AUDIO.length;
+
+const log = [];
+http.createServer((req, res) => {
+  const json = (o, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(o)); };
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    if (req.url === "/__log") return json(log);
+    let m = req.url.match(/^\/__mode\/(\w+)$/);
+    if (m && fake.people[m[1]]) { fake.state.mode = m[1]; return json({ mode: m[1] }); }
+    m = req.url.match(/^\/__hook\/([\w-]+)$/);
+    if (m) return json(fake.hook(m[1], raw ? JSON.parse(raw) : {}));
+    if (req.url === "/__state") {
+      const rows = (map) => [...map.values()].map((r) => ({ ...r }));
+      return json({ episodes: rows(fake.t.episodes), requests: rows(fake.t.requests), handedOff: fake.state.handedOff });
+    }
+    if (req.url === "/__ids") return json(ids);
+    const keyOk = req.headers["x-brain-key"] === KEY;
+    const entry = { method: req.method, url: req.url, who: fake.state.mode, keyOk, range: req.headers.range ?? null, status: 0 };
+    log.push(entry);
+    if (!keyOk) { entry.status = 401; return json({ error: "unauthorized" }, 401); }
+    let body; try { body = raw ? JSON.parse(raw) : undefined; } catch { entry.status = 400; return json({ error: "bad json" }, 400); }
+    const a = fake.handle(req.method, req.url, body, fake.state.mode, req.headers.range ? { range: req.headers.range } : {});
+    entry.status = a.status;
+    if (a.audio) {
+      const part = AUDIO.subarray(a.audio.start, a.audio.end + 1);
+      res.writeHead(a.status, { ...a.headers, "content-type": "audio/wav", "content-length": part.length });
+      return res.end(req.method === "HEAD" ? undefined : part);
+    }
+    json(a.body ?? {}, a.status, a.headers ?? {});
+  });
+}).listen(9000, () => console.log("stub up"));

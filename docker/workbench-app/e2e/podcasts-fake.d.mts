@@ -1,0 +1,30 @@
+export const NO_SUCH_EPISODE: string;
+export const NO_SUCH_REQUEST: string;
+export const NO_SUCH_TEAM: string;
+export const NO_INPUT: string;
+export const KINDS: string[];
+export const AVAILABLE: string[];
+export const AUDIO_CACHE_CONTROL: string;
+export const UUID_RE: RegExp;
+export function parseRange(header: string | undefined | null, size: number): { kind: "full" } | { kind: "partial"; start: number; end: number } | { kind: "unsatisfiable" };
+export type Who = "alice" | "bob" | "nobody";
+export type Answer = { status: number; body?: any; audio?: { start: number; end: number; size: number }; headers?: Record<string, string> };
+export function createFake(o?: { now?: () => number }): {
+  handle(method: string, url: string, body?: any, who?: Who, headers?: Record<string, string>): Answer;
+  hook(name: string, arg?: any): any;
+  seed: {
+    team(owner: string, o?: any): string;
+    episode(owner: string, o?: any): string;
+    request(owner: string, o?: any): string;
+    run(owner: string, o?: any): string;
+    idea(owner: string, o?: any): string;
+    document(owner: string, o?: any): string;
+    page(slug: string, title: string): string;
+    report(owner: string, o?: any): string;
+  };
+  t: { teams: Map<string, any>; episodes: Map<string, any>; requests: Map<string, any>; runs: Map<string, any>; ideas: Map<string, any>; documents: Map<string, any>; pages: Map<string, any>; reports: Map<string, any> };
+  log: { method: string; url: string; who: string }[];
+  people: Record<Who, { sub: string; name: string }>;
+  state: { mode: Who; failList: boolean; failRequests: boolean; retryFail: boolean; audioBytes: number; handedOff: string[] };
+  iso(): string;
+};
