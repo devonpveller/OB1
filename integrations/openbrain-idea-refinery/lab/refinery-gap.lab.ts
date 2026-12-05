@@ -244,9 +244,9 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
     say("R: narrow read - opener 200; second user, owner via OWUI, other callers, no key, other/malformed ids: 404/401; delivered: 404");
 
     // ── H: a job that finished while NO refinery was running (a restart between the door's 202 and the delivery): its hand-back stays queued
-    const doorOf = async (id: string, root: string) => {
+    const doorOf = async (id: string, root: string, channel: string = CH.id) => {
       const r = await fetch(`${svcBase}/research/derived`, { method: "POST", headers: { "x-brain-key": SHARED, "content-type": "application/json" },
-        body: JSON.stringify({ purpose: "brainstorm-gap", deliver: { mm_channel: CH.id, mm_root: root },
+        body: JSON.stringify({ purpose: "brainstorm-gap", deliver: { mm_channel: channel, mm_root: root },
           item: { kind: "brainstorm", id, owner_sub: OWNER.sub, links: [`http://news.example.org:${PAGES_PORT}/solar-roofs`], identity: [], fields: { gap: "how do roofs work", reply: `${M.REPLY2} another private reply` } } }) });
       const b = await r.json();
       ck(r.status === 202 && !!b.job_id, `${id}: the door started a derived job (${r.status})`);
@@ -257,6 +257,9 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
       for (let i = 0; i < 240 && !["done", "error", "cancelled"].includes(s2); i++) { await sleep(1000); s2 = (await q<{ status: string }>(`SELECT status FROM public.research_jobs WHERE id = $1::uuid`, [job]))[0]?.status ?? ""; }
       return s2;
     };
+    // X: this key's own job whose hand-back names ANOTHER channel (finished first, so the sweep reaches it first): undeliverable here
+    const xJob = await doorOf("lab-x-post", "x-root", "other-channel");
+    ckEq(await finish(xJob), "done", "X: the job finished");
     const hJob = await doorOf("lab-h-post", H.id);
     ckEq(await finish(hJob), "done", "H: the job finished with no refinery running");
     const callerName = (await q<{ c: string }>(`SELECT deliver->>'caller' AS c FROM public.research_handbacks WHERE inlet_id = 'lab-r-post'`))[0].c;
@@ -321,8 +324,12 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
     ck(ph[0]?.includes("Research landed on that gap") && ph[0]?.includes("18 percent"), "H: the resume sweep posted the landed result");
     const hH = (await hb()).filter((h) => h.deliver.mm_root === H.id);
     ckEq(hH.map((h) => h.state), ["delivered"], "H: the orphaned hand-back is closed delivered");
-    const stuckClosed = (await q<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id LIKE 'stuck-%' AND state = 'failed'`))[0].n;
-    ck(stuckClosed >= 50, `H: the sweep also closed this key's undeliverable orphans (${stuckClosed} of 520 failed after one pass)`);
+    // (the 520 stuck rows share H's job id, a seeding shortcut: H's delivery record closes every queued row of that job, so they are closed at once)
+    const stuckOpen = (await q<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id LIKE 'stuck-%' AND state = 'queued'`))[0].n;
+    ckEq(stuckOpen, 0, "H: after the first sweep no orphan of the seeded 520 is still queued");
+    const hX = (await q<{ state: string }>(`SELECT state FROM public.research_handbacks WHERE inlet_id = 'lab-x-post'`))[0]?.state;
+    ckEq(hX, "failed", "X: this key's own job that names another channel is closed failed by the sweep (readable = ours, undeliverable here)");
+    ck(thread("x-root").length === 0, "X: nothing was posted for it");
     ck(thread("stuck-1").length === 0, "H: nothing was posted for an orphan that names another channel");
     const logBase = (await pageLog()).length;
 
