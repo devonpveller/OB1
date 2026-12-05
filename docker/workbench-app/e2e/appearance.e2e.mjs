@@ -2,6 +2,7 @@
 // --internal lab network with the stub in appearance.stub.mjs (the shared fake: appearance-fake.mjs). Env: APP_IP, CH (Chrome
 // host), LAB_KEY. /axe/axe.min.js is axe-core. Every check prints PASS/FAIL; the exit code is 1 on any failure.
 import { readFileSync } from "node:fs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -68,11 +69,8 @@ async function axe(c, label) {
 }
 // nothing inside <main> sticks out sideways: the page does not scroll, main does not, and no descendant's box passes main's edge
 async function noOverflow(c, label) {
-  const r = await c.ev(`(()=>{const m=document.querySelector('main');const R=m.getBoundingClientRect();const bad=[];
-    for(const e of m.querySelectorAll('*')){const b=e.getBoundingClientRect();if(b.width&&(b.right>R.right+1||b.left<R.left-1))bad.push(e.className+':'+Math.round(b.right-R.right));if(e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX!=='visible')bad.push('inner-scroll '+e.className)}
-    return JSON.stringify({page:document.documentElement.scrollWidth-document.documentElement.clientWidth,main:m.scrollWidth-m.clientWidth,bad:bad.slice(0,6)})})()`);
-  const o = JSON.parse(r);
-  ok(o.page <= 1 && o.main <= 1 && o.bad.length === 0, `${label}: no sideways overflow in the page, in main, or inside it (${r})`);
+  const bad = await c.ev(overflowExpr({ scroll: "scrolling", edge: "both" }));
+  ok(bad.length === 0, `${label}: no sideways overflow in the page, in main, or inside it (${JSON.stringify(bad)})`);
 }
 
 // ---- 1. alice, light device: the section, built of radio groups, the preview and the privacy tags

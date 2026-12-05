@@ -3,6 +3,7 @@
 // CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core. Every check prints PASS/FAIL; the exit code is 1 on any failure.
 import { readFileSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -51,7 +52,7 @@ async function axe(label) {
 }
 const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await scheme(s); await axe(`${s} ${label}`); } await scheme("light"); };
 // anything inside <main> wider than its box: the inner overflow, not only the page's
-const overflowing = () => ev(`(()=>{const m=document.querySelector('main'); const mr=m.getBoundingClientRect(); const bad=[]; if(m.scrollWidth>m.clientWidth) bad.push('main '+m.scrollWidth+'/'+m.clientWidth); for(const e of m.querySelectorAll('*')){ const cs=getComputedStyle(e); if(cs.display==='none'||cs.position==='fixed') continue; if(e.scrollWidth>e.clientWidth+1 && cs.overflowX==='visible' && e.clientWidth>0) bad.push(e.tagName+'.'+e.className+' '+e.scrollWidth+'/'+e.clientWidth); const r=e.getBoundingClientRect(); if(r.width>0 && r.right>mr.right+1) bad.push('right '+e.tagName+'.'+e.className+' '+Math.round(r.right)); } return JSON.stringify(bad.slice(0,6))})()`).then(JSON.parse);
+const overflowing = () => ev(overflowExpr({ scroll: "visible", edge: "right", page: false }));
 const typeInto = async (sel, s) => { await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); e.focus(); e.select();})()`); await key("Backspace", "Backspace", 8); if (s) await send("Input.insertText", { text: s }); await sleep(120); };
 const log = () => stub("/__log");
 const writes = async () => (await log()).filter((x) => x.method !== "GET");

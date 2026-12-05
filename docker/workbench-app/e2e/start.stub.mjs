@@ -76,6 +76,9 @@ http.createServer((req, res) => {
       const d = mine.find((x) => x.path === u.searchParams.get("path"));
       return d ? json({ content: d.text }) : json({ error: "not found" }, 404);
     }
+    // GET /workbench/research/options (routes/research.ts): the dialog's Sources choice. Community is switched off here, the
+    // same answer the app falls back to when the read fails, so no check about the dialog changes (rw-e2e-sronly-404: it was a 404)
+    if (p === "/workbench/research/options" && req.method === "GET") return json({ sources_default: "credible", community_allowed: false, reason: "An admin has switched community sources off, so research reads credible sources only." });
     if (p === "/workbench/research/preview" || p === "/workbench/research") {
       const isStart = p === "/workbench/research";
       const go = () => {

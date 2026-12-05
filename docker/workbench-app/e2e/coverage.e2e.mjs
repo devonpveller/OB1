@@ -5,6 +5,7 @@
 // "A second tab" is the driver writing the same file straight at the stub (the same route and the same if_match rule).
 import { readFileSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -85,7 +86,7 @@ const BRAVO = "documents/k-b/bravo.md";
 const tab = () => text("[data-testid=dtab-coverage]");
 const items = (id) => ev(`[...document.querySelectorAll('[data-testid=${id}] > li')].map(l=>l.innerText)`);
 const gapReqs = async (mode, pred = () => true) => (await stub("/__log")).filter((x) => x.mode === mode && x.url.startsWith("/workbench/contract/gaps") && pred(x));
-const overflowing = () => ev(`(()=>{const m=document.querySelector('main'); const bad=[]; for(const e of m.querySelectorAll('*')){ if(e.closest('.cm-editor')) continue; const cs=getComputedStyle(e); if(cs.display==='none'||cs.visibility==='hidden') continue; if(e.scrollWidth>e.clientWidth+1) bad.push(e.tagName+'.'+String(e.className).slice(0,40)+' '+e.scrollWidth+'>'+e.clientWidth); } if(m.scrollWidth>m.clientWidth+1) bad.push('main '+m.scrollWidth+'>'+m.clientWidth); if(document.documentElement.scrollWidth>document.documentElement.clientWidth+1) bad.push('page '+document.documentElement.scrollWidth+'>'+document.documentElement.clientWidth); return bad.slice(0,8)})()`);
+const overflowing = () => ev(overflowExpr({ skip: ".cm-editor", scroll: "any" }));
 const openCov = async (p = CPU) => { const o = await openDoc(p); await click("[data-testid=dtab-coverage]"); return o && await until(`!!document.querySelector('[data-testid=cov-box]')`); };
 const gapId = (needle) => ev(`(()=>{const l=[...document.querySelectorAll('[data-testid^=gap-]')].find(e=>/^gap-[0-9a-f-]{36}$/.test(e.dataset.testid)&&e.innerText.includes(${JSON.stringify(needle)})); return l?l.dataset.testid.slice(4):null})()`);
 
