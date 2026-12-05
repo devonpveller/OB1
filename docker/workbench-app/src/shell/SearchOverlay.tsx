@@ -1,40 +1,201 @@
-// The Ctrl+K overlay. In this item it is EMPTY on purpose: the search itself is rwr-search (phase 2).
-// It is a modal dialog: focus moves into it, Tab stays inside it, Esc or the close button (or a click on the
-// backdrop) closes it, and focus returns to what had it before. The keys are handled at the DOCUMENT while
-// it is open (a click on its own text drops focus to <body>, and a handler on the dialog would never hear
-// Esc then); the page behind it is made inert by App (the dialog is rendered outside that region).
-import { useEffect, useRef } from "react";
+// The Ctrl+K overlay (rwr-search): search over any screen, built on the ONE shared picker (components/picker - its list, filters,
+// tray and keys; this file draws no list of its own). What it adds is the frame and the three things a Ctrl+K search does:
+//   - scope chips: the locked document's topics (the default when a document is locked), the whole library, the library and my
+//     thoughts. A thought is searched for, shown and counted ONLY in the last (the model's inScope drops it everywhere else, at every
+//     moment, even while an earlier answer is still on screen);
+//   - what the locked document already holds is hidden, said in one line with a control that shows it;
+//   - tick several, then "Add all to references" (the locked document's to-place list), "Save for reading" (Saved), or Enter on a row to
+//     open it on its own screen.
+// Search is retrieval only: no model is called, nothing is cached or stored in the browser, and the dialog is closed (and its
+// results dropped) when a different person is on the page.
+// It is a modal dialog: focus moves into it, Tab stays inside it, Esc or Close (or a click on the backdrop) closes it, and focus AND scroll
+// return to what they were: the page behind is inert while it is open (App) and nothing here scrolls it. The keys are handled at the
+// DOCUMENT while it is open (a click on its own text drops focus to <body>, and a handler on the dialog would never hear Esc then).
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ItemPicker, type PickerItem, type PickerScope } from "../components/picker";
+import { getLockedDocument, stateEpoch, subscribeState } from "../lib/state";
+import { navigate } from "../lib/router";
+import { titles } from "../lib/recent";
+import { searchMyDocuments } from "../screens/library/library-data";
+import {
+  addAllToReferences, isCitable, openTargetOf, readDocumentTopics, readHeld, saveAllForReading, searchMyThoughts,
+  type AddSummary, type SaveSummary,
+} from "./search-data";
 
-export function SearchOverlay({ onClose }: { onClose: () => void }) {
+const KEYS = "Up/Down move \u00b7 Space ticks \u00b7 Enter opens \u00b7 Ctrl+Enter adds the ticked \u00b7 Esc closes";
+const FOCUSABLE = "button:not([disabled]), input:not([disabled]), a[href]";
+const LIB: PickerScope = { kind: "library" };
+const MINE: PickerScope = { kind: "library+mine" };
+
+type Said = { kind: "add"; s: AddSummary; title: string } | { kind: "save"; s: SaveSummary } | { kind: "note"; text: string } | null;
+
+export function SearchOverlay({ onClose }: { onClose: () => void; subject?: string | null }) {
   const box = useRef<HTMLDivElement>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const epoch = useSyncExternalStore(subscribeState, stateEpoch);
+  const born = useRef(epoch);
+  // the person on the page changed without a reload: this dialog and everything it holds is theirs no longer
+  useEffect(() => { if (epoch !== born.current) close.current(); }, [epoch]);
+
+  // the document locked when the overlay opened decides the default scope; Add goes to the one locked when the button is pressed
+  const [doc] = useState(() => getLockedDocument());
+  const [topics, setTopics] = useState<string[]>([]);
+  const [held, setHeld] = useState<Set<string> | null>(null);
+  const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(doc ? "document" : "library");
+  const [query, setQuery] = useState("");
+  const [round, setRound] = useState(0); // a remount of the picker (after an add): the ticks are cleared, the query and scope stay
+  const [said, setSaid] = useState<Said>(null);
+  const [busy, setBusy] = useState(false);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    closeBtn.current?.focus();
+    if (!doc) return;
+    let on = true;
+    void readDocumentTopics(doc.id).then((t) => { if (on && live.current) setTopics(t); });
+    void readHeld(doc.id).then((h) => { if (on && live.current) setHeld(h); });
+    return () => { on = false; };
+  }, [doc]);
+
+  // where the person was when the overlay opened: taken while the first render runs, BEFORE the picker's own input takes focus
+  const [was] = useState(() => {
+    const main = document.getElementById("main");
+    return { el: document.activeElement as HTMLElement | null, x: window.scrollX, y: window.scrollY, top: main?.scrollTop ?? 0, left: main?.scrollLeft ?? 0 };
+  });
+  // focus and scroll come back to where they were
+  useEffect(() => {
+    const before = was.el;
+    const at = was;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.stopPropagation(); close.current(); return; }
       if (e.key !== "Tab") return;
-      const f = box.current?.querySelectorAll<HTMLElement>("button, input, a[href]");
+      const f = box.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
       if (!f || f.length === 0) return;
       const first = f[0], lastEl = f[f.length - 1];
       const here = document.activeElement;
       const inside = !!here && box.current!.contains(here);
-      if (!inside) { e.preventDefault(); (e.shiftKey ? lastEl : first).focus(); }
-      else if (e.shiftKey && here === first) { e.preventDefault(); lastEl.focus(); }
-      else if (!e.shiftKey && here === lastEl) { e.preventDefault(); first.focus(); }
+      if (!inside) { e.preventDefault(); (e.shiftKey ? lastEl : first).focus({ preventScroll: true }); }
+      else if (e.shiftKey && here === first) { e.preventDefault(); lastEl.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && here === lastEl) { e.preventDefault(); first.focus({ preventScroll: true }); }
     };
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); before?.focus?.(); };
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      before?.focus?.({ preventScroll: true });
+      const m = document.getElementById("main");
+      window.scrollTo(at.x, at.y);
+      if (m) { m.scrollTop = at.top; m.scrollLeft = at.left; }
+    };
   }, []);
+
+  const scopes = useMemo<PickerScope[]>(() => [
+    ...(doc ? [{ kind: "document", label: doc.title, topics } as PickerScope] : []), LIB, MINE,
+  ], [doc, topics]);
+  const start: PickerScope = scopeNow === "document" && doc ? scopes[0] : scopeNow === "library+mine" ? MINE : LIB;
+
+  const same = useCallback((e: number) => live.current && e === stateEpoch(), []);
+
+  const add = async (chosen: PickerItem[]) => {
+    if (busy) return;
+    const target = getLockedDocument();
+    if (!target) { setSaid({ kind: "note", text: "No document is locked. Lock one (Documents, then Lock) and Add all to references will put the ticked sources and claims in its to-place list." }); return; }
+    const e = stateEpoch();
+    setBusy(true); setSaid(null);
+    const s = await addAllToReferences(target.id, chosen, () => same(e));
+    if (!same(e)) return; // another person is on the page: this result is not theirs
+    setBusy(false);
+    setSaid({ kind: "add", s, title: target.title });
+    if (target.id === doc?.id && s.heldKeys.length) setHeld((h) => new Set([...(h ?? []), ...s.heldKeys]));
+    setRound((n) => n + 1);
+  };
+  const save = async (chosen: PickerItem[]) => {
+    if (busy) return;
+    const e = stateEpoch();
+    setBusy(true); setSaid(null);
+    const s = await saveAllForReading(chosen, () => same(e));
+    if (!same(e)) return;
+    setBusy(false);
+    setSaid({ kind: "save", s });
+  };
+  const open = async (item: PickerItem) => {
+    const e = stateEpoch();
+    const to = await openTargetOf(item);
+    if (!same(e)) return;
+    if (to === null) { setSaid({ kind: "note", text: "A thought has no screen of its own: it is private to you and stays here." }); return; }
+    if (item.kind === "source" || item.kind === "claim") titles.remember(item.kind, item.id, item.title);
+    navigate(to);
+    close.current();
+  };
+
+  const citable = (chosen: PickerItem[]) => chosen.filter(isCitable).length;
   return (
     <div className="overlay-back" data-testid="search-overlay-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} className="overlay" role="dialog" aria-modal="true" aria-label="Search" data-testid="search-overlay"
-        onMouseDown={() => { /* a click on its own text keeps focus in it */ if (!box.current?.contains(document.activeElement)) closeBtn.current?.focus(); }}>
-        <p className="overlay-empty">Search is coming in phase 2. Press Esc to close.</p>
-        <button type="button" ref={closeBtn} onClick={onClose} data-testid="search-close">Close</button>
+      <div ref={box} className="overlay wide" role="dialog" aria-modal="true" aria-label="Search" data-testid="search-overlay"
+        onMouseDown={(e) => { /* a click on its own text keeps focus in it */ if (!box.current?.contains(document.activeElement) && !(e.target as HTMLElement).closest("input, button, a")) box.current?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true }); }}>
+        <div className="overlay-top">
+          <span className="meta" data-testid="search-for">{doc ? `Locked document: ${doc.title}` : "No document is locked"}</span>
+          <button type="button" className="btn" onClick={onClose} data-testid="search-close">Close</button>
+        </div>
+        <ItemPicker
+          key={round}
+          embedded
+          mode="multi"
+          title="Search"
+          subtitle="documents, sources, claims, topics and, when you choose, your own thoughts"
+          scope={start}
+          scopes={scopes}
+          onScopeChange={(s) => setScopeNow(s.kind)}
+          initialQuery={query}
+          onQueryChange={setQuery}
+          alreadyLinked={doc ? held ?? undefined : undefined}
+          linkedWord="already in your document"
+          linkedHiddenByDefault
+          privateLabel="private to you"
+          mineSearch={searchMyThoughts}
+          ownSearch={searchMyDocuments}
+          onOpen={(i) => void open(i)}
+          keysHint={KEYS}
+          confirmLabel={(n) => (n > 1 ? `Add all ${n} to references` : "Add to references")}
+          onConfirm={(chosen) => void add(chosen)}
+          footerExtra={(chosen) => (
+            <button type="button" className="ip-btn" data-testid="search-save" disabled={busy || citable(chosen) === 0} onClick={() => void save(chosen)}>
+              {citable(chosen) > 1 ? `Save ${citable(chosen)} for reading` : "Save for reading"}
+            </button>
+          )}
+        />
+        {!doc && <p className="meta" data-testid="search-nodoc">No document is locked, so Add to references asks you to lock one first. Open and Save for reading work without one.</p>}
+        <div className="overlay-said" role="status" aria-live="polite" data-testid="search-said">
+          {said?.kind === "note" && <p>{said.text}</p>}
+          {said?.kind === "add" && <AddLine s={said.s} title={said.title} />}
+          {said?.kind === "save" && <p>{saveLine(said.s)}</p>}
+        </div>
       </div>
     </div>
   );
+}
+
+function AddLine({ s, title }: { s: AddSummary; title: string }) {
+  const bits: string[] = [];
+  if (s.added) bits.push(`Added ${s.added} to ${title}'s to-place list.`);
+  if (s.already) bits.push(`${s.already} ${s.already === 1 ? "was" : "were"} already there.`);
+  if (!s.added && !s.already && s.notAdded.length === 0) bits.push("Nothing was added.");
+  return (
+    <>
+      <p data-testid="add-said">{bits.join(" ")}{s.stopped && " It stopped there."}</p>
+      {s.notAdded.length > 0 && (
+        <ul className="overlay-bad" data-testid="add-notadded">
+          {s.notAdded.map((n, i) => <li key={i}>Not added: {n.title}: {n.why}.</li>)}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function saveLine(s: SaveSummary): string {
+  const t = [`Saved ${s.saved} for reading.`];
+  if (s.notSaved) t.push(`${s.notSaved} could not be saved.`);
+  if (s.skipped) t.push(`${s.skipped} ${s.skipped === 1 ? "is" : "are"} not a source or a claim, so was left out.`);
+  if (s.stopped) t.push("It stopped there.");
+  return t.join(" ");
 }

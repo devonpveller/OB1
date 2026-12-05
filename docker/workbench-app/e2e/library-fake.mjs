@@ -9,9 +9,11 @@
 //   - POST /contract/source-states {ids, urls}: contracts/repo/knowledge.ts sourceStates - a sources row (its lifecycle) or a
 //     tombstone ("erased"); a HELD source, an unknown id and anything else is ABSENT from by_id, never a hint; ids are
 //     lower-cased and de-duplicated; at most 200.
-//   - GET /contract/search?q=&limit=: contracts/repo/knowledge.ts search. The shared search does NOT filter a claim drawn from
-//     a user's private idea report (research_private_report_claims): the planted private-report claim IS returned to anyone who
-//     searches its words - the real route does exactly that today (recorded in the findings of rwr-lib-shell), so the fake does.
+//   - GET /contract/search?q=&limit=: contracts/repo/knowledge.ts search. A claim drawn from a user's private idea report
+//     (research_private_report_claims, private-only) is returned to the OWNER of the marking report and to nobody else
+//     (claimVisibleTo in repo/private_claims.ts - the filter rw-private-claim-reads added; the first copy of this fake, from
+//     rwr-lib-shell, predated it and returned the planted claim to anyone - rwr-search corrected it, with a test that fails if it
+//     returns to anyone again). The caller is the person the stub is serving.
 //   - the document's "to place" queue: GET/POST /contract/documents/pending-refs and DELETE .../<id>: contracts/routes/
 //     pending_refs.ts, repo/pending_refs.ts, schemas/pending_refs.ts. The body is strict (an unknown field is 400), exactly one
 //     of source_id / claim_id (400), the document must be the caller's own LISTED document (404 "no such document", the same
@@ -168,7 +170,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     return { status: 200, body: { by_id, by_url: {} } };
   }
 
-  function search(u) {
+  function search(u, who) {
     const q = (u.searchParams.get("q") ?? "").trim();
     if (q.length < 2) return err(400, "invalid request");
     const limit = Math.min(50, Math.max(1, Number(u.searchParams.get("limit") || 25) || 25));
@@ -179,7 +181,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     const has = (t) => t.toLowerCase().includes(q.toLowerCase());
     const results = [];
     for (const s of sources.values()) if (has(s.title)) results.push(hit("source", s.id, s.title, s.title, { lifecycle: s.lifecycle, date: s.created }));
-    for (const c of claims.values()) if (has(c.text)) results.push(hit("claim", c.id, c.text, c.text, { date: c.created }));
+    for (const c of claims.values()) if (has(c.text) && (!privateClaims.has(c.id) || privateClaims.get(c.id) === who?.sub)) results.push(hit("claim", c.id, c.text, c.text, { date: c.created }));
     return { status: 200, body: { query: q, kinds: ["page", "claim", "source"], scope: { refinery_id: null }, count: Math.min(results.length, limit), results: results.slice(0, limit) }, headers: { "cache-control": "no-store, private" } };
   }
 
@@ -227,8 +229,9 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
         const id = body.source_id.toLowerCase();
         const h = held.get(id);
         if (!sources.has(id) && !(h && h.owner === who.sub)) return err(404, "no such source"); // erased, unknown, or another user's held
-      } else if (!claims.has(body.claim_id)) {
-        return err(404, "no such claim"); // ANY claim exists for this check, a private-report claim included
+      } else if (!claims.has(body.claim_id) || (privateClaims.has(body.claim_id) && privateClaims.get(body.claim_id) !== who.sub)) {
+        // repo/pending_refs.ts addPendingRef: claimVisibleTo(c, caller) - another person's private-report claim answers as a missing one
+        return err(404, "no such claim");
       }
       const mine = pending.filter((r) => r.owner === who.sub && r.path === d.rel);
       const key = (r) => (r.source_id ?? "claim:" + r.claim_id) + "|" + r.quote;
@@ -262,7 +265,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     if (!who) return err(401, "sign in");
     if (p.startsWith("/workbench/settings")) return settings(person, who, method, p, u, body);
     if (p === "/workbench/contract/source-states" && method === "POST") return sourceStates(body);
-    if (p === "/workbench/contract/search" && method === "GET") return search(u);
+    if (p === "/workbench/contract/search" && method === "GET") return search(u, who);
     return pendingRefs(who, method, p, u, body);
   }
 

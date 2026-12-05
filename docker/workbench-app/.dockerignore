@@ -40,3 +40,6 @@ e2e
 # the shared fake Saved back end is used by the vitest suite too (test/saved.test.tsx, test/library.test.tsx)
 !e2e/saved-fake.mjs
 !e2e/saved-fake.d.mts
+# the shared fake own-thoughts search is used by the vitest suite too (test/search.test.tsx)
+!e2e/thoughts-fake.mjs
+!e2e/thoughts-fake.d.mts

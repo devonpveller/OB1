@@ -109,7 +109,7 @@ for (const [path] of ALL) {
   await key("Escape", "Escape", 27);
   await sleep(120);
   const closed = await ev(`!document.querySelector('[role=dialog]')`);
-  ok(o.d && o.f === "search-close" && o.items === 0 && closed, `Ctrl+K on ${path}: opens (focus in it, empty), Esc closes`);
+  ok(o.d && o.f === "picker-q" && o.items === 0 && closed, `Ctrl+K on ${path}: opens (focus in the search box, no rows), Esc closes`);
 }
 
 // ---- 4. keyboard: Tab reaches every menu item, each with a visible focus ring

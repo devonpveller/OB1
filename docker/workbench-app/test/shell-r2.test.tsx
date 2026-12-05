@@ -96,7 +96,7 @@ describe("F3 the Ctrl+K overlay", () => {
   it("Esc closes it after a click on its own text (focus fell to the body)", () => {
     render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);
     const dlg = open();
-    fireEvent.mouseDown(screen.getByText(/Search is coming in phase 2/));
+    fireEvent.mouseDown(screen.getByTestId("search-for"));
     (document.activeElement as HTMLElement | null)?.blur();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -105,7 +105,7 @@ describe("F3 the Ctrl+K overlay", () => {
   it("a click inside it keeps focus inside the dialog, and Shift+Tab from there does not leave it", () => {
     render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);
     const dlg = open();
-    fireEvent.mouseDown(screen.getByText(/Search is coming in phase 2/));
+    fireEvent.mouseDown(screen.getByTestId("search-for"));
     (document.activeElement as HTMLElement | null)?.blur();
     fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
     expect(dlg.contains(document.activeElement)).toBe(true);
