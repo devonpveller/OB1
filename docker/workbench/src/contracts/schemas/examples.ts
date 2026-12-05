@@ -118,6 +118,10 @@ export const EX = {
     private: true, mode: "text",
     hits: [{ source_id: "f5000000-0000-4000-8000-000000000001", title: "Fixture email body", kind: "email", created_at: "2026-10-17T12:00:00.000Z", idx: 0, snippet: "a <<HL>>fixture<</HL>> line", score: 0.1 }],
   },
+  privateSourceList: {
+    private: true, next: null,
+    sources: [{ id: "f5000000-0000-4000-8000-000000000001", title: "Fixture email body", kind: "email", created_at: "2026-10-17T12:00:00.000Z", snippet: "a fixture line of the body" }],
+  },
   privateJobs: {
     private: true, next: null,
     jobs: [{ id: "f5200000-0000-4000-8000-000000000001", root_job_id: null, created_at: "2026-10-17T12:00:00.000Z", state: "done", query: "fixture private question" }],

@@ -108,6 +108,50 @@ ok(/Only me/.test((await read("[data-testid=head-opened]"))[0] ?? "") && (await 
 ok(await ev(`!document.querySelector('[data-testid=cite-section], [data-testid=sel-cite], [data-testid=act-second]') && document.querySelector('[data-testid=item-add]').disabled`), "and it offers no cite, no second-source search");
 await storage("a private source open");
 
+// ---- 1b. rw-private-sources-list: the moved sources are LISTED (120, newest first), page by page, with no search typed
+const listReady = () => waitFor(`document.querySelector('[data-testid=priv-sources]')?.dataset.state==='ok'`, 30000);
+await stub("/__sources/alice/120", "POST");
+await openTab(); await listReady();
+const D2 = await db();
+const wantSrc = D2.alice.sources;
+ok(wantSrc.length === 120, `the lab planted 120 moved sources for alice (${wantSrc.length})`);
+let srcRows = await attr("[data-testid=priv-src]", "data-id");
+ok(srcRows.length === 50 && (await click(T("priv-src-more"))), `the list shows its first page (${srcRows.length}) with no search typed, and a Load more control`);
+for (let i = 0; i < 6 && (await ev(`!!${T("priv-src-more")}`)); i++) {
+  const n = (await attr("[data-testid=priv-src]", "data-id")).length;
+  if (i > 0) await click(T("priv-src-more"));
+  await waitFor(`document.querySelectorAll('[data-testid=priv-src]').length>${n} || !document.querySelector('[data-testid=priv-src-more]')`);
+}
+await waitFor(`!document.querySelector('[data-testid=priv-src-more]') && document.querySelector('[data-testid=priv-sources]')?.dataset.state==='ok'`);
+srcRows = await attr("[data-testid=priv-src]", "data-id");
+ok(srcRows.length === 120 && new Set(srcRows).size === 120 && wantSrc.every((x) => srcRows.includes(x)), `Load more reached all 120, each once (${srcRows.length} shown, ${new Set(srcRows).size} distinct), and then stopped offering more`);
+const srcLog = (await stub("/__log")).filter((x) => x.mode === "alice" && /private\/sources\/list/.test(x.url));
+ok(srcLog.length === 3 && !/before=/.test(srcLog[0].url) && srcLog.slice(1).every((x) => /before=/.test(x.url)) && srcLog.every((x) => x.cache === "no-store"), `three list reads, the cursor on the 2nd and 3rd, each no-store (${srcLog.length})`);
+ok(!(await stub("/__log")).some((x) => /private\/sources\?/.test(x.url)), "no search request was made to show the list");
+const srcText = await ev(`document.querySelector('[data-testid=priv-sources]').innerText`);
+ok(!/120/.test(srcText) && !/\d+\s+(sources?|emails?|podcasts?|more|left|remaining)/i.test(srcText), "the section shows no count of sources");
+for (const w of [400, 760, 1440]) { await view(w); await inner("the Only me tab with 120 listed sources"); }
+await view(1440);
+await axe("the Only me tab with the source list, light"); await scheme("dark"); await axe("the Only me tab with the source list, dark"); await scheme("light");
+await storage("the source list");
+ok((await ev(`document.title`)) === "Library - Research workbench" && !(await ev(`location.search`)), "the title and the address hold no source text");
+// the search still works and gives way to the list again
+await ev(`(()=>{const i=${T("priv-src-q")};const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'planted body');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+await click(T("priv-src-go"));
+await waitFor(`!!document.querySelector('[data-testid=priv-src-clear]') && document.querySelector('[data-testid=priv-sources]')?.dataset.state==='ok'`);
+ok((await attr("[data-testid=priv-src]", "data-id")).length > 0 && (await attr("[data-testid=priv-src]", "data-id")).length <= 50, "the search box still finds parts (at most 50 places)");
+await click(T("priv-src-clear")); await listReady();
+ok((await attr("[data-testid=priv-src]", "data-id")).length === 120, "Back to my list shows the loaded list again");
+// empty looks the same: a non-owner admin and an owner with none
+await reset("admin"); await openTab(); await listReady();
+const adminSrc = await ev(`document.querySelector('[data-testid=priv-sources]').innerText`);
+ok(/Nothing here\./.test(adminSrc) && !(await ev(`!!${T("priv-src-more")}`)) && !/\d/.test(adminSrc.replace(/Words in my emails and podcasts/g, "")), "a non-owner admin's list is the plain 'Nothing here.' with no number and no Load more");
+await reset("alice"); await stub("/__sources/alice/0", "POST"); await openTab(); await listReady();
+ok((await ev(`document.querySelector('[data-testid=priv-sources]').innerText`)) === adminSrc, "an owner with no moved sources sees exactly what the admin saw");
+await reset("bob"); await openTab(); await listReady();
+ok((await attr("[data-testid=priv-src]", "data-id")).length === 1 && !(await text()).includes(D2.ids.PRIV_MARK), "bob's list is his one source and nothing of alice's");
+await reset("alice");
+
 // ---- 2. acceptance 2: two identities and a non-owner admin
 await reset("bob"); await openTab();
 let bobT = await text();

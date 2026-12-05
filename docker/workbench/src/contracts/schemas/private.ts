@@ -49,6 +49,19 @@ export const PrivateHits = z.object({
   private: PRIVATE, mode: z.string().openapi({ example: "text", description: "text | semantic" }), hits: z.array(PrivateHit), sign_in_required: SIGN_IN,
 }).openapi("PrivateHits");
 
+// rw-private-sources-list: the owner's moved sources, one row per SOURCE, newest first (no count, no total)
+export const PrivateSourceListed = z.object({
+  id: uuid("f5000000-0000-4000-8000-000000000001"),
+  title: z.string(),
+  kind: z.string().openapi({ example: "email", description: "email | podcast | other" }),
+  created_at: Iso,
+  snippet: z.string().openapi({ description: "the first words of the source's body, plain text (no markers); may be empty" }),
+}).openapi("PrivateSourceListed");
+
+export const PrivateSourceList = z.object({
+  private: PRIVATE, sources: z.array(PrivateSourceListed), next: NEXT, sign_in_required: SIGN_IN,
+}).openapi("PrivateSourceList");
+
 export const PrivateJob = z.object({
   id: uuid("f5200000-0000-4000-8000-000000000001"),
   root_job_id: z.string().nullable(),

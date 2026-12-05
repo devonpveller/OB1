@@ -14,6 +14,8 @@
 //   * never cached: every answer is Cache-Control: no-store, private (the viewer's forwarder passes it through).
 //   * never shared: these reads feed nothing - no wiki, digest, research, shared search or room context reads them,
 //     and no write path starts here (GET only).
+//   * rw-private-sources-list: GET /private/sources/list pages the owner's moved sources (id, title, kind, created_at, a short snippet)
+//     newest first through private_sources_list_of (slot 801); the same rules (an empty page, never a count, for anyone else).
 //   * semantic search embeds the QUERY only, with the workbench's own key (deps.privateEmbed: PRIVATE_EMBEDDING_API_KEY,
 //     no MCP fallback); blank or failing = 503 "search is not available", the same for everyone.
 import type { Context } from "hono";
@@ -22,7 +24,7 @@ import { seamIdentity } from "../../middleware/identity.ts";
 import { privateEligible, type PrivateViewConfig, privateViewConfig, signInRequired } from "../../identity/private_view.ts";
 import * as pv from "../repo/private.ts";
 import { limit, pathParam, queryParam, UUID_RE } from "../schemas/common.ts";
-import { PrivateClaimOne, PrivateClaims, PrivateHits, PrivateJobs, PrivateJobText } from "../schemas/private.ts";
+import { PrivateClaimOne, PrivateClaims, PrivateHits, PrivateJobs, PrivateJobText, PrivateSourceList } from "../schemas/private.ts";
 import { EX } from "../schemas/examples.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
@@ -156,6 +158,37 @@ export function registerPrivate(app: ContractApp, deps: ContractDeps) {
         return c.json(UNAVAILABLE, 503);
       }
       return send(c, PrivateHits, { private: true, mode, hits: await pv.knnHits(deps.db, sub, vec, kind, n) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rw-private-sources-list: the owner's moved sources as a LIST (the search above finds a part; this lists every source), newest first.
+  // The same owner() rule as every /private/* route; anyone else gets the very answer an owner with none gets (an empty page with no
+  // cursor), and no database call. No count, no total: a full page carries a cursor, and the last page's is null.
+  // a parameter the schema refuses (400) answers before the handler runs: the header is set first, for every answer
+  app.use(`${PREFIX}/private/sources/list`, async (c, next) => { noStore(c); await next(); });
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/private/sources/list`, operationId: "privateSourcesList", tags: T,
+    summary: "list my moved sources (email bodies, podcast transcripts), newest first, page by page (the signed-in owner only; anyone else: the same empty page an owner with none gets)",
+    request: {
+      query: z.object({
+        kind: queryParam("kind", "all", "all | email | podcast"),
+        before: queryParam("before", "", "the cursor a previous page returned as next"),
+        limit: limit(50, 200),
+      }),
+    },
+    responses: { 200: json(PrivateSourceList, EX.privateSourceList, "newest first; no count"), ...errors },
+  }), async (c) => {
+    noStore(c);
+    try {
+      const sub = owner(c);
+      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });
+      const q = c.req.valid("query");
+      const n = clamp(q.limit, 50, 200);
+      const rows = await pv.sourcesList(deps.db, sub, word(q.kind, ["all", "email", "podcast"], "all"), cursor(q.before), n);
+      const pg = page(rows, n);
+      return send(c, PrivateSourceList, { private: true, sources: pg.rows, next: pg.next });
     } catch (e) {
       return fail(c, e);
     }

@@ -1350,6 +1350,21 @@ export type PrivateJobs = {
   sign_in_required?: boolean;
 };
 
+export type PrivateSourceList = {
+  private: boolean;
+  sources: Array<PrivateSourceListed>;
+  next: string | null;
+  sign_in_required?: boolean;
+};
+
+export type PrivateSourceListed = {
+  id: string;
+  title: string;
+  kind: string;
+  created_at: string;
+  snippet: string;
+};
+
 export type PrivateSourceRef = {
   id: string;
   title: string;

@@ -29,3 +29,5 @@
 .library .priv .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
 .library .priv .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
 .library .priv .empty { margin: 0; color: var(--fg-2); }
+.library .priv .priv-snip-line { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.library .priv .priv-more { align-self: flex-start; min-height: 36px; }

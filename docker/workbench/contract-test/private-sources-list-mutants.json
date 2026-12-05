@@ -1,0 +1,139 @@
+[
+ {
+  "name": "M1",
+  "what": "the owner taken from a query parameter",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = c.req.query(\"sub\") ?? owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M2",
+  "what": "a non-owner getting rows (the seam subject used whoever it is)",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = owner(c) ?? seamIdentity(c)?.sub ?? \"\";\n      if (false) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M3",
+  "what": "a non-owner getting a total",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = owner(c);\n      if (!sub) return c.json({ private: true, sources: [], next: null, total: 0, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M4",
+  "what": "a non-owner getting a different empty shape (next is an empty string)",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = owner(c);\n      if (!sub) return c.json({ private: true, sources: [], next: \"\", ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M5",
+  "what": "the cursor skipping a tied row (the stamp cut to the millisecond)",
+  "edits": [
+   {
+    "file": "contracts/repo/private.ts",
+    "find": "[sub, kind, before?.at ?? null, before?.id ?? null, limit],",
+    "replace": "[sub, kind, before ? before.at.replace(/(\\.\\d{3})\\d*/, \"$1\") : null, before?.id ?? null, limit],"
+   }
+  ]
+ },
+ {
+  "name": "M6",
+  "what": "the cursor ignored",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "word(q.kind, [\"all\", \"email\", \"podcast\"], \"all\"), cursor(q.before), n);",
+    "replace": "word(q.kind, [\"all\", \"email\", \"podcast\"], \"all\"), null, n);"
+   }
+  ]
+ },
+ {
+  "name": "M7",
+  "what": "limit unbounded",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const n = clamp(q.limit, 50, 200);\n      const rows = await pv.sourcesList",
+    "replace": "      const n = parseInt(q.limit ?? \"50\", 10);\n      const rows = await pv.sourcesList"
+   }
+  ]
+ },
+ {
+  "name": "M8",
+  "what": "no-store dropped (the handler and the pre-handler header)",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "async (c, next) => { noStore(c); await next(); });",
+    "replace": "async (c, next) => { await next(); });"
+   },
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "    noStore(c);\n    try {\n      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "    try {\n      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M9",
+  "what": "an impersonating admin treated as the owner",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = seamIdentity(c)?.kind === \"user\" ? seamIdentity(c)!.sub : null;\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M10",
+  "what": "the service lane served",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      const sub = owner(c);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });",
+    "replace": "      const sub = owner(c) ?? (seamIdentity(c)?.kind === \"service\" ? seamIdentity(c)!.sub : null);\n      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });"
+   }
+  ]
+ },
+ {
+  "name": "M11",
+  "what": "the list reachable through a shared read (a shared route names the list function)",
+  "edits": [
+   {
+    "file": "contracts/routes/library.ts",
+    "find": "import * as lib from \"../repo/library.ts\";",
+    "replace": "import * as lib from \"../repo/library.ts\";\nimport { sourcesList as _leak } from \"../repo/private.ts\";\nvoid _leak;"
+   }
+  ]
+ },
+ {
+  "name": "M12",
+  "what": "an ETag that varies with the data",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "      return send(c, PrivateSourceList, { private: true, sources: pg.rows, next: pg.next });",
+    "replace": "      c.header(\"etag\", `\"${pg.rows.map((r) => r.id).join(\"\")}\"`);\n      return send(c, PrivateSourceList, { private: true, sources: pg.rows, next: pg.next });"
+   }
+  ]
+ }
+]

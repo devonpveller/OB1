@@ -382,10 +382,15 @@ export function identitySeam(deps: SeamDeps = seamDeps(null)) {
       who = { sub, actor: who.sub, name: sub, key: await ownerKey(sub), kind: "on-behalf", admin: false, impersonating: null };
     }
     c.set(KEY as never, who as never);
+    // rw-private-sources-list: a refusal on a per-person route is never cached either (no-store, private; it carries no data and
+    // no validator), so "every answer carries no-store" holds for the seam's own 401 / 403 on the private routes too
+    const refusal = () => { if (USER_ONLY.test(path)) c.header("cache-control", "no-store, private"); };
     if (who.kind === "anonymous" && !OPEN.test(path)) {
+      refusal();
       return c.json({ error: "sign in first (through the edge: Authentik forward-auth)" }, 401);
     }
     if (who.kind === "service" && USER_ONLY.test(path)) {
+      refusal();
       return c.json({ error: "a service has no user front end; sign in as a user" }, 403);
     }
     // round 4 (F4): with sign-in on and WORKSPACE_DEFAULT_SUB unset, a job nobody owns is readable by an
