@@ -135,6 +135,26 @@ export function documentFromSearch(search: string): string | null {
   return v !== null && REF_SHAPE.test(v) ? v : null;
 }
 
+// "Find a second source" (rwr-source) opens the dialog with ?source=<id>: only a source's id is read from the address (never a title).
+const SRC_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function sourceFromSearch(search: string): string | null {
+  const v = new URLSearchParams(search).get("source");
+  return v !== null && SRC_SHAPE.test(v) ? v.toLowerCase() : null;
+}
+// The title of an ACTIVE source in the shared library, or null: a hidden, cut-loose, erased, held or private source, and one this
+// person cannot read, give nothing (one answer), so nothing of them is prefilled or shown.
+export async function readSourceForQuestion(id: string): Promise<string | null> {
+  try {
+    const { data } = await api<any>("GET", `/workbench/contract/references/${encodeURIComponent(id)}`);
+    const t = data?.source?.title;
+    return (data?.state === "active" || data?.state === "updated") && data?.source && typeof t === "string" && t.trim() ? t.trim() : null;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+export const questionFromSource = (title: string) => `A second source for: ${title}`.slice(0, MAX_QUESTION);
+
 // "Research this" from a document: the address that opens the dialog for it. It takes the document's opaque id (the
 // listing's), never its path.
 export const startResearchHref = (documentRef?: string | null) =>

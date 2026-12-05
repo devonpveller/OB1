@@ -1,0 +1,51 @@
+/* The one-source screen (rwr-source). It lives inside the Library's source tab, so every rule is under .library (test/source-css-scope.test.ts);
+   colour only through the tokens whose AA contrast pairs the app already tests. Nothing here may be wider than main at 400 px: the two
+   columns become one, the text and every list item wrap, and a long word breaks. */
+.library .source { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.library .source .head { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 6px 16px; margin: 0; min-width: 0; }
+.library .source .head div { min-width: 0; }
+.library .source .head dt { font-size: 12px; color: var(--fg-2); }
+.library .source .head dd { margin: 0; overflow-wrap: anywhere; }
+.library .source .state-box { border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber-text); border-radius: 8px; padding: 8px 12px; }
+.library .source .state-box p { margin: 0; overflow-wrap: anywhere; }
+.library .source .state-box .reason { margin-top: 4px; }
+.library .source .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.library .source .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.library .source .meta { margin: 0; overflow-wrap: anywhere; }
+
+.library .source .body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.library .source .reader-col, .library .source .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.library .source .sec { margin: 0; font-size: 14px; font-weight: 600; }
+.library .source .panel { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.library .source .panel ul, .library .source .unplaced ul, .library .source .sections { margin: 0; padding-left: 18px; }
+.library .source .panel li, .library .source .unplaced li { overflow-wrap: anywhere; }
+
+.library .source .chunk { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.library .source .chunk-head { font-size: 12px; color: var(--fg-2); }
+.library .source .sr-text { margin: 0; overflow-wrap: anywhere; white-space: normal; line-height: 1.55; }
+.library .source .sr-dim { color: var(--fg-2); }
+.library .source .sr-shared { font-size: 12px; }
+.library .source .sr-claim { background: var(--accent-soft); color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; border-radius: 3px; cursor: pointer; }
+.library .source .sr-claim.sr-dim { color: var(--fg-2); }
+.library .source .sr-claim:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.library .source .chunk-claims { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.library .source .linkish { border: 0; background: transparent; padding: 2px 0; color: var(--accent-strong); text-align: left; text-decoration: underline; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; font: inherit; }
+.library .source .unplaced h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+
+.library .source .selbar { min-width: 0; }
+.library .source .quote { margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--sunken); overflow-wrap: anywhere; }
+.library .source .sections { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 8px; }
+.library .source .sections li { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; max-width: 100%; }
+.library .source .sections li[data-level="2"] { padding-left: 12px; }
+.library .source .sections li[data-level="3"] { padding-left: 24px; }
+.library .source .sections li[data-level="4"], .library .source .sections li[data-level="5"], .library .source .sections li[data-level="6"] { padding-left: 36px; }
+.library .source .sec-name { font-weight: 600; overflow-wrap: anywhere; }
+.library .source .sec-quote { overflow-wrap: anywhere; }
+.library .source .sections button, .library .source .claim-actions button, .library .source .selbar button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.library .source .claim-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.library .source .claim-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.library .source .item-actions a.btn { display: inline-block; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .library .source .body { grid-template-columns: minmax(0, 1fr); }
+}

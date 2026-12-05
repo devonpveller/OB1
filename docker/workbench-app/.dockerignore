@@ -43,3 +43,6 @@ e2e
 # the shared fake own-thoughts search is used by the vitest suite too (test/search.test.tsx)
 !e2e/thoughts-fake.mjs
 !e2e/thoughts-fake.d.mts
+# the reader derivations the Library fake uses (and test/source-drift.test.ts): test/source.test.tsx, source-model.test.ts
+!e2e/source-logic.mjs
+!e2e/source-logic.d.mts

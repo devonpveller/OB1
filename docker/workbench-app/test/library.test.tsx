@@ -459,7 +459,9 @@ describe("a source or claim opens as its own tab", () => {
     const item = screen.getByTestId("item");
     expect(item.getAttribute("data-kind")).toBe("source");
     expect(screen.getByTestId("item-title").textContent).toBe("SRC-SHARED Source 1");
-    expect(item.textContent).toMatch(/reading screen/i); // says the one-source screen is not built here
+    // rwr-source: the source's tab is the one-source screen (its own suite is test/source.test.tsx); only a claim still waits for phase 2
+    await waitFor(() => expect(screen.getByTestId("source").getAttribute("data-ready")).toBe("true"));
+    expect(item.textContent).not.toMatch(/reading screen/i);
   });
   it("a chip opens its item tab; the other tabs stay one click away", async () => {
     await boot();
@@ -602,7 +604,8 @@ describe("cloud and local: this item sends nothing to any model", () => {
     await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
-    const ok = /^\/workbench\/(settings(\/|$)|contract\/(source-states|documents|search|sessions|cleanup\/|saved\/)|documents\/(state|file)|workspace\/whoami|auth\/me|intake\/jobs)/;
+    // rwr-source adds the source screen's own reads of the library: the reader, the reference's type, the quality, the neighbours and "used in"; rwr-saved adds saved/
+    const ok = /^\/workbench\/(settings(\/|$)|contract\/(source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours)|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;
     for (const r of seen) expect(r.url, r.method + " " + r.url).toMatch(ok);
     expect(seen.some((r) => /chat|completion|model|llm|v1\//.test(r.url))).toBe(false);
   });

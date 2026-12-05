@@ -22,9 +22,22 @@
 //     claim": ANY claim, a private-report claim included - the real route has no private-report check), the same cite and
 //     quote twice is 409 with the row already waiting, a queue holds at most 200 cites (409), another user's row is 404 "no
 //     such pending reference".
+//   - the one-source screen (rwr-source), each as the real route answers it:
+//       GET /contract/sources/<id>/reader   (contracts/routes/source_reader.ts, repo/source_reader.ts): the chunks in order with the
+//           section each sits in and the claims placed in them (e2e/source-logic.mjs is the server's own derivation, held to the
+//           real files by test/source-drift.test.ts); a claim drawn from a private idea report only to its owner; a PRIVATE (inlet)
+//           source only to its owner - anyone else gets the very 404 body a missing source gets; a held source is not served; an
+//           erased one (no row) is a 404; a suppressed / cut-loose one is served with its state and state_detail.reason;
+//       GET /contract/references/<id>       a shared source: its state and the `source` block (type, domain, family); a private
+//           or unknown one falls through (404 in the documents fake);
+//       GET /contract/sources/<id>/quality, GET /contract/neighbours?id=content/source/<id>, GET /documents/citations?source_id=
+//           (the CALLER's own documents whose links name the source), and POST .../pending-refs/<id>/place (the quote must be
+//           a substring of the source text, else 422 "the quote is not in revision N of <id>").
+//     A claim cite of a private-report claim that is not the caller's answers 404 "no such claim" (claimVisibleTo, as the real route).
 // Identity comes from the `person` the caller passes (the stub's mode), never from a body. The fake is not the server: the
 // server's own isolation is its lab's (the contract tests).
 import { PEOPLE } from "./docs-fake.mjs";
+import { chunkText, sectionsFor, placeClaim } from "./source-logic.mjs";
 
 export const KINDS = ["source", "claim", "topic", "gap", "document", "idea", "run"];
 export const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
@@ -41,6 +54,33 @@ export const SRC_HELD_A = "b3000000-0000-4000-8000-0000000000b1"; // alice's hel
 export const CLAIM_SHARED = "c3000000-0000-4000-8000-000000000001";
 export const CLAIM_PRIVATE_A = "c3000000-0000-4000-8000-0000000000f1"; // drawn from alice's PRIVATE idea report
 export const PRIVATE_MARKER = "CLAIM-PRIVATE-ALICE-REPORT";
+// rwr-source: sources with a text. SRC(1) is short (one chunk, three headings); SRC(2) is long (several chunks, overlapping).
+export const SRC_PRIVATE_A = "b3000000-0000-4000-8000-0000000000c1"; // alice's PRIVATE (inlet) source: only she reads it
+export const PRIVATE_SRC_MARKER = "SRC-PRIVATE-ALICE";
+export const HIDDEN_TEXT = "HIDDEN-TEXT-MARKER the suppressed source's own words";
+export const CLAIM_TORQUE = "c3000000-0000-4000-8000-0000000000a1"; // verbatim in SRC(1): has a span
+export const CLAIM_CREEP = "c3000000-0000-4000-8000-0000000000a2";  // found only by word overlap: no span
+export const CLAIM_LOST = "c3000000-0000-4000-8000-0000000000a3";   // in no chunk: unplaced
+export const CLAIM_INLET_A = "c3000000-0000-4000-8000-0000000000a4"; // grounded in alice's private source
+export const CLAIM_STAGE4 = "c3000000-0000-4000-8000-0000000000a5"; // verbatim in SRC(2), in a later chunk
+export const TEXT_1 = [
+  "# Flange assembly", "",
+  "The flange needs 12 Nm of torque at assembly. Check the bolt pattern first.", "",
+  "## Gasket", "",
+  "Seat the gasket dry. A wet gasket creeps under heat and loses its seal.", "",
+  "## Inspection", "",
+  "Look for scoring on the sealing face. Replace the flange if scoring is deeper than 0.2 mm.", "",
+].join("\n");
+export const TEXT_2 = Array.from({ length: 5 }, (_, i) => [`## Part ${i + 1}`, "",
+  ...Array.from({ length: 6 }, (_, k) => `Paragraph ${i + 1}.${k + 1} covers the bolt torque table for stage ${i + 1}. It lists values for sizes M6 to M20.`)
+    .flatMap((x) => [x, ""]),
+  ...(i === 3 ? ["Stage 4 alone allows a retorque after twenty hours.", ""] : [])].join("\n")).join("\n");
+// two sections called Notes, a heading that is a prefix of an earlier one, a heading directly above a sub-heading
+export const TEXT_3 = [
+  "# Guide", "", "## Notes", "", "First notes sentence.", "", "## Setup", "", "Do the setup.", "", "## Notes", "", "Second notes sentence.", "",
+  "## Gasket removal", "Pull the old ring out.", "", "## Gasket", "Seat the gasket dry.", "", "## Empty", "", "### Sub", "", "Sub body here.", "", "## Again", "", "Seat the gasket dry.", "",
+].join("\n");
+export const TEXT_PRIVATE ="# Inbox note\n\nThe courier will leave the parcel with the neighbour. PRIVATE-NOTE-BODY stays with its owner.\n";
 
 const UUIDISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CTRL_ID = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
@@ -95,7 +135,7 @@ export function settingProblem(key, value) {
 }
 
 export function createLibraryFake({ docs, now = () => Date.now() }) {
-  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq;
+  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph;
   const reset = () => {
     const t = now();
     sources = new Map();
@@ -109,6 +149,31 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       [CLAIM_PRIVATE_A, { id: CLAIM_PRIVATE_A, text: `${PRIVATE_MARKER} the owner's own finding`, created: iso(t - 4 * 3600e3) }],
     ]);
     privateClaims = new Map([[CLAIM_PRIVATE_A, PEOPLE.alice.sub]]); // research_private_report_claims: claim -> report owner
+    // rwr-source: the sources' texts, the claim -> source edges, alice's private source, the records `place` made, the page graph
+    const withText = (id, extra) => Object.assign(sources.get(id), extra);
+    withText(SRC(1), { content: TEXT_1, content_type: "article", domain: "example.org", family: "scholarly", quality: { value: 0.82, reason: "two independent sources agree" } });
+    withText(SRC(3), { content: TEXT_3, content_type: "article", domain: "example.org", family: "general", quality: null });
+    withText(SRC(2), { content: TEXT_2, content_type: "paper", domain: "example.org", family: "general", quality: null });
+    withText(SRC_HIDDEN, { content: HIDDEN_TEXT, content_type: "article", domain: "example.org", family: "general", reason: "retracted by the operator: spam", quality: { value: 0.1, reason: "hidden" } });
+    withText(SRC_CUT, { content: "Cut loose text.", content_type: "article", domain: "example.org", family: "general", reason: "cut loose by the operator", quality: null });
+    for (const [id, text] of [[CLAIM_TORQUE, "The flange needs 12 Nm of torque at assembly."], [CLAIM_CREEP, "A wet gasket creeps under heat, loses its seal, and a dry gasket seats"], [CLAIM_LOST, "Titanium bolts never fatigue in service"], [CLAIM_INLET_A, "The courier will leave the parcel with the neighbour."], [CLAIM_STAGE4, "Stage 4 alone allows a retorque after twenty hours."]]) {
+      claims.set(id, { id, text, created: iso(t - 3 * 3600e3) });
+    }
+    edges = [
+      { claim: CLAIM_TORQUE, source: SRC(1), edge: "states" }, { claim: CLAIM_TORQUE, source: SRC(1), edge: "corroborates" }, // one claim, two edges (uq_claim_sources_source allows it)
+      { claim: CLAIM_CREEP, source: SRC(1), edge: "corroborates" },
+      { claim: CLAIM_LOST, source: SRC(1), edge: "contradicts" }, { claim: CLAIM_PRIVATE_A, source: SRC(1), edge: "states" },
+      { claim: CLAIM_SHARED, source: SRC(2), edge: "states" }, { claim: CLAIM_STAGE4, source: SRC(2), edge: "states" }, { claim: CLAIM_INLET_A, source: SRC_PRIVATE_A, edge: "states" },
+    ];
+    privSources = new Map([[SRC_PRIVATE_A, { id: SRC_PRIVATE_A, owner: PEOPLE.alice.sub, title: `${PRIVATE_SRC_MARKER} inbox note`, url: "https://mail.example.org/m/1", content: TEXT_PRIVATE }]]);
+    records = [];
+    graph = new Map([[SRC(1), [
+      { slug: `content/source/${SRC(2)}`, title: sources.get(SRC(2)).title, page_class: "source", lifecycle: "active" },
+      { slug: `content/source/${SRC_HIDDEN}`, title: sources.get(SRC_HIDDEN).title, page_class: "source", lifecycle: "suppressed" },
+      { slug: "content/tool/flange", title: "Flange", page_class: "entity", lifecycle: null },
+      { slug: "content/notebook/pump-room", title: "Pump room notebook", page_class: "notebook", lifecycle: null },
+      { slug: "content/thought/t1", title: "THOUGHT-MARKER a private thought", page_class: "thought", lifecycle: null },
+    ]]]);
     accounts = { alice: new Map(), bob: new Map() }; // key -> { value, version } (live) ; tombstone versions below
     accounts.tomb = { alice: new Map(), bob: new Map() };
     pending = [];
@@ -229,9 +294,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
         const id = body.source_id.toLowerCase();
         const h = held.get(id);
         if (!sources.has(id) && !(h && h.owner === who.sub)) return err(404, "no such source"); // erased, unknown, or another user's held
-      } else if (!claims.has(body.claim_id) || (privateClaims.has(body.claim_id) && privateClaims.get(body.claim_id) !== who.sub)) {
-        // repo/pending_refs.ts addPendingRef: claimVisibleTo(c, caller) - another person's private-report claim answers as a missing one
-        return err(404, "no such claim");
+      } else if (!claims.has(body.claim_id) || !claimVisible(body.claim_id, who.sub)) {
+        return err(404, "no such claim"); // a private-report claim that is not the caller's answers as a missing one (claimVisibleTo)
       }
       const mine = pending.filter((r) => r.owner === who.sub && r.path === d.rel);
       const key = (r) => (r.source_id ?? "claim:" + r.claim_id) + "|" + r.quote;
@@ -244,6 +308,31 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       pending.push(row);
       return { status: 201, body: rowOut(row) };
     }
+    const pm = /^\/workbench\/contract\/documents\/pending-refs\/([^/]+)\/place$/.exec(p);
+    if (pm && method === "POST") {
+      const id = decodeURIComponent(pm[1]);
+      const i = UUIDISH.test(id) ? pending.findIndex((r) => r.id === id && r.owner === who.sub) : -1;
+      if (i < 0) return err(404, "no such pending reference");
+      const form = body?.form ?? "chip";
+      if (form !== "chip" && form !== "transclusion") return err(400, "form is chip or transclusion");
+      const row = pending[i];
+      if (form === "transclusion" && !row.quote.trim()) return err(400, "a transclusion needs a quote: this cite has none");
+      const sid = row.source_id ?? edges.find((e) => e.claim === row.claim_id && e.source)?.source;
+      const text = sourceText(sid);
+      if (text === null) return err(422, "the claim states from no source to place a reference on");
+      const exact = row.quote.trim() ? row.quote : null;
+      let start = 0, end = 0;
+      if (exact) {
+        start = text.indexOf(exact);
+        if (start < 0) return err(422, `the quote is not in revision 1 of ${sid}`); // the row stays in the queue
+        end = start + exact.length;
+      }
+      pending.splice(i, 1);
+      const rec = { id: `a3000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, source_id: sid, pinned_revision: 1, scope: exact ? "span" : "source", holder: row.path,
+        selectors: exact ? { quote: { exact, prefix: text.slice(Math.max(0, start - 32), start), suffix: text.slice(end, end + 32) }, position: { start, end } } : {} };
+      records.push(rec);
+      return { status: 201, body: { pending_ref_id: row.id, form, record: rec, insert: form === "transclusion" ? `{{ref:${rec.id}}}${exact}{{/ref}}` : `[@ref:${rec.id}]` } };
+    }
     const dm = /^\/workbench\/contract\/documents\/pending-refs\/([^/]+)$/.exec(p);
     if (dm && method === "DELETE") {
       const id = decodeURIComponent(dm[1]);
@@ -255,13 +344,100 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     return null;
   }
 
+  const claimVisible = (claimId, sub) => { const o = privateClaims.get(claimId); return !o || o === sub; };
+  const sourceText = (id) => (sources.get(id)?.content ?? held.get(id)?.content ?? null);
+
+  // GET /contract/sources/{id}/reader (contracts/routes/source_reader.ts, repo/source_reader.ts)
+  function reader(who, idRaw) {
+    const id = idRaw.toLowerCase();
+    const shape = (base, content, chunkRows, claimRows) => {
+      const { sections, chunkSection } = sectionsFor(content, chunkRows);
+      const placed = chunkRows.map(() => []);
+      const unplaced = [];
+      for (const cl of claimRows) {
+        const row = { claim_id: cl.id, text: cl.text, edge_type: cl.edge, epistemic_tag: "sourced", status: "active" };
+        const pl = placeClaim(cl.text, chunkRows);
+        if (pl) placed[chunkRows.findIndex((c) => c.idx === pl.idx)].push({ ...row, span: pl.span, overlap: pl.overlap });
+        else unplaced.push({ ...row, span: null, overlap: null });
+      }
+      return { status: 200, headers: { "cache-control": "no-store" }, body: { ...base, sections,
+        chunks: chunkRows.map((c, i) => ({ idx: c.idx, chunk_id: `${base.source_id}:${c.idx}`, section: chunkSection[i], content: c.content, claims: placed[i] })), unplaced_claims: unplaced } };
+    };
+    const s = sources.get(id);
+    if (s) {
+      const chunkRows = chunkText(s.content ?? "").map((content, idx) => ({ idx, content }));
+      const claimRows = edges.filter((e) => e.source === id && claimVisible(e.claim, who.sub)).map((e) => ({ ...claims.get(e.claim), edge: e.edge }));
+      const detail = s.lifecycle === "suppressed" || s.lifecycle === "unlinked" ? { reason: s.reason ?? "retracted (legacy, no reason recorded)", context: { title: s.title, url: s.url, suppressed_by: "operator" } } : {};
+      return shape({ source_id: s.id, state: s.lifecycle, state_detail: detail, lifecycle: s.lifecycle, revision: 1, private: false, title: s.title, url: s.url ?? null }, s.content ?? "", chunkRows, claimRows);
+    }
+    const ps = privSources.get(id);
+    if (ps && ps.owner === who.sub) {
+      const chunkRows = chunkText(ps.content).map((content, idx) => ({ idx, content }));
+      const claimRows = edges.filter((e) => e.source === id).map((e) => ({ ...claims.get(e.claim), edge: e.edge }));
+      return shape({ source_id: ps.id, state: "current", state_detail: {}, lifecycle: null, revision: null, private: true, title: ps.title, url: ps.url }, ps.content, chunkRows, claimRows);
+    }
+    return err(404, "no source with this id"); // a missing, held, erased, another user's private source: one answer
+  }
+
+  function sourceRead(who, method, p, u) {
+    if (method !== "GET") return null;
+    let m = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(p);
+    if (m) return reader(who, decodeURIComponent(m[1]));
+    m = /^\/workbench\/contract\/references\/([^/]+)$/.exec(p);
+    if (m) {
+      const s = sources.get(decodeURIComponent(m[1]).toLowerCase());
+      if (!s) return null; // not a shared source of this fake: the documents fake answers (or 404s)
+      return { status: 200, body: { id: s.id, kind: "source", requested_version: null, state: s.lifecycle, lifecycle: s.lifecycle, version: 1, state_detail: {},
+        source: { title: s.title, url: s.url, content_type: s.content_type ?? "article", domain: s.domain ?? null, family: s.family ?? "general", excerpt: String(s.content ?? "").slice(0, 200), created_at: s.created, updated_at: s.created }, tombstone: null, held: null, record: null } };
+    }
+    m = /^\/workbench\/contract\/sources\/([^/]+)\/quality$/.exec(p);
+    if (m) {
+      const s = sources.get(decodeURIComponent(m[1]).toLowerCase());
+      if (!s || !("quality" in s)) return null;
+      return { status: 200, body: { source_id: s.id, state: s.lifecycle, state_detail: {}, lifecycle: s.lifecycle, family: s.family ?? "general",
+        score: { value: s.quality ? s.quality.value : null, refinery_scoped: null, version: "d15", computed_from: "D15" }, claim_kind: null, signals: {},
+        corroborated_by: [], contradicted_by: [], history: [], factors: [{ name: "family", value: 0.5, reason: s.quality?.reason ?? "no credibility record and no derivable signal" }] } };
+    }
+    // GET /workbench/sources/:id (routes/sources.ts): the head text the reader chunks and the queue's quote is placed in. A shared source in
+    // any state; the owner's private one is not asked for by the page; anything else 404 "not found".
+    if (p.startsWith("/workbench/sources/") && p.split("/").length === 4) {
+      const s = sources.get(decodeURIComponent(p.split("/")[3]).toLowerCase());
+      if (!s) return err(404, "not found");
+      return { status: 200, body: { source: { id: s.id, url: s.url, title: s.title, content: s.content ?? "", content_type: s.content_type ?? "article" }, gravity: { notebooks: 0, pages: 0 } } };
+    }
+    if (p === "/workbench/contract/neighbours") {
+      const slug = u.searchParams.get("id") ?? "";
+      const sm = /^content\/source\/([0-9a-f-]{36})$/i.exec(slug);
+      if (!sm) return null;
+      const near = graph.get(sm[1].toLowerCase()) ?? [];
+      const root = sources.get(sm[1].toLowerCase());
+      const nodes = root ? [{ kind: "page", id: slug, title: root.title, page_class: "source", state: "current", distance: 0, lifecycle: root.lifecycle, contested: false }] : [];
+      for (const n of near) nodes.push({ kind: "page", id: n.slug, title: n.title, page_class: n.page_class, state: "current", distance: 1, lifecycle: n.lifecycle, contested: false });
+      return { status: 200, body: { root: slug, depth: 1, truncated: false, links: [], nodes } };
+    }
+    if (p === "/workbench/documents/citations") {
+      const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
+      const out = [];
+      for (const [path, d] of docs.db().docs.entries()) {
+        if (d.owner !== who.sub) continue; // user documents are per user: only the caller's own
+        if ((d.links ?? []).some((l) => l.kind === "source" && String(l.id).toLowerCase() === sid)) out.push({ path, title: d.title });
+      }
+      out.sort((a, b) => (a.path < b.path ? -1 : 1));
+      return { status: 200, body: { source_id: sid, documents: out } };
+    }
+    return null;
+  }
+
   // handle(person, method, url, body) -> { status, body, headers? } | null (null: not one of these routes)
   function handle(person, method, url, body = {}) {
     const who = PEOPLE[person];
     const u = new URL(url, "http://x");
     const p = u.pathname;
     const mine = p.startsWith("/workbench/settings") || p.startsWith("/workbench/contract/source-states") || p.startsWith("/workbench/contract/search") || p.startsWith("/workbench/contract/documents/pending-refs");
-    if (!mine) return null;
+    if (!mine) {
+      if (!who) return null;
+      return sourceRead(who, method, p, u);
+    }
     if (!who) return err(401, "sign in");
     if (p.startsWith("/workbench/settings")) return settings(person, who, method, p, u, body);
     if (p === "/workbench/contract/source-states" && method === "POST") return sourceStates(body);
@@ -274,11 +450,13 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     // test and stub controls (not routes)
     setLifecycle(id, lifecycle) { const s = sources.get(id); if (s) s.lifecycle = lifecycle; },
     erase(id) { const s = sources.get(id); if (s) { sources.delete(id); tombstones.set(id, { id: "d3000000-0000-4000-8000-0000000000ff", url: s.url }); } },
+    setUrl(id, url) { const s = sources.get(id); if (s) s.url = url; },
     rename(id, title) { const s = sources.get(id); if (s) s.title = title; },
     pendingRows() { return pending.map((r) => ({ ...r })); },
     account(person) { return Object.fromEntries([...accounts[person].entries()].map(([k, v]) => [k, { ...v }])); },
     plantAccount(person, key, value) { const c = cur(person, key); accounts[person].set(key, { value, version: c + 1 }); accounts.tomb[person].delete(key); },
     privateClaimOwner(id) { return privateClaims.get(id) ?? null; },
+    placedRecords() { return records.map((r) => ({ ...r })); },
     sourceTitle(id) { return sources.get(id)?.title ?? held.get(id)?.title ?? null; },
   };
 }

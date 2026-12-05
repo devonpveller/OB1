@@ -19,7 +19,9 @@ import {
   getAccountError, getLockedDocument, getRecent, isAccountLoaded, isLoadingState, loadAccountState, recentItemProblem, updateRecentSaved,
   stateEpoch, subscribeState, type RecentItem,
 } from "../../lib/state";
-import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, type CloseScope } from "../../lib/recent";
+import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type CloseScope } from "../../lib/recent";
+import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
+import { openedFromOf } from "../source/source-model";
 import {
   OUTCOME_WHY, STATE_TEXT, addToPlace, chipLabel, isOpenable, itemUrl, readSourceStates, searchMyDocuments, stateOf, whyNotCitable,
   type AddOutcome, type ChipState,
@@ -37,7 +39,8 @@ const TABS: { id: TabId; path: string; label: string; phase: number; will: strin
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
 ];
 
-type Item = { kind: "source" | "claim"; id: string };
+// `section` / `quote` are what a cite from the source screen carries (the part cited); `from` says where the cite was gathered
+type Item = { kind: "source" | "claim"; id: string; section?: string; quote?: string; from?: string };
 const parseItem = (search: string): Item | "bad" | null => {
   const q = new URLSearchParams(search);
   for (const kind of ["source", "claim"] as const) {
@@ -132,8 +135,12 @@ function LibraryFor({ route, subject }: ScreenProps) {
   // must exist in the shared library (an unknown or held id is "not available" and is not recorded); a claim must have been read here.
   const recorded = useRef<string>("");
   const itemKey = openItem ? keyOf(openItem) : "";
-  const itemState = openItem ? stateFor(openItem) : "checking";
-  const itemSettled = openItem?.kind === "source" ? (itemState === "active" || itemState === "suppressed" || itemState === "unlinked" || itemState === "erased") : openItem?.kind === "claim" ? itemState === "active" : false;
+  // what the source screen learned from the reader (rwr-source): the person's OWN private source is not in the shared states at all, so
+  // the shared states alone would call it "no longer available"; the reader is the one that knows. Memory only, per opened item.
+  const [seen, setSeen] = useState<{ key: string; seen: Seen } | null>(null);
+  const privateSeen = openItem?.kind === "source" && seen?.key === itemKey && seen.seen?.isPrivate === true;
+  const itemState = openItem ? (privateSeen ? "active" : stateFor(openItem)) : "checking";
+  const itemSettled = !privateSeen && openItem?.kind === "source" ? (itemState === "active" || itemState === "suppressed" || itemState === "unlinked" || itemState === "erased") : openItem?.kind === "claim" ? itemState === "active" : false;
   useEffect(() => {
     if (!openItem || !loaded || !itemSettled || recorded.current === itemKey) return;
     recorded.current = itemKey;
@@ -166,7 +173,7 @@ function LibraryFor({ route, subject }: ScreenProps) {
     const out: Result = { title, added: 0, already: 0, notAdded: [...skipped], stopped: null };
     for (const it of items) {
       if (epoch !== stateEpoch()) return; // another person is on the page: nothing more goes out under them
-      const o: AddOutcome = await addToPlace(path, it);
+      const o: AddOutcome = await addToPlace(path, it, it.from ?? "library");
       if (epoch !== stateEpoch()) return; // and this result is not theirs
       if (o === "added") out.added++;
       else if (o === "already") out.already++;
@@ -236,6 +243,11 @@ function LibraryFor({ route, subject }: ScreenProps) {
     setSaveMsg(`Saved ${ok} for reading.${no ? ` ${no} could not be saved.` : ""}`);
   };
 
+  // the outcome of the last add, in words, for the source screen to show beside the part that was cited
+  const citeNote = result
+    ? result.stopped ? `Nothing was added: ${result.stopped}.`
+      : `Added ${result.added} to ${result.title}.${result.already ? ` ${result.already} already waiting.` : ""}${result.notAdded.length ? ` ${result.notAdded.length} not added: ${result.notAdded.map((n) => n.why).join("; ")}.` : ""}`
+    : null;
   const label = (x: RecentItem) => chipLabel(x, stateFor(x));
   const itemLabel = openItem ? chipLabel(openItem, itemState) : "";
   const addDisabledWhy = citable.length === 0
@@ -356,17 +368,36 @@ function LibraryFor({ route, subject }: ScreenProps) {
       {openItem && (
         <section className="item card" aria-labelledby="h-item" data-testid="item" data-kind={openItem.kind} data-id={openItem.id}>
           <h2 id="h-item" data-testid="item-title">{itemLabel}</h2>
-          <p className="meta" data-testid="item-state">{STATE_TEXT[itemState] ?? (openItem.kind === "source" ? "This source is in the shared library." : "This claim was read in this page.")}</p>
-          <p>The reading screen for a {openItem.kind} is coming in phase 2. Until then this tab keeps it in Recently viewed and can add it to a document's To place list.</p>
-          <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />
-          <div className="item-actions">
-            <button type="button" data-testid="item-add" disabled={adding || whyNotCitable(openItem, itemState) !== null}
-              aria-describedby={whyNotCitable(openItem, itemState) ? "why-item" : undefined}
-              onClick={() => startAdd([openItem])}>{lockedTitle ? `Add to ${lockedTitle}` : "Add to a document"}</button>
-            <button type="button" data-testid="item-close" disabled={busy || recent.find((x) => keyOf(x) === itemKey)?.locked === true}
-              onClick={() => { void doClose([itemKey]); navigate("/library"); }}>Close this tab</button>
-          </div>
-          {whyNotCitable(openItem, itemState) && <p className="meta" id="why-item" data-testid="item-add-why">It cannot be added because {whyNotCitable(openItem, itemState)}.</p>}
+          <p className="meta" data-testid="item-state">{privateSeen ? "This is your own private source. Only you can open it." : STATE_TEXT[itemState] ?? (openItem.kind === "source" ? "This source is in the shared library." : "This claim was read in this page.")}</p>
+          {openItem.kind === "claim" && <p>The reading screen for a claim is coming in phase 2. Until then this tab keeps it in Recently viewed and can add it to a document's To place list.</p>}
+          {(() => {
+            const why = privateSeen ? "it is private to you, and a private source is not cited in a document" : whyNotCitable(openItem, itemState);
+            const buttons = (
+              <>
+                <button type="button" data-testid="item-add" disabled={adding || why !== null} aria-describedby={why ? "why-item" : undefined}
+                  onClick={() => startAdd([{ ...openItem, from: openItem.kind === "source" ? "source" : "library" }])}>{lockedTitle ? `Add to ${lockedTitle}` : "Add to a document"}</button>
+                {!privateSeen && <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />}
+                <button type="button" data-testid="item-close" disabled={busy || recent.find((x) => keyOf(x) === itemKey)?.locked === true}
+                  onClick={() => { void doClose([itemKey]); navigate("/library"); }}>Close this tab</button>
+              </>
+            );
+            return (
+              <>
+                {openItem.kind === "source"
+                  ? (
+                    <SourceView key={itemKey} id={openItem.id} opened={openedFromOf(window.location.search)} missingText={STATE_TEXT[itemState] ?? STATE_TEXT.unavailable!}
+                      citeNote={citeNote} adding={adding} actions={buttons}
+                      onCite={(items: CiteItem[]) => startAdd(items.map((i) => ({ ...i, from: "source" })))}
+                      onSeen={(s) => {
+                        if (s) titles.remember("source", openItem.id, s.title);
+                        setSeen((cur) => (cur?.key === itemKey && cur.seen?.isPrivate === s?.isPrivate && cur.seen?.title === s?.title ? cur : { key: itemKey, seen: s }));
+                      }} />
+                  )
+                  : <div className="item-actions">{buttons}</div>}
+                {why && <p className="meta" id="why-item" data-testid="item-add-why">It cannot be added because {why}.</p>}
+              </>
+            );
+          })()}
         </section>
       )}
       {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} />}

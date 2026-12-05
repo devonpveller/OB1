@@ -104,9 +104,12 @@ export type AddOutcome = "added" | "already" | "full" | "gone" | "no-document" |
 export const PENDING_URL = "/workbench/contract/documents/pending-refs";
 
 // One cite into one of the caller's own documents' to-place list. The wording of a refusal is the app's own, never the server's.
-export async function addToPlace(path: string, item: { kind: "source" | "claim"; id: string }): Promise<AddOutcome> {
+export async function addToPlace(path: string, item: { kind: "source" | "claim"; id: string; section?: string; quote?: string }, from = "library"): Promise<AddOutcome> {
   try {
-    await api("POST", PENDING_URL, { path, ...(item.kind === "source" ? { source_id: item.id } : { claim_id: item.id }), added_from: "library" });
+    await api("POST", PENDING_URL, {
+      path, ...(item.kind === "source" ? { source_id: item.id } : { claim_id: item.id }),
+      ...(item.section ? { section: item.section } : {}), ...(item.quote ? { quote: item.quote } : {}), added_from: from,
+    });
     return "added";
   } catch (e) {
     if (!(e instanceof ApiError)) return "failed";
