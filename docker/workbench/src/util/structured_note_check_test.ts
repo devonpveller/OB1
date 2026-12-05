@@ -54,7 +54,7 @@ Deno.test("R5: writeStructuredNote checks BEFORE the vault write and the row syn
   const check = fnBody.indexOf("ask: askNoteRefusedPre(input.authorSub ?? \"\"),");
   assert(check > 0, "the pre-check reads the views (row, whole file, agent)");
   assert(/structuredNoteViews\(\{ slug: row\.slug, title: row\.title, body: row\.body \}, body, \{\s*title: input\.title,\s*agent: input\.agent,\s*chat: input\.chat,\s*notebook: input\.notebook,\s*content: input\.content,\s*\}\)/.test(fnBody), "every field the file carries is judged with the content");
-  assert(fnBody.includes("await withPathLock(rel, async () => {") && fnBody.indexOf("withPathLock(") < fnBody.indexOf("await vaultExists(rel)") && fnBody.indexOf("await vaultCommit(") > fnBody.indexOf("withPathLock("), "one writer per path: read-previous .. commit inside the lock");
+  assert(fnBody.includes("await withPathLock(rel, async () => {") && fnBody.indexOf("withPathLock(") < fnBody.indexOf("await vaultExists(rel)") && fnBody.indexOf("await vaultCommitFiles(") > fnBody.indexOf("withPathLock("), "one writer per path: read-previous .. commit inside the lock");
   assert(fnBody.includes("(await vaultRead(rel)) !== body) return;"), "the undo restores only while the path still holds this request's bytes");
   assert(fnBody.includes("assertRawNoteNamesFit(input.notebook, input.title);") && fnBody.indexOf("assertRawNoteNamesFit(") < fnBody.indexOf("slugifyNotebook(input.notebook)"), "the raw-length cap runs before any slug work");
   assert(fnBody.includes("askAtWrite: askNoteRefused(input.authorSub ?? \"\"),"), "the check is made again at the row write, never the seam");
@@ -66,7 +66,7 @@ Deno.test("R5: writeStructuredNote checks BEFORE the vault write and the row syn
   assert(fnBody.includes("const fileSlug = await structuredNoteStoredSlug(nbSlug, slugifyNotebook(input.title) || \"note\", input.authorSub ?? \"\", config.noteOwnerKey);"), "the file slug never takes the hub's (structuredNoteStoredSlug wraps structuredNoteFileSlug)");
   assert(fnBody.includes("writeFile: async () => { await vaultWrite(rel, body); },"), "the vault file is written inside the guarded sequence only");
   assert(!fnBody.replace("writeFile: async () => { await vaultWrite(rel, body); },", "").includes("vaultWrite(rel, body)") && !/\bawait syncNoteRow\(/.test(fnBody), "no unguarded vault write or row write");
-  assert(fnBody.indexOf("await vaultCommit(") > check, "the commit comes after the guarded write");
+  assert(fnBody.indexOf("await vaultCommitFiles(") > check, "the commit comes after the guarded write");
   assert(repo.includes("SELECT public.private_report_claims_note_refused($1, $2, $3, $4) AS refused") && repo.includes("[authorSub, slug, title, body]"), "the database's answer for THIS writer (slot 575)");
   assert(route.includes("body[k] != null && typeof body[k] !== \"string\"") && route.includes("typeof body[k] !== \"string\") return c.json({ error: `${k} must be a string` }, 400)") && route.indexOf("must be a string") < route.indexOf("repo.writeStructuredNote("), "a non-string field is a 400 before anything runs");
   assert(route.includes("repo.writeStructuredNote({ ...body, authorSub: (await identityOf(c)).sub })"), "the writer is the verified identity, not a body field");

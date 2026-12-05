@@ -8,6 +8,7 @@ import { safeFolderRel, safeJoin, safeRelPath } from "../util/paths.ts";
 import { slugifyNotebook } from "@shared/slug";
 import { parseNoteRow } from "../util/notes-parse.ts";
 import { putNote } from "../util/note-put.ts";
+import { type NoteRmwDeps, recoverNoteOp, restoreFolderOp, restoreNoteOp, trashFolderOp, trashNoteOp } from "../util/note-rmw.ts";
 import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, ownTaggedSlugs, resolveLinkSlug, structuredNoteStoredSlug, structuredNoteViews, withPathLock, writeGuardedStructuredNote } from "../util/structured-note-check.ts";
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
@@ -16,7 +17,7 @@ import { markHolderRemoved, moveHolder, syncLegacyNote } from "../contracts/repo
 import {
   gitMv,
   gitRm,
-  vaultCommit,
+  vaultCommitFiles,
   vaultCommitPath,
   vaultDelete,
   vaultExists,
@@ -254,7 +255,7 @@ export async function writeStructuredNote(input: {
         else await vaultDelete(rel);
       },
     });
-    await vaultCommit(`ai-note: write ${rel}`);
+    await vaultCommitFiles([rel], `ai-note: write ${rel}`);
   });
   return { path: rel, hash: await sha256(body) };
 }
@@ -399,17 +400,6 @@ export async function moveNote(
 
 const PROTECTED_FOLDERS = new Set(["", "notebooks"]);
 
-// Add or remove the `trashed`/`trashed_at` frontmatter keys on a note's content.
-function setTrashed(content: string, trashed: boolean, at?: string): string {
-  const m = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
-  if (!m) {
-    return trashed ? `---\ntrashed: true\ntrashed_at: ${at}\n---\n\n${content}` : content;
-  }
-  const keep = m[2].split(/\r?\n/).filter((l) => !/^\s*trashed(_at)?\s*:/.test(l));
-  if (trashed) keep.push("trashed: true", `trashed_at: ${at}`);
-  return m[1] + keep.join("\n") + m[3] + content.slice(m[0].length);
-}
-
 // Recursively list git-relative .md paths under a vault dir (incl. untracked
 // drafts; excludes folder-landing index.md unless asked).
 async function listNoteMd(vaultDir: string, includeIndex = true): Promise<string[]> {
@@ -432,19 +422,25 @@ async function listNoteMd(vaultDir: string, includeIndex = true): Promise<string
   return out;
 }
 
+// The read-modify-write operations below run inside the same per-path lock putNote takes (util/note-rmw.ts), so a PUT racing
+// one of them is serialised with it (rw-vault-commit-scope fix round 1).
+const rmwDeps: NoteRmwDeps = {
+  exists: vaultExists,
+  read: vaultRead,
+  write: vaultWrite,
+  syncRow: (rel, content, authorSub) => syncNoteRow(rel, content, authorSub),
+  commitPath: vaultCommitPath,
+  commitPaths: vaultCommitFiles,
+  listMd: (dir) => listNoteMd(dir),
+};
+
 // Trash a single note (soft).
 export async function trashNote(
   notePath: string,
   author?: string,
   authorSub?: string | null,
 ): Promise<{ trashed: string } | { error: string; code: 404 }> {
-  const rel = notesRel(notePath);
-  if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
-  const trashedContent = setTrashed(await vaultRead(rel), true, new Date().toISOString());
-  await vaultWrite(rel, trashedContent);
-  await syncNoteRow(rel, trashedContent, authorSub);
-  await vaultCommitPath(rel, `notes: trash ${rel}`, author);
-  return { trashed: rel.replace(/^notes\//, "") };
+  return await trashNoteOp(rmwDeps, notesRel(notePath), author, authorSub);
 }
 
 // Restore a trashed note (clears the flag).
@@ -453,13 +449,7 @@ export async function restoreNote(
   author?: string,
   authorSub?: string | null,
 ): Promise<{ restored: string } | { error: string; code: 404 }> {
-  const rel = notesRel(notePath);
-  if (!(await vaultExists(rel))) return { error: "note not found", code: 404 };
-  const restoredContent = setTrashed(await vaultRead(rel), false);
-  await vaultWrite(rel, restoredContent);
-  await syncNoteRow(rel, restoredContent, authorSub);
-  await vaultCommitPath(rel, `notes: restore ${rel}`, author);
-  return { restored: rel.replace(/^notes\//, "") };
+  return await restoreNoteOp(rmwDeps, notesRel(notePath), author, authorSub);
 }
 
 // Trash a folder + every note inside it (soft; one commit). Protections as before.
@@ -470,17 +460,7 @@ export async function trashFolder(
 ): Promise<{ trashed: string; count: number } | { error: string; code: 403 | 404 }> {
   const rel = safeFolderRel(folderPath);
   if (PROTECTED_FOLDERS.has(rel)) return { error: "this folder is protected and cannot be deleted", code: 403 };
-  const dir = `notes/${rel}`;
-  if (!(await vaultExists(dir))) return { error: "folder not found", code: 404 };
-  const at = new Date().toISOString();
-  const files = await listNoteMd(dir);
-  for (const f of files) {
-    const c = setTrashed(await vaultRead(f), true, at);
-    await vaultWrite(f, c);
-    await syncNoteRow(f, c, authorSub);
-  }
-  await vaultCommitPath(dir, `notes: trash folder ${rel} (and contents)`, author);
-  return { trashed: rel, count: files.length };
+  return await trashFolderOp(rmwDeps, `notes/${rel}`, rel, author, authorSub);
 }
 
 // Restore a trashed folder + every note inside it (clears the flags).
@@ -490,16 +470,7 @@ export async function restoreFolder(
   authorSub?: string | null,
 ): Promise<{ restored: string; count: number } | { error: string; code: 404 }> {
   const rel = safeFolderRel(folderPath);
-  const dir = `notes/${rel}`;
-  if (!(await vaultExists(dir))) return { error: "folder not found", code: 404 };
-  const files = await listNoteMd(dir);
-  for (const f of files) {
-    const c = setTrashed(await vaultRead(f), false);
-    await vaultWrite(f, c);
-    await syncNoteRow(f, c, authorSub);
-  }
-  await vaultCommitPath(dir, `notes: restore folder ${rel}`, author);
-  return { restored: rel, count: files.length };
+  return await restoreFolderOp(rmwDeps, `notes/${rel}`, rel, author, authorSub);
 }
 
 // All currently-trashed note paths (notes-relative, without the notes/ prefix),
@@ -576,9 +547,5 @@ export async function recoverNote(
   // commit (a delete/empty-trash) the content lives in the parent.
   const content = (await vaultGitShow(fromCommit, rel)) ?? (await vaultGitShow(`${fromCommit}~1`, rel));
   if (content == null) return { error: "note not found at that revision", code: 404 };
-  const recoveredContent = setTrashed(content, false);
-  await vaultWrite(rel, recoveredContent);
-  await syncNoteRow(rel, recoveredContent, authorSub);
-  await vaultCommitPath(rel, `notes: recover ${rel} @ ${fromCommit.slice(0, 8)}`, author);
-  return { recovered: rel.replace(/^notes\//, "") };
+  return await recoverNoteOp(rmwDeps, rel, content, fromCommit, author, authorSub);
 }

@@ -33,9 +33,11 @@ import {
 } from "./paths.ts";
 
 // Every commit the documents API makes goes through the vault's git lock (the one gitMv and gitRm already take):
-// vaultCommitPath commits the WHOLE index, so a commit that runs between another operation's `git rm` / `git mv`
-// and its own commit sweeps that staged change in, and one commit then carries two owners' files
-// (rwr-doc-versions-api attempt 1). Taken here, never inside a path lock held by a caller that already holds this key.
+// vaultCommitPath used to commit the WHOLE index, so a commit that ran between another operation's `git rm` / `git mv`
+// and its own commit swept that staged change in, and one commit then carried two owners' files
+// (rwr-doc-versions-api attempt 1). Since rw-vault-commit-scope every commit in util/vault.ts names its own paths and runs
+// behind the vault's one git queue; this lock stays as the documents API's own ordering (remove / move vs. create). Taken
+// here, never inside a path lock held by a caller that already holds this key.
 export function commitLocked(relPath: string, message: string, author?: string) {
   return withPathLock(VAULT_GIT, () => vaultCommitPath(relPath, message, author));
 }
@@ -214,8 +216,9 @@ async function moveToLocked(deps: DocDeps, from: string, to: string, message: st
     // The move could not be committed (other writers kept committing in its window). UNDONE (`moved` false): nothing changed, the
     // caller is told to try again (503). The undo itself FAILED (`moved` true, a held index.lock that outlasted its retries): the
     // file really is at `to`, its rename staged and not yet committed, so the listing is made to follow the file (below) and the
-    // move is answered as done - never a listing that names the old path for a file that sits at the new one. The staged rename
-    // is committed by the next commit that takes the index; that is rw-vault-commit-scope's whole-tree-commit class.
+    // move is answered as done - never a listing that names the old path for a file that sits at the new one. No later commit
+    // takes the index whole (every vault commit names its own paths), so nothing commits this rename on its own: until an
+    // operator commits it (or the document is next saved) the file is tracked at `from` in HEAD and its history is cut at `to`.
     if (!e.moved) throw new DocError("busy: another write is in progress, try again", 503);
     console.error(`[documents] a move was left staged (its undo could not take the index lock); the listing follows the file: ${from} -> ${to}`);
   }

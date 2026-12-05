@@ -3,7 +3,7 @@
 // writes a human-readable, durable record of each staged action into the
 // author-owned `notes/` layer (outside the generation pool), so the user can
 // understand an effect after the fact and reverse it before the compile commits.
-import { vaultCommit, vaultExists, vaultRead, vaultWrite } from "./vault.ts";
+import { vaultCommitFiles, vaultExists, vaultRead, vaultWrite } from "./vault.ts";
 
 export async function logChange(entry: {
   action: string;
@@ -28,7 +28,7 @@ export async function logChange(entry: {
     body += `- **${now.toISOString()}** — ${entry.action}: ${entry.detail}` +
       (entry.affected ? ` _(affects: ${entry.affected})_` : "") + "\n";
     await vaultWrite(rel, body);
-    await vaultCommit(`changes-log: ${entry.action}`).catch(() => {});
+    await vaultCommitFiles([rel], `changes-log: ${entry.action}`).catch(() => {});
   } catch (e) {
     console.error("[workbench] changes-log write failed (non-fatal):", (e as Error).message);
   }
