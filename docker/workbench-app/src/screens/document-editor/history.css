@@ -21,7 +21,7 @@
 .hist .hist-dl { display: block; }
 .hist .hist-add { background: var(--accent-soft); }
 .hist .hist-del { background: var(--danger-soft); }
-.hist .btn.sm { height: 28px; padding: 0 10px; white-space: normal; }
+.hist .btn.sm { min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; }
 .hist .danger-line { border-color: var(--danger); color: var(--danger); }
 .hist .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
 .hist .meta { overflow-wrap: anywhere; }

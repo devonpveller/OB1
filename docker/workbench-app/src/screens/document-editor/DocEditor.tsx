@@ -96,6 +96,10 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const fail = useRef<"conflict" | "error" | "person" | null>(null); // why the last doSave wrote nothing (the leave-write reads it)
   const replacing = useRef(false);   // the box is being set to the other version: not an edit by the person
+  // rwr-history-polish: the body last written to (or read from) the file, so "typed then deleted" is not "text that is not saved"
+  const writtenBody = useRef(first.body);
+  const holdGate = useRef<{ p: Promise<void>; done: () => void } | null>(null); // a History write is in flight: saves wait (raised by settleForHistory, dropped by endHold)
+  const [held, setHeld] = useState(false);   // the same, for the screen: it says why saves are waiting
 
   const [title] = useState(first.title);
   const [status, setStatus] = useState<Save>("idle");
@@ -106,6 +110,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const [note, setNote] = useState("");        // a plain status line (copied, listing warning)
   const [error, setError] = useState("");      // a failed save, said in words
   const [asking, setAsking] = useState(false); // "replace with the other version?" is open
+  const [cause, setCause] = useState<"other" | "restore">("other"); // who moved the file when the box is conflicted: another session, or this tab's own restore
   const [selection, setSelection] = useState("");
   const [researchErr, setResearchErr] = useState("");
   const [lockErr, setLockErr] = useState("");
@@ -118,6 +123,10 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   // ── the saving machine ──
   const doSave = useCallback(async (commit: boolean): Promise<boolean> => {
     fail.current = null;
+    // a History write is in flight: the file is about to change under this tab, so nothing is sent until it is settled and adopted
+    // (the hash and the text this save would send are read AFTER the wait). A save is never in flight when the gate goes up: the
+    // History write's own settle runs on this same chain, behind it. So a late answer cannot reach adopt's hash (FU6).
+    while (holdGate.current) await holdGate.current.p;
     if (conflicted.current) { fail.current = "conflict"; return false; }
     if (!commit && !dirty.current) return true;
     if (commit && !dirty.current && !uncommitted.current) return true;
@@ -135,6 +144,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     try {
       const r = await saveDocument(path, text, hash.current, commit);
       hash.current = r.hash;
+      writtenBody.current = sent;
       if (body.current === sent) dirty.current = false;
       uncommitted.current = commit ? false : true;
       if (!alive.current) return true;
@@ -283,7 +293,8 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     try {
       const other = await loadDocument(path);
       front.current = other.front; body.current = other.body; hash.current = other.hash;
-      dirty.current = false; uncommitted.current = false; conflicted.current = false;
+      dirty.current = false; uncommitted.current = false; conflicted.current = false; writtenBody.current = other.body;
+      setCause("other");
       const v = view.current;
       replacing.current = true;
       try { if (v) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: other.body } }); } // undoable: Ctrl+Z brings your text back
@@ -298,29 +309,49 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
 
   // rwr-doc-history: what the History tab needs of this surface. A restore or a snapshot first makes the box's own text a version (and
   // never over a conflict: the other copy is untouched until the person decides); after a restore the box takes the file's new text.
+  const endHold = useCallback(() => { const g = holdGate.current; holdGate.current = null; g?.done(); setHeld(false); }, []);
   const settleForHistory = useCallback(async (): Promise<boolean> => {
     if (conflicted.current) return false;
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    return await save(true);
+    const ok = await save(true);
+    // From here until the History write is over (endHold) no save leaves this tab: a keystroke's autosave would send text against the
+    // hash of a file the restore is about to replace. It runs afterwards, against the restored hash.
+    if (ok && !holdGate.current) { let done!: () => void; const p = new Promise<void>((r) => { done = r; }); holdGate.current = { p, done }; if (alive.current) setHeld(true); }
+    return ok;
   }, [save]);
-  const unsavedForHistory = useCallback(() => dirty.current || uncommitted.current, []);
+  // text in the box that is not on disk yet: newer than the last write AND different from it (typed then deleted is not). Text that is on disk but
+  // not a version yet is the server's to report (its unsaved_changes compares the file with the last version, as the settle does).
+  const unsavedForHistory = useCallback(() => dirty.current && body.current !== writtenBody.current, []);
   // After a restore the box takes the file's new text, UNLESS the person typed while the restore was in flight: that text is newer than anything
-  // on disk and is never dropped. It stays in the box (under the restored file's hash, so its save is no conflict) and is autosaved as the next
-  // version by the autosave. A different person, or a screen that is gone, reads nothing at all.
-  const adoptRestored = useCallback(async (): Promise<"replaced" | "kept" | "gone"> => {
-    if (!alive.current) return "gone";
-    const other = await loadDocument(path);
-    if (!alive.current) return "gone";
-    if (dirty.current || conflicted.current) {
-      if (!conflicted.current) {
-        front.current = other.front; hash.current = other.hash;
-        setStatus("dirty"); setError("");
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => { timer.current = null; void save(false); }, AUTOSAVE_MS);
+  // on disk and is never dropped. It stays in the box (under the restored file's hash, so its save is no conflict) and is saved by the autosave
+  // as the next version. A box that is conflicted stays conflicted: its text is NOT saved ("conflict"). A different person, or a screen that is
+  // gone, reads nothing at all.
+  const adoptRestored = useCallback(async (): Promise<"replaced" | "kept" | "conflict" | "gone"> => {
+    if (!alive.current && !dirty.current) return "gone"; // the screen is gone with nothing waiting to be saved: read nothing
+    let other: Loaded;
+    try { other = await loadDocument(path); }
+    catch (e) {
+      // the restored file cannot be read: this tab still holds the pre-restore hash, so any save of typed text would be refused. Say so now.
+      if (alive.current && dirty.current) {
+        if (!conflicted.current) {
+          conflicted.current = true;
+          if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+          setCause("restore"); setStatus("conflict"); setAsking(false);
+        }
+        return "conflict";
       }
+      throw e;
+    }
+    if (!alive.current) { front.current = other.front; hash.current = other.hash; writtenBody.current = other.body; return "gone"; } // the leave-write waits for this hash
+    if (conflicted.current) { setCause("restore"); return "conflict"; }
+    if (dirty.current) {
+      front.current = other.front; hash.current = other.hash; writtenBody.current = other.body;
+      setStatus("dirty"); setError("");
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => { timer.current = null; void save(false); }, AUTOSAVE_MS);
       return "kept";
     }
-    front.current = other.front; body.current = other.body; hash.current = other.hash;
+    front.current = other.front; body.current = other.body; hash.current = other.hash; writtenBody.current = other.body;
     uncommitted.current = false;
     const v = view.current;
     replacing.current = true;
@@ -383,10 +414,13 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
         </div>
       </div>
       {lockErr && <p className="docs-err" role="alert">{lockErr}</p>}
+      {held && <p className="meta" role="status" data-testid="doc-held">Waiting for the History change to finish before saving. Your text stays in the box and is saved right after.</p>}
       {here && <p className="meta" data-testid="doc-locked-note">This document is locked: cites from anywhere go to its queue.</p>}
       {status === "conflict" && (
         <div className="card doc-note doc-conflict" role="alert" data-testid="doc-conflict">
-          <p><strong>This document was changed somewhere else</strong> (another tab or window), so your text was not saved and nothing was overwritten. Your text is still in the box below, and the other version is untouched.</p>
+          {cause === "restore"
+            ? <p><strong>The restore from History changed this document</strong> while you were typing, so your text was not saved and nothing was overwritten. Your text is still in the box below, and the restored version is untouched.</p>
+            : <p><strong>This document was changed somewhere else</strong> (another tab or window), so your text was not saved and nothing was overwritten. Your text is still in the box below, and the other version is untouched.</p>}
           {asking ? (
             <div className="doc-conflict-ask">
               <p>This replaces what is in this tab with the other version. Your text here is lost unless you copied it (Ctrl+Z in the box brings it back until you leave).</p>
@@ -416,7 +450,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
+        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
       </div>
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>

@@ -8,7 +8,7 @@ import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
 import { ToastProvider } from "../src/shell/Toast";
-import { HistoryTab } from "../src/screens/document-editor/HistoryTab";
+import { HistoryTab, timing } from "../src/screens/document-editor/HistoryTab";
 import { parseRoute } from "../src/lib/router";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -24,6 +24,10 @@ let bodies: { method: string; url: string; body: any; who: string }[] = [];
 let failVersions = false;
 let failRestore = false;
 let holdRestore: Promise<void> | null = null;
+let holdPutAnswer: Promise<void> | null = null; // a PUT of the file is applied, then its answer is held back
+let holdFileGet: Promise<void> | null = null;    // GET of the file waits (the restored text is read late)
+let lostRestoreAnswer = false;                    // the restore is applied, its answer is lost
+let failFileGet = false;                           // GET of the file answers 500 (the restored text cannot be read)
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const href = (p: string) => "/documents/d/" + uid(p);
@@ -49,9 +53,13 @@ function stub() {
     if (failRestore && path === "/workbench/documents/restore-version") return j({ error: "internal" }, 500);
     const w0 = who; // the person the request was sent as, even when the answer is held back
     if (holdRestore && path === "/workbench/documents/restore-version") await holdRestore;
+    if (holdFileGet && path === "/workbench/documents/file" && method === "GET") await holdFileGet;
+    if (failFileGet && path === "/workbench/documents/file" && method === "GET") return j({ error: "internal" }, 500);
     const v = vers.handle(w0, method, u, body ?? {});
+    if (lostRestoreAnswer && path === "/workbench/documents/restore-version") await new Promise(() => {}); // applied on the server, answer never arrives
     if (v) return j(v.body, v.status);
     const r = docs.handle(who, method, u, body ?? {});
+    if (holdPutAnswer && path === "/workbench/documents/file" && method === "PUT") await holdPutAnswer;
     if (r) return j(r.body, r.status);
     if (path === "/workbench/contract/gaps") return j({ gaps: [], total: 0, counts: { open: 0, researching: 0, covered: 0, dismissed: 0 } });
     if (path === "/workbench/contract/documents/coverage") return j({ sessions: [] });
@@ -86,7 +94,7 @@ const restorePosts = () => bodies.filter((b) => b.method === "POST" && b.url ===
 const snapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/snapshot");
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null; holdPutAnswer = null; holdFileGet = null; lostRestoreAnswer = false; failFileGet = false; timing.writeMs = 30000;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -557,4 +565,329 @@ describe("the stylesheet", () => {
     expect(css).toMatch(/\.hist \.hist-diff\s*\{[^}]*white-space:\s*pre-wrap/);
     expect(css).toMatch(/\.hist \.hist-diff\s*\{[^}]*overflow-wrap:\s*anywhere/);
   });
+});
+
+// ---- rwr-history-polish (FU1-FU9, from reviews/rwr-doc-history-review1.md) ----
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const filePuts = () => bodies.filter((b) => b.method === "PUT" && b.url.startsWith("/workbench/documents/file"));
+const toasts = () => screen.queryAllByTestId("toast").map((t) => t.textContent ?? "").join(" / ");
+const openQuestion = async (n: number) => {
+  await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+  fireEvent.click(within(ver(n)).getByRole("button", { name: /^restore/i }));
+  await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+};
+const tabProps = { path: CPU, settle: async () => true, unsaved: () => false, ifSamePerson: async <T,>(f: () => Promise<T> | T) => ({ ran: true as const, value: await f() }) };
+
+describe("FU1 the toast never says the text is autosaved when it is not", () => {
+  const confirmWith = async (adopt: () => Promise<"replaced" | "kept" | "conflict" | "gone">) => {
+    plantThree();
+    render(<ToastProvider><HistoryTab subject="u-alice" {...tabProps} adopt={adopt} /></ToastProvider>);
+    await openQuestion(1);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
+    return toasts();
+  };
+  it("a conflicted box: the toast says the text is in the box and NOT saved and points to the message above the box", async () => {
+    const t = await confirmWith(async () => "conflict");
+    expect(t).toMatch(/in the box/);
+    expect(t).toMatch(/NOT saved/);
+    expect(t).toMatch(/message above the box/);
+    expect(t).not.toMatch(/autosaved/i);
+  });
+  it("a dirty, non-conflicted box still says its text is autosaved", async () => {
+    const t = await confirmWith(async () => "kept");
+    expect(t).toMatch(/autosaved/);
+    expect(t).not.toMatch(/NOT saved/);
+  });
+  it("a replaced box says nothing about the box's text", async () => {
+    const t = await confirmWith(async () => "replaced");
+    expect(t).not.toMatch(/autosaved|NOT saved/);
+  });
+});
+
+describe("FU1 the conflict banner names its cause", () => {
+  it("a restore whose restored text cannot be read, with text typed meanwhile, leaves the box conflicted and the banner says the restore from History caused it", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-DURING-RESTORE");
+    const putsBefore = filePuts().length;
+    failFileGet = true;
+    release();
+    await waitFor(() => expect(screen.getByTestId("doc-conflict")).toBeTruthy());
+    const b = screen.getByTestId("doc-conflict").textContent!;
+    expect(b).toMatch(/restor/i);
+    expect(b).toMatch(/History/);
+    expect(b).not.toMatch(/another tab or window/);
+    await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
+    expect(toasts()).toMatch(/NOT saved/);
+    expect(toasts()).not.toMatch(/autosaved/i);
+    expect(editorText()).toContain("TYPED-DURING-RESTORE");
+    await sleep(2000);
+    expect(filePuts().length).toBe(putsBefore); // X7: nothing was sent with the stale hash
+  }, 20000);
+  it("a conflict from a genuinely other session keeps the old wording", async () => {
+    plantThree();
+    await openDoc(CPU, false);
+    commit(CPU, "ALPHA changed in another tab");
+    type("ALPHA my text");
+    fireEvent.click(screen.getByTestId("doc-save"));
+    await waitFor(() => expect(screen.getByTestId("doc-conflict")).toBeTruthy());
+    expect(screen.getByTestId("doc-conflict").textContent).toMatch(/another tab or window/);
+    expect(screen.getByTestId("doc-conflict").textContent).not.toMatch(/restore/i);
+  });
+});
+
+describe("FU1 ordering and FU6 late answers", () => {
+  it("with a History write in flight a keystroke sends no save; after it settles the text is saved against the restored hash exactly once", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    const n = filePuts().length;
+    type(V3 + "\nTYPED-IN-WINDOW");
+    await sleep(2300); // past the autosave pause (1500 ms)
+    expect(filePuts().length).toBe(n); // nothing was sent while the restore was in flight
+    release();
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-IN-WINDOW"), { timeout: 8000 });
+    await sleep(2300);
+    expect(filePuts().length).toBe(n + 1); // once
+    expect(editorText()).toContain("TYPED-IN-WINDOW");
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
+  it("FU6 an autosave answer that arrives after the restore was adopted does not move the hash back: the next edit is no conflict", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void, releaseAnswer!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    holdPutAnswer = new Promise<void>((r) => { releaseAnswer = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-FU6");
+    await sleep(2300);
+    release();
+    await waitFor(() => expect(rowsOf().length).toBeGreaterThanOrEqual(4));
+    await sleep(300);
+    releaseAnswer();
+    await sleep(500);
+    holdPutAnswer = null;
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+    type(V1 + "\nNEXT-EDIT-FU6");
+    fireEvent.click(screen.getByTestId("doc-save"));
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("NEXT-EDIT-FU6"), { timeout: 8000 });
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
+});
+
+describe("FU2 / FU3 the numbers in the question are the numbers of the restore", () => {
+  it("FU2 type then delete so the box equals the last version: no 'saved as a version first' step, and the toast number matches", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA something else");
+    type(V3);
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    const t = screen.getByTestId("hist-preview").textContent!;
+    expect(t).not.toMatch(/version first|not a version yet/);
+    expect(t).toMatch(/new version, v4/);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
+    expect(rowsOf().length).toBe(4);
+  });
+  it("FU3 a version added by another session after the question was read: the confirm re-asks with the new numbers and sends no restore", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/);
+    commit(CPU, "ALPHA from another session");
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/));
+    expect(restorePosts()).toEqual([]);
+    expect(screen.getByTestId("hist-note").textContent).toMatch(/another session|changed|moved/i);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v5/));
+  });
+});
+
+describe("FU4 / FU5 same-tick guards", () => {
+  it("FU4 two Enter presses in the snapshot name box in one tick send exactly one snapshot", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    const box = screen.getByTestId("hist-snap-name");
+    fireEvent.change(box, { target: { value: "ALPHA once only" } });
+    act(() => { fireEvent.keyDown(box, { key: "Enter" }); fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(snapPosts().length).toBeGreaterThanOrEqual(1));
+    await sleep(400);
+    expect(snapPosts().length).toBe(1);
+  });
+  it("FU5 (tester T4c) the confirm pressed in the same tick as a keystroke sends no restore; the question is read again", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    const n = writes().length;
+    const ok = screen.getByTestId("hist-restore-ok");
+    view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: "ALPHA SAMETICK-4C" } });
+    ok.click();
+    await sleep(600);
+    expect(writes().slice(n).filter((b) => b.url.includes("restore-version"))).toEqual([]);
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first/), { timeout: 5000 });
+  }, 20000);
+});
+
+describe("FU8 FU9 FU7", () => {
+  it("FU8 the comparison is a named region in the tab order", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    const r = screen.getByRole("region", { name: /What restoring v1 changes/ });
+    expect(r.tabIndex).toBe(0);
+    expect(r.getAttribute("data-testid")).toBe("hist-diff");
+  });
+  it("FU9 only the server reports unsaved text and the box is clean: step 1 says the latest saved text; a dirty box says the text in the box", async () => {
+    plantThree();
+    const g = docs.handle("alice", "GET", `/workbench/documents/file?path=${encodeURIComponent(CPU)}`)!;
+    expect(docs.handle("alice", "PUT", `/workbench/documents/file?path=${encodeURIComponent(CPU)}`, { content: fm("ALPHA written by another tab"), if_match: g.body.hash })!.status).toBe(200);
+    await openDoc();
+    await openQuestion(1);
+    const t = screen.getByTestId("hist-preview").textContent!;
+    expect(t).toMatch(/latest saved text is not a version yet/);
+    expect(t).not.toMatch(/text in the box/);
+    fireEvent.click(screen.getByTestId("hist-restore-cancel"));
+    type("ALPHA typed in the box");
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    expect(screen.getByTestId("hist-preview").textContent).toMatch(/The text in the box is not a version yet/);
+  });
+  it("FU7 the small buttons in the tab have no fixed height", () => {
+    const css = readFileSync("src/screens/document-editor/history.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /\.hist \.btn\.sm\s*\{([^}]*)\}/.exec(css)![1];
+    expect(rule).toMatch(/min-height:\s*28px/);
+    expect(rule).toMatch(/height:\s*auto/);
+    expect(rule).not.toMatch(/(^|[;\s])height:\s*28px/);
+  });
+});
+
+// ---- review 1 (r-hist-polish): R1 unmount mid-restore, R2 autosave between typing and deleting, F1 deadline, X1/X7 ----
+describe("R1 a restore that answers after the History panel is gone is still adopted", () => {
+  it("A: the person opens another tab while the restore is in flight: the box takes the restored text and the next edit saves without a conflict", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    fireEvent.click(screen.getByTestId("dtab-references"));
+    await waitFor(() => expect(screen.queryByTestId("hist-panel")).toBeNull());
+    release();
+    await waitFor(() => expect(editorText()).toBe(V1), { timeout: 5000 });
+    type(V1 + "\nAFTER-TAB-SWITCH");
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("AFTER-TAB-SWITCH"), { timeout: 8000 });
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
+  it("B: text typed during the restore and the screen left by a link: that text is saved once against the restored hash, not lost", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-THEN-LEFT");
+    const n = filePuts().length;
+    fireEvent.click(within(screen.getByTestId("breadcrumb")).getByRole("link", { name: /documents/i }));
+    await waitFor(() => expect(screen.queryByTestId("doc-editor")).toBeNull());
+    release();
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-THEN-LEFT"), { timeout: 8000 });
+    await sleep(500);
+    expect(filePuts().length).toBe(n + 1);
+    expect(toasts()).not.toMatch(/NOT saved/);
+  }, 30000);
+});
+
+describe("R2 FU2 with a real autosave between the typing and the deleting", () => {
+  it("the box equals the last version and the server holds nothing unsaved: no version-first step, v4 then v5 numbers match the toast", async () => {
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    type("ALPHA x");
+    await waitFor(() => expect(filePuts().length).toBe(1), { timeout: 5000 });
+    type(V3);
+    await waitFor(() => expect(filePuts().length).toBe(2), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saved"));
+    fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
+    await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
+    const t = screen.getByTestId("hist-preview").textContent!;
+    expect(t).not.toMatch(/version first|not a version yet/);
+    expect(t).toMatch(/new version, v4/);
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
+  }, 30000);
+});
+
+describe("F1 the History write has a deadline and the editor says why saves wait", () => {
+  it("while the restore is in flight the editor says saves are waiting; a restore that does not answer fails after the deadline and releases them", async () => {
+    timing.writeMs = 400;
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    holdRestore = new Promise<void>(() => {}); // never answers
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-DEADLINE");
+    expect(screen.getByTestId("doc-held").textContent).toMatch(/waiting/i);
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 5000 });
+    expect(screen.queryByTestId("doc-held")).toBeNull();
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DEADLINE"), { timeout: 8000 });
+  }, 30000);
+});
+
+describe("X1 saves wait for adopt's read, X7 no PUT when the restored text cannot be read", () => {
+  it("X1: with the restored file's read delayed, the held save sends nothing until adopt has the restored hash, then once", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    let release!: () => void, releaseGet!: () => void;
+    holdRestore = new Promise<void>((r) => { release = r; });
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-X1");
+    holdFileGet = new Promise<void>((r) => { releaseGet = r; });
+    const n = filePuts().length;
+    release();
+    await sleep(1800); // past the autosave pause and past the person check
+    expect(filePuts().length).toBe(n);
+    releaseGet();
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-X1"), { timeout: 8000 });
+    await sleep(400);
+    expect(filePuts().length).toBe(n + 1);
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
+});
+
+describe("FU-c a restore applied on the server whose answer never arrives", () => {
+  it("after the deadline the box takes the file's real hash, so the text typed meanwhile is saved without a conflict", async () => {
+    timing.writeMs = 400;
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    lostRestoreAnswer = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-LOST-ANSWER");
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 5000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-LOST-ANSWER"), { timeout: 8000 });
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
 });
