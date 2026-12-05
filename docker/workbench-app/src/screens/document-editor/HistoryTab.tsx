@@ -10,7 +10,9 @@
 //     the subject and the path by its parent, so another person (or another document) starts from nothing: no draft, no open question, no
 //     message of the last one stays;
 //   - nothing is kept in the browser: the lists, the draft name and the comparison live in this component only.
-// The proposed-changes list waits for rwr-doc-changes-api (it has no back end yet): no section, no number, no request until then.
+//   - proposed changes (rwr-history-changes): the open changes on this document, listed (title, where it came from, the version it was
+//     written against), each linking to Review, with a "re-checked against vN" flag when the document moved on since. Read-only here;
+//     the data and its privacy rules are in changes-data.ts. A failed or slow list never hides the versions and snapshots below it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "../../shell/Toast";
 import { ago } from "../documents/docs-data";
@@ -18,6 +20,8 @@ import {
   diffLines, DIFF_LINES, historyProblem, makeSnapshot, NAME_MAX, readCompare, readVersions, restoreTo, whatChanged,
   type Compare, type Snapshot, type VersionRow,
 } from "./history-data";
+import { Link } from "../../shell/Link";
+import { kindLabel, reviewHref, type ChangesView } from "./changes-data";
 import "./history.css";
 
 export type HistoryProps = {
@@ -27,6 +31,8 @@ export type HistoryProps = {
   unsaved: () => boolean;                  // the box holds text that is not a version yet
   release?: () => void;                    // the History write is over: saves the box held back may go (after adopt)
   adopt: () => Promise<"replaced" | "kept" | "conflict" | "gone">; // put the document's text on disk (after a restore) into the box, unless newer typing is there ("conflict": that text is NOT saved)
+  docRef?: string;                         // the document's own address id (the Review link)
+  changes?: ChangesView;                   // the open changes (the document screen owns it, so the tab's number shows while another tab is open)
   ifSamePerson: <T>(write: () => Promise<T> | T) => Promise<{ ran: true; value: T } | { ran: false }>;
 };
 
@@ -45,7 +51,7 @@ export function HistoryTab(props: HistoryProps) {
   return <HistoryBody key={props.subject + "|" + props.path} {...props} />;
 }
 
-function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePerson }: HistoryProps) {
+function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePerson, docRef = "", changes }: HistoryProps) {
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -67,6 +73,8 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
   const pgen = useRef(0);
   const working = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const reloadChanges = changes?.reload;
+  useEffect(() => { void reloadChanges?.(); }, [reloadChanges]); // opening the tab reads the changes afresh
 
   const load = useCallback(async () => {
     const mine = ++gen.current;
@@ -101,10 +109,11 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
 
   // step one: read the comparison and say what will happen. Nothing is written. The versions are read afresh each time, and the
   // question is read again whenever the box's "not a version yet" state changes (typing, Save), so what it says is what a press does.
-  const prepare = async (target: number) => {
+  const prepare = async (target: number, again = false) => {
     const mine = ++pgen.current;
     const box = unsaved();
-    setErr(""); setNote("");
+    // `again` = the effect below re-asking because the box changed: a write failure's message must outlive it (rwr-history-changes, history-polish F-1)
+    if (!again) { setErr(""); setNote(""); }
     setPreview({ target, unsaved: box, box, current: current ?? 0, s: "loading" });
     try {
       const p = await readVersions(path);
@@ -121,7 +130,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
     }
   };
   const open = (target: number) => { if (preview || busy || working.current) return; void prepare(target); };
-  useEffect(() => { if (preview && preview.s === "ready" && !busy && !working.current && unsaved() !== preview.box) void prepare(preview.target); });
+  useEffect(() => { if (preview && preview.s === "ready" && !busy && !working.current && unsaved() !== preview.box) void prepare(preview.target, true); });
   const cancel = () => {
     const t = preview?.target;
     pgen.current++;
@@ -144,7 +153,8 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
       await f();
       ok = true;
     } catch (e) {
-      if (alive.current) setErr(e === LATE || (e instanceof Error && e.message === "late") ? "The History change did not answer within 30 seconds. It may still have happened: check the list. Your text is in the box and is saved now." : historyProblem(e, preview ? "restore" : "snapshot"));
+      if (e === LATE || (e instanceof Error && e.message === "late")) toastRef.current({ message: "The restore may have happened. Your newer text is in the box and is saved on top of it.", ms: 20000 });
+      if (alive.current) setErr(e === LATE || (e instanceof Error && e.message === "late") ? "The History change did not answer within 30 seconds. It may still have happened: check the list. Your text is in the box and is saved next; the message above the box says if it could not be." : historyProblem(e, preview ? "restore" : "snapshot"));
     } finally {
       working.current = false;
       release?.(); // the box's held-back saves go now, against whatever hash adopt left
@@ -164,7 +174,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
       catch (e) {
         if (e === LATE) {
           // no answer in time: the server may still have done it. Take whatever the file is now so the box's held saves use its hash.
-          try { await adopt(); } catch { /* the message below says to check */ }
+          try { if ((await ifSamePerson(() => true)).ran) await adopt(); } catch { /* the message below says to check */ }
           throw new Error("late");
         }
         throw e;
@@ -182,6 +192,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
         toastRef.current({ message: `Restored v${r.from} as v${r.version}.${r.snapshot ? ` The text before is kept as "${r.snapshot.name}".` : ""}${how === "kept" ? " You typed while it ran: your newer text is still in the box and is autosaved; Save makes it a version." : ""}${how === "conflict" ? " You typed while it ran: your newer text is in the box but is NOT saved. Read the message above the box before you do anything else." : ""}`, ms: how === "conflict" ? 20000 : undefined });
       } else if (alive.current) setNote("That version has the same text as now: nothing was changed.");
       if (alive.current) await load();
+      void reloadChanges?.(); // the document moved on: which changes were re-checked may have changed
     }, async () => {
       // the numbers the question gave are the numbers of this restore only while no version was added and the box's state is as asked
       const v = await readVersions(path);
@@ -219,6 +230,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
     <div className="hist" data-testid="hist-panel">
       {err && <p className="docs-err" role="alert" data-testid="hist-err">{err}</p>}
       {note && <p className="meta" role="status" data-testid="hist-note">{note}</p>}
+      {changes && <ChangesSection changes={changes} docRef={docRef} />}
       <section aria-labelledby="hist-h-snap" className="hist-sec">
         <h3 id="hist-h-snap" className="hist-h">Create version snapshot</h3>
         <label className="meta" htmlFor="hist-snap-name">A name for the newest version, to find it again</label>
@@ -264,6 +276,35 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
         {next != null && <div className="hist-acts"><button type="button" className="btn sm" data-testid="hist-more" disabled={more} onClick={() => void older()}>{more ? "Reading..." : "Show older versions"}</button></div>}
       </section>
     </div>
+  );
+}
+
+function ChangesSection({ changes, docRef }: { changes: ChangesView; docRef: string }) {
+  return (
+    <section aria-labelledby="hist-h-chg" className="hist-sec" data-testid="hist-changes">
+      <h3 id="hist-h-chg" className="hist-h">Proposed changes{changes.count != null && <> <span className="meta" data-testid="chg-total">{plural(changes.count, "proposed change", "proposed changes")}</span></>}</h3>
+      {changes.s === "loading" && <p className="meta" role="status" data-testid="chg-loading">Reading the proposed changes...</p>}
+      {changes.s === "failed" && (
+        <p className="meta" data-testid="chg-failed">The list of proposed changes is unavailable right now. The versions and snapshots below are not affected. <button type="button" className="btn sm" onClick={() => void changes.reload()}>Try again</button></p>
+      )}
+      {changes.s === "ready" && changes.rows.length === 0 && <p className="meta" data-testid="chg-empty">No changes are proposed for this document.</p>}
+      {changes.s === "ready" && changes.rows.length > 0 && (
+        <ul className="hist-list" data-testid="chg-list">
+          {changes.rows.map((c) => (
+            <li key={c.n} className="hist-row" data-testid="chg-row">
+              <div className="hist-line">
+                <Link to={reviewHref(docRef, c.n)} className="hist-what chg-link" data-testid="chg-link">{c.title || "Untitled change"}</Link>
+              </div>
+              <div className="hist-line">
+                <span className="meta" data-testid="chg-origin">{kindLabel(c.kind)}</span>
+                <span className="meta" data-testid="chg-base">{c.base == null ? "written before the first version" : `based on v${c.base}`}</span>
+                {c.recheck != null && <span className="pill wait" data-testid="chg-recheck">re-checked against v{c.recheck}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

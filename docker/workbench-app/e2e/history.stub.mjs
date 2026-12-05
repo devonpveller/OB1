@@ -9,22 +9,34 @@ import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
 import { createVersionsFake } from "./versions-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createFake();
 const gaps = createGapsFake({ ownsDocument: (w, p) => fake.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => fake.db().docs.has(p) });
 const vers = createVersionsFake({ docs: fake });
+const chg = createChangesFake({ docs: fake, vers });
 const CPU = "documents/k-a/Hardware/cpu.md";
+const BRAVO = "documents/k-b/bravo.md";
+const CMARK = "PRIVATE-CHANGE-MARKER-8123";
 const fm = (t) => `---\ntitle: "ALPHA Upgrading the CPU"\n---\n${t}`;
 const MARK = "PRIVATE-HISTORY-MARKER-4417";
 const LONG = "ALPHA " + MARK + " a snapshot name with one long unbroken word " + "w".repeat(30);
 const plant = () => {
-  gaps.reset(); vers.reset();
+  gaps.reset(); vers.reset(); chg.reset();
+  // rwr-history-changes: one change written against v1 (it is re-checked against v3 once the document moves on), two merged / discarded,
+  // and one of bob's on his own document
+  chg.plant("alice", { path: CPU, title: `ALPHA ${CMARK} tighten the intro and an unbroken ${"w".repeat(40)}`, kind: "chat" });
+  chg.plant("alice", { path: CPU, title: "ALPHA already merged", state: "merged" });
+  chg.plant("alice", { path: CPU, title: "ALPHA already discarded", state: "discarded" });
   for (const t of ["ALPHA body v2.\nSecond line.", `ALPHA body v3 ${MARK}.\nSecond line.\nThird line.`]) {
     const g = fake.handle("alice", "GET", `/workbench/documents/file?path=${encodeURIComponent(CPU)}`);
     fake.handle("alice", "PUT", `/workbench/documents/file?path=${encodeURIComponent(CPU)}&commit=1`, { content: fm(t), if_match: g.body.hash });
   }
   vers.handle("alice", "POST", "/workbench/documents/snapshot", { path: CPU, name: LONG, version: 2 });
+  chg.plant("alice", { path: CPU, title: "ALPHA add the benchmarks", kind: "research" }); // written against v3: no flag
+  chg.plant("alice", { path: CPU, title: "ALPHA reword the summary", kind: "refine" });
+  chg.plant("bob", { path: BRAVO, title: `BRAVO ${CMARK} bob's own` });
 };
 plant();
 let mode = "alice";
@@ -78,6 +90,8 @@ http.createServer((req, res) => {
     if (gr) {
       return json(gr.body, gr.status);
     }
+    const cr = chg.handle(mode, req.method, req.url);
+    if (cr) return json(cr.body, cr.status);
     const vr = vers.handle(mode, req.method, req.url, body);
     if (vr) return json(vr.body, vr.status);
     // the versions routes take JSON only (routes/documents_versions.ts jsonOnly)

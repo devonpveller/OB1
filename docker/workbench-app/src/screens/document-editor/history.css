@@ -25,3 +25,4 @@
 .hist .danger-line { border-color: var(--danger); color: var(--danger); }
 .hist .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
 .hist .meta { overflow-wrap: anywhere; }
+.hist .chg-link { display: inline-block; min-height: 24px; box-sizing: border-box; padding: 2px 0; }
