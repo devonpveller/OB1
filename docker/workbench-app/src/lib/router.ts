@@ -18,7 +18,16 @@ export function parseRoute(pathname: string): Route {
   return bad ? { path, segments, bad } : { path, segments };
 }
 
+// A screen with work that leaving would lose (an upload in flight) registers a guard: it is asked before an in-app navigation to
+// ANOTHER path and answers whether to go. Returns the function that removes it. (The browser's own unload is the screen's beforeunload.)
+let leaveGuard: (() => boolean) | null = null;
+export function setLeaveGuard(g: () => boolean): () => void {
+  leaveGuard = g;
+  return () => { if (leaveGuard === g) leaveGuard = null; };
+}
+
 export function navigate(to: string) {
+  if (leaveGuard && parseRoute(to).path !== parseRoute(window.location.pathname).path && !leaveGuard()) return;
   window.history.pushState({}, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

@@ -5,18 +5,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
 import { ApiError } from "../../lib/api";
+import { setLeaveGuard } from "../../lib/router";
 import { getLockedDocument } from "../../lib/state";
 import type { ScreenProps } from "../../routes";
 import { ago } from "../home/home-data";
 import {
-  addOne, cancelUpload, canCancel, inletName, beingSent, percentOf, readUploads, resumable, sameUpload, UPLOAD_LIMIT_BYTES, type Landing, type UploadRow, readInlets, canRetry, cancelJob, fileProblem, FILTERS, fromOf, hrefOfPath, isActive, JOBS_LIMIT, landedIn, linkProblem, passes,
+  addOne, cancelUpload, canCancel, inletName, beingSent, forgetAborted, isAbortedHere, percentOf, POLL_IDLE_MS, POLL_MS, readUploads, reconcileAborted, rememberAborted, resumable, sameUpload, UPLOAD_LIMIT_BYTES, type Landing, type UploadRow, readInlets, canRetry, cancelJob, fileProblem, FILTERS, fromOf, hrefOfPath, isActive, JOBS_LIMIT, landedIn, linkProblem, passes,
   readJobs, readLandings, reasonOf, retriedAlready, retryJob, statusOf, stepsOf, titleOf, weekOf, whoSees, isPrivate,
   type Filter, type Inlet, type Job, type JobsRead, type LandingOption,
 } from "./imports-data";
 import { needsPieces } from "../../lib/uploads";
 import "./imports.css";
 
-const POLL_MS = 4000;
 // A big file being sent in pieces from THIS window. It lives in this screen's memory only (never storage, a URL or the
 // console): the file stays here so a dropped connection resumes without choosing it again.
 type Transfer = {
@@ -41,10 +41,10 @@ export function Imports({ subject, whoAnswered, onRetry = () => window.location.
       </div>
     );
   }
-  return <ImportsBody key={known} />;
+  return <ImportsBody key={known} subject={known} />;
 }
 
-function ImportsBody() {
+function ImportsBody({ subject }: { subject: string }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [filter, setFilter] = useState<Filter>("all");
   const [pick, setPick] = useState<string | null>(null);
@@ -57,17 +57,41 @@ function ImportsBody() {
   const [confirming, setConfirming] = useState<string | null>(null); // the id of the session whose Remove is waiting for its second click
   const live = useRef(true);
   const stops = useRef(new Map<string, AbortController>());
+  const transfersNow = useRef<Transfer[]>([]); // what is being sent, for the unmount cleanup (it must not close over a stale list)
 
   const loadSessions = useCallback(() => {
-    readUploads().then((rows) => { if (live.current) setSessions(rows.filter((r) => r.state === "open" || r.state === "finishing")); }, () => { /* a convenience read: a failed one shows no extra rows */ });
-  }, []);
+    readUploads().then((rows) => {
+      if (!live.current) return;
+      reconcileAborted(subject, rows);
+      setSessions(rows.filter((r) => r.state === "open" || r.state === "finishing"));
+    }, () => { /* a convenience read: a failed one shows no extra rows */ });
+  }, [subject]);
 
   const load = useCallback((quiet = false) => {
     if (!quiet) setRead((r) => (r.state === "ok" ? r : { state: "loading" }));
     readJobs().then((data) => { if (live.current) setRead({ state: "ok", data }); }, () => { if (live.current) setRead((r) => (quiet && r.state === "ok" ? r : { state: "failed" })); });
     loadSessions();
   }, [loadSessions]);
-  useEffect(() => { live.current = true; load(); const s = stops.current; return () => { live.current = false; s.forEach((c) => c.abort()); s.clear(); }; }, [load]);
+  useEffect(() => {
+    live.current = true; load(); const s = stops.current;
+    return () => {
+      live.current = false;
+      // leaving the screen (or another person arriving) stops what this window is sending; the sessions it stopped are remembered, in
+      // memory and for this person only, so on return they read 'paused' at once and not 'in another window'
+      for (const t of transfersNow.current) if (t.state === "uploading" && t.resumeId) rememberAborted(subject, t.resumeId);
+      s.forEach((c) => c.abort()); s.clear();
+    };
+  }, [load, subject]);
+  transfersNow.current = transfers;
+  const sending = transfers.some((t) => t.state === "uploading");
+  // FU-5: while a transfer runs, closing or reloading the tab asks first, and so does an in-app navigation to another screen
+  useEffect(() => {
+    if (!sending) return;
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", onUnload);
+    const unguard = setLeaveGuard(() => window.confirm("A big file is still uploading. If you leave this screen the upload stops; you can resume it later by choosing the same file. Leave anyway?"));
+    return () => { window.removeEventListener("beforeunload", onUnload); unguard(); };
+  }, [sending]);
 
   const patch = (key: string, f: Partial<Transfer>) => setTransfers((t) => t.map((x) => (x.key === key ? { ...x, ...f } : x)));
   // Send (or continue) one big file. The server makes ONE add job when it finishes. A refusal it explained ends the upload with
@@ -101,6 +125,7 @@ function ImportsBody() {
   const startTransfer = (file: File, landing: Landing, resumeId = "") => {
     if (!live.current) return;
     const key = "t" + Date.now() + Math.random().toString(36).slice(2, 8);
+    if (resumeId) forgetAborted(subject, resumeId); // sent from here again: it is this window's transfer now
     setTransfers((t) => [...t, { key, file, landing, resumeId, received: 0, state: "uploading", reason: "" }]);
     setNote("Uploading. You can keep using this page; its progress is in the list.");
     void send(key, file, landing, resumeId);
@@ -114,19 +139,24 @@ function ImportsBody() {
     if (!live.current) return;
     const now = fresh?.find((x) => x.id === r.id);
     if (!now) { loadSessions(); return; }
-    if (beingSent(now)) { setNote("Another window is sending this upload right now, so it was not removed."); loadSessions(); return; }
+    if (heldBy(now)) { setNote("Another window is sending this upload right now, so it was not removed."); loadSessions(); return; }
     await cancelUpload(r.id).then(() => undefined, (e) => { if (live.current) setNote(reasonOf(e, "That did not work. Try again in a moment.")); });
     if (live.current) loadSessions();
   };
+  // another window is sending it right now: the server's word (its stamp on its clock), except a session THIS app stopped, which is paused
+  const heldBy = (r: UploadRow) => beingSent(r) && !(r.state === "open" && isAbortedHere(subject, r.id));
   const dismiss = (t: Transfer) => setTransfers((x) => x.filter((y) => y.key !== t.key));
 
   const jobs = read.state === "ok" ? read.data.jobs : [];
-  const anyActive = jobs.some(isActive) || sessions.length > 0;
+  // FU-7: re-read every 4 s only while something moves (a job, a transfer of this window, a session another window is sending); while
+  // the only open sessions are quiet ones (an abandoned upload lives up to 24 h) look again once a minute
+  const busy = jobs.some(isActive) || sending || sessions.some(heldBy);
+  const quietOnly = !busy && sessions.length > 0;
   useEffect(() => {
-    if (!anyActive) return;
-    const h = setInterval(() => load(true), POLL_MS);
+    if (!busy && !quietOnly) return;
+    const h = setInterval(() => load(true), busy ? POLL_MS : POLL_IDLE_MS);
     return () => clearInterval(h);
-  }, [anyActive, load]);
+  }, [busy, quietOnly, load]);
 
   const shown = jobs.filter((j) => passes(filter, j));
   const picked = jobs.find((j) => j.id === pick) ?? null;
@@ -159,7 +189,7 @@ function ImportsBody() {
 
       <p role="status" className={note ? "imp-note" : "sr-only"} data-testid="imp-note">{note}</p>
 
-      {adding && <AddForm resumeOf={resuming} knownUploads={[...sessions, ...transfers.filter((t) => t.state !== "failed").map((t) => ({ filename: t.file.name, size: t.file.size }))]} onClose={() => { setAdding(false); setResuming(null); }}
+      {adding && <AddForm heldBy={heldBy} resumeOf={resuming} knownUploads={[...sessions, ...transfers.filter((t) => t.state !== "failed").map((t) => ({ filename: t.file.name, size: t.file.size }))]} onClose={() => { setAdding(false); setResuming(null); }}
         onBig={(file, landing, resumeId) => { setAdding(false); setResuming(null); setFilter("all"); startTransfer(file, landing, resumeId); }}
         onAdded={(m) => { setAdding(false); setResuming(null); setFilter("all"); setNote(m); load(); }} />}
 
@@ -185,7 +215,7 @@ function ImportsBody() {
             {sessions.filter((r) => !transfers.some((t) => t.file.name === r.filename && t.file.size === r.size)).map((r) => (
               <li key={r.id} className="imp-row" data-testid="imp-upload-other">
                 <span className="imp-what"><span className="row-title" data-testid="imp-upload-title">{r.filename}</span></span>
-                {beingSent(r) ? (
+                {heldBy(r) ? (
                   <span><span className="imp-pill run" data-testid="imp-upload-state">{r.state === "finishing" ? "Finishing" : `Uploading ${percentOf(r.received, r.size)}% in another window`}</span></span>
                 ) : (
                   <>
@@ -348,7 +378,8 @@ function Inlets({ jobs, ok }: { jobs: Job[]; ok: boolean }) {
 }
 
 // ── One link or file ────────────────────────────────────────────────────────────────────────────────────────────
-function AddForm({ onClose, onAdded, onBig, resumeOf, knownUploads }: {
+function AddForm({ onClose, onAdded, onBig, resumeOf, knownUploads, heldBy }: {
+  heldBy: (r: UploadRow) => boolean;
   onClose: () => void; onAdded: (message: string) => void; onBig: (file: File, landing: Landing, resumeId: string) => void;
   resumeOf: UploadRow | null; knownUploads: { filename: string; size: number }[];
 }) {
@@ -391,7 +422,7 @@ function AddForm({ onClose, onAdded, onBig, resumeOf, knownUploads }: {
       if (resumeOf) {
         const now = open.find((r) => r.id === resumeOf.id);
         if (!now) return setProblem("This upload is no longer there. Close this and add the file again.");
-        if (beingSent(now)) return setProblem("This upload is being sent from another window right now. Wait for it to finish, or for it to stop, before resuming it.");
+        if (heldBy(now)) return setProblem("This upload is being sent from another window right now. Wait for it to finish, or for it to stop, before resuming it.");
       } else if (sameUpload([...knownUploads, ...open], { name: file.name, size: file.size })) {
         return setProblem("This file is already being uploaded (or is paused). Resume it from the list instead of adding it again.");
       }

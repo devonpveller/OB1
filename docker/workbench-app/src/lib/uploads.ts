@@ -40,6 +40,15 @@ export class UploadLocalError extends Error {
   }
 }
 
+// The server ended this upload and said why (state "failed", for example the other window's sha256 refusal): not a dropped
+// connection, so Resume would not help. The screen shows its message and offers no Resume.
+export class UploadRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadRefused";
+  }
+}
+
 const HASH_CHUNK = 8 * 1024 * 1024;
 const hex = (bytes: Uint8Array) => Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 // WebCrypto takes the whole file in one buffer; it exists only in a secure context (https, or localhost). The LAN door is plain http, so
@@ -83,8 +92,8 @@ async function waitForFinish(url: string, delay0: number, signal?: AbortSignal):
     stopped(signal); // after every await, before the next request
     const st = (await api("GET", url)).data;
     if (st.state === "done" && st.job_id) return String(st.job_id);
-    if (st.state === "failed") throw new Error(String(st.reason || "the upload failed"));
-    if (st.state !== "finishing") throw new Error(`the upload is ${st.state}: ${st.reason ?? "it cannot be finished"}`);
+    if (st.state === "failed") throw new UploadRefused(String(st.reason || "the upload failed"));
+    if (st.state !== "finishing") throw new UploadRefused(`the upload is ${st.state}: ${st.reason ?? "it cannot be finished"}`);
   }
 }
 
@@ -135,8 +144,12 @@ export async function uploadInPieces(file: File, opts: UploadOptions = {}): Prom
       failures = 0;
     } catch (e) {
       if (opts.signal?.aborted) throw new DOMException("the upload was stopped", "AbortError"); // a stop is never retried
-      // another window finished this very upload while this one was still sending: it is done, not a failure; the finish below answers its job
-      if (e instanceof ApiError && e.status === 409 && (e.body?.detail as { state?: string } | undefined)?.state === "done") break;
+      // another window finished (or is finishing) this very upload while this one was still sending: no piece is wanted any more, and it is
+      // not a failure; the finish below answers its job, or (409 finishing) waits on the status for the job or the server's reason
+      if (e instanceof ApiError && e.status === 409) {
+        const st = (e.body?.detail as { state?: string } | undefined)?.state;
+        if (st === "done" || st === "finishing") break;
+      }
       if (!retryable(e) || ++failures > retries) throw e;
       await new Promise((r) => setTimeout(r, delay0 * 2 ** (failures - 1)));
       stopped(opts.signal);

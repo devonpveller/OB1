@@ -7,8 +7,8 @@
 //   POST /workbench/intake/jobs/:kind/:id/retry | /cancel     404 for a job that is not the caller's (same as a missing one)
 //   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): the upload path itself
 // A job's `detail` carries what the screen shows; `detail.actions` says what the server would allow now.
-import { api, apiForm, ApiError } from "../../lib/api";
-import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError } from "../../lib/uploads";
+import { api, apiForm, ApiError, serverNow } from "../../lib/api";
+import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError, UploadRefused } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
 export const JOBS_LIMIT = 200; // the server's per-kind maximum (parseLimit(.., 50, 200))
@@ -159,9 +159,14 @@ export const cancelJob = (j: Job) => api("POST", jobPath(j, "cancel"));
 export type Landing = { kind: "doc"; path: string } | { kind: "idea"; id: string };
 export type AddInput = { link: string } | { file: File };
 // how long a dropped connection is retried on its own before the upload shows 'paused' (the tests set the delay to 0)
-// ... and how recent a session's last piece must be for it to count as "being sent right now" by another window (the server stamps each
-// piece; a piece may take up to UPLOAD_PIECE_READ_MS = 120 s, so a minute and a half without one means nobody is sending it)
-export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000, activeMs: 90_000 };
+// ... and how recent a session's last piece must be for it to count as "being sent right now" by another window. The server stamps a
+// piece only AFTER it has fully landed, and one piece may take up to UPLOAD_PIECE_READ_MS = 120 s on a slow uplink: so the window must
+// be longer than that (test/imports-drift.test.ts reads the server's default), or a healthy upload reads 'paused' and Remove is offered.
+export const UPLOAD_TUNING = { retries: 5, retryDelayMs: 1000, activeMs: 150_000 };
+// How often the screen re-reads while something is moving (a job, a transfer of this window, a session another window is sending), and
+// how rarely while the only open sessions are quiet ones (an abandoned upload lives up to 24 h; it must not keep the screen polling).
+export const POLL_MS = 4000;
+export const POLL_IDLE_MS = 60_000;
 export type AddOptions = { onProgress?: (received: number, size: number) => void; signal?: AbortSignal; resumeId?: string; adopt?: boolean; onStart?: (id: string) => void };
 export async function addOne(input: AddInput, landing: Landing, opts: AddOptions = {}): Promise<{ jobId: string }> {
   const where = landing.kind === "doc" ? { path: landing.path } : { refinery_id: landing.id };
@@ -191,14 +196,15 @@ export async function readUploads(): Promise<UploadRow[]> {
 export const cancelUpload = (id: string) => api("DELETE", `/workbench/contract/uploads/${encodeURIComponent(id)}`);
 export const percentOf = (received: number, size: number) => (size > 0 ? Math.min(100, Math.floor((received / size) * 100)) : 0);
 // An open upload whose last piece arrived a moment ago is being sent by ANOTHER window right now: it is not "paused", and sending its
-// pieces from here too would send each twice (and make the first window's finish fail). Judged by the server's own stamp.
-export const beingSent = (r: { state: string; updated: number }, now = Date.now()) => r.state === "finishing" || (r.state === "open" && now - r.updated < UPLOAD_TUNING.activeMs);
+// pieces from here too would send each twice (and make the first window's finish fail). Judged by the server's own stamp AGAINST THE
+// SERVER'S CLOCK (serverNow: the Date header of its answers), so a page whose clock is off by an hour judges the same as one that is right.
+export const beingSent = (r: { state: string; updated: number }, now = serverNow()) => r.state === "finishing" || (r.state === "open" && now - r.updated < UPLOAD_TUNING.activeMs);
 // an upload of this name and size that is already open (here or in another window): a second one is not started
 export const sameUpload = (rows: { filename: string; size: number }[], f: { name: string; size: number }) => rows.some((r) => r.filename === f.name && r.size === f.size);
 // a refusal the server explained (4xx other than "try again in a moment") ends the upload: nothing to resume
 // ... and neither does a failure on this machine (the file could not be read or hashed: nothing was sent)
 export const resumable = (e: unknown): boolean => {
-  if (e instanceof UploadLocalError) return false;
+  if (e instanceof UploadLocalError || e instanceof UploadRefused) return false;
   if (!(e instanceof ApiError)) return !(e instanceof DOMException && e.name === "AbortError");
   const d = e.body?.detail as { inflight?: boolean; timeout_ms?: number } | undefined;
   return e.status === 0 || e.status >= 500 || (e.status === 409 && d?.inflight === true) || (e.status === 400 && typeof d?.timeout_ms === "number");
@@ -235,4 +241,29 @@ export async function readLandings(): Promise<{ docs: LandingOption[]; ideas: La
     .filter((x) => x && x.id && x.status !== "archived")
     .map((x) => ({ key: "idea:" + x.id, label: str(x.title) || "(untitled idea)", landing: { kind: "idea", id: str(x.id) } as Landing }));
   return { docs, ideas };
+}
+
+// ── what THIS app aborted (rw-upload-imports-polish FU-5) ─────────────────────────────────────────────────────
+// Leaving the screen (after the person agreed) aborts the transfers of this window. The next time the screen is drawn those sessions
+// would look like another window's (their last piece is recent): so the ids this app aborted are remembered here, IN MEMORY ONLY (never
+// storage, a URL or the console), for the same person. A different person drops the whole set. A remembered session reads 'paused'
+// until the server shows it moved (a piece that landed after the first time it was listed here means another window is sending it).
+const aborted: { subject: string; ids: Map<string, number | null> } = { subject: "", ids: new Map() };
+const abortedOf = (subject: string) => {
+  if (aborted.subject !== subject) { aborted.subject = subject; aborted.ids = new Map(); }
+  return aborted.ids;
+};
+export const rememberAborted = (subject: string, id: string) => { abortedOf(subject).set(id, null); };
+export const forgetAborted = (subject: string, id: string) => { abortedOf(subject).delete(id); };
+export const isAbortedHere = (subject: string, id: string) => abortedOf(subject).has(id);
+// called with each fresh read of the list: the first read of a remembered id notes its stamp; a later, different stamp (or a session that
+// is gone) means someone else moved it, so it is judged like any other
+export function reconcileAborted(subject: string, rows: UploadRow[]) {
+  const ids = abortedOf(subject);
+  for (const [id, seen] of [...ids]) {
+    const r = rows.find((x) => x.id === id);
+    if (!r) ids.delete(id);
+    else if (seen === null) ids.set(id, r.updated);
+    else if (seen !== r.updated) ids.delete(id);
+  }
 }
