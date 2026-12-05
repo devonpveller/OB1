@@ -184,7 +184,7 @@
   "edits": [
    {
     "file": "contracts/repo/lifecycle.ts",
-    "find": "const derived = who && real === \"suppressed\" && mf === null ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;",
+    "find": "const derived = who && real === \"suppressed\" ? (await derivedUnlinked(db, who, claimOwner, [id])).get(id) : undefined;",
     "replace": "const derived = undefined as any;"
    }
   ]
