@@ -24,6 +24,7 @@ const saved = createSavedFake();
 let who: Person;
 let seen: { method: string; url: string; body: any; who: Person }[];
 let failSettings = 0;
+let statesDelay = 0; // ms the source-states answer is held back (the add-all button stays disabled "Checking the sources" until it lands)
 
 function wire() {
   setFetcher(async (url, init) => {
@@ -40,6 +41,7 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (failSettings && p === "/workbench/settings" && method === "GET") { failSettings--; return j(500, { error: "down" }); }
+    if (statesDelay && p === "/workbench/contract/source-states") await new Promise((res) => setTimeout(res, statesDelay));
     const r = lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     return j(r.status, r.body);
@@ -48,7 +50,7 @@ function wire() {
 
 async function boot(path = "/library", plant?: () => void) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = []; failSettings = 0;
+  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = []; failSettings = 0; statesDelay = 0;
   plant?.();
   window.history.pushState({}, "", path);
   wire();
@@ -551,15 +553,19 @@ describe("acceptance 4 and 6: two identities", () => {
       expect(stored("alice").map((x) => x.id)).toEqual([SRC(1), SRC(2)]); // and alice's is untouched
     } finally { vi.useRealTimers(); }
   });
-  it("bob's picker lists bob's documents only: alice's ALPHA documents are not there, and the empty answer is the plain one", async () => {
-    await boot("/library", () => { who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
+  for (const delay of [0, 1500]) {
+  it(`bob's picker lists bob's documents only: alice's ALPHA documents are not there, and the empty answer is the plain one (source-states answer held back ${delay} ms)`, async () => {
+    await boot("/library", () => { statesDelay = delay; who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
     await waitFor(() => expect(keys()).toHaveLength(1));
+    // Add all is disabled ("Checking the sources") until the source-states read lands: click it only when it is live
+    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 6000 });
     fireEvent.click(screen.getByTestId("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });
     await waitFor(() => expect(screen.getByTestId("picker-empty")).toBeTruthy());
     expect(document.body.textContent).not.toMatch(/Upgrading the CPU/);
   });
+  }
   it("a planted private-report claim: bob's strip never lists it, counts it or offers to cite it, even when bob opens its address", async () => {
     await boot("/library", () => { lib.plantAccount("alice", "library.recent", [{ kind: "claim", id: CLAIM_PRIVATE_A }]); });
     who = "bob";

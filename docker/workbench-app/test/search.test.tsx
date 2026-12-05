@@ -13,6 +13,7 @@ import { titles } from "../src/lib/recent";
 import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
 import { createLibraryFake, SRC, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } from "../e2e/library-fake.mjs";
 import { createSavedFake } from "../e2e/saved-fake.mjs";
+import { addAllToReferences, saveAllForReading } from "../src/shell/search-data";
 import { createThoughtsFake } from "../e2e/thoughts-fake.mjs";
 
 configure({ asyncUtilTimeout: 6000 });
@@ -523,6 +524,33 @@ describe("acceptance 7: retrieval only - no model is called, nothing is stored",
       expect(r.body).toBeUndefined();
       expect([...new URL(r.url, "http://x").searchParams.keys()].sort()).toEqual(["limit", "q"]);
     }
+  });
+});
+
+describe("the fake matches the server on the call Add all makes, and Add all checks the person before each request", () => {
+  const post = (p: Person, claim: string) => lib.handle(p, "POST", "/workbench/contract/documents/pending-refs", { path: p === "bob" ? "documents/k-b/bravo.md" : CPU, claim_id: claim, added_from: "library" })!;
+  it("another person's private-report claim posted to one's OWN document is 404 'no such claim' (repo/pending_refs.ts claimVisibleTo); the owner's own is accepted; a shared claim is accepted for both", () => {
+    expect(post("bob", CLAIM_PRIVATE_A).status).toBe(404);
+    expect(post("bob", CLAIM_PRIVATE_A).body.error).toBe("no such claim");
+    expect(post("bob", "c3000000-0000-4000-8000-0000000000ee").status).toBe(404); // and exactly as a missing claim
+    expect(lib.pendingRows().some((r) => r.claim_id === CLAIM_PRIVATE_A)).toBe(false);
+    expect(post("alice", CLAIM_PRIVATE_A).status).toBe(201);
+    expect(post("bob", CLAIM_SHARED).status).toBe(201);
+  });
+  it("addAllToReferences: when the person is not the same any more BEFORE a request, nothing is sent (first check); after a request, nothing more (second check)", async () => {
+    await boot("/", { lock: true });
+    const items = [SRC(1), SRC(2)].map((id) => ({ kind: "source", id, title: "t", snippet: "", state: null, lifecycle: null, type: null }));
+    const n0 = seen.length;
+    const none = await addAllToReferences(CPU, items, () => false);
+    expect(none.stopped).toBe(true);
+    expect(seen.slice(n0).filter((r) => r.method === "POST")).toEqual([]);
+    let calls = 0;
+    const one = await addAllToReferences(CPU, items, () => ++calls <= 1);
+    expect(one.stopped).toBe(true);
+    expect(seen.slice(n0).filter((r) => r.method === "POST")).toHaveLength(1);
+    const sv = await saveAllForReading(items, () => false);
+    expect(sv.stopped).toBe(true);
+    expect(seen.slice(n0).filter((r) => r.url.includes("contract/saved") && r.method === "POST")).toEqual([]);
   });
 });
 

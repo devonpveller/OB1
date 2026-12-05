@@ -19,6 +19,8 @@ const MUTANTS = [
   { id: "M10 the fake returns a private-report claim to anyone", only: "matches the real search", file: "e2e/library-fake.mjs", from: "(!privateClaims.has(c.id) || privateClaims.get(c.id) === who?.sub)", to: "true" },
   { id: "M11 Esc does not give focus back", only: "over /documents", file: "src/shell/SearchOverlay.tsx", from: "before?.focus?.({ preventScroll: true });", to: "" },
   { id: "M12 Save for reading saves a thought or a document too", only: "Save for reading leaves a document", file: "src/shell/search-data.ts", from: "if (!isCitable(it)) { out.skipped++; continue; }", to: "" },
+  { id: "M14 the fake's pending-refs accepts another person's private claim", only: "the fake matches the server on the call", file: "e2e/library-fake.mjs", from: "(privateClaims.has(body.claim_id) && privateClaims.get(body.claim_id) !== who.sub)", to: "false" },
+  { id: "M15 Add all does not check the person before a request", only: "the fake matches the server on the call", file: "src/shell/search-data.ts", from: "    if (!alive()) { out.stopped = true; return out; }\n    const o: AddOutcome", to: "    const o: AddOutcome" },
   { id: "M13 Add all sends one request for the first only", only: "Add all puts every ticked source", file: "src/shell/search-data.ts", from: "for (const it of items) {\n    if (!isCitable(it)) { out.notAdded", to: "for (const it of items.slice(0, 1)) {\n    if (!isCitable(it)) { out.notAdded" },
 ];
 

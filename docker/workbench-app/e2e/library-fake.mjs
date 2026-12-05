@@ -229,8 +229,9 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
         const id = body.source_id.toLowerCase();
         const h = held.get(id);
         if (!sources.has(id) && !(h && h.owner === who.sub)) return err(404, "no such source"); // erased, unknown, or another user's held
-      } else if (!claims.has(body.claim_id)) {
-        return err(404, "no such claim"); // ANY claim exists for this check, a private-report claim included
+      } else if (!claims.has(body.claim_id) || (privateClaims.has(body.claim_id) && privateClaims.get(body.claim_id) !== who.sub)) {
+        // repo/pending_refs.ts addPendingRef: claimVisibleTo(c, caller) - another person's private-report claim answers as a missing one
+        return err(404, "no such claim");
       }
       const mine = pending.filter((r) => r.owner === who.sub && r.path === d.rel);
       const key = (r) => (r.source_id ?? "claim:" + r.claim_id) + "|" + r.quote;
