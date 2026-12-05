@@ -103,7 +103,8 @@ type Row = { id: string; status: string; created_at: string; updated_at: string;
 const IMPORT_DETAIL = `jsonb_build_object('mode', j.mode, 'origin', j.origin, 'source_id', j.source_id, 'target_notebook', j.target_notebook,
   'error', j.error, 'staged', j.staged, 'committed', j.committed, 'duplicate', j.duplicate, 'url', j.url, 'filename', j.filename,
   'content_type', j.content_type, 'refinery_id', j.refinery_id, 'doc_path', j.doc_path, 'held_source_id', j.held_source_id,
-  'attempts', j.attempts)`;
+  'attempts', j.attempts, 'batch_id', j.batch_id,
+  'who_sees', (SELECT b.who_sees FROM public.import_batches b WHERE b.id = j.batch_id))`;
 
 export async function importRows(db: Db, who: Who, mode: "import" | "add", state: string | null, limit: number, id: string | null = null): Promise<IntakeJob[]> {
   const rows = await db.query<Row>(

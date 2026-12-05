@@ -41,6 +41,9 @@ export interface AddDeps {
   fetch: IntakeFetch | null; // null = the research service is not configured (503)
   extract: Extract;
   uploads?: UploadPayloads;
+  // rwr-import-batch-api: a job that belongs to a batch (import_jobs.batch_id) is run by the batch runner (src/batch/runner.ts):
+  // it lands in the Library by the batch's "who sees it", not in a refinery. A retry of such a job comes here and is handed on.
+  runBatchJob?: (jobId: string) => Promise<void>;
 }
 
 // What a failed add records - a fixed text per cause (another service's words never land in the row).
@@ -101,6 +104,9 @@ function b64bytes(s: string): Uint8Array {
 
 export async function runAdd(deps: AddDeps, jobId: string): Promise<void> {
   const db = deps.db;
+  if (deps.runBatchJob && (await db.query(`SELECT 1 FROM public.import_jobs WHERE id = $1 AND mode = 'add' AND batch_id IS NOT NULL`, [jobId])).length) {
+    return await deps.runBatchJob(jobId);
+  }
   const job = (await db.query<AddJobRow>(
     `SELECT id::text AS id, status, owner_sub, actor_sub, actor_name, url, filename, refinery_id::text AS refinery_id, doc_path, content_type, origin
        FROM public.import_jobs WHERE id = $1 AND mode = 'add'`, [jobId],

@@ -118,14 +118,14 @@ Deno.test("F3 parity: the viewer's own upload list and caps (workbench-proxy.mjs
   assert(up, "the viewer's UPLOAD regex is there");
   const viewerRe = new RegExp(up![1].slice(1, -1));
   // every workbench upload route is an upload path at the viewer (a route missing there is unreachable from a browser)
-  const samples = ["/workbench/import", "/workbench/intake/add", "/workbench/sources/abc/replace-from-upload"];
+  const samples = ["/workbench/import", "/workbench/intake/add", "/workbench/intake/batch/files", "/workbench/sources/abc/replace-from-upload"];
   assertEquals(UPLOAD_ROUTES.length, samples.length);
   for (const p of samples) {
     assert(UPLOAD_ROUTES.some((r) => r.test(p)), `${p} is a workbench upload route`);
     assert(viewerRe.test(p), `${p} is a viewer upload path`);
   }
   // and the viewer lists no upload path the workbench does not
-  for (const p of ["/workbench/documents/file", "/workbench/notes/a.md", "/workbench/settings/user/k", "/workbench/sources/abc/replace", "/workbench/intake/queue"]) {
+  for (const p of ["/workbench/documents/file", "/workbench/notes/a.md", "/workbench/settings/user/k", "/workbench/sources/abc/replace", "/workbench/intake/queue", "/workbench/intake/batch", "/workbench/intake/batches"]) {
     assert(!viewerRe.test(p), `${p} is not a viewer upload path`);
   }
 });
@@ -164,14 +164,14 @@ Deno.test("a chunked JSON body under the cap still goes through the owner scope:
   assertEquals(r.status, 404);
 });
 
-Deno.test("a file upload has its own, larger cap - on the three upload routes and for multipart only", async () => {
+Deno.test("a file upload has its own, larger cap - on the four upload routes and for multipart only", async () => {
   await withEnv({ WORKBENCH_MAX_BODY_BYTES: "1000", WORKBENCH_MAX_UPLOAD_BYTES: "5000" }, async () => {
     const multipart = (bytes: number) => {
       const f = new FormData();
       f.append("file", new Blob(["x".repeat(bytes)]), "a.pdf");
       return f;
     };
-    const uploads = ["/workbench/import", "/workbench/intake/add", "/workbench/sources/abc/replace-from-upload"];
+    const uploads = ["/workbench/import", "/workbench/intake/add", "/workbench/intake/batch/files", "/workbench/sources/abc/replace-from-upload"];
     assertEquals(UPLOAD_ROUTES.length, uploads.length);
     for (const p of uploads) {
       assert(UPLOAD_ROUTES.some((r) => r.test(p)), p);
@@ -245,7 +245,7 @@ Deno.test("no write route reads a multipart or form body that is not on the uplo
     }
   }
   await walk(root.replace(/\/$/, ""));
-  assertEquals(hits.sort(), ["intake/routes.ts", "middleware/owner-scope.ts", "routes/import.ts", "routes/sources.ts", "util/multipart.ts", "util/multipart_worker.ts"]);
+  assertEquals(hits.sort(), ["contracts/routes/import_batch.ts", "intake/routes.ts", "middleware/owner-scope.ts", "routes/import.ts", "routes/sources.ts", "util/multipart.ts", "util/multipart_worker.ts"]);
 });
 
 Deno.test("the cap is mounted on /workbench/* after the two doors and before the owner scope", async () => {

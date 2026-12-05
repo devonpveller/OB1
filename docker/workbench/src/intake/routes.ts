@@ -35,6 +35,8 @@ export interface IntakeDeps {
   maxFileBytes?: number;
   // rwr-upload-sessions: a finished upload session's file, read by the add pipeline when the job has no payload row
   uploads?: UploadPayloads;
+  // rwr-import-batch-api: runs a batch job (a retry of one comes through the add pipeline)
+  runBatchJob?: (jobId: string) => Promise<void>;
 }
 
 const str = (v: unknown) => (v == null ? "" : String(v));
@@ -114,7 +116,7 @@ export function intakeRouter(deps: IntakeDeps) {
   const db = deps.db;
   const maxFile = deps.maxFileBytes ?? INTAKE_MAX_FILE_BYTES;
   const kindOf = (c: Context) => str(c.req.param("kind"));
-  const addDeps: AddDeps = { db, rdeps: deps.rdeps, fetch: deps.fetch, extract: deps.extract, uploads: deps.uploads };
+  const addDeps: AddDeps = { db, rdeps: deps.rdeps, fetch: deps.fetch, extract: deps.extract, uploads: deps.uploads, runBatchJob: deps.runBatchJob };
 
   r.get("/content-types", (c) => c.json({
     content_types: INTAKE_CONTENT_TYPES.map((k) => ({ key: k, label: CONTENT_TYPE_LABELS[k], link: true, file: k !== "youtube_transcript" })),

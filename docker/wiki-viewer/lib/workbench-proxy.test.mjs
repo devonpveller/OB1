@@ -86,6 +86,20 @@ test("rwr-intake-upload-cap: POST /workbench/intake/add takes 5 MB and 20 MB; ev
   }
 });
 
+test("rwr-import-batch-api: POST /workbench/intake/batch/files takes 20 MB; the batch's other routes and near paths keep 1 MB", async () => {
+  const l = await lab();
+  try {
+    const post = (path, mb) => fetch(`${l.front.url}${path}`, { method: "POST", body: Buffer.alloc(mb * 1024 * 1024 + 10, 120), headers: { origin: l.origin } });
+    assert.equal((await post("/workbench/intake/batch/files", 20)).status, 201);
+    assert.equal((await post("/workbench/intake/batch/files?x=1", 2)).status, 201);
+    for (const p of ["/workbench/intake/batch", "/workbench/intake/batches", "/workbench/intake/batch/files/x", "/workbench/intake/batch/filesx", "/workbench/intake/batch/other"]) {
+      assert.equal((await post(p, 2)).status, 413, `${p} is not widened`);
+    }
+  } finally {
+    l.close();
+  }
+});
+
 test("rwr-upload-sessions: PUT contract/uploads/<id>/pieces takes an 8 MB piece; the other upload routes keep 1 MB", async () => {
   const l = await lab();
   try {

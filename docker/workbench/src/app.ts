@@ -53,6 +53,14 @@ import { uploadLimits } from "./uploads/limits.ts";
 import { uploadStore } from "./uploads/store.ts";
 import { uploadSessions } from "./uploads/sessions.ts";
 import { researchIntakeFetch } from "./intake/research_fetch.ts";
+import { gateClient } from "./fetch-gate/client.ts";
+import { importBatchService } from "./batch/service.ts";
+import { BATCH_FILE_JOB_SQL, batchJobArgs } from "./batch/repo.ts";
+import { runBatchJob, runJobs } from "./batch/runner.ts";
+import { ingestSource } from "./repositories/import.ts";
+import { dropPayload } from "./repositories/import.ts";
+import { insertJobWithPayload, readPayload } from "./util/upload_store.ts";
+import { INTAKE_MAX_FILE_BYTES } from "./middleware/body_limit.ts";
 import { grounding } from "./routes/grounding.ts";
 import { exporter } from "./routes/export.ts";
 import { exportsRouter } from "./routes/exports.ts";
@@ -165,7 +173,20 @@ export const uploads = uploadSessions({
     },
   },
 });
-const contract = createContractApp({ ...cdeps, uploads });
+// rwr-import-batch-api (slot 794): many links or files, landing in the person's Library only. Every link goes to the search gate's
+// /v1/fetch (WORKBENCH_GATE_URL, WORKBENCH_GATE_KEY: the import route's own client) and nowhere else; "everyone" passes the contract's
+// admission call and the D15 score before it lands (batch/runner.ts).
+const batchRunDeps = {
+  db: cdeps.db, gate: gateClient(), extract: intakeExtract, readPayload, dropPayload, ingest: ingestSource, reg: cdeps.registry, scorer: cdeps.scorer,
+};
+export const batchRun = (jobId: string) => runBatchJob(batchRunDeps, jobId);
+export const importBatch = importBatchService({
+  db: cdeps.db, maxFileBytes: INTAKE_MAX_FILE_BYTES,
+  insertFileJob: async (who, filename, bytes, batchId) =>
+    (await insertJobWithPayload<{ id: string }>(BATCH_FILE_JOB_SQL, batchJobArgs(who, null, filename, batchId), filename, bytes)).id,
+  run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },
+});
+const contract = createContractApp({ ...cdeps, uploads, importBatch });
 const contractDoc = openApiDocument(contract);
 app.get("/openapi.json", (c) => c.json(contractDoc));
 
@@ -200,7 +221,7 @@ app.route("/workbench/jobs", jobsRouter(cdeps.db)); // P5 (rw-p5a-intake: the su
 // entity queues, their retry and cancel, and the one add path (the panel's general and contextual adds and
 // the OWUI inlet); a link is fetched through the research service's proxy-bound fetch only
 app.route("/workbench/intake", intakeRouter({
-  db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, retryImport, extract: intakeExtract, uploads: uploads.payloads,
+  db: cdeps.db, rdeps: docDeps, fetch: intakeFetch, retryImport, extract: intakeExtract, uploads: uploads.payloads, runBatchJob: batchRun,
 }));
 app.route("/workbench/grounding", grounding); // P6
 app.route("/workbench/export", exporter); // P3.5 — pandoc note export

@@ -17,6 +17,7 @@ import { registerGaps } from "./routes/gaps.ts";
 import { registerDismissals } from "./routes/dismissals.ts";
 import { registerInlets } from "./routes/inlets.ts";
 import { registerUploads } from "./routes/uploads.ts";
+import { registerImportBatch } from "./routes/import_batch.ts";
 import { registerResearchStart } from "./routes/research_start.ts";
 import { registerIdeaCapture } from "./routes/idea_capture.ts";
 import { registerIdeaArchive } from "./routes/idea_archive.ts";
@@ -50,6 +51,7 @@ export function createContractApp(deps: ContractDeps) {
   registerDismissals(app, deps); // rwr-cleanup (slot 710): "not again for this" on Cleanup (per user)
   registerInlets(app, deps); // rwr-imports-server-api (slot 600): the caller's own inlet connections
   registerUploads(app, deps); // rwr-upload-sessions (slot 610): the caller's own large-file uploads in pieces
+  registerImportBatch(app, deps); // rwr-import-batch-api (slot 794): many links / files, Library-only landing (per user; no MCP tool)
   registerPrivate(app, deps); // rw-owner-private-view (slot 480): the owner's private views (no MCP tool)
   registerResearchStart(app, deps); // rwr-research-start-api: POST /workbench/research and /research/preview
   registerIdeaCapture(app, deps); // rwr-idea-capture-api: POST /workbench/ideas (owner = the seam's subject)

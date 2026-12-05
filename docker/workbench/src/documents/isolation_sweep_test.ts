@@ -500,6 +500,26 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     console.log(`sweep: B's upload ${bUpload ? "planted (a name and a piece, both markers)" : `not planted (${st.status})`}`);
   }
   const bUploadBefore = bUpload ? await sql(`SELECT state, reason, updated_at::text AS u, (SELECT count(*)::int FROM public.upload_session_pieces p WHERE p.session_id = s.id) AS pieces FROM public.upload_sessions s WHERE id = $1::uuid`, [bUpload]) : [];
+  // rwr-import-batch-api (slot 794): B's batch of links - a link the gate refuses (a lab host that is no target) and a line that is no
+  // link, both markers, kept in B's batch and B's job rows alone. A must not list, read, count, retry or cancel it, nor see its id in a
+  // shared surface. Skipped where the base has no route.
+  const batchMk = { url: `http://lab.example.org/page/BatchSecret${rnd()}`, left: `BatchLeftOut${rnd()}` };
+  let bBatch = "";
+  {
+    const st = await wb("POST", "/workbench/intake/batch", { text: `${batchMk.url}
+${batchMk.left} is not a link`, who_sees: "only_me" }, B);
+    if (st.status === 202) {
+      bBatch = String(st.json.id);
+      for (let i = 0; i < 60; i++) {
+        const open = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.import_jobs WHERE batch_id = $1::uuid AND status NOT IN ('failed', 'done', 'cancelled')`, [bBatch]);
+        if (!open[0].n) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    console.log(`sweep: B's batch ${bBatch ? "planted (a link and a left-out line, both markers)" : `not planted (${st.status})`}`);
+  }
+  const bBatchSql = `SELECT (SELECT count(*)::int FROM public.import_batch_items WHERE batch_id = $1::uuid) AS items, (SELECT string_agg(j.status || ':' || j.attempts, ',' ORDER BY j.id) FROM public.import_jobs j WHERE j.batch_id = $1::uuid) AS jobs`;
+  const bBatchBefore = bBatch ? await sql(bBatchSql, [bBatch]) : [];
   // review RV1 (rw-p8a4-ideas): A's OWN refinery holds a shared (folded) source; B's research tree records a lead on it
   // and admits a marker URL found via that lead, and another found via it directly. A's refinery view lists A's user
   // sources with what was admitted found_via them - B's admissions must not be among them.
@@ -542,7 +562,7 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   }
   // the text marker only: the ids are tried as inputs (a job id is shared knowledge, and a refusal may echo its input)
   const markers: Record<string, string> = { ...M, ...(pv.pvMarker ? { pvMarker: pv.pvMarker } : {}), path: bPath, refinery: bRefinery, sub: bSub, attach: attachSecret, viaSecret,
-    ...(bIntake.add ? { intakeUrl: intakeMk.url, intakeAdd: bIntake.add } : {}), ...(bUpload ? { uploadName: uploadMk.name, uploadBytes: uploadMk.bytes, uploadId: bUpload } : {}), ...(bIntake.import ? { intakeFile: intakeMk.file, intakeImport: bIntake.import } : {}),
+    ...(bIntake.add ? { intakeUrl: intakeMk.url, intakeAdd: bIntake.add } : {}), ...(bUpload ? { uploadName: uploadMk.name, uploadBytes: uploadMk.bytes, uploadId: bUpload } : {}), ...(bBatch ? { batchUrl: batchMk.url, batchLeft: batchMk.left, batchId: bBatch } : {}), ...(bIntake.import ? { intakeFile: intakeMk.file, intakeImport: bIntake.import } : {}),
     podPresenter: pod.presenter, podRequest: pod.request, podTurn: pod.turn, podTeam: pod.team, podRequestId: podReq.json.id,
     podEpisodeTitle: podEp.title, podFailedError: podEp.error, podEpisodeId: bEpisode, podFailedId: bFailed,
     castStance: castMk.stance, castNotes: castMk.notes, castTopic: castMk.topic, castTeam: castMk.team, castBriefing: castMk.briefing, ...bCast,
@@ -705,6 +725,10 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
     const after = await sql(`SELECT state, reason, updated_at::text AS u, (SELECT count(*)::int FROM public.upload_session_pieces p WHERE p.session_id = s.id) AS pieces FROM public.upload_sessions s WHERE id = $1::uuid`, [bUpload]);
     assertEquals(after, bUploadBefore, "user A's calls left B's upload as it was (not resumed, finished, cancelled or touched)");
     console.log("sweep: B's upload untouched by A's calls (state, pieces, updated_at)");
+  }
+  if (bBatch) {
+    assertEquals(await sql(bBatchSql, [bBatch]), bBatchBefore, "user A's calls left B's batch as it was (items and jobs untouched, not retried or cancelled)");
+    console.log("sweep: B's batch untouched by A's calls (items, job states, attempts)");
   }
   console.log(`sweep: B's intake jobs ${JSON.stringify(Object.keys(bIntake))} (A: 404 on each, by id, retry and cancel)`);
 

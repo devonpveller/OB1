@@ -324,6 +324,30 @@ Deploy: `psql -f init-intake-queue.sql` BEFORE the new image (revert: `revert-in
 image with `POST /intake/fetch`; for the OWUI inlet, `owui=<key>` in `WORKSPACE_SERVICE_KEYS` and that key in the
 tool's `service_key` valve.
 
+### Import batches (rwr-import-batch-api, slot 794)
+
+Many links or many files at once, landing in the person's **Library only** (no refinery, no document) with an explicit **who
+sees it** (`src/batch/`, routes in `src/contracts/routes/import_batch.ts`). User-only (a service key gets 403); no MCP tool.
+Another person's batch is 404 `no such batch`, exactly as a missing one.
+
+| Route | What |
+|---|---|
+| `POST /workbench/intake/batch` | `{text, who_sees}`: one link to a line. A blank line is nothing; a line that is not a link is **left out** with its reason; a repeat in the paste, or a page already imported (shared, in the caller's Library, in one of the caller's ideas), is **skipped** with the existing copy linked; every other line is one import job. At most 100 links. `who_sees` is `only_me` or `everyone` and is never defaulted (400). 202 |
+| `POST /workbench/intake/batch/files` | multipart: `who_sees` and one part named `files` for each file. Each file is type-checked on its own (a PDF or a saved web page): a refused file is left out with its reason and does not fail the rest. At most 20 files, 25 MiB each, 32 MiB in all (the route is on `middleware/body_limit.ts`'s upload list and the viewer's). 202 |
+| `GET /workbench/intake/batches` | the caller's batches, each with its totals |
+| `GET /workbench/intake/batches/{id}` | one batch: every item (its job, where it landed, the copy it was skipped for) and the totals |
+
+A batch job is an `import_jobs` row (`mode add`, `batch_id` set, no refinery, no document), so the intake panel lists, cancels and retries
+it (once) like any add; a retry is handed on to the batch runner (`src/batch/runner.ts`). A link is fetched through the search gate's
+`/v1/fetch` (`WORKBENCH_GATE_URL`, `WORKBENCH_GATE_KEY`, the import route's own client) and nowhere else: not the research service's proxy
+fetch, not direct (a test stubs `fetch` and fails if any request goes elsewhere; a static test finds no `fetch(` in `src/batch/`). The landing
+follows who sees it: **only me** keeps the page in `library_private_items` for its owner (a table no shared reader, view or function reads; a
+tombstoned address is refused as a held add is); **everyone** passes the same admission gate a research source passes before anything is
+shared (the contract's admission call, then the D15 score against its floor; a gate that cannot answer refuses) and lands as a shared source
+as the file import does. Slot 794 (`init-import-batch.sql`, `revert-import-batch.sql`, `check-import-batch.sql`): `import_batches`,
+`import_batch_items`, `library_private_items` (RLS forced, `ob_workbench` alone) and `import_jobs.batch_id`. Lab: `contract-test/run-import-batch-tests.ps1`;
+mutants: `contract-test/import-batch-mutants.txt`, `run-import-batch-mutants.ps1`.
+
 ### Upload sessions (rwr-upload-sessions, slot 610)
 
 A file above the add's own 25 MB goes up in pieces (`src/uploads/`, routes in `src/contracts/routes/uploads.ts`; the app's

@@ -104,6 +104,14 @@ const SETTING_FIXTURE = '/settings/podcast.archive_destination';
 const UPLOAD_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-000000000001';
 const UPLOAD_OP = /^\/workbench\/contract\/uploads\/\{id\}(\/(pieces|finish))? > /;
 
+// 11. rwr-import-batch-api (slot 794): every batch operation is CHECKED. The by-id read needs a batch of the transaction's own caller, so the
+//    hook below SEEDS one through the real API and points the transaction at it (a failed seed FAILS the transaction, it is never skipped);
+//    the files route's multipart body is built here (Dredd has no multipart example to send). The non-2xx documented shapes stay skipped
+//    (a request cannot make them; src/batch/import_batch_integration_test.ts refuses each).
+const BATCH_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-0000000000a1';
+const BATCH_BY_ID = /^\/workbench\/intake\/batches\/\{id\} > /;
+const BATCH_FILES = /^\/workbench\/intake\/batch\/files > /;
+
 const headerOf = (t, n) => {
   const h = (t.request && t.request.headers) || {};
   const k = Object.keys(h).find((x) => x.toLowerCase() === n.toLowerCase());
@@ -190,6 +198,27 @@ hooks.beforeEach((transaction, done) => {
 hooks.beforeEach((transaction, done) => {
   if (transaction.skip || !UPLOAD_OP.test(String(transaction.name || ''))) return done();
   seedUploadTransaction(transaction).then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
+});
+
+// seeds the batch operations that run (2xx); after the skip rule above, so a skipped one is never seeded
+hooks.beforeEach((transaction, done) => {
+  const name = String(transaction.name || '');
+  if (transaction.skip) return done();
+  if (BATCH_FILES.test(name)) {
+    const b = 'dreddbatchboundary';
+    const crlf = String.fromCharCode(13, 10);
+    transaction.request.headers['Content-Type'] = 'multipart/form-data; boundary=' + b;
+    transaction.request.body = ['--' + b, 'Content-Disposition: form-data; name="who_sees"', '', 'only_me',
+      '--' + b, 'Content-Disposition: form-data; name="files"; filename="dredd-batch.pdf"', 'Content-Type: application/pdf', '', seedPdf(64), '--' + b + '--', ''].join(crlf);
+    return done();
+  }
+  if (!BATCH_BY_ID.test(name)) return done();
+  seedCall(transaction, 'POST', '/workbench/intake/batch', { text: 'https://example.org/dredd-batch-seed' + String.fromCharCode(10) + 'not a link', who_sees: 'only_me' }).then((r) => {
+    if (r.status !== 202) throw new Error(`seed: batch answered ${r.status}: ${r.text.slice(0, 200)}`);
+    transaction.fullPath = String(transaction.fullPath || '').replace(BATCH_EXAMPLE_ID, r.json.id);
+    transaction.request.uri = String(transaction.request.uri || '').replace(BATCH_EXAMPLE_ID, r.json.id);
+    done();
+  }).catch((e) => { transaction.fail = String(e && e.message || e); done(); });
 });
 
 hooks.beforeEachValidation((transaction, done) => {

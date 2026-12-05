@@ -1,0 +1,37 @@
+# rwr-import-batch-api mutants: one per guard or rule. Each is applied to a copy of the tree and must FAIL the tests named.
+# Columns (tab separated): name, file, text to replace, replacement, killed by. UNIT mutants are run by run-import-batch-mutants.ps1;
+# the LAB mutants (run-import-batch-tests.ps1 -Mutant <name>) are listed after the unit ones: one source file mounted over the lab workbench,
+# or, for an init file, applied to the staged initdb copy. A literal backslash-n in a text column is a newline.
+plan-repeat	src/batch/plan.ts	if (earlier) {	if (false) {	batch_test: acceptance 1 (7 lines -> 5 jobs)
+plan-existing	src/batch/plan.ts	if (had) {	if (false) {	batch_test: already imported is skipped
+lines-password	src/batch/lines.ts	if (u.username || u.password) return bad(LEFT_OUT.password);		batch_test: lines, reasons
+lines-one-link	src/batch/lines.ts	if (/\s/.test(l.text)) return bad(LEFT_OUT.oneLink);		batch_test: lines, reasons
+service-who-default	src/batch/service.ts	if (!isWhoSees(v)) throw new BatchRefused(400, WHO_SEES_ASK);	if (!isWhoSees(v)) return "only_me";	batch_test: who_sees is asked, never defaulted
+service-line-cap	src/batch/service.ts	if (checked.length > MAX_BATCH_LINES) {	if (false) {	batch_test: too many links is 400
+service-file-type	src/batch/service.ts	if (!fileContentType(name, f.bytes)) {	if (false) {	batch_test: files are checked one by one
+service-name-check	src/batch/service.ts	if (!name) {	if (false) {	batch_test: files are checked one by one
+runner-only-me-lands-shared	src/batch/runner.ts	if (row.who_sees === "only_me") {	if (row.who_sees === "only_me" && false) {	batch_test: runner, only me
+runner-score-unavailable-admits	src/batch/runner.ts	if (!s.available || s.value === null || s.floor === null) return { admit: false, reason: FAIL.notScored };		batch_test: everyoneGate
+runner-floor	src/batch/runner.ts	if (s.value < s.floor) return	if (s.value < s.floor - 10) return	batch_test: everyoneGate; runner, everyone
+lab-runner-skips-admission	src/batch/runner.ts	if (!d.admits) return { admit: false, reason: `refused by the admission gate: ${d.reason}`.slice(0, 400) };		import_batch_integration_test B5 (lab); unit: none (the gate's refusal needs a tombstone row)
+runner-direct-fetch	src/batch/runner.ts	const page = await deps.gate(row.url); // the ONE fetch: the search gate	const r0 = await fetch(row.url); const page = { title: null, text: await r0.text(), mediaType: "text/html", provenance: { via: "search-gate", origin_url: row.url, final_url: row.url, redirects: [], http_status: 200, label: "clean" } } as never;	batch_test: acceptance 4 (dynamic and static)
+runner-tombstone-only-me	src/batch/runner.ts	if (url && await tombstoneForUrl(db, url)) return void await fail(db, jobId, FAIL.tombstoned);		batch_test: runner, a tombstoned address is refused
+runner-cancel-while-fetching	src/batch/runner.ts	if (!(await advance(db, jobId, "holding", ["fetching", "extracting"]))) return;		batch_test: a cancel that lands while fetching
+runner-error-text	src/batch/runner.ts	await fail(db, jobId, FAIL.failed);\n  }\n}	await fail(db, jobId, String((e as Error)?.message ?? e));\n  }\n}	batch_test: any other error is a fixed text
+repo-batch-owner	src/batch/repo.ts	WHERE b.id = $1::uuid AND b.owner_sub = $2 GROUP BY b.id	WHERE b.id = $1::uuid AND $2::text IS NOT NULL GROUP BY b.id	batch_test: a batch that is not the caller's; lab B3, B7
+repo-list-owner	src/batch/repo.ts	WHERE b.owner_sub = $1 GROUP BY b.id	WHERE $1::text IS NOT NULL GROUP BY b.id	batch_test: the list filters on its owner; lab B3
+repo-existing-own	src/batch/repo.ts	FROM public.library_private_items p WHERE p.owner_sub = $1 AND	FROM public.library_private_items p WHERE $1::text IS NOT NULL AND	batch_test: the existing-copy lookup; lab B7
+repo-existing-held-owner	src/batch/repo.ts	WHERE i.owner_sub = $1 AND h.url IS NOT NULL	WHERE $1::text IS NOT NULL AND h.url IS NOT NULL	batch_test: a held source only in the caller's own ideas
+pipeline-hand-on	src/intake/pipeline.ts	if (deps.runBatchJob && (	if (false && deps.runBatchJob && (	batch_test: the pipeline hands a batch job on; lab B8
+identity-user-only	src/middleware/identity.ts	|intake\/batch(es)?		batch_test: the contract documents ... user-only
+body-limit-files-route	src/middleware/body_limit.ts	  /^\/workbench\/intake\/batch\/files\/?$/, // rwr-import-batch-api: many files in one multipart body\n		batch_test: the files route is an upload route; body_limit_test
+multipart-files	src/util/multipart_worker.ts	else if (k === "files") files.push({ name: v.name, type: v.type, buf: await v.arrayBuffer() });		batch_test: multipart
+lab-batch-owner	src/batch/repo.ts	WHERE b.id = $1::uuid AND b.owner_sub = $2 GROUP BY b.id	WHERE b.id = $1::uuid AND $2::text IS NOT NULL GROUP BY b.id	lab B2, B3, B7: B reads A's batch
+lab-existing-own	src/batch/repo.ts	FROM public.library_private_items p WHERE p.owner_sub = $1 AND	FROM public.library_private_items p WHERE $1::text IS NOT NULL AND	lab B7: B's paste of A's only-me link is skipped
+lab-pipeline-hand-on	src/intake/pipeline.ts	if (deps.runBatchJob && (	if (false && deps.runBatchJob && (	lab B8: the retry runs the refinery add
+lab-only-me-shared	src/batch/runner.ts	if (row.who_sees === "only_me") {	if (row.who_sees === "only_me" && false) {	lab B1, B2: only-me items land in the shared library
+lab-skip-gate	src/batch/runner.ts	const d = await everyoneGate(deps, { url, title, content, content_type: contentType });	const d: { admit: true; readmittedSourceId?: string } = { admit: true };	lab B5, B6: the admission gate is skipped
+lab-direct-fetch	src/batch/runner.ts	const page = await deps.gate(row.url); // the ONE fetch: the search gate	const r0 = await fetch(row.url); const page = { title: null, text: await r0.text(), mediaType: "text/html", provenance: { via: "search-gate", origin_url: row.url, final_url: row.url, redirects: [], http_status: 200, label: "clean" } } as never;	lab B4: the target sees the workbench itself
+lab-sql-landing-rule	init-import-batch.sql	CHECK (batch_id IS NULL OR (mode = 'add' AND refinery_id IS NULL AND doc_path IS NULL))	CHECK (true)	lab B10: a batch job with a refinery is accepted
+lab-sql-revoke	init-import-batch.sql	EXECUTE format('REVOKE ALL ON public.%I FROM %I', r.relname, r.grantee);	NULL;	lab B10: service_role (default privileges) can read the three tables
+lab-sql-skipped-shape	init-import-batch.sql	CHECK ((outcome = 'skipped') = (existing_kind IS NOT NULL AND existing_id IS NOT NULL))	CHECK (true)	lab B10: a skipped item with no existing copy
