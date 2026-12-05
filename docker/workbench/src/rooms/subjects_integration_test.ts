@@ -1,0 +1,380 @@
+// deno test src/rooms/subjects_integration_test.ts - rwr-chat-subjects-api (slot 800) over a REAL workbench, a REAL database (the real initdb
+// chain, slot 800 included) and a STUB gateway named llama-cpp: chats about a document, the library, a choice and a source, with two
+// identities and planted markers. SKIPPED unless SUBJ_TEST_BASE is set; contract-test/run-chat-subjects-tests.ps1 sets it for the :wt
+// workbench on a DISPOSABLE internal network. Never point it at a live stack: it writes documents, rooms and planted rows.
+//
+// Identities: A = the workbench's DEFAULT identity (no header; its subject is SUBJ_TEST_A_SUB = WORKSPACE_DEFAULT_SUB, so it may see its
+// private views - identity/private_view.ts), B = a header identity (X-Test-Sub), which never may.
+// Environment: SUBJ_TEST_BASE (chat ON), SUBJ_TEST_MIS_BASE (chat URL = the upstream host: a bypass), SUBJ_TEST_STUB (the gateway's /_log),
+// SUBJ_TEST_KEY, SUBJ_TEST_A_SUB, CONTRACT_TEST_DB_HOST/_USER/_PASSWORD (superuser).
+// S1..S12 name the cases of test-plans/rwr-chat-subjects-api.md.
+import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
+import { Pool } from "postgres";
+
+const BASE = (Deno.env.get("SUBJ_TEST_BASE") ?? "").replace(/\/+$/, "");
+const MIS = (Deno.env.get("SUBJ_TEST_MIS_BASE") ?? "").replace(/\/+$/, "");
+const STUB = (Deno.env.get("SUBJ_TEST_STUB") ?? "").replace(/\/+$/, "");
+const KEY = Deno.env.get("SUBJ_TEST_KEY") ?? "";
+const A_SUB = Deno.env.get("SUBJ_TEST_A_SUB") ?? "";
+const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
+const ignore = !BASE || !MIS || !STUB || !HOST || !A_SUB;
+const pool = !ignore
+  ? new Pool({
+    hostname: HOST!, port: 5432, database: "openbrain",
+    user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "",
+  }, 3, true)
+  : null;
+const t = (name: string, fn: () => Promise<void>) => Deno.test({ name, ignore, fn, sanitizeOps: false, sanitizeResources: false });
+async function sql<T = Record<string, any>>(text: string, args: unknown[] = []): Promise<T[]> {
+  const c = await pool!.connect();
+  try {
+    return (await c.queryObject<T>(text, args)).rows;
+  } finally {
+    c.release();
+  }
+}
+
+const run = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+const A: Record<string, string> = {}; // the default identity (eligible for its private views)
+const B: Record<string, string> = { "X-Test-Sub": `subj-bob-${run}` };
+const NIL = "00000000-0000-0000-0000-000000000000";
+const uuid = () => crypto.randomUUID();
+async function call(base: string, who: Record<string, string>, method: string, path: string, body?: unknown) {
+  const r = await fetch(base + path, {
+    method, headers: { "content-type": "application/json", "x-brain-key": KEY, ...who }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let json: Record<string, any> = {};
+  try { json = JSON.parse(text); } catch { /* not json */ }
+  return { status: r.status, json, text };
+}
+const rooms = (who: Record<string, string>, kind: string, id?: string, base = BASE) => call(base, who, "POST", "/workbench/rooms", { subject_kind: kind, subject_id: id });
+const ask = (who: Record<string, string>, room: string, text: string, base = BASE) => call(base, who, "POST", `/workbench/rooms/${room}/chat`, { text });
+const stubLog = async () => (await (await fetch(`${STUB}/_log`)).json()) as Record<string, any>[];
+const reset = async () => void (await (await fetch(`${STUB}/_reset`, { method: "POST" })).body?.cancel());
+const systemOf = (log: Record<string, any>[]) => log.map((l) => String(l.system)).join("\n---\n");
+
+// markers: every one is searched for on shared surfaces and in the workbench log by the runner (SUBJMARK-)
+const M = {
+  aPriv: `SUBJMARK-A-PRIVSRC-${run}`, bPriv: `SUBJMARK-B-PRIVSRC-${run}`, aThought: `SUBJMARK-A-THOUGHT-${run}`, bThought: `SUBJMARK-B-THOUGHT-${run}`,
+  aDoc: `SUBJMARK-A-DOC-${run}`, aDoc2: `SUBJMARK-A-OTHERDOC-${run}`, bDoc: `SUBJMARK-B-DOC-${run}`, sh1: `SUBJMARK-SHARED1-${run}`, sh2: `SUBJMARK-SHARED2-${run}`,
+  hidden: `SUBJMARK-HIDDEN-${run}`, choice: `SUBJMARK-A-CHOICE-${run}`, bChoice: `SUBJMARK-B-CHOICE-${run}`, aRun: `SUBJMARK-A-RUNPROMPT-${run}`,
+};
+const SRC_TEXT = "f1000000-0000-4000-8000-000000000001"; // fixtures.sql: the reference fixture source
+const QUOTE = "The quoted span about pinned anchors lives here.";
+const onehot = (k: number) => `[${Array.from({ length: 1024 }, (_, i) => (i === k ? 1 : 0)).join(",")}]`;
+const NEAR = onehot(7); // the stub embedder's vector for a text containing "nearest probe"
+const FAR = onehot(1023); // anything else
+
+const fx: Record<string, string> = {};
+async function fixture() {
+  if (fx.sh1) return;
+  // shared sources: two active, one hidden (retraction committed). Their chunks carry the FAR vector.
+  for (const [k, marker, hidden] of [["sh1", M.sh1, false], ["sh2", M.sh2, false], ["hid", M.hidden, true]] as const) {
+    fx[k] = (await sql<{ id: string }>(
+      `INSERT INTO public.sources (title, content, retraction_committed_at) VALUES ($1, $2, ${hidden ? "now()" : "NULL"}) RETURNING id::text`,
+      [`subj shared ${k} ${run}`, marker],
+    ))[0].id;
+    await sql(`INSERT INTO public.source_chunks (source_id, idx, content, embedding) VALUES ($1, 0, $2, $3::vector)`, [fx[k], `${marker} chunk text`, FAR]);
+  }
+  // private sources (slot 440's owner store), copied in the shape of a shared row (the store is LIKE the shared table, without defaults)
+  for (const [k, owner, marker] of [["pa", A_SUB, M.aPriv], ["pb", `subj-bob-${run}`, M.bPriv]] as const) {
+    fx[k] = uuid();
+    await sql(
+      `INSERT INTO public.inlet_private_sources
+       SELECT (jsonb_populate_record(NULL::public.inlet_private_sources, to_jsonb(s) || jsonb_build_object(
+          'id', $1::text, 'url', 'https://mail.google.com/mail/u/0/#inbox/' || $4::text, 'title', 'private mail ' || $4::text, 'content', 'nearest probe body ' || $4::text,
+          'content_hash', md5($4::text), 'inlet_owner_sub', $2::text, 'inlet_batch', gen_random_uuid()::text))).*
+         FROM public.sources s WHERE s.id = $3::uuid`, [fx[k], owner, fx.sh1, marker],
+    );
+    await sql(
+      `INSERT INTO public.inlet_private_source_chunks
+       SELECT (jsonb_populate_record(NULL::public.inlet_private_source_chunks, to_jsonb(c) || jsonb_build_object(
+          'source_id', $1::text, 'idx', 0, 'content', 'nearest probe chunk ' || $4::text, 'embedding', $5::text,
+          'inlet_owner_sub', $2::text, 'inlet_batch', gen_random_uuid()::text))).*
+         FROM public.source_chunks c WHERE c.source_id = $3::uuid LIMIT 1`, [fx[k], owner, fx.sh1, marker, NEAR],
+    );
+  }
+  // thoughts of both people (the own-thoughts search reads user_id = the subject)
+  for (const [owner, marker] of [[A_SUB, M.aThought], [`subj-bob-${run}`, M.bThought]] as const) {
+    await sql(`INSERT INTO public.thoughts (content, metadata, exposure, user_id) VALUES ($1, '{"exposure":"personal"}'::jsonb, 'personal', $2)`, [`composting notes ${marker}\nmore`, owner]);
+  }
+  // a run of A's with a choice. The choice event type belongs to rwr-choice-point's migration (not yet in the chain): the lab widens the
+  // event type check the way that migration will, so the chat's reader has rows to read. LAB ONLY (a disposable database).
+  await sql(`ALTER TABLE public.research_job_events DROP CONSTRAINT IF EXISTS research_job_events_type_check`);
+  await sql(`ALTER TABLE public.research_job_events ADD CONSTRAINT research_job_events_type_check CHECK (type IN ('stage','source','human_steer','gap','interhub_gap','branch_open','branch_close','topic','choice'))`);
+  for (const [k, owner, prompt, marker] of [["runA", A_SUB, M.aRun, M.choice], ["runB", `subj-bob-${run}`, `bob run ${run}`, M.bChoice]] as const) {
+    fx[k] = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query) VALUES ('running', 'manual', 'neutral question') RETURNING id::text`))[0].id;
+    await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [fx[k], owner, prompt]);
+    await sql(
+      `INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload) VALUES ($1, $1, 'choice', 'steering', $2::jsonb)`,
+      [fx[k], JSON.stringify({ question: `Which branch? ${marker}`, options: [
+        { label: "Go left", looks_into: `the left cluster ${marker}`, pick_if: "you care about cost" },
+        { label: "Go right", looks_into: "the right cluster", pick_if: "you care about speed" }] })],
+    );
+  }
+  // a run of A's WITHOUT a choice
+  fx.runNone = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query) VALUES ('done', 'manual', 'neutral') RETURNING id::text`))[0].id;
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'no choice here')`, [fx.runNone, A_SUB]);
+}
+
+// documents are made through the real API, as their person
+const D = "/workbench/documents";
+const q = encodeURIComponent;
+async function docWith(who: Record<string, string>, title: string, text: string) {
+  const r = await call(BASE, who, "POST", D, { title, body: "x", folder: "" });
+  assertEquals(r.status, 201, r.text);
+  const p = r.json.path as string;
+  const put = await call(BASE, who, "PUT", `${D}/file?path=${q(p)}&commit=1`, { content: text });
+  assert(put.status === 200 || put.status === 207, put.text);
+  const id = (await sql<{ id: string }>(`SELECT id::text FROM public.user_document_listings WHERE path = $1`, [p]))[0].id;
+  return { path: p, id };
+}
+const textOf = async (who: Record<string, string>, p: string) => (await call(BASE, who, "GET", `${D}/file?path=${q(p)}`)).json.content as string;
+const docs: Record<string, { path: string; id: string }> = {};
+async function docFixture() {
+  if (docs.a) return;
+  docs.a = await docWith(A, `subj-doc-a-${run}`, `# Plan\n\nThe plan mentions the ${M.aDoc} clearly.\n\nSecond paragraph about gardens.\n`);
+  docs.a2 = await docWith(A, `subj-doc-a2-${run}`, `# Other\n\nA different document with ${M.aDoc2}.\n`);
+  docs.b = await docWith(B, `subj-doc-b-${run}`, `# Bob\n\nBob's document has ${M.bDoc}.\n`);
+  // a reference the first document holds (a real pending reference, placed as a chip, saved into the text)
+  const add = await call(BASE, A, "POST", "/workbench/contract/documents/pending-refs", { path: docs.a.path, source_id: SRC_TEXT, quote: QUOTE, added_from: "source" });
+  assertEquals(add.status, 201, add.text);
+  const pl = await call(BASE, A, "POST", `/workbench/contract/documents/pending-refs/${add.json.id}/place`, { form: "chip" });
+  assertEquals(pl.status, 201, pl.text);
+  const cur = await textOf(A, docs.a.path);
+  const put = await call(BASE, A, "PUT", `${D}/file?path=${q(docs.a.path)}&commit=1`, { content: cur + `\nCited here ${pl.json.insert}\n` });
+  assert(put.status === 200 || put.status === 207, put.text);
+}
+
+t("S0 the migration: the room table takes exactly the six kinds (the check, not the code, holds the line)", async () => {
+  const room = (kind: string) => sql(`INSERT INTO public.workspace_rooms (owner_sub, subject_kind, subject_id) VALUES ($1, $2, $3::uuid) RETURNING id`, [`subj-s0-${run}`, kind, uuid()]);
+  for (const k of ["idea", "session", "document", "library", "choice", "source"]) await room(k);
+  let refused = 0;
+  for (const k of ["page", "thought", "", "Document"]) {
+    try { await room(k); } catch (e) { if (String((e as Error).message).includes("subject_kind_check")) refused++; }
+  }
+  assertEquals(refused, 4);
+  await sql(`DELETE FROM public.workspace_rooms WHERE owner_sub = $1`, [`subj-s0-${run}`]);
+});
+
+t("S1 (acc 1, 6, 7) library: A's own private source and thought are A's context; B's chat never carries A's marker anywhere, nor A's B's", async () => {
+  await fixture();
+  const ra = await rooms(A, "library");
+  assertEquals([ra.status, ra.json.created, ra.json.room.subject.kind, ra.json.room.subject.id], [201, true, "library", NIL]);
+  assertEquals(ra.json.room.citations_go_to, { kind: "none", id: null });
+  assertEquals((await rooms(A, "library", uuid())).json.room.id, ra.json.room.id, "one library room per person whatever id is sent");
+  await reset();
+  const a = await ask(A, ra.json.room.id, `what is in the nearest probe about composting ${M.aThought.slice(0, 20)}?`);
+  assertEquals(a.status, 201, a.text);
+  const sys = systemOf(await stubLog());
+  assert(sys.includes(M.aPriv), "A's own private source is in A's context (the local model is given it)");
+  assert(sys.includes(M.aThought), "A's own thought is in A's context");
+  assert(!sys.includes(M.bPriv) && !sys.includes(M.bThought), "never B's");
+  const kinds = new Set((a.json.entries[1].context as { kind?: string }[]).map((c) => c.kind));
+  assert(kinds.has("private_source") && kinds.has("thought"), JSON.stringify([...kinds]));
+
+  const rb = await rooms(B, "library");
+  assertEquals(rb.status, 201);
+  assertNotEquals(rb.json.room.id, ra.json.room.id);
+  await reset();
+  const b = await ask(B, rb.json.room.id, `what is in the nearest probe about composting ${M.aThought.slice(0, 20)}? ${M.aPriv}`);
+  assertEquals(b.status, 201, b.text);
+  const sysB = systemOf(await stubLog());
+  for (const m of [M.aPriv, M.aThought, M.bPriv, M.bThought]) assert(!sysB.includes(m), `B's context carries ${m}`);
+  assert(sysB.includes(M.sh1) || sysB.includes("subj shared"), "B reads shared knowledge");
+  const seen = JSON.stringify([b.json, (await call(BASE, B, "GET", `/workbench/rooms/${rb.json.room.id}`, undefined)).json]);
+  for (const m of [M.aPriv, M.aThought, fx.pa]) assert(!seen.includes(m), `B's answer / citations / room carry ${m}`);
+  // A's room is not B's: the same 404 as a room that does not exist
+  const gone = await call(BASE, B, "GET", `/workbench/rooms/${ra.json.room.id}`);
+  const none = await call(BASE, B, "GET", `/workbench/rooms/${uuid()}`);
+  assertEquals([gone.status, gone.text], [none.status, none.text]);
+  assertEquals((await call(BASE, B, "GET", "/workbench/rooms")).json.rooms.every((r: { id: string }) => r.id !== ra.json.room.id), true, "B's list has none of A's rooms");
+});
+
+t("S1b library scope: ON with no sources reads nothing; a list reads only the listed shared source and no private item", async () => {
+  await fixture();
+  const ra = (await rooms(A, "library")).json.room.id;
+  assertEquals((await call(BASE, A, "PUT", `/workbench/rooms/${ra}/scope`, { enabled: true, sources: [] })).status, 200);
+  await reset();
+  assertEquals((await ask(A, ra, "nearest probe composting")).status, 201);
+  assertEquals((await stubLog())[0].system.includes("Context: (none"), true, "an empty scope gives the model no context");
+  assertEquals((await call(BASE, A, "PUT", `/workbench/rooms/${ra}/scope`, { enabled: true, sources: [fx.sh1] })).status, 200);
+  await reset();
+  assertEquals((await ask(A, ra, "nearest probe composting")).status, 201);
+  const s = String((await stubLog())[0].system);
+  assert(s.includes(M.sh1) && !s.includes(M.sh2) && !s.includes(M.aPriv) && !s.includes(M.aThought), s);
+  await call(BASE, A, "PUT", `/workbench/rooms/${ra}/scope`, { enabled: false, sources: [] });
+});
+
+t("S2 (acc 2) document: the chat sees that document's text and its references and nothing else; a person's other documents and the library are not in it", async () => {
+  await fixture();
+  await docFixture();
+  const r = await rooms(A, "document", docs.a.id);
+  assertEquals([r.status, r.json.room.subject.kind, r.json.room.citations_go_to], [201, "document", { kind: "document", id: docs.a.id }]);
+  await reset();
+  const a = await ask(A, r.json.room.id, `what does the plan say about ${M.aDoc}? and the pinned anchors`);
+  assertEquals(a.status, 201, a.text);
+  const sys = systemOf(await stubLog());
+  assert(sys.includes(M.aDoc), "its own text");
+  assert(sys.includes(QUOTE), "its reference's quoted passage");
+  for (const m of [M.aDoc2, M.bDoc, M.sh1, M.sh2, M.aPriv, M.aThought, M.bPriv]) assert(!sys.includes(m), `a document chat carries ${m}`);
+  const ids = new Set((a.json.entries[1].context as { source_id: string; kind: string }[]).map((c) => `${c.kind}:${c.source_id}`));
+  for (const id of ids) assert(id === `document:${docs.a.id}` || id === `reference:${SRC_TEXT}`, `an unexpected citation ${id}`);
+  // its scope is fixed by what it is about
+  assertEquals((await call(BASE, A, "PUT", `/workbench/rooms/${r.json.room.id}/scope`, { enabled: false, sources: [] })).status, 400);
+  // the room reads back with the subject's title and that it is private
+  const g = (await call(BASE, A, "GET", `/workbench/rooms/${r.json.room.id}`)).json;
+  assertEquals([g.subject.kind, g.subject.private], ["document", true]);
+});
+
+t("S3 (acc 3) 'propose a change' makes a proposed change and the document text does not move; only a document chat may; only its owner", async () => {
+  await fixture();
+  await docFixture();
+  const room = (await rooms(A, "document", docs.a.id)).json.room.id;
+  const before = await textOf(A, docs.a.path);
+  const proposed = before.replace(M.aDoc, "REWRITTEN");
+  const p = await call(BASE, A, "POST", `/workbench/rooms/${room}/propose`, { title: "Rewrite the plan line", proposed_text: proposed });
+  assertEquals(p.status, 201, p.text);
+  assertEquals([p.json.change.state, p.json.change.origin.kind, p.json.change.origin.ref, p.json.change.origin.class, p.json.change.path], ["open", "chat", `room:${room}`, "local", docs.a.path]);
+  assertEquals(await textOf(A, docs.a.path), before, "FAILS if the text changes before the change is accepted");
+  const list = (await call(BASE, A, "GET", `${D}/changes?path=${q(docs.a.path)}`)).json;
+  assert(list.changes.some((c: { id: string }) => c.id === p.json.change.id));
+  // the same text again is refused by the changes seam (nothing to change); a missing title is a 400
+  assertEquals((await call(BASE, A, "POST", `/workbench/rooms/${room}/propose`, { title: "x", proposed_text: before })).status, 400);
+  assertEquals((await call(BASE, A, "POST", `/workbench/rooms/${room}/propose`, { proposed_text: proposed })).status, 400);
+  // a library / source / choice / idea chat cannot propose
+  const lib = (await rooms(A, "library")).json.room.id;
+  assertEquals((await call(BASE, A, "POST", `/workbench/rooms/${lib}/propose`, { title: "t", proposed_text: proposed })).status, 400);
+  // B cannot propose on A's room: the same 404 as for a room that does not exist
+  const bGone = await call(BASE, B, "POST", `/workbench/rooms/${room}/propose`, { title: "t", proposed_text: proposed });
+  const bNone = await call(BASE, B, "POST", `/workbench/rooms/${uuid()}/propose`, { title: "t", proposed_text: proposed });
+  assertEquals([bGone.status, bGone.text], [bNone.status, bNone.text]);
+  assertEquals(await textOf(A, docs.a.path), before);
+  // the change is the owner's alone
+  assertEquals((await call(BASE, B, "GET", `${D}/changes/${p.json.change.id}`, undefined)).status, 404);
+});
+
+t("S4 choice: the run's owner chats about the run, the choice and its options; anyone else, a run with no choice and a made-up id are one 404", async () => {
+  await fixture();
+  const r = await rooms(A, "choice", fx.runA);
+  assertEquals([r.status, r.json.room.subject.kind, r.json.room.citations_go_to], [201, "choice", { kind: "run", id: fx.runA }]);
+  await reset();
+  const a = await ask(A, r.json.room.id, "compare the options");
+  assertEquals(a.status, 201, a.text);
+  const sys = systemOf(await stubLog());
+  for (const m of [M.choice, M.aRun, "Go left", "Go right", "Pick this if"]) assert(sys.includes(m), `the choice context lacks ${m}`);
+  assert(!sys.includes(M.bChoice), "never B's choice");
+  const refusals = [
+    await rooms(B, "choice", fx.runA), // another person's run
+    await rooms(A, "choice", fx.runNone), // a run with no choice
+    await rooms(A, "choice", uuid()), // no such run
+    await rooms(A, "choice", fx.runB), // a run that is another person's (A is not its owner)
+  ];
+  assertEquals(new Set(refusals.map((x) => `${x.status} ${x.text}`)).size, 1, JSON.stringify(refusals.map((x) => x.text)));
+  assertEquals(refusals[0].status, 404);
+  for (const m of [M.choice, M.aRun, M.bChoice, fx.runA]) assert(!refusals.map((x) => x.text).join("").includes(m), "the refusal names nothing");
+});
+
+t("S5 source: a shared source chat reads that source's chunks only; A's own private source is A's; B and a hidden source are one 404", async () => {
+  await fixture();
+  const r = await rooms(B, "source", fx.sh1);
+  assertEquals([r.status, r.json.room.citations_go_to], [201, { kind: "source", id: fx.sh1 }]);
+  await reset();
+  assertEquals((await ask(B, r.json.room.id, "what does it say?")).status, 201);
+  const sys = systemOf(await stubLog());
+  assert(sys.includes(M.sh1) && !sys.includes(M.sh2) && !sys.includes(M.hidden), sys);
+  // A's private source
+  const pa = await rooms(A, "source", fx.pa);
+  assertEquals(pa.status, 201, pa.text);
+  await reset();
+  const a = await ask(A, pa.json.room.id, "nearest probe: what is in it?");
+  assertEquals(a.status, 201, a.text);
+  assert(systemOf(await stubLog()).includes(M.aPriv));
+  assert((a.json.entries[1].context as { private?: boolean }[]).every((c) => c.private === true));
+  // refusals: B on A's private source, B on a made-up id, a hidden source, A on B's private source, the shape of a bad id
+  const refusals = [
+    await rooms(B, "source", fx.pa), await rooms(B, "source", uuid()), await rooms(A, "source", fx.hid), await rooms(A, "source", fx.pb), await rooms(B, "source", fx.hid),
+  ];
+  assertEquals(new Set(refusals.map((x) => `${x.status} ${x.text}`)).size, 1, JSON.stringify(refusals.map((x) => x.text)));
+  assertEquals(refusals[0].status, 404);
+  assertEquals((await rooms(B, "source", "not-a-uuid")).status, 400, "a malformed id is a validation error for everyone (it names no row)");
+});
+
+t("S6 (acc 6) document refusals: B on A's document, a made-up id and a deleted-looking id are the same 404 bytes; the lists carry none of A's", async () => {
+  await fixture();
+  await docFixture();
+  const refusals = [await rooms(B, "document", docs.a.id), await rooms(B, "document", uuid()), await rooms(A, "document", docs.b.id), await rooms(A, "document", uuid())];
+  assertEquals(new Set(refusals.map((x) => `${x.status} ${x.text}`)).size, 1, JSON.stringify(refusals.map((x) => x.text)));
+  assertEquals(refusals[0].status, 404);
+  const bl = (await call(BASE, B, "GET", "/workbench/rooms")).json;
+  assert(!JSON.stringify(bl).includes(docs.a.id) && !JSON.stringify(bl).includes(fx.pa) && !JSON.stringify(bl).includes(fx.runA));
+  // the idea and session kinds' own refusals are untouched
+  assertEquals((await rooms(B, "idea", uuid())).text, JSON.stringify({ error: "no such idea" }));
+  assertEquals((await rooms(B, "session", uuid())).text, JSON.stringify({ error: "no such session" }));
+  assertEquals((await rooms(A, "page", uuid())).status, 400);
+});
+
+t("S7 (acc 5, 8) every model call goes to the gateway alias with the chat's own key and a private chat reaches no other host; a bypass configuration refuses a private chat before any call", async () => {
+  await fixture();
+  await docFixture();
+  await reset();
+  const room = (await rooms(A, "document", docs.a.id)).json.room.id;
+  assertEquals((await ask(A, room, "plan?")).status, 201);
+  const lib = (await rooms(A, "library")).json.room.id;
+  assertEquals((await ask(A, lib, "nearest probe")).status, 201);
+  const log = await stubLog();
+  assert(log.length >= 2);
+  for (const l of log) {
+    assertEquals(l.host, "llama-cpp:8080", "every call is addressed to the LiteLLM alias");
+    assertEquals(l.path, "/v1/chat/completions");
+    assert(String(l.auth).startsWith("Bearer lab-chat-"));
+  }
+  // a workbench whose chat URL is the upstream host: the private chat is refused with the fixed refusal, and nothing is sent
+  await reset();
+  const mis = await rooms(A, "document", docs.a.id, MIS);
+  assertEquals(mis.status, 201);
+  const refused = await ask(A, mis.json.room.id, "plan?", MIS);
+  assertEquals([refused.status, refused.json.code], [503, "chat-misrouted"]);
+  assertEquals((await stubLog()).length, 0, "no request left");
+});
+
+t("S8 (acc 7) a private marker never reaches a shared surface: shared search, the contract search, shared rows, a room list of another person", async () => {
+  await fixture();
+  await docFixture();
+  const markers = [M.aPriv, M.aThought, M.aDoc, M.choice, M.aRun];
+  for (const m of markers) {
+    for (const path of [`/workbench/search?q=${q(m)}`, `/workbench/contract/search?q=${q(m)}`]) {
+      for (const who of [A, B]) {
+        const r = await call(BASE, who, "GET", path);
+        if (who === B) assert(!r.text.includes(m), `${path} as B carries ${m}`);
+      }
+    }
+  }
+  const shared = await sql<{ n: number }>(
+    `SELECT (SELECT count(*) FROM public.sources WHERE title LIKE '%SUBJMARK-A-%' OR content LIKE '%SUBJMARK-A-%')
+          + (SELECT count(*) FROM public.source_chunks WHERE content LIKE '%SUBJMARK-A-%')
+          + (SELECT count(*) FROM public.claims WHERE text LIKE '%SUBJMARK-A-%')
+          + (SELECT count(*) FROM public.research_jobs WHERE query LIKE '%SUBJMARK-A-%' OR result::text LIKE '%SUBJMARK-A-%') AS n`,
+  );
+  assertEquals(Number(shared[0].n), 0, "no shared row carries a private marker");
+  // the room transcript stores ids and kinds, never the passage text
+  const stored = await sql<{ n: number }>(
+    `SELECT count(*) AS n FROM public.workspace_room_entries WHERE context::text LIKE '%SUBJMARK-%' OR meta::text LIKE '%SUBJMARK-%'`,
+  );
+  assertEquals(Number(stored[0].n), 0, "a room entry's context and meta carry no passage text");
+});
+
+t("S9 (acc 4) idea and session rooms are as before: the new fields are absent from their entries' context and the kinds still refuse a stranger", async () => {
+  await fixture();
+  const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (title, summary, status, owner_sub) VALUES ($1, 's', 'new', $2) RETURNING id::text`, [`subj idea ${run}`, `subj-bob-${run}`]))[0].id;
+  const r = await rooms(B, "idea", idea);
+  assertEquals(r.status, 201, r.text);
+  await reset();
+  const a = await ask(B, r.json.room.id, "anything?");
+  assertEquals(a.status, 201, a.text);
+  assertEquals(a.json.entries[1].meta.subject, undefined, "no subject note on an idea room's entry");
+  assert((a.json.entries[1].context as Record<string, unknown>[]).every((c) => c.kind === undefined && c.private === undefined));
+  assertEquals((await call(BASE, A, "GET", `/workbench/rooms/${r.json.room.id}`)).status, 404);
+  assert(!String((await stubLog())[0].system).includes("This chat is about"), "an idea room's prompt is unchanged");
+});

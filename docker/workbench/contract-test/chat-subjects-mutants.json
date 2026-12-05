@@ -1,0 +1,189 @@
+[
+ {
+  "name": "M1",
+  "what": "library reads the person's private sources without the eligibility gate (a header identity would get them)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (usable && el.privateSources && deps.privateEmbed",
+    "replace": "if (usable && deps.privateEmbed"
+   }
+  ]
+ },
+ {
+  "name": "M2",
+  "what": "library: scope ON with an empty list falls through to the whole library",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (scope.enabled && scope.sources.length === 0) return [];",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M3",
+  "what": "library: a scope list no longer narrows the person's private sources",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (scope.enabled && !scope.sources.includes(String(h.source_id).toLowerCase())) continue;",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M4",
+  "what": "library: saved thoughts are read even when the chat is scoped to a source list",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (usable && el.thoughts && !scope.enabled) {",
+    "replace": "if (usable && el.thoughts) {"
+   }
+  ]
+ },
+ {
+  "name": "M5",
+  "what": "document: any person's document opens (the owner check is gone)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (!row || row.owner_sub !== who.sub) throw new SubjectRefused(\"document\");",
+    "replace": "if (!row) throw new SubjectRefused(\"document\");"
+   }
+  ]
+ },
+ {
+  "name": "M6",
+  "what": "document references: another person's held source is read (the idea owner clause is gone)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "WHERE h.id = ANY($1::uuid[]) AND i.owner_sub = $2`, [ids, who.sub],",
+    "replace": "WHERE h.id = ANY($1::uuid[])`, [ids],"
+   }
+  ]
+ },
+ {
+  "name": "M7",
+  "what": "source: a hidden (suppressed / cut loose / erased) source stays a subject",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (hidden.has(id)) return null;",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M8",
+  "what": "source: a private source opens for a caller who may not see private views",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (!el.privateSources || !who.sub || who.sub.startsWith(\"service:\")) return null;",
+    "replace": "if (!who.sub) return null;"
+   }
+  ]
+ },
+ {
+  "name": "M9",
+  "what": "document references: a hidden source's quote is read",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (hidden.has(r.source_id) || !r.quote) continue;",
+    "replace": "if (!r.quote) continue;"
+   }
+  ]
+ },
+ {
+  "name": "M10",
+  "what": "chat: private context is sent to a model that is not local",
+  "edits": [
+   {
+    "file": "rooms/chat.ts",
+    "find": "if (isPrivateContext(ctx) && cfg.locality !== \"local\") throw",
+    "replace": "if (false) throw"
+   }
+  ]
+ },
+ {
+  "name": "M11",
+  "what": "chat: a held source no longer counts as private context",
+  "edits": [
+   {
+    "file": "rooms/chat.ts",
+    "find": "ctx.some((c) => c.private === true || c.held === true)",
+    "replace": "ctx.some((c) => c.private === true)"
+   }
+  ]
+ },
+ {
+  "name": "M12",
+  "what": "a document / choice / source chat's scope can be set",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": "if (!SCOPE_KINDS.includes(room.subject_kind)) throw new RoomError(400, \"this chat's scope is fixed by what it is about\");",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M13",
+  "what": "choice: a run with no choice event opens as a chat subject",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (!ev.length) return null;\n  const pl = ev[0].payload ?? {};",
+    "replace": "const pl = ev[0]?.payload ?? {};"
+   }
+  ]
+ },
+ {
+  "name": "M14",
+  "what": "choice: any person's run opens (the prompt owner clause is gone)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "AND p.owner_sub = $2\n      WHERE j.id = $1::uuid LIMIT 1`, [id, who.sub],",
+    "replace": "AND $2 = $2\n      WHERE j.id = $1::uuid LIMIT 1`, [id, who.sub],"
+   }
+  ]
+ },
+ {
+  "name": "M15",
+  "what": "library: the person's private passages are not marked private (a cloud-bound request would carry them)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "kind: \"private_source\", private: true }));\n    }\n  }\n  // saved thoughts",
+    "replace": "kind: \"private_source\" }));\n    }\n  }\n  // saved thoughts"
+   }
+  ]
+ },
+ {
+  "name": "M16",
+  "what": "choice: its passages are not marked private",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "kind: \"choice\", private: true }),\n    asPassage({ source_id: id, chunk: 1",
+    "replace": "kind: \"choice\" }),\n    asPassage({ source_id: id, chunk: 1"
+   }
+  ]
+ },
+ {
+  "name": "M17",
+  "what": "the library's subject id comes from the request (more than one library room per person, and a way to name another room)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": "if (kind === \"library\") return { kind, id: LIBRARY_ID };",
+    "replace": "if (kind === \"library\" && !id) return { kind, id: LIBRARY_ID };"
+   }
+  ]
+ }
+]

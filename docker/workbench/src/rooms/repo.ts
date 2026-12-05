@@ -6,10 +6,13 @@
 //   session  any research session (sessions are shared knowledge); each user keeps their own room on it,
 //            and the session's private fields (its inlet) are read through the session card, which
 //            answers them to the session's owner only (sessions/repo.ts card())
+//   document / library / choice / source (rwr-chat-subjects-api, slot 800): src/rooms/subjects.ts - each is checked for the
+//            caller there, and a refusal is the one "no such <kind>" 404 whatever the cause (never an existence oracle)
 import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
+import { checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
 
 export class RoomError extends Error {
   constructor(readonly status: 400 | 404 | 409, msg: string) { super(msg); }
@@ -22,7 +25,7 @@ export const HISTORY_TURNS = 8;
 
 export interface RoomRow {
   id: string;
-  subject_kind: "idea" | "session";
+  subject_kind: SubjectKind;
   subject_id: string;
   scope_enabled: boolean;
   scope_sources: string[];
@@ -37,7 +40,7 @@ export interface EntryRow {
   seq: number;
   kind: "user" | "assistant" | "dossier";
   body: string;
-  context: { source_id: string; chunk: number; held: boolean }[];
+  context: { source_id: string; chunk: number; held: boolean; kind?: string; private?: boolean }[];
   meta: Record<string, unknown>;
   created_at: string;
   mine: boolean;
@@ -46,13 +49,20 @@ export interface EntryRow {
 const ROOM_COLS = `r.id::text AS id, r.subject_kind, r.subject_id::text AS subject_id, r.scope_enabled,
   ARRAY(SELECT x::text FROM unnest(r.scope_sources) x) AS scope_sources, r.draft, r.draft_updated_at, r.created_at, r.updated_at`;
 
-export function parseSubject(b: Record<string, unknown>): { kind: "idea" | "session"; id: string } {
+export function parseSubject(b: Record<string, unknown>): { kind: SubjectKind; id: string } {
   const kind = b.subject_kind;
   const id = typeof b.subject_id === "string" ? b.subject_id.trim() : "";
-  if (kind !== "idea" && kind !== "session") throw new RoomError(400, "subject_kind is idea or session");
+  if (typeof kind !== "string" || !(SUBJECT_KINDS as readonly string[]).includes(kind)) {
+    throw new RoomError(400, "subject_kind is idea, session, document, library, choice or source");
+  }
+  // the library is one room per person: its subject is the nil uuid whatever the request says
+  if (kind === "library") return { kind, id: LIBRARY_ID };
   if (!UUID_RE.test(id)) throw new RoomError(400, "subject_id is a uuid");
-  return { kind, id: id.toLowerCase() };
+  return { kind: kind as SubjectKind, id: id.toLowerCase() };
 }
+
+// Kinds whose chat scope the person may set (a source list). A document, a choice and a source fix what the chat reads.
+export const SCOPE_KINDS: readonly SubjectKind[] = ["idea", "session", "library"];
 
 export function parseScope(b: Record<string, unknown>): { enabled: boolean; sources: string[] } {
   if (typeof b.enabled !== "boolean") throw new RoomError(400, "enabled is true (only the listed sources) or false (the whole knowledge database)");
@@ -75,8 +85,15 @@ export function parseQuestion(b: Record<string, unknown>): string {
 }
 
 // The caller's room on a subject, created on first ask. 201 when it was made now.
-export async function openRoom(db: Db, subject: { kind: "idea" | "session"; id: string }, who: Identity): Promise<{ room: RoomRow; created: boolean }> {
-  if (subject.kind === "idea") {
+export async function openRoom(db: Db, subject: { kind: SubjectKind; id: string }, who: Identity): Promise<{ room: RoomRow; created: boolean }> {
+  if ((NEW_KINDS as readonly string[]).includes(subject.kind)) {
+    try {
+      await checkSubject(db, subject.kind as "document" | "library" | "choice" | "source", subject.id, who);
+    } catch (e) {
+      if (e instanceof SubjectRefused) throw new RoomError(404, e.message);
+      throw e;
+    }
+  } else if (subject.kind === "idea") {
     const own = await db.query<{ id: string }>(`SELECT id::text FROM public.ideas WHERE id = $1::uuid AND owner_sub = $2`, [subject.id, who.sub]);
     if (!own.length) throw new RoomError(404, "no such idea");
   } else {
@@ -134,6 +151,8 @@ export async function history(db: Db, roomId: string, who: Identity): Promise<{ 
 }
 
 export async function setScope(db: Db, roomId: string, scope: { enabled: boolean; sources: string[] }, who: Identity): Promise<RoomRow> {
+  const room = await roomOf(db, roomId, who);
+  if (!SCOPE_KINDS.includes(room.subject_kind)) throw new RoomError(400, "this chat's scope is fixed by what it is about");
   const n = await db.query<{ id: string }>(
     `UPDATE public.workspace_rooms SET scope_enabled = $3, scope_sources = $4::uuid[], actor_sub = $5, updated_at = now()
       WHERE id = $1::uuid AND owner_sub = $2 RETURNING id::text AS id`,
@@ -147,7 +166,8 @@ export async function setScope(db: Db, roomId: string, scope: { enabled: boolean
 export async function appendExchange(
   db: Db, roomId: string, who: Identity, question: string, answer: string, ctx: ContextPassage[], meta: Record<string, unknown>,
 ): Promise<EntryRow[]> {
-  const context = ctx.map((c) => ({ source_id: c.source_id, chunk: c.chunk, held: c.held }));
+  // ids, indexes and kinds only - never the passage text; `kind` / `private` are written only for the new subjects' passages
+  const context = ctx.map((c) => ({ source_id: c.source_id, chunk: c.chunk, held: c.held, ...(c.kind ? { kind: c.kind } : {}), ...(c.private ? { private: true } : {}) }));
   await db.tx(async (t) => {
     const own = await t.query<{ id: string }>(`SELECT id::text FROM public.workspace_rooms WHERE id = $1::uuid AND owner_sub = $2 FOR UPDATE`, [roomId, who.sub]);
     if (!own.length) throw new RoomError(404, "no such room");
