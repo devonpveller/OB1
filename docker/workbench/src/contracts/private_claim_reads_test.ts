@@ -66,6 +66,15 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "not shared", "sever: a DELETE of an edge by id with the claim's synthesis id; the admin acts on the source's own edge"],
   ],
   "contracts/repo/pending_refs.ts": [["c", "filtered", "add: a private-report claim not the caller's answers as a missing claim"]],
+  "contracts/repo/suggestions.ts": [
+    ["c", "filtered", "near-duplicate scan, stored vectors: the newest visible claims, claimVisibleTo(D2 subject; null = fail closed)"],
+    ["c2", "filtered", "near-duplicate scan, stored vectors: the neighbours, claimVisibleTo"],
+    ["c", "filtered", "near-duplicate scan: claims with no stored vector, claimVisibleTo"],
+    ["c2", "filtered", "near-duplicate scan: neighbours of an in-memory vector, claimVisibleTo"],
+    ["c", "not shared", "near-duplicate scan: text of pair members that the four reads above already filtered; the one private flag is claimNotPrivate"],
+    ["c", "filtered", "empty topic: a claim in the topic counts only when visible, claimVisibleTo"],
+    ["c", "filtered", "liveSql: a stored claim subject is served only while visible, claimVisibleTo"],
+  ],
   "contracts/repo/saved.ts": [
     ["c", "filtered", "visible(): may the caller save this claim: claimVisibleTo, the same 404 as a missing claim"],
     ["c", "filtered", "claimViews(): the Saved list shows a claim only to the owner of its private report: claimVisibleTo"],

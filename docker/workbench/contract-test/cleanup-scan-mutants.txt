@@ -1,0 +1,51 @@
+# rwr-cleanup-scan mutants: one per guard or rule. Each is applied to a copy of the tree and must FAIL the tests named.
+# Columns (tab separated): name, file, text to replace, replacement, killed by. UNIT mutants (every row not named lab-*) are run by
+# run-cleanup-scan-mutants.ps1; the LAB mutants (run-cleanup-scan-tests.ps1 -Mutant <name>) are one source file mounted over the lab workbenches.
+# A literal backslash-n in a text column is a newline. An init-*.sql file is changed in a copy of the docker directory.
+write-claims	src/contracts/repo/suggestions.ts	if (!Array.isArray(v) || !v.length) continue;	if (!Array.isArray(v) || !v.length) continue;\n        await db.query(`UPDATE public.claims SET embedding = $2::vector WHERE id = $1::uuid`, [c.id, toVector(v)]);	suggestions_test T1 (a write that is not the suggestions table), T4 (no claim is written)
+delete-write	src/contracts/repo/suggestions.ts	async function resolveMissing(db: Db, who: Caller, kind: Kind, found: string[]): Promise<number> {	async function resolveMissing(db: Db, who: Caller, kind: Kind, found: string[]): Promise<number> {\n  await db.query(`DELETE FROM public.cleanup_suggestions WHERE owner_sub = $1`, [who.sub]);	suggestions_test T1 (a DELETE)
+gate-direct	src/contracts/repo/suggestions.ts	await deps.gateFetch!(s.url);	await fetch(s.url);	suggestions_test T3 (a direct fetch; the gate is not asked)
+embed-skipped	src/contracts/repo/suggestions.ts	v = await deps.privateEmbed(c.text);	v = [1];	suggestions_test T4 (the workbench embedder is not called)
+owner-literal	src/contracts/repo/suggestions.ts	[who.sub, d.kind, d.key, d.state,	["other-person", d.kind, d.key, d.state,	suggestions_test T1 (every row is written with the caller as owner)
+list-no-owner	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()} AND $1::text IS NOT NULL`;	suggestions_test T6 (owner_sub = $1 in every read)
+get-no-owner	src/contracts/repo/suggestions.ts	WHERE x.id::text = $3 AND x.owner_sub = $1 AND x.state = 'open'	WHERE x.id::text = $3 AND $1::text IS NOT NULL AND x.state = 'open'	suggestions_test T6
+no-live-check	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND $2::text IS NOT NULL`;	suggestions_test T6 (a gone or hidden subject drops the row on read)
+no-dismiss-filter	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.owner_sub = $1 AND x.state = 'open' AND $1::text IS NOT NULL AND ${liveSql()}`;	suggestions_test T6 (a dismissed suggestion is left out)
+dedupe-none	src/contracts/repo/suggestions.ts	ON CONFLICT (owner_sub, kind, key) WHERE state IN ('open', 'watching')	ON CONFLICT DO NOTHING	suggestions_test T2 (the upsert on the partial unique index)
+dead-one-fail	src/contracts/logic/suggestions.ts	DEAD_LINK_FAILS = 3;	DEAD_LINK_FAILS = 1;	suggestions_logic_test S4
+no-day-dedupe	src/contracts/logic/suggestions.ts	dayOf(last) === dayOf(nowMs) ? kept : [...kept	false ? kept : [...kept	suggestions_logic_test S4 (one counted check a day)
+no-www-fold	src/contracts/logic/suggestions.ts	u.hostname.toLowerCase().replace(/^www\./, "")	u.hostname.toLowerCase()	suggestions_logic_test S1, S2
+threshold-loose	src/contracts/logic/suggestions.ts	NEAR_DUP_DISTANCE = 0.08;	NEAR_DUP_DISTANCE = 1.5;	suggestions_logic_test S8 (the proposed threshold is a tight one)
+grace-zero	src/contracts/logic/suggestions.ts	GRACE_DAYS = 3;	GRACE_DAYS = 0;	suggestions_logic_test S8
+refusal-is-dead	src/contracts/repo/suggestions.ts	e instanceof GateRefusal && e.status === "error" ?	e instanceof GateRefusal ?	suggestions_test T3b (a refused or withheld page is not a dead link)
+unavailable-silent	src/contracts/repo/suggestions.ts	if (e instanceof GateUnavailable) {	if (false) {	suggestions_test T3b (a gate that is down is named and skipped)
+bar-always	src/contracts/repo/suggestions.ts	if (r.value < r.floor) {	if (true) {	suggestions_test T5 (at the floor proposes nothing)
+night-always	src/contracts/scan_job.ts	return inWindow(now, w) && nightOf(now, w) !== lastNight;	return nightOf(now, w) !== lastNight;	suggestions_test T8 (off hours only)
+night-twice	src/contracts/scan_job.ts	return inWindow(now, w) && nightOf(now, w) !== lastNight;	return inWindow(now, w);	suggestions_test T8 (once a night)
+scan-lock-off	src/contracts/repo/suggestions.ts	if (running.has(sub)) return null;	if (false) return null;	suggestions_test T7 (one scan per person)
+user-only-off	src/middleware/identity.ts	cleanup\/(dismissals|suggestions|scan)|	cleanup\/dismissals|	suggestions_test T9 (a service key reaches none of the routes)
+grant-delete	init-cleanup-suggestions.sql	GRANT SELECT, INSERT, UPDATE ON public.cleanup_suggestions TO ob_workbench;	GRANT SELECT, INSERT, UPDATE, DELETE ON public.cleanup_suggestions TO ob_workbench;	suggestions_test T10
+no-force-rls	init-cleanup-suggestions.sql	ALTER TABLE public.cleanup_suggestions FORCE ROW LEVEL SECURITY;		suggestions_test T10
+unique-any-state	init-cleanup-suggestions.sql	(owner_sub, kind, key) WHERE state IN ('open', 'watching');	(owner_sub, kind, key) WHERE state = 'open';	suggestions_test T10
+lab-foreign-counts	src/contracts/repo/suggestions.ts	WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x), '{}'::jsonb) AS counts	GROUP BY d.kind) x), '{}'::jsonb) AS counts	integration K10 (A is shown B's private document link)
+lab-use-kinds-ignored	src/contracts/repo/suggestions.ts	if (USE_KINDS.some((k) => (cn[k] ?? 0) > 0)) continue;		integration K10 (a source B's document uses is an orphan for B)
+lab-grace-zero	src/contracts/logic/suggestions.ts	GRACE_DAYS = 3;	GRACE_DAYS = 0;	integration K1 (the young orphan and the young empty topic)
+lab-threshold-loose	src/contracts/logic/suggestions.ts	NEAR_DUP_DISTANCE = 0.08;	NEAR_DUP_DISTANCE = 1.5;	integration K1 (the far claim pair)
+lab-hidden-claims	src/contracts/repo/suggestions.ts	const CLAIM_LIVE = (c: string) => `${c}.status = 'active' AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(c)}`;	const CLAIM_LIVE = (c: string) => `${c}.status = 'active'`;	integration K1 / K5 (a claim filed from a hidden synthesis)
+lab-claim-visibility	src/contracts/repo/suggestions.ts	import { claimIdVisibleTo, claimNotPrivate, claimVisibleTo } from "./private_claims.ts";	import { claimIdVisibleTo, claimNotPrivate } from "./private_claims.ts";
+const claimVisibleTo = (_a: string, _b: string) => "true";	integration K5 (another person's private claim)
+lab-live-hidden	src/contracts/repo/suggestions.ts	public.source_lifecycle_state(${s}.retraction_committed_at, ${s}.unlinked_at) = 'active' AND ${s}.content_type <> 'research_synthesis' 	${s}.content_type <> 'research_synthesis' 	integration K5 (the hidden twin joins a duplicate group)
+lab-private-all	src/contracts/repo/suggestions.ts	FROM public.library_private_items p WHERE p.owner_sub = $1 ORDER BY p.created_at DESC, p.id LIMIT $2	FROM public.library_private_items p WHERE $1::text IS NOT NULL ORDER BY p.created_at DESC, p.id LIMIT $2	integration K5 (another person's only-me item)
+lab-topic-page	src/contracts/repo/suggestions.ts	w.slug LIKE 'content/notebooks/'	w.slug LIKE 'content/notebookz/'	integration K1 (a topic with a page is not empty)
+lab-topic-claims	src/contracts/repo/suggestions.ts	NOT EXISTS (SELECT 1 FROM public.claims c WHERE c.thread_id = t.id AND 	NOT EXISTS (SELECT 1 FROM public.claims c WHERE false AND c.thread_id = t.id AND 	integration K1 (a topic with a claim is not empty)
+lab-write-claim	src/contracts/repo/suggestions.ts	if (!Array.isArray(v) || !v.length) continue;	if (!Array.isArray(v) || !v.length) continue;\n        await db.query(`UPDATE public.claims SET embedding = $2::vector WHERE id = $1::uuid`, [c.id, toVector(v)]);	integration K2 (a claim was written), K4
+lab-gate-direct	src/contracts/repo/suggestions.ts	await deps.gateFetch!(s.url);	await fetch(s.url);	integration K1, K3 (the target is reached by the workbench itself)
+lab-embed-shared	src/contracts/routes/suggestions.ts	privateEmbed: deps.privateEmbed ?? null	privateEmbed: deps.embed	integration K4 (the shared fallback key is used)
+lab-owner-literal	src/contracts/repo/suggestions.ts	[who.sub, d.kind, d.key, d.state,	["lab-scan-b-0001", d.kind, d.key, d.state,	integration K1
+lab-list-no-owner	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()} AND $1::text IS NOT NULL`;	integration K5, K7 (another person's rows and totals)
+lab-get-no-owner	src/contracts/repo/suggestions.ts	WHERE x.id::text = $3 AND x.owner_sub = $1 AND x.state = 'open'	WHERE x.id::text = $3 AND $1::text IS NOT NULL AND x.state = 'open'	integration K5 (another person's suggestion by id)
+lab-no-live-check	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND $2::text IS NOT NULL`;	integration K8 (a hidden subject is still served)
+lab-no-dismiss-filter	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.owner_sub = $1 AND x.state = 'open' AND $1::text IS NOT NULL AND ${liveSql()}`;	integration K7 (a dismissed suggestion stays in the list)
+lab-dedupe-none	src/contracts/repo/suggestions.ts	ON CONFLICT (owner_sub, kind, key) WHERE state IN ('open', 'watching')	ON CONFLICT DO NOTHING	integration K1 (the dead link never opens), K6
+lab-user-only-off	src/middleware/identity.ts	cleanup\/(dismissals|suggestions|scan)|	cleanup\/dismissals|	integration K9 (a service key can scan)
+lab-night-always	src/contracts/scan_job.ts	return inWindow(now, w) && nightOf(now, w) !== lastNight;	return nightOf(now, w) !== lastNight;	integration K6 (the out-of-window workbench scans)

@@ -256,7 +256,7 @@ const OPEN = /^\/workbench\/(health|auth\/me)$/;
 // rwr-own-thoughts-search-api: and my own thoughts (contract/own-thoughts/*: a service is nobody's owner)
 // rwr-saved: and the saved items (contract/saved/*: a person's reading list and favourites; a service key has none)
 // rwr-import-batch-api: and the import batches (intake/batch, intake/batches: a batch is a person's own; Open WebUI's inlet adds one link at a time)
-export const USER_ONLY = /^\/workbench\/(documents|workspace|ideas|settings|intake\/batch(es)?|contract\/(flags|private|inlets|cast|uploads|research|documents\/pending-refs|cleanup\/dismissals|own-thoughts|saved|attention)|auth\/(impersonate|users|audit))(\/|$)/;
+export const USER_ONLY = /^\/workbench\/(documents|workspace|ideas|settings|intake\/batch(es)?|contract\/(flags|private|inlets|cast|uploads|research|documents\/pending-refs|cleanup\/(dismissals|suggestions|scan)|own-thoughts|saved|attention)|auth\/(impersonate|users|audit))(\/|$)/;
 // the reads that can carry a research job's original prompt (round 4, F4)
 // rw-p8a1-core round 3 (reviewer RF1): the trail's leads too - an admin may read an ownerless tree's
 // rw-p5a-intake: and the intake panel's reads (and the old /workbench/jobs), whose ownerless jobs an admin who is

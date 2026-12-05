@@ -28,6 +28,10 @@ const FLAG_BY_ID = /\/flags\/\{id\}/;
 // 8. rwr-cleanup: a dismissal by id is a per-user row the fixture does not seed (the caller's own or 404); DELETE
 //    /cleanup/dismissals/{id} is exercised by src/contracts/dismissals_integration_test.ts. List and create are checked here.
 const DISMISSAL_BY_ID = /\/cleanup\/dismissals\/\{id\}/;
+// 8b. rwr-cleanup-scan (slot 802): a suggestion by id is a per-user row the fixture does not seed (the caller's own or 404);
+//    GET /cleanup/suggestions/{id} is exercised by src/contracts/suggestions_integration_test.ts (run-cleanup-scan-tests.ps1). The list and
+//    Scan again are checked here.
+const SUGGESTION_BY_ID = /\/cleanup\/suggestions\/\{id\}/;
 // 10. rwr-saved (slot 791): PATCH and DELETE /saved/{id} act on a saved row by id - a per-user row the fixture does not seed (the
 //    caller's own or 404); src/contracts/saved_integration_test.ts exercises both. The list, favourites-by-topic, of-item and the save are checked here.
 const SAVED_BY_ID = /\/saved\/\{id\}/;
@@ -193,7 +197,7 @@ hooks.beforeEach((transaction, done) => {
     transaction.request.headers['X-Test-Sub'] = 'lab-caster-0001';
   }
   const code = String(transaction.expected && transaction.expected.statusCode);
-  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || SAVED_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || RUN_DOCUMENT.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction) || isSampleSkipped(transaction);
+  transaction.skip = !(/^2\d\d$/.test(code) || code === '501') || NEEDS_RESEARCH.test(String(transaction.name || '')) || CLEANUP_WRITE.test(String(transaction.name || '')) || FLAG_BY_ID.test(String(transaction.name || '')) || PENDING_BY_ID.test(String(transaction.name || '')) || DISMISSAL_BY_ID.test(String(transaction.name || '')) || SUGGESTION_BY_ID.test(String(transaction.name || '')) || SAVED_BY_ID.test(String(transaction.name || '')) || PRIVATE_BY_ID.test(String(transaction.name || '')) || RUN_DOCUMENT.test(String(transaction.name || '')) || isResearchStart(transaction) || isGapSkipped(transaction) || isSampleSkipped(transaction);
   done();
 });
 

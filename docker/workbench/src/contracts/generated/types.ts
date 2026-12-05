@@ -1916,6 +1916,15 @@ export type SavedView = {
   private: boolean;
 };
 
+export type ScanResult = {
+  scanned_at: string;
+  created: Record<string, number>;
+  kept: number;
+  resolved: number;
+  watching: number;
+  skipped: Array<string>;
+};
+
 export type Search = {
   query: string;
   kinds: Array<string>;
@@ -2127,6 +2136,31 @@ export type SteerResult = {
     steer_kind: string;
   };
   card: SessionCard;
+};
+
+export type Suggestion = {
+  id: string;
+  kind: string; /** registry: suggestion_kinds */
+  key: string;
+  state: string; /** registry: suggestion_states */
+  subjects: Array<SuggestionSubject>;
+  has_private: boolean;
+  preview: Record<string, unknown>;
+  dependence: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
+export type SuggestionSubject = {
+  kind: string;
+  id: string;
+};
+
+export type Suggestions = {
+  suggestions: Array<Suggestion>;
+  total: number;
+  by_kind: Record<string, number>;
 };
 
 export type SuppressRequest = {
