@@ -571,7 +571,6 @@ try {
     @{ re = '^/workbench/research(/preview)?$' },  # rwr-research-start-api (isResearchStart in dredd-hooks.js)
     @{ re = '/saved/\{id\}$' },  # rwr-saved: PATCH and DELETE /saved/{id} (SAVED_BY_ID in dredd-hooks.js)
     @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
-    @{ re = '/saved/\{id\}' },  # rwr-saved: PATCH and DELETE /saved/{id} (SAVED_BY_ID in dredd-hooks.js, the same unanchored pattern)
     @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
   )
   $expected = 0; $hookSkipped = 0
