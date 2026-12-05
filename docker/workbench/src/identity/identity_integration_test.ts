@@ -460,6 +460,30 @@ Deno.test({ name: "C3 an admin impersonates only after a reason; subject = the u
   assertEquals((await sql<{ r: string }>(`SELECT reason AS r FROM public.admin_audit WHERE action = 'impersonate.start' AND session_ref = $1`, [sessionRef]))[0].r, reason);
 } });
 
+Deno.test({ name: "C3b (rw-claim-actas-trail, F-R3-1) create document is refused while impersonating: 403, audited with its reason, no document, the idea not promoted; the owner's own seed is unchanged", ...opts, fn: async () => {
+  const al = new Browser();
+  await al.signIn("alice");
+  const cap = await al.req("POST", "/workbench/ideas", { title: `act-as seed ${crypto.randomUUID().slice(0, 6)}`, summary: "an idea to seed" });
+  assertEquals(cap.status, 201, cap.text);
+  const idea = cap.json.idea_id as string;
+  const ad = new Browser();
+  await ad.signIn("admin");
+  const reason = `support ticket ${crypto.randomUUID().slice(0, 6)}: seeding alice's idea`;
+  assertEquals((await ad.req("POST", "/workbench/auth/impersonate", { sub: sub("alice"), reason })).status, 200);
+  const seed = await ad.req("POST", "/workbench/documents/seed", { idea_id: idea });
+  assertEquals(seed.status, 403, seed.text);
+  assert(!seed.text.includes(idea), "the refusal does not echo the idea");
+  await ad.req("POST", "/workbench/auth/impersonate/end", {});
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.user_document_listings WHERE refinery_id = $1`, [idea]))[0].n, 0, "no document was made");
+  assertEquals((await sql<{ s: string }>(`SELECT status AS s FROM public.ideas WHERE id = $1`, [idea]))[0].s !== "promoted", true, "the idea is not promoted");
+  const refused = await sql<{ route: string; reason: string }>(
+    `SELECT route, reason FROM public.admin_audit WHERE action = 'request' AND actor_sub = $1 AND subject_sub = $2 AND route = '/workbench/documents/seed' AND reason LIKE 'refused:%'`, [sub("admin"), sub("alice")]);
+  assert(refused.length >= 1, "the refusal and its reason are in admin_audit");
+  // the owner's own seed still works
+  const own = await al.req("POST", "/workbench/documents/seed", { idea_id: idea });
+  assertEquals(own.status, 201, own.text);
+} });
+
 // ── C2: the Open WebUI hand-off and service identities (the real research service) ────────────
 async function submit(key: string, body: Record<string, unknown>) {
   const r = await fetch(`${RS}/research`, { method: "POST", headers: { "content-type": "application/json", "x-brain-key": key }, body: JSON.stringify(body) });
