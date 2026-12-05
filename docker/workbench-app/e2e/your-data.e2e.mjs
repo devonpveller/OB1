@@ -87,8 +87,8 @@ ok(await waitFor(`document.querySelectorAll('[data-testid=export-row]').length =
 let j = await jobs();
 ok(j.length === 1 && j[0].owner === "u-alice" && j[0].scope === "private" && j[0].format === "markdown_json", `alice's export with the chosen scope: ${JSON.stringify(j.map((x) => [x.owner, x.scope, x.format]))}`);
 ok((await ev(`document.querySelector('[data-testid=yourdata-make-btn]').disabled`)) === true, "one at a time: the button is off while one is being made");
-const posts = (await stub("/__log")).filter((x) => x.method === "POST" && x.url.includes("/data-exports"));
-ok(posts.length === 1 && posts.every((x) => x.keyOk), "exactly one ask, through the door with its key");
+const askLog = (await stub("/__log")).filter((x) => x.method === "POST" && x.url.includes("/data-exports"));
+ok(askLog.length === 1 && askLog.every((x) => x.keyOk), "exactly one ask, through the door with its key");
 await advance(); await advance();
 ok(await waitFor(`document.querySelector('[data-testid=export-row]')?.getAttribute('data-state')==='ready'`, 12000), "the page notices by itself when it is ready");
 ok((await count(T2("export-download"))) === 1, "a download link appears only now");

@@ -37,6 +37,7 @@ http.createServer((req, res) => {
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
+    if (p === "/workbench/settings") return json({ admin: false, settings: [] }); // the shell reads the account's keys (appearance): none stored
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
