@@ -512,7 +512,7 @@ Deno.test({ name: "F7: B reads none of A's score, factors, reason or item - by i
   }
   assertEquals((await call("POST", `/workbench/intake/batches/${r.json.id}/items/1/rescore`, { as: B, body: { reason: "x" } })).text,
     (await call("POST", `/workbench/intake/batches/${crypto.randomUUID()}/items/1/rescore`, { as: B, body: { reason: "x" } })).text, "a foreign item answers as a missing one (same body)");
-  for (const t of ["sources", "source_chunks", "held_sources", "thoughts", "wiki_pages"]) {
+  for (const t of "sources source_chunks held_sources thoughts wiki_pages".split(" ")) {
     const has = await sql(`SELECT to_regclass('public.${t}') IS NOT NULL AS ok`);
     if (has[0].ok) for (const c of ["content", "title", "body"]) {
       const col = await sql(`SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, [t, c]);
