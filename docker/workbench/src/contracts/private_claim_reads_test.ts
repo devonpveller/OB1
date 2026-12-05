@@ -62,6 +62,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
   "contracts/repo/source_reader.ts": [["c", "filtered", "sourceReader shared branch: claimVisibleTo(D2-eligible owner)"]],
   "contracts/repo/research_runs.ts": [["c", "filtered", "runDetail: the text of a claim a run node reused, claimNotPrivate (a private-report claim stays in public.claims; never shown here)"]],
   "contracts/repo/sources.ts": [
+    ["hc", "not shared", "quality() (D1, round 8): an existence test that blanks a corroboration line whose claim was filed from a hidden synthesis; returns no text"],
     ["lc", "filtered", "quality(): scoped corroboration line"],
     ["cl", "filtered", "quality(): co-grounds claim text"],
     ["cl", "filtered", "quality(): contradicted claim text"],
