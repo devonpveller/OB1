@@ -8,9 +8,10 @@ import type { Db } from "./db.ts";
 import {
   clearHistory, getAttention, markUntracked, purgeOlderThan, recordEvents, RETENTION_WEEKS, setAttentionState, unmarkUntracked,
 } from "./repo/attention.ts";
-import { AttentionEvents, AttentionClear, AttentionStateSet, NOTICE } from "./schemas/attention.ts";
+import { AttentionEvents, AttentionClear, AttentionStateSet, AttentionTopicSet, NOTICE } from "./schemas/attention.ts";
 import { unavailableScorer } from "./logic/reopen.ts";
-import { USER_ONLY } from "../middleware/identity.ts";
+import { findAttentionReaders } from "./attention_scan.ts";
+import { USER_ONLY, userTokenRoute } from "../middleware/identity.ts";
 import type { Identity } from "../middleware/identity.ts";
 
 const A: Identity = { sub: "user-a", actor: "user-a", name: "A", key: "user-a" };
@@ -163,8 +164,8 @@ Deno.test("A9: the contract document carries the routes, kinds and states are re
   // deno-lint-ignore no-explicit-any
   const doc = openApiDocument(app) as any;
   const P = "/workbench/contract/attention";
-  const ops = [doc.paths[P].get, doc.paths[`${P}/state`].put, doc.paths[`${P}/events`].post, doc.paths[`${P}/untracked/{topic}`].put,
-    doc.paths[`${P}/untracked/{topic}`].delete, doc.paths[`${P}/history/clear`].post];
+  const ops = [doc.paths[P].get, doc.paths[`${P}/state`].put, doc.paths[`${P}/events`].post, doc.paths[`${P}/untracked`].put,
+    doc.paths[`${P}/untracked`].delete, doc.paths[`${P}/history/clear`].post];
   for (const o of ops) assert(o && !o["x-mcp-tool"], "attention is never on the shared MCP surface");
   assertEquals(doc.components.schemas.AttentionEvent.properties.kind["x-registry"], "attention_kinds");
   assertEquals(doc.components.schemas.AttentionStateSet.properties.state["x-registry"], "attention_states");
@@ -174,27 +175,43 @@ Deno.test("A9: the contract document carries the routes, kinds and states are re
 
 Deno.test("A10: the attention routes are user-only: a service key reaches none of them", () => {
   for (const p of ["/workbench/contract/attention", "/workbench/contract/attention/state", "/workbench/contract/attention/events",
-    "/workbench/contract/attention/untracked/rust", "/workbench/contract/attention/history/clear"]) assert(USER_ONLY.test(p), p);
+    "/workbench/contract/attention/untracked", "/workbench/contract/attention/history/clear"]) assert(USER_ONLY.test(p), p);
   assertEquals(USER_ONLY.test("/workbench/contract/attentions"), false);
 });
 
-Deno.test("A11: no model-call code reads the attention tables (static check over the source tree)", async () => {
-  const hits: string[] = [];
-  const root = new URL("../", import.meta.url);
-  async function walk(dir: URL) {
-    for await (const e of Deno.readDir(dir)) {
-      const u = new URL(e.name + (e.isDirectory ? "/" : ""), dir);
-      if (e.isDirectory) await walk(u);
-      else if (e.name.endsWith(".ts") && !e.name.endsWith("_test.ts")) {
-        const t = await Deno.readTextFile(u);
-        if (/attention_(events|prefs|untracked)/.test(t)) hits.push(u.pathname.split("/src/")[1]);
-      }
-    }
-  }
-  await walk(root);
-  assertEquals(hits.sort(), ["contracts/repo/attention.ts"], "only the attention repository names the tables");
+Deno.test("A11: no model-call code reads the attention tables (static check over ALL of OB1 where the tree is present, else src)", async () => {
+  // R5: the whole OB1 tree (docker/, integrations/, recipes/, ...), not only workbench/src. Inside the image build the tree is
+  // not in the context, so only src is walked there; the lab and the worktree run walk everything.
+  const ob1 = new URL("../../../../", import.meta.url);
+  let whole = false;
+  try {
+    whole = (await Deno.stat(new URL("docker/docker-compose.yml", ob1))).isFile;
+  } catch { /* image build: no OB1 tree */ }
+  const hits = whole ? await findAttentionReaders(ob1) : (await findAttentionReaders(new URL("../", import.meta.url))).map((h) => "docker/workbench/src/" + h);
+  assertEquals(hits, ["docker/workbench/src/contracts/repo/attention.ts"], "only the attention repository names the tables");
   const repo = await Deno.readTextFile(new URL("./repo/attention.ts", import.meta.url));
   assert(!/\b(fetch|embed|chat|litellm|completion|prompt)\b/i.test(repo.replace(/\/\/.*$/gm, "")), "the repository calls no model and no network");
+});
+
+Deno.test("A11b: the scan finds a planted reader in ANOTHER OB1 service, and skips tests and labs (R5)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (const [p, body] of [
+      ["docker/workbench/src/contracts/repo/attention.ts", "SELECT 1 FROM public.attention_events"],
+      ["docker/other-service/src/reader.ts", "await rest('/attention_events?select=topic')"],
+      ["integrations/x/read.py", "cur.execute('select * from attention_prefs')"],
+      ["docker/other-service/src/reader_test.ts", "attention_events"],
+      ["docker/workbench/contract-test/attention-mutants/M1.ts", "attention_events"],
+      ["docker/workbench-app/test/a.test.tsx", "attention_events"],
+    ] as const) {
+      await Deno.mkdir(dir + "/" + p.slice(0, p.lastIndexOf("/")), { recursive: true });
+      await Deno.writeTextFile(dir + "/" + p, body);
+    }
+    const hits = await findAttentionReaders(new URL("file:///" + dir.replaceAll("\\", "/") + "/"));
+    assertEquals(hits, ["docker/other-service/src/reader.ts", "docker/workbench/src/contracts/repo/attention.ts", "integrations/x/read.py"]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("A12: migration files: slot 792 is mounted once, the revert undoes what the forward adds, no free-text column", async () => {
@@ -225,4 +242,32 @@ Deno.test("A12: migration files: slot 792 is mounted once, the revert undoes wha
   assertEquals([...fwd.matchAll(/\('attention_kinds', '([a-z_]+)'/g)].map((m) => m[1]).sort(), ["cite", "discuss", "minutes", "open", "research", "save", "search"]);
   assert(!/(ALTER|CREATE (OR REPLACE )?TRIGGER|UPDATE) .*public\.(sources|claims|tombstones|reference_records)/i.test(fwd), "no shared table is touched");
   assert(/ok/.test(chk) && !/\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b/.test(chk.replace(/^--.*$/gm, "").replace(/'[^']*'/g, "")), "the check is read-only");
+});
+
+Deno.test("A13 (R2): the don't-track topic travels in a strict body, never the path; the old path routes are gone", () => {
+  const noDb: Db = { query: () => Promise.reject(new Error("no db")), tx: () => Promise.reject(new Error("no db")) };
+  const app = createContractApp({
+    db: noDb, registry: new RegistryReader(noDb), scorer: unavailableScorer, embed: () => Promise.reject(new Error("x")),
+    chunk: () => [], mountsRoot: "/m", streamPollMs: 1000, log: () => {},
+  });
+  // deno-lint-ignore no-explicit-any
+  const doc = openApiDocument(app) as any;
+  const P = "/workbench/contract/attention";
+  assertEquals(Object.keys(doc.paths).filter((k) => k.startsWith(`${P}/untracked`)), [`${P}/untracked`], "no path parameter route is left");
+  for (const m of ["put", "delete"]) {
+    const o = doc.paths[`${P}/untracked`][m];
+    assert(o, m);
+    assert(!(o.parameters ?? []).some((p: { in: string }) => p.in === "path"), "no path parameter");
+    assertEquals(o.requestBody.content["application/json"].schema.$ref, "#/components/schemas/AttentionTopicSet");
+  }
+  assertEquals(doc.components.schemas.AttentionTopicSet.additionalProperties, false);
+  assertEquals(Object.keys(doc.components.schemas.AttentionTopicSet.properties), ["topic"]);
+  assertEquals(AttentionTopicSet.safeParse({ topic: "gossip" }).success, true);
+  for (const bad of [{}, { topic: "Has Space" }, { topic: "x".repeat(81) }, { topic: "gossip", owner_sub: "b" }, { topic: "gossip", user: "b" }, { topic: 5 }]) {
+    assertEquals(AttentionTopicSet.safeParse(bad).success, false, JSON.stringify(bad));
+  }
+});
+
+Deno.test("A14 (R2): the notice says the don't-track list holds the topic references the person chose", () => {
+  assert(/don't-track list/.test(NOTICE.untracked) && /topic references you chose/.test(NOTICE.untracked));
 });

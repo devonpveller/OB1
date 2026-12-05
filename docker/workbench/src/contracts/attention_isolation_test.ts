@@ -45,7 +45,7 @@ t("P1 two identities: every route as B shows nothing of A's (state, asked, rows,
   assertEquals((await call(A, "PUT", `${AT}/state`, { state: "on" })).status, 200);
   const rec = await call(A, "POST", `${AT}/events`, { events: Array.from({ length: 40 }, (_, i) => ({ topic: MA, kind: i % 2 ? "open" : "minutes", count: 3 })) });
   assertEquals(rec.json, { recorded: 40 });
-  assertEquals((await call(A, "PUT", `${AT}/untracked/${UA}`)).status, 200);
+  assertEquals((await call(A, "PUT", `${AT}/untracked`, { topic: `${UA}` })).status, 200);
   const aView = await call(A, "GET", AT);
   assertEquals([aView.json.state, aView.json.asked, aView.json.rows, aView.json.untracked], ["on", true, 40, [UA]]);
   const C = `att-c-${rnd()}`;
@@ -68,13 +68,13 @@ t("P1 two identities: every route as B shows nothing of A's (state, asked, rows,
   assertEquals(JSON.parse(bOut[3]).rows, 0);
   assertEquals(await rows(A), 40, "A's rows untouched by B's clear");
   // B names A's untracked topic: DELETE (track again) of A's topic and of a never-used topic answer the same shape
-  const dA = await call(B, "DELETE", `${AT}/untracked/${UA}`);
+  const dA = await call(B, "DELETE", `${AT}/untracked`, { topic: `${UA}` });
   const ghost = `attghost${rnd()}`;
-  const dG = await call(B, "DELETE", `${AT}/untracked/${ghost}`);
+  const dG = await call(B, "DELETE", `${AT}/untracked`, { topic: `${ghost}` });
   assertEquals([dA.status, dA.text.replace(UA, "<t>")], [dG.status, dG.text.replace(ghost, "<t>")], "another person's row answers as a missing one");
   assertEquals((await call(A, "GET", AT)).json.untracked, [UA], "B cannot untick A's don't-track topic");
-  const pA = await call(B, "PUT", `${AT}/untracked/${UA}`);
-  const pG = await call(B, "PUT", `${AT}/untracked/${ghost}x`);
+  const pA = await call(B, "PUT", `${AT}/untracked`, { topic: `${UA}` });
+  const pG = await call(B, "PUT", `${AT}/untracked`, { topic: `${ghost}x` });
   assertEquals([pA.status, pA.text.replace(UA, "<t>")], [pG.status, pG.text.replace(`${ghost}x`, "<t>")]);
   // A's list did not gain B's, B's list holds only B's
   assertEquals((await call(A, "GET", AT)).json.untracked, [UA]);
@@ -87,7 +87,7 @@ t("P2 error bodies: the same bad request as A and as B answers byte-identically 
     ["POST", `${AT}/history/clear`, { confirm: "Clear History" }], ["POST", `${AT}/history/clear`, { confirm: "clear history", sub: A }],
     ["POST", `${AT}/events`, { events: [{ topic: MA, kind: "keystroke" }] }], ["POST", `${AT}/events`, { events: [{ topic: "Has Spaces", kind: "open" }] }],
     ["POST", `${AT}/events`, { events: [{ topic: MA, kind: "open", owner_sub: A }] }], ["PUT", `${AT}/state`, { state: "on", owner_sub: A }],
-    ["PUT", `${AT}/state`, { state: "secret-state" }], ["PUT", `${AT}/untracked/Has%20Space`, undefined], ["PUT", `${AT}/untracked/${"a".repeat(81)}`, undefined],
+    ["PUT", `${AT}/state`, { state: "secret-state" }], ["PUT", `${AT}/untracked`, { topic: `Has%20Space` }], ["PUT", `${AT}/untracked`, { topic: `${"a".repeat(81)}` }],
     ["POST", `${AT}/events`, "{not json"], ["PATCH", AT, {}], ["GET", `${AT}/events`, undefined], ["GET", `${AT}/untracked/${UA}`, undefined],
   ];
   for (const [m, p, b] of bads) {
@@ -106,7 +106,7 @@ t("P3 the service identity: every attention route is 403, the same body, writes 
   const before = await sql<{ n: number }>(`SELECT (SELECT count(*) FROM public.attention_events) + (SELECT count(*) FROM public.attention_prefs) + (SELECT count(*) FROM public.attention_untracked) AS n`);
   const seen = new Set<string>();
   for (const [m, p, b] of [["GET", AT, undefined], ["PUT", `${AT}/state`, { state: "on" }], ["POST", `${AT}/events`, { events: [{ topic: MA, kind: "open" }] }],
-    ["PUT", `${AT}/untracked/${MA}`, undefined], ["DELETE", `${AT}/untracked/${UA}`, undefined], ["POST", `${AT}/history/clear`, { confirm: "clear history" }]] as [string, string, unknown][]) {
+    ["PUT", `${AT}/untracked`, { topic: `${MA}` }], ["DELETE", `${AT}/untracked`, { topic: `${UA}` }], ["POST", `${AT}/history/clear`, { confirm: "clear history" }]] as [string, string, unknown][]) {
     for (const hdr of [{ "x-brain-key": SVC }, { "x-brain-key": SVC, "X-Test-Sub": A }] as Record<string, string>[]) {
       const r = await raw(BASE, hdr, m, p, b);
       assertEquals(r.status, 403, `service ${m} ${p}: ${r.text}`);
@@ -149,6 +149,7 @@ t("P5 opt-in words, asked once, off is not on: switching off then on; 'off' writ
   assert(/text/.test(n.never_kept) && /typed/.test(n.never_kept) && /private/.test(n.never_kept));
   assert(/Insights/.test(n.used_for) && /suggestions/.test(n.used_for));
   assert(/no model/.test(n.private) && /this server/.test(n.private));
+  assert(/don't-track list/.test(n.untracked) && /topic references you chose/.test(n.untracked), "the notice says what the don't-track list holds (R2)");
   assertEquals((await call(D, "PUT", `${AT}/state`, { state: "off" })).json.asked, true);
   assertEquals((await call(D, "POST", `${AT}/events`, { events: [{ topic: MA, kind: "open" }] })).json, { recorded: 0 });
   assertEquals(await rows(D), 0);
@@ -163,13 +164,22 @@ t("P5 opt-in words, asked once, off is not on: switching off then on; 'off' writ
   assertEquals((await call(D, "GET", AT)).json.state, "on", "Clear keeps the switch");
 });
 
-t("P6 path oddities on untracked/{topic}: dot-segments, encoded slash, unicode, NUL, upper case are refused 4xx (never 500) and write nothing", async () => {
+t("P6 topic oddities in the untracked body (R2: the topic is never in the path): dot-segments, slash, unicode, NUL, upper case, a user field are refused 4xx (never 500) and write nothing; the old path routes are gone (404)", async () => {
   const n0 = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.attention_untracked WHERE owner_sub = $1`, [A]))[0].n;
-  for (const p of ["..", "%2e%2e", "a%2Fb", "%C3%A9t%C3%A9", "a%00b", "UPPER", "-lead", "%20", ""]) {
+  for (const p of ["..", "../x", "a/b", "été", "a b", "UPPER", "-lead", " ", "", "a".repeat(81)]) {
     for (const m of ["PUT", "DELETE"]) {
-      const r = await call(A, m, `${AT}/untracked/${p}`);
-      assert(r.status >= 400 && r.status < 500, `${m} untracked/${p} -> ${r.status} ${r.text.slice(0, 120)}`);
+      const r = await call(A, m, `${AT}/untracked`, { topic: p });
+      assert(r.status >= 400 && r.status < 500, `${m} untracked {topic:${JSON.stringify(p)}} -> ${r.status} ${r.text.slice(0, 120)}`);
     }
+  }
+  for (const m of ["PUT", "DELETE"]) {
+    for (const b of [undefined, {}, { topic: "ok-topic", owner_sub: B }, { topic: 5 }, { topics: ["x"] }]) {
+      const r = await call(A, m, `${AT}/untracked`, b);
+      assert(r.status >= 400 && r.status < 500, `${m} untracked ${JSON.stringify(b)} -> ${r.status}`);
+    }
+    // the old path forms no longer exist
+    const old = await call(A, m, `${AT}/untracked/${MA}`);
+    assertEquals(old.status, 404, `${m} untracked/{topic} is gone: ${old.text.slice(0, 120)}`);
   }
   assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.attention_untracked WHERE owner_sub = $1`, [A]))[0].n, n0);
 });
@@ -210,7 +220,7 @@ t("P8 admin (not impersonating) reads only the admin's own attention; the intern
   assertEquals((await fa("alice", "PUT", `${AT}/state`, { state: "on" })).status, 200);
   const mk = `attfa${rnd()}`;
   assertEquals((await fa("alice", "POST", `${AT}/events`, { events: [{ topic: mk, kind: "open" }, { topic: mk, kind: "save" }] })).json, { recorded: 2 });
-  assertEquals((await fa("alice", "PUT", `${AT}/untracked/${mk}u`)).status, 200);
+  assertEquals((await fa("alice", "PUT", `${AT}/untracked`, { topic: `${mk}u` })).status, 200);
   const ad = await fa("admin", "GET", AT);
   assertEquals(ad.status, 200);
   assertEquals([ad.json.state, ad.json.rows, ad.json.untracked], ["off", 0, []]);
@@ -242,6 +252,9 @@ t("P9 act-as: an admin impersonating alice sees alice's attention and every such
   assertEquals([g.status, g.json.rows], [200, 2], g.text);
   const pz = await fa("admin", "PUT", `${AT}/state`, { state: "paused" });
   assertEquals(pz.json.state, "paused");
+  const ut = `attfa${rnd()}u`; // R2: a don't-track topic set while acting as alice travels in the body, so the audit route holds none
+  assertEquals((await fa("admin", "PUT", `${AT}/untracked`, { topic: ut })).status, 200);
+  assertEquals((await fa("admin", "DELETE", `${AT}/untracked`, { topic: ut })).status, 200);
   const cl = await fa("admin", "POST", `${AT}/history/clear`, { confirm: "clear history" });
   assertEquals(cl.json, { deleted: 2 });
   const end = await fa("admin", "POST", "/workbench/auth/impersonate/end", {});
@@ -249,10 +262,11 @@ t("P9 act-as: an admin impersonating alice sees alice's attention and every such
   const aud = await sql<{ method: string; route: string; actor_sub: string; subject_sub: string }>(
     `SELECT method, route, actor_sub, subject_sub FROM public.admin_audit WHERE action = 'request' AND session_ref = $1 ORDER BY id`, [ref]);
   const att = aud.filter((r) => r.route.includes("/attention"));
-  assertEquals(att.map((r) => `${r.method} ${r.route}`), [`GET ${AT}`, `PUT ${AT}/state`, `POST ${AT}/history/clear`], JSON.stringify(aud));
+  assertEquals(att.map((r) => `${r.method} ${r.route}`), [`GET ${AT}`, `PUT ${AT}/state`, `PUT ${AT}/untracked`, `DELETE ${AT}/untracked`, `POST ${AT}/history/clear`], JSON.stringify(aud));
   assert(att.every((r) => r.actor_sub === admin && r.subject_sub === alice));
   // the audit row holds the route and reason, never event data
   const txt = JSON.stringify(await sql(`SELECT * FROM public.admin_audit WHERE session_ref = $1`, [ref]), (_k, v) => typeof v === "bigint" ? String(v) : v);
-  assert(!/attfa[0-9a-f]{10}/.test(txt), "no event topic in the audit log");
+  assert(!/attfa[0-9a-f]{10}/.test(txt), "no event topic and no don't-track topic in the audit log (R2)");
+  assert(!txt.includes(ut), "the don't-track topic is in no audit row");
   assertEquals((await fa("alice", "GET", AT)).json.state, "paused", "the act-as write landed on alice's own row");
 }, true);
