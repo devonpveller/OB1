@@ -1,0 +1,132 @@
+// What the Review screen reads and writes (rwr-doc-review). Every call goes through lib/api.ts (the one door); this file never names a
+// user, never sends a user field, and keeps nothing in the browser (no storage, no cache, no title). The routes are the workbench's own
+// (routes/documents_changes.ts); the server decides whose change a row is, and another person's change, a missing one and a malformed id
+// answer the same 404, so this file turns every such answer into ONE fixed sentence and the page cannot tell them apart either.
+//   GET  documents/changes?path=&state=all&limit=   { path, counts: {open, merged, discarded}, total, changes: [summary] }
+//   GET  documents/changes/:id                      the summary + parts_list + overlap_with + merge { can_merge, blockers, cites_to_place }
+//   POST documents/changes/:id/decide { part_id, decision?, comment? } | { all: accepted | rejected }   -> the change again
+//   POST documents/changes/:id/merge                { version, applied, cites_to_place, cites_queued, change }
+//   POST documents/changes/:id/discard              -> the change again (state discarded, kept readable)
+import { api, ApiError } from "../../lib/api";
+
+export const COMMENT_MAX = 2000;       // the server's limit on a comment (characters)
+export const LIST_LIMIT = 200;         // the server's maximum page of changes
+export const NO_CHANGE = "There is no such change."; // one sentence for "missing", "malformed" and "someone else's"
+
+export type Decision = "undecided" | "accepted" | "rejected" | "sent_back";
+export type State = "open" | "merged" | "discarded";
+export type Origin = { kind: string; ref: string; cls: "local" | "cloud" | "" };
+export type Counts = { total: number; accepted: number; rejected: number; sent_back: number; undecided: number; undecided_without_comment: number };
+export type Summary = {
+  id: string; title: string; origin: Origin; state: State; base: number | null; recheckedAgainst: number | null; movedOn: boolean;
+  parts: Counts; overlaps: number; createdAt: string; mergedVersion: number | null;
+};
+export type Part = {
+  id: string; index: number; line: number; decision: Decision; comment: string; oldText: string; newText: string; before: string; after: string;
+  fit: "fits" | "no_longer_fits" | null;
+};
+export type Overlap = { changeId: string; title: string; partIds: string[] };
+export type Change = Summary & { partsList: Part[]; overlapWith: Overlap[]; canMerge: boolean; blockers: string[]; citesToPlace: number };
+export type Listing = { counts: { open: number; merged: number; discarded: number }; changes: Summary[] };
+export type Merged = { version: number; applied: number; citesToPlace: number; change: Change };
+
+const UNEXPECTED = "unexpected answer";
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
+const num = (x: unknown) => (Number.isInteger(x) ? (x as number) : null);
+const DECISIONS: Decision[] = ["undecided", "accepted", "rejected", "sent_back"];
+
+function counts(c: any): Counts {
+  if (!isObj(c)) throw new Error(UNEXPECTED);
+  const g = (k: string) => (Number.isInteger(c[k]) && c[k] >= 0 ? (c[k] as number) : (() => { throw new Error(UNEXPECTED); })());
+  return { total: g("total"), accepted: g("accepted"), rejected: g("rejected"), sent_back: g("sent_back"), undecided: g("undecided"), undecided_without_comment: g("undecided_without_comment") };
+}
+
+export function summaryOf(d: any): Summary {
+  if (!isObj(d) || typeof d.id !== "string" || typeof d.title !== "string" || !["open", "merged", "discarded"].includes(d.state)) throw new Error(UNEXPECTED);
+  const o = isObj(d.origin) ? d.origin : {};
+  return {
+    id: d.id, title: d.title, state: d.state,
+    origin: { kind: typeof o.kind === "string" ? o.kind : "", ref: typeof o.ref === "string" ? o.ref : "", cls: o.class === "cloud" ? "cloud" : o.class === "local" ? "local" : "" },
+    base: num(d.base_version), recheckedAgainst: num(d.re_checked_against), movedOn: d.document_moved_on === true,
+    parts: counts(d.parts), overlaps: num(d.overlaps) ?? 0, createdAt: typeof d.created_at === "string" ? d.created_at : "", mergedVersion: num(d.merged_version),
+  };
+}
+
+export function changeOf(d: any): Change {
+  const s = summaryOf(d);
+  if (!Array.isArray(d.parts_list) || !isObj(d.merge) || !Array.isArray(d.merge.blockers)) throw new Error(UNEXPECTED);
+  const partsList: Part[] = d.parts_list.map((p: any) => {
+    if (!isObj(p) || typeof p.id !== "string" || !DECISIONS.includes(p.decision) || typeof p.old_text !== "string" || typeof p.new_text !== "string") throw new Error(UNEXPECTED);
+    return {
+      id: p.id, index: num(p.index) ?? 0, line: num(p.line) ?? 1, decision: p.decision, comment: typeof p.comment === "string" ? p.comment : "",
+      oldText: p.old_text, newText: p.new_text, before: typeof p.context_before === "string" ? p.context_before : "", after: typeof p.context_after === "string" ? p.context_after : "",
+      fit: p.fit === "fits" || p.fit === "no_longer_fits" ? p.fit : null,
+    };
+  });
+  const overlapWith: Overlap[] = (Array.isArray(d.overlap_with) ? d.overlap_with : []).filter((o: any) => isObj(o) && typeof o.change_id === "string")
+    .map((o: any) => ({ changeId: o.change_id, title: typeof o.title === "string" ? o.title : "", partIds: Array.isArray(o.part_ids) ? o.part_ids.filter((x: unknown) => typeof x === "string") : [] }));
+  return { ...s, partsList, overlapWith, canMerge: d.merge.can_merge === true, blockers: d.merge.blockers.filter((b: unknown) => typeof b === "string"), citesToPlace: num(d.merge.cites_to_place) ?? 0 };
+}
+
+export async function readChanges(path: string): Promise<Listing> {
+  const { data } = await api<any>("GET", `/workbench/documents/changes?path=${encodeURIComponent(path)}&state=all&limit=${LIST_LIMIT}`);
+  if (!isObj(data) || !Array.isArray(data.changes) || !isObj(data.counts)) throw new Error(UNEXPECTED);
+  const c = data.counts;
+  return { counts: { open: num(c.open) ?? 0, merged: num(c.merged) ?? 0, discarded: num(c.discarded) ?? 0 }, changes: data.changes.map(summaryOf) };
+}
+
+const url = (id: string, verb = "") => `/workbench/documents/changes/${encodeURIComponent(id)}${verb}`;
+export async function readChange(id: string): Promise<Change> {
+  const { data } = await api<any>("GET", url(id));
+  return changeOf(data);
+}
+export async function decidePart(id: string, partId: string, what: { decision?: Decision; comment?: string }): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/decide"), { part_id: partId, ...what });
+  return changeOf(data);
+}
+export async function decideAll(id: string, all: "accepted" | "rejected"): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/decide"), { all });
+  return changeOf(data);
+}
+export async function mergeChange(id: string): Promise<Merged> {
+  const { data } = await api<any>("POST", url(id, "/merge"));
+  if (!isObj(data) || !Number.isInteger(data.version)) throw new Error(UNEXPECTED);
+  return { version: data.version, applied: num(data.applied) ?? 0, citesToPlace: num(data.cites_to_place) ?? 0, change: changeOf(data.change) };
+}
+export async function discardChange(id: string): Promise<Change> {
+  const { data } = await api<any>("POST", url(id, "/discard"));
+  return changeOf(data);
+}
+
+// A failure the person can read. A 404 (missing, malformed, someone else's, an unknown part) is always the one fixed sentence; any other
+// 4xx shows the server's own short reason (it never echoes the caller's input); anything else says nothing was changed.
+export function reviewProblem(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    if (e.status === 404) return NO_CHANGE;
+    if (e.status >= 400 && e.status < 500 && e.message && e.message.length < 300) return e.message;
+  }
+  return fallback;
+}
+
+// ── in words ──
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const ORIGIN_WORDS: Record<string, string> = { chat: "a chat", research: "a research run", refine: "Refine" };
+export function originText(o: Origin): string {
+  const what = ORIGIN_WORDS[o.kind] ?? "another tool";
+  const how = o.cls === "cloud" ? "made with a cloud model" : o.cls === "local" ? "made on this machine" : "";
+  return `Proposed by ${what}${how ? `, ${how}` : ""}.`;
+}
+// "2 accepted, 1 rejected, 1 sent back, 3 undecided (1 of them with a comment)"
+export function summaryText(k: Counts): string {
+  const bits: string[] = [];
+  if (k.accepted) bits.push(`${k.accepted} accepted`);
+  if (k.rejected) bits.push(`${k.rejected} rejected`);
+  if (k.sent_back) bits.push(`${k.sent_back} sent back`);
+  if (k.undecided) {
+    const withComment = k.undecided - k.undecided_without_comment;
+    bits.push(`${k.undecided} undecided${withComment ? ` (${withComment} of them with a comment)` : ""}`);
+  }
+  return `${plural(k.total, "part", "parts")}: ${bits.join(", ") || "none"}`;
+}
+// what the next version of the document is called when the change is merged now (null when not known)
+export const nextVersion = (c: Summary): number | null => { const v = c.recheckedAgainst ?? c.base; return v == null ? null : v + 1; };

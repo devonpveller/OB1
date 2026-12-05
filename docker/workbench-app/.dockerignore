@@ -52,3 +52,6 @@ e2e
 # the shared fake podcasts back end is used by the vitest suite too (test/podcasts.test.tsx)
 !e2e/podcasts-fake.mjs
 !e2e/podcasts-fake.d.mts
+# the shared fake proposed-changes back end is used by the vitest suite too (test/review.test.tsx)
+!e2e/changes-fake.mjs
+!e2e/changes-fake.d.mts
