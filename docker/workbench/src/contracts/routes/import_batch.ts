@@ -24,7 +24,7 @@ const batchErrors = {
 const itemParam = {
   params: z.object({
     id: pathParam("id", IBX.batch.id, "batch id"),
-    position: z.coerce.number().int().min(1).openapi({ param: { name: "position", in: "path" }, example: 1, description: "the item's number in the batch, from 1" }),
+    position: z.coerce.number().int().min(1).openapi({ param: { name: "position", in: "path", example: 1 }, example: 1, description: "the item's number in the batch, from 1" }),
   }),
 };
 const idParam = { params: z.object({ id: pathParam("id", IBX.batch.id, "batch id") }) };

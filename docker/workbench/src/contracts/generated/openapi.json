@@ -23091,7 +23091,8 @@
             "required": true,
             "description": "the item's number in the batch, from 1",
             "name": "position",
-            "in": "path"
+            "in": "path",
+            "example": 1
           }
         ],
         "requestBody": {
