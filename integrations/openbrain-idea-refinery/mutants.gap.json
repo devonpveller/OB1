@@ -86,27 +86,9 @@
  {
   "id": "M13-links-outside-sources-block",
   "file": "gap.ts",
-  "from": "const section = msg.slice(at + \"**Sources**\".length)",
-  "to": "const section = msg.slice(0)",
+  "from": "msg.slice((at.index ?? 0) + at[0].length)",
+  "to": "msg.slice(0)",
   "killed_by": "threadSourceLinks test"
- },
- {
-  "id": "R1-result-any-caller",
-  "dir": "../research-service",
-  "test": "boundary-result.test.ts",
-  "file": "boundary.ts",
-  "from": "&& x.deliver?.caller === caller)",
-  "to": ")",
-  "killed_by": "boundary-result: another caller is false"
- },
- {
-  "id": "R2-result-any-purpose",
-  "dir": "../research-service",
-  "test": "boundary-result.test.ts",
-  "file": "boundary.ts",
-  "from": ", [DERIVED_RESULT_PURPOSE]",
-  "to": ", [\"digest-gap\"]",
-  "killed_by": "boundary-result: scoped to brainstorm-gap"
  },
  {
   "id": "R3-route-without-check",
@@ -125,5 +107,169 @@
   "from": "return Response.json(sharedJobView(row));",
   "to": "return Response.json(row);",
   "killed_by": "boundary-result: shared allow-list view only"
+ },
+ {
+  "id": "R1-result-loose-truth",
+  "file": "boundary.ts",
+  "from": "return r.rows[0]?.v === true;",
+  "to": "return r.rows[0]?.v !== false;",
+  "killed_by": "boundary-result: only a strict true is visible",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "R2-result-no-id-guard",
+  "file": "boundary.ts",
+  "from": "if (!UUID.test(jobId) || !String(caller ?? \"\").trim()) return false;",
+  "to": "",
+  "killed_by": "boundary-result: a malformed id / blank caller asks nothing",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "R5-result-back-to-the-list",
+  "file": "boundary.ts",
+  "from": "SELECT public.handback_result_visible($1::uuid, $2) AS v",
+  "to": "SELECT true AS v FROM public.handback_deliverables($1, 500) WHERE $2 = $2 LIMIT 1",
+  "killed_by": "boundary-result: no list, no cap",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S1-caller-case-insensitive",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "AND h.deliver ->> 'caller' = p_caller)",
+  "to": "AND lower(h.deliver ->> 'caller') = lower(p_caller))",
+  "killed_by": "slot 798 file test (tester T1)",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S2-any-purpose-digest",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "h.purpose = 'brainstorm-gap'",
+  "to": "h.purpose IN ('brainstorm-gap', 'digest-gap')",
+  "killed_by": "slot 798 file test (tester T4)",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S3-id-prefix-match",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "h.job_id = p_job_id",
+  "to": "h.job_id::text LIKE left(p_job_id::text, 8) || '%'",
+  "killed_by": "slot 798 file test (tester T8)",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S4-any-state",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "AND h.state = 'queued'",
+  "to": "AND h.state IN ('queued', 'delivered')",
+  "killed_by": "slot 798 file test",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S5-running-job",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "j.status IN ('done', 'error', 'cancelled')",
+  "to": "j.status IS NOT NULL",
+  "killed_by": "slot 798 file test",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S6-no-blank-caller-guard",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "AND btrim(coalesce(p_caller, '')) <> ''",
+  "to": "",
+  "killed_by": "slot 798 file test",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S7-public-grant",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "        EXECUTE 'GRANT EXECUTE ON FUNCTION public.handback_result_visible(uuid,text) TO ob_app_memory';",
+  "to": "        EXECUTE 'GRANT EXECUTE ON FUNCTION public.handback_result_visible(uuid,text) TO PUBLIC';",
+  "killed_by": "slot 798 file test",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S8-invoker-not-definer",
+  "file": "../../docker/init-handback-result.sql",
+  "from": "SECURITY DEFINER\nSET search_path",
+  "to": "SECURITY INVOKER\nSET search_path",
+  "killed_by": "slot 798 file test",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "S9-compose-mount-dropped",
+  "file": "../../docker/docker-compose.yml",
+  "from": "./init-handback-result.sql:/docker-entrypoint-initdb.d/798-init-handback-result.sql:ro",
+  "to": "./init-handback-result.sql:/docker-entrypoint-initdb.d/799-init-handback-result.sql:ro",
+  "killed_by": "slot 798 file test (mount at 798)",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts"
+ },
+ {
+  "id": "M14-no-resume-channel-check",
+  "file": "gap.ts",
+  "from": "const postable = !!root && String(dv.mm_channel ?? \"\") === d.channelId;",
+  "to": "const postable = !!root;",
+  "killed_by": "resume: other channel is never posted"
+ },
+ {
+  "id": "M15-resume-posts-in-flight",
+  "file": "gap.ts",
+  "from": "if (!jobId || d.inFlight(jobId)) continue;",
+  "to": "if (!jobId) continue;",
+  "killed_by": "resume: in-flight job left alone"
+ },
+ {
+  "id": "M16-resume-closes-unreadable",
+  "file": "gap.ts",
+  "from": "    if (!jr) continue;\n    let ok = false;\n    if (!postable",
+  "to": "    let ok = false;\n    if (!jr) { await d.delivered({ job_id: jobId, ok: false }); continue; }\n    if (!postable",
+  "killed_by": "resume: unreadable rows are left alone"
+ },
+ {
+  "id": "M17-unavailable-claims-nothing-started",
+  "file": "gap.ts",
+  "from": "I couldn't confirm that research on that gap started.",
+  "to": "I couldn't start research on that gap.",
+  "killed_by": "door-timeout notice test"
+ },
+ {
+  "id": "M18-sources-first-heading",
+  "file": "gap.ts",
+  "from": "const at = heads[heads.length - 1];",
+  "to": "const at = heads[0];",
+  "killed_by": "Sources heading is the LAST one"
+ },
+ {
+  "id": "M19-door-timeout-short",
+  "file": "index.ts",
+  "from": "num(\"IDEA_DOOR_TIMEOUT_MS\", 420_000)",
+  "to": "num(\"IDEA_DOOR_TIMEOUT_MS\", 180_000)",
+  "killed_by": "door timeout outlasts the boundary"
+ },
+ {
+  "id": "M20-sweep-not-started",
+  "file": "index.ts",
+  "from": "  startGapResume(channelId);\n",
+  "to": "",
+  "killed_by": "sweep starts with the brainstorm loop"
+ },
+ {
+  "id": "M21-sweep-direct-post",
+  "file": "index.ts",
+  "from": "post: (root, m) => privatePost(gapResumeChannel, m, root),",
+  "to": "post: (root, m) => mmPost(gapResumeChannel, m, root),",
+  "killed_by": "sweep posts through privatePost"
  }
 ]

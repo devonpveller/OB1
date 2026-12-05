@@ -202,6 +202,7 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
   // the LEGACY started notice (base code) quoted the gap query, which fell back to the raw reply: a bot post holding a human's URL
   addPost({ user_id: BOT.id, root_id: G.id, create_at: old + 2, message: `🔎 No grounded claims cover that yet — I won't answer from guesswork. I've started research on:\n> what about http://blog.example.org:${PAGES_PORT}/hello?leg=${M.LEG} from my notes\n\nI'll follow up in this thread when it lands.` });
   const F = dossier("Window film", true);
+  const H = dossier("Pantry shelves", true);         // the resume scenario: its job finishes while no refinery runs
   for (const [root, title] of [[A, "Winter cabin heating"], [B, "Garden irrigation"], [D, "Kitchen remodel"], [E, "Roof insulation"], [G, "Attic fan"], [F, "Window film"]] as const) {
     await q(`INSERT INTO public.ideas (title, owner_sub, thread_root) VALUES ($1, $2, $3)`, [title, OWNER.sub, root.id]);
   }
@@ -241,6 +242,65 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
     const after = await rGet(SHARED); await after.body?.cancel();
     ckEq(after.status, 404, "R: once delivered the result is no longer readable (queued hand-backs only)");
     say("R: narrow read - opener 200; second user, owner via OWUI, other callers, no key, other/malformed ids: 404/401; delivered: 404");
+
+    // ── H: a job that finished while NO refinery was running (a restart between the door's 202 and the delivery): its hand-back stays queued
+    const doorOf = async (id: string, root: string) => {
+      const r = await fetch(`${svcBase}/research/derived`, { method: "POST", headers: { "x-brain-key": SHARED, "content-type": "application/json" },
+        body: JSON.stringify({ purpose: "brainstorm-gap", deliver: { mm_channel: CH.id, mm_root: root },
+          item: { kind: "brainstorm", id, owner_sub: OWNER.sub, links: [`http://news.example.org:${PAGES_PORT}/solar-roofs`], identity: [], fields: { gap: "how do roofs work", reply: `${M.REPLY2} another private reply` } } }) });
+      const b = await r.json();
+      ck(r.status === 202 && !!b.job_id, `${id}: the door started a derived job (${r.status})`);
+      return String(b.job_id ?? "00000000-0000-4000-8000-000000000000");
+    };
+    const finish = async (job: string) => {
+      let s2 = "";
+      for (let i = 0; i < 240 && !["done", "error", "cancelled"].includes(s2); i++) { await sleep(1000); s2 = (await q<{ status: string }>(`SELECT status FROM public.research_jobs WHERE id = $1::uuid`, [job]))[0]?.status ?? ""; }
+      return s2;
+    };
+    const hJob = await doorOf("lab-h-post", H.id);
+    ckEq(await finish(hJob), "done", "H: the job finished with no refinery running");
+    const callerName = (await q<{ c: string }>(`SELECT deliver->>'caller' AS c FROM public.research_handbacks WHERE inlet_id = 'lab-r-post'`))[0].c;
+    ck(callerName.length > 0, `H: the door stamped the caller (${callerName})`);
+
+    // ── CAP (red on 593a6cb2): 520 orphaned queued brainstorm-gap hand-backs of finished jobs - the oldest-first, 500-row list is full
+    // before the newest job is in it. The newest job's read must still be 200 (slot 798 decides for exactly one job).
+    await q(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state, verdict, deliver)
+             SELECT $1, 'brainstorm', 'stuck-' || g, 'brainstorm-gap', $2::uuid, 'queued', '{}'::jsonb,
+                    jsonb_build_object('caller', $3::text, 'mm_channel', 'stuck-ch', 'mm_root', 'stuck-' || g)
+               FROM generate_series(1, 520) g`, [OWNER.sub, hJob, callerName]);
+    const capJob = await doorOf("lab-cap-post", "lab-cap-root");
+    ckEq(await finish(capJob), "done", "CAP: the newest job finished");
+    const windowRows = (await q<{ n: number; mine: number }>(`SELECT count(*)::int AS n, count(*) FILTER (WHERE job_id = $1::uuid)::int AS mine FROM public.handback_deliverables('brainstorm-gap', 500)`, [capJob]))[0];
+    ck(windowRows.n === 500 && windowRows.mine === 0, `CAP: the 500-row list is full of orphans and the newest job is NOT in it (${windowRows.n} rows, ${windowRows.mine} of the new job)`);
+    const capRead = await rGet(SHARED, capJob); const capBody = await capRead.text();
+    ck(capRead.status === 200 && JSON.parse(capBody).status === "done", `CAP: with 500 stuck rows the newest job's result is still read (${capRead.status})`);
+
+    // ── the function's exactness against the real database (purpose, caller, id, state, status): each toggle flips it, each restore brings it back
+    const fn = async (job: string | null, who: string | null) => (await q<{ v: boolean | null }>(`SELECT public.handback_result_visible($1::uuid, $2) AS v`, [job, who]))[0].v;
+    ckEq(await fn(capJob, callerName), true, "798: the exact job and the exact caller");
+    ckEq(await fn(capJob, callerName.toUpperCase()), false, "798: the caller is compared case-sensitively");
+    ckEq(await fn(capJob, callerName + " "), false, "798: a caller with a trailing space is not the caller");
+    ckEq(await fn(capJob, "agent-org"), false, "798: another caller");
+    ckEq(await fn(capJob, ""), false, "798: a blank caller"); ckEq(await fn(capJob, null), false, "798: no caller"); ckEq(await fn(null, callerName), false, "798: no job");
+    ckEq(await fn(capJob.slice(0, -1) + (capJob.endsWith("0") ? "1" : "0"), callerName), false, "798: a job id that differs in its last character");
+    ckEq(await fn(capJob.slice(0, 8) + "-0000-4000-8000-000000000000", callerName), false, "798: a job id that shares only the 8-character prefix");
+    const hbRow = `inlet_id = 'lab-cap-post' AND purpose = 'brainstorm-gap'`;
+    await q(`UPDATE public.research_handbacks SET purpose = 'digest-gap' WHERE ${hbRow}`);
+    ckEq(await fn(capJob, callerName), false, "798: a digest-gap hand-back of the same caller and job is not a brainstorm result");
+    await q(`UPDATE public.research_handbacks SET purpose = 'brainstorm-gap' WHERE inlet_id = 'lab-cap-post'`);
+    await q(`UPDATE public.research_handbacks SET state = 'delivered' WHERE ${hbRow}`);
+    ckEq(await fn(capJob, callerName), false, "798: a delivered hand-back is no longer readable");
+    await q(`UPDATE public.research_handbacks SET state = 'queued' WHERE ${hbRow}`);
+    await q(`UPDATE public.research_jobs SET status = 'running' WHERE id = $1::uuid`, [capJob]);
+    ckEq(await fn(capJob, callerName), false, "798: a running job is not readable");
+    await q(`UPDATE public.research_jobs SET status = 'done' WHERE id = $1::uuid`, [capJob]);
+    await q(`UPDATE public.research_handbacks SET deliver = jsonb_set(deliver, '{caller}', to_jsonb($1::text)) WHERE ${hbRow}`, [callerName.toUpperCase()]);
+    ckEq(await fn(capJob, callerName), false, "798: a hand-back stamped with another-case caller is not ours");
+    await q(`UPDATE public.research_handbacks SET deliver = jsonb_set(deliver, '{caller}', to_jsonb($1::text)) WHERE ${hbRow}`, [callerName]);
+    ckEq(await fn(capJob, callerName), true, "798: restored, visible again");
+    const capDone = await fetch(`${svcBase}/research/derived/delivered`, { method: "POST", headers: { "x-brain-key": SHARED, "content-type": "application/json" }, body: JSON.stringify({ deliveries: [{ job_id: capJob, ok: true }] }) });
+    ckEq((await capDone.json()).delivered, 1, "CAP: the newest job's delivery is recorded");
+    say("CAP: 520 orphans fill the 500-row list; the newest job's read is 200 (slot 798); the function is exact for purpose / caller (case, space) / job id (last char, prefix) / state / status");
   }
 
   const refPort = freePort();
@@ -255,6 +315,15 @@ Deno.test({ name: "refinery gap flow against the real research service (rw-bound
     for (let i = 0; i < 200 && !ref.log.includes("brainstorm loop live"); i++) await sleep(250);
     ck(ref.log.includes("brainstorm loop live"), `the refinery's brainstorm loop is live (log: ${ref.log.slice(0, 600)})`);
     say("refinery: real index.ts up, brainstorm loop live on the stub channel (private, bot + one operator)");
+    // ── H (resume on start): the job that finished while no refinery ran is posted to its thread and closed delivered by the sweep
+    const ph = await waitPosts(H.id, 1, 120_000, 2000);
+    ckEq(ph.length, 1, "H: exactly one post in the thread of the orphaned job");
+    ck(ph[0]?.includes("Research landed on that gap") && ph[0]?.includes("18 percent"), "H: the resume sweep posted the landed result");
+    const hH = (await hb()).filter((h) => h.deliver.mm_root === H.id);
+    ckEq(hH.map((h) => h.state), ["delivered"], "H: the orphaned hand-back is closed delivered");
+    const stuckClosed = (await q<{ n: number }>(`SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id LIKE 'stuck-%' AND state = 'failed'`))[0].n;
+    ck(stuckClosed >= 50, `H: the sweep also closed this key's undeliverable orphans (${stuckClosed} of 520 failed after one pass)`);
+    ck(thread("stuck-1").length === 0, "H: nothing was posted for an orphan that names another channel");
     const logBase = (await pageLog()).length;
 
     // ── S1/A: a phrasable reply, with an owner and a dossier link; a human post earlier in the thread holds a URL

@@ -32,7 +32,7 @@ import { Pool } from "postgres";
 import { deliverForIdea as deliverDossier, deliverHandbacks, type JobResult } from "./deliver.ts";
 import { AGE_ONE_HORIZON, AGE_PER_OWNER, ownerSetting, settingBool, settingNumber } from "./settings.ts";
 import { channelRefusal, type MmMember } from "./mm-privacy.ts";
-import { type DoorAnswer, runGapResearch, threadSourceLinks } from "./gap.ts";
+import { type DoorAnswer, resumeGapDeliveries, runGapResearch, threadSourceLinks } from "./gap.ts";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 const num = (k: string, d: number) => {
@@ -169,13 +169,14 @@ async function ageIdeas(): Promise<number> {
 // rw-boundary-brainstorm: a brainstorm's gap research goes through the request boundary (POST /research/derived), the
 // refinery's only submit path: it sends the personal item, the boundary forms the public question. A refusal is an
 // answer ({refused}), not an error; no job exists then. Nothing here posts a query to /research.
+const DOOR_TIMEOUT_MS = num("IDEA_DOOR_TIMEOUT_MS", 420_000);
 async function submitDerived(body: Record<string, unknown>): Promise<DoorAnswer> {
   for (let i = 0; ; i++) {
     const r = await fetch(`${RESEARCH_URL}/research/derived`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-brain-key": MCP_ACCESS_KEY },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(180_000), // the boundary may ask the local model (bounded there)
+      signal: AbortSignal.timeout(DOOR_TIMEOUT_MS), // longer than the boundary's worst case (the local model up to ~120 s, then up to 5 link fetches)
     });
     if (r.status === 429 && i < BACKPRESSURE_RETRIES) { await sleep(BACKPRESSURE_MS); continue; }
     // the door answers fixed codes; never echo our own request into a log
@@ -207,6 +208,7 @@ async function jobResult(jobId: string): Promise<{ status: string; result?: JobR
 // a brainstorm run is its owner's alone), so the refinery reads it through the one narrow read the service gives the
 // caller that opened the hand-back (research-service GET /research/derived/result/:id). 404 = not finished yet (or not
 // ours): keep polling until the deadline, as before.
+const gapInFlight = new Set<string>();
 async function derivedResult(jobId: string): Promise<{ status: string; result?: JobResult; error?: string }> {
   const r = await fetch(`${RESEARCH_URL}/research/derived/result/${jobId}`, { headers: { "x-brain-key": MCP_ACCESS_KEY } });
   if (!r.ok) { await r.body?.cancel(); return { status: "unknown" }; }
@@ -713,10 +715,52 @@ ${lastUser.content}` }]);
     },
     door: submitDerived,
     poll: pollDerived,
+    onJob: (id, done) => { if (done) gapInFlight.delete(id); else gapInFlight.add(id); },
     post: (m) => privatePost(channelId, m, threadRoot),
     delivered: recordDelivered,
   }, { channelId, threadRoot, postId: String(lastUser.post_id), ownerSub, reply: lastUser.content, username, links })
     .catch((e) => console.error(`gap research failed (${threadRoot.slice(0, 8)}): ${(e as Error).message}`));
+}
+
+// rw-boundary-brainstorm: the resume sweep. A gap's delivery lives in a detached promise: a refinery restart, a door call that
+// timed out while the service went on, or a failed delivery record leaves a queued brainstorm-gap hand-back whose job
+// finished and whose thread was never told. Every GAP_RESUME_MS (and once at start) the finished ones of THIS channel are
+// read through the narrow read, posted (through the channel check) and closed delivered / failed (gap.ts resumeGapDeliveries).
+const GAP_RESUME_MS = num("IDEA_GAP_RESUME_MS", 60000);
+let gapResumeChannel = "";
+let gapResumeStarted = false;
+let gapResumeBusy = false;
+const gapUnreadable = new Set<string>();
+async function gapResumeTick(): Promise<void> {
+  if (gapResumeBusy || !gapResumeChannel) return;
+  gapResumeBusy = true;
+  try {
+    const n = await resumeGapDeliveries({
+      channelId: gapResumeChannel,
+      list: () => sqlRows<{ job_id: string; deliver: Record<string, unknown> | null }>(`SELECT job_id::text AS job_id, deliver FROM public.handback_deliverables('brainstorm-gap', 100)`),
+      inFlight: (id) => gapInFlight.has(id),
+      read: async (id) => {
+        if (gapUnreadable.has(id)) return null;
+        const jr = await derivedResult(id);
+        if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
+        if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
+        gapUnreadable.add(id); // not ours (another key's row): do not ask again until a restart
+        return null;
+      },
+      post: (root, m) => privatePost(gapResumeChannel, m, root),
+      delivered: recordDelivered,
+    });
+    if (n) console.log(`gap resume: closed ${n} undelivered brainstorm-gap hand-back(s)`);
+  } catch (e) {
+    console.error(`gap resume failed: ${(e as Error).message}`);
+  } finally { gapResumeBusy = false; }
+}
+function startGapResume(channelId: string): void {
+  gapResumeChannel = channelId;
+  if (gapResumeStarted) return;
+  gapResumeStarted = true;
+  void gapResumeTick();
+  setInterval(() => { void gapResumeTick(); }, Math.max(5000, GAP_RESUME_MS));
 }
 
 /** rw-settings-store: the owner of the idea whose dossier thread this is wants brainstorms (default: yes). */
@@ -740,6 +784,7 @@ async function brainstormLoop(): Promise<void> {
     setTimeout(brainstormLoop, refused ? 600000 : 60000);
     return;
   }
+  startGapResume(channelId);
   console.log(`brainstorm loop live on #${MM_CHANNEL} (LOCAL model ${CHAT_MODEL} @ ${CHAT_API_BASE})`);
   let since = Date.now();
   const seen = new Set<string>();

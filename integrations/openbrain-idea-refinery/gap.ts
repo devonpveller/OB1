@@ -19,7 +19,8 @@ export const GAP_STARTED =
   "🔎 No grounded claims cover that yet — I won't answer from guesswork. I've started research on the gap, from a public-sources question " +
   "(not your wording).\n\nI'll follow up in this thread when it lands, then we can hone it on solid ground.";
 export const LANDED_HEAD = "🔬 **Research landed on that gap** — now grounded, so we can keep honing:";
-export const GAP_UNAVAILABLE = "⚠ I couldn't start research on that gap right now. Try again in a little while.";
+export const GAP_UNAVAILABLE =
+  "⚠ I couldn't confirm that research on that gap started. If it did, its result will be posted in this thread when it lands; if nothing arrives, try again in a little while.";
 
 export interface GapInput {
   channelId: string;
@@ -48,6 +49,8 @@ export interface GapDeps {
   post(message: string): Promise<unknown>;
   /** POST /research/derived/delivered for the one job */
   delivered(d: { job_id: string; ok: boolean }): Promise<unknown>;
+  /** the refinery marks a job it is delivering itself, so the resume sweep leaves it alone */
+  onJob?(jobId: string, done: boolean): void;
 }
 
 /** The door's body. Never a query, options, seed content, callback or thread id (the door refuses those). */
@@ -79,9 +82,12 @@ export function threadSourceLinks(
     if (String(p.user_id ?? "") !== botId) continue;
     const msg = String(p.message ?? "");
     if (!(String(p.id ?? "") === rootId || msg.startsWith(LANDED_HEAD))) continue;
-    const at = msg.indexOf("**Sources**");
-    if (at < 0) continue;
-    const section = msg.slice(at + "**Sources**".length).split(/\n\s*\n/)[0];
+    // the heading is a line of its own, and the LAST one: the refinery appends its Sources block after the synthesis / the
+    // idea's own text (which may hold the words), so an earlier match can sit inside text that is not the block
+    const heads = [...msg.matchAll(/^\*\*Sources\*\*[ \t]*$/gm)];
+    if (!heads.length) continue;
+    const at = heads[heads.length - 1];
+    const section = msg.slice((at.index ?? 0) + at[0].length).split(/\n\s*\n/)[0];
     for (const m of section.matchAll(/https?:\/\/[^\s<>\])"']+/g)) {
       const u = m[0].replace(/[.,;:!?)]+$/, "");
       if (u && !out.includes(u)) out.push(u);
@@ -111,6 +117,7 @@ export async function runGapResearch(d: GapDeps, i: GapInput): Promise<"rephrase
   catch (e) { console.error(`gap door failed (${i.threadRoot.slice(0, 8)}): ${(e as Error).message}`); await d.post(GAP_UNAVAILABLE); return "unavailable"; }
   if ("refused" in ans) { await d.post(GAP_REPHRASE); return "rephrase"; }
   let ok = false;
+  d.onJob?.(ans.jobId, false);
   try {
     await d.post(GAP_STARTED);
     const jr = await d.poll(ans.jobId);
@@ -118,6 +125,48 @@ export async function runGapResearch(d: GapDeps, i: GapInput): Promise<"rephrase
     ok = jr.ok;
   } finally {
     await d.delivered({ job_id: ans.jobId, ok }).catch((e) => console.error(`gap delivery record failed: ${(e as Error).message}`));
+    d.onJob?.(ans.jobId, true);
   }
   return "started";
+}
+
+/** One resume sweep: the queued hand-backs of finished brainstorm-gap jobs that nobody delivered - the refinery restarted
+ *  between the door's 202 and the delivery, the door call timed out while the service went on, or the delivery record
+ *  failed. Each one that is OURS (its deliver names this channel and a thread; only our own key reads its result) gets its
+ *  outcome posted to its thread (through the channel check) and is closed delivered / failed. A job the live flow is
+ *  delivering (inFlight) is left to it. A row that names another channel (or no thread) is never posted anywhere, but when
+ *  our own key can read its result it is OURS and nobody can ever deliver it: it is closed failed, so it stops shadowing the
+ *  list (the list is oldest-first and capped). Returns how many it closed. */
+export interface ResumeDeps {
+  /** handback_deliverables('brainstorm-gap'): finished jobs whose hand-back is still queued */
+  list(): Promise<Array<{ job_id: string; deliver: Record<string, unknown> | null }>>;
+  inFlight(jobId: string): boolean;
+  /** the narrow read: null = not readable (not ours / not finished); else the outcome */
+  read(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string } | null>;
+  /** a post into a thread of OUR channel - index.ts wires privatePost */
+  post(rootId: string, message: string): Promise<unknown>;
+  delivered(d: { job_id: string; ok: boolean }): Promise<unknown>;
+  /** the channel this refinery posts in */
+  channelId: string;
+}
+export async function resumeGapDeliveries(d: ResumeDeps): Promise<number> {
+  let closed = 0;
+  for (const row of await d.list()) {
+    const jobId = String(row.job_id ?? "");
+    const dv = row.deliver ?? {};
+    const root = String(dv.mm_root ?? "");
+    if (!jobId || d.inFlight(jobId)) continue;
+    const postable = !!root && String(dv.mm_channel ?? "") === d.channelId;
+    const jr = await d.read(jobId);
+    if (!jr) continue;
+    let ok = false;
+    if (!postable) { /* ours but undeliverable here: close it failed, post nothing */ } else try {
+      await d.post(root, jr.ok ? landed(jr.result) : `⚠ Research on that gap didn't complete (${jr.error ?? "unknown"}). Try again or rephrase.`);
+      ok = jr.ok;
+    } catch (e) {
+      console.error(`gap resume post failed (${root.slice(0, 8)}): ${(e as Error).message}`);
+    }
+    await d.delivered({ job_id: jobId, ok }).then(() => { closed++; }).catch((e) => console.error(`gap resume delivery record failed: ${(e as Error).message}`));
+  }
+  return closed;
 }

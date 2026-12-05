@@ -158,3 +158,97 @@ Deno.test("index.ts: every gap post goes through privatePost (the channel check)
   assert(/poll:\s*pollDerived,/.test(wire), "the gap polls the narrow derived-result read, not GET /research/jobs/:id (slot 780 404s it for a brainstorm run)");
   assert(/if \(!await brainstormWanted\(String\(p\.root_id\)\)\) continue;/.test(rest), "the brainstorm switch still turns it off");
 });
+
+// ── attempt 3: the resume sweep, the door-timeout notice, the Sources heading ─────────────────────────────────────────────
+import { resumeGapDeliveries, type ResumeDeps } from "./gap.ts";
+
+function resumeFake(rows: Array<{ job_id: string; deliver: Record<string, unknown> | null }>, over: Partial<ResumeDeps> = {}) {
+  const log = { posts: [] as Array<[string, string]>, delivered: [] as Array<{ job_id: string; ok: boolean }>, reads: [] as string[] };
+  const d: ResumeDeps = {
+    channelId: "ch1",
+    list: () => Promise.resolve(rows),
+    inFlight: () => false,
+    read: (id) => { log.reads.push(id); return Promise.resolve({ ok: true, result: { synthesis: "Resumed synthesis.", cited_sources: [] } }); },
+    post: (root, m) => { log.posts.push([root, m]); return Promise.resolve(); },
+    delivered: (x) => { log.delivered.push(x); return Promise.resolve(); },
+    ...over,
+  };
+  return { d, log };
+}
+const J1 = "11111111-1111-4111-8111-111111111111", J2 = "22222222-2222-4222-8222-222222222222", J3 = "33333333-3333-4333-8333-333333333333";
+
+Deno.test("resume: an undelivered finished job of OUR channel is posted to its thread and closed delivered", async () => {
+  const { d, log } = resumeFake([{ job_id: J1, deliver: { mm_channel: "ch1", mm_root: "rootA", caller: "shared-key" } }]);
+  eq(await resumeGapDeliveries(d), 1);
+  eq(log.posts.length, 1);
+  eq(log.posts[0][0], "rootA");
+  assert(log.posts[0][1].startsWith(LANDED_HEAD) && log.posts[0][1].includes("Resumed synthesis."));
+  eq(log.delivered, [{ job_id: J1, ok: true }]);
+});
+
+Deno.test("resume: a job the live flow is delivering, an unreadable (not ours) job: never posted or closed; ours but for another channel / no thread: closed failed, nothing posted", async () => {
+  const a = resumeFake([{ job_id: J3, deliver: { mm_channel: "ch1", mm_root: "rootC" } }], { inFlight: (id) => id === J3 });
+  eq(await resumeGapDeliveries(a.d), 0, "a job the live flow is delivering is left to it, even though it is readable");
+  eq(a.log.posts, []); eq(a.log.delivered, []); eq(a.log.reads, []);
+  const rows = [
+    { job_id: J1, deliver: { mm_channel: "other-channel", mm_root: "rootA" } },
+    { job_id: J2, deliver: { mm_channel: "ch1" } },
+  ];
+  const b = resumeFake(rows);
+  eq(await resumeGapDeliveries(b.d), 2);
+  eq(b.log.posts, [], "nothing is posted to a channel that is not ours or to no thread");
+  eq(b.log.delivered, [{ job_id: J1, ok: false }, { job_id: J2, ok: false }]);
+  const c = resumeFake(rows, { read: () => Promise.resolve(null) });
+  eq(await resumeGapDeliveries(c.d), 0, "a 404 (another key's row / not finished) is left alone");
+  eq(c.log.posts, []); eq(c.log.delivered, []);
+});
+
+Deno.test("resume: a failed job posts the retry notice and closes ok=false; a refused post closes ok=false and the sweep goes on", async () => {
+  const rows = [{ job_id: J1, deliver: { mm_channel: "ch1", mm_root: "rootA" } }, { job_id: J2, deliver: { mm_channel: "ch1", mm_root: "rootB" } }];
+  const { d, log } = resumeFake(rows, {
+    read: (id) => Promise.resolve(id === J1 ? { ok: false, error: "boom" } : { ok: true, result: { synthesis: "x" } }),
+    post: (root, m) => { log.posts.push([root, m]); return root === "rootB" ? Promise.reject(new Error("channel not private")) : Promise.resolve(); },
+  });
+  eq(await resumeGapDeliveries(d), 2);
+  assert(log.posts[0][1].includes("didn't complete (boom)"));
+  eq(log.delivered, [{ job_id: J1, ok: false }, { job_id: J2, ok: false }]);
+});
+
+Deno.test("resume: a delivery record that fails is not counted and does not stop the sweep", async () => {
+  const rows = [{ job_id: J1, deliver: { mm_channel: "ch1", mm_root: "rootA" } }, { job_id: J2, deliver: { mm_channel: "ch1", mm_root: "rootB" } }];
+  let n = 0;
+  const { d, log } = resumeFake(rows, { delivered: (x) => { log.delivered.push(x); return ++n === 1 ? Promise.reject(new Error("500")) : Promise.resolve(); } });
+  eq(await resumeGapDeliveries(d), 1);
+  eq(log.delivered.length, 2);
+});
+
+Deno.test("the live flow marks its job in flight until it has recorded the delivery", async () => {
+  const marks: Array<[string, boolean]> = [];
+  const { d } = fake({ onJob: (id, done) => { marks.push([id, done]); } });
+  await runGapResearch(d, input);
+  eq(marks, [["11111111-1111-1111-1111-111111111111", false], ["11111111-1111-1111-1111-111111111111", true]]);
+});
+
+Deno.test("a door that cannot be reached does not claim that nothing started (the job may be running anyway)", () => {
+  assert(!/couldn't start/i.test(GAP_UNAVAILABLE), "no 'couldn't start'");
+  assert(/couldn't confirm/.test(GAP_UNAVAILABLE) && /result will be posted/.test(GAP_UNAVAILABLE));
+});
+
+Deno.test("threadSourceLinks: the Sources heading is a line of its own and the LAST one - the words inside the idea's text or the synthesis open no block", () => {
+  const root = "💡 **Idea**\n\nsummary mentions **Sources** here and\n**Sources**\n1. https://evil.example.org/in-summary\n\n**The landscape**\n\nsynthesis\n\n**Sources**\n1. A — https://a.example.org/x\n\n_The value call is yours._";
+  eq(threadSourceLinks([{ id: "root", user_id: "bot", message: root }], "bot", "root"), ["https://a.example.org/x"]);
+  const landed = `${LANDED_HEAD}\n\nsynthesis line\n**Sources**\n1. https://evil.example.org/in-synthesis\n\n**Sources**\n1. C — https://c.example.org/z`;
+  eq(threadSourceLinks([{ id: "p", user_id: "bot", message: landed }], "bot", "root"), ["https://c.example.org/z"]);
+  eq(threadSourceLinks([{ id: "root", user_id: "bot", message: "a **Sources** b https://x.example.org/inline" }], "bot", "root"), [], "inline words open nothing");
+});
+
+Deno.test("index.ts: the door timeout outlasts the boundary's worst case; the sweep runs through privatePost on our channel, from the brainstorm loop", async () => {
+  const src = (await Deno.readTextFile(new URL("./index.ts", import.meta.url))).replace(/\/\/.*$/gm, "");
+  const m = src.match(/IDEA_DOOR_TIMEOUT_MS", ([0-9_]+)\)/);
+  assert(m && Number(m[1].replaceAll("_", "")) >= 300_000, "door timeout default >= 300 s (the model alone may take 120 s, then the link fetches)");
+  assert(/AbortSignal\.timeout\(DOOR_TIMEOUT_MS\)/.test(src), "the door call uses it");
+  assert(/post:\s*\(root, m\) => privatePost\(gapResumeChannel, m, root\)/.test(src), "the sweep posts through privatePost");
+  assert(/handback_deliverables\('brainstorm-gap', 100\)/.test(src), "the sweep lists brainstorm-gap only");
+  assert(/startGapResume\(channelId\);\s*console\.log\(`brainstorm loop live/.test(src), "the sweep starts with the brainstorm loop, on its private channel");
+  assert(/onJob: \(id, done\)/.test(src), "the live flow marks its jobs");
+});
