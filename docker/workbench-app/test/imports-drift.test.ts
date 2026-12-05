@@ -7,7 +7,9 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ACTIVE, CANCELLABLE, KINDS, MAX_ATTEMPTS as FAKE_MAX, RETRIED_ALREADY } from "../e2e/imports-fake.mjs";
-import { FILE_LIMIT_BYTES, JOBS_LIMIT, MAX_ATTEMPTS } from "../src/screens/imports/imports-data";
+import { FILE_LIMIT_BYTES, JOBS_LIMIT, MAX_ATTEMPTS, UPLOAD_LIMIT_BYTES } from "../src/screens/imports/imports-data";
+import { MB, NO_SUCH_UPLOAD, UPLOAD_LIMITS } from "../e2e/imports-fake.mjs";
+import { SINGLE_REQUEST_LIMIT } from "../src/lib/uploads";
 
 const SERVER = resolve(__dirname, "../../workbench/src/intake");
 const have = existsSync(resolve(SERVER, "repo.ts"));
@@ -63,7 +65,9 @@ describe.skipIf(!have)("the fake matches the server's intake source", () => {
 
 describe.skipIf(!have)("the file limit, the retry cap and the own-inlets route are the server's", () => {
   it("the screen's up-front file limit is the intake route's own (25 MB), read from its source", () => {
-    const m = src("routes.ts").match(/deps\.maxFileBytes \?\? (\d+) \* 1024 \* 1024/);
+    // the route's default is INTAKE_MAX_FILE_BYTES (middleware/body_limit.ts, since rw-body-size-stall)
+    expect(src("routes.ts")).toMatch(/deps\.maxFileBytes \?\? INTAKE_MAX_FILE_BYTES/);
+    const m = readFileSync(resolve(SERVER, "../middleware/body_limit.ts"), "utf8").match(/export const INTAKE_MAX_FILE_BYTES = (\d+) \* 1024 \* 1024/);
     expect(m).toBeTruthy();
     expect(FILE_LIMIT_BYTES).toBe(Number(m![1]) * 1024 * 1024);
     expect(src("routes.ts")).toContain("the file is larger than ${maxFile} bytes");
@@ -79,5 +83,35 @@ describe.skipIf(!have)("the file limit, the retry cap and the own-inlets route a
     const schema = readFileSync(resolve(base, "schemas/inlets.ts"), "utf8");
     for (const f of ["kind", "created_at", "updated_at"]) expect(schema).toContain(`${f}:`);
     expect(readFileSync(resolve(base, "routes/inlets.ts"), "utf8")).toContain("/inlets/connections");
+  });
+});
+
+// rw-upload-sessions-imports: the screen's up-front limit for a file in pieces is the upload session's own, read from its source
+// (workbench/src/uploads/limits.ts), not a second copy; the fake's limits and texts are the server's.
+const UPLOADS = resolve(__dirname, "../../workbench/src/uploads");
+const haveUploads = existsSync(resolve(UPLOADS, "limits.ts"));
+describe.skipIf(!haveUploads)("the upload limit, quota and refusals are the upload session's own", () => {
+  const limits = () => readFileSync(resolve(UPLOADS, "limits.ts"), "utf8");
+  const sessions = () => readFileSync(resolve(UPLOADS, "sessions.ts"), "utf8");
+  it("the screen's up-front limit (500 MB) is UPLOAD_MAX_FILE_BYTES's default, and the single-request limit is still the intake route's", () => {
+    const m = limits().match(/maxFileBytes: num\(env\("UPLOAD_MAX_FILE_BYTES"\), (\d+) \* MB, 1\)/);
+    expect(m).toBeTruthy();
+    expect(UPLOAD_LIMIT_BYTES).toBe(Number(m![1]) * MB);
+    expect(UPLOAD_LIMITS.max_file_bytes).toBe(UPLOAD_LIMIT_BYTES);
+    const q = limits().match(/maxUnfinishedBytes: num\(env\("UPLOAD_MAX_UNFINISHED_BYTES"\), (\d+) \* MB, 1\)/);
+    expect(UPLOAD_LIMITS.max_unfinished_bytes).toBe(Number(q![1]) * MB);
+    expect(SINGLE_REQUEST_LIMIT).toBe(FILE_LIMIT_BYTES);
+    expect(MB).toBe(1024 * 1024);
+  });
+  it("src/lib/sha256.ts is the server's own sha256.ts (the same algorithm, byte for byte after its three header lines)", () => {
+    const ours = readFileSync(resolve(__dirname, "../src/lib/sha256.ts"), "utf8").replace(/\r\n/g, "\n");
+    const theirs = readFileSync(resolve(UPLOADS, "sha256.ts"), "utf8").replace(/\r\n/g, "\n");
+    expect(ours.split("\n").slice(3).join("\n")).toBe(theirs);
+  });
+  it("the texts the fake answers with are in the upload session's source", () => {
+    const s = sessions();
+    expect(s).toContain(`NO_SUCH_UPLOAD = "${NO_SUCH_UPLOAD}"`);
+    for (const t of ["the file is ${size} bytes; one upload is at most ${limits.maxFileBytes} bytes", "your unfinished uploads already come to ${used} bytes; with this one they would pass your limit of ${limits.maxUnfinishedBytes} bytes: finish or cancel one first",
+      "the file is not complete: ", "a piece is arriving already: wait for it to finish, then send this one again", "the piece is empty", "overlaps the piece already received at offset", "this upload is being finished already", "this upload is being finished; it can be cancelled once that ends", "this upload is finished: it is an add job now (cancel that from the queue)", "s SHA-256 as 64 hexadecimal characters", "this upload is ${r.state}: it takes no more pieces", "the joined file's sha256 is ${joined.sha256}, not the ${r.sha256} declared: a piece was not the file's; start the upload again"]) expect(s, t).toContain(t);
   });
 });

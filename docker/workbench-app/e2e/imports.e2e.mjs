@@ -126,15 +126,19 @@ await click("[data-testid=add-submit]");
 ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-title]')].some(e=>e.textContent==='ALPHA-upload.pdf')`), "a PDF added from the form is in the list");
 const fpost = (await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/intake/add").pop();
 ok(JSON.stringify(fpost.keys.sort()) === JSON.stringify(["file", "refinery_id"]), `the file went as multipart with its file and the idea's refinery_id only: ${JSON.stringify(fpost.keys)}`);
-// over the intake limit is refused on the page, before any request
+// over the upload limit (500 MB; a file between 25 and 500 MB goes up in pieces) is refused on the page, before any request
 await click("[data-testid=imp-add-toggle]");
 await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
 await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA plan')).click()`);
 await click("[data-testid=mode-file]");
 const before = (await stub("/__log")).filter((x) => x.method === "POST").length;
-await ev(`(()=>{const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(26 * 1024 * 1024)],'big.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+await ev(`(()=>{const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File(Array(63).fill(new Uint8Array(8 * 1024 * 1024)),'big.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
 await click("[data-testid=add-submit]");
-ok(/over 25 MB/.test(await txt("[data-testid=add-problem]")) && (await stub("/__log")).filter((x) => x.method === "POST").length === before, "a file over 25 MB (the intake route's own limit) is refused with a reason and nothing is sent");
+ok(/over 500 MB/.test(await txt("[data-testid=add-problem]")) && (await stub("/__log")).filter((x) => x.method === "POST").length === before, "a file over 500 MB (the upload session's own limit) is refused with a reason and nothing is sent");
+{
+  const ul = (await stub("/__log")).filter((x) => /\/contract\/uploads/.test(x.url));
+  ok(ul.length >= 1 && ul.every((x) => x.method === "GET" && x.url === "/workbench/contract/uploads" && x.keyOk && x.keys.length === 0), "the screen's only upload-session request so far is GET /workbench/contract/uploads (its own list), no body, no start, no piece: " + ul.map((x) => x.method + " " + x.url).join(", "));
+}
 await axeBoth("Imports add form with a refusal");
 await click("[data-testid=imp-add-toggle]");
 
@@ -245,6 +249,26 @@ const fromCache = events.filter((e) => e.method === "Network.responseReceived" &
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
 const planted = (await stub("/__log")).filter((x) => /\/workbench\/(contract\/search|sources|library)/.test(x.url));
 ok(planted.length === 0, "the screen never touched a shared surface (shared search, library): the log holds no such request");
+
+// ---- 11. rw-upload-sessions-imports: a 26 MB file goes up in pieces, in the real browser (last: it adds a job). The lab serves the app over plain
+// http, which is not a secure context (no crypto.subtle): the bundled SHA-256 makes the digest, and the row never says "the connection dropped".
+await go("/imports");
+await click("[data-testid=imp-add-toggle]");
+await waitFor(`document.querySelectorAll('[data-testid=where-opt]').length===3`);
+await ev(`[...document.querySelectorAll('[data-testid=where-opt]')].find(o=>o.parentElement.textContent.includes('ALPHA plan')).click()`);
+await click("[data-testid=mode-file]");
+const secure = await ev(`window.isSecureContext`);
+await ev(`(()=>{const a=new Uint8Array(26*1024*1024);a.set(new TextEncoder().encode('%PDF-1.7 '));const i=document.querySelector('[data-testid=add-file]');const dt=new DataTransfer();dt.items.add(new File([a],'ALPHA-big.pdf',{type:'application/pdf'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+await click("[data-testid=add-submit]");
+ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-title]')].some(e=>e.textContent==='ALPHA-big.pdf')`, 60000), `a 26 MB file (secure context: ${secure}) ends as ONE job in the list`);
+ok(!/connection dropped|Not uploaded|paused/.test(await ev(`document.body.innerText`)) && (await ev(`document.querySelectorAll('[data-testid=imp-upload]').length`)) === 0, "the strip says nothing about a drop or a failure and holds no row once it is done");
+{
+  const L = (await stub("/__log")).filter((x) => /\/contract\/uploads/.test(x.url));
+  const offs = L.filter((x) => x.method === "PUT").map((x) => Number(new URL(x.url, "http://x").searchParams.get("offset")) / 1048576);
+  ok(JSON.stringify(offs) === JSON.stringify([0, 8, 16, 24]), `the pieces went once each, in order: ${JSON.stringify(offs)}`);
+  ok(L.filter((x) => x.method === "POST" && x.url === "/workbench/contract/uploads").length === 1 && L.filter((x) => x.method === "POST" && /\/finish$/.test(x.url)).length === 1, "one start and one finish");
+  ok((await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/intake/add" && x.keys.includes("file") && x.keys.length === 2).length === 1, "the earlier small file is the only multipart add: the big one made no multipart request");
+}
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

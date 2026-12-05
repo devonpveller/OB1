@@ -75,6 +75,7 @@ http.createServer((req, res) => {
   // the Cast and voices screen (rwr-voices) is a real screen: empty lists so the shell run can open it (its own e2e is voices.e2e.mjs)
   const cast = p.match(/^\/workbench\/contract\/cast\/(voices|presenters|teams|formats)$/);
   if (cast) return json({ [cast[1]]: [], total: 0 });
+  if (p === "/workbench/contract/uploads") return json({ uploads: [], unfinished_bytes: 0, limits: { max_file_bytes: 500 * 1024 * 1024, max_unfinished_bytes: 1024 * 1024 * 1024, max_piece_bytes: 16 * 1024 * 1024, piece_bytes: 8 * 1024 * 1024, abandon_hours: 24 } }); // the Imports screen's own read of the caller's upload sessions (rw-upload-sessions-imports)
   if (p === "/workbench/contract/research/runs") return json({ runs: [], counts: { running: 0, queued: 0, done: 0, stopped: 0, archived: 0, total: 0 } }); // the Research screen's read (rwr-research-runs)
   if (p === "/workbench/documents/folders") return json({ root: "documents/k-7f3a", folders: [""] });
   if (p === "/workbench/documents/state") {

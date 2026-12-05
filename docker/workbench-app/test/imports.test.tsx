@@ -258,14 +258,14 @@ describe("one link or file lands in the chosen document through the existing rou
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/this document has no open refinery/));
     expect(screen.getByTestId("imp-form")).toBeTruthy();
   });
-  it("a file: sent as a multipart form to the same route; over the intake limit (25 MB) or not a PDF / saved page is refused before sending", async () => {
+  it("a file: sent as a multipart form to the same route; over the upload limit (500 MB; above 25 MB it goes in pieces, see imports-upload.test.tsx) or not a PDF / saved page is refused before sending", async () => {
     await openForm();
     chooseDoc("ALPHA plan");
     fireEvent.click(screen.getByTestId("mode-file"));
     const pick = (f: File) => fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
-    pick(new File([new Uint8Array(26 * 1024 * 1024)], "big.pdf", { type: "application/pdf" }));
+    pick(Object.defineProperty(new File(["%PDF-1.7"], "big.pdf", { type: "application/pdf" }), "size", { value: 501 * 1024 * 1024 }));
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/over 25 MB/);
+    expect(screen.getByTestId("add-problem").textContent).toMatch(/over 500 MB/);
     pick(new File(["MZ"], "tool.exe"));
     fireEvent.click(screen.getByTestId("add-submit"));
     expect(screen.getByTestId("add-problem").textContent).toMatch(/PDF or a saved web page/);
