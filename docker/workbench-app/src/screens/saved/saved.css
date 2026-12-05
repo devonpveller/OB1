@@ -1,0 +1,24 @@
+/* The Saved tab (rwr-saved). Every rule is under .saved (test/saved-css-scope.test.ts); colour only through the tokens the app tests for
+   contrast. Nothing may be wider than main at 400 px: rows, their buttons and the confirmation wrap, and a title breaks anywhere. */
+.saved { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; }
+.saved .sv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.saved .sv-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.saved .sv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.saved .sv-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.saved .sv-row[data-read="true"] { background: var(--sunken); }
+.saved .sv-row[data-state="suppressed"], .saved .sv-row[data-state="unlinked"], .saved .sv-row[data-state="erased"], .saved .sv-row[data-state="unavailable"],
+.saved .sv-row[data-state="retracted"], .saved .sv-row[data-state="superseded"], .saved .sv-row[data-state="redaction"] { border-style: dashed; color: var(--fg-2); }
+.saved .sv-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.saved .sv-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--fg); font-weight: 600; text-decoration: none; }
+.saved a.sv-title:hover { text-decoration: underline; }
+.saved .sv-why, .saved .sv-snippet { margin: 0; overflow-wrap: anywhere; }
+.saved .sv-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.saved .sv-actions .btn { min-width: 0; max-width: 100%; white-space: normal; text-align: center; }
+.saved .sv-confirm { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-soft); }
+.saved .sv-confirm p { margin: 0; overflow-wrap: anywhere; }
+.saved .sv-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.saved .sv-group h3 { margin: 8px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.saved .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.saved .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.saved .empty { margin: 0; color: var(--fg-2); }
+.saved .btn:focus-visible, .saved a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

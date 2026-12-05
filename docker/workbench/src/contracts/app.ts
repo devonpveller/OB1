@@ -15,6 +15,7 @@ import { registerFlags } from "./routes/flags.ts";
 import { registerPendingRefs } from "./routes/pending_refs.ts";
 import { registerGaps } from "./routes/gaps.ts";
 import { registerDismissals } from "./routes/dismissals.ts";
+import { registerSaved } from "./routes/saved.ts";
 import { registerInlets } from "./routes/inlets.ts";
 import { registerUploads } from "./routes/uploads.ts";
 import { registerResearchStart } from "./routes/research_start.ts";
@@ -48,6 +49,7 @@ export function createContractApp(deps: ContractDeps) {
   registerPendingRefs(app, deps); // rwr-doc-toplace-api (slot 630): a document's "to place" queue (per user; no MCP tool)
   registerGaps(app, deps); // rwr-doc-gaps-api (slot 650): a person's document gaps and "research these"
   registerDismissals(app, deps); // rwr-cleanup (slot 710): "not again for this" on Cleanup (per user)
+  registerSaved(app, deps); // rwr-saved (slot 791): the caller's own reading list and favourites (per user; no MCP tool)
   registerInlets(app, deps); // rwr-imports-server-api (slot 600): the caller's own inlet connections
   registerUploads(app, deps); // rwr-upload-sessions (slot 610): the caller's own large-file uploads in pieces
   registerPrivate(app, deps); // rw-owner-private-view (slot 480): the owner's private views (no MCP tool)
