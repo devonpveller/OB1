@@ -1262,17 +1262,20 @@ Deno.test({ name: "B1 rw-boundary-direct: a typed question's job is direct (Open
 Deno.test({ name: "B2 rw-boundary-direct: a steer and a gap branch of a direct root keep its kind; their anchor and text are empty for a second user in session, tree and timeline reads; the owner and the admin act-as view are unchanged", ...opts, fn: async () => {
   const L = await lab();
   const steerText = `BdSteerText${rnd()}`, gapText = `BdGapText${rnd()}`;
-  const steer = await plantBranch(L.jobs.owui, "steer", steerText, L.prompts.owui);
-  const gap = await plantBranch(L.jobs.owui, "gap", gapText, L.prompts.owui);
+  // the branches' STORED anchor copy is deliberately NOT the root's question (a stale or foreign copy): the anchor a read
+  // returns must come from OWN_QUERY on the parent, never from this column (trust.ts JOB_COLS)
+  const storedAnchor = `BdStoredAnchor${rnd()}`;
+  const steer = await plantBranch(L.jobs.owui, "steer", steerText, storedAnchor);
+  const gap = await plantBranch(L.jobs.owui, "gap", gapText, storedAnchor);
   assertEquals([await kindOf(steer), await kindOf(gap)], ["direct", "direct"], "a branch of a direct root keeps its parent's kind");
   const mSteer = `BdUncSteer${rnd()}`;
-  const uSteer = await plantBranch(L.jobs.manual, "steer", mSteer, L.prompts.manual);
+  const uSteer = await plantBranch(L.jobs.manual, "steer", mSteer, storedAnchor);
   const bo = await new Browser().signIn("bob");
   for (const id of [L.jobs.owui, steer, gap, L.jobs.manual, uSteer]) {
     for (const p of [...BD_READS(id), `${C}/sessions/${id}/coverage`]) {
       const r = await bo.req("GET", p);
       assert([200, 404].includes(r.status), `${p}: ${r.status}`);
-      for (const m of [L.prompts.owui, L.prompts.manual, steerText, gapText, mSteer]) assert(!r.text.includes(m), `bob reads ${m.slice(0, 12)} at ${p}`);
+      for (const m of [L.prompts.owui, L.prompts.manual, steerText, gapText, mSteer, storedAnchor]) assert(!r.text.includes(m), `bob reads ${m.slice(0, 12)} at ${p}`);
     }
   }
   const bc = await bo.req("GET", `${C}/sessions/${steer}/coverage`);
@@ -1283,6 +1286,7 @@ Deno.test({ name: "B2 rw-boundary-direct: a steer and a gap branch of a direct r
   assert(tree.some((b) => b.query === steerText), "alice reads her steer's text in her tree");
   const cov = await al.req("GET", `${C}/sessions/${steer}/coverage`);
   assertEquals([cov.status, cov.json.anchor], [200, L.prompts.owui], cov.text.slice(0, 200));
+  assert(!cov.text.includes(storedAnchor), "the branch's stored anchor copy is never read");
   // the admin acting as alice reads exactly what alice reads
   const ad = await new Browser().signIn("admin");
   const go = await ad.req("POST", "/workbench/auth/impersonate", { sub: sub("alice"), reason: `rw-boundary-direct act-as ${rnd()}` });
@@ -1295,10 +1299,9 @@ Deno.test({ name: "B2 rw-boundary-direct: a steer and a gap branch of a direct r
   } finally {
     await ad.req("POST", "/workbench/auth/impersonate/end", {});
   }
-  // the stored anchor of an unclassified root's branch holds its question; the question reads through OWN_QUERY only
-  const stored = (await sql<{ a: string }>(`SELECT anchor AS a FROM public.research_jobs WHERE id = $1::uuid`, [uSteer]))[0].a;
-  assertEquals(stored, L.prompts.manual, "the branch's STORED anchor copy holds the question (so reading it would leak)");
+  // an unclassified root's branch: bob's coverage is the 404 (checked above); the admin who does not own it reads the question
+  // through OWN_QUERY (decision D5: a service:shared-key prompt is an admin's), still never the stored copy
   const adm = await ad.req("GET", `${C}/sessions/${uSteer}/coverage`);
   atkLog("admin (not acting as) coverage of an unclassified root's steer", [adm.status, adm.json.anchor ?? null]);
-  assert(!adm.text.includes(L.prompts.manual), "the unclassified question is in no coverage anchor for an admin who does not own it");
+  assert(!adm.text.includes(storedAnchor), "the admin's anchor is not the stored copy");
 } });
