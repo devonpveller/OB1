@@ -104,8 +104,8 @@
   "dir": "../research-service",
   "test": "boundary-result.test.ts",
   "file": "boundary.ts",
-  "from": "public.handback_deliverables($1, 500)`, [DERIVED_RESULT_PURPOSE]",
-  "to": "public.handback_deliverables($1, 500)`, [\"digest-gap\"]",
+  "from": ", [DERIVED_RESULT_PURPOSE]",
+  "to": ", [\"digest-gap\"]",
   "killed_by": "boundary-result: scoped to brainstorm-gap"
  },
  {

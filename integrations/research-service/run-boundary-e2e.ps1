@@ -316,7 +316,11 @@ try {
     'docker/workbench/src/contracts/cleanup_scope_integration_test.ts',
     # rwr-idea-capture-api (landed on development with OB1 b81eedd): the ideas integration test reads the hand-back
     # through slot 580's owner-scoped idea_handback_* functions and asserts one row as the lab's superuser
-    'docker/workbench/src/ideas/ideas_integration_test.ts')
+    'docker/workbench/src/ideas/ideas_integration_test.ts',
+    # rw-boundary-brainstorm: the narrow read of a finished brainstorm-gap job (boundary.ts derivedResultVisible) - its unit test, and the
+    # refinery+service lab (tests and a lab runner: they read the hand-back as the lab's superuser, no application path)
+    'integrations/research-service/boundary-result.test.ts', 'integrations/openbrain-idea-refinery/lab/refinery-gap.lab.ts',
+    'integrations/openbrain-idea-refinery/lab/run-refinery-gap-lab.ps1')
   $names = @(Get-ChildItem -Path $ob1 -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git|archive)\\' -and $_.Length -lt 5MB } |
     Where-Object { Select-String -Path $_.FullName -Pattern 'research_handbacks|handback_(open|pending|claim|deliverables|delivered|owned|deliver)' -Quiet } |
     ForEach-Object { $_.FullName.Substring($ob1.Length + 1).Replace('\', '/') })
