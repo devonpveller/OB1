@@ -50,7 +50,8 @@ param(
   [string[]]$WbMount = @(),
   [switch]$SkipGate,
   [switch]$NoReuse,
-  [switch]$NoDbTemplate
+  [switch]$NoDbTemplate,
+  [string]$TestMount = ''   # DEBUG ONLY: a host copy of data_export_integration_test.ts mounted over the test image's (a -Prebuilt -Mutant run; never evidence)
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -291,10 +292,11 @@ try {
   if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
   Write-Host '[5a] the data-export integration test (E1-E12)'
-  $o = Lab-Docker 900 @('run', '--rm', '--label', $label, '--network', $net,
+  $tm = @(); if ($TestMount) { $tm = @('-v', "${TestMount}:/app/src/contracts/data_export_integration_test.ts:ro") }
+  $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $tm + @(
     '-e', "DX_TEST_BASE=http://$P-wb:8000", '-e', "DX_TEST_KEY=$key",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/data_export_integration_test.ts')
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/contracts/data_export_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save 'data-export-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^F\d:|error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }

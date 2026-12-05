@@ -82,7 +82,9 @@ const P: Record<string, { idea: string; doc: string; privSource: string; privCla
 let planted = false;
 async function plantFor(sub: string, M: string) {
   const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (title, summary, owner_sub) VALUES ($1, $2, $3) RETURNING id`, [`Idea ${M}`, `idea summary ${M}`, sub]))[0].id;
-  await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary) VALUES ($1, 2, $2) ON CONFLICT DO NOTHING`, [idea, `idea revision two ${M}`]);
+  // revisions the way the idea functions write them: the owner's private plane (private_owner, no corpus thought), which is what the read policy shows
+  await sql(`INSERT INTO public.idea_revisions (idea_id, revision, summary, private_owner) VALUES ($1, 1, $2, $4), ($1, 2, $3, $4) ON CONFLICT DO NOTHING`,
+    [idea, `idea summary ${M}`, `idea revision two ${M}`, sub]);
   await sql(`UPDATE public.ideas SET current_revision = 2 WHERE id = $1`, [idea]);
   const privSource = crypto.randomUUID();
   await sql(
@@ -145,21 +147,23 @@ t("E1 completeness (catalog-driven): the zip holds a file for EVERY catalogued k
   for (const f of ["ideas.json", "private_claims.json", "private_sources.json", "private_reports.json", "held_sources.json"]) inFile(f);
   assert(x.text("settings.json").includes(P[A].doc), "A's setting (the locked document) is not in settings.json");
   // saved items hold a reference only: A's saved row id and the item id, never the item's words
-  assert(x.text("saved_items.json").includes(P[A].saved) && x.text("saved_items.json").includes(P[A].sharedSource));
-  assert(x.text("added_shared_sources.json").includes(MA));
+  assert(x.text("saved_items.json").includes(P[A].saved), "A's saved row id is not in saved_items.json");
+  assert(x.text("saved_items.json").includes(P[A].sharedSource), "A's saved item id is not in saved_items.json");
+  assert(x.text("added_shared_sources.json").includes(MA), `added_shared_sources.json: ${x.text("added_shared_sources.json").slice(0, 300)}`);
   // documents: the file and ALL THREE versions
   const docs = JSON.parse(x.text("documents.json"));
   const mine = docs.find((d: { path: string }) => d.path === P[A].doc);
   assert(mine, "A's document is not in documents.json");
   assertEquals(mine.versions.map((v: { version: number }) => v.version), [1, 2, 3]);
-  assert(x.text(`${mine.folder}/current.md`).includes(MA));
+  assert(x.text(`${mine.folder}/current.md`).includes(MA), "current.md has no marker");
   for (const n of [1, 2, 3]) assert(x.text(`${mine.folder}/versions/v${n}.md`).includes(MA), `version ${n} is not exported`);
   // ideas: with their revisions
   const idea = JSON.parse(x.text("ideas.json")).find((i: { id: string }) => i.id === P[A].idea);
-  assert(idea && idea.revisions.some((r: { summary: string }) => r.summary.includes("revision two")));
+  assert(idea, "A's idea is not in ideas.json");
+  assert(idea.revisions.some((r: { summary: string }) => r.summary.includes("revision two")), `the idea's revisions: ${JSON.stringify(idea.revisions)}`);
   // private sources and held sources carry their own Markdown
-  assert(x.text(`private_sources/${P[A].privSource}.md`).includes(MA));
-  assert(x.text(`held_sources/${P[A].heldSource}.md`).includes(MA));
+  assert(x.text(`private_sources/${P[A].privSource}.md`).includes(MA), "private source file has no marker");
+  assert(x.text(`held_sources/${P[A].heldSource}.md`).includes(MA), "held source file has no marker");
   // private claims: both the owner-store read and the report read give the claim, once
   const claims = JSON.parse(x.text("private_claims.json")).filter((c: { id: string }) => c.id === P[A].privClaim);
   assertEquals(claims.length, 1, "the private claim is exported once");
