@@ -102,6 +102,7 @@ function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 function Save([string]$name, [string]$text) {
+  if (-not (Test-Path -LiteralPath $evStage)) { New-Item -ItemType Directory -Force $evStage | Out-Null }   # a long image build outlived a temp cleaner once
   $t = $text -replace [regex]::Escape($key), '<key>' -replace [regex]::Escape($wsKey), '<ws-key>'
   [System.IO.File]::WriteAllText((Join-Path $evStage $name), $t, (New-Object System.Text.UTF8Encoding $false))
 }
@@ -223,6 +224,22 @@ try {
     if (-not $Red -and -not $NoSweep) {
         if ($run.mode -eq 'green' -or $run.mode -eq 'landing') { $viewerTag = Assert-LabViewerImage $viewerTag $run.mode $ob1 }
         else { $viewerTag = Resolve-LabImageId $viewerTag; if (-not $viewerTag) { throw 'could not resolve the prebuilt viewer to an image ID' } }
+    }
+  }
+
+  # a build can queue for the build lease and run for over an hour; the temp cleaner has removed this run's empty temp dirs
+  # in that time once, so stage again whatever is gone before the lab uses it
+  if (-not (Test-Path -LiteralPath $stage) -or -not (Test-Path -LiteralPath $vault)) {
+    Write-Host '  a temp directory of this run was removed during the image build: staging it again'
+    New-Item -ItemType Directory -Force $stage | Out-Null
+    foreach ($m in $chain) { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1]) -Force }
+    New-Item -ItemType Directory -Force $vault | Out-Null
+    foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page about contract retrieval fixtures.'),
+        @('content/source/11111111-1111-4111-8111-111111111111', 'Active fixture source', 'Leaf.'),
+        @('content/source/22222222-2222-4222-8222-222222222222', 'Suppressed fixture source', 'Leaf.'))) {
+      $fxPath = Join-Path $vault ($fx[0] + '.md')
+      New-Item -ItemType Directory -Force (Split-Path -Parent $fxPath) | Out-Null
+      [System.IO.File]::WriteAllText($fxPath, "---`ntitle: $($fx[1])`n---`n$($fx[2])`n", (New-Object System.Text.UTF8Encoding $false))
     }
   }
 
