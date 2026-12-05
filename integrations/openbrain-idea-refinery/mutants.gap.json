@@ -1,12 +1,129 @@
 [
-  {"id":"M1-fallback-restored","file":"gap.ts","from":"const gap = String((await d.phrase()) ?? \"\").trim();","to":"const gap = String((await d.phrase()) ?? \"\").trim() || i.reply;","killed_by":"R4 rephrase test"},
-  {"id":"M2-refusal-ignored","file":"gap.ts","from":"if (\"refused\" in ans) { await d.post(GAP_REPHRASE); return \"rephrase\"; }","to":"if (\"refused\" in ans) { return \"rephrase\"; }","killed_by":"boundary refusal test (one private rephrase)"},
-  {"id":"M3-no-owner-proceeds","file":"gap.ts","from":"if (!gap || !i.ownerSub)","to":"if (!gap)","killed_by":"no owner test"},
-  {"id":"M4-query-in-body","file":"gap.ts","from":"    purpose: \"brainstorm-gap\",","to":"    purpose: \"brainstorm-gap\", query: gap,","killed_by":"door body shape test"},
-  {"id":"M5-delivery-not-recorded","file":"gap.ts","from":"await d.delivered({ job_id: ans.jobId, ok })","to":"await Promise.resolve({ job_id: ans.jobId, ok })","killed_by":"delivery record test"},
-  {"id":"M6-human-links","file":"gap.ts","from":"if (String(p.user_id ?? \"\") !== botId) continue;","to":"","killed_by":"threadSourceLinks test"},
-  {"id":"M7-started-quotes-reply","file":"gap.ts","from":"await d.post(GAP_STARTED);","to":"await d.post(GAP_STARTED + i.reply);","killed_by":"started notice test"},
-  {"id":"M8-gap-post-non-private","file":"index.ts","from":"post: (m) => privatePost(channelId, m, threadRoot),","to":"post: (m) => mmPost(channelId, m, threadRoot),","killed_by":"channel test (mm-privacy.test.ts + gap.test.ts)"},
-  {"id":"M9-fallback-in-index","file":"index.ts","from":"return typeof gq.gap_query === \"string\" ? gq.gap_query : null;","to":"return typeof gq.gap_query === \"string\" && gq.gap_query ? gq.gap_query : lastUser.content;","killed_by":"no lastUser.content fallback grep test"},
-  {"id":"M10-switch-dropped","file":"index.ts","from":"if (!await brainstormWanted(String(p.root_id))) continue;","to":"","killed_by":"brainstormWanted still gates test"}
+ {
+  "id": "M1-fallback-restored",
+  "file": "gap.ts",
+  "from": "const gap = String((await d.phrase()) ?? \"\").trim();",
+  "to": "const gap = String((await d.phrase()) ?? \"\").trim() || i.reply;",
+  "killed_by": "R4 rephrase test"
+ },
+ {
+  "id": "M2-refusal-ignored",
+  "file": "gap.ts",
+  "from": "if (\"refused\" in ans) { await d.post(GAP_REPHRASE); return \"rephrase\"; }",
+  "to": "if (\"refused\" in ans) { return \"rephrase\"; }",
+  "killed_by": "boundary refusal test (one private rephrase)"
+ },
+ {
+  "id": "M3-no-owner-proceeds",
+  "file": "gap.ts",
+  "from": "if (!gap || !i.ownerSub)",
+  "to": "if (!gap)",
+  "killed_by": "no owner test"
+ },
+ {
+  "id": "M4-query-in-body",
+  "file": "gap.ts",
+  "from": "    purpose: \"brainstorm-gap\",",
+  "to": "    purpose: \"brainstorm-gap\", query: gap,",
+  "killed_by": "door body shape test"
+ },
+ {
+  "id": "M5-delivery-not-recorded",
+  "file": "gap.ts",
+  "from": "await d.delivered({ job_id: ans.jobId, ok })",
+  "to": "await Promise.resolve({ job_id: ans.jobId, ok })",
+  "killed_by": "delivery record test"
+ },
+ {
+  "id": "M6-human-links",
+  "file": "gap.ts",
+  "from": "if (String(p.user_id ?? \"\") !== botId) continue;",
+  "to": "",
+  "killed_by": "threadSourceLinks test"
+ },
+ {
+  "id": "M7-started-quotes-reply",
+  "file": "gap.ts",
+  "from": "await d.post(GAP_STARTED);",
+  "to": "await d.post(GAP_STARTED + i.reply);",
+  "killed_by": "started notice test"
+ },
+ {
+  "id": "M8-gap-post-non-private",
+  "file": "index.ts",
+  "from": "post: (m) => privatePost(channelId, m, threadRoot),",
+  "to": "post: (m) => mmPost(channelId, m, threadRoot),",
+  "killed_by": "channel test (mm-privacy.test.ts + gap.test.ts)"
+ },
+ {
+  "id": "M9-fallback-in-index",
+  "file": "index.ts",
+  "from": "return typeof gq.gap_query === \"string\" ? gq.gap_query : null;",
+  "to": "return typeof gq.gap_query === \"string\" && gq.gap_query ? gq.gap_query : lastUser.content;",
+  "killed_by": "no lastUser.content fallback grep test"
+ },
+ {
+  "id": "M10-switch-dropped",
+  "file": "index.ts",
+  "from": "if (!await brainstormWanted(String(p.root_id))) continue;",
+  "to": "",
+  "killed_by": "brainstormWanted still gates test"
+ },
+ {
+  "id": "M11-poll-via-jobs-route",
+  "file": "index.ts",
+  "from": "    poll: pollDerived,\n",
+  "to": "    poll: pollJob,\n",
+  "killed_by": "wiring test: the gap polls pollDerived"
+ },
+ {
+  "id": "M12-links-from-any-bot-post",
+  "file": "gap.ts",
+  "from": "if (!(String(p.id ?? \"\") === rootId || msg.startsWith(LANDED_HEAD))) continue;",
+  "to": "",
+  "killed_by": "threadSourceLinks test"
+ },
+ {
+  "id": "M13-links-outside-sources-block",
+  "file": "gap.ts",
+  "from": "const section = msg.slice(at + \"**Sources**\".length)",
+  "to": "const section = msg.slice(0)",
+  "killed_by": "threadSourceLinks test"
+ },
+ {
+  "id": "R1-result-any-caller",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts",
+  "file": "boundary.ts",
+  "from": "&& x.deliver?.caller === caller)",
+  "to": ")",
+  "killed_by": "boundary-result: another caller is false"
+ },
+ {
+  "id": "R2-result-any-purpose",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts",
+  "file": "boundary.ts",
+  "from": "public.handback_deliverables($1, 500)`, [DERIVED_RESULT_PURPOSE]",
+  "to": "public.handback_deliverables($1, 500)`, [\"digest-gap\"]",
+  "killed_by": "boundary-result: scoped to brainstorm-gap"
+ },
+ {
+  "id": "R3-route-without-check",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts",
+  "file": "index.ts",
+  "from": "if (!(await derivedResultVisible(c, resultMatch[1], caller.name))) return Response.json({ error: \"not found\" }, { status: 404 });",
+  "to": "",
+  "killed_by": "boundary-result: route 404s unless visible"
+ },
+ {
+  "id": "R4-route-full-row",
+  "dir": "../research-service",
+  "test": "boundary-result.test.ts",
+  "file": "index.ts",
+  "from": "return Response.json(sharedJobView(row));",
+  "to": "return Response.json(row);",
+  "killed_by": "boundary-result: shared allow-list view only"
+ }
 ]

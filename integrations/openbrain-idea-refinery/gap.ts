@@ -18,6 +18,7 @@ export const GAP_REPHRASE =
 export const GAP_STARTED =
   "🔎 No grounded claims cover that yet — I won't answer from guesswork. I've started research on the gap, from a public-sources question " +
   "(not your wording).\n\nI'll follow up in this thread when it lands, then we can hone it on solid ground.";
+export const LANDED_HEAD = "🔬 **Research landed on that gap** — now grounded, so we can keep honing:";
 export const GAP_UNAVAILABLE = "⚠ I couldn't start research on that gap right now. Try again in a little while.";
 
 export interface GapInput {
@@ -65,13 +66,23 @@ export function doorRequest(i: GapInput, gap: string): Record<string, unknown> {
   };
 }
 
-/** The shared-source links in a thread: URLs in the dossier and the bot's own posts (its research's sources), never a
- *  human's post (a person may paste a private link). The door re-checks every one (public, anonymous fetch). */
-export function threadSourceLinks(posts: Array<{ user_id?: string; message?: string }>, botId: string, cap = 20): string[] {
+/** The shared-source links in a thread: ONLY the URLs listed under the "**Sources**" heading of the dossier (the thread's
+ *  root post) and of the refinery's own "Research landed" posts - the research's cited sources. Never a human's post (a
+ *  person may paste a private link), and never any other bot post: an older "started research on" notice or a grounded
+ *  reply's "Open (needs research)" tail QUOTES a human's words, so a link in it is a human's link. The door re-checks
+ *  every one (public, anonymous fetch). */
+export function threadSourceLinks(
+  posts: Array<{ id?: string; user_id?: string; message?: string }>, botId: string, rootId: string, cap = 20,
+): string[] {
   const out: string[] = [];
   for (const p of posts) {
     if (String(p.user_id ?? "") !== botId) continue;
-    for (const m of String(p.message ?? "").matchAll(/https?:\/\/[^\s<>\])"']+/g)) {
+    const msg = String(p.message ?? "");
+    if (!(String(p.id ?? "") === rootId || msg.startsWith(LANDED_HEAD))) continue;
+    const at = msg.indexOf("**Sources**");
+    if (at < 0) continue;
+    const section = msg.slice(at + "**Sources**".length).split(/\n\s*\n/)[0];
+    for (const m of section.matchAll(/https?:\/\/[^\s<>\])"']+/g)) {
       const u = m[0].replace(/[.,;:!?)]+$/, "");
       if (u && !out.includes(u)) out.push(u);
       if (out.length >= cap) return out;
@@ -85,7 +96,7 @@ function landed(result: JobResult | undefined): string {
   const synthesis = String(r.synthesis ?? "").trim() || "_(the research returned no synthesis)_";
   const sources = Array.isArray(r.cited_sources) ? r.cited_sources as Array<Record<string, unknown>> : [];
   const srcLines = sources.slice(0, 6).map((s, i) => `${i + 1}. ${String(s.title ?? s.url ?? "source")}${s.url ? ` — ${s.url}` : ""}`);
-  const parts = [`🔬 **Research landed on that gap** — now grounded, so we can keep honing:`, synthesis];
+  const parts = [LANDED_HEAD, synthesis];
   if (srcLines.length) parts.push(`**Sources**\n${srcLines.join("\n")}`);
   return parts.join("\n\n");
 }

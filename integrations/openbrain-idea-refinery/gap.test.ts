@@ -2,7 +2,7 @@
 // through the research service's request boundary (POST /research/derived), never from the raw reply.
 //   deno test --allow-read gap.test.ts      (no network, no database)
 import {
-  doorRequest, GAP_REPHRASE, GAP_STARTED, GAP_UNAVAILABLE, type GapDeps, type GapInput, runGapResearch, threadSourceLinks,
+  doorRequest, GAP_REPHRASE, GAP_STARTED, LANDED_HEAD, GAP_UNAVAILABLE, type GapDeps, type GapInput, runGapResearch, threadSourceLinks,
 } from "./gap.ts";
 
 function assert(c: unknown, m = "assertion failed"): asserts c {
@@ -121,13 +121,19 @@ Deno.test("a post that is refused (channel no longer private) stops the flow and
   eq(log.delivered, [{ job_id: "11111111-1111-1111-1111-111111111111", ok: false }], "an undelivered result is recorded as not delivered");
 });
 
-Deno.test("threadSourceLinks: only public links from the dossier and the bot's own posts, never a human's reply", () => {
+Deno.test("threadSourceLinks: only the Sources block of the dossier and of 'Research landed' posts - never a human's post, never other bot text", () => {
   const posts = [
-    { user_id: "bot", message: "dossier\n**Sources**\n1. A — https://a.example.org/x\n2. B — https://b.example.org/y)." },
-    { user_id: "op", message: `my own note https://private.example.net/${MARKER}` },
-    { user_id: "bot", message: "Landed\n1. C — https://a.example.org/x\n2. D — https://d.example.org/z" },
+    { id: "root", user_id: "bot", message: "dossier https://nope.example.org/summary-line\n**Sources**\n1. A — https://a.example.org/x\n2. B — https://b.example.org/y).\n\nafter https://nope.example.org/after" },
+    { id: "p2", user_id: "op", message: `my own note https://private.example.net/${MARKER}\n**Sources**\n1. https://private.example.net/s` },
+    { id: "p2b", user_id: "op", message: `${LANDED_HEAD}
+
+**Sources**
+1. https://human.example.org/forged` },
+    { id: "p3", user_id: "bot", message: `${LANDED_HEAD}\n\nsynthesis\n\n**Sources**\n1. C — https://a.example.org/x\n2. D — https://d.example.org/z` },
+    { id: "p4", user_id: "bot", message: "🔎 No grounded claims cover that yet. I've started research on:\n> what about https://blog.example.org/hello?leg=1 from my notes\n**Sources**\n1. https://legacy.example.org/q" },
+    { id: "p5", user_id: "bot", message: "• a point\n\n_Open (needs research): see https://human.example.org/typed_\n\n**Grounded in:**\nE1 — x" },
   ];
-  eq(threadSourceLinks(posts, "bot"), ["https://a.example.org/x", "https://b.example.org/y", "https://d.example.org/z"]);
+  eq(threadSourceLinks(posts, "bot", "root"), ["https://a.example.org/x", "https://b.example.org/y", "https://d.example.org/z"]);
 });
 
 Deno.test("index.ts: no post to /research, no raw-reply fallback into a submit, the old submit path is gone", async () => {
@@ -149,5 +155,6 @@ Deno.test("index.ts: every gap post goes through privatePost (the channel check)
   const wire = rest.slice(rest.indexOf("runGapResearch("), rest.indexOf("runGapResearch(") + 1500);
   assert(/post:\s*\([^)]*\)\s*=>\s*privatePost\(channelId,/.test(wire), "the gap's post is privatePost on the same channel");
   assert(!/mmPost\(/.test(wire));
+  assert(/poll:\s*pollDerived,/.test(wire), "the gap polls the narrow derived-result read, not GET /research/jobs/:id (slot 780 404s it for a brainstorm run)");
   assert(/if \(!await brainstormWanted\(String\(p\.root_id\)\)\) continue;/.test(rest), "the brainstorm switch still turns it off");
 });

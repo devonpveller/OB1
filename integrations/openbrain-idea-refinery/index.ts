@@ -203,6 +203,30 @@ async function jobResult(jobId: string): Promise<{ status: string; result?: JobR
   return { status: j.status, result: j.result, error: j.error };
 }
 
+// rw-boundary-brainstorm: a brainstorm-gap job's result. GET /research/jobs/:id answers 404 to this key for it (slot 780:
+// a brainstorm run is its owner's alone), so the refinery reads it through the one narrow read the service gives the
+// caller that opened the hand-back (research-service GET /research/derived/result/:id). 404 = not finished yet (or not
+// ours): keep polling until the deadline, as before.
+async function derivedResult(jobId: string): Promise<{ status: string; result?: JobResult; error?: string }> {
+  const r = await fetch(`${RESEARCH_URL}/research/derived/result/${jobId}`, { headers: { "x-brain-key": MCP_ACCESS_KEY } });
+  if (!r.ok) { await r.body?.cancel(); return { status: "unknown" }; }
+  const j = await r.json();
+  return { status: j.status, result: j.result ?? undefined, error: j.error };
+}
+
+async function pollDerived(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string }> {
+  const deadline = Date.now() + JOB_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const jr = await derivedResult(jobId);
+      if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
+      if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
+    } catch { /* transient; poll again */ }
+    await sleep(POLL_MS);
+  }
+  return { ok: false, error: "poll timeout" };
+}
+
 async function pollJob(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string }> {
   const deadline = Date.now() + JOB_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -676,7 +700,7 @@ async function brainstormReply(channelId: string, threadRoot: string, bid: strin
   // research then runs for minutes). No question is built from the raw reply: a gap the model cannot phrase starts no job
   // and the thread gets one private rephrase message (gap.ts).
   const ownerSub = (await sqlRows<{ owner_sub: string | null }>(`SELECT owner_sub FROM ideas WHERE thread_root = $1 LIMIT 1`, [threadRoot]).catch(() => []))[0]?.owner_sub ?? null;
-  const links = threadSourceLinks(ordered, bid);
+  const links = threadSourceLinks(ordered, bid, String(ordered[0].id));
   const username = await userName(String(lastUser.user_id));
   runGapResearch({
     phrase: async () => {
@@ -688,7 +712,7 @@ ${lastUser.content}` }]);
       return typeof gq.gap_query === "string" ? gq.gap_query : null;
     },
     door: submitDerived,
-    poll: pollJob,
+    poll: pollDerived,
     post: (m) => privatePost(channelId, m, threadRoot),
     delivered: recordDelivered,
   }, { channelId, threadRoot, postId: String(lastUser.post_id), ownerSub, reply: lastUser.content, username, links })
