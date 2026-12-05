@@ -240,29 +240,54 @@ t("P8 the per-person bound: B at 5000 gets a 409 that says nothing of A; A can s
   await call("A", "DELETE", `${S}/${a.json.id}`);
 });
 
-// V6 integration (rw-hidden-source-reads D1 x rwr-saved, contracts/repo/saved.ts claimViews): the claims of a hidden synthesis are an admin's.
-// A saved claim filed from a SUPPRESSED synthesis (retraction_committed_at set) reads 'unavailable' - no words, topic or private flag - to the
-// saver as a non-admin, and its text to an admin acting as themselves; a claim of an ACTIVE synthesis reads the same as before for both.
-t("P9 V6 D1: a saved claim of a suppressed synthesis reads 'unavailable' to a non-admin saver and its text to an admin; a claim of an active synthesis is unchanged", async () => {
+// V6 integration (rw-hidden-source-reads D1 x rwr-saved, contracts/repo/saved.ts): the claims of a hidden synthesis are an admin's.
+// A claim saved while its synthesis was active, whose synthesis is now SUPPRESSED (retraction_committed_at set), reads 'unavailable' - no
+// words, topic or private flag - to its non-admin saver and to an admin ACTING AS that saver, and its text to an admin acting as themselves;
+// a claim of an ACTIVE synthesis reads as before. Saving the id of a hidden synthesis's claim answers a non-admin (and an impersonating
+// admin) exactly as a missing id, byte for byte (integration review F2); an admin acting as themselves still saves it.
+t("P9 V6 D1: a saved claim of a now-suppressed synthesis reads 'unavailable' to the non-admin saver and to an admin acting as them, its text to an admin; saving such a claim equals a missing id for a non-admin; an active synthesis's claim is unchanged", async () => {
   const rc = async (id: string) => (await sql<{ rc: boolean }>(`SELECT retraction_committed_at IS NOT NULL AS rc FROM public.sources WHERE id = $1`, [id]))[0]?.rc;
   assertEquals([await rc(SUPP), await rc(SRC)], [true, false], "precondition: the fixture SUPP is suppressed, SRC is active");
-  const KH = crypto.randomUUID(), KV = crypto.randomUUID();
-  const KHT = `P9 claim filed from a suppressed synthesis ${MARK}`, KVT = `P9 claim filed from an active synthesis ${MARK}`;
-  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6)`, [KH, KHT, SUPP, KV, KVT, SRC]);
+  const KH = crypto.randomUUID(), KV = crypto.randomUUID(), KN = crypto.randomUUID();
+  const KHT = `P9 claim whose synthesis gets suppressed ${MARK}`, KVT = `P9 claim of an active synthesis ${MARK}`, KNT = `P9 claim filed from a suppressed synthesis ${MARK}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $7), ($3, $4, 'sourced', $7), ($5, $6, 'sourced', $8)`, [KH, KHT, KV, KVT, KN, KNT, SRC, SUPP]);
+  const listOf = (who: string) => call(who, "GET", `${S}?limit=500`);
+  const viewOf = (r: Res, id: string) => r.json.items.find((x: { item_id: string }) => x.item_id === id)?.view;
+  const UNAVAILABLE = { state: "unavailable", reason: null, title: null, snippet: null, url: null, topics: [], private: false };
   try {
-    for (const who of ["A", "C"]) for (const k of [KH, KV]) assertEquals((await save(who, "claim", k)).status, 201, `${who} saves ${k}`);
-    const listOf = (who: string) => call(who, "GET", `${S}?limit=500`);
-    const viewOf = (r: Res, id: string) => r.json.items.find((x: { item_id: string }) => x.item_id === id)?.view;
-    const a = await listOf("A"), c = await listOf("C");
-    assertEquals(viewOf(a, KH), { state: "unavailable", reason: null, title: null, snippet: null, url: null, topics: [], private: false }, `A (not an admin): ${JSON.stringify(viewOf(a, KH))}`);
+    // saved while the synthesis was active: both read the text
+    for (const who of ["A", "C"]) for (const k of [KH, KV]) assertEquals((await save(who, "claim", k)).status, 201, `${who} saves ${k} while its synthesis is active`);
+    assertEquals(viewOf(await listOf("A"), KH)?.title, KHT, "before: A reads the claim");
+    await sql(`UPDATE public.claims SET synthesis_id = $2 WHERE id = $1`, [KH, SUPP]); // its synthesis is now a suppressed source
+    // reader 1: the non-admin saver
+    const a = await listOf("A");
+    assertEquals(viewOf(a, KH), UNAVAILABLE, `A (not an admin): ${JSON.stringify(viewOf(a, KH))}`);
     assert(!a.text.includes(KHT), `A's list quotes the hidden synthesis's claim: ${a.text.slice(0, 300)}`);
-    const ag = await call("A", "GET", `${S}/favourites-by-topic`);
-    assert(!ag.text.includes(KHT), "A's favourites-by-topic quotes it");
+    assert(!(await call("A", "GET", `${S}/favourites-by-topic`)).text.includes(KHT), "A's favourites-by-topic quotes it");
     assertEquals([viewOf(a, KV)?.state, viewOf(a, KV)?.title], ["active", KVT], "A: the active synthesis's claim is unchanged (the control)");
+    // reader 2: an admin acting as themselves
+    const c = await listOf("C");
     assertEquals([viewOf(c, KH)?.state, viewOf(c, KH)?.title], ["active", KHT], "C (an admin, as themselves): reads the hidden synthesis's claim");
     assertEquals([viewOf(c, KV)?.state, viewOf(c, KV)?.title], ["active", KVT], "C: the active synthesis's claim is unchanged");
+    // the save check: a non-admin saving a hidden synthesis's claim gets exactly the missing-id answer
+    same(await save("A", "claim", KN), await save("A", "claim", MISSING), "A (not an admin) saving a hidden synthesis's claim == a missing id");
+    // reader 3 (and its save): an admin ACTING AS A is not an admin for this read
+    const go = await call("C", "POST", "/workbench/auth/impersonate", { sub: A, reason: "tester probe of the D1 saved-claims guard" });
+    assertEquals(go.status, 200, go.text.slice(0, 200));
+    try {
+      const ca = await listOf("C");
+      assertEquals(viewOf(ca, KH), UNAVAILABLE, `C acting as A: ${JSON.stringify(viewOf(ca, KH))}`);
+      assert(!ca.text.includes(KHT), "C acting as A reads the hidden synthesis's claim");
+      assertEquals([viewOf(ca, KV)?.state, viewOf(ca, KV)?.title], ["active", KVT], "C acting as A: the active synthesis's claim is unchanged");
+      same(await save("C", "claim", KN), await save("C", "claim", MISSING), "C acting as A saving a hidden synthesis's claim == a missing id");
+    } finally {
+      assertEquals((await call("C", "POST", "/workbench/auth/impersonate/end", {})).status, 200);
+    }
+    // an admin acting as themselves still saves it
+    const cs = await save("C", "claim", KN);
+    assertEquals([cs.status, cs.json.view?.title], [201, KNT], "C (an admin, as themselves) saves a hidden synthesis's claim and reads it");
   } finally {
-    await sql(`DELETE FROM public.saved_items WHERE item_id = ANY($1::uuid[])`, [[KH, KV]]);
-    await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KV]]);
+    await sql(`DELETE FROM public.saved_items WHERE item_id = ANY($1::uuid[])`, [[KH, KV, KN]]);
+    await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KV, KN]]);
   }
 });
