@@ -35,8 +35,9 @@ Deno.test("index.ts checks the channel right before EVERY brainstorm post (the l
   const src = (await Deno.readTextFile(new URL("./index.ts", import.meta.url))).replace(/\/\/.*$/gm, "");
   const body = src.slice(src.indexOf("async function privatePost("), src.indexOf("async function mmPost("));
   const rest = src.replace(body, "");
-  const posts = [...rest.matchAll(/await (mmPost|privatePost)\(/g)].map((m) => m[1]);
+  const posts = [...rest.matchAll(/(?:await|=>) (mmPost|privatePost)\(/g)].map((m) => m[1]);
   eq(posts.filter((p) => p === "mmPost").length, 0, "a direct mmPost call bypasses the check");
-  eq(posts.filter((p) => p === "privatePost").length >= 4, true);
+  // the grounded reply, and the gap flow (gap.ts posts only through the privatePost wired here; gap.test.ts checks the wiring)
+  eq(posts.filter((p) => p === "privatePost").length >= 2, true);
   eq(/await assertPrivate\(channelId, null\);[\s\S]*return await mmPost\(/.test(body), true, "privatePost checks, then posts");
 });
