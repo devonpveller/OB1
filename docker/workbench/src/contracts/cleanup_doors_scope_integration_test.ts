@@ -38,6 +38,7 @@ import * as kn from "./repo/knowledge.ts";
 import * as refs from "./repo/references.ts";
 import * as lcl from "./logic/cleanup.ts";
 import type { Identity } from "../middleware/identity.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN, seesHiddenSources } from "./logic/hidden.ts"; // V6 integration: the D1 x O2 case
 
 // on the base (a RED run) the new exports do not exist: the case then fails on what it asserts, not on an import
 const ERASE_HELD_ELSEWHERE: string = (lcl as any).ERASE_HELD_ELSEWHERE ?? "<absent on the base>";
@@ -860,6 +861,48 @@ T("X POST admission's tombstone and the reference door's erased-source tombstone
     assertEquals(r1.state, "erased");
     assert(!JSON.stringify(r1).includes(uid("tomb/b-sess")), `${c.name}: the reference door's tombstone carries B's run's attempt`);
     assertEquals(norm(r1.tombstone.attempts), norm(r2.tombstone.attempts), `${c.name}: the reference door's tombstone attempts equal the null world's`);
+  }
+});
+
+// ============================== V6 integration: rw-hidden-source-reads D1 x T7's derived 'unlinked' ==============================
+// T7's derived 'unlinked' is a READ-TIME presentation of a source that is stored SUPPRESSED (retraction_committed_at set, unlinked_at NULL):
+// derivedUnlinked() only ever picks a source whose stored lifecycle is 'suppressed'. D1's predicates key on the stored column
+// (CLAIM_OF_HIDDEN_SYNTHESIS: the synthesis has retraction_committed_at; CORROBORATION_LINE_OF_HIDDEN builds on it), so a synthesis that
+// reads 'unlinked' to a caller still hides its claims from every non-admin. Proven here on the real chain: the claim is not listed, not
+// selectable by its synthesis id, and its corroboration line is not quoted by quality(); the admin control reads all three.
+T("V6 D1 x O2: a synthesis that reads as T7's derived 'unlinked' still has its claims and corroboration line hidden from every non-admin; the admin control reads them", async () => {
+  const S = pl("onlyb-1").S; // world 1: suppressed, held only by B's links
+  const st = (await W1!.sql(`SELECT retraction_committed_at IS NOT NULL AS rc, unlinked_at IS NULL AS ul FROM public.sources WHERE id = $1`, [S]))[0];
+  assertEquals([st?.rc, st?.ul], [true, true], "precondition: the synthesis is stored suppressed (retraction_committed_at set, real unlinked_at NULL)");
+  const K = uid("v6-d1/claim"), KT = `V6D1CLAIM filed from a derived-unlinked synthesis ${K}`;
+  const G = await mkSource(W1!, "v6-d1-giver", { chunk: false }), Z = await mkSource(W1!, "v6-d1-taker", { chunk: false });
+  await W1!.sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3)`, [K, KT, S]);
+  await W1!.sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'weak', 0.1, $3, 'general_theory', 'supports', 'd15 weights v1 paper p1')`, [G, Z, KT]);
+  try {
+    const pred = (await W1!.sql(`SELECT (SELECT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")} FROM public.claims c WHERE c.id = $1) AS claim_hidden,
+                                        (SELECT bool_or(${CORROBORATION_LINE_OF_HIDDEN("sc")}) FROM public.source_corroborations sc WHERE sc.from_source_id = $2 AND sc.to_source_id = $3) AS line_hidden`, [K, G, Z]))[0];
+    assertEquals([pred.claim_hidden, pred.line_hidden], [true, true], "the D1 predicates hold on the stored state");
+    const q = (c: Caller, extra: Partial<kn.ClaimsQuery> = {}) => kn.claims(W1!.db, { thread_id: null, source_id: null, synthesis_id: null, status: null, q: "V6D1CLAIM", limit: 100, evidenceOnly: false, filter: null, owner: c.claimOwner, seeHidden: seesHiddenSources(c.who), ...extra });
+    for (const c of NON_OWNERS) {
+      const admin = seesHiddenSources(c.who);
+      assertEquals((await rowOf(W1!, c, S)).lifecycle, "unlinked", `${c.name}: precondition - T7 presents the synthesis as derived 'unlinked'`);
+      assertEquals((await depOf(W1!, c, S)).lifecycle, "unlinked", `${c.name}: precondition - the dependence door agrees`);
+      const listed = JSON.stringify(await q(c)), bySyn = JSON.stringify(await q(c, { q: null, synthesis_id: S }));
+      const quality = JSON.stringify(await src.quality(W1!.db, W1!.reg, Z, null, c.who, c.claimOwner, admin));
+      if (admin) {
+        assert(listed.includes(K) && bySyn.includes(KT), `${c.name} (admin control): lists the claim and selects it by its synthesis`);
+        assert(quality.includes(KT), `${c.name} (admin control): quality() quotes the corroboration line`);
+      } else {
+        assert(!listed.includes(K) && !listed.includes(KT), `${c.name}: claims list: ${listed.slice(0, 300)}`);
+        assert(!bySyn.includes(KT), `${c.name}: ?synthesis_id of the derived-unlinked synthesis: ${bySyn.slice(0, 300)}`);
+        assert(!quality.includes(KT), `${c.name}: quality() quotes the corroboration line: ${quality.slice(0, 300)}`);
+      }
+    }
+    assert(NON_OWNERS.some((c) => seesHiddenSources(c.who)), "the admin control ran");
+  } finally {
+    await W1!.sql(`DELETE FROM public.source_corroborations WHERE from_source_id = $1 AND to_source_id = $2`, [G, Z]);
+    await W1!.sql(`DELETE FROM public.claims WHERE id = $1`, [K]);
+    await W1!.sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [[G, Z]]);
   }
 });
 
