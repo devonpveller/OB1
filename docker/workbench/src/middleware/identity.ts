@@ -250,11 +250,12 @@ const OPEN = /^\/workbench\/(health|auth\/me)$/;
 // rwr-flags-api: and the flags (a flag is a person's own cleanup context; a service key has none)
 // rw-owner-private-view: and the owner's private views (contract/private/*: a service is nobody's owner)
 // rwr-doc-toplace-api: and the document to-place queue (contract/documents/pending-refs: a person's own cites; a service has none)
+// rwr-attention-api: and attention tracking (contract/attention/*: a person's own switch, topics and events; a service has none)
 // rwr-cast-edit-api: and the cast (contract/cast/*: a person's presenters, teams, formats and voices; openbrain-podcast
 // reads the model through its own REST door, never here)
 // rwr-own-thoughts-search-api: and my own thoughts (contract/own-thoughts/*: a service is nobody's owner)
 // rwr-saved: and the saved items (contract/saved/*: a person's reading list and favourites; a service key has none)
-export const USER_ONLY = /^\/workbench\/(documents|workspace|ideas|settings|contract\/(flags|private|inlets|cast|uploads|research|documents\/pending-refs|cleanup\/dismissals|own-thoughts|saved)|auth\/(impersonate|users|audit))(\/|$)/;
+export const USER_ONLY = /^\/workbench\/(documents|workspace|ideas|settings|contract\/(flags|private|inlets|cast|uploads|research|documents\/pending-refs|cleanup\/dismissals|own-thoughts|saved|attention)|auth\/(impersonate|users|audit))(\/|$)/;
 // the reads that can carry a research job's original prompt (round 4, F4)
 // rw-p8a1-core round 3 (reviewer RF1): the trail's leads too - an admin may read an ownerless tree's
 // rw-p5a-intake: and the intake panel's reads (and the old /workbench/jobs), whose ownerless jobs an admin who is

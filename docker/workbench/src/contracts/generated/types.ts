@@ -55,6 +55,53 @@ export type AdmissionRequest = {
   candidate?: AdmissionCandidate;
 };
 
+export type Attention = {
+  state: string; /** registry: attention_states */
+  asked: boolean;
+  rows: number;
+  untracked: Array<string>;
+  notice: AttentionNotice;
+};
+
+export type AttentionClear = {
+  confirm: string;
+};
+
+export type AttentionCleared = {
+  deleted: number;
+};
+
+export type AttentionEvent = {
+  topic: string;
+  kind: string; /** registry: attention_kinds */
+  count?: number;
+};
+
+export type AttentionEvents = {
+  events: Array<AttentionEvent>;
+};
+
+export type AttentionNotice = {
+  counted: string;
+  never_kept: string;
+  used_for: string;
+  private: string;
+  retention: string;
+};
+
+export type AttentionRecorded = {
+  recorded: number;
+};
+
+export type AttentionStateSet = {
+  state: string; /** registry: attention_states */
+};
+
+export type AttentionUntracked = {
+  topic: string;
+  tracked: boolean;
+};
+
 export type CancelRequest = {
   reason?: string;
 };

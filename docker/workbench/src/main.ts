@@ -8,6 +8,7 @@ import { emptyTrash } from "./repositories/notes.ts";
 import { sweepExpiredImpersonations } from "./identity/store.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
+import { purgeOlderThan } from "./contracts/repo/attention.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
 
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
@@ -32,6 +33,13 @@ function scheduleEmptyTrash(): void {
         if (docs.removed.length) console.log(`[workbench] nightly empty-trash removed ${docs.removed.length} user document(s)`);
       } catch (e) {
         console.error("[workbench] nightly empty-trash failed:", (e as Error).message);
+      }
+      // rwr-attention-api: attention events older than 12 weeks are removed (its own try: a failure here never skips the trash above)
+      try {
+        const n = await purgeOlderThan(docDeps.db);
+        if (n) console.log(`[workbench] nightly attention retention removed ${n} event(s) older than 12 weeks`);
+      } catch (e) {
+        console.error("[workbench] nightly attention retention failed:", (e as Error).message);
       }
       arm();
     }, next.getTime() - now.getTime());

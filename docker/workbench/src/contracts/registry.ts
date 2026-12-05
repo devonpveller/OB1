@@ -61,6 +61,9 @@ export const REGISTRY = {
   // rwr-saved (init-saved-items.sql, slot 791): the reading list and favourites
   savedKinds: "saved_kinds",
   savedItemKinds: "saved_item_kinds",
+  // rwr-attention-api (init-attention.sql, slot 792): what attention tracking counts, and a person's switch
+  attentionKinds: "attention_kinds",
+  attentionStates: "attention_states",
   // rwr-cast-edit-api (init-cast.sql, slot 560): the cast model's new fields
   podcastFormatKinds: "podcast_format_kinds",
   podcastFormatUses: "podcast_format_uses",

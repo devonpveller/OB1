@@ -127,7 +127,7 @@ describe("the sections of your defaults", () => {
   it("shows Research defaults, My ideas, Library and the podcast section for a person; the Library's keys are their own section", async () => {
     await openSettings(false);
     const names = within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Start screen", "My ideas", "Research defaults", "Library", "Daily digest and podcast"]);
+    expect(names).toEqual(["Start screen", "My ideas", "Research defaults", "Library", "Daily digest and podcast", "Attention"]);
     await pick("Library");
     const keys = [...screen.getByTestId("spanel").querySelectorAll("[data-key]")].map((e) => e.getAttribute("data-key"));
     expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.hidden_suggestions"]);

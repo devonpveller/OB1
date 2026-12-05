@@ -10028,6 +10028,193 @@
           "share_digest"
         ]
       },
+      "Attention": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "off",
+            "description": "off until the person switches it on; on; or paused (nothing is written)"
+          },
+          "asked": {
+            "type": "boolean",
+            "description": "true once the person has answered the question; it is asked once"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "how many events of the caller's are held now"
+          },
+          "untracked": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+              "example": "machine-learning",
+              "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+            },
+            "description": "the topics the caller said not to track"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/AttentionNotice"
+          }
+        },
+        "required": [
+          "state",
+          "asked",
+          "rows",
+          "untracked",
+          "notice"
+        ]
+      },
+      "AttentionNotice": {
+        "type": "object",
+        "properties": {
+          "counted": {
+            "type": "string"
+          },
+          "never_kept": {
+            "type": "string"
+          },
+          "used_for": {
+            "type": "string"
+          },
+          "private": {
+            "type": "string"
+          },
+          "retention": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "counted",
+          "never_kept",
+          "used_for",
+          "private",
+          "retention"
+        ]
+      },
+      "AttentionStateSet": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "A key of the `attention_states` registry (GET /workbench/contract/registries/attention_states)."
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "AttentionRecorded": {
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "integer",
+            "description": "events written; 0 when tracking is off or paused, or the topic is not tracked"
+          }
+        },
+        "required": [
+          "recorded"
+        ]
+      },
+      "AttentionEvents": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionEvent"
+            },
+            "minItems": 1,
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "AttentionEvent": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "machine-learning",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_kinds",
+            "example": "open",
+            "description": "A key of the `attention_kinds` registry (GET /workbench/contract/registries/attention_kinds)."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "example": 1,
+            "description": "how many (minutes for the minutes kind); 1 when absent"
+          }
+        },
+        "required": [
+          "topic",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "AttentionUntracked": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "machine-learning",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "tracked": {
+            "type": "boolean",
+            "description": "false while the topic is on the don't-track list"
+          }
+        },
+        "required": [
+          "topic",
+          "tracked"
+        ]
+      },
+      "AttentionCleared": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "description": "how many of the caller's events were deleted for good"
+          }
+        },
+        "required": [
+          "deleted"
+        ]
+      },
+      "AttentionClear": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "example": "clear history",
+            "description": "the typed confirmation: exactly \"clear history\""
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "additionalProperties": false
+      },
       "SourceReader": {
         "type": "object",
         "properties": {
@@ -26871,6 +27058,552 @@
           },
           "403": {
             "description": "a shared row of another user's: read-only (copy it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention": {
+      "get": {
+        "operationId": "attentionGet",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the caller's attention switch, what is counted, their don't-track topics and how many events are held",
+        "description": "State is off until the caller switches it on (asked once); `notice` is the plain description shown before they do.",
+        "responses": {
+          "200": {
+            "description": "the caller's own attention state",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "asked": true,
+                  "rows": 12,
+                  "untracked": [
+                    "gossip"
+                  ],
+                  "notice": {
+                    "counted": "Counted, per topic: opens, minutes, cites, searches, research, discussion, saves.",
+                    "never_kept": "Never kept: any text, whether from a private source or typed by you.",
+                    "used_for": "Used only for your own Insights and suggestions.",
+                    "private": "Private to you: it stays on this server, no other person sees it and it goes to no model.",
+                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now."
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Attention"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/state": {
+      "put": {
+        "operationId": "attentionSetState",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "switch the caller's attention tracking on, pause it, or switch it off",
+        "description": "The state is a key of the attention_states registry; anything else is refused (422). Pausing or switching off keeps what is held; Clear history removes it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "state": "on"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AttentionStateSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the caller's attention state after the change",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "asked": true,
+                  "rows": 12,
+                  "untracked": [
+                    "gossip"
+                  ],
+                  "notice": {
+                    "counted": "Counted, per topic: opens, minutes, cites, searches, research, discussion, saves.",
+                    "never_kept": "Never kept: any text, whether from a private source or typed by you.",
+                    "used_for": "Used only for your own Insights and suggestions.",
+                    "private": "Private to you: it stays on this server, no other person sees it and it goes to no model.",
+                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now."
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Attention"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/events": {
+      "post": {
+        "operationId": "attentionRecord",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "record the caller's own attention events (topic, kind, count); nothing is written unless tracking is on",
+        "description": "Up to 50 events. A topic is a slug, a kind a key of the attention_kinds registry, a count 1-1440; the time is the server's. With tracking off or paused, or for a topic the caller does not track, the answer is 200 with recorded 0.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "events": [
+                  {
+                    "topic": "machine-learning",
+                    "kind": "open",
+                    "count": 1
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AttentionEvents"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "how many events were written",
+            "content": {
+              "application/json": {
+                "example": {
+                  "recorded": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionRecorded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/untracked/{topic}": {
+      "put": {
+        "operationId": "attentionUntrack",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "stop tracking one topic for the caller (no further rows for it)",
+        "description": "Earlier rows for the topic stay until Clear history or the 12-week retention.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+              "description": "a topic reference (slug); never text"
+            },
+            "required": true,
+            "description": "a topic reference (slug); never text",
+            "name": "topic",
+            "in": "path",
+            "example": "gossip"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the topic is on the caller's don't-track list",
+            "content": {
+              "application/json": {
+                "example": {
+                  "topic": "gossip",
+                  "tracked": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionUntracked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "attentionTrack",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "track one topic again for the caller",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+              "description": "a topic reference (slug); never text"
+            },
+            "required": true,
+            "description": "a topic reference (slug); never text",
+            "name": "topic",
+            "in": "path",
+            "example": "gossip"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the topic is off the caller's don't-track list",
+            "content": {
+              "application/json": {
+                "example": {
+                  "topic": "gossip",
+                  "tracked": true
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionUntracked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/history/clear": {
+      "post": {
+        "operationId": "attentionClear",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "Clear history: delete every attention event of the caller's, for good",
+        "description": "The body carries the typed confirmation, exactly \"clear history\"; anything else is refused (400) and nothing is deleted. The caller's switch and don't-track topics are kept.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "confirm": "clear history"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AttentionClear"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "how many events were deleted",
+            "content": {
+              "application/json": {
+                "example": {
+                  "deleted": 12
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionCleared"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
             "content": {
               "application/json": {
                 "schema": {
