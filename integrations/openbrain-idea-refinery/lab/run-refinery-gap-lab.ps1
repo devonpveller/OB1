@@ -64,6 +64,9 @@ try {
   $null = Dk cp (Join-Path $dockerDir 'init-boundary-digest.sql') "${db}:/tmp/s460.sql"
   $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/s460.sql
   Check ($script:rc -eq 0) "460 re-run after the role exists (handback_deliver grant, as production)"
+  $null = Dk cp (Join-Path $dockerDir 'init-handback-result.sql') "${db}:/tmp/s798.sql"
+  $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/s798.sql
+  Check ($script:rc -eq 0) "798 re-run after the role exists (handback_result_visible grant, as production)"
   . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
   $null = Dk cp (Join-Path $dockerDir 'init-research-start.sql') "${db}:/tmp/s540.sql"
   $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/s540.sql
