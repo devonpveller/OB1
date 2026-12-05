@@ -7,6 +7,8 @@ export type ParseReply = {
   id: number;
   entries?: [string, string][];
   file?: { name: string; type: string; buf: ArrayBuffer } | null;
+  // rwr-import-batch-api: every part named `files` (a batch of files), in body order; `file` is unchanged
+  files?: { name: string; type: string; buf: ArrayBuffer }[];
   error?: string;
   inWorker?: boolean; // the thread marker the tests read: this reply was made inside a Worker
 };
@@ -23,11 +25,13 @@ export async function parseMultipart(ct: string, buf: ArrayBuffer): Promise<Omit
   const fd = await new Request("http://upload.invalid/", { method: "POST", headers: { "content-type": ct }, body: buf }).formData();
   const entries: [string, string][] = [];
   let file: { name: string; type: string; buf: ArrayBuffer } | null = null;
+  const files: { name: string; type: string; buf: ArrayBuffer }[] = [];
   for (const [k, v] of fd.entries()) {
     if (typeof v === "string") entries.push([k, v]);
     else if (k === "file") file = { name: v.name, type: v.type, buf: await v.arrayBuffer() };
+    else if (k === "files") files.push({ name: v.name, type: v.type, buf: await v.arrayBuffer() });
   }
-  return { entries, file };
+  return { entries, file, files };
 }
 
 if (inWorker) {
@@ -39,7 +43,7 @@ if (inWorker) {
     } catch (e) {
       reply = { id: m.id, error: String((e as Error)?.message ?? e).slice(0, 300), inWorker };
     }
-    const move = reply.file ? [reply.file.buf] : [];
+    const move = [...(reply.file ? [reply.file.buf] : []), ...(reply.files ?? []).map((f) => f.buf)];
     (self as unknown as { postMessage(r: ParseReply, t: Transferable[]): void }).postMessage(reply, move);
   };
 }

@@ -39,6 +39,7 @@ export const isUploadRoute = (route: string) => UPLOAD_ROUTES.some((r) => r.test
 export const UPLOAD_ROUTES: RegExp[] = [
   /^\/workbench\/import\/?$/,
   /^\/workbench\/intake\/add\/?$/,
+  /^\/workbench\/intake\/batch\/files\/?$/, // rwr-import-batch-api: many files in one multipart body
   /^\/workbench\/sources\/[^/]+\/replace-from-upload\/?$/,
 ];
 

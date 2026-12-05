@@ -943,6 +943,68 @@ export type Ideas = {
   ideas: Array<IdeaSummary>;
 };
 
+export type ImportBatch = {
+  id: string;
+  kind: string;
+  who_sees: string;
+  created_at: string;
+  totals: ImportBatchTotals;
+  items: Array<ImportBatchItem>;
+};
+
+export type ImportBatchExisting = {
+  kind: string;
+  id: string;
+} | null;
+
+export type ImportBatchItem = {
+  position: number;
+  input: string;
+  outcome: string;
+  reason: string | null;
+  job: ImportBatchItemJob;
+  existing: ImportBatchExisting;
+  landed: {
+    kind: string;
+    id: string;
+  } | null;
+};
+
+export type ImportBatchItemJob = {
+  id: string;
+  status: string;
+  error: string | null;
+} | null;
+
+export type ImportBatchLinks = {
+  text: string;
+  who_sees: string;
+};
+
+export type ImportBatchList = {
+  batches: Array<ImportBatchSummary>;
+};
+
+export type ImportBatchSummary = {
+  id: string;
+  kind: string;
+  who_sees: string;
+  created_at: string;
+  totals: ImportBatchTotals;
+};
+
+export type ImportBatchTotals = {
+  lines: number;
+  jobs: number;
+  left_out: number;
+  skipped: number;
+  queued: number;
+  running: number;
+  landed: number;
+  failed: number;
+  cancelled: number;
+};
+
 export type InletConnection = {
   kind: string;
   created_at: string;

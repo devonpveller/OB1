@@ -42,10 +42,11 @@ const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-au
 // unsigned header from any door counts for nothing. WORKSPACE_IDENTITY_HEADER (and its name header)
 // stays dropped as before (cfg.strip).
 const FORGEABLE = /^(remote-|x-remote-|x-forwarded-|x-real-ip$|forwarded$|x-original-|x-auth-request-)/;
+// rwr-import-batch-api: intake/batch/files (exactly: many files in one multipart body) joins them too
 // rwr-intake-upload-cap: intake/add (exactly) joins the upload paths; the intake route's own 25 MB check is the real limit
 // rwr-upload-sessions: a piece of an upload session (PUT contract/uploads/<id>/pieces); the workbench's own 16 MB piece
 // limit (UPLOAD_MAX_PIECE_BYTES) is the real one, the app sends 8 MB
-const UPLOAD = /^\/workbench\/(import(\/|$|\?)|sources\/[^/]+\/replace-from-upload|intake\/add(\?|$))/;
+const UPLOAD = /^\/workbench\/(import(\/|$|\?)|sources\/[^/]+\/replace-from-upload|intake\/add(\?|$)|intake\/batch\/files(\?|$))/;
 // fix round 2 (D10): the piece route lifts the cap only for what the workbench's own door (body_limit.ts capFor) lifts it for:
 // PUT, application/octet-stream, and a uuid session id. Anything else to that path keeps the 1 MB.
 const UPLOAD_PIECE = /^\/workbench\/contract\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/pieces(\?|$)/;

@@ -43,6 +43,8 @@ export interface ContractDeps {
   // rwr-upload-sessions: the caller's upload sessions (src/uploads/sessions.ts), built by src/app.ts with the intake add path
   // injected; absent = the upload routes answer 503
   uploads?: import("../../uploads/sessions.ts").UploadSessions;
+  // rwr-import-batch-api: the caller's import batches (src/batch/service.ts), built by src/app.ts; absent = the batch routes answer 503
+  importBatch?: import("../../batch/service.ts").ImportBatchService;
 }
 
 export const PREFIX = "/workbench/contract";

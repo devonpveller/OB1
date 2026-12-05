@@ -14,6 +14,7 @@ export type Form = {
   entries: [string, string][]; // every text field, in body order
   fields: Record<string, string>; // the last value of each name, as Hono's parseBody gave it
   file: UploadedFile | null;
+  files: UploadedFile[]; // rwr-import-batch-api: every part named `files`, in body order
   empty: boolean; // the request carried no body at all
 };
 
@@ -25,6 +26,7 @@ const NONE: Form = Object.freeze({
   entries: Object.freeze([]) as unknown as [string, string][],
   fields: Object.freeze(Object.create(null)) as Record<string, string>,
   file: null,
+  files: Object.freeze([]) as unknown as UploadedFile[],
   empty: true,
 });
 
@@ -63,10 +65,10 @@ function parseInWorker(ct: string, buf: ArrayBuffer): Promise<ParseReply> {
   });
 }
 
-function build(entries: [string, string][], file: UploadedFile | null, empty = false): Form {
+function build(entries: [string, string][], file: UploadedFile | null, empty = false, files: UploadedFile[] = []): Form {
   const fields: Record<string, string> = Object.create(null);
   for (const [k, v] of entries) fields[k] = v;
-  return { entries, fields, file, empty };
+  return { entries, fields, file, files, empty };
 }
 
 type Slot = { size: number; buf: ArrayBuffer };
@@ -102,7 +104,8 @@ export function formOf(req: Request): Promise<Form> {
       parseStats.workerParses++;
       parseStats.lastInWorker = r.inWorker === true;
       const f = r.file ? { name: r.file.name, type: r.file.type, size: r.file.buf.byteLength, bytes: new Uint8Array(r.file.buf) } : null;
-      return build(r.entries ?? [], f);
+      const fs = (r.files ?? []).map((x) => ({ name: x.name, type: x.type, size: x.buf.byteLength, bytes: new Uint8Array(x.buf) }));
+      return build(r.entries ?? [], f, false, fs);
     }
     if (media === "application/x-www-form-urlencoded") {
       const entries: [string, string][] = [];
