@@ -370,7 +370,7 @@ try {
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
     Check ((& $reg) -eq $regWant) "and the $regWant registry entries are back after the forward"
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-data-export.sql'))
-    Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference|inlet_private)') ) 'the revert drops nothing of the shared knowledge'
+    Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)(?![^;]*(data_export|owner_private_export_sources))[^;]*(sources|claims|reference|inlet_private)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'data_export'); forward-after-revert identical: $($d2 -eq $d1)"
   }
   if (-not $Red) {

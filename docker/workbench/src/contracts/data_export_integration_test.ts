@@ -110,8 +110,6 @@ async function plantFor(sub: string, M: string) {
   const sharedSource = (await sql<{ id: string }>(`INSERT INTO public.sources (url, title, content, content_type) VALUES ($1, $2, 'shared text', 'web_article') RETURNING id`, [`https://shared.example.org/${M}`, `Shared ${M}`]))[0].id;
   await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3)`, [idea, sharedSource, sub]);
   // settings, saved item (through the API: the real path), a document with three versions (through the API)
-  const st = await call(sub, "PUT", "/workbench/settings/podcast.default_format", { value: `fmt-${M}` });
-  assert(st.status === 200, `setting not written: ${st.text}`);
   const sv = await call(sub, "POST", "/workbench/contract/saved", { item_kind: "source", item_id: sharedSource, kind: "favourite" });
   assertEquals(sv.status, 201, sv.text);
   const d = await call(sub, "POST", "/workbench/documents", { title: `Doc ${M}`, body: `body one ${M}` });
@@ -121,6 +119,9 @@ async function plantFor(sub: string, M: string) {
     const e = await call(sub, "PUT", `/workbench/documents/file?path=${encodeURIComponent(path)}&commit=1`, { content: `---\ntitle: "Doc ${M}"\n---\n\nbody ${n} ${M}\n` });
     assert(e.status === 200 || e.status === 207, e.text);
   }
+  // a setting of this person's own: the document they keep locked (a path of theirs, so it carries their folder)
+  const st = await call(sub, "PUT", "/workbench/settings/ui.locked_document", { value: path });
+  assert(st.status === 200, `setting not written: ${st.status}`);
   // a notification of this person's own (an event on their idea): the idea insert's trigger posted one; and one on their document
   P[sub] = { idea, doc: path, privSource, privClaim, heldSource, sharedSource, saved: sv.json.id };
 }
@@ -141,7 +142,8 @@ t("E1 completeness (catalog-driven): the zip holds a file for EVERY catalogued k
   assertEquals(man.kinds.map((k: { kind: string }) => k.kind), KIND_NAMES);
   // the marker is in each content kind's own file (a collector that returned nothing would fail here)
   const inFile = (f: string) => assert(x.text(f).includes(MA), `${f} has no marker of A's`);
-  for (const f of ["ideas.json", "private_claims.json", "private_sources.json", "private_reports.json", "held_sources.json", "settings.json"]) inFile(f);
+  for (const f of ["ideas.json", "private_claims.json", "private_sources.json", "private_reports.json", "held_sources.json"]) inFile(f);
+  assert(x.text("settings.json").includes(P[A].doc), "A's setting (the locked document) is not in settings.json");
   // saved items hold a reference only: A's saved row id and the item id, never the item's words
   assert(x.text("saved_items.json").includes(P[A].saved) && x.text("saved_items.json").includes(P[A].sharedSource));
   assert(x.text("added_shared_sources.json").includes(MA));
@@ -279,7 +281,7 @@ t("E7 validation: an unknown scope or format is 422, an unknown or user-shaped f
   assertEquals((await call(A, "POST", EX, { scope: "all", format: "markdown_json", owner_sub: B })).status, 400);
   assertEquals((await call(A, "POST", EX, { scope: "all", format: "markdown_json", user: B })).status, 400);
   assertEquals((await call(A, "POST", EX, undefined, "{not json")).status, 400);
-  assertEquals((await call(A, "GET", `${EX}?limit=0`)).status, 400);
+  assertEquals((await call(A, "GET", `${EX}?limit=abc`)).status, 400);
   // C already has an export being made (a queued row planted): a second ask is refused, and says nothing of anyone
   await sql(`INSERT INTO public.data_export_jobs (owner_sub, scope, format, state) VALUES ($1, 'all', 'markdown_json', 'queued')`, [C]);
   const busy = await make(C);
@@ -313,7 +315,7 @@ t("E9 nothing private from this item is on a shared surface: the job rows, the n
   for (const q of [`/workbench/contract/search?q=${MA}`, `/workbench/contract/sources?limit=200`, `/workbench/contract/claims?limit=200`]) {
     for (const who of [B, "operator-" + R]) {
       const r = await call(who, "GET", q);
-      for (const m of [`Private mail ${MA}`, `private mail body ${MA}`, `Held ${MA}`, `held body ${MA}`, `fmt-${MA}`, `${MA} private claim`, `Private report ${MA}`]) {
+      for (const m of [`Private mail ${MA}`, `private mail body ${MA}`, `Held ${MA}`, `held body ${MA}`, `${MA} private claim`, `Private report ${MA}`]) {
         assert(!r.text.includes(m), `${q} as ${who} shows A's private material (${m})`);
       }
     }

@@ -31,7 +31,7 @@ export interface JobRow {
   entries: number | null;
   problem: string | null;
 }
-const COLS = `id::text AS id, scope, format, state, created_at, ready_at, expires_at, size_bytes::float8 AS size_bytes, entries, problem`;
+const COLS = `id::text AS id, scope, format, state, created_at, ready_at, expires_at, size_bytes, entries, problem`;
 
 export interface ExportDeps {
   db: Db;
