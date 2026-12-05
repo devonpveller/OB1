@@ -247,7 +247,7 @@ try {
     $script:made.dirs += $tree
     $tar = Join-Path $env:TEMP "$P-$BaseSha.tar"
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
-    & tar -xf $tar -C $tree
+    & (Get-LabTar) -xf $tar -C $tree
     Remove-Item -Force $tar
     $o = Invoke-LabBuildLease $Id $ob1 { DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg WORKBENCH_TEST_GATE=skipped -t $wbTag (Join-Path $tree 'docker/workbench') }; Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
