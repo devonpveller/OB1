@@ -75,3 +75,48 @@ export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | 
   }
   return out;
 }
+
+// rw-trail-doors-scope: the 'severed' trail events a person's OWN cleanup wrote carry that person's refs in their detail
+// ({kind, ref, claims[], pages[]} - lifecycle.ts sever()). GET trail returns them to everyone, so the read masks them with the SAME
+// per-kind predicates as FOREIGN_CONNECTION (not a second list): an event whose connection is another user's private work keeps its
+// kind, time and order, and its ref, claims[] and pages[] are withheld (null / []). On a kept event, a claim the caller may not read
+// and a page of a report hidden from the caller are dropped from claims[] / pages[]. Nothing is written; the stored event is unchanged.
+export interface SeveredDetail { kind?: unknown; ref?: unknown; claims?: unknown; pages?: unknown }
+const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+// the holder path of a reference_record ref ("<holder_kind>:<holder_ref>#<reference id>", init-references.sql source_dependence)
+const holderOf = (ref: string) => ref.slice(ref.indexOf(":") + 1).replace(/#[0-9a-f-]{36}$/i, "");
+export async function maskSevered<T extends { context: Record<string, unknown> }>(
+  db: Db, who: Caller, claimOwner: string | null, events: T[],
+): Promise<T[]> {
+  if (!events.length) return events;
+  const adminSees = adminSeesOwnerless(who);
+  const detail = events.map((e) => e.context as SeveredDetail);
+  const claimIds = [...new Set(detail.flatMap((d) => strs(d.claims)).filter((c) => UUID_ANY.test(c)))];
+  const reportIds = [...new Set(detail.flatMap((d) => strs(d.pages)).map((p) => p.replace(/^content\/source\//, "")).filter((p) => UUID_ANY.test(p)))];
+  const rows = await db.query<{ n: number }>(
+    `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+     d(n, kind, ref, detail) AS (
+       SELECT u.n, u.kind, u.ref, jsonb_build_object('claim_id', u.claim_id, 'holder_ref', u.holder_ref)
+         FROM unnest($4::int[], $5::text[], $6::text[], $7::text[], $8::text[]) AS u(n, kind, ref, claim_id, holder_ref))
+     SELECT d.n FROM d WHERE ${FOREIGN_CONNECTION("d", "$1", "$2", "$3", adminSees)}`,
+    [who.sub, who.key, claimOwner, detail.map((_d, i) => i),
+      detail.map((d) => String(d.kind ?? "")), detail.map((d) => String(d.ref ?? "")),
+      detail.map((d) => { const c = strs(d.claims)[0]; return c && UUID_ANY.test(c) ? c : null; }),
+      detail.map((d) => (d.kind === "reference_record" ? holderOf(String(d.ref ?? "")) : null))],
+  );
+  const foreign = new Set(rows.map((r) => Number(r.n)));
+  const hiddenClaims = new Set(claimIds.length
+    ? (await db.query<{ id: string }>(`SELECT u.c::text AS id FROM unnest($2::uuid[]) AS u(c) WHERE NOT ${claimIdVisibleTo("u.c", "$1")}`, [claimOwner, claimIds])).map((r) => r.id)
+    : []);
+  const hiddenReports = new Set(reportIds.length
+    ? (await db.query<{ id: string }>(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)} SELECT id FROM hidden_reports WHERE id = ANY($3::text[])`, [who.sub, who.key, reportIds])).map((r) => r.id)
+    : []);
+  return events.map((e, i) => {
+    const d = e.context as SeveredDetail;
+    if (foreign.has(i)) return { ...e, context: { ...e.context, ref: null, claims: [], pages: [] } };
+    const claims = strs(d.claims), pages = strs(d.pages);
+    const keepClaims = claims.filter((c) => !hiddenClaims.has(c)), keepPages = pages.filter((p) => !hiddenReports.has(p.replace(/^content\/source\//, "")));
+    return keepClaims.length === claims.length && keepPages.length === pages.length ? e : { ...e, context: { ...e.context, claims: keepClaims, pages: keepPages } };
+  });
+}

@@ -11469,7 +11469,7 @@
           "retrieval contract (appendix)"
         ],
         "summary": "sourceStates(ids[], urls[]) - the lifecycle state of up to 200 sources by id and by URL (shared knowledge only)",
-        "description": "A sources row or a tombstone (erased). A held source, an unknown id or URL is absent from the answer - never a hint. Under metadata_filter nothing is answered (sources outside the filter are not found; fail closed).",
+        "description": "A sources row or a tombstone (erased). A held source, an unknown id or URL is absent from the answer - never a hint. Under metadata_filter nothing is answered (sources outside the filter are not found; fail closed). The state is the caller's own view (rw-trail-doors-scope): a suppressed source that only other users' private work still holds reads 'unlinked' to a caller whose own connections to it are none, as the cleanup doors say; the request is unchanged.",
         "parameters": [
           {
             "schema": {
