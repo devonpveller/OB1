@@ -10,6 +10,7 @@ import type { RegistryReader } from "../registry.ts";
 import { FOREIGN_IDEA, hiddenSessionIds, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN, isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 
 export interface SourceRow {
   id: string;
@@ -46,6 +47,32 @@ export async function getSource(db: Db, id: string, f: MetadataFilter): Promise<
     [id, f ? JSON.stringify(f) : null],
   );
   return rows[0] ?? null;
+}
+
+// rw-hidden-source-reads: which of these source ids (uuid text) are hidden - suppressed or cut loose - or erased (only a tombstone left)
+export async function hiddenSourceIds(db: Db, ids: string[]): Promise<Set<string>> {
+  const ok = [...new Set(ids.filter((x) => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)))];
+  if (!ok.length) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `SELECT s.id::text AS id FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND s.retraction_committed_at IS NOT NULL
+     UNION SELECT t.source_id::text FROM public.source_tombstones t WHERE t.source_id = ANY($1::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM public.sources s2 WHERE s2.id = t.source_id)`,
+    [ok],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
+// rw-hidden-source-reads: which of these URLs are a hidden (suppressed or cut loose) source's link or an erased source's (a tombstone holds it)
+export async function hiddenSourceUrls(db: Db, urls: string[]): Promise<Set<string>> {
+  const ok = [...new Set(urls.filter((u) => typeof u === "string" && u.length > 0 && u.length < 4096))];
+  if (!ok.length) return new Set();
+  const rows = await db.query<{ u: string }>(
+    `SELECT q.u FROM unnest($1::text[]) AS q(u)
+      WHERE EXISTS (SELECT 1 FROM public.sources s WHERE s.url = q.u AND s.retraction_committed_at IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM public.source_tombstones t WHERE t.url_key = public.contract_url_key(q.u))`,
+    [ok],
+  );
+  return new Set(rows.map((r) => r.u));
 }
 
 export interface HeldRow {
@@ -195,7 +222,17 @@ export async function sourceAsSeenBy<S extends { id: string; lifecycle: string }
 }
 
 // reference(id, version?): sources -> held -> tombstone. null = unknown id.
+// rw-hidden-source-reads: a non-admin reads a hidden or erased source as state + reason only (logic/hidden.ts)
 export async function reference(
+  db: Db,
+  id: string,
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer; claimOwner?: string | null },
+) {
+  const r = await referenceFull(db, id, opts);
+  return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);
+}
+
+async function referenceFull(
   db: Db,
   id: string,
   opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer; claimOwner?: string | null },
@@ -293,6 +330,11 @@ export async function chunkContext(
   if (opts.evidenceOnly && !opts.visible.has(lifecycle)) {
     return { ...base, state: "omitted", lifecycle: null, state_detail: { reason: "evidence_only" }, chunks: [] };
   }
+  // a hidden source's text is not a non-admin's to read: its state and reason only, no chunk
+  if (s && isHiddenLifecycle(lifecycle) && !seesHiddenSources(opts.who)) {
+    const sd = reducedStateDetail(sourceStateDetail(s, opts.filter), lifecycle);
+    return { ...base, state: sourceRecordState({ lifecycle, staged_retract: s.staged_retract }), lifecycle, state_detail: sd, chunks: [] };
+  }
   const table = s ? "public.source_chunks" : "public.held_source_chunks";
   const key = s ? "source_id" : "held_source_id";
   const rows = await db.query<{ idx: number; content: string }>(
@@ -336,7 +378,7 @@ export async function chunkContext(
 interface CredRow { family: string | null; score: number | null; is_primary: boolean | null; basis: string | null; kind: string | null; total: number | null; model: string }
 interface QSourceRow { source_id: string; title: string; url: string | null; family: string | null; relation: string; amount: number | null; claim: string | null }
 
-export async function quality(db: Db, reg: RegistryReader, id: string, f: MetadataFilter, who: Viewer, claimOwner: string | null = null) {
+export async function quality(db: Db, reg: RegistryReader, id: string, f: MetadataFilter, who: Viewer, claimOwner: string | null = null, seeHidden = false) {
   const s = await getSource(db, id, f);
   const userTerm = termDef((await reg.entry("credibility_terms", "user_provided"))?.definition);
   if (!s) {
@@ -358,7 +400,8 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             CASE sc.strength WHEN 'strong' THEN 'strong corroboration (entailment ' || sc.verdict || ')'
                              ELSE 'weak corroboration (entailment ' || sc.verdict || ')' END AS relation,
             sc.amount::float AS amount,
-            CASE WHEN $2::jsonb IS NULL THEN sc.claim_text
+            CASE WHEN NOT $4::boolean AND ${CORROBORATION_LINE_OF_HIDDEN("sc")} THEN NULL  -- D1 (rounds 8-9): see CORROBORATION_LINE_OF_HIDDEN; the giver row and its amount stay (they feed the score)
+                 WHEN $2::jsonb IS NULL THEN sc.claim_text
                  WHEN EXISTS (SELECT 1 FROM public.claims lc
                                WHERE btrim(lc.text) = btrim(sc.claim_text) AND lc.status = 'active'
                                  AND lc.metadata @> $2::jsonb AND ${claimVisibleTo("lc", "$3")}) THEN sc.claim_text
@@ -377,9 +420,10 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        JOIN public.claims cl ON cl.id = mine.claim_id AND cl.status = 'active'
             AND ($2::jsonb IS NULL OR cl.metadata @> $2::jsonb) AND ${claimVisibleTo("cl", "$3")}
+            AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("cl")}) /* D1 co-grounds */
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type IN ('states', 'corroborates')`,
-    [id, mf, claimOwner],
+    [id, mf, claimOwner, seeHidden],
   );
   const contradicted = await db.query<QSourceRow>(
     `SELECT DISTINCT ON (o.id) o.id AS source_id, o.title, o.url, oc.family,
@@ -387,6 +431,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
        FROM public.claim_sources mine
        JOIN public.claims cl ON cl.id = mine.claim_id AND cl.status = 'active'
             AND ($2::jsonb IS NULL OR cl.metadata @> $2::jsonb) AND ${claimVisibleTo("cl", "$3")}
+            AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("cl")}) /* D1 contradicts */
        JOIN public.claim_sources against ON against.claim_id = mine.claim_id AND against.edge_type = 'contradicts'
             AND against.source_id IS NOT NULL AND against.source_id <> mine.source_id
        JOIN public.sources o ON o.id = against.source_id AND o.retraction_committed_at IS NULL
@@ -398,15 +443,17 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             'grounds a claim that contradicts one this source grounds', NULL::float, other.text
        FROM public.claim_sources mine
        JOIN public.claims mc ON mc.id = mine.claim_id AND ($2::jsonb IS NULL OR mc.metadata @> $2::jsonb) AND ${claimVisibleTo("mc", "$3")}
+            AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("mc")})
        JOIN public.claim_sources cc ON cc.claim_id = mine.claim_id AND cc.edge_type = 'contradicts' AND cc.parent_claim_id IS NOT NULL
        JOIN public.claims other ON other.id = cc.parent_claim_id AND other.status = 'active'
             AND ($2::jsonb IS NULL OR other.metadata @> $2::jsonb) AND ${claimVisibleTo("other", "$3")}
+            AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("other")})
        JOIN public.claim_sources theirs ON theirs.claim_id = other.id AND theirs.edge_type <> 'contradicts' AND theirs.source_id IS NOT NULL
        JOIN public.sources o ON o.id = theirs.source_id AND o.retraction_committed_at IS NULL AND o.id <> $1::uuid
             AND ($2::jsonb IS NULL OR o.metadata @> $2::jsonb)
        LEFT JOIN LATERAL public.source_credibility(o.id) oc ON TRUE
       WHERE mine.source_id = $1::uuid AND mine.edge_type <> 'contradicts'`,
-    [id, mf, claimOwner],
+    [id, mf, claimOwner, seeHidden],
   );
   // attempt 4 (tester near-miss: a history row's labels were served verbatim, so a writer could put any
   // text there): claim_kind is served only when it is a claim_kinds registry key, model_version only
@@ -431,7 +478,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
   const reasons = Array.isArray(cred?.reasons) ? (cred!.reasons as unknown[]).map(safeReasonText) : [];
   const received = corroborated.filter((r) => r.amount !== null);
   const total = c?.total === null || c?.total === undefined ? null : r4(c.total);
-  return {
+  const full = {
     source_id: id, lifecycle: s.lifecycle,
     state: sourceRecordState({ lifecycle: s.lifecycle, staged_retract: s.staged_retract }),
     state_detail: sourceStateDetail(s, f),
@@ -454,6 +501,10 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
       { name: "contradicting_sources", value: contradicted.length, reason: "sources contradicting a claim this source grounds (listed in contradicted_by)" },
     ],
   };
+  // rw-hidden-source-reads (coordinator, round 4): the credibility figures of a hidden or erased source are the source's own data: a non-admin reads
+  // its ids and state (and the reason), and nothing else - no score, family, claim kind, signals, factors, history or the sources that corroborate it
+  return reduceIfHidden(full, isHiddenLifecycle(s.lifecycle), seesHiddenSources(who), ["source_id", "lifecycle", "state"],
+    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [], contradicted_by: [], history: [], factors: [], signals: {} });
 }
 
 // REAL columns read back as 0.40000000596; the contract carries 4 decimals.

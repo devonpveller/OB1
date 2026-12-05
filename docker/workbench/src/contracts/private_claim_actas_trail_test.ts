@@ -115,7 +115,7 @@ Deno.test("trail: the guards are wired - entries pass through withKeptClaims, th
   assert(k.includes("context: withKeptClaims(r.context, kept)"), "entries are filtered");
   assert(k.includes("claimOwner: string | null = null"), "fails closed by default");
   const a = (await Deno.readTextFile(new URL("./routes/appendix.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  assert(/kn\.trail\([^;]*await identityOf\(c\), claimOwner\(c\)\)\)/s.test(a), "the trail route passes the D2 subject");
+  assert(/kn\.trail\([^;]*await identityOf\(c\), claimOwner\(c\), seesHiddenSources\(await identityOf\(c\)\)\)\)/s.test(a), "the trail route passes the D2 subject (then seeHidden: V6 integration with rw-hidden-source-reads)");
 });
 
 // ── 1. the seed ────────────────────────────────────────────────────────────────────────────────────

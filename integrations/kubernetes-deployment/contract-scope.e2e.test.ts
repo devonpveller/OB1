@@ -191,7 +191,9 @@ Deno.test({
         assert(!r.isError, r.text);
         assertEquals(r.json.id, tombstones.cloud);
         assertEquals(r.json.source_id, X.eraseCloud);
-        assertEquals(r.json.url, `https://scope.example/${run}/${X.eraseCloud}`);
+        // rw-hidden-source-reads (operator 2026-11-30): the cloud door is a service, and a service is not an admin: the erased source's link and
+        // title are not read back (null); the tombstone, its source id and its reason are
+        assertEquals([r.json.url, r.json.title], [null, null]);
         assertEquals(r.json.reason_type, "deliberate");
       });
 
@@ -604,12 +606,18 @@ Deno.test({
       await t.step("reference of an in-scope suppressed source carries no metadata-less counts (N4)", () => {
         const f = get("contract_reference", { id: "$srcSupCloud" }).json;
         assertEquals(f.state, "suppressed", JSON.stringify(f));
-        const ctx = f.state_detail.context as Record<string, unknown>;
-        for (const k of ["notebooks", "citing_pages", "score_at_removal"]) assertEquals(ctx[k], undefined, `context.${k}`);
-        assertEquals(ctx.title, `cloud suppressed ${r8}`);
+        // rw-hidden-source-reads (operator 2026-11-30): a service is not an admin, so the cloud door AND the local door read a hidden source as
+        // its state and reason only: no context at all (no title, link, counts or removal score), and no source body
+        // (review 1, finding 10: this step can no longer reach the metadata-filter allow-list of a suppressed source's context - SCOPED_CONTEXT_KEYS in
+        // contracts/repo/sources.ts - because only an admin gets an unreduced answer and no door gives an admin a filter. That allow-list is
+        // tested where it still applies: hidden_test.ts, "sourceStateDetail under a metadata filter keeps only the source's own context keys".)
+        assertEquals(f.state_detail.context, undefined, JSON.stringify(f.state_detail));
+        assertEquals(typeof f.state_detail.reason, "string");
+        assertEquals(f.source, null);
+        assert(!JSON.stringify(f).includes(`cloud suppressed ${r8}`), JSON.stringify(f));
         const u = get("contract_reference", { id: "$srcSupCloud" }, true).json;
-        assertEquals(u.state_detail.context.notebooks, 1, JSON.stringify(u.state_detail));
-        assertEquals(u.state_detail.context.citing_pages, 1);
+        assertEquals(u.state_detail.context, undefined, JSON.stringify(u.state_detail));
+        assertEquals(u.source, null);
       });
 
       await t.step("tombstone of an in-scope erased source: attempts, run ids, readmission and removal score redacted (N4)", () => {
@@ -623,7 +631,8 @@ Deno.test({
         assertEquals(f.readmitted_source_id, null);
         assertEquals(f.confidence, null);
         const u = get("contract_tombstone", { id: "$tombCloud" }, true).json;
-        assert(Math.abs(u.confidence - 0.42) < 1e-6, `unscoped confidence ${u.confidence}`);
+        // D2 (operator 2026-12-02): the removal-time confidence is an admin's; the unscoped local door is a service too, so it reads null as well
+        assertEquals(u.confidence, null, `unscoped confidence ${u.confidence}`);
         assertEquals(u.attempts[0].session_id, X.session);
         assertEquals(u.batch_run_id, FX_JOB);
         assertEquals(u.readmitted_source_id, X.srcLocal);

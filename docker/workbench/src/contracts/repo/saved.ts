@@ -20,6 +20,7 @@ import { CLAIM_REASON, cut, groupByTopic, hidden, strList, type SavedView, UNAVA
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { claimNotPrivate, claimVisibleTo } from "./private_claims.ts";
 import { FOREIGN_HELD_TARGET } from "../../documents/ownership.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, seesHiddenSources } from "../logic/hidden.ts";
 import type { Identity } from "../../middleware/identity.ts";
 
 export const MAX_SAVED = 5000; // a person's saved items (a bound against a runaway client; nothing is ever trimmed to make room)
@@ -139,13 +140,21 @@ async function sourceViews(db: Db, who: Identity, ids: string[]): Promise<Map<st
 async function claimViews(db: Db, who: Identity, ids: string[]): Promise<Map<string, SavedView>> {
   const out = new Map<string, SavedView>();
   if (ids.length === 0) return out;
-  const rows = await db.query<{ id: string; text: string; status: string; thread: string | null; private: boolean }>(
-    `SELECT c.id::text AS id, c.text, c.status, t.name AS thread, (${claimNotPrivate("c")}) IS NOT TRUE AS private
+  const rows = await db.query<{ id: string; text: string; status: string; thread: string | null; private: boolean; syn_hidden: boolean }>(
+    `SELECT c.id::text AS id, c.text, c.status, t.name AS thread, (${claimNotPrivate("c")}) IS NOT TRUE AS private,
+            ${CLAIM_OF_HIDDEN_SYNTHESIS("c")} AS syn_hidden
        FROM public.claims c LEFT JOIN public.threads t ON t.id = c.thread_id
       WHERE c.id = ANY($1::uuid[]) AND ${claimVisibleTo("c", "$2")}`,
     [ids, ownerFor(who)],
   );
+  // V6 integration (rw-hidden-source-reads D1 x rwr-saved): the claims of a hidden synthesis are an admin's, so a saved claim filed from a
+  // hidden (suppressed or cut loose) source reads "unavailable" to anyone else - no text, no topic, not even that it is private
+  const seeHidden = seesHiddenSources(who);
   for (const r of rows) {
+    if (r.syn_hidden && !seeHidden) {
+      out.set(r.id, UNAVAILABLE);
+      continue;
+    }
     out.set(
       r.id,
       r.status === "active"

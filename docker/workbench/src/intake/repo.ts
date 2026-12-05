@@ -21,6 +21,8 @@
 // never listed, and by id it is not found (404) - so its retry and cancel are refused too.
 import type { Db } from "../contracts/db.ts";
 import { adminSeesOwnerless, ownerlessOwner } from "../documents/ownership.ts";
+import { reduceIfHidden, seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 
 export const INTAKE_KINDS = ["import", "add", "chunk", "extract", "entity"] as const;
 export type IntakeKind = typeof INTAKE_KINDS[number];
@@ -115,6 +117,14 @@ export async function importRows(db: Db, who: Who, mode: "import" | "add", state
       ORDER BY j.created_at DESC LIMIT $5`,
     [mode, who.sub, seesOwnerless(who), state, limit, id],
   );
+  // rw-hidden-source-reads: the link, file name and type of an import whose source is now hidden or erased are an admin's, the uploader's included
+  if (!seesHiddenSources(who)) {
+    const hid = await hiddenSourceIds(db, rows.map((r) => String(r.detail.source_id ?? "")));
+    for (const r of rows) {
+      r.detail = reduceIfHidden(r.detail, hid.has(String(r.detail.source_id ?? "")), false,
+        ["mode", "origin", "source_id", "target_notebook", "error", "staged", "committed", "duplicate", "refinery_id", "doc_path", "held_source_id", "attempts"]);
+    }
+  }
   return rows.map((r) => shape(mode, r));
 }
 
@@ -150,6 +160,9 @@ export async function extractRows(db: Db, who: Who, state: string | null, limit:
       ORDER BY q.queued_at DESC LIMIT $5`,
     [who.sub, seesOwnerless(who), state, id, limit],
   );
+  // rw-hidden-source-reads: a hidden source's title is an admin's, the uploader's included (the job's own state stays)
+  const hid = seesHiddenSources(who) ? new Set<string>() : await hiddenSourceIds(db, rows.map((r) => r.id));
+  for (const r of rows) r.detail = reduceIfHidden(r.detail, hid.has(r.id), false, ["source_id", "attempts", "error"], { title: "" });
   return rows.map((r) => shape("extract", r));
 }
 

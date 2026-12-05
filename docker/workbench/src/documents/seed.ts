@@ -14,6 +14,8 @@
 // document (D12: authored, outbound links only, never ingested); the idea moves to `promoted` through
 // idea_promote() (rw-p8a4-ideas: owner-checked, with the pointer to the document), and the refinery is
 // tethered to this, its one document. A second seed for the same refinery is refused: go to document.
+import { seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 import type { Db } from "../contracts/db.ts";
 import type { RegistryReader } from "../contracts/registry.ts";
 import { idea as readIdea } from "../contracts/repo/ideas.ts";
@@ -109,7 +111,9 @@ async function seedUnderClaim(
     parts.push("## How it developed\n", ...idea.revisions.map((r) => `- revision ${r.revision}: ${r.summary.replace(/\n+/g, " ")}`), "");
   }
   if (idea.dossier) {
-    const text = (await db.query<{ content: string }>(`SELECT content FROM public.sources WHERE id = $1`, [idea.dossier.source_id]))[0]?.content ?? "";
+    // rw-hidden-source-reads: a hidden or erased dossier's opening text is not copied into the user's document (a chip only)
+    const hiddenDossier = !seesHiddenSources(who) && (await hiddenSourceIds(db, [idea.dossier.source_id])).has(idea.dossier.source_id);
+    const text = hiddenDossier ? "" : (await db.query<{ content: string }>(`SELECT content FROM public.sources WHERE id = $1`, [idea.dossier.source_id]))[0]?.content ?? "";
     const exact = opening(text);
     const placed = exact
       ? await placeReference(db, reg, { source_id: idea.dossier.source_id, exact, holder, by: "seed", who: null })

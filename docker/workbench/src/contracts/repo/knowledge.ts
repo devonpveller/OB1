@@ -10,6 +10,8 @@ import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
+import { hiddenSourceIds } from "./sources.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceContext } from "../logic/hidden.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -36,7 +38,9 @@ const PAGE_STATE = `CASE WHEN EXISTS (SELECT 1 FROM public.page_compile_marks m
                             WHERE m.page_ref = w.slug AND m.marked_at >= w.updated_at)
                          THEN 'pending_compile' ELSE 'current' END`;
 
-export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null) {
+// rw-hidden-source-reads: `seeHidden` (logic/hidden.ts seesHiddenSources) - a non-admin reads the leaf page of a hidden or erased
+// source by its id only (no title); default false = fail closed
+export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null, seeHidden = false) {
   if (f) return { root: slug, depth, truncated: false, nodes: [], links: [] };
   const rows = await bounded(db, (t) =>
     t.query<{ slug: string; title: string; page_class: string; links: unknown; d: number; state: string; lifecycle: string | null; contested: boolean }>(
@@ -56,14 +60,15 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
               CASE WHEN w.slug ~ ${LEAF_RX} THEN ${LIFECYCLE_OF(LEAF_ID("w.slug"))} END AS lifecycle,
               CASE WHEN w.slug ~ ${LEAF_RX} THEN EXISTS (
                 SELECT 1 FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts') AND ${claimVisibleTo("c", "$5")})
+                 WHERE cs.source_id = ${LEAF_ID("w.slug")} AND (c.contradicted OR cs.edge_type = 'contradicts') AND ${claimVisibleTo("c", "$5")}
+                   AND ($6::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")}))
                    ELSE false END AS contested
          FROM public.wiki_pages w
          JOIN (SELECT slug, min(d) AS d FROM nbr GROUP BY slug) k ON k.slug = w.slug
         WHERE (cardinality($4::text[]) = 0 OR w.page_class = ANY($4::text[]) OR w.slug = $1)
         ORDER BY k.d ASC, w.slug ASC
         LIMIT $3`,
-      [slug, depth, limit, classes, viewer],
+      [slug, depth, limit, classes, viewer, seeHidden],
     )
   );
   const present = new Set(rows.map((r) => r.slug));
@@ -78,11 +83,11 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
   }
   return {
     root: slug, depth, truncated: rows.length >= limit, links,
-    nodes: rows.map((r) => ({
+    nodes: rows.map((r) => reduceIfHidden({
       kind: "page", id: r.slug, title: r.title || r.slug.split("/").pop() || r.slug,
       page_class: r.page_class, state: r.state, distance: Number(r.d),
       lifecycle: r.lifecycle ?? null, contested: !!r.contested,
-    })),
+    }, isHiddenLifecycle(r.lifecycle), seeHidden, ["kind", "id", "page_class", "state", "distance", "lifecycle"], { title: r.slug.split("/").pop() || r.slug, contested: false })),
   };
 }
 
@@ -97,6 +102,8 @@ export interface ClaimsQuery {
   filter: MetadataFilter;
   /** the caller's subject: a claim of the caller's own private idea report is theirs to read; absent = none is */
   owner?: string | null;
+  /** rw-hidden-source-reads: the caller is an admin (logic/hidden.ts seesHiddenSources); false = a hidden source's title and link are withheld */
+  seeHidden?: boolean;
 }
 
 interface ClaimRow {
@@ -137,6 +144,11 @@ interface ClaimRow {
 // recomputed per caller.
 export async function claims(db: Db, q: ClaimsQuery) {
   const mf = q.filter ? JSON.stringify(q.filter) : null;
+  // D1 (operator 2026-12-02): a hidden source's claims are an admin's. A selector that names a hidden or erased source answers like a missing id
+  // (no claim) for anyone else, so the id is not a way to ask what a hidden source says
+  if (!q.seeHidden && (q.source_id || q.synthesis_id)) {
+    if ((await hiddenSourceIds(db, [q.source_id ?? "", q.synthesis_id ?? ""])).size) return { count: 0, claims: [] };
+  }
   const rows = await db.query<ClaimRow>(
     `SELECT c.id, c.text, c.epistemic_tag, c.status, c.confidence, c.contradicted,
             CASE WHEN $6::jsonb IS NULL THEN public.claim_is_grounded(c.id)
@@ -183,12 +195,18 @@ export async function claims(db: Db, q: ClaimsQuery) {
         AND ($5::text IS NULL OR c.text ILIKE '%' || $5 || '%')
         AND ($6::jsonb IS NULL OR c.metadata @> $6::jsonb)
         AND ${claimVisibleTo("c", "$8")}
+        AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
       ORDER BY c.confidence DESC, c.created_at DESC
       LIMIT $7`,
-    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null],
+    [q.thread_id, q.source_id, q.synthesis_id, q.status, q.q, mf, q.limit, q.owner ?? null, !!q.seeHidden],
   );
   // rw-p3b-trust2 (review B1): research_jobs carry no metadata, so under a filter the verdict is null - no
   // research_jobs read (the verdict rests on the cited text, which may lie outside the scope)
+  if (!q.seeHidden) {
+    for (const r of rows) {
+      r.edges = (r.edges ?? []).map((e) => reduceIfHidden(e, isHiddenLifecycle(e.lifecycle), false, ["edge_id", "source_id", "edge_type", "lifecycle"], { title: "" }));
+    }
+  }
   const verdicts = mf ? new Map<string, string>() : await verdictsOf(db, rows);
   const out = rows.map((r) => shapeClaim(r, q.evidenceOnly, verdicts)).filter((c) => c !== null);
   return { count: out.length, claims: out };
@@ -283,6 +301,8 @@ export interface SearchQuery {
   claimOwner?: string | null;
   /** who reads claims as their own when `owner` is absent (cited_by stays off): link candidates pass the caller */
   viewer?: string | null;
+  /** rw-hidden-source-reads: the caller is an admin; false = a hidden or erased source is never a hit (its title and text are not searched) */
+  seeHidden?: boolean;
 }
 
 type BaseHit = { kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; page_class: string | null };
@@ -381,15 +401,16 @@ export async function search(db: Db, s: SearchQuery) {
   const want = (k: string) => s.kinds.length === 0 || s.kinds.includes(k);
   const hits: Hit[] = [];
   const mf = s.filter ? JSON.stringify(s.filter) : null;
-  if (want("page") && !s.filter) hits.push(...await searchPages(db, s.q, s.limit));
+  if (want("page") && !s.filter) hits.push(...await searchPages(db, s.q, s.limit, !!s.seeHidden));
   if (want("claim")) {
     hits.push(...await db.query<Hit>(
       `SELECT 'claim' AS kind, c.id::text AS id, left(c.text, 120) AS title, left(c.text, 300) AS snippet,
               'current' AS state, NULL::text AS lifecycle, NULL::text AS page_class
          FROM public.claims c WHERE c.text ILIKE '%' || $1 || '%' AND ($3::jsonb IS NULL OR c.metadata @> $3::jsonb)
           AND ${claimVisibleTo("c", "$4")}
+          AND ($5::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
         ORDER BY c.confidence DESC LIMIT $2`,
-      [s.q, s.limit, mf, "claimOwner" in s ? s.claimOwner ?? null : s.owner ?? s.viewer ?? null],
+      [s.q, s.limit, mf, "claimOwner" in s ? s.claimOwner ?? null : s.owner ?? s.viewer ?? null, !!s.seeHidden],
     ));
   }
   if (want("source")) {
@@ -400,8 +421,9 @@ export async function search(db: Db, s: SearchQuery) {
          FROM public.sources x
         WHERE (x.title ILIKE '%' || $1 || '%' OR x.content ILIKE '%' || $1 || '%')
           AND ($3::jsonb IS NULL OR x.metadata @> $3::jsonb)
+          AND ($4::boolean OR x.retraction_committed_at IS NULL)
         ORDER BY x.updated_at DESC LIMIT $2`,
-      [s.q, s.limit, mf],
+      [s.q, s.limit, mf, !!s.seeHidden],
     );
     hits.push(...(s.evidenceOnly ? rows.filter((r) => r.lifecycle === "active") : rows));
     // Held sources belong to a refinery, and refineries carry no metadata: under a filter they are
@@ -411,7 +433,7 @@ export async function search(db: Db, s: SearchQuery) {
   return { query: s.q, kinds: s.kinds, scope: { refinery_id: s.refinery_id }, count: hits.length, results: await enrich(db, hits, s) };
 }
 
-async function searchPages(db: Db, q: string, limit: number): Promise<Hit[]> {
+async function searchPages(db: Db, q: string, limit: number, seeHidden = false): Promise<Hit[]> {
   return await bounded(db, (t) =>
     t.query<Hit>(
       `SELECT 'page' AS kind, w.slug AS id, w.title,
@@ -422,9 +444,10 @@ async function searchPages(db: Db, q: string, limit: number): Promise<Hit[]> {
               CASE WHEN w.slug ~ ${LEAF_RX} THEN ${LIFECYCLE_OF(LEAF_ID("w.slug"))} END AS lifecycle, w.page_class
          FROM public.wiki_pages w
         WHERE w.search_tsv @@ websearch_to_tsquery('english', $1)
+          AND ($3::boolean OR NOT (CASE WHEN w.slug ~ ${LEAF_RX} THEN COALESCE(${LIFECYCLE_OF(LEAF_ID("w.slug"))}, '') IN ${HIDDEN_LIFECYCLES_SQL} ELSE false END))
         ORDER BY ts_rank(w.search_tsv, websearch_to_tsquery('english', $1)) DESC, w.updated_at DESC
         LIMIT $2`,
-      [q, limit],
+      [q, limit, seeHidden],
     )
   );
 }
@@ -446,7 +469,7 @@ async function searchHeld(db: Db, q: string, refineryId: string, limit: number, 
 // typed prompt to its owner only, as sessions() does; rw-p4b-sessions round 3: and a steer's text only to
 // its actor and to who may act on the session (OWN_QUERY's one rule, contracts/repo/sessions.ts).
 export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
-  claimOwner: string | null = null) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
+  claimOwner: string | null = null, seeHidden = false) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
   const events = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
     `SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
@@ -461,21 +484,26 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
          FROM public.research_jobs j WHERE j.finished_at IS NOT NULL AND NOT ${PRIVATE_RUN_OF_OTHER("j", "$5", "$8")}
        UNION ALL
        SELECT c.created_at, 'claim_created', c.id::text, left(c.text, 120), NULL FROM public.claims c
-        WHERE ${claimVisibleTo("c", "$7")}
+        WHERE ${claimVisibleTo("c", "$7")} AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
        UNION ALL
        SELECT te.created_at, 'trail', te.source_id::text, te.kind, te.source_id FROM public.source_trail_events te
      ) e
      WHERE ($1::timestamptz IS NULL OR e.at >= $1) AND ($2::timestamptz IS NULL OR e.at <= $2)
        AND ($3::uuid IS NULL OR e.sid = $3)
      ORDER BY e.at DESC LIMIT $4`,
-    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner, who.key],
+    [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner, who.key, seeHidden], // V6 integration: $8 is the run-owner key (V5 run-steer), seeHidden is $9
   );
   return {
     from, to,
     events: events.map((e) => ({
-      at: e.at, kind: e.kind, ref: e.ref, summary: e.summary, source_id: e.sid ?? null,
-      // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
-      lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
+      // rw-hidden-source-reads: a revision event of a hidden or erased source carries its revision number and editor: an admin's. The event stays
+      // (count, order, kind, time); its ref is the source id and its summary the kind.
+      ...reduceIfHidden({
+        at: e.at, kind: e.kind, ref: e.ref, summary: e.summary, source_id: e.sid ?? null,
+        // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
+        lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
+      }, e.kind === "source_revision" && !!e.sid && isHiddenLifecycle(e.lifecycle ?? "erased"), seeHidden, ["at", "kind", "source_id", "lifecycle"],
+      { ref: e.sid, summary: "revision" }),
     })),
   };
 }
@@ -489,7 +517,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
 // FAIL CLOSED - an id is kept only when a public.claims row exists and is visible to that subject; an id with no row, or a
 // private-only one that is not theirs, is dropped (the list gets shorter; nothing says how many were dropped).
 export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
-  claimOwner: string | null = null) {
+  claimOwner: string | null = null, seeHidden = false) { // V6 integration: (..., who, claimOwner, seeHidden) - rw-hidden-source-reads
   if (f) return { entries: [], leads: [] };
   const rows = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
@@ -545,8 +573,14 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   })));
   entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {
-    entries: entries.slice(0, Math.max(limit, 0)),
-    leads: await leads(db, sourceId, limit, who),
+    // rw-hidden-source-reads: the entry of a hidden or erased source names it (title, link) only to an admin; it runs AFTER T7's
+    // derived lifecycle (seen() above), so a derived-unlinked entry and the synthetic 'unlinked' entry are reduced like stored ones
+    entries: entries.slice(0, Math.max(limit, 0)).map((e) => {
+      const lifecycle = e.lifecycle ?? "erased";
+      return reduceIfHidden({ ...e, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
+        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceContext(e.context) });
+    }),
+    leads: await leads(db, sourceId, limit, who, seeHidden),
   };
 }
 
@@ -575,6 +609,7 @@ interface LeadRow {
   url: string;
   source_id: string | null;
   lifecycle: string | null;
+  url_hidden: boolean;
   found_via: string | null;
   path: unknown;
   score: number | null;
@@ -591,7 +626,7 @@ const NUM = (e: string) => `CASE WHEN jsonb_typeof(${e}) = 'number' THEN (${e} #
 // events of research sessions (every judged hit). Each branch is bounded by the limit on its own; a job another
 // user owns is skipped where it is read (FOREIGN_JOB); an entry whose job row is gone is skipped (fail closed).
 // Scoped to a source: entries about it (its id, or its URL's key) and the leads it was found via.
-export async function leads(db: Db, sourceId: string | null, limit: number, who: Who) {
+export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, seeHidden = false) {
   const admin = adminSeesOwnerless(who);
   const notForeign = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
       WHERE j.id = ${jobCol} AND NOT (${FOREIGN_JOB("j", "$3", "$4", admin)} OR ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")})))`;
@@ -628,14 +663,19 @@ export async function leads(db: Db, sourceId: string | null, limit: number, who:
                    UNION SELECT id FROM vias))
           ORDER BY e.id DESC LIMIT $2
        )
-       SELECT y.*, CASE WHEN y.source_id IS NOT NULL THEN ${LIFECYCLE_OF("y.source_id")} END AS lifecycle
+       SELECT y.*, CASE WHEN y.source_id IS NOT NULL THEN ${LIFECYCLE_OF("y.source_id")} END AS lifecycle,
+              -- rw-hidden-source-reads: the lead's URL is a hidden or erased source's link when a tombstone or a hidden source holds it
+              (EXISTS (SELECT 1 FROM public.source_tombstones lt WHERE lt.url_key = public.contract_url_key(y.url))
+               OR EXISTS (SELECT 1 FROM public.sources hs WHERE hs.url = y.url AND hs.retraction_committed_at IS NOT NULL)) AS url_hidden
          FROM (SELECT * FROM adm UNION ALL SELECT * FROM ses) y
         ORDER BY y.at DESC, y.origin, y.id LIMIT $2`,
       [sourceId, limit, who.sub, who.key],
     )
   );
   return rows.map((r) => ({
-    id: r.id, origin: r.origin, stage: r.stage, url: r.url, source_id: r.source_id ?? null,
+    id: r.id, origin: r.origin, stage: r.stage,
+    url: !seeHidden && (r.url_hidden || (r.source_id && (r.lifecycle === null || isHiddenLifecycle(r.lifecycle)))) ? "" : r.url,
+    source_id: r.source_id ?? null,
     lifecycle: r.source_id ? r.lifecycle ?? "erased" : null,
     found_via: r.found_via ?? null, path: Array.isArray(r.path) ? r.path : [],
     score: r.score === null || r.score === undefined ? null : Number(r.score),
@@ -650,7 +690,7 @@ const UUIDRX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // research-workbench P8a-1 (D5): the lifecycle state of a batch of sources by id and by URL - shared knowledge
 // only (sources rows and tombstones). A held source, another user's anything, an unknown id or URL: absent.
-export async function sourceStates(db: Db, ids: string[], urls: string[]) {
+export async function sourceStates(db: Db, ids: string[], urls: string[], seeHidden = false) {
   const okIds = [...new Set(ids.filter((x) => typeof x === "string" && UUIDRX.test(x)).map((x) => x.toLowerCase()))].slice(0, 200);
   const okUrls = [...new Set(urls.filter((x) => typeof x === "string" && x.length > 0 && x.length < 4096))].slice(0, 200);
   if (!okIds.length && !okUrls.length) return { by_id: {}, by_url: {} };
@@ -680,7 +720,8 @@ export async function sourceStates(db: Db, ids: string[], urls: string[]) {
   const by_id: Record<string, { id: string; url: string | null; lifecycle: string; tombstone_id: string | null }> = {};
   const by_url: Record<string, { id: string; url: string | null; lifecycle: string; tombstone_id: string | null }> = {};
   for (const r of rows) {
-    const v = { id: r.id, url: r.url ?? null, lifecycle: r.lifecycle, tombstone_id: r.tombstone_id ?? null };
+    // rw-hidden-source-reads: a hidden or erased source's link is an admin's to read (the state stays)
+    const v = { id: r.id, url: !seeHidden && isHiddenLifecycle(r.lifecycle) ? null : r.url ?? null, lifecycle: r.lifecycle, tombstone_id: r.tombstone_id ?? null };
     if (r.by === "id") by_id[r.q] = v;
     // a live row wins over a tombstone of the same URL (a lifted, readmitted URL)
     else if (!by_url[r.q] || by_url[r.q].lifecycle === "erased") by_url[r.q] = v;

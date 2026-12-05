@@ -14,6 +14,7 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import { sourceRecordState } from "../logic/state.ts";
 import { placeClaim, type Placement, sectionsFor } from "../logic/source_reader.ts";
 import { getSource, sourceStateDetail } from "./sources.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, maskSourceRow, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { privateEligible, type PrivateViewConfig } from "../../identity/private_view.ts";
@@ -86,6 +87,11 @@ export async function sourceReader(
     if (opts.evidenceOnly && !opts.visible.has(s.lifecycle)) {
       return { ...base, state: "omitted", lifecycle: null, state_detail: { reason: "evidence_only" }, title: "", url: null, sections: [], chunks: [], unplaced_claims: [] };
     }
+    // rw-hidden-source-reads: a hidden source is a non-admin's state and reason only - no title, link, text or claim
+    if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {
+      return maskSourceRow(base, ["source_id", "state", "lifecycle", "private"],
+        { state_detail: reducedStateDetail(base.state_detail, s.lifecycle), title: "", url: null, sections: [], chunks: [], unplaced_claims: [] }) as unknown as ReturnType<typeof shape>;
+    }
     // rw-private-claim-reads: a claim drawn from a person's private idea report (research_private_report_claims, private-only)
     // is shown only to the owner of the marking report. The owner is bound by decision D2's rule, the same one the private
     // branch below uses: only the person themselves (privateEligible); an impersonating admin, an on-behalf caller, a
@@ -99,8 +105,10 @@ export async function sourceReader(
          FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
         WHERE cs.source_id = $1 AND ($2::jsonb IS NULL OR c.metadata @> $2::jsonb)
           AND ${claimVisibleTo("c", "$3")}
+          -- D1 (round 7): a claim filed from a hidden (suppressed / cut-loose) synthesis is an admin's, through ANY source it grounds or contradicts: dropped, as in the claims list
+          AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})
         ORDER BY c.created_at, c.id, cs.edge_type`,
-      [s.id, mf, claimOwner],
+      [s.id, mf, claimOwner, seesHiddenSources(opts.who)],
     );
     return shape(base, content, chunks, claims);
   }

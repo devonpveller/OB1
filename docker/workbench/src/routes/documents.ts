@@ -6,6 +6,7 @@
 // WHO the user is comes from the identity seam alone (src/middleware/identity.ts, identityOf): every
 // route acts for that identity, on that user's documents only.
 // Literal paths are registered before any wildcard (Hono matches in registration order).
+import { orderHiddenLast, seesHiddenSources } from "../contracts/logic/hidden.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Db } from "../contracts/db.ts";
@@ -161,15 +162,20 @@ export function documentsRouter(rdeps: DocumentsDeps) {
     // source's (or held source's) current title. Before P6b the panel showed the current title, so a
     // source retitled after the pin read differently on screen and in the file.
     const rows = await db.query(
-      `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id, r.pinned_revision, r.scope,
-              COALESCE(NULLIF(rr.csl ->> 'title', ''), NULLIF(rv.title, ''), s.title, hs.title, '') AS title
+      `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id,
+              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
+                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN NULL
+                ELSE r.pinned_revision END AS pinned_revision, r.scope,
+              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
+                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''
+                ELSE COALESCE(NULLIF(rr.csl ->> 'title', ''), NULLIF(rv.title, ''), s.title, hs.title, '') END AS title
          FROM public.reference_holders h JOIN public.reference_records r ON r.id = h.reference_id
          LEFT JOIN public.sources s ON s.id = r.source_id LEFT JOIN public.held_sources hs ON hs.id = r.source_id AND NOT ${FOREIGN_IDEA("hs.refinery_id", "$3")}
          LEFT JOIN public.source_revisions rv ON rv.source_id = s.id AND rv.revision = r.pinned_revision
          LEFT JOIN LATERAL (SELECT x.csl FROM public.reference_resolutions x WHERE x.reference_id = r.id
                              ORDER BY x.resolved_at DESC LIMIT 1) rr ON true
         WHERE h.holder_kind = $1 AND h.holder_ref = $2 ORDER BY h.seq`,
-      [HOLDER_KIND, rel, who.sub],
+      [HOLDER_KIND, rel, who.sub, seesHiddenSources(who)], // rw-hidden-source-reads: a hidden or erased source's title is an admin's
     );
     // research-workbench P6b round 2 (tester D4, coordinator ruling): `listed` is what the export's
     // reference list will hold - ONE entry per source, in the document's citation order (cited first, by
@@ -188,11 +194,17 @@ export function documentsRouter(rdeps: DocumentsDeps) {
     if (!styleEntry) return c.json({ error: `unsupported citation style: ${styleKey}` }, 400);
     let items = refs.map((x) => ({ key: citeKey(x.cited_ref), number: x.number, csl: listedCsl(x, kinds), ref: x }));
     if (styleEntry.definition.citation_format !== "numeric") {
-      const ordered = await bibliographyOrder(items, { key: styleEntry.key, ...(styleEntry.definition as Omit<StyleDef, "key">) }, cslDirOf());
-      items = ordered.map((it, i) => ({ ...(it as typeof items[number]), number: i + 1 }));
+      // rw-hidden-source-reads (review 1, finding 5): a hidden source's real title and author would place its row where they sort, so for a
+      // non-admin the hidden rows are left out of the ordering and follow the rest, in a neutral order (their id)
+      const seeHid = seesHiddenSources(who);
+      const ordered = await orderHiddenLast(items, (it) => !seeHid && !!it.ref.suppressed, (it) => String(it.ref.source_id ?? it.ref.cited_ref),
+        async (visible) => await bibliographyOrder(visible, { key: styleEntry.key, ...(styleEntry.definition as Omit<StyleDef, "key">) }, cslDirOf()) as typeof items);
+      items = ordered.map((it, i) => ({ ...it, number: i + 1 }));
     }
     const listed = items.map(({ number, csl, ref: x }) => ({
-      number, source_id: x.source_id ?? x.cited_ref, title: printedTitle(csl as unknown as Record<string, unknown>),
+      number, source_id: x.source_id ?? x.cited_ref,
+      // rw-hidden-source-reads: a suppressed source's title is an admin's to read
+      title: x.suppressed && !seesHiddenSources(who) ? "" : printedTitle(csl as unknown as Record<string, unknown>),
       reference_ids: (rows as { source_id: string; reference_id: string }[]).filter((h) => h.source_id === (x.source_id ?? x.cited_ref)).map((h) => h.reference_id),
     }));
     return c.json({ path: rel, style: styleEntry.key, references: rows, listed });
@@ -236,7 +248,7 @@ export function documentsRouter(rdeps: DocumentsDeps) {
   }));
   r.get("/hub-context", wrap(async (c, who) => {
     const rel = await docs.ownedPath(db, str(c.req.query("path")), who);
-    return c.json(await hubContext(db, rel, await refinery.linksOf(db, rel, who), who.sub));
+    return c.json(await hubContext(db, rel, await refinery.linksOf(db, rel, who), who.sub, seesHiddenSources(who)));
   }));
   r.post("/research", wrap(async (c, who) => {
     const b = await body(c);

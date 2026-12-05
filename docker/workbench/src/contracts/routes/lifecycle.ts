@@ -14,10 +14,17 @@ import { body, type ContractApp, type ContractDeps, errors, op, fail, json, PREF
 import { identityOf } from "../../middleware/identity.ts";
 import { claimOwnerOf } from "./claim_owner.ts";
 import { mayLiftTombstone } from "../logic/lift.ts";
+import { reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { ACTION_REF, recordAction, signedIn } from "../repo/actions.ts";
+import { maySourceAct } from "../repo/source_authority.ts";
 
 const T = ["source lifecycle (D5)"];
 const idParam = (example: string) => z.object({ id: pathParam("id", example, "source id") });
+
+// rw-hidden-source-reads: a tombstone handed back to a non-admin (an erase, a lift) names no title or link
+function hideTomb<R extends { tombstone: { title?: unknown; url?: unknown } }>(who: unknown, r: R): R {
+  return seesHiddenSources(who) ? r : { ...r, tombstone: reduceTombstone(r.tombstone) };
+}
 
 export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
   const claimOwner = claimOwnerOf(deps);
@@ -53,6 +60,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const b = c.req.valid("json");
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "hide"))) throw new lc.NotFound("source not found"); // D3: a source another user owns
       // rw-p8a2-cleanup round 3b: a signed-in caller is named in the shared rows (retracted_by, the context's
       // suppressed_by, the trail actor) only by a private action ref - never its subject, never a body `by`
       // (not signed in - the single-user default or a service: authorOf's answer would be null; a body `by` is kept)
@@ -80,6 +88,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       if (!b.all && !(b.kind && b.ref)) return c.json({ error: "give {kind, ref} or {all: true}" }, 400);
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "sever"))) throw new lc.NotFound("source not found"); // D3
       // round 3b: the trail actor of a signed-in caller's severance is a private action ref
       if (!signedIn(who)) return send(c, SeverResult, await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }, { who, claimOwner: claimOwner(c) }));
       return send(c, SeverResult, await deps.db.tx(async (t) => {
@@ -109,19 +118,20 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const b = c.req.valid("json");
       const id = c.req.valid("param").id;
       const who = await identityOf(c);
+      if (!(await maySourceAct(deps.db, who, id, "erase"))) throw new lc.NotFound("source not found"); // D3
       if (b.eraser.kind !== "user") {
         // rw-p8a2-cleanup2 (review M1): an eraser other than a user (an automation with its run id, a fixture) is a
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that
         // only an admin may lift and that readmits itself (D5 item 7)
         if (who.kind !== "service" && !who.admin) throw new lc.Forbidden("only a service or an admin may record an eraser other than a user");
-        return send(c, EraseResult, await lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) }));
+        return send(c, EraseResult, hideTomb(who, await lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) })));
       }
-      return send(c, EraseResult, await deps.db.tx(async (t) => {
+      return send(c, EraseResult, hideTomb(who, await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } }, { who, claimOwner: claimOwner(c) });
         await recordAction(t, who, aid, "erase", { reason_type: b.reason_type, source_id: id, tombstone_id: r.tombstone.id, detail: { door: "contract" } });
         return r;
-      }));
+      })));
     } catch (e) {
       return fail(c, e);
     }
@@ -147,7 +157,9 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       // round 3: whether THIS caller may lift it (the one rule, logic/lift.ts)
       // round 3b: answered for the viewer from the eraser ref's private record
       const facts = await lc.liftFacts(deps.db, t, who);
-      return send(c, Tombstone, { ...src.tombstoneOut(t), may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
+      // rw-hidden-source-reads: a non-admin reads an erased source's tombstone without its title and link
+      const out = seesHiddenSources(who) ? src.tombstoneOut(t) : reduceTombstone(src.tombstoneOut(t));
+      return send(c, Tombstone, { ...out, may_lift: mayLiftTombstone(facts, who), erased_by_you: t.eraser_kind === "user" && facts.erased_by_caller });
     } catch (e) {
       return fail(c, e);
     }
@@ -172,12 +184,13 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const tid = c.req.valid("param").id;
       // round 3b: the lifter (lifted_by, the trail actor) is a private action ref; its row is recorded only when this
       // call is what lifted it (a repeat lift stays 200 here and records nothing)
-      return send(c, Tombstone, await deps.db.tx(async (t) => {
+      const lifted = await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const tb = await lc.liftTombstoneAs(t, tid, who, ACTION_REF(aid), b.note ?? null);
         if (tb.lifted_by === ACTION_REF(aid)) await recordAction(t, who, aid, "lift", { tombstone_id: tid, detail: { door: "contract" } });
         return tb;
-      }));
+      });
+      return send(c, Tombstone, seesHiddenSources(who) ? lifted : reduceTombstone(lifted));
     } catch (e) {
       return fail(c, e);
     }
@@ -193,7 +206,10 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(AdmissionDecision, EX.admission, "the decision"), ...errors },
   }), async (c) => {
     try {
-      return send(c, AdmissionDecision, await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json"), await identityOf(c)));
+      const who = await identityOf(c);
+      const d = await lc.admission(deps.db, deps.registry, deps.scorer, c.req.valid("json"), who); // T7: the identity scopes the attempts
+      // rw-hidden-source-reads: the erased source's title and link are an admin's to read (applied after T7's scoped answer)
+      return send(c, AdmissionDecision, d.tombstone && !seesHiddenSources(who) ? { ...d, tombstone: reduceTombstone(d.tombstone) } : d);
     } catch (e) {
       return fail(c, e);
     }

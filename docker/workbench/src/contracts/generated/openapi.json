@@ -141,11 +141,14 @@
               },
               "url": {
                 "type": "string",
+                "nullable": true,
                 "example": "https://example.org/erased",
-                "description": "the original link (urn:openbrain:source:<id> when it had none)"
+                "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true,
+                "description": "the erased source's title; null for a caller who is not an admin"
               },
               "reason_type": {
                 "type": "string",
@@ -315,8 +318,9 @@
               },
               "pinned_revision": {
                 "type": "integer",
+                "nullable": true,
                 "minimum": 1,
-                "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1)"
+                "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1); null for a caller who is not an admin when the source is hidden or erased"
               },
               "chunk_idx": {
                 "type": "integer",
@@ -332,6 +336,7 @@
               },
               "selectors": {
                 "type": "object",
+                "nullable": true,
                 "properties": {
                   "quote": {
                     "type": "object",
@@ -411,7 +416,7 @@
                     "nullable": true
                   }
                 },
-                "description": "Anchor selectors, keyed by reference_selector_kinds: quote (required), position (required), pdf (required for the content types its registry entry names), plus any registered kind."
+                "description": "the anchor; null on a read by a caller who is not an admin of a reference to a hidden or erased source (rw-hidden-source-reads)"
               },
               "created_by": {
                 "type": "string",
@@ -617,7 +622,9 @@
             "description": "uuid"
           },
           "pinned_revision": {
-            "type": "integer"
+            "type": "integer",
+            "nullable": true,
+            "description": "the revision the reference was pinned at; null for a caller who is not an admin when the source is hidden or erased"
           },
           "current_revision": {
             "type": "integer",
@@ -766,13 +773,15 @@
           },
           "family": {
             "type": "string",
+            "nullable": true,
             "minLength": 1,
             "x-registry": "source_families",
             "example": "general",
-            "description": "A key of the `source_families` registry (GET /workbench/contract/registries/source_families)."
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "score": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "value": {
                 "type": "number",
@@ -796,7 +805,8 @@
               "refinery_scoped",
               "version",
               "computed_from"
-            ]
+            ],
+            "description": "null for a caller who is not an admin when the source is hidden or erased"
           },
           "claim_kind": {
             "type": "string",
@@ -2223,11 +2233,14 @@
           },
           "url": {
             "type": "string",
+            "nullable": true,
             "example": "https://example.org/erased",
-            "description": "the original link (urn:openbrain:source:<id> when it had none)"
+            "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "the erased source's title; null for a caller who is not an admin"
           },
           "reason_type": {
             "type": "string",
@@ -2431,11 +2444,14 @@
               },
               "url": {
                 "type": "string",
+                "nullable": true,
                 "example": "https://example.org/erased",
-                "description": "the original link (urn:openbrain:source:<id> when it had none)"
+                "description": "the original link (urn:openbrain:source:<id> when it had none); null for a caller who is not an admin (the erased source is hidden from them: rw-hidden-source-reads)"
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true,
+                "description": "the erased source's title; null for a caller who is not an admin"
               },
               "reason_type": {
                 "type": "string",
@@ -3352,10 +3368,13 @@
             "nullable": true
           },
           "revision": {
-            "type": "integer"
+            "type": "integer",
+            "nullable": true,
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "corroboration": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "state": {
                 "type": "string",
@@ -3373,7 +3392,8 @@
               "state",
               "givers",
               "amount"
-            ]
+            ],
+            "description": "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)"
           },
           "found_via": {
             "type": "array",
@@ -3743,8 +3763,9 @@
           },
           "pinned_revision": {
             "type": "integer",
+            "nullable": true,
             "minimum": 1,
-            "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1)"
+            "description": "the revision of the source the reference was placed on; it never moves (a held source is always 1); null for a caller who is not an admin when the source is hidden or erased"
           },
           "chunk_idx": {
             "type": "integer",
@@ -3760,6 +3781,7 @@
           },
           "selectors": {
             "type": "object",
+            "nullable": true,
             "properties": {
               "quote": {
                 "type": "object",
@@ -3839,7 +3861,7 @@
                 "nullable": true
               }
             },
-            "description": "Anchor selectors, keyed by reference_selector_kinds: quote (required), position (required), pdf (required for the content types its registry entry names), plus any registered kind."
+            "description": "the anchor; null on a read by a caller who is not an admin of a reference to a hidden or erased source (rw-hidden-source-reads)"
           },
           "created_by": {
             "type": "string",
@@ -6327,10 +6349,12 @@
                 "description": "uuid"
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "nullable": true
               },
               "title": {
-                "type": "string"
+                "type": "string",
+                "nullable": true
               },
               "reason_type": {
                 "type": "string",
@@ -12081,14 +12105,7 @@
                       "tombstone_id": null,
                       "state": "suppressed",
                       "reason": "misattributed quote",
-                      "context": {
-                        "url": "https://example.org/suppressed",
-                        "title": "Suppressed fixture source",
-                        "score_at_removal": {
-                          "value": 0.6,
-                          "version": "claim-confidence-mean-v1"
-                        }
-                      },
+                      "context": {},
                       "at": "2026-10-17T12:00:00.000Z",
                       "counts_as_evidence": false,
                       "lifecycle": "suppressed"

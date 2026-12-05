@@ -22,6 +22,9 @@
 // via innerHTML would be an injection vector, so highlights use inert
 // <<HL>>/<</HL>> markers: the client escapes the snippet FIRST and only then
 // swaps the markers for <b> tags.
+import { LEAF_LIFECYCLE } from "../contracts/repo/knowledge.ts";
+import { HIDDEN_LIFECYCLES_SQL, seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { seamIdentity } from "../middleware/identity.ts";
 import { Hono } from "hono";
 import { withTransaction } from "../db/pool.ts";
 
@@ -80,6 +83,8 @@ search.get("/", async (c) => {
   // never throws on syntax the way to_tsquery does. Values are BOUND, never
   // interpolated — ts_headline options are a constant string.
   const params: unknown[] = [q, limit];
+  // rw-hidden-source-reads: the leaf page of a hidden or erased source (title, text) is an admin's; for anyone else it is not a hit
+  const hiddenLeaf = seesHiddenSources(seamIdentity(c)) ? "" : `AND COALESCE(${LEAF_LIFECYCLE("wiki_pages.slug")}, '') NOT IN ${HIDDEN_LIFECYCLES_SQL}`;
   let classFilter = "";
   if (cls) {
     params.push(cls);
@@ -99,7 +104,7 @@ search.get("/", async (c) => {
   const sql = tag && !q ? `
     SELECT slug, title, '' AS snippet, tags, page_class, 0 AS rank
       FROM wiki_pages
-     WHERE $1::text = '' ${tagFilter} ${classFilter}
+     WHERE $1::text = '' ${tagFilter} ${classFilter} ${hiddenLeaf}
      ORDER BY lower(title), slug
      LIMIT $2` : `
     SELECT slug,
@@ -111,7 +116,7 @@ search.get("/", async (c) => {
            ts_rank(search_tsv, websearch_to_tsquery('english', $1)) AS rank
       FROM wiki_pages
      WHERE search_tsv @@ websearch_to_tsquery('english', $1)
-       ${classFilter} ${tagFilter}
+       ${classFilter} ${tagFilter} ${hiddenLeaf}
      ORDER BY rank DESC, updated_at DESC
      LIMIT $2`;
 

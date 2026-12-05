@@ -37,14 +37,14 @@ export const UserSource = z.object({
   state: recordState("held"),
   title: z.string(),
   url: z.string().nullable(),
-  revision: z.number().int(),
+  revision: z.number().int().nullable().openapi({ description: "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)" }),
   // rw-p8a4-ideas (ingestion model 2026-09-25, agreed 19:59): the scoped corroboration result and the trail
   corroboration: z.object({
     state: z.string().openapi({ example: "not_run", description: "not_run | scoped (no closed list, P0). held: not run until the source is folded in; " +
       "folded: the corroboration it received from the refinery's own sources (its sessions' and its user sources)" }),
     givers: z.number().int(),
     amount: z.number(),
-  }),
+  }).nullable().openapi({ description: "null for a caller who is not an admin when the source is hidden or erased (rw-hidden-source-reads)" }),
   found_via: z.array(z.object({
     trail_id: z.string(), url: z.string(), source_id: z.string().nullable(), at: Iso,
   })).openapi({ description: "what the admission trail admitted found_via this source (directly or through its lead)" }),

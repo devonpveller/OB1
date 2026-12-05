@@ -154,8 +154,8 @@ Deno.test("dossier: the route passes the D2 subject; idea() keeps the viewer's s
   const r = (await Deno.readTextFile(new URL("./routes/refinery.ts", import.meta.url))).replace(/\r\n/g, "\n");
   assert(r.includes("await identityOf(c), claimOwner(c));"), "the route passes claimOwner(c)");
   const d = (await Deno.readTextFile(new URL("./repo/ideas.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  assert(d.includes("[sessionIds, dossierId, ideaId, claimOwner]"), "producedOf binds the claim owner");
-  assert(d.includes("[ids, claimOwner]"), "contextGraph binds the claim owner");
+  assert(d.includes("[sessionIds, dossierId, ideaId, claimOwner, seeHidden]"), "producedOf binds the claim owner (then seeHidden: V6 integration with rw-hidden-source-reads)");
+  assert(d.includes("[ids, claimOwner, seeHidden]"), "contextGraph binds the claim owner (then seeHidden: V6 integration with rw-hidden-source-reads)");
   assert(d.includes("[id, owner, claimOwner],"), "the report's claim count binds the claim owner");
   assert(d.includes("ownPrivateReportClaims(db, ideaId, claimOwner)"), "the private-store read takes the claim owner");
   assert(!/ownPrivateReportClaims\(db, ideaId, owner\)/.test(d), "no private-store read binds the raw owner");

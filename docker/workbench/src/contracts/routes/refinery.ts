@@ -1,6 +1,7 @@
 // D17 items 5-6 (ideas, the idea refinery), held user sources, and D12 (the document listing).
 // No operation here writes `ideas`: capture_idea and the owner-checked SQL functions (rw-p8a4-ideas, slot 370) are its
 // only writers - the workspace reaches them through /workbench/ideas and the documents API's seed.
+import { seesHiddenSources } from "../logic/hidden.ts";
 import { createRoute, z } from "../deps.ts";
 import * as ideas from "../repo/ideas.ts";
 import { requireRegistered } from "../registry.ts";
@@ -118,7 +119,7 @@ export function registerRefinery(app: ContractApp, deps: ContractDeps) {
     try {
       const q = c.req.valid("query");
       if (blocksMetadataless(parseMetadataFilter(q.metadata_filter))) return send(c, Documents, { documents: [] });
-      return send(c, Documents, await ideas.documents(deps.db, parseLimit(q.limit, 100, 500), (await identityOf(c)).sub));
+      return send(c, Documents, await ideas.documents(deps.db, parseLimit(q.limit, 100, 500), (await identityOf(c)).sub, seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }

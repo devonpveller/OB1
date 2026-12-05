@@ -21,7 +21,8 @@ import {
   requiredSelectorKinds,
 } from "../logic/citations.ts";
 import { FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
-import { getHeld, getSource, omitted, reference, sourceAsSeenBy, sourceReference, tombstoneAs, tombstoneBySource, tombstoneOut } from "./sources.ts";
+import { isHiddenLifecycle, reduceIfHidden, reduceReference, seesHiddenSources } from "../logic/hidden.ts";
+import { getHeld, getSource, hiddenSourceIds, omitted, reference, sourceAsSeenBy, sourceReference, tombstoneAs, tombstoneBySource, tombstoneOut } from "./sources.ts";
 
 // The holder kind the legacy note routes use (a key of reference_holder_kinds).
 export const LEGACY_NOTE = "legacy_note";
@@ -67,6 +68,16 @@ export async function referenceById(
   id: string,
   opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer; claimOwner?: string | null },
 ) {
+  const r = await referenceByIdFull(db, id, opts);
+  // rw-hidden-source-reads: a non-admin reads a hidden or erased source as state + reason only
+  return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);
+}
+
+async function referenceByIdFull(
+  db: Db,
+  id: string,
+  opts: { version: number | null; evidenceOnly: boolean; visible: Set<string>; filter: MetadataFilter; who: Viewer },
+) {
   const rec = await getRecordFor(db, id, opts.who);
   if (!rec) return await reference(db, id, opts);
   if (opts.filter) return null;
@@ -111,6 +122,7 @@ interface Target {
   revision: number;
   text: string | null;
   title: string | null;
+  hidden?: boolean; // a suppressed or cut-loose source (rw-hidden-source-reads)
 }
 
 // Sources are matched on id::text = the id AS WRITTEN (case-sensitive), which is what the legacy
@@ -121,7 +133,8 @@ async function sourceTargets(db: Db, ids: string[]): Promise<Map<string, Target>
   if (!ids.length) return new Map();
   const rows = await db.query<Target>(
     `SELECT s.id::text AS id, true AS in_sources, s.content_type, COALESCE(rv.revision, 1) AS revision,
-            COALESCE(rv.content, s.content) AS text, COALESCE(NULLIF(rv.title, ''), s.title) AS title
+            COALESCE(rv.content, s.content) AS text, COALESCE(NULLIF(rv.title, ''), s.title) AS title,
+            (s.retraction_committed_at IS NOT NULL) AS hidden
        FROM public.sources s
        LEFT JOIN LATERAL (SELECT r.revision, r.content, r.title FROM public.source_revisions r
                            WHERE r.source_id = s.id ORDER BY r.revision DESC LIMIT 1) rv ON true
@@ -134,8 +147,13 @@ async function sourceTargets(db: Db, ids: string[]): Promise<Map<string, Target>
 // A held source is private to the owner of its refinery (rw-held-owner-scope): `who` is the caller, and
 // another user's held row is not a target - it answers as a missing id. `who` is null only for the
 // system's own seeding (documents/seed.ts), which has no caller.
-async function anyTarget(db: Db, id: string, who: { sub: string } | null): Promise<Target | null> {
+// `allowHidden`: the document listing's own pin of a link the user wrote in their document (nothing of the source is handed back by it)
+async function anyTarget(db: Db, id: string, who: { sub: string } | null, allowHidden = false): Promise<Target | null> {
   const s = (await sourceTargets(db, [id.toLowerCase()])).get(id.toLowerCase());
+  // rw-hidden-source-reads: a hidden (suppressed or cut loose) source is not a target for a caller who is not an admin: it answers exactly
+  // as a missing id, so neither a placed reference (its opening text, its 32 characters either side of a guess) nor createReference's
+  // 201 / 422 (a guess oracle for its text and title) tells them anything about it. No caller (the system's own seeding) is not judged.
+  if (s && s.hidden && who !== null && !allowHidden && !seesHiddenSources(who)) return null;
   if (s) return s;
   const h = await db.query<Target>(
     `SELECT h.id::text AS id, false AS in_sources, h.content_type, h.revision, h.content AS text, h.title
@@ -190,6 +208,7 @@ export interface CreateInput {
   holder?: { kind: string; ref: string; origin?: string };
   by?: string;
   who: { sub: string } | null; // the caller (a held source of another user is not a target); null = the system's own seeding
+  allowHidden?: boolean;
 }
 
 export class SelectorRefused extends Error {}
@@ -203,7 +222,7 @@ export async function createReference(db: Db, reg: RegistryReader, input: Create
     await requireRegistered(reg, REGISTRY.referenceOrigins, input.holder.origin ?? "added");
   }
   return await db.tx(async (t) => {
-    const target = await anyTarget(t, input.source_id, input.who);
+    const target = await anyTarget(t, input.source_id, input.who, input.allowHidden);
     if (!target) throw new NotFound("no source or held source with this id");
     // The quote must be what the position selects in the pinned revision.
     const quote = input.selectors.quote as { exact: string };
@@ -290,10 +309,14 @@ async function lockHolder(db: Db, kind: string, ref: string) {
 }
 
 // GET /holders/{kind}/references - body-less: ids, pins and order, never selectors or text.
-export async function holderReferences(db: Db, kind: string, ref: string) {
+// rw-hidden-source-reads: `seeHidden` (an admin) - else the pinned revision of a hidden or erased source is masked (null): the number says
+// how often the source was revised, which is the source's own and not the user's
+export async function holderReferences(db: Db, kind: string, ref: string, seeHidden = false) {
   const st = await holderState(db, kind, ref);
-  const refs = await heldRows(db, kind, ref);
-  if (!st && !refs.length) return null;
+  const refsAll = await heldRows(db, kind, ref);
+  if (!st && !refsAll.length) return null;
+  const hid = seeHidden ? new Set<string>() : await hiddenSourceIds(db, refsAll.map((r) => r.source_id ?? ""));
+  const refs = refsAll.map((r) => reduceIfHidden(r, !!r.source_id && hid.has(r.source_id), false, ["seq", "number", "origin", "cited_ref", "reference_id", "source_id"]));
   return {
     holder_kind: kind, holder_ref: ref,
     state: st?.removed_at ? "erased" : "current",
@@ -348,14 +371,17 @@ async function legacyNoteRefsView(db: Db, content: string): Promise<{ added: Res
 }
 
 // What note-refs lists AFTER P2a: the holder's references whose target is a source, in order.
-export async function noteRefsView(db: Db, ref: string, kind = LEGACY_NOTE) {
+// rw-hidden-source-reads: `seeHidden` (an admin) - else a hidden source's title and link are not named (the row stays, with the state in the file's own cite)
+export async function noteRefsView(db: Db, ref: string, kind = LEGACY_NOTE, seeHidden = false) {
   const rows = await db.query<ResolvedRow & { origin: string }>(
-    `SELECT s.id::text AS id, s.title, s.url, s.content_type, h.origin
+    `SELECT s.id::text AS id, CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.title ELSE '' END AS title,
+            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url,
+            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.content_type END AS content_type, h.origin
        FROM public.reference_holders h
        JOIN public.reference_records r ON r.id = h.reference_id
        JOIN public.sources s ON s.id = r.source_id
       WHERE h.holder_kind = $1 AND h.holder_ref = $2 ORDER BY h.seq`,
-    [kind, ref],
+    [kind, ref, seeHidden],
   );
   const strip = ({ origin: _o, ...r }: ResolvedRow & { origin: string }) => r;
   return {
@@ -528,10 +554,11 @@ export interface PlaceInput {
   provenance?: string;
   by?: string;
   who: { sub: string } | null; // the caller; null = the system's own seeding (documents/seed.ts)
+  allowHidden?: boolean;
 }
 
 export async function placeReference(db: Db, reg: RegistryReader, input: PlaceInput) {
-  const target = await anyTarget(db, input.source_id, input.who);
+  const target = await anyTarget(db, input.source_id, input.who, input.allowHidden);
   if (!target) throw new NotFound("no source or held source with this id");
   const required = requiredSelectorKinds(await selectorEntries(db), target.content_type);
   const exact = (input.exact ?? "").trim() ? input.exact! : null;
@@ -557,7 +584,7 @@ export async function placeReference(db: Db, reg: RegistryReader, input: PlaceIn
   }
   return await createReference(db, reg, {
     source_id: target.id, selectors, provenance: input.provenance ?? "user", scope,
-    holder: input.holder, by: input.by, who: input.who,
+    holder: input.holder, by: input.by, who: input.who, allowHidden: input.allowHidden,
   });
 }
 
@@ -581,8 +608,8 @@ async function quoteStart(db: Db, target: Target, text: string, exact: string, n
 
 // The id, revision and content type of a source or held source - no text (the documents API checks
 // a link target exists before it pins it).
-export async function targetHead(db: Db, id: string, who: { sub: string } | null) {
-  const t = await anyTarget(db, id, who);
+export async function targetHead(db: Db, id: string, who: { sub: string } | null, allowHidden = false) {
+  const t = await anyTarget(db, id, who, allowHidden);
   return t ? { id: t.id, in_sources: t.in_sources, revision: t.revision, content_type: t.content_type, title: t.title } : null;
 }
 
@@ -708,7 +735,20 @@ function result(r: DiffRow) {
 // diffCheck(references | holder). A metadata filter (the cloud door) fails closed for reference
 // records and holders, which carry no metadata; a bare pin is answered only for a source (never a
 // held source) whose metadata contains the filter.
+// rw-hidden-source-reads: for a hidden or erased source a non-admin reads the ids and the state, and NOTHING source-side: not its current
+// revision, not the revision the reference was pinned at, not the chunk (an index into the source's text), not whether it moved on or
+// where the quote went. An ALLOW-LIST: every key a result carries is null unless it is named here, so a field added to a result later is
+// masked until someone decides it is not the source's.
+const maskHidden = (r: Record<string, unknown>) =>
+  reduceIfHidden(r, isHiddenLifecycle(r.lifecycle) || r.state === "erased", false, ["reference_id", "source_id", "lifecycle"],
+    { out_of_date: false, anchor: "none", state: r.state === "erased" ? "erased" : "current" });
+
 export async function diffCheck(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
+  const out = await diffCheckFull(db, input, f, who);
+  return seesHiddenSources(who) ? out : { ...out, results: (out.results as Record<string, unknown>[]).map(maskHidden) };
+}
+
+async function diffCheckFull(db: Db, input: DiffCheckInput, f: MetadataFilter, who: Viewer) {
   if (input.holder) {
     if (f) return { results: [] };
     const ids = (await db.query<{ id: string }>(

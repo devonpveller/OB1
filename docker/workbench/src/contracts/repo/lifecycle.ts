@@ -8,7 +8,8 @@ import { aggregateDependence, type DependenceRow, kindDefs } from "../logic/depe
 import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
-import { tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, seesHiddenSources } from "../logic/hidden.ts";
+import { hiddenSourceIds, tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import {
   adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, HIDDEN_RUN_SETS_CTE, type Viewer,
 } from "../../documents/ownership.ts";
@@ -126,6 +127,28 @@ export async function dependence(db: Db, reg: RegistryReader, id: string, f: Met
     // the null world's 'unlinked' row sits right after the event row it follows (stored rows are read in id order)
     const at = derived.anchor_id ? rows.findIndex((r) => r.kind === "trail_event" && r.ref === derived.anchor_id) : -1;
     rows.splice(at < 0 ? rows.length : at + 1, 0, derived.dependenceRow);
+  }
+  // rw-hidden-source-reads (V6 integration: applied to the rows scopedDependence returned, after T7's derived row; OWNED_DEPENDENCE is gone)
+  // rw-hidden-source-reads: a connection that names ANOTHER source (a report that cites it, a source found through it) by its
+  // title says nothing of that source to a non-admin when it is hidden; the connection itself stays counted
+  if (!seesHiddenSources(who)) {
+    const named = rows.filter((r) => (r.kind === "found_via_lead" || r.kind === "report_citation") && typeof r.detail?.title === "string");
+    if (named.length) {
+      const hid = await hiddenSourceIds(db, named.map((r) => r.ref));
+      for (const r of named) if (hid.has(r.ref)) r.detail = { ...r.detail, title: "" };
+    }
+  }
+  // D1 (operator 2026-12-02): a hidden source's claims are an admin's. A claim_edge connection stays COUNTED (it blocks an erase) and keeps its id and edge
+  // type; its claim text is withheld from anyone else when this source is hidden, or the claim was filed from a hidden synthesis
+  if (!seesHiddenSources(who)) {
+    const edges = rows.filter((r) => r.kind === "claim_edge" && typeof r.detail?.claim_text === "string");
+    if (edges.length) {
+      const own = isHiddenLifecycle(real); // V6 integration: T7 renamed the stored lifecycle `real`; suppressed and unlinked are both hidden, so the derived state answers the same
+      const ids = edges.map((r) => String(r.detail.claim_id ?? "")).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+      const hidSyn = own || !ids.length ? new Set<string>() : new Set((await db.query<{ id: string }>(
+        `SELECT c.id::text AS id FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${CLAIM_OF_HIDDEN_SYNTHESIS("c")}`, [ids])).map((r) => r.id));
+      for (const r of edges) if (own || hidSyn.has(String(r.detail.claim_id).toLowerCase())) r.detail = { ...r.detail, claim_text: "" };
+    }
   }
   const agg = aggregateDependence(rows, defs);
   const lifecycle = derived ? "unlinked" : real;

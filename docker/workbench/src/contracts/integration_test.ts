@@ -56,13 +56,21 @@ if (front) {
   // rw-inlet-stamp: the seam's test identity header (as the workbench labs run it), for the P7a cases' real-shaped owner
   const env = (k: string) => ({ WORKSPACE_SERVICE_KEYS: `contract-test=${SERVICE_KEY}`, WORKSPACE_IDENTITY_HEADER: "X-Test-Sub" } as Record<string, string>)[k];
   front.use("*", identitySeam(seamDeps(null, env)));
+  // rw-hidden-source-reads: x-test-inject sets a full identity (an admin: only a signed-in admin reads a hidden source's title, link and context;
+  // the single-user default identity is reduced like anyone)
+  front.use("*", async (c, next) => {
+    const inj = c.req.header("x-test-inject");
+    if (inj) c.set("identity" as never, JSON.parse(inj) as never);
+    await next();
+  });
   front.route("/", app!);
 }
-async function call(method: string, path: string, body?: unknown, opts: { asDefault?: boolean; as?: string } = {}) {
+const ADMIN = JSON.stringify({ sub: "it-admin", actor: "it-admin", name: "admin", key: "it-admin", kind: "user", admin: true, impersonating: null });
+async function call(method: string, path: string, body?: unknown, opts: { asDefault?: boolean; as?: string; admin?: boolean } = {}) {
   const eraser = (body as { eraser?: { kind?: string } } | undefined)?.eraser;
   const service = !opts.asDefault && !!eraser && eraser.kind !== "user";
   const r = await front!.request(B + path, {
-    method, headers: { "content-type": "application/json", ...(service ? { "x-brain-key": SERVICE_KEY } : {}), ...(opts.as ? { "X-Test-Sub": opts.as } : {}) },
+    method, headers: { "content-type": "application/json", ...(service ? { "x-brain-key": SERVICE_KEY } : {}), ...(opts.as ? { "X-Test-Sub": opts.as } : {}), ...(opts.admin ? { "x-test-inject": ADMIN } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
@@ -82,13 +90,16 @@ async function newSource(over: { url?: string | null; title?: string; content?: 
 
 // ── acceptance 2: D5 stage 1 ───────────────────────────────────────────────────────────────
 t("suppressed source by id: state suppressed with reason and original context, never 404, never unmarked", async () => {
-  const r = await call("GET", `/references/${FX.sourceSuppressed}`);
+  const r = await call("GET", `/references/${FX.sourceSuppressed}`, undefined, { admin: true });
   assertEquals(r.status, 200);
   assert(S.Reference.safeParse(r.json).success);
   assertEquals(r.json.state, "suppressed");
   assertEquals(r.json.lifecycle, "suppressed");
   assertEquals(r.json.state_detail.reason, "misattributed quote");
   assertEquals(r.json.state_detail.context.url, "https://example.org/suppressed");
+  // rw-hidden-source-reads: the single-user default identity is not an admin: state and reason, no context (no title or link)
+  const d = await call("GET", `/references/${FX.sourceSuppressed}`);
+  assertEquals([d.json.state, d.json.state_detail], ["suppressed", { reason: "misattributed quote" }]);
 });
 
 t("evidence_only=true omits a suppressed source (single fetch: state omitted, no body)", async () => {
@@ -208,11 +219,22 @@ t("an erased source resolves to a tombstone (URL, reason type, note, batch run i
   });
   assertEquals(e.status, 200);
   const tb = e.json.tombstone;
-  assertEquals([tb.url, tb.reason_type, tb.note, tb.batch_run_id, tb.eraser_kind, tb.eraser_run_id],
-    [url, "credibility", "low credibility", "batch-7", "automation", "run-7"]);
-  assert(tb.fingerprint && tb.fingerprint.length === 64);
-  const ref = await call("GET", `/references/${s}`);
+  // rw-hidden-source-reads (operator 2026-11-30): the automation's erase goes out under a SERVICE key, and a service is not an admin: the
+  // erased source's URL and title are not read back to it (title and url null); everything else the erase records is unchanged
+  assertEquals([tb.url, tb.title, tb.reason_type, tb.note, tb.batch_run_id, tb.eraser_kind, tb.eraser_run_id],
+    [null, null, "credibility", "low credibility", "batch-7", "automation", "run-7"]);
+  // D2 (operator 2026-12-02): a service reads no fingerprint and no confidence of a tombstone (an admin does, below)
+  assertEquals([tb.fingerprint, tb.confidence], [null, null]);
+  // an admin still reads the URL; the service and the default identity read none
+  const ref = await call("GET", `/references/${s}`, undefined, { admin: true });
   assertEquals([ref.status, ref.json.state, ref.json.tombstone.url], [200, "erased", url]);
+  const svcRef = await front!.request(`${B}/references/${s}`, { headers: { "x-brain-key": SERVICE_KEY } });
+  const svcJson = await svcRef.json();
+  assertEquals([svcRef.status, svcJson.state, svcJson.tombstone.url, svcJson.tombstone.title, svcJson.tombstone.reason_type], [200, "erased", null, null, "credibility"]);
+  const adminTomb = await call("GET", `/tombstones/${tb.id}`, undefined, { admin: true });
+  assertEquals([adminTomb.status, adminTomb.json.url], [200, url]);
+  assertEquals(adminTomb.json.fingerprint.length, 64, "an admin reads the fingerprint");
+  assertEquals((await call("GET", `/tombstones/${tb.id}`)).json.url, null, "the default identity is reduced too");
   // every door: the sources gate refuses the URL (find_or_create_source is how the doors insert)
   let refused = "";
   try {
@@ -322,7 +344,7 @@ t("the tombstone stores eraser, reason type, confidence, score version, fingerpr
   const { url, tomb } = await erased("debunked", { kind: "automation", run_id: "run-e" });
   await call("POST", `/admission`, { url, path: "intake" });
   await call("POST", `/admission`, { url, path: "watch" });
-  const r = await call("GET", `/tombstones/${tomb.id}`);
+  const r = await call("GET", `/tombstones/${tomb.id}`, undefined, { admin: true }); // D2: the fingerprint and confidence are an admin's
   assertEquals([r.json.eraser_kind, r.json.eraser_run_id, r.json.reason_type, r.json.score_version], ["automation", "run-e", "debunked", "v1"]);
   assertEquals(Number(r.json.confidence).toFixed(1), "0.3");
   assertEquals(r.json.fingerprint.length, 64);

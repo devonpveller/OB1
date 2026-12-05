@@ -17,8 +17,8 @@ export type AdmissionDecision = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     batch_run_id: string | null;
@@ -578,7 +578,7 @@ export type DiffCheckRequest = {
 export type DiffCheckResult = {
   reference_id: string | null;
   source_id: string;
-  pinned_revision: number;
+  pinned_revision: number | null;
   current_revision: number | null;
   out_of_date: boolean;
   chunk_idx: number | null;
@@ -1383,13 +1383,13 @@ export type Quality = {
   state: string; /** registry: record_states */
   state_detail: Record<string, unknown>;
   lifecycle: string | null; /** registry: source_states */
-  family: string; /** registry: source_families */
+  family: string | null; /** registry: source_families */
   score: {
     value: number | null;
     refinery_scoped: number | null;
     version: string;
     computed_from: string;
-  };
+  } | null;
   claim_kind: string | null; /** registry: claim_kinds */
   signals: Record<string, unknown>;
   corroborated_by: Array<QualitySource>;
@@ -1487,8 +1487,8 @@ export type Reference = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     batch_run_id: string | null;
@@ -1518,7 +1518,7 @@ export type Reference = {
     source_id: string;
     scope: string; /** registry: reference_scopes */
     provenance: string; /** registry: reference_provenances */
-    pinned_revision: number;
+    pinned_revision: number | null;
     chunk_idx: number | null;
     state: string; /** registry: reference_states */
     selectors: {
@@ -1536,7 +1536,7 @@ export type Reference = {
         page: number;
         quads: Array<Array<number>>;
       };
-    };
+    } | null;
     created_by: string | null;
     created_at: string;
   } | null;
@@ -1591,7 +1591,7 @@ export type ReferenceRecord = {
   source_id: string;
   scope: string; /** registry: reference_scopes */
   provenance: string; /** registry: reference_provenances */
-  pinned_revision: number;
+  pinned_revision: number | null;
   chunk_idx: number | null;
   state: string; /** registry: reference_states */
   selectors: {
@@ -1609,7 +1609,7 @@ export type ReferenceRecord = {
       page: number;
       quads: Array<Array<number>>;
     };
-  };
+  } | null;
   created_by: string | null;
   created_at: string;
 };
@@ -1677,8 +1677,8 @@ export type ReopenCandidate = {
   tombstone: {
     id: string;
     source_id: string;
-    url: string;
-    title: string;
+    url: string | null;
+    title: string | null;
     reason_type: string; /** registry: erasure_reasons */
     note: string | null;
     eraser_kind: string; /** registry: erasers */
@@ -2161,8 +2161,8 @@ export type TimelineEvent = {
 export type Tombstone = {
   id: string;
   source_id: string;
-  url: string;
-  title: string;
+  url: string | null;
+  title: string | null;
   reason_type: string; /** registry: erasure_reasons */
   note: string | null;
   batch_run_id: string | null;
@@ -2272,12 +2272,12 @@ export type UserSource = {
   state: string; /** registry: record_states */
   title: string;
   url: string | null;
-  revision: number;
+  revision: number | null;
   corroboration: {
     state: string;
     givers: number;
     amount: number;
-  };
+  } | null;
   found_via: Array<{
     trail_id: string;
     url: string;

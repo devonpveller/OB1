@@ -32,6 +32,10 @@ Deno.test("claimVisibleTo with no caller, and claimNotPrivate: a marked claim is
 type Verdict = "filtered" | "not shared";
 // file -> its reads of public.claims, in source order: [alias, verdict, why / which filter]
 const LEDGER: Record<string, [string, Verdict, string][]> = {
+  "contracts/logic/hidden.ts": [
+    ["cjc", "not shared", "CORROBORATION_LINE_OF_HIDDEN (D1 round 9): an existence test that a claim the recording job filed was filed from a hidden synthesis; no text returned"],
+    ["cht", "not shared", "CORROBORATION_LINE_OF_HIDDEN backstop: an existence test that a hidden synthesis's claim text lies in a corroboration line; no text returned"],
+  ],
   "contracts/repo/gaps.ts": [["c", "not shared", "coveredBy answers a boolean over ids the caller's own run filed; no text, no id"]],
   "contracts/repo/ideas.ts": [
     ["c", "filtered", "producedOf: the idea's dossier claims; the marker branch is the OWNER's own report (idea owner only)"],
@@ -57,6 +61,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
   ],
   "contracts/repo/lifecycle.ts": [
     ["c", "not shared", "scoped dependence: an existence test inside a metadata filter; returns the source's own rows"],
+    ["c", "not shared", "dependence (D1): the ids of the listed claim edges whose synthesis is a hidden source, to blank their text for a non-admin; no text, no private-report claim shown"],
     ["c", "not shared", "suppress: the mean confidence of the source's edges, an aggregate stored in the suppression record; no text"],
     ["c", "not shared", "sever: a DELETE of an edge by id with the claim's synthesis id; the admin acts on the source's own edge"],
   ],

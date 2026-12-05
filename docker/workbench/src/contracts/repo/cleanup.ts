@@ -22,6 +22,7 @@ import { Conflict, dependence, erase, FOREIGN_CONNECTION, liftTombstoneAs, NotFo
 import type { Identity } from "../../middleware/identity.ts";
 import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
+import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
 
 interface ListedRow {
   id: string;
@@ -48,7 +49,8 @@ interface ListedRow {
 // job is seen by the caller. The ties are read by the links PRODUCTION writes (the curator's persist result, the 'filed' event,
 // the admission trail), once per request, NEVER by research_jobs.session_id (nothing writes it). A session tied to no job, and the
 // runs of shared callers (service / digest, a derived run nobody owns), count for everyone. DEPENDS ON SLOT 780.
-export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null) {
+// rw-hidden-source-reads: `seeHidden` - only an admin reads a hidden source's title and link here; the state, reason and counts stay
+export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null, seeHidden = false) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
   const adminSees = adminSeesOwnerless(who);
   const rows = await db.query<ListedRow>(
@@ -79,7 +81,10 @@ export async function listSources(db: Db, reg: RegistryReader, limit: number, wh
       const counts = d ? { ...(r.counts ?? {}), trail_event: ((r.counts ?? {}).trail_event ?? 0) + 1 } : (r.counts ?? {});
       const t = tallyCounts(fullCounts(counts), defs);
       const lifecycle = d ? "unlinked" : r.lifecycle;
-      return { ...r, lifecycle, unlinked_at: d ? d.at : r.unlinked_at, ...t, erase_allowed: eraseOffered(lifecycle, t.blocking) };
+      // rw-hidden-source-reads: the cleanup view's own purpose names the reason and the dependence counts; the title and link are an admin's.
+      // V6 integration: the reduction runs AFTER T7's derived override, so it keeps the derived lifecycle / unlinked_at / counts
+      return reduceIfHidden({ ...r, lifecycle, unlinked_at: d ? d.at : r.unlinked_at, ...t, erase_allowed: eraseOffered(lifecycle, t.blocking) }, true, seeHidden,
+        ["id", "lifecycle", "reason", "suppressed_at", "unlinked_at", "counts", "blocking", "severable", "total", "erase_allowed"], { title: "" });
     }),
   };
 }
@@ -243,6 +248,7 @@ interface CandRow {
 // whose only attempts are such is not a candidate for the caller. An attempt with no session, or a session no job is tied to, is
 // shared knowledge and stays. The evidence, the kind and the order are computed from the attempts the caller may see.
 export async function candidates(db: Db, reg: RegistryReader, who: Identity, limit: number) {
+  const seeHidden = seesHiddenSources(who);
   const seen = `NOT EXISTS (SELECT 1 FROM hidden_sessions hs WHERE hs.id = a.session_id)`;
   const sql = `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$4", adminSeesOwnerless(who))}
        SELECT t.id, t.source_id, t.url, t.title, t.reason_type, t.note, t.eraser_kind, t.eraser_user,
@@ -281,9 +287,9 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
       out.push({
         kind: c.kind,
         tombstone: {
-          id: r.id, source_id: r.source_id, url: r.url, title: r.title, reason_type: r.reason_type, note: r.note,
+          id: r.id, source_id: r.source_id, url: seeHidden ? r.url : null, title: seeHidden ? r.title : null, reason_type: r.reason_type, note: r.note,
           eraser_kind: r.eraser_kind, erased_by_you: r.erased_by_you, erased_at: r.erased_at,
-          confidence: r.confidence === null ? null : Number(r.confidence), score_version: r.score_version,
+          confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence), score_version: r.score_version, // D2: the removal-time figure is an admin's
         },
         evidence: c.evidence,
         dispute_preview: c.dispute_preview,

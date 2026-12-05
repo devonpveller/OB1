@@ -1,0 +1,947 @@
+[
+  {
+    "name": "M1 the reduction is not applied on the references route",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);",
+        "replace": "return r;"
+      },
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "return seesHiddenSources(opts.who) ? r : reduceReference(r as Record<string, unknown> | null);",
+        "replace": "return r;"
+      }
+    ]
+  },
+  {
+    "name": "M2 the reduction is not applied on /workbench/sources/:id",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();",
+        "replace": "return await next();"
+      }
+    ]
+  },
+  {
+    "name": "M3 applied to suppressed but not to cut-loose (unlinked) sources",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);",
+        "replace": "const HIDDEN = new Set([\"suppressed\", \"erased\"]);"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'unlinked', 'erased')`;",
+        "replace": "export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'erased')`;"
+      }
+    ]
+  },
+  {
+    "name": "M4 applied to hidden sources but not to erased tombstones",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const HIDDEN = new Set([\"suppressed\", \"unlinked\", \"erased\"]);",
+        "replace": "const HIDDEN = new Set([\"suppressed\", \"unlinked\"]);"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "|| (r.state === \"erased\")",
+        "replace": ""
+      },
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const out = seesHiddenSources(who) ? src.tombstoneOut(t) : reduceTombstone(src.tombstoneOut(t));",
+        "replace": "const out = src.tombstoneOut(t);"
+      }
+    ]
+  },
+  {
+    "name": "M5 state_detail.context left in",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "return \"reason\" in d ? { reason: d.reason } : {};",
+        "replace": "return \"reason\" in d ? { reason: d.reason, context: d.context } : {};"
+      }
+    ]
+  },
+  {
+    "name": "M6 the tombstone url left in",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "{ title: null, url: null }) as T",
+        "replace": "{ title: null }) as T"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const TOMBSTONE_KEEP = [\"id\",",
+        "replace": "const TOMBSTONE_KEEP = [\"url\", \"id\","
+      }
+    ]
+  },
+  {
+    "name": "M6b the tombstone title left in",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "{ title: null, url: null }) as T",
+        "replace": "{ url: null }) as T"
+      },
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const TOMBSTONE_KEEP = [\"id\",",
+        "replace": "const TOMBSTONE_KEEP = [\"title\", \"id\","
+      }
+    ]
+  },
+  {
+    "name": "M7 an impersonating admin is treated as an admin",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.impersonating) return false;",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M8 the service lane is treated as an admin",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.kind === \"user\") return w.admin",
+        "replace": "if (w.kind === \"service\") return true;\n  if (w.kind === \"user\") return w.admin"
+      }
+    ]
+  },
+  {
+    "name": "M9 the admin is reduced too",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (w.kind === \"user\") return w.admin === true && !!w.sub && w.actor === w.sub;",
+        "replace": "if (w.kind === \"user\") return false;"
+      }
+    ]
+  },
+  {
+    "name": "M10 inventory route skipped: contract search",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($4::boolean OR x.retraction_committed_at IS NULL)",
+        "replace": "AND ($4::boolean OR true)"
+      }
+    ]
+  },
+  {
+    "name": "M11 inventory route skipped: chunk context",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "if (s && isHiddenLifecycle(lifecycle) && !seesHiddenSources(opts.who)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "M12 inventory route skipped: source reader",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "if (isHiddenLifecycle(s.lifecycle) && !seesHiddenSources(opts.who)) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "M13 inventory route skipped: trail entries",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "\"counts_as_evidence\", \"lifecycle\"], { context: reduceContext(r.context) });",
+        "replace": "\"counts_as_evidence\", \"lifecycle\"], { context: r.context });"
+      }
+    ]
+  },
+  {
+    "name": "M14 inventory route skipped: cleanup list",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "erase_allowed: eraseOffered(r.lifecycle, t.blocking) }, true, seeHidden,",
+        "replace": "erase_allowed: eraseOffered(r.lifecycle, t.blocking) }, false, seeHidden,"
+      }
+    ]
+  },
+  {
+    "name": "M15 inventory route skipped: claim edges",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "if (!q.seeHidden) {\n    for (const r of rows) {",
+        "replace": "if (false) {\n    for (const r of rows) {"
+      }
+    ]
+  },
+  {
+    "name": "M16 inventory route skipped: wiki search",
+    "edits": [
+      {
+        "file": "routes/search.ts",
+        "find": "const hiddenLeaf = seesHiddenSources(seamIdentity(c)) ? \"\" :",
+        "replace": "const hiddenLeaf = true ? \"\" :"
+      }
+    ]
+  },
+  {
+    "name": "M17 inventory route skipped: quality state_detail",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "{ state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by: [],",
+        "replace": "{ state_detail: sourceStateDetail(s, f), corroborated_by: [],"
+      }
+    ]
+  },
+  {
+    "name": "M18 inventory route skipped: legacy revisions (the guard skips GET /revisions)",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "return tail === \"\" || tail === \"/revisions\" || tail === \"/notebooks\";",
+        "replace": "return tail === \"\" || tail === \"/notebooks\";"
+      }
+    ]
+  },
+  {
+    "name": "M19 L1: note-refs names a hidden source (title and link left in)",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.title ELSE '' END AS title,\n            CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.url END AS url,",
+        "replace": "s.title AS title,\n            s.url AS url,"
+      }
+    ]
+  },
+  {
+    "name": "M20 L2/L3/L4: a hidden source is a reference target for a non-admin",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "if (s && s.hidden && who !== null && !allowHidden && !seesHiddenSources(who)) return null;",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M21 L5: cast share-preview names a hidden source",
+    "edits": [
+      {
+        "file": "contracts/repo/cast.ts",
+        "find": "would_share: seeHidden ? would : wouldPublic,",
+        "replace": "would_share: would,"
+      }
+    ]
+  },
+  {
+    "name": "M22 L6: intake extract rows carry a hidden source's title",
+    "edits": [
+      {
+        "file": "intake/repo.ts",
+        "find": "r.detail = reduceIfHidden(r.detail, hid.has(r.id), false, [\"source_id\", \"attempts\", \"error\"], { title: \"\" });",
+        "replace": "r.detail = r.detail;"
+      }
+    ]
+  },
+  {
+    "name": "M23 L6: intake import rows carry a hidden source's link and file name",
+    "edits": [
+      {
+        "file": "intake/repo.ts",
+        "find": "reduceIfHidden(r.detail, hid.has(String(r.detail.source_id ?? \"\")), false,",
+        "replace": "reduceIfHidden(r.detail, false, false,"
+      }
+    ]
+  },
+  {
+    "name": "M24 L7: any non-admin may restore a hidden source",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "|discard|replace-from-upload|refetch|restore)$/",
+        "replace": "|discard|replace-from-upload|refetch)$/"
+      }
+    ]
+  },
+  {
+    "name": "M25 survivor: reopen candidates carry the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "url: seeHidden ? r.url : null, title: seeHidden ? r.title : null,",
+        "replace": "url: r.url, title: r.title,"
+      }
+    ]
+  },
+  {
+    "name": "M26 survivor: the erase answer to a non-admin carries the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "return seesHiddenSources(who) ? r : { ...r, tombstone: reduceTombstone(r.tombstone) };",
+        "replace": "return r;"
+      }
+    ]
+  },
+  {
+    "name": "M27 survivor: the lift answer to a non-admin carries the tombstone's title and link",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "return send(c, Tombstone, seesHiddenSources(who) ? lifted : reduceTombstone(lifted));",
+        "replace": "return send(c, Tombstone, lifted);"
+      }
+    ]
+  },
+  {
+    "name": "M28 sort: hidden rows keep their title-sorted place (the alphabetical rank leaks)",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "return [...rows.filter((r) => !hidden(r)), ...rows.filter(hidden).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))];",
+        "replace": "return rows;"
+      }
+    ]
+  },
+  {
+    "name": "M29 run links: a research run's link to a hidden source is found by URL for nobody",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "WHERE EXISTS (SELECT 1 FROM public.sources s WHERE s.url = q.u AND s.retraction_committed_at IS NOT NULL)\n         OR EXISTS (SELECT 1 FROM public.source_tombstones t WHERE t.url_key = public.contract_url_key(q.u))",
+        "replace": "WHERE false"
+      }
+    ]
+  },
+  {
+    "name": "M30 the single-user default identity is treated as an admin",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "  if (w.kind === \"user\") return w.admin",
+        "replace": "  if (w.kind === \"default\") return true;\n  if (w.kind === \"user\") return w.admin"
+      }
+    ]
+  },
+  {
+    "name": "M31 2b: the document listing's link pin of a hidden source is left in",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "}, l.kind === \"source\" && hid.has(l.id), false, [\"kind\", \"id\", \"reference_id\"])),",
+        "replace": "}, false, false, [\"kind\", \"id\", \"reference_id\"])),"
+      }
+    ]
+  },
+  {
+    "name": "M32 2b: the holder list's pinned revision of a hidden source is left in",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "reduceIfHidden(r, !!r.source_id && hid.has(r.source_id), false, [\"seq\"",
+        "replace": "reduceIfHidden(r, false, false, [\"seq\""
+      }
+    ]
+  },
+  {
+    "name": "M33 2b: the diff-check of a hidden source gives its current revision",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "return seesHiddenSources(who) ? out : { ...out, results: (out.results as Record<string, unknown>[]).map(maskHidden) };",
+        "replace": "return out;"
+      }
+    ]
+  },
+  {
+    "name": "M34 2b: the references panel's pinned revision of a hidden source is left in",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "THEN NULL\n                ELSE r.pinned_revision END AS pinned_revision",
+        "replace": "THEN r.pinned_revision\n                ELSE r.pinned_revision END AS pinned_revision"
+      }
+    ]
+  },
+  {
+    "name": "M35 2b: the references panel names a hidden source",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''",
+        "replace": "OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN COALESCE(s.title, '')"
+      }
+    ]
+  },
+  {
+    "name": "M36 D1: the diff-check of a hidden source gives the revision it was pinned at",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "[\"reference_id\", \"source_id\", \"lifecycle\"],",
+        "replace": "[\"reference_id\", \"source_id\", \"lifecycle\", \"pinned_revision\"],"
+      }
+    ]
+  },
+  {
+    "name": "M37 D1: the diff-check of a hidden source gives the chunk index",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "[\"reference_id\", \"source_id\", \"lifecycle\"],",
+        "replace": "[\"reference_id\", \"source_id\", \"lifecycle\", \"chunk_idx\"],"
+      }
+    ]
+  },
+  {
+    "name": "M38 D1: a hidden source's reference answer gives its revision count",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "maskSourceRow(r, [\"id\", \"kind\", \"state\", \"lifecycle\"], {",
+        "replace": "maskSourceRow(r, [\"id\", \"kind\", \"state\", \"lifecycle\", \"version\"], {"
+      }
+    ]
+  },
+  {
+    "name": "M39 D1: a hidden source's reference record gives its pin and chunk",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "[\"id\", \"source_id\", \"scope\", \"provenance\", \"state\", \"created_by\", \"created_at\"])",
+        "replace": "[\"id\", \"source_id\", \"scope\", \"provenance\", \"state\", \"created_by\", \"created_at\", \"pinned_revision\", \"chunk_idx\"])"
+      }
+    ]
+  },
+  {
+    "name": "M40 D1: the reader of a hidden source gives its revision",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "maskSourceRow(base, [\"source_id\", \"state\", \"lifecycle\", \"private\"],",
+        "replace": "maskSourceRow(base, [\"source_id\", \"state\", \"lifecycle\", \"private\", \"revision\"],"
+      }
+    ]
+  },
+  {
+    "name": "M41 D1: the timeline's revision event of a hidden source carries its revision number",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "{ ref: e.sid, summary: \"revision\" }),",
+        "replace": "{ ref: e.ref, summary: e.summary }),"
+      }
+    ]
+  },
+  {
+    "name": "M42 R3: an idea's hidden user source is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "isHiddenLifecycle(r.state), seeHidden, [\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"]",
+        "replace": "false, seeHidden, [\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"]"
+      }
+    ]
+  },
+  {
+    "name": "M43 R3: an idea's hidden user source keeps its revision",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"], { title: \"\" }",
+        "replace": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\", \"revision\"], { title: \"\" }"
+      }
+    ]
+  },
+  {
+    "name": "M44 R3: an idea's hidden user source keeps its corroboration",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\"], { title: \"\" }",
+        "replace": "[\"source_id\", \"refinery_id\", \"status\", \"state\", \"found_via\", \"corroboration\"], { title: \"\" }"
+      }
+    ]
+  },
+  {
+    "name": "M45 R3: an idea's hidden dossier is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "reduceIfHidden(dossierRaw, isHiddenLifecycle(dossierRaw.lifecycle), seesHiddenSources(viewerIn),",
+        "replace": "reduceIfHidden(dossierRaw, false, seesHiddenSources(viewerIn),"
+      }
+    ]
+  },
+  {
+    "name": "M46 R3: the reducer returns every key (a field nobody named leaks)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "out[k] = keep.includes(k) ? (row as Record<string, unknown>)[k] : null;",
+        "replace": "out[k] = (row as Record<string, unknown>)[k];"
+      }
+    ]
+  },
+  {
+    "name": "M47 R3: claim edges of a hidden source are not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "reduceIfHidden(e, isHiddenLifecycle(e.lifecycle), false, [",
+        "replace": "reduceIfHidden(e, false, false, ["
+      }
+    ]
+  },
+  {
+    "name": "M48 R3: neighbours do not reduce a hidden leaf page's node",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "}, isHiddenLifecycle(r.lifecycle), seeHidden, [\"kind\", \"id\", \"page_class\"",
+        "replace": "}, false, seeHidden, [\"kind\", \"id\", \"page_class\""
+      }
+    ]
+  },
+  {
+    "name": "M49 R3: cast share preview entries are not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/cast.ts",
+        "find": "reduceIfHidden(w, hiddenAt.has(i), false, [\"detail\"]",
+        "replace": "reduceIfHidden(w, false, false, [\"detail\"]"
+      }
+    ]
+  },
+  {
+    "name": "M50 R3: a research run's link to a hidden source is not reduced",
+    "edits": [
+      {
+        "file": "contracts/repo/research_runs.ts",
+        "find": "reduceIfHidden(s, hidden.has(s.url), false, [\"stages\"]",
+        "replace": "reduceIfHidden(s, false, false, [\"stages\"]"
+      }
+    ]
+  },
+  {
+    "name": "M51 R3: a hidden dossier's opening text is copied into a seeded document",
+    "edits": [
+      {
+        "file": "documents/seed.ts",
+        "find": "const hiddenDossier = !seesHiddenSources(who) && (await",
+        "replace": "const hiddenDossier = false && (await"
+      }
+    ]
+  },
+  {
+    "name": "M52 R3: note-refs gives a hidden source's content type",
+    "edits": [
+      {
+        "file": "contracts/repo/references.ts",
+        "find": "CASE WHEN $3::boolean OR s.retraction_committed_at IS NULL THEN s.content_type END AS content_type",
+        "replace": "s.content_type AS content_type"
+      }
+    ]
+  },
+  {
+    "name": "M53 R4: quality() of a hidden source is not reduced (score, family, factors, history left in)",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "isHiddenLifecycle(s.lifecycle), seesHiddenSources(who), [\"source_id\", \"lifecycle\", \"state\"],",
+        "replace": "false, seesHiddenSources(who), [\"source_id\", \"lifecycle\", \"state\"],"
+      }
+    ]
+  },
+  {
+    "name": "M54 R4: quality() of a hidden source keeps its score",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "[\"source_id\", \"lifecycle\", \"state\"],\n    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by",
+        "replace": "[\"source_id\", \"lifecycle\", \"state\", \"score\", \"family\"],\n    { state_detail: reducedStateDetail(sourceStateDetail(s, f), s.lifecycle), corroborated_by"
+      }
+    ]
+  },
+  {
+    "name": "M55 R4/F1: a hidden giver is counted in a visible user source's corroboration",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($2::boolean OR (gs.id IS NOT NULL",
+        "replace": "AND (TRUE OR (gs.id IS NOT NULL"
+      }
+    ]
+  },
+  {
+    "name": "M56 R4: a hidden dossier's claims are kept in produced.claims",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "WHERE $5::boolean OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id",
+        "replace": "WHERE TRUE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
+      }
+    ]
+  },
+  {
+    "name": "M57 review 1: the leaf-page guard is not applied (note-history serves a hidden source's leaf file and history)",
+    "edits": [
+      {
+        "file": "documents/ownership.ts",
+        "find": "const leaf = p ? sourceLeafId(p) : null;",
+        "replace": "const leaf: string | null = null;"
+      }
+    ]
+  },
+  {
+    "name": "M58 review 1: the leaf-page guard also hides it from an admin",
+    "edits": [
+      {
+        "file": "documents/ownership.ts",
+        "find": "if (leaf && !seesHiddenSources(seamIdentity(c)) &&",
+        "replace": "if (leaf &&"
+      }
+    ]
+  },
+  {
+    "name": "M59 review 1: the admin's own idea loses a hidden dossier's claims",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "WHERE $5::boolean OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id",
+        "replace": "WHERE FALSE OR NOT EXISTS (SELECT 1 FROM public.sources y WHERE y.id = x.synthesis_id"
+      }
+    ]
+  },
+  {
+    "name": "M60 review 1: the admin's own idea loses a hidden giver from its count",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($2::boolean OR (gs.id IS NOT NULL",
+        "replace": "AND (FALSE OR (gs.id IS NOT NULL"
+      }
+    ]
+  },
+  {
+    "name": "M61 review 1: the grounding backlog counts a hidden source's queued extraction",
+    "edits": [
+      {
+        "file": "routes/grounding.ts",
+        "find": "JOIN public.sources hs ON hs.id = q.source_id AND hs.retraction_committed_at IS NULL",
+        "replace": "JOIN public.sources hs ON hs.id = q.source_id"
+      }
+    ]
+  },
+  {
+    "name": "M62 review 1: a trail context keeps every key (a deny-list again)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "if (CONTEXT_KEEP.has(k)) o[k] = reduceContext(x);",
+        "replace": "o[k] = reduceContext(x);"
+      }
+    ]
+  },
+  {
+    "name": "M63 review 1: the bibliography ordering is handed the hidden items (their titles rank them)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const ordered = await order(items.filter((t) => !hidden(t)));",
+        "replace": "const ordered = await order(items);"
+      }
+    ]
+  },
+  {
+    "name": "M64 review 1: the leaf id is matched case-sensitively",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "[0-9a-f]{12})\\.md$/i.exec(",
+        "replace": "[0-9a-f]{12})\\.md$/.exec("
+      }
+    ]
+  },
+  {
+    "name": "M65 D1: the claims list keeps the claims of a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($9::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($9::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M66 D1: a selector naming a hidden source does not answer like a missing id",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": ".size) return { count: 0, claims: [] };",
+        "replace": ".size > 999) return { count: 0, claims: [] };"
+      }
+    ]
+  },
+  {
+    "name": "M67 D1: search claim hits keep the claims of a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($5::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($5::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M68 D1: the timeline keeps claim_created of a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/knowledge.ts",
+        "find": "AND ($8::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($8::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M69 D1: dependence keeps a hidden source's claim text",
+    "edits": [
+      {
+        "file": "contracts/repo/lifecycle.ts",
+        "find": "for (const r of edges) if (own ||",
+        "replace": "for (const r of edges) if (false &&"
+      }
+    ]
+  },
+  {
+    "name": "M70 D2: a non-admin's tombstone keeps its fingerprint",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"eraser_user\", \"score_version\",",
+        "replace": "\"eraser_user\", \"score_version\", \"fingerprint\","
+      }
+    ]
+  },
+  {
+    "name": "M71 D2: a non-admin's tombstone keeps its confidence",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"eraser_user\", \"score_version\",",
+        "replace": "\"eraser_user\", \"score_version\", \"confidence\","
+      }
+    ]
+  },
+  {
+    "name": "M72 D2: a non-admin's reopen candidate keeps its confidence",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence),",
+        "replace": "confidence: r.confidence === null ? null : Number(r.confidence),"
+      }
+    ]
+  },
+  {
+    "name": "M73 D2: a non-admin's trail context keeps score_at_removal",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "\"suppressed_by\", \"suppressed_at\", \"retracted_by\", \"notebooks\", \"citing_pages\",",
+        "replace": "\"suppressed_by\", \"suppressed_at\", \"retracted_by\", \"notebooks\", \"citing_pages\", \"score_at_removal\", \"value\", \"version\","
+      }
+    ]
+  },
+  {
+    "name": "M74 D3: the hider's right to restore a shared source is back",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "if (restore && who && (await maySourceAct(contractDb, who, c.req.param(\"id\") ?? \"\", \"restore\"))) return await next();",
+        "replace": "if (restore && who && ((await maySourceAct(contractDb, who, c.req.param(\"id\") ?? \"\", \"restore\")) || (signedIn(who) && (await ownsRef(contractDb, s.retracted_by, who.sub))))) return await next();"
+      },
+      {
+        "file": "routes/sources.ts",
+        "find": "import { maySourceAct } from \"../contracts/repo/source_authority.ts\";",
+        "replace": "import { maySourceAct } from \"../contracts/repo/source_authority.ts\";\nimport { ownsRef } from \"../contracts/repo/actions.ts\";"
+      }
+    ]
+  },
+  {
+    "name": "M75 D3: an admin no longer overrides the authority rule",
+    "edits": [
+      {
+        "file": "contracts/repo/source_authority.ts",
+        "find": "if (seesHiddenSources(who)) return true; // an admin overrides everything",
+        "replace": "if (false) return true; // an admin overrides everything"
+      }
+    ]
+  },
+  {
+    "name": "M76 D4: the single-user default may not restore",
+    "edits": [
+      {
+        "file": "contracts/repo/source_authority.ts",
+        "find": "if (act === \"restore\") return singleUserOwner(who, cfg);",
+        "replace": "if (act === \"restore\") return false;"
+      }
+    ]
+  },
+  {
+    "name": "M77 D1 round 7: the reader of a source quotes a claim filed from a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M78 D1 round 7: quality co-grounds quotes a claim filed from a hidden synthesis",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"cl\")}) /* D1 co-grounds */",
+        "replace": "AND ($4::boolean OR TRUE) /* D1 co-grounds */"
+      }
+    ]
+  },
+  {
+    "name": "M79 D1 round 7: quality contradicted_by (a source contradicts the claim) quotes a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"cl\")}) /* D1 contradicts */",
+        "replace": "AND ($4::boolean OR TRUE) /* D1 contradicts */"
+      }
+    ]
+  },
+  {
+    "name": "M80 D1 round 7: quality contradicted_by (parent-claim branch) quotes a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"other\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M81 D1 round 7: quality contradicted_by (parent-claim branch, own claim) not guarded",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "AND ($4::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"mc\")})",
+        "replace": "AND ($4::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M82 D1 round 7: the quality route tells the repo every caller is an admin",
+    "edits": [
+      {
+        "file": "contracts/routes/appendix.ts",
+        "find": "await identityOf(c), claimOwner(c), seesHiddenSources(await identityOf(c)));",
+        "replace": "await identityOf(c), claimOwner(c), true);"
+      }
+    ]
+  },
+  {
+    "name": "M83 D1 round 7: the reader route asks as an admin for every caller",
+    "edits": [
+      {
+        "file": "contracts/repo/source_reader.ts",
+        "find": "[s.id, mf, claimOwner, seesHiddenSources(opts.who)],",
+        "replace": "[s.id, mf, claimOwner, true],"
+      }
+    ]
+  },
+  {
+    "name": "M84 D1 round 7: an idea's context graph names a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/ideas.ts",
+        "find": "AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}) LIMIT 500",
+        "replace": "AND ($3::boolean OR TRUE) LIMIT 500"
+      }
+    ]
+  },
+  {
+    "name": "M85 D1 round 7: a document hub's contested claims quote a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "documents/hub.ts",
+        "find": "AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")})",
+        "replace": "AND ($3::boolean OR TRUE)"
+      }
+    ]
+  },
+  {
+    "name": "M86 D1 round 8: quality corroborated_by quotes the line of a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "NOT $4::boolean AND ${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL",
+        "replace": "FALSE AND ${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL"
+      }
+    ]
+  },
+  {
+    "name": "M87 D1 round 9: the corroboration blank keyed back to exact text (the round 8 join)",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL",
+        "replace": "EXISTS (SELECT 1 FROM public.claims hc WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text)) AND ${CLAIM_OF_HIDDEN_SYNTHESIS(\"hc\")}) THEN NULL"
+      }
+    ]
+  },
+  {
+    "name": "M88 D1 round 9: the corroboration guard ignores the job's provenance",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "WHERE cj.id = ${alias}.job_id",
+        "replace": "WHERE FALSE AND cj.id = ${alias}.job_id"
+      }
+    ]
+  },
+  {
+    "name": "M89 D1 round 9: the text backstop does not normalise white space (NBSP, tab, double space)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const NORM = (e: string) => `lower(btrim(regexp_replace(${e}, '[\\\\s\\\\u00a0]+', ' ', 'g')))`;",
+        "replace": "const NORM = (e: string) => `lower(btrim(${e}))`;"
+      }
+    ]
+  },
+  {
+    "name": "M90 D1 round 9: the text backstop has no prefix branch for a line cut at 2000 chars",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "OR (length(${NORM(`${alias}.claim_text`)}) >= 1900",
+        "replace": "OR (FALSE AND length(${NORM(`${alias}.claim_text`)}) >= 1900"
+      }
+    ]
+  }
+]

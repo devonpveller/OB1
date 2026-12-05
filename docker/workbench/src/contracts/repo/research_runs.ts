@@ -18,6 +18,8 @@ import { card, flow, type Who } from "../../sessions/repo.ts";
 import { claimNotPrivate } from "./private_claims.ts";
 import { Conflict, NotFound } from "./lifecycle.ts";
 import { OWN_QUERY } from "./sessions.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
+import { hiddenSourceUrls } from "./sources.ts";
 
 export const MAX_RUNS = 1000;
 const NO_RUN = "no research run with this id";
@@ -135,6 +137,11 @@ async function treeResults(db: Db, rootId: string, sub: string): Promise<JobResu
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// rw-hidden-source-reads: a run's source whose link is a hidden or erased source's keeps its stages; its link is "" and its title null (the reducer)
+export function maskRunSources<T extends { url: string }>(sources: T[], hidden: Set<string>): T[] {
+  return sources.map((s) => reduceIfHidden(s, hidden.has(s.url), false, ["stages"], { url: "" }));
+}
+
 /** One run: its tree, each node with its sources and the shared claims its result reused. Null = not the caller's. */
 export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string, owui: string) {
   const run = await ownRun(db, who, id);
@@ -157,7 +164,7 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
   }
   const claimText = new Map<string, string>();
   if (wanted.size) {
-    const rows = await db.query<{ id: string; text: string }>(`SELECT c.id::text AS id, c.text FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${claimNotPrivate("c")}`, [[...wanted]]);
+    const rows = await db.query<{ id: string; text: string }>(`SELECT c.id::text AS id, c.text FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${claimNotPrivate("c")} AND ($2::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})`, [[...wanted], seesHiddenSources(who)]);
     for (const r of rows) claimText.set(r.id.toLowerCase(), r.text);
   }
   const nodes = c.card.tree.map((b) => {
@@ -180,6 +187,12 @@ export async function runDetail(db: Db, who: Identity & Partial<Who>, id: string
     }
     return { ...b, sources, claims, has_report: reportOf(res) !== "" };
   });
+  // rw-hidden-source-reads: a source this run met whose link is now a hidden or erased source's is an admin's to name: the run keeps the
+  // entry and its stages, the link and title are blank for everyone else (the run's owner included)
+  if (!seesHiddenSources(who)) {
+    const hid = await hiddenSourceUrls(db, nodes.flatMap((n) => n.sources.map((s) => s.url)));
+    if (hid.size) for (const n of nodes) n.sources = maskRunSources(n.sources, hid);
+  }
   return {
     run, can_act: c.card.can_act, running: c.card.state === "loading", next_steering_point: c.card.next_steering_point, nodes,
   };

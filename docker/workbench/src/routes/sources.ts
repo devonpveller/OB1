@@ -16,8 +16,11 @@ import { poolDb } from "../contracts/db.ts";
 import { RegistryReader } from "../contracts/registry.ts";
 import * as lifecycle from "../contracts/repo/lifecycle.ts";
 import { ACTION_REF, recordAction, signedIn } from "../contracts/repo/actions.ts";
+import { maySourceAct } from "../contracts/repo/source_authority.ts";
 import { seamIdentity } from "../middleware/identity.ts";
 import { privateEligible, privateViewConfig } from "../identity/private_view.ts";
+import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
+import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -56,6 +59,38 @@ async function requireUuid(c: Context, next: Next) {
 }
 sources.use("/:id", requireUuid);
 sources.use("/:id/*", requireUuid);
+
+// rw-hidden-source-reads (operator 2026-11-30): a hidden (suppressed or cut loose) source is its state and reason to anyone who
+// is not an admin (contracts/logic/hidden.ts): no title, text, excerpt, revision or notebook list, whichever route asks. The same
+// reduced answer for every non-admin (the person who uploaded it included), and the same state and reason the contract's
+// references route gives. A write that would hand the source's row back (edit, commit, revert, discard, replace, re-fetch) is
+// refused for them the same way. Restore (un-hiding) is unchanged, as is the owner's private-source branch below.
+const GUARDED = (method: string, path: string): boolean => {
+  const tail = path.replace(/^.*\/sources\/[^/]+/, "");
+  if (method === "GET") return tail === "" || tail === "/revisions" || tail === "/notebooks";
+  if (method === "PATCH") return tail === "";
+  // restore (un-hiding a suppressed or cut-loose source) is an admin's: refused 403 for anyone else (a staged retract on an ACTIVE
+  // source is not hidden, so the guard passes it on)
+  return method === "POST" && /^\/(commit|revert\/[^/]+|discard|replace-from-upload|refetch|restore)$/.test(tail);
+};
+async function hiddenGuard(c: Context, next: Next) {
+  if (!GUARDED(c.req.method, c.req.path) || seesHiddenSources(seamIdentity(c))) return await next();
+  const s = await getContractSource(contractDb, c.req.param("id") ?? "", null);
+  if (!s || !isHiddenLifecycle(s.lifecycle)) return await next();
+  c.header("cache-control", "no-store, private");
+  const restore = c.req.method === "POST" && c.req.path.endsWith("/restore");
+  // D3 (operator 2026-12-02): whoever hid a SHARED source has no more authority over it than anyone else - restore is an admin's, or the
+  // owner's for a source a user owns, or (D4, sign-in off) the single-user default's (contracts/repo/source_authority.ts)
+  const who = seamIdentity(c);
+  if (restore && who && (await maySourceAct(contractDb, who, c.req.param("id") ?? "", "restore"))) return await next();
+  return c.json({
+    ...(restore ? { error: "only an admin may restore a hidden source" } : {}),
+    source: null, gravity: null, state: s.lifecycle, lifecycle: s.lifecycle,
+    state_detail: reducedStateDetail(sourceStateDetail(s, null), s.lifecycle),
+  }, c.req.method === "GET" ? 200 : restore ? 403 : 409);
+}
+sources.use("/:id", hiddenGuard);
+sources.use("/:id/*", hiddenGuard);
 
 // GET /workbench/sources?q=… — search existing sources (the modal's "link
 // existing" mode). No :id, so the UUID guard doesn't apply.

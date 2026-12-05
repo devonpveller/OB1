@@ -20,7 +20,9 @@ import type { Context, Next } from "hono";
 import type { Db } from "../contracts/db.ts";
 import { DOCUMENTS_ROOT } from "./paths.ts";
 import { ENCODED_DOTS } from "../util/paths.ts";
-import { identityConfig } from "../middleware/identity.ts";
+import { identityConfig, seamIdentity } from "../middleware/identity.ts";
+import { seesHiddenSources, sourceLeafId } from "../contracts/logic/hidden.ts";
+import { hiddenSourceIds } from "../contracts/repo/sources.ts";
 
 // rw-identity round 3 (operator 2026-10-28: all existing private content is the one operator's): who
 // owns a research job with no recorded owner (started before rw-identity; init-identity.sql back-fills
@@ -315,6 +317,12 @@ export function documentPathsIn(s: string): string[] {
 export function ownedPathParam(db: Db, whoOf: (c: Context) => Promise<Viewer>) {
   return async (c: Context, next: Next) => {
     const p = c.req.query("path") ?? "";
+    // rw-hidden-source-reads (review 1, blocker): the leaf page of a hidden or erased source is a missing note to anyone who
+    // is not an admin - its file and its git history carry the title, link and text
+    const leaf = p ? sourceLeafId(p) : null;
+    if (leaf && !seesHiddenSources(seamIdentity(c)) && (await hiddenSourceIds(db, [leaf])).has(leaf)) {
+      return c.json({ error: "note not found" }, 404);
+    }
     if (p && !(await ownsDocumentPaths(db, documentPathsIn(p), await whoOf(c)))) {
       return c.json({ error: "no such document" }, 404);
     }

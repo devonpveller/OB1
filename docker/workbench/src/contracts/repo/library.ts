@@ -12,6 +12,7 @@ export async function waitingClaims(db: Db, limit: number) {
     `SELECT c.id, c.text, c.created_at, count(*) OVER () AS total
        FROM public.claims c
       WHERE c.status = 'active' AND NOT c.contradicted
+        AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL) -- D1: a hidden source's claims go with it, in the library feed too
         AND ${claimNotPrivate("c")} -- a claim drawn from a user's PRIVATE idea report (private-only: no shared synthesis filed it too; private_claims.ts) stays in public.claims (slot 390) but is not library material
         AND (SELECT count(DISTINCT s.id)
                FROM public.claim_sources cs JOIN public.sources s ON s.id = cs.source_id

@@ -99,9 +99,9 @@ Deno.test("quality: the claim owner is its own argument; no read of it binds the
   const i = s.indexOf("export async function quality(");
   const body = s.slice(i, s.indexOf("\nexport ", i + 10) === -1 ? undefined : s.indexOf("\nexport ", i + 10));
   assert(body.includes("claimOwner: string | null = null"), "fails closed by default");
-  assertEquals((body.match(/\[id, mf, claimOwner\]/g) ?? []).length, 2, "both claim reads bind claimOwner");
+  assertEquals((body.match(/\[id, mf, claimOwner, seeHidden\]/g) ?? []).length, 2, "both claim reads bind claimOwner");
   assert(!/\[id, mf, who\.sub\]/.test(body), "no claim read binds who.sub");
   const a = (await Deno.readTextFile(new URL("./routes/appendix.ts", import.meta.url))).replace(/\r\n/g, "\n");
-  assert(a.includes("await identityOf(c), claimOwner(c));"), "the route passes the D2 subject");
+  assert(a.includes("await identityOf(c), claimOwner(c), seesHiddenSources(await identityOf(c)));"), "the route passes the D2 subject");
   assert(!/owner: \(await identityOf\(c\)\)\.sub/.test(a), "claims() no longer binds the raw subject");
 });

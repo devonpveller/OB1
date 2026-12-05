@@ -365,6 +365,9 @@ async function buildWorld(w: World, withB: boolean) {
   await plantTombstones(w, withB);
 }
 const tid = (n: string) => uid(`tomb/${n}`);
+// V6 integration (rw-hidden-source-reads): a non-admin reads a candidate tombstone with url null (an erased source's link is an admin's), so
+// this file's tombstones are picked by id, not by their URL
+const OUR_TOMBS = new Set(["TA", "TB", "TC1", "TC2", "TD", "TF"].map(tid));
 async function plantTombstones(w: World, withB: boolean) {
   const aSess = uid("tomb/a-sess"), bSess = uid("tomb/b-sess"), orphan = uid("tomb/orphan");
   await mkSession(w, aSess);
@@ -490,7 +493,7 @@ T("N reopen-candidates, GET tombstone and the trail's reopen_attempt events: ano
   const bAtt = [uid("tomb/b-sess")];
   for (const c of NON_OWNERS) {
     const r = await cl.candidates(W1!.db, W1!.reg, c.who, 500), rn = await cl.candidates(W2!.db, W2!.reg, c.who, 500);
-    const mine = (x: typeof r) => x.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/"));
+    const mine = (x: typeof r) => x.candidates.filter((k) => OUR_TOMBS.has(k.tombstone.id));
     assertEquals(norm(mine(r)), norm(mine(rn)), `${c.name}: reopen-candidates`);
     assert(!JSON.stringify(mine(r)).includes(bAtt[0]), `${c.name}: B's session id in the candidates`);
     assertEquals(mine(r).map((k) => k.tombstone.id), [tid("TC2"), tid("TC1"), tid("TD"), tid("TA")], `${c.name}: TB (only B's attempts) is not a candidate; the order comes from the caller's own attempts`);
@@ -513,7 +516,7 @@ T("N reopen-candidates, GET tombstone and the trail's reopen_attempt events: ano
   const bc = await cl.candidates(W1!.db, W1!.reg, BCALL.who, 500);
   const evidence = JSON.stringify(bc.candidates.filter((k) => k.tombstone.id === tid("TB")));
   assert(evidence.includes(uid("tomb/b-sess")), "B reads its own attempts");
-  assertEquals(bc.candidates.filter((k) => k.tombstone.url.includes("/doors-scope/tomb/")).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB"), tid("TC1"), tid("TC2"), tid("TD"), tid("TF")].sort());
+  assertEquals(bc.candidates.filter((k) => OUR_TOMBS.has(k.tombstone.id)).map((k) => k.tombstone.id).sort(), [tid("TA"), tid("TB"), tid("TC1"), tid("TC2"), tid("TD"), tid("TF")].sort());
   const bt = await tombstoneAs(W1!.db, (await src.tombstoneById(W1!.db, tid("TA")))!, BCALL.who);
   assert(JSON.stringify(bt.attempts).includes(uid("tomb/b-sess")) && !JSON.stringify(bt.attempts).includes(uid("tomb/a-sess")), "B's tombstone read: its own attempt, not A's");
 });
@@ -642,7 +645,7 @@ T("H the HTTP doors answer A and a service caller as the null workbench does: li
     assertEquals(d1.status, 200, d1.text);
     assertEquals(nx(d1.json), nx(d2.json), `${who}: GET dependence`);
     const c1 = await http(W1!, who, "GET", `${C}/cleanup/reopen-candidates?limit=500`), c2 = await http(W2!, who, "GET", `${C}/cleanup/reopen-candidates?limit=500`);
-    const mine = (j: any) => j.candidates.filter((k: any) => k.tombstone.url.includes("/doors-scope/tomb/"));
+    const mine = (j: any) => j.candidates.filter((k: any) => OUR_TOMBS.has(k.tombstone.id));
     assertEquals(norm(mine(c1.json)), norm(mine(c2.json)), `${who}: reopen-candidates`);
     const t1 = await http(W1!, who, "GET", `${C}/tombstones/${tid("TA")}`), t2 = await http(W2!, who, "GET", `${C}/tombstones/${tid("TA")}`);
     assertEquals(t1.status, 200, t1.text);
