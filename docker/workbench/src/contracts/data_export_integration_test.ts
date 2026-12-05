@@ -368,7 +368,7 @@ t("E13 the shared service login cannot read an export: ob_app_memory and service
   await plant();
   const x = await exportOf(A);
   assert(x.files.size > 0);
-  const readSql = [`SELECT bytes FROM public.data_export_files`, `SELECT id FROM public.data_export_files`, `SELECT owner_sub FROM public.data_export_jobs`,
+  const readSql = [`SELECT bytes FROM public.data_export_files`, `SELECT job_id FROM public.data_export_files`, `SELECT owner_sub FROM public.data_export_jobs`,
     `SELECT count(*) FROM public.data_export_jobs`, `SELECT * FROM public.data_export_private_sources('${A}', NULL, 50)`,
     `DELETE FROM public.data_export_files`, `INSERT INTO public.data_export_jobs (owner_sub, scope, format) VALUES ('x', 'all', 'markdown_json')`,
     `UPDATE public.data_export_jobs SET state = 'ready'`];
