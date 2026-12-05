@@ -50,6 +50,7 @@ export const ROUTES: RouteDef[] = [
   { path: "/library/for-document", label: "Library", phase: 2, will: "Sources and claims chosen for the document you have locked.", inMenu: false, screen: Library },
   { path: "/library/saved", label: "Library", phase: 2, will: "Your reading list and favourites.", inMenu: false, screen: Library },
   { path: "/library/insights", label: "Library", phase: 8, will: "What the library has learned across your documents.", inMenu: false, screen: Library },
+  { path: "/library/private", label: "Library", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them.", inMenu: false, screen: Library },
   { path: "/documents/d/:ref", label: "Document", phase: 1, will: "The writing surface, with its references, topics and history.", inMenu: false, screen: DocumentScreen },
   // an old /documents/<path> address: resolved to the id form and replaced (no path left in history)
   { path: "/documents/:id", label: "Document", phase: 1, will: "The writing surface, with its references, topics and history.", inMenu: false, screen: LegacyDocument },

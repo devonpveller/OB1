@@ -49,3 +49,4 @@
 @media (max-width: 760px) {
   .library .source .body { grid-template-columns: minmax(0, 1fr); }
 }
+.library .source .priv-marker { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); white-space: normal; }

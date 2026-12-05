@@ -134,6 +134,7 @@ export function SourceView(p: Props) {
           )}
           {isPrivate && (
             <p className="meta" data-testid="private-note">
+              <span className="pill priv-marker" data-testid="source-private-marker">Private: only me</span>{" "}
               This source is yours alone. It is not in the shared library, so it is not cited, shared or connected to anything, and nobody else can open it.
             </p>
           )}

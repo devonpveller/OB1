@@ -46,3 +46,6 @@ e2e
 # the reader derivations the Library fake uses (and test/source-drift.test.ts): test/source.test.tsx, source-model.test.ts
 !e2e/source-logic.mjs
 !e2e/source-logic.d.mts
+# the owner-private routes fake: test/private.test.tsx, test/research-runs.test.tsx (rwr-lib-private)
+!e2e/private-fake.mjs
+!e2e/private-fake.d.mts

@@ -1,0 +1,31 @@
+/* The "Only me" tab (rwr-lib-private). It lives inside the Library, so every rule is under .library .priv (test/private-css-scope.test.ts);
+   colour only through the tokens whose AA contrast pairs the app already tests. Nothing here may be wider than main at 400 px: the
+   filters and rows wrap, a row's text breaks anywhere, and every flex child can shrink. */
+.library .priv { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.library .priv .priv-intro p { margin: 0; overflow-wrap: anywhere; }
+.library .priv .priv-h { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.library .priv .priv-h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.library .priv .priv-sec { min-width: 0; }
+.library .priv .priv-filter { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.library .priv .priv-radios { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.library .priv .priv-radio { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel-2); min-width: 0; max-width: 100%; cursor: pointer; }
+.library .priv .priv-radio.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.library .priv .priv-radio span { min-width: 0; overflow-wrap: anywhere; }
+.library .priv .priv-radio input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.library .priv .priv-find { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.library .priv .priv-find input { flex: 1 1 14em; min-width: 0; min-height: 36px; font: inherit; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--fg); box-sizing: border-box; }
+.library .priv .priv-find button { min-height: 36px; }
+.library .priv .priv-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.library .priv .priv-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.library .priv .priv-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.library .priv .priv-badge { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); white-space: normal; overflow-wrap: anywhere; }
+.library .priv .priv-badge.mixed { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
+.library .priv .priv-text { margin: 0; overflow-wrap: anywhere; }
+.library .priv .priv-sub { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.library .priv .priv-links { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.library .priv .priv-links li { min-width: 0; overflow-wrap: anywhere; }
+.library .priv .priv-snip mark { background: var(--amber-soft); color: var(--amber-text); text-decoration: underline; }
+.library .priv .meta { margin: 0; overflow-wrap: anywhere; }
+.library .priv .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.library .priv .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.library .priv .empty { margin: 0; color: var(--fg-2); }

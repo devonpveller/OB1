@@ -21,6 +21,7 @@ import {
   archiveRun, cancelRun, documentHref, GROUP_LABEL, groupRuns, KIND_LABEL, readRun, readRuns, reportAsDocument, steerRun, streamRun, unarchiveRun,
   type Counts, type Group, type GroupBy, type Outcome, type RunDetail, type RunNode, type RunRow,
 } from "./runs-data";
+import { PrivateJobs } from "./PrivateJobs";
 import "./research.css";
 
 export const RECONNECT_MS = 1500;
@@ -115,6 +116,7 @@ function ResearchFor() {
           </div>
         </div>
       )}
+      <PrivateJobs />
     </section>
   );
 }

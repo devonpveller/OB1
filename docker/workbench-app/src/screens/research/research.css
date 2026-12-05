@@ -47,3 +47,18 @@
 .research .rs-list2 li { min-width: 0; }
 .research .rs-url { display: block; font-family: var(--font-mono); font-size: 12px; }
 .research button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* My private research (rwr-lib-private): one more section under the runs; every rule is under .research .rs-priv. */
+.research .rs-priv { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.research .rs-priv-h { margin: 0; font-size: 17px; font-weight: 600; }
+.research .rs-priv-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.research .rs-priv-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.research .rs-priv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.research .rs-priv-badge { white-space: normal; overflow-wrap: anywhere; }
+.research .rs-priv-q { margin: 0; overflow-wrap: anywhere; }
+.research .rs-priv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.research .rs-priv-actions button { min-height: 36px; }
+.research .rs-priv-text { min-width: 0; }
+.research .rs-priv-json { margin: 0; padding: 8px 10px; background: var(--sunken); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 12px; }
+.research .rs-priv .meta { margin: 0; }
+.research .rs-priv .empty { margin: 0; color: var(--fg-2); }
