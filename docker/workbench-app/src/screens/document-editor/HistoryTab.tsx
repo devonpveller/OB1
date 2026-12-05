@@ -30,6 +30,9 @@ export type HistoryProps = {
   ifSamePerson: <T>(write: () => Promise<T> | T) => Promise<{ ran: true; value: T } | { ran: false }>;
 };
 
+const LATE = Symbol("late");
+const deadline = <T,>(p: Promise<T>): Promise<T> => new Promise<T>((res, rej) => { const h = setTimeout(() => rej(LATE), timing.writeMs); p.then((v) => { clearTimeout(h); res(v); }, (e) => { clearTimeout(h); rej(e); }); });
+export const timing = { writeMs: 30000 }; // how long a History write may wait for its answer (the tests shorten it)
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this document. Nothing was sent.";
 type Read = { s: "loading" } | { s: "failed" } | { s: "ready" };
 // current = the last version when the question was read; unsaved = the question counts one more version (the box or the server holds text that is not one yet)
@@ -141,7 +144,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
       await f();
       ok = true;
     } catch (e) {
-      if (alive.current) setErr(historyProblem(e, preview ? "restore" : "snapshot"));
+      if (alive.current) setErr(e === LATE || (e instanceof Error && e.message === "late") ? "The History change did not answer within 30 seconds. It may still have happened: check the list. Your text is in the box and is saved now." : historyProblem(e, preview ? "restore" : "snapshot"));
     } finally {
       working.current = false;
       release?.(); // the box's held-back saves go now, against whatever hash adopt left
@@ -156,19 +159,29 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
     if (!p || p.s !== "ready" || (p.cmp.identical && !p.unsaved) || working.current) return;
     if (unsaved() !== p.box) { void prepare(p.target); return; } // the box changed since the question was read: read it again, do nothing yet
     const ok = await write(async () => {
-      const r = await restoreTo(path, p.target);
-      // from here on only this person, on this screen, may read or say anything: a person who changed meanwhile gets nothing of this
-      if (!alive.current || !(await ifSamePerson(() => true)).ran || !alive.current) return;
-      setPreview(null);
+      let r: Awaited<ReturnType<typeof restoreTo>>;
+      try { r = await deadline(restoreTo(path, p.target)); }
+      catch (e) {
+        if (e === LATE) {
+          // no answer in time: the server may still have done it. Take whatever the file is now so the box's held saves use its hash.
+          try { await adopt(); } catch { /* the message below says to check */ }
+          throw new Error("late");
+        }
+        throw e;
+      }
+      // from here on only this person may read or say anything: a person who changed meanwhile gets nothing of this. The box takes the restored
+      // text whether or not this panel is still open (another tab may have been chosen meanwhile): its saves are waiting for that hash.
+      if (!(await ifSamePerson(() => true)).ran) return;
+      if (alive.current) setPreview(null);
       if (r.restored) {
         let how: "replaced" | "kept" | "conflict" | "gone" = "replaced";
         try { how = await adopt(); } catch {
           if (alive.current) setErr(`Restored as v${r.version}, but this page could not load the restored text. Reopen the document before you edit it.`);
         }
-        if (!alive.current) return;
+        if (how === "gone" && !alive.current) return;
         toastRef.current({ message: `Restored v${r.from} as v${r.version}.${r.snapshot ? ` The text before is kept as "${r.snapshot.name}".` : ""}${how === "kept" ? " You typed while it ran: your newer text is still in the box and is autosaved; Save makes it a version." : ""}${how === "conflict" ? " You typed while it ran: your newer text is in the box but is NOT saved. Read the message above the box before you do anything else." : ""}`, ms: how === "conflict" ? 20000 : undefined });
-      } else setNote("That version has the same text as now: nothing was changed.");
-      await load();
+      } else if (alive.current) setNote("That version has the same text as now: nothing was changed.");
+      if (alive.current) await load();
     }, async () => {
       // the numbers the question gave are the numbers of this restore only while no version was added and the box's state is as asked
       const v = await readVersions(path);
@@ -186,7 +199,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
   const create = async () => {
     if (!clean || over || preview || working.current) return;
     const ok = await write(async () => {
-      const s: Snapshot = await makeSnapshot(path, clean);
+      const s: Snapshot = await deadline(makeSnapshot(path, clean));
       if (alive.current) { setName(""); setNote(`Snapshot "${s.name}" created on v${s.version}.`); }
       await load();
     });
