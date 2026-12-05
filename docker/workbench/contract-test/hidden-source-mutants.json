@@ -893,5 +893,25 @@
         "replace": "AND ($3::boolean OR TRUE)"
       }
     ]
+  },
+  {
+    "name": "M86 D1 round 8: quality corroborated_by quotes the line of a hidden synthesis's claim",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "CASE WHEN NOT $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc",
+        "replace": "CASE WHEN FALSE AND $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc"
+      }
+    ]
+  },
+  {
+    "name": "M87 D1 round 8: the corroboration line match is case- and padding-sensitive",
+    "edits": [
+      {
+        "file": "contracts/repo/sources.ts",
+        "find": "WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text))",
+        "replace": "WHERE hc.text = sc.claim_text"
+      }
+    ]
   }
 ]

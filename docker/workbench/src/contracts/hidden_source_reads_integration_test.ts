@@ -1096,6 +1096,40 @@ t("D1 round 7: an active source's reader and quality, the reader of a source tha
   await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [all.map((p) => p.id)]).catch(() => {});
 });
 
+// ── D1 round 8: the LINE an entailment corroboration was judged on is the text of a claim (source_corroborations.claim_text) ─────────
+t("D1 round 8: quality() of an active source does not quote, in corroborated_by, the line of a claim filed from a hidden synthesis (any letter case or padding); the giver row stays; the admin and a control line still read", async () => {
+  const HS = mkPlan("R8HSYN"), VS = mkPlan("R8VSYN"), Z = mkPlan("R8ACTZ"), G1 = mkPlan("R8ACTG1"), G2 = mkPlan("R8ACTG2"), G3 = mkPlan("R8ACTG3");
+  const ALL = [HS, VS, Z, G1, G2, G3];
+  for (const p of ALL) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]);
+  const KH = uuid(), KA = uuid();
+  const LH = `R8LINE hidden synthesis line ${R}`, LA = `R8LINE active synthesis line ${R}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6)`, [KH, LH, HS.id, KA, LA, VS.id]);
+  const cor = (g: Planted, line: string) =>
+    sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version) VALUES ($1, $2, 'weak', 0.1, $3, 'general_theory', 'supports', 'd15 weights v1 paper p1')`, [g.id, Z.id, line]);
+  await cor(G1, LH); await cor(G2, LA); await cor(G3, `  ${LH.toUpperCase()}  `);
+  await suppress(HS);
+  for (const c of NON_ADMINS) {
+    const q = await ask(c, "GET", `${C}/sources/${Z.id}/quality`);
+    assertEquals(q.status, 200, `${c.name}: ${q.text}`);
+    assert(!q.text.toLowerCase().includes(LH.toLowerCase()), `${c.name}: quality quotes the line of a hidden synthesis's claim: ${q.text.slice(0, 400)}`);
+    const rows = q.json.corroborated_by as any[];
+    for (const g of [G1, G3]) {
+      const row = rows.find((x) => x.source_id === g.id);
+      assert(row, `${c.name}: the giver row stays (it feeds the score): ${q.text.slice(0, 300)}`);
+      assertEquals(row.claim, null, `${c.name}: the line is blank`);
+    }
+    assertEquals(rows.find((x) => x.source_id === G2.id)?.claim, LA, `${c.name}: the control line (an active synthesis's claim) is served`);
+  }
+  const aq = await ask(CALLERS[6], "GET", `${C}/sources/${Z.id}/quality`);
+  const arows = aq.json.corroborated_by as any[];
+  assertEquals([arows.find((x) => x.source_id === G1.id)?.claim, arows.find((x) => x.source_id === G2.id)?.claim], [LH, LA], "the admin reads both lines");
+  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = $1`, [Z.id]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KA]]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [ALL.map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]).catch(() => {});
+});
+
 // ── D2 (operator 2026-12-02): a hidden source's removal-time figures are an admin's, as quality() is ──────────────────
 t("D2 scores: a tombstone's fingerprint and confidence, a reopen candidate's confidence and the trail's score_at_removal are not a non-admin's; an admin reads all four", async () => {
   await sql(`UPDATE public.source_tombstones SET confidence = 0.42, fingerprint = $2 WHERE id = $1`, [ERA.tomb, `dfp-${R}`]);

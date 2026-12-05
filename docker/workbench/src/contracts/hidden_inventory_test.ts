@@ -137,3 +137,57 @@ Deno.test("every file that reads the vault by a path is in the vault inventory, 
     assert(/\.use\("\*", ownedPathParam\(/.test(await Deno.readTextFile(rootPath + r)), `${r} must mount ownedPathParam (the leaf guard) on its router`);
   }
 });
+
+// ── round 8: every place that STORES or READS the text of a claim (D1: the claims of a hidden synthesis are an admin's) ──────────────────────
+// public.claims is the home of claim text; source_corroborations.claim_text is a COPY (the synthesis line a corroboration was judged on);
+// source_dependence() returns left(c.text, 200) per claim edge; research_jobs.result (curator.claims.filed, line_credibility) and
+// research_private_reports(.claim) hold lines of the OWNER'S OWN run or private report (owner-only reads, not a shared route). A file that
+// mentions any of them must be named here, GUARDED (it must carry the hidden-synthesis predicate or the seeHidden flag) or NOT_TEXT
+// (it returns no claim text for a caller, with the reason). A new carrier fails until someone decides.
+const CLAIM_TEXT = /public\.claims|claim_sources|source_corroborations|claim_text|research_private_report|line_credibility|source_dependence/;
+const GUARD = /CLAIM_OF_HIDDEN_SYNTHESIS|seeHidden|seesHiddenSources|source_lifecycle_state\(y\.retraction_committed_at/;
+const CLAIM_GUARDED: Record<string, string> = {
+  "contracts/repo/knowledge.ts": "claims list, search, timeline, neighbours contested: CLAIM_OF_HIDDEN_SYNTHESIS",
+  "contracts/repo/source_reader.ts": "the reader's claims: CLAIM_OF_HIDDEN_SYNTHESIS (dropped)",
+  "contracts/repo/sources.ts": "quality(): co-grounds / contradicts rows dropped, the corroboration line blanked (source_corroborations.claim_text)",
+  "contracts/repo/ideas.ts": "produced.claims and the context graph: CLAIM_OF_HIDDEN_SYNTHESIS / lifecycle-state form",
+  "contracts/repo/lifecycle.ts": "dependence claim_text blanked for a hidden synthesis's claim",
+  "contracts/repo/research_runs.ts": "reused-claim text: CLAIM_OF_HIDDEN_SYNTHESIS",
+  "documents/hub.ts": "contested_claims: CLAIM_OF_HIDDEN_SYNTHESIS",
+};
+const CLAIM_NOT_TEXT: Record<string, string> = {
+  "contracts/logic/dependence.ts": "pure aggregation of the rows lifecycle.ts already blanked",
+  "contracts/logic/source_reader.ts": "pure placement of claims the repo already filtered",
+  "contracts/repo/cleanup.ts": "counts of dependence kinds only",
+  "contracts/repo/episode_inputs.ts": "the owner's own private report (owner_sub bound)",
+  "contracts/repo/flags.ts": "a table-name map for an existence check; nothing returned",
+  "contracts/repo/gaps.ts": "a boolean (coveredBy)",
+  "contracts/repo/library.ts": "waiting-claims excludes hidden-synthesis claims for every caller (inline predicate, decided 6b); recent counts only",
+  "contracts/repo/pending_refs.ts": "the caller's own queued cite; a source id and an existence check",
+  "contracts/repo/private_claims.ts": "the private-only predicate itself; no row",
+  "contracts/repo/references.ts": "a comment: nothing here reads claims",
+  "contracts/repo/trust.ts": "source ids of the owner's own report; verdicts only, no text",
+  "contracts/schemas/library.ts": "schema text only",
+  "contracts/schemas/source_reader.ts": "schema text only",
+  "documents/refinery.ts": "dependence counts and an existence lookup; no claim text",
+  "documents/seed.ts": "the owner's own idea's produced claims (already filtered in ideas.ts)",
+};
+
+Deno.test("every file that stores or reads claim text is in the claim-text inventory, and a GUARDED file carries the hidden-synthesis predicate", async () => {
+  const root = new URL("../", import.meta.url);
+  const rootPath = decodeURIComponent(root.pathname).replace(/^\/([A-Za-z]:)/, "$1");
+  const found: string[] = [];
+  for (const f of await walk(root)) {
+    const p = decodeURIComponent(f).replace(/^\/([A-Za-z]:)/, "$1");
+    if (CLAIM_TEXT.test(await Deno.readTextFile(p))) found.push(p.slice(rootPath.length));
+  }
+  const named = new Set([...Object.keys(CLAIM_GUARDED), ...Object.keys(CLAIM_NOT_TEXT)]);
+  assertEquals(found.filter((f) => !named.has(f)).sort(), [], "a file reads or stores claim text and is not in the claim-text inventory: decide how a hidden synthesis's claims are kept from a non-admin and add it");
+  assertEquals([...named].filter((f) => !found.includes(f)).sort(), [], "a claim-text inventory entry names a file that no longer touches claim text (stale)");
+  for (const f of Object.keys(CLAIM_GUARDED)) {
+    assert(GUARD.test(await Deno.readTextFile(rootPath + f)), `${f} is listed as guarded (${CLAIM_GUARDED[f]}) but carries no hidden-synthesis predicate or seeHidden flag`);
+  }
+  // the one COPY of claim text in a table of its own: quality() must name the guard where it reads it
+  const q = await Deno.readTextFile(rootPath + "contracts/repo/sources.ts");
+  assert(/source_corroborations sc[\s\S]{0,400}/.test(q) && /hc\.text\)\) = lower\(btrim\(sc\.claim_text\)\) AND \$\{CLAIM_OF_HIDDEN_SYNTHESIS\("hc"\)\}/.test(q), "quality() reads source_corroborations.claim_text without the hidden-synthesis guard");
+});

@@ -376,7 +376,9 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             CASE sc.strength WHEN 'strong' THEN 'strong corroboration (entailment ' || sc.verdict || ')'
                              ELSE 'weak corroboration (entailment ' || sc.verdict || ')' END AS relation,
             sc.amount::float AS amount,
-            CASE WHEN $2::jsonb IS NULL THEN sc.claim_text
+            CASE WHEN NOT $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc  -- D1 (round 8): the LINE a corroboration was judged on is the text of a claim; blank when that claim was filed from a hidden synthesis (the giver row and its amount stay: they feed the score)
+                               WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text)) AND ${CLAIM_OF_HIDDEN_SYNTHESIS("hc")}) THEN NULL
+                 WHEN $2::jsonb IS NULL THEN sc.claim_text
                  WHEN EXISTS (SELECT 1 FROM public.claims lc
                                WHERE btrim(lc.text) = btrim(sc.claim_text) AND lc.status = 'active'
                                  AND lc.metadata @> $2::jsonb AND ${claimVisibleTo("lc", "$3")}) THEN sc.claim_text
