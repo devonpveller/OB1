@@ -62,9 +62,14 @@ export const FOREIGN_PROMPTS_SQL =
         o AS (SELECT p.owner_sub, p.prompt, rj.request_kind FROM research_prompts p JOIN r ON p.job_id = r.root JOIN research_jobs rj ON rj.id = r.root),
         -- rw-report-isolation: an idea's research (the database's one rule, slot 390) is its idea owner's - the owner
         -- decides, not the prompt / ownerless rule (an idea job has no prompt row); for anyone else the job is foreign
-        -- and its report, the idea owner's private report, is withheld
+        -- and its report, the idea owner's private report, is withheld. rw-personal-reports-private (slot 796): the rule
+        -- also names the owner of a 'personal' request's report; and FAIL CLOSED where it does not (a database without
+        -- slot 796): a 'personal' tree's report is withheld from everyone but its prompt's owner, never shown as shared
         x AS (SELECT EXISTS (SELECT 1 FROM public.research_job_report_owner($1::uuid)) AS idea_job,
-                     EXISTS (SELECT 1 FROM public.research_job_report_owner($1::uuid) ro WHERE ro.owner_sub IS DISTINCT FROM $2) AS private_report),
+                     (EXISTS (SELECT 1 FROM public.research_job_report_owner($1::uuid) ro WHERE ro.owner_sub IS DISTINCT FROM $2)
+                      OR (NOT EXISTS (SELECT 1 FROM public.research_job_report_owner($1::uuid))
+                          AND (SELECT rj.request_kind FROM research_jobs rj JOIN r ON rj.id = r.root) = 'personal'
+                          AND NOT EXISTS (SELECT 1 FROM o WHERE o.owner_sub = $2))) AS private_report),
         f AS (SELECT CASE WHEN EXISTS (SELECT 1 FROM o)
                           -- rw-boundary-core: the service: exemption holds only for a 'service' job (RESEARCH_SERVICE_CALLERS);
                           -- an unclassified job's service:shared-key prompt is foreign to every user (D5)
