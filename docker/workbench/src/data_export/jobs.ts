@@ -100,8 +100,15 @@ export async function createJob(deps: ExportDeps, who: { sub: string }, b: { sco
   await sweep(deps.db);
   const busy = await deps.db.query(`SELECT 1 FROM public.data_export_jobs WHERE owner_sub = $1 AND state IN ('queued', 'running') LIMIT 1`, [who.sub]);
   if (busy.length) throw new Conflict("an export of yours is already being made");
-  const row = (await deps.db.query<JobRow>(
-    `INSERT INTO public.data_export_jobs (owner_sub, scope, format) VALUES ($1, $2, $3) RETURNING ${COLS}`, [who.sub, b.scope, b.format]))[0];
+  // the database holds the rule (uq_data_export_jobs_active: one queued or running job per person): five simultaneous asks leave one
+  let row: JobRow;
+  try {
+    row = (await deps.db.query<JobRow>(
+      `INSERT INTO public.data_export_jobs (owner_sub, scope, format) VALUES ($1, $2, $3) RETURNING ${COLS}`, [who.sub, b.scope, b.format]))[0];
+  } catch (e) {
+    if ((e as { fields?: { code?: string } })?.fields?.code === "23505") throw new Conflict("an export of yours is already being made");
+    throw e;
+  }
   // in the background: the request is answered now, the zip is built after
   setTimeout(() => runJob(deps, who.sub, row.id).catch((e) => deps.log(`data export ${row.id} crashed: ${String((e as Error)?.message ?? e).slice(0, 200)}`)), 0);
   return row;

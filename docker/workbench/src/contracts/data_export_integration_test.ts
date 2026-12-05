@@ -19,7 +19,7 @@ const pool = !ignore
     user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "",
   }, 3, true)
   : null;
-// E1..E12 name the acceptance statements (test-plans/rwr-data-export.md)
+// E1..E16 name the acceptance statements (test-plans/rwr-data-export.md)
 const t = (name: string, fn: () => Promise<void>) => Deno.test({ name, ignore, fn, sanitizeOps: false, sanitizeResources: false });
 
 // deno-lint-ignore no-explicit-any
@@ -326,19 +326,111 @@ t("E9 nothing private from this item is on a shared surface: the job rows, the n
   }
 });
 
-t("E10 the grants: select, insert, delete and update of the progress columns only; the private-sources list is executable by the workbench role alone", async () => {
-  const g = await sql<{ p: string }>(`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE table_name = 'data_export_jobs' AND grantee = 'service_role' ORDER BY 1`);
+t("E10 the grants: ob_workbench alone has select, insert, delete and update of the seven progress columns; nobody else has any right; the private-sources list is executable by the workbench role alone", async () => {
+  const g = await sql<{ p: string }>(`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE table_name = 'data_export_jobs' AND grantee = 'ob_workbench' ORDER BY 1`);
   assertEquals(g.map((r) => r.p), ["DELETE", "INSERT", "SELECT"]);
-  const c = await sql<{ c: string }>(`SELECT column_name AS c FROM information_schema.column_privileges WHERE table_name = 'data_export_jobs' AND grantee = 'service_role' AND privilege_type = 'UPDATE' ORDER BY 1`);
+  const c = await sql<{ c: string }>(`SELECT column_name AS c FROM information_schema.column_privileges WHERE table_name = 'data_export_jobs' AND grantee = 'ob_workbench' AND privilege_type = 'UPDATE' ORDER BY 1`);
   assertEquals(c.map((r) => r.c), ["entries", "expires_at", "problem", "ready_at", "size_bytes", "started_at", "state"]);
-  const f = await sql<{ p: string }>(`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE table_name = 'data_export_files' AND grantee = 'service_role' ORDER BY 1`);
+  const f = await sql<{ p: string }>(`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE table_name = 'data_export_files' AND grantee = 'ob_workbench' ORDER BY 1`);
   assertEquals(f.map((r) => r.p), ["DELETE", "INSERT", "SELECT"]);
+  const others = await sql<{ grantee: string; t: string; p: string }>(
+    `SELECT grantee, table_name AS t, privilege_type AS p FROM information_schema.role_table_grants WHERE table_name IN ('data_export_jobs', 'data_export_files')
+        AND grantee NOT IN ('ob_workbench', 'postgres') ORDER BY 1, 2, 3`);
+  assertEquals(others, [], "a role other than the workbench's has a right on an export table");
+  const cols = await sql<{ grantee: string }>(`SELECT grantee FROM information_schema.column_privileges WHERE table_name IN ('data_export_jobs', 'data_export_files') AND grantee NOT IN ('ob_workbench', 'postgres')`);
+  assertEquals(cols, []);
+  assertEquals((await sql<{ f: boolean }>(`SELECT bool_and(relforcerowsecurity) AS f FROM pg_class WHERE relname IN ('data_export_jobs', 'data_export_files')`))[0].f, true);
   const ex = await sql<{ a: boolean; b: boolean; w: boolean | null }>(
     `SELECT has_function_privilege('service_role', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') AS a,
             has_function_privilege('public', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') AS b,
             CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench') THEN has_function_privilege('ob_workbench', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') END AS w`);
   assertEquals([ex[0].a, ex[0].b], [false, false]);
   assert(ex[0].w !== false);
+});
+
+// run one statement as another role (the superuser session SETs ROLE), answering the error code or the row count
+async function asRole(role: string, text: string): Promise<string> {
+  const c = await pool!.connect();
+  try {
+    await c.queryObject(`SET ROLE ${role}`);
+    try {
+      return `rows:${(await c.queryObject(text)).rows.length}`;
+    } catch (e) {
+      return `code:${(e as { fields?: { code?: string } }).fields?.code ?? String(e)}`;
+    }
+  } finally {
+    try { await c.queryObject("RESET ROLE"); } catch { /* connection is dropped */ }
+    c.release();
+  }
+}
+
+t("E13 the shared service login cannot read an export: ob_app_memory and service_role are refused (42501) on both tables, the private-sources list and by write; the workbench's own role reads", async () => {
+  await plant();
+  const x = await exportOf(A);
+  assert(x.files.size > 0);
+  const readSql = [`SELECT bytes FROM public.data_export_files`, `SELECT id FROM public.data_export_files`, `SELECT owner_sub FROM public.data_export_jobs`,
+    `SELECT count(*) FROM public.data_export_jobs`, `SELECT * FROM public.data_export_private_sources('${A}', NULL, 50)`,
+    `DELETE FROM public.data_export_files`, `INSERT INTO public.data_export_jobs (owner_sub, scope, format) VALUES ('x', 'all', 'markdown_json')`,
+    `UPDATE public.data_export_jobs SET state = 'ready'`];
+  const have = (await sql<{ rolname: string }>(`SELECT rolname FROM pg_roles WHERE rolname IN ('ob_app_memory', 'service_role', 'anon', 'authenticated')`)).map((r) => r.rolname);
+  assert(have.includes("ob_app_memory") && have.includes("service_role"), `the roles of the shared login exist in the lab (${have})`);
+  for (const role of have) {
+    for (const q of readSql) assertEquals(await asRole(role, q), "code:42501", `${role}: ${q}`);
+  }
+  // the workbench's own role reads (its rows), so the refusal above is the grants, not a broken table
+  const own = await asRole("ob_workbench", `SELECT job_id FROM public.data_export_files WHERE job_id = '${x.id}'`);
+  assertEquals(own, "rows:1");
+  assertEquals(await asRole("ob_workbench", `SELECT * FROM public.data_export_private_sources('${A}', NULL, 50)`), "rows:1");
+});
+
+t("E14 references: a reference in A's document is in A's references.json and CSL; one in B's document is in neither", async () => {
+  await plant();
+  const mk = async (sub: string, M: string) => {
+    const ref = crypto.randomUUID();
+    await sql(`INSERT INTO public.reference_records (id, source_id, selectors, provenance, pinned_revision) VALUES ($1, $2, $3::jsonb, 'user', 1)`,
+      [ref, P[sub].sharedSource, JSON.stringify({ quote: { exact: `quote ${M}`, prefix: "", suffix: "" }, position: { start: 0, end: 5 } })]);
+    await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number) VALUES ('user_document', $1, $2, $3, 'cited', 0, 1)`,
+      [P[sub].doc, ref, P[sub].sharedSource]);
+    return ref;
+  };
+  const ra = await mk(A, MA);
+  const rb = await mk(B, MB);
+  const x = await exportOf(A);
+  const refs = x.text("references.json");
+  assert(refs.includes(ra), "A's reference is not in A's references.json");
+  assert(!refs.includes(rb) && !refs.includes(MB), "B's reference is in A's references.json");
+  const csl = await exportOf(A, "all", "csl_json");
+  const items = csl.text("references.csl.json");
+  assert(items.includes(ra) && items.includes(`quote ${MA}`), "A's reference is not a CSL item of A's");
+  assert(!items.includes(rb) && !items.includes(MB), "B's reference is in A's CSL");
+  for (const [n, b] of x.files) assert(!dec.decode(b).includes(rb), `B's reference id in ${n}`);
+});
+
+t("E15 notifications: an event on B's document (new path, legacy listing path) or B's idea that A has an ack row for never rides along in A's notifications.json; A's own does", async () => {
+  await plant();
+  const ev = async (subject: string, entity: string, key: string) =>
+    (await sql<{ id: string }>(`INSERT INTO public.research_notifications (class, subject, entity, dedup_key) VALUES ('informational', $1, $2, $3) RETURNING id::text AS id`, [subject, entity, key]))[0].id;
+  const nb1 = await ev(`doc event ${MB}`, `document:documents/${B}/secret-${MB}.md`, `dx-e15a-${R}`);
+  const nb2 = await ev(`idea event ${MB}`, `idea:${P[B].idea}`, `dx-e15b-${R}`);
+  const nb3 = await ev(`legacy doc ${MB}`, `document:${P[B].doc}`, `dx-e15c-${R}`);
+  const na = await ev(`a doc event ${MA}`, `document:${P[A].doc}`, `dx-e15d-${R}`);
+  for (const id of [nb1, nb2, nb3]) await sql(`INSERT INTO public.notification_acks (owner_sub, actor_sub, notification_id) VALUES ($1, $1, $2) ON CONFLICT DO NOTHING`, [A, id]);
+  const x = await exportOf(A);
+  const n = x.text("notifications.json");
+  for (const id of [nb1, nb2, nb3]) assert(!n.includes(id), `B's event ${id} is in A's notifications.json`);
+  assert(!n.includes(MB), "B's marker in A's notifications.json");
+  assert(n.includes(na), "A's own document event is not in A's notifications.json");
+});
+
+t("E16 one at a time under a race: five simultaneous asks of one person make exactly one export; the other four are 409; the table holds one active row", async () => {
+  const D = `dx-d-${R}`;
+  const rs = await Promise.all([1, 2, 3, 4, 5].map(() => make(D, "private")));
+  assertEquals(rs.map((r) => r.status).sort(), [202, 409, 409, 409, 409], rs.map((r) => r.text.slice(0, 80)).join(" | "));
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.data_export_jobs WHERE owner_sub = $1`, [D]))[0].n, 1);
+  const done = await ready(D, rs.find((r) => r.status === 202)!.json.id);
+  assertEquals(done.json.state, "ready");
+  // and once it is done the person can ask again
+  assertEquals((await make(D, "private")).status, 202);
 });
 
 t("E11 the private-sources list answers nothing for another subject, nor for a subject that is not a user", async () => {

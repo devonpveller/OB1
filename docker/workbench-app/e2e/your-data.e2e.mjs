@@ -78,6 +78,7 @@ ok((await count("select, datalist")) === 0, "no native select or datalist: the s
 ok(JSON.stringify(await attr("[data-testid=yourdata-scope] input", "value")) === '["all","private","shared"]', "the three scopes are offered: all mine, only what is private, only what I added that is shared");
 ok(JSON.stringify(await attr("[data-testid=yourdata-format] input", "value")) === '["markdown_json","csl_json"]', "and the two formats");
 ok((await count(T2("yourdata-empty"))) === 1, "nothing made yet says so");
+ok(/not everything of yours yet/.test((await text("[data-testid=yourdata-more]")) || "") && (await count("[data-testid=yourdata-includes] li")) >= 6, "the screen lists what an export includes and says plainly that more is coming");
 ok(problems().length === 0, "no console error on the screen" + (problems().length ? " " + JSON.stringify(problems().slice(0, 2)) : ""));
 
 // ---- 2. make an export: queued, being made (the page looks again by itself), ready with a download link

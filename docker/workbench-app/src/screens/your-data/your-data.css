@@ -19,3 +19,4 @@
 .yourdata .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
 .yourdata .empty { margin: 0; color: var(--fg-2); }
 .yourdata .btn:focus-visible, .yourdata a:focus-visible, .yourdata input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.yourdata .yd-incl { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }

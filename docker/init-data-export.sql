@@ -17,8 +17,9 @@
 --                      has to list, so this is the one read added.
 --
 -- Another person never sees, counts, lists or downloads a row of yours: every statement over the two tables is keyed by owner_sub.
--- The role the workbench connects as may read, insert and delete rows and set the job's progress columns, and nothing else
--- (no TRUNCATE, no UPDATE of owner_sub / scope / format / created_at).
+-- ONLY the role the workbench connects as (ob_workbench) can touch the two tables at all: it may read, insert and delete rows and set the
+-- job's progress columns, and nothing else (no TRUNCATE, no UPDATE of owner_sub / scope / format / created_at). The shared service login
+-- (ob_app_memory, via service_role) has no right on them.
 --
 -- Idempotent (IF NOT EXISTS / ON CONFLICT DO NOTHING / CREATE OR REPLACE); re-running it changes nothing. Refused (nothing changed)
 -- unless slot 480 (owner_private_subject_ok) is applied. Fresh-volume slot 793 (assigned by the coordinator); the live DB gets it
@@ -71,21 +72,39 @@ CREATE TABLE IF NOT EXISTS public.data_export_files (
     sha256  TEXT NOT NULL
 );
 
+-- THE WORKBENCH'S OWN ROLE ALONE (attempt 1, F1). A zip holds private inlet text, private claims and reports and vault documents: the
+-- very material slots 440 / 480 keep from the ten services that log in as ob_app_memory (a member of service_role). So neither table is
+-- given to service_role (whose default privileges and an allow-all policy would hand every service every person's zip): RLS is on AND
+-- FORCED, the only policy names ob_workbench, and the only grants are ob_workbench's. ob_app_memory, service_role, anon, authenticated and
+-- PUBLIC have none (42501), as for data_export_private_sources below.
 DO $$
-DECLARE t TEXT;
+DECLARE t TEXT; r TEXT;
 BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench') THEN
+        RAISE EXCEPTION 'data export: the ob_workbench role (slot 480) must exist' USING ERRCODE = '55000';
+    END IF;
     FOREACH t IN ARRAY ARRAY['data_export_jobs', 'data_export_files'] LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_service_role_all', t);
-        EXECUTE format('CREATE POLICY %I ON public.%I FOR ALL TO service_role USING (true) WITH CHECK (true)', t || '_service_role_all', t);
-        EXECUTE format('REVOKE ALL ON public.%I FROM service_role', t);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_workbench_all', t);
+        EXECUTE format('CREATE POLICY %I ON public.%I FOR ALL TO ob_workbench USING (true) WITH CHECK (true)', t || '_workbench_all', t);
+        EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC', t);
+        FOREACH r IN ARRAY ARRAY['service_role', 'ob_app_memory', 'anon', 'authenticated'] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON public.%I FROM %I', t, r);
+            END IF;
+        END LOOP;
     END LOOP;
+    -- init-grants.sql's default privileges give service_role everything on a new table and a GRANT only adds: what the workbench needs,
+    -- and no more (TRUNCATE is not RLS-filterable; owner_sub, scope, format and created_at never change).
+    GRANT SELECT, INSERT, DELETE ON public.data_export_jobs TO ob_workbench;
+    GRANT UPDATE (state, started_at, ready_at, expires_at, size_bytes, entries, problem) ON public.data_export_jobs TO ob_workbench;
+    GRANT SELECT, INSERT, DELETE ON public.data_export_files TO ob_workbench;
 END $$;
--- init-grants.sql's ALTER DEFAULT PRIVILEGES hands every new table GRANT ALL to service_role, and a GRANT only adds: take back what an
--- export never needs (TRUNCATE is not RLS-filterable; owner_sub, scope, format and created_at never change).
-GRANT SELECT, INSERT, DELETE ON public.data_export_jobs TO service_role;
-GRANT UPDATE (state, started_at, ready_at, expires_at, size_bytes, entries, problem) ON public.data_export_jobs TO service_role;
-GRANT SELECT, INSERT, DELETE ON public.data_export_files TO service_role;
+
+-- one export being made per person, enforced by the database (attempt 1, F2: a check-then-insert let five simultaneous asks make five jobs)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_data_export_jobs_active ON public.data_export_jobs (owner_sub) WHERE state IN ('queued', 'running');
 
 CREATE OR REPLACE FUNCTION public.data_export_private_sources(p_sub TEXT, p_after UUID DEFAULT NULL, p_limit INT DEFAULT 50)
 RETURNS TABLE (id UUID, title TEXT, kind TEXT, url TEXT, content TEXT, created_at TIMESTAMPTZ)

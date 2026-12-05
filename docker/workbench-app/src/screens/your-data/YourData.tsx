@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import {
-  day, FORMAT_WORD, FORMATS, fileUrl, makeExport, pending, readExports, SCOPE_WORD, SCOPES, size, STATE_WORD, type ExportEntry, type ExportFormat, type ExportScope,
+  day, FORMAT_WORD, FORMATS, fileUrl, INCLUDED, makeExport, pending, readExports, SCOPE_WORD, SCOPES, size, STATE_WORD, type ExportEntry, type ExportFormat, type ExportScope,
 } from "./your-data-data";
 import "./your-data.css";
 
@@ -90,6 +90,11 @@ function YourDataFor() {
     <section className="yourdata" data-testid="yourdata" data-ready="true" aria-label="Your data">
       <p className="meta">An export is a zip of your own data. Only you can download it, it is deleted after a few days, and you get a notification when it is ready. Nothing in it is sent to a model.</p>
       {note && <p className="note" role="status" data-testid="yourdata-note">{note}</p>}
+      <section className="card" aria-labelledby="h-incl" data-testid="yourdata-includes">
+        <h2 id="h-incl">What an export includes</h2>
+        <ul className="yd-incl">{INCLUDED.map((x) => <li key={x}>{x}</li>)}</ul>
+        <p className="meta" data-testid="yourdata-more">This is not everything of yours yet. More kinds of your data (such as personal thoughts, podcasts, research runs, flags and upload history) will be added in a later update; until then an export does not hold them.</p>
+      </section>
 
       <section className="card" aria-labelledby="h-make" data-testid="yourdata-make">
         <h2 id="h-make">Make an export</h2>

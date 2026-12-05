@@ -48,8 +48,20 @@ export async function makeExport(scope: ExportScope, format: ExportFormat): Prom
 }
 
 // ── words ──
+// What an export holds today, in plain words (kept in step with the workbench's export catalog). Not everything of yours yet.
+export const INCLUDED: string[] = [
+  "your documents, with every saved version",
+  "your ideas, with their revisions",
+  "your private claims, sources and research reports",
+  "sources you added that are still held, and ones now in the shared library",
+  "the references in your documents",
+  "your settings",
+  "your saved items (reading list and favourites)",
+  "your notification history",
+];
+
 export const SCOPES: { key: ExportScope; label: string; help: string }[] = [
-  { key: "all", label: "All of mine", help: "Everything that is yours: documents with their versions, ideas, private claims and sources, settings, saved items and your notification history." },
+  { key: "all", label: "All of mine", help: "Everything this export covers (listed above): both what is private and what you added that is shared." },
   { key: "private", label: "Only what is private", help: "What only you can see. Nothing you added to the shared library." },
   { key: "shared", label: "Only what I added that is shared", help: "The sources you added that now sit in the shared library." },
 ];

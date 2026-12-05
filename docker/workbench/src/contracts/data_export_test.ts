@@ -198,6 +198,19 @@ Deno.test("create: scope and format are registry keys (422 otherwise), and a sec
   await assertRejects(() => createJob(deps, { sub: "user-a" }, { scope: "all", format: "markdown_json" }), Conflict);
 });
 
+Deno.test("create: the database's one-active-export index (23505) is the 409 too, however many asks race", async () => {
+  const REG = [["data_export_scopes", "all"], ["data_export_formats", "markdown_json"]]
+    .map(([registry, key]) => ({ registry, key, version: 1, label: key, definition: {}, retired_at: null, superseded_by: null }));
+  const db: Db = {
+    query: <T>(sql: string) => /^INSERT INTO public\.data_export_jobs/.test(sql.trim()) ? Promise.reject(Object.assign(new Error("duplicate key"), { fields: { code: "23505" } })) : Promise.resolve([] as T[]),
+    tx: (fn) => fn(db),
+  };
+  const registry = new RegistryReader(db);
+  // deno-lint-ignore no-explicit-any
+  (registry as any).all = () => Promise.resolve(REG);
+  await assertRejects(() => createJob({ db, registry, log: () => {} }, { sub: "user-a" }, { scope: "all", format: "markdown_json" }), Conflict);
+});
+
 Deno.test("schemas: a body has no user field and refuses an unknown one; a job carries no owner", () => {
   assertEquals(DataExportCreate.safeParse({ scope: "all", format: "markdown_json" }).success, true);
   assertEquals(DataExportCreate.safeParse({ scope: "all", format: "markdown_json", owner_sub: "x" }).success, false);
@@ -226,7 +239,9 @@ Deno.test("migration files: init, revert and check exist; the init refuses witho
   if (init === null) return; // inside the image the migrations are not in the build context
   assert(rev && chk);
   assert(/owner_private_subject_ok/.test(init!) && /ERRCODE = '55000'/.test(init!), "refuses without slot 480");
-  assert(/REVOKE ALL ON public\.%I FROM service_role/.test(init!) && /GRANT SELECT, INSERT, DELETE ON public\.data_export_jobs/.test(init!));
+  assert(/GRANT SELECT, INSERT, DELETE ON public\.data_export_jobs TO ob_workbench/.test(init!) && /FORCE ROW LEVEL SECURITY/.test(init!), "ob_workbench alone, RLS forced");
+  assert(!/TO service_role/.test(init!.replace(/--.*$/gm, "")), "no grant or policy for service_role (the shared login inherits it)");
+  assert(/CREATE UNIQUE INDEX IF NOT EXISTS uq_data_export_jobs_active[^;]*WHERE state IN \('queued', 'running'\)/.test(init!), "one active export per person is an index");
   for (const o of ["data_export_files", "data_export_jobs", "data_export_private_sources"]) assert(new RegExp(`DROP (TABLE|FUNCTION) IF EXISTS public\\.${o}`).test(rev!), o);
   assert(/data_export_scopes/.test(rev!) && /data_export_formats/.test(rev!));
   const compose = await Deno.readTextFile(new URL("../../../docker-compose.yml", import.meta.url)).catch(() => "");

@@ -24,6 +24,10 @@ $mutants = @(
   @{ id = 'M11'; guard = 'a scope is a registry key'; file = 'data_export/jobs.ts'; find = 'await requireRegistered(deps.registry, REGISTRY.dataExportScopes, b.scope);'; repl = '' },
   @{ id = 'M12'; guard = 'a user-shaped field in the body is refused'; file = 'contracts/schemas/data_export.ts'; find = '}).strict().openapi("DataExportCreate")'; repl = '}).openapi("DataExportCreate")' },
   @{ id = 'M13'; guard = 'a service key has no data exports'; file = 'middleware/identity.ts'; find = 'own-thoughts|saved|data-exports)'; repl = 'own-thoughts|saved)' },
+  @{ id = 'M15'; guard = 'a lost race on the one-active-export index is the 409'; file = 'data_export/jobs.ts'; find = '=== "23505") throw new Conflict'; repl = '=== "00000") throw new Conflict' },
+  @{ id = 'M16'; guard = 'the tables are not given to service_role (the shared login)'; file = '../init-data-export.sql'; find = 'TO ob_workbench USING (true)'; repl = 'TO service_role USING (true)' },
+  @{ id = 'M17'; guard = 'row-level security is forced on the export tables'; file = '../init-data-export.sql'; find = 'FORCE ROW LEVEL SECURITY'; repl = 'ENABLE ROW LEVEL SECURITY' },
+  @{ id = 'M18'; guard = 'one active export per person is a unique index'; file = '../init-data-export.sql'; find = 'CREATE UNIQUE INDEX IF NOT EXISTS uq_data_export_jobs_active'; repl = 'CREATE INDEX IF NOT EXISTS uq_data_export_jobs_active' },
   @{ id = 'M14'; guard = 'the migration refuses without slot 480'; file = '../init-data-export.sql'; find = 'ERRCODE = ''55000'''; repl = 'ERRCODE = ''00000''' }
 )
 $out = @(); $survived = 0

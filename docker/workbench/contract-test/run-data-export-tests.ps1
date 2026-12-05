@@ -26,7 +26,7 @@
 #      data_export_test.ts) and its test stage (and the viewer, for the sweep)
 #   4. the lab: database (chain + fixtures.sql; the workbench as ob_workbench, non-superuser), stub embedder, stub research service,
 #      PostgREST + the OB1 rest Caddy, ONE workbench with WORKSPACE_IDENTITY_HEADER=X-Test-Sub, a vault
-#   5a. the data-export integration test (src/contracts/data_export_integration_test.ts: E1-E12)
+#   5a. the data-export integration test (src/contracts/data_export_integration_test.ts: E1-E16)
 #   5d. the sign-in probes P0-P5 (src/contracts/data_export_signin_test.ts): forward-auth, an admin who is not the owner, act-as, spoofed headers
 #   5b. the migration round trip: forward x2 (idempotent), revert x2, the schema is back to its pre-data-export dump, forward again
 #   5c. Dredd over the data-export routes; 5e. the route-wide isolation sweep (-Sweep / -Landing)
@@ -291,7 +291,7 @@ try {
   Check (Wait-Http "http://$P-wb:8000/health" 90) 'the workbench is up'
   if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
-  Write-Host '[5a] the data-export integration test (E1-E12)'
+  Write-Host '[5a] the data-export integration test (E1-E16)'
   $tm = @(); if ($TestMount) { $tm = @('-v', "${TestMount}:/app/src/contracts/data_export_integration_test.ts:ro") }
   $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $tm + @(
     '-e', "DX_TEST_BASE=http://$P-wb:8000", '-e', "DX_TEST_KEY=$key",
@@ -304,7 +304,7 @@ try {
   if ($Red) {
     $okNames = @(($clean -split "`n") | Where-Object { $_ -match '^E(\d+b?) .*\.\.\. ok' } | ForEach-Object { ([regex]'^(E\d+b?) ').Match($_).Groups[1].Value })
     Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 11 -and (@($okNames | Where-Object { $_ -notin @('E10', 'E11') }).Count -eq 0)) "RED: every route case fails on the base $BaseSha ($($sum.Value); only E10 and E11, which read the database grants, may pass: $($okNames -join ','))"
-  } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 13) "the data-export integration test ($($sum.Value))" }
+  } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 17) "the data-export integration test ($($sum.Value))" }
 
   if (-not $Red) {
     Write-Host '[5d] the sign-in probes P0-P5 (src/contracts/data_export_signin_test.ts): a SIGN-IN workbench, ob_workbench, forward-auth, admin act-as, service key'

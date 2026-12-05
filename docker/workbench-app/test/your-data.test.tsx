@@ -40,6 +40,17 @@ const ask = (p: typeof alice, scope = "all", format = "markdown_json") => fake.h
 beforeEach(() => { who = "alice"; fake.reset(); clearRequestLog(); resetState(); down = false; wire(); try { localStorage.clear(); sessionStorage.clear(); } catch { /* no storage */ } });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+describe("what the export includes is said plainly", () => {
+  it("lists the kinds it holds today and says more is coming, so 'all of mine' is not overstated", async () => {
+    render(ui(alice.sub)); await ready();
+    const inc = screen.getByTestId("yourdata-includes").textContent ?? "";
+    for (const w of ["documents", "ideas", "private claims", "references", "settings", "saved items", "notification history"]) expect(inc).toContain(w);
+    expect(screen.getByTestId("yourdata-more").textContent).toMatch(/not everything of yours yet/);
+    expect(screen.getByTestId("yourdata-more").textContent).toMatch(/later update/);
+    expect(document.body.textContent).not.toMatch(/Everything that is yours/);
+  });
+});
+
 describe("making an export: choose what to include and what it is made of", () => {
   it("offers the three scopes and the two formats, asks for the chosen pair, and shows the queued export", async () => {
     render(ui(alice.sub)); await ready();
