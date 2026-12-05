@@ -348,6 +348,26 @@ as the file import does. Slot 794 (`init-import-batch.sql`, `revert-import-batch
 `import_batch_items`, `library_private_items` (RLS forced, `ob_workbench` alone) and `import_jobs.batch_id`. Lab: `contract-test/run-import-batch-tests.ps1`;
 mutants: `contract-test/import-batch-mutants.txt`, `run-import-batch-mutants.ps1`.
 
+#### File score (rw-import-file-score, slot 799)
+
+A file has no address, so the D15 address score cannot judge it. For a file added to **Everyone** the research service's
+`POST /research/credibility/file-score` (`integrations/research-service/file-score.ts`) scores its **own content** (readable text,
+structure, DOI/arXiv identifiers, references, type) against registry data (`credibility_terms.file_score`, `file_score_floor`: weights,
+band edges, uplift, floor, version; the floor is never below the strictest link admission floor) and runs the research untrusted-text
+screen (`injection.ts`) **fail-closed**. The workbench reads it over HTTP (`src/batch/file_score.ts`, `RESEARCH_SCORER_URL/KEY`) and
+`fileVerdict` turns the answer into one outcome; anything it does not trust (unreachable, unavailable, non-finite, no floor, unknown
+version, a screen that errored) is "not scored": nothing is kept or shared. **At or above the floor, clean, and matching no other
+person's private or held text** (`library_text_matches_other_owner`, one boolean, `ob_workbench` only): shared. **Below the floor, or
+equal to another person's private text** (the same answer for both): **kept as Only me** with the score and factors on the item
+(`decision`, visible to its owner alone). A text that attacks a reader, or an unreadable file, is not ingested. For a file kept private,
+`POST /workbench/intake/batches/{id}/items/{n}/rescore {reason}` has the scorer re-judge it with the uploader's reason in hand (only a reason
+the content supports moves the score; 3 tries); at or above the floor it is promoted to the shared library. The link path is the D15 score
+as before, except that a link under the floor is now kept as Only me instead of refused. Slot 799 (`init-file-score.sql`,
+`revert-file-score.sql`, `check-file-score.sql`): registry rows, decision columns on `import_batch_items`, `norm_hash` and the promotion
+marker on `library_private_items`, the match function. Deploy: back up, `psql -f init-file-score.sql`, `check-file-score.sql`, then the
+research-service and workbench images.
+
+
 ### Upload sessions (rwr-upload-sessions, slot 610)
 
 A file above the add's own 25 MB goes up in pieces (`src/uploads/`, routes in `src/contracts/routes/uploads.ts`; the app's
