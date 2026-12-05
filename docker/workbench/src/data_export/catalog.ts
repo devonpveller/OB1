@@ -122,7 +122,7 @@ export const EXPORT_KINDS: ExportKind[] = [
       let after: string | null = null;
       for (let guard = 0; guard < 100000; guard++) {
         const page: { id: string; title: string; kind: string; url: string; content: string; created_at: string }[] = await guarded(() =>
-          ctx.db.query(`SELECT id::text AS id, title, kind, url, content, created_at FROM public.owner_private_export_sources($1, $2::uuid, 200)`, [ctx.sub, after]));
+          ctx.db.query(`SELECT id::text AS id, title, kind, url, content, created_at FROM public.data_export_private_sources($1, $2::uuid, 200)`, [ctx.sub, after]));
         for (const s of page) {
           files.push({ name: `private_sources/${s.id}.md`, text: `# ${s.title}\n\n${s.content}\n` });
           rows.push({ id: s.id, title: s.title, kind: s.kind, url: s.url, created_at: iso(s.created_at), file: `private_sources/${s.id}.md` });

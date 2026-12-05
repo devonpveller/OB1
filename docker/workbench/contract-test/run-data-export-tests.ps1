@@ -359,7 +359,7 @@ try {
     Check ($regWant -ne '0' -and (& $reg) -eq $regWant) "the $regWant data_export_scopes / data_export_formats registry entries after the forward (counted from the migration)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-data-export.sql
     Check ($script:rc -eq 0) 'revert-data-export.sql applied'
-    $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.data_export_jobs') is null and to_regclass('public.data_export_files') is null and to_regprocedure('public.owner_private_export_sources(text,uuid,integer)') is null").Trim()
+    $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.data_export_jobs') is null and to_regclass('public.data_export_files') is null and to_regprocedure('public.data_export_private_sources(text,uuid,integer)') is null").Trim()
     Check (($gone -eq 't') -and ((& $reg) -eq '0')) 'the revert removes both tables, the function and the registry entries'
     $d0 = & $dumpF (Dk exec $db sh -c "$dump")
     Check ($d0 -notmatch 'data_export' -and $d0 -ne $d1) 'the reverted schema has no data_export object'
@@ -372,7 +372,7 @@ try {
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
     Check ((& $reg) -eq $regWant) "and the $regWant registry entries are back after the forward"
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-data-export.sql'))
-    Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)(?![^;]*(data_export|owner_private_export_sources))[^;]*(sources|claims|reference|inlet_private)') ) 'the revert drops nothing of the shared knowledge'
+    Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)(?![^;]*(data_export|data_export_private_sources))[^;]*(sources|claims|reference|inlet_private)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'data_export'); forward-after-revert identical: $($d2 -eq $d1)"
   }
   if (-not $Red) {

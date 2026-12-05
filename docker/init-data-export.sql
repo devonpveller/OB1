@@ -9,7 +9,7 @@
 --                      sweep deletes the row, so "expired" means the bytes are not here any more, not just hidden.
 --   two registries (D18, never a closed list in a schema): data_export_scopes (all | private | shared) and
 --                      data_export_formats (markdown_json | csl_json).
---   owner_private_export_sources(p_sub, p_after, p_limit)
+--   data_export_private_sources(p_sub, p_after, p_limit)
 --                      the subject's own private (inlet) sources WITH their text, paged. SECURITY DEFINER, executable by
 --                      ob_workbench ALONE (slot 480's rule: the owner-argument functions are never executable by the ten services
 --                      that log in as ob_app_memory). Answers nothing unless the subject is usable (slot 480's
@@ -87,7 +87,7 @@ GRANT SELECT, INSERT, DELETE ON public.data_export_jobs TO service_role;
 GRANT UPDATE (state, started_at, ready_at, expires_at, size_bytes, entries, problem) ON public.data_export_jobs TO service_role;
 GRANT SELECT, INSERT, DELETE ON public.data_export_files TO service_role;
 
-CREATE OR REPLACE FUNCTION public.owner_private_export_sources(p_sub TEXT, p_after UUID DEFAULT NULL, p_limit INT DEFAULT 50)
+CREATE OR REPLACE FUNCTION public.data_export_private_sources(p_sub TEXT, p_after UUID DEFAULT NULL, p_limit INT DEFAULT 50)
 RETURNS TABLE (id UUID, title TEXT, kind TEXT, url TEXT, content TEXT, created_at TIMESTAMPTZ)
 LANGUAGE sql STABLE
 SECURITY DEFINER
@@ -101,19 +101,19 @@ AS $$
      ORDER BY s.id
      LIMIT least(greatest(coalesce(p_limit, 50), 1), 200)
 $$;
-REVOKE ALL ON FUNCTION public.owner_private_export_sources(TEXT, UUID, INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.data_export_private_sources(TEXT, UUID, INT) FROM PUBLIC;
 DO $$
 BEGIN
     -- every other role loses it explicitly (the default PUBLIC EXECUTE is revoked above; ob_app_memory and service_role get none)
-    EXECUTE 'REVOKE ALL ON FUNCTION public.owner_private_export_sources(TEXT, UUID, INT) FROM service_role';
+    EXECUTE 'REVOKE ALL ON FUNCTION public.data_export_private_sources(TEXT, UUID, INT) FROM service_role';
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_app_memory') THEN
-        EXECUTE 'REVOKE ALL ON FUNCTION public.owner_private_export_sources(TEXT, UUID, INT) FROM ob_app_memory';
+        EXECUTE 'REVOKE ALL ON FUNCTION public.data_export_private_sources(TEXT, UUID, INT) FROM ob_app_memory';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench') THEN
-        EXECUTE 'GRANT EXECUTE ON FUNCTION public.owner_private_export_sources(TEXT, UUID, INT) TO ob_workbench';
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.data_export_private_sources(TEXT, UUID, INT) TO ob_workbench';
     END IF;
 END $$;
-COMMENT ON FUNCTION public.owner_private_export_sources(TEXT, UUID, INT) IS
+COMMENT ON FUNCTION public.data_export_private_sources(TEXT, UUID, INT) IS
   'rwr-data-export (slot 793): the subject''s own private sources with their text, paged by id; nothing for any other subject. ob_workbench only.';
 
 NOTIFY pgrst, 'reload schema';

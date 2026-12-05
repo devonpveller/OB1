@@ -227,7 +227,7 @@ Deno.test("migration files: init, revert and check exist; the init refuses witho
   assert(rev && chk);
   assert(/owner_private_subject_ok/.test(init!) && /ERRCODE = '55000'/.test(init!), "refuses without slot 480");
   assert(/REVOKE ALL ON public\.%I FROM service_role/.test(init!) && /GRANT SELECT, INSERT, DELETE ON public\.data_export_jobs/.test(init!));
-  for (const o of ["data_export_files", "data_export_jobs", "owner_private_export_sources"]) assert(new RegExp(`DROP (TABLE|FUNCTION) IF EXISTS public\\.${o}`).test(rev!), o);
+  for (const o of ["data_export_files", "data_export_jobs", "data_export_private_sources"]) assert(new RegExp(`DROP (TABLE|FUNCTION) IF EXISTS public\\.${o}`).test(rev!), o);
   assert(/data_export_scopes/.test(rev!) && /data_export_formats/.test(rev!));
   const compose = await Deno.readTextFile(new URL("../../../docker-compose.yml", import.meta.url)).catch(() => "");
   if (compose) assert(compose.includes("793-init-data-export.sql"), "mounted at slot 793");

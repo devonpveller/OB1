@@ -334,16 +334,16 @@ t("E10 the grants: select, insert, delete and update of the progress columns onl
   const f = await sql<{ p: string }>(`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE table_name = 'data_export_files' AND grantee = 'service_role' ORDER BY 1`);
   assertEquals(f.map((r) => r.p), ["DELETE", "INSERT", "SELECT"]);
   const ex = await sql<{ a: boolean; b: boolean; w: boolean | null }>(
-    `SELECT has_function_privilege('service_role', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE') AS a,
-            has_function_privilege('public', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE') AS b,
-            CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench') THEN has_function_privilege('ob_workbench', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE') END AS w`);
+    `SELECT has_function_privilege('service_role', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') AS a,
+            has_function_privilege('public', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') AS b,
+            CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench') THEN has_function_privilege('ob_workbench', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE') END AS w`);
   assertEquals([ex[0].a, ex[0].b], [false, false]);
   assert(ex[0].w !== false);
 });
 
 t("E11 the private-sources list answers nothing for another subject, nor for a subject that is not a user", async () => {
   await plant();
-  const rows = async (sub: string) => (await sql<{ id: string }>(`SELECT id::text FROM public.owner_private_export_sources($1, NULL, 50)`, [sub])).map((r) => r.id);
+  const rows = async (sub: string) => (await sql<{ id: string }>(`SELECT id::text FROM public.data_export_private_sources($1, NULL, 50)`, [sub])).map((r) => r.id);
   assertEquals(await rows(A), [P[A].privSource]);
   assertEquals(await rows(B), [P[B].privSource]);
   assertEquals(await rows("service:probe"), []);

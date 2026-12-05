@@ -10,7 +10,7 @@ UNION ALL SELECT 'service_role has no TRUNCATE and cannot UPDATE owner_sub',
 UNION ALL SELECT 'five registry entries',
        (SELECT count(*) = 5 FROM public.contract_registry_entries WHERE registry IN ('data_export_scopes', 'data_export_formats'))
 UNION ALL SELECT 'the private-sources list function is executable by ob_workbench alone',
-       NOT has_function_privilege('service_role', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE')
-       AND NOT has_function_privilege('public', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE')
+       NOT has_function_privilege('service_role', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE')
+       AND NOT has_function_privilege('public', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE')
        AND (NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ob_workbench')
-            OR has_function_privilege('ob_workbench', 'public.owner_private_export_sources(text,uuid,int)', 'EXECUTE'));
+            OR has_function_privilege('ob_workbench', 'public.data_export_private_sources(text,uuid,int)', 'EXECUTE'));

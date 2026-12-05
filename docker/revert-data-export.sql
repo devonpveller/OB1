@@ -8,7 +8,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
-DROP FUNCTION IF EXISTS public.owner_private_export_sources(TEXT, UUID, INT);
+DROP FUNCTION IF EXISTS public.data_export_private_sources(TEXT, UUID, INT);
 DROP TABLE IF EXISTS public.data_export_files;
 DROP TABLE IF EXISTS public.data_export_jobs;
 
