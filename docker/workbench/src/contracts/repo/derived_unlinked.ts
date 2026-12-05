@@ -79,7 +79,7 @@ export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | 
 // rw-trail-doors-scope: the 'severed' trail events a person's OWN cleanup wrote carry that person's refs in their detail
 // ({kind, ref, claims[], pages[]} - lifecycle.ts sever()). GET trail returns them to everyone, so the read masks them with the SAME
 // per-kind predicates as FOREIGN_CONNECTION (not a second list): an event whose connection is another user's private work keeps its
-// kind, time and order, and its ref, claims[] and pages[] are withheld (null / []). On a kept event, a claim the caller may not read
+// kind, time and order, and its ref, claims[] and pages[] are withheld (null / []), and so is detail.kind (operator decision 2026-12-05: others see only that a connection was removed). On a kept event, a claim the caller may not read
 // and a page of a report hidden from the caller are dropped from claims[] / pages[]. Nothing is written; the stored event is unchanged.
 export interface SeveredDetail { kind?: unknown; ref?: unknown; claims?: unknown; pages?: unknown }
 const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -114,7 +114,7 @@ export async function maskSevered<T extends { context: Record<string, unknown> }
     : []);
   return events.map((e, i) => {
     const d = e.context as SeveredDetail;
-    if (foreign.has(i)) return { ...e, context: { ...e.context, ref: null, claims: [], pages: [] } };
+    if (foreign.has(i)) return { ...e, context: { ...e.context, kind: null, ref: null, claims: [], pages: [] } };
     const claims = strs(d.claims), pages = strs(d.pages);
     const keepClaims = claims.filter((c) => !hiddenClaims.has(c)), keepPages = pages.filter((p) => !hiddenReports.has(p.replace(/^content\/source\//, "")));
     return keepClaims.length === claims.length && keepPages.length === pages.length ? e : { ...e, context: { ...e.context, claims: keepClaims, pages: keepPages } };

@@ -330,6 +330,8 @@ const CASES: Record<string, Plan> = {
   // B's own cleanup / A's own cleanup leave 'severed' events naming their own refs
   sevB: { tag: "tds-sevb", shared: true, a: true, b: "all" },
   sevA: { tag: "tds-seva", shared: true, a: true, b: "all" },
+  // a source only B holds, with a LATER 'severed' event (SQL): a multi-event history for the timeline's from/to range
+  range: { tag: "tds-range", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
   free: { tag: "tds-free", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
 };
 const ONLYB = ["one", "five", "3kind", "doc", "claim", "lead"];
@@ -369,6 +371,9 @@ async function ensureSevered() {
   await ev("claim_edge", KEPT_REF, [uid("tds-sevb/shared-claim"), uid("tds-sevb/b-claim")], [`content/source/${sevB.b.report}`]);
   const sevA = pl("sevA");
   await cl.severFor(w.db, w.reg, CALL.A.who, sevA.S, { all: true }, CALL.A.claimOwner);
+  // the range case's later event (June: after every event the build restamped to April)
+  await w.sql(`INSERT INTO public.source_trail_events (source_id, kind, detail, actor, created_at) VALUES ($1, 'severed', $2::jsonb, 'planted', '2026-06-01T00:00:00Z')`,
+    [pl("range").S, JSON.stringify({ kind: "chunk", ref: "0", claims: [], pages: [] })]);
   const free = pl("free");
   await cl.severFor(w.db, w.reg, BCALL.who, free.S, { all: true }, BCALL.claimOwner);
 }
@@ -386,8 +391,9 @@ const T = (name: string, fn: () => Promise<void>) =>
 // ============================== TM: the 'severed' events' refs are masked on GET trail ==============================
 const trailOf = async (w: World, c: Caller, S: string) => (await kn.trail(w.db, S, 100, null, c.who, c.claimOwner)).entries as any[];
 const severedOf = (entries: any[]) => entries.filter((e) => e.kind === "severed");
-const skeleton = (entries: any[]) => entries.filter((e) => e.kind !== "unlinked").map((e) => [e.kind, new Date(e.at).toISOString(), e.source_id, e.context?.kind ?? null]);
-const MASKED = (e: any) => e.context.ref === null && Array.isArray(e.context.claims) && e.context.claims.length === 0 && Array.isArray(e.context.pages) && e.context.pages.length === 0;
+const skeleton = (entries: any[]) => entries.filter((e) => e.kind !== "unlinked").map((e) => [e.kind, new Date(e.at).toISOString(), e.source_id]);
+// operator decision 2026-12-05: a masked event withholds detail.kind too (others see only that a connection was removed)
+const MASKED = (e: any) => e.context.kind === null && e.context.ref === null && Array.isArray(e.context.claims) && e.context.claims.length === 0 && Array.isArray(e.context.pages) && e.context.pages.length === 0;
 const byKind = (entries: any[], kind: string) => severedOf(entries).filter((e) => e.context.kind === kind);
 
 for (const c of NON_OWNERS) {
@@ -397,15 +403,17 @@ for (const c of NON_OWNERS) {
     const sev = severedOf(entries);
     // kind, time and order of every entry are what the owner reads (the read-time 'unlinked' entry aside)
     assertEquals(skeleton(entries), skeleton(bView), `${c.name}: the entries' kind, time and order differ from B's own`);
-    // B's six kinds: masked
-    for (const [kind, ref] of [["report_session", p.b.session![0]], ["report_citation", p.b.report!], ["claim_edge", p.b.edge!], ["found_via_lead", p.b.lead!],
-      ["document_link", p.b.doc![0]], ["reference_record", p.b.ref!]] as const) {
-      const evs = byKind(entries, kind).filter((e) => !(kind === "document_link" && String(e.context.ref).includes(`/${A}/`)));
-      const ownEvs = byKind(bView, kind).filter((e) => e.context.ref === ref);
-      assertEquals(ownEvs.length, 1, `B reads its own ${kind} event`);
-      assert(evs.some(MASKED), `${c.name}: no masked ${kind} event: ${JSON.stringify(evs.map((e) => e.context))}`);
-      assert(!evs.some((e) => e.context.ref === ref), `${c.name}: B's ${kind} ref is in the trail`);
-    }
+    // B's six kinds: masked - the event is there at the position of B's own, with no kind, ref, claims[] or pages[]
+    const bRefs = [p.b.session![0], p.b.report!, p.b.edge!, p.b.lead!, p.b.doc![0], p.b.ref!];
+    const own = severedOf(bView).flatMap((e, i) => (bRefs.includes(e.context.ref) ? [i] : []));
+    assertEquals(own.length, 6, "B reads its own six kinds");
+    assertEquals(severedOf(bView).filter((e) => bRefs.includes(e.context.ref)).map((e) => e.context.kind).sort(),
+      ["claim_edge", "document_link", "found_via_lead", "reference_record", "report_citation", "report_session"], "B reads each kind");
+    const maskedAt = sev.flatMap((e, i) => (MASKED(e) ? [i] : []));
+    // for another caller A's own document event is masked too; for A it is whole
+    assertEquals(maskedAt.length, c === CALL.A ? 6 : 7, `${c.name}: the masked events ${JSON.stringify(sev.map((e) => e.context))}`);
+    for (const i of own) assert(maskedAt.includes(i), `${c.name}: B's event at position ${i} is not masked`);
+    assert(sev.every((e) => !MASKED(e) || !("kind" in e.context) || e.context.kind === null), "no masked event names a kind");
     // shared kinds (the chunk and the shared claim's edge B also severed) are unchanged: the stored detail
     const stored = await sevEvents(W1!, p.S);
     for (const kind of ["chunk"]) {
@@ -428,11 +436,11 @@ for (const c of NON_OWNERS) {
 T("TM A's own severed events stay A's: A reads its own document link event unmasked, B's masked; B reads its own unmasked, A's masked", async () => {
   const p = pl("sevB");
   const aPath = docPath(A, "a-tds-sevb");
-  const a = byKind(await trailOf(W1!, CALL.A, p.S), "document_link");
+  const a = severedOf(await trailOf(W1!, CALL.A, p.S));
   assertEquals(a.filter((e) => e.context.ref === aPath).length, 1, "A reads its own document link event");
-  assertEquals(a.filter(MASKED).length, 1, "A reads B's document link event masked (and no more)");
+  assertEquals(a.filter(MASKED).length, 6, "A reads B's six events masked (and no more)");
   assert(!JSON.stringify(a).includes(p.b.doc![0]), "A reads B's path");
-  const b = byKind(await trailOf(W1!, BCALL, p.S), "document_link");
+  const b = severedOf(await trailOf(W1!, BCALL, p.S));
   assertEquals(b.filter((e) => e.context.ref === p.b.doc![0]).length, 1, "B reads its own document link event");
   assertEquals(b.filter((e) => e.context.ref === aPath).length, 0, "B reads A's path");
   assertEquals(b.filter(MASKED).length, 1, "B's view masks exactly A's");
@@ -466,7 +474,7 @@ T("TM A's own severed session and report events (A's own cleanup): A reads them 
     const e = await trailOf(W1!, c, p.S);
     const text = JSON.stringify(e);
     assert(!text.includes(aSess) && !text.includes(aSyn), `${c.name} reads A's session or report`);
-    assert(byKind(e, "report_session").filter(MASKED).length >= 1 && byKind(e, "report_citation").filter(MASKED).length === 1, `${c.name}: A's events are not masked`);
+    assertEquals(severedOf(e).filter(MASKED).length, 2, `${c.name}: A's session and report events are masked, kind included`);
     assert(severedOf(e).some((x) => x.context.ref === loose), `${c.name}: the no-job session (shared) was masked`);
     assertEquals(skeleton(e), skeleton(mine), `${c.name}: kind, time and order changed`);
   }
@@ -481,7 +489,7 @@ T("TM the 'unlinked' event a sever's settle writes carries only {blocking: 0}: n
     assertEquals(e.filter((x) => x.kind === "unlinked").map((x) => x.context), [{ blocking: 0 }], `${c.name}: the unlinked event`);
     const sev = severedOf(e);
     assertEquals(sev.length, 1);
-    assertEquals(sev[0].context.ref === null, c !== BCALL, `${c.name}: B's severed session event ${JSON.stringify(sev[0].context)}`);
+    assertEquals(MASKED(sev[0]), c !== BCALL, `${c.name}: B's severed session event ${JSON.stringify(sev[0].context)}`);
   }
 });
 
@@ -616,6 +624,42 @@ T("DS evidenceOnly search still returns only active sources (a derived unlinked 
   assertEquals(Object.keys((await kn.sourceStates(W1!.db, past, [], CALL.A.who, CALL.A.claimOwner)).by_id), [], "an id past the 200 cap is answered");
 });
 
+T("DS the timeline with an UPPER-CASE source_id answers as the null world does, read-time 'unlinked' event included (in-process)", async () => {
+  for (const c of NON_OWNERS) for (const k of ["one", "five"]) {
+    const p = pl(k), n = pl(k, W2!);
+    const up = async (w: World, S: string) => [...(await kn.timeline(w.db, null, null, S.toUpperCase(), 100, null, c.who, c.claimOwner)).events as any[]]
+      .sort((a, b) => JSON.stringify([a.at, a.kind, a.summary]) < JSON.stringify([b.at, b.kind, b.summary]) ? -1 : 1);
+    const t1 = await up(W1!, p.S), t2 = await up(W2!, n.S);
+    assertEquals(t1.filter((e) => e.kind === "trail" && e.summary === "unlinked").length, 1, `${c.name} ${k}: the read-time event with an upper-case id`);
+    assertEquals(norm(t1), norm(t2), `${c.name} ${k}: upper-case timeline differs from the null world`);
+  }
+});
+
+T("DS source-states by URL ONLY (no id) reads the derived state, as the null world", async () => {
+  for (const c of NON_OWNERS) for (const k of ONLYB) {
+    const s1 = await kn.sourceStates(W1!.db, [], [urlFor(k)], c.who, c.claimOwner), s2 = await kn.sourceStates(W2!.db, [], [urlFor(k, W2!)], c.who, c.claimOwner);
+    assertEquals(s1.by_url[urlFor(k)].lifecycle, "unlinked", `${c.name} ${k}`);
+    assertEquals(norm(s1), norm(s2), `${c.name} ${k}: URL-only source-states differ from the null world`);
+  }
+});
+
+T("DS the timeline's read-time 'unlinked' event honours from/to over a multi-event history: it sits at the LATEST suppressed/severed event (June), in range or not", async () => {
+  const p = pl("range");
+  const at = async (from: string | null, to: string | null, c: Caller = CALL.A) =>
+    (await kn.timeline(W1!.db, from, to, p.S, 100, null, c.who, c.claimOwner)).events as any[];
+  const un = (e: any[]) => e.filter((x) => x.kind === "trail" && x.summary === "unlinked");
+  for (const c of NON_OWNERS) {
+    const all = await at(null, null, c);
+    assertEquals(un(all).map((x) => new Date(x.at).toISOString()), ["2026-06-01T00:00:00.000Z"], `${c.name}: the event is at the latest severed event`);
+    assertEquals(un(await at(null, "2026-05-01T00:00:00Z", c)).length, 0, `${c.name}: to before the event: the stored April events are in range, the read-time event is not`);
+    assert((await at(null, "2026-05-01T00:00:00Z", c)).length > 0, "April events are in range");
+    assertEquals(un(await at("2026-05-01T00:00:00Z", null, c)).length, 1, `${c.name}: from before the event`);
+    assertEquals(un(await at("2026-05-15T00:00:00Z", "2026-06-30T00:00:00Z", c)).length, 1, `${c.name}: both bounds around the event`);
+    assertEquals(un(await at("2026-06-02T00:00:00Z", null, c)).length, 0, `${c.name}: from after the event`);
+    assertEquals(un(await at("2026-03-01T00:00:00Z", "2026-05-31T00:00:00Z", c)).length, 0, `${c.name}: to just before the event`);
+  }
+});
+
 // ============================== HT: the HTTP doors ==============================
 const HTTP_CALLS = { A: [A, "header"], B: [B, "header"], SVC: ["", "service"] } as const;
 async function http(w: World, who: "A" | "B" | "SVC", method: string, path: string, body?: unknown) {
@@ -661,6 +705,19 @@ T("HT the HTTP doors answer A and a service caller as the null workbench does: s
   const p = pl("one");
   const sb = await http(W1!, "B", "POST", `${C}/source-states`, { ids: [p.S], urls: [] });
   assertEquals(sb.json.by_id[p.S].lifecycle, "suppressed", "B, signed in, reads what it holds as suppressed");
+});
+
+T("HT the timeline with an UPPER-CASE source_id and source-states by URL only, over HTTP, equal the null workbench's", async () => {
+  for (const who of ["A", "SVC"] as const) {
+    const p = pl("one"), n = pl("one", W2!);
+    const t1 = await http(W1!, who, "GET", `${C}/timeline?source_id=${p.S.toUpperCase()}&limit=100`), t2 = await http(W2!, who, "GET", `${C}/timeline?source_id=${n.S.toUpperCase()}&limit=100`);
+    assertEquals(t1.status, 200, t1.text);
+    assertEquals(t1.json.events.filter((e: any) => e.kind === "trail" && e.summary === "unlinked").length, 1, `${who}: the read-time event`);
+    assertEquals(norm(tlSorted(t1.json)), norm(tlSorted(t2.json)), `${who}: upper-case timeline`);
+    const s1 = await http(W1!, who, "POST", `${C}/source-states`, { urls: [urlFor("one")] }), s2 = await http(W2!, who, "POST", `${C}/source-states`, { urls: [urlFor("one", W2!)] });
+    assertEquals(s1.json.by_url[urlFor("one")].lifecycle, "unlinked", `${who}: URL only`);
+    assertEquals(norm(s1.json), norm(s2.json), `${who}: URL-only source-states`);
+  }
 });
 
 T("HT GET trail over HTTP: A, a service caller and the null world never carry B's refs; B reads its own", async () => {

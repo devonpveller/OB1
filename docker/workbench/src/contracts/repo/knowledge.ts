@@ -501,7 +501,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
   // event the trail door shows (repo/derived_unlinked.ts) sits in the timeline too - at the time of the event the null world's settle came
   // with, after the stored events of the same time (the synthetic events are appended and a stable sort keeps ties in that order)
   const derived = await derivedFor(db, who.sub ? who as Caller : undefined, claimOwner, stored.filter((e) => e.sid && e.lifecycle === "suppressed").map((e) => e.sid));
-  const events = [...stored, ...[...derived].filter(([id, d]) => (!sourceId || id === sourceId) && (!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to))).map(([id, d]) => (
+  const events = [...stored, ...[...derived].filter(([, d]) => (!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to))).map(([id, d]) => (
     { at: d.at as unknown as string, kind: "trail", ref: id, summary: "unlinked", sid: id, lifecycle: "unlinked" }))];
   events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {

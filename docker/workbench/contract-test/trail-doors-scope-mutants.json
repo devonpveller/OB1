@@ -16,8 +16,8 @@
   "edits": [
    {
     "file": "contracts/repo/derived_unlinked.ts",
-    "find": "{ ...e.context, ref: null, claims: [], pages: [] }",
-    "replace": "{ ...e.context, ref: null }"
+    "find": "{ ...e.context, kind: null, ref: null, claims: [], pages: [] }",
+    "replace": "{ ...e.context, kind: null, ref: null }"
    }
   ]
  },
@@ -71,8 +71,8 @@
   "edits": [
    {
     "file": "contracts/repo/knowledge.ts",
-    "find": "...[...derived].filter(([id, d]) => (!sourceId",
-    "replace": "...[...derived].filter(() => false).filter(([id, d]) => (!sourceId"
+    "find": ".filter(([, d]) => (!from ||",
+    "replace": ".filter(() => false).filter(([, d]) => (!from ||"
    }
   ]
  },
@@ -161,6 +161,50 @@
     "file": "contracts/repo/knowledge.ts",
     "find": "hits.push(...(s.evidenceOnly ? rows.filter((r) => r.lifecycle === \"active\") : rows));",
     "replace": "hits.push(...(s.evidenceOnly ? rows.filter((r) => r.lifecycle !== \"erased\") : rows));"
+   }
+  ]
+ },
+ {
+  "name": "M16",
+  "what": "source-states derives only for rows looked up by id (a URL-only lookup reads the stored state)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\").map((r) => r.id))",
+    "replace": "derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\" && r.by === \"id\").map((r) => r.id))"
+   }
+  ]
+ },
+ {
+  "name": "M17",
+  "what": "the timeline's read-time 'unlinked' event ignores from/to",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "(!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to))",
+    "replace": "true"
+   }
+  ]
+ },
+ {
+  "name": "M18",
+  "what": "the timeline's synthetic event is matched to source_id case-sensitively (the attempt-1 defect)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".filter(([, d]) => (!from ||",
+    "replace": ".filter(([id, d]) => (!sourceId || id === sourceId) && (!from ||"
+   }
+  ]
+ },
+ {
+  "name": "M19",
+  "what": "a masked severed event leaves detail.kind visible",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "{ ...e.context, kind: null, ref: null, claims: [], pages: [] }",
+    "replace": "{ ...e.context, ref: null, claims: [], pages: [] }"
    }
   ]
  }
