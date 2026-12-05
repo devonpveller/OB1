@@ -7,7 +7,8 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@
 import { checkAll, checkLine, LEFT_OUT, MAX_BATCH_LINES, MAX_LINE_CHARS, splitLines } from "./lines.ts";
 import { type Existing, planLinks, SKIPPED, totalsOf } from "./plan.ts";
 import { BatchRefused, FILE_REASONS, importBatchService, MAX_BATCH_FILES, NO_SUCH_BATCH } from "./service.ts";
-import { belowFloor, type BatchRunDeps, everyoneGate, FAIL, runBatchJob } from "./runner.ts";
+import { type BatchRunDeps, everyoneGate, FAIL, runBatchJob } from "./runner.ts";
+import { DECISION_TEXT, unavailableFileScorer } from "./file_score.ts";
 import { WHO_SEES_ASK } from "./repo.ts";
 import type { Db } from "../contracts/db.ts";
 import { RegistryReader } from "../contracts/registry.ts";
@@ -203,10 +204,12 @@ interface World {
   calls: Call[];
   privateRows: unknown[][];
   landed: unknown[][];
+  decisions: unknown[][];
+  otherOwnerMatch: boolean;
 }
 type Row = { who_sees: "only_me" | "everyone"; url: string | null; filename: string | null };
 function world(row: Row, tombstone = false): World & { db: Db } {
-  const w: World = { job: { status: "queued", error: null }, tombstone, calls: [], privateRows: [], landed: [] };
+  const w: World = { job: { status: "queued", error: null }, tombstone, calls: [], privateRows: [], landed: [], decisions: [], otherOwnerMatch: false };
   const f = fakeDb((sql, args) => {
     w.calls.push({ sql, args });
     if (/FROM public\.import_jobs j JOIN public\.import_batch_items i/.test(sql)) {
@@ -222,6 +225,8 @@ function world(row: Row, tombstone = false): World & { db: Db } {
     if (/contract_url_key\(\$1\) AS k/.test(sql)) return [{ k: keyOf(String(args[0])) }];
     if (/INSERT INTO public\.library_private_items/.test(sql)) { w.privateRows.push(args); return [{ id: "P1" }]; }
     if (/UPDATE public\.import_batch_items SET landed_kind/.test(sql)) { w.landed.push(args); return []; }
+    if (/UPDATE public\.import_batch_items SET decision/.test(sql)) { w.decisions.push(args); return []; }
+    if (/library_text_matches_other_owner/.test(sql)) return [{ m: w.otherOwnerMatch }];
     if (/SET status = 'done'/.test(sql)) { w.job.status = "done"; return []; }
     return [];
   });
@@ -235,7 +240,7 @@ function deps(w: { db: Db }, over: Partial<BatchRunDeps> = {}, score: AdmissionS
     readPayload: () => Promise.resolve({ filename: "a.pdf", bytes: new TextEncoder().encode("%PDF-1.4 x") }),
     dropPayload: () => Promise.resolve(),
     ingest: (o) => { ingested.push(o.url ?? o.title); return Promise.resolve({ sourceId: "S1", chunkCount: 1, wasDuplicate: false }); },
-    reg: new RegistryReader(w.db), scorer: { score: (i) => { scored.push(i.url); return score.score(i); } }, log: () => {}, ...over,
+    reg: new RegistryReader(w.db), scorer: { score: (i) => { scored.push(i.url); return score.score(i); } }, fileScorer: unavailableFileScorer, log: () => {}, ...over,
   };
   return { d, fetched, ingested, scored };
 }
@@ -256,23 +261,26 @@ Deno.test("runner, only me: kept for its owner, never scored, never written to a
   assert(!/INSERT INTO public\.(sources|source_chunks|held_sources|thoughts)\b/.test(sql));
 });
 
-Deno.test("runner, everyone: a link the admission gate refuses is refused and nothing is shared; one it clears lands shared", async () => {
+Deno.test("runner, everyone: a link under the floor is KEPT as Only me with its score (not refused); one that clears lands shared", async () => {
   const w1 = world({ who_sees: "everyone", url: "https://example.org/low", filename: null });
   const r1 = deps(w1, {}, misses);
   await runBatchJob(r1.d, "J1");
-  assertEquals([w1.job.status, w1.job.error], ["failed", belowFloor(0.2, 0.5)]);
-  assertEquals(r1.ingested.length, 0);
+  assertEquals([w1.job.status, w1.job.error], ["done", null]);
+  assertEquals([r1.ingested.length, w1.privateRows.length], [0, 1], "nothing shared; kept for its owner");
+  assertEquals(w1.landed[0].slice(1, 2), ["own_private"]);
+  assertEquals(w1.decisions[0].slice(1, 6), ["kept_private", "kept_private", 0.2, 0.5, "v"]);
   const w2 = world({ who_sees: "everyone", url: "https://example.org/high", filename: null });
   const r2 = deps(w2, {}, clears);
   await runBatchJob(r2.d, "J1");
   assertEquals([w2.job.status, r2.ingested], ["done", ["https://example.org/high"]]);
   assertEquals(w2.landed[0].slice(1), ["shared", "S1"]);
-  // a gate that cannot answer refuses too: nothing is shared on a guess
+  assertEquals(w2.decisions[0].slice(1, 3), ["shared", "cleared"]);
+  // a gate that cannot answer: nothing is kept or shared on a guess
   const w3 = world({ who_sees: "everyone", url: "https://example.org/x", filename: null });
   const r3 = deps(w3, {}, unavailableScorer);
   await runBatchJob(r3.d, "J1");
   assertEquals([w3.job.status, w3.job.error], ["failed", FAIL.notScored]);
-  assertEquals(r3.ingested.length, 0);
+  assertEquals([r3.ingested.length, w3.privateRows.length], [0, 0]);
 });
 
 Deno.test("runner: a tombstoned address is refused for only me, and nothing is kept", async () => {
@@ -319,14 +327,17 @@ Deno.test("runner, a file: type checked again, extracted, then kept by who sees 
   assertEquals([w3.job.status, w3.job.error], ["failed", FAIL.type]);
 });
 
-Deno.test("everyoneGate: no score, no floor, or a miss refuses; a score at the floor clears", async () => {
+Deno.test("everyoneGate (a link): no score or no floor refuses, a miss keeps it private, a score at the floor clears", async () => {
   const w = world({ who_sees: "everyone", url: "https://e.example/a", filename: null });
-  const dd = (s: AdmissionScorer) => ({ db: w.db, reg: new RegistryReader(w.db), scorer: s });
+  const dd = (s: AdmissionScorer) => ({ db: w.db, reg: new RegistryReader(w.db), scorer: s, fileScorer: unavailableFileScorer });
   const cand = { url: "https://e.example/a", title: "t", content: "c", content_type: "web_article" };
-  assertEquals(await everyoneGate(dd(unavailableScorer), cand), { admit: false, reason: FAIL.notScored });
-  assertEquals(await everyoneGate(dd({ score: () => Promise.resolve({ available: true, value: null, floor: 0.5, version: "v", reason: "" }) }), cand), { admit: false, reason: FAIL.notScored });
-  assertEquals(await everyoneGate(dd(misses), cand), { admit: false, reason: belowFloor(0.2, 0.5) });
-  assertEquals(await everyoneGate(dd({ score: () => Promise.resolve({ available: true, value: 0.5, floor: 0.5, version: "v", reason: "" }) }), cand), { admit: true });
+  assertEquals(await everyoneGate(dd(unavailableScorer), cand), { admit: false, keep: false, reason: FAIL.notScored });
+  assertEquals(await everyoneGate(dd({ score: () => Promise.resolve({ available: true, value: null, floor: 0.5, version: "v", reason: "" }) }), cand), { admit: false, keep: false, reason: FAIL.notScored });
+  assertEquals(await everyoneGate(dd({ score: () => Promise.resolve({ available: true, value: Infinity, floor: 0.5, version: "v", reason: "" }) }), cand), { admit: false, keep: false, reason: FAIL.notScored });
+  const miss = await everyoneGate(dd(misses), cand);
+  assertEquals([miss.admit, miss.keep, (miss as { reason: string }).reason], [false, true, DECISION_TEXT.kept_private]);
+  const hit = await everyoneGate(dd({ score: () => Promise.resolve({ available: true, value: 0.5, floor: 0.5, version: "v", reason: "" }) }), cand);
+  assertEquals([hit.admit, hit.keep], [true, undefined]);
 });
 
 // ── acceptance 4: every link goes through the search gate; a fetch that goes anywhere else fails this test ──
@@ -374,12 +385,13 @@ Deno.test("acceptance 4 (static): the batch code has no fetch of its own, no res
 
 // ── the contract document, the user-only rule, the multipart parse ──
 const noDb: Db = { query: () => Promise.reject(new Error("no db")), tx: () => Promise.reject(new Error("no db")) };
-Deno.test("the contract documents the four batch routes, with no MCP tool; they are user-only", () => {
+Deno.test("the contract documents the five batch routes, with no MCP tool; they are user-only", () => {
   const app = createContractApp({ db: noDb, registry: new RegistryReader(noDb), scorer: unavailableScorer, embed: () => Promise.reject(new Error("x")), chunk: () => [], mountsRoot: "/mounts", streamPollMs: 1, log: () => {} });
   const doc = openApiDocument(app) as unknown as { paths: Record<string, Record<string, Record<string, unknown>>> };
   const want: [string, string, string][] = [
     ["/workbench/intake/batch", "post", "startImportBatch"], ["/workbench/intake/batch/files", "post", "startImportBatchFiles"],
     ["/workbench/intake/batches", "get", "listImportBatches"], ["/workbench/intake/batches/{id}", "get", "importBatch"],
+    ["/workbench/intake/batches/{id}/items/{position}/rescore", "post", "rescoreImportBatchItem"],
   ];
   for (const [p, m, id] of want) {
     const o = doc.paths[p]?.[m];

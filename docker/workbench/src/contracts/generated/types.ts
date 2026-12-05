@@ -952,10 +952,29 @@ export type ImportBatch = {
   items: Array<ImportBatchItem>;
 };
 
+export type ImportBatchDecision = {
+  outcome: string;
+  reason_code: string;
+  reason: string;
+  score: number | null;
+  floor: number | null;
+  version: string | null;
+  factors: Array<ImportBatchFactor>;
+  rescored: number;
+  can_rescore: boolean;
+} | null;
+
 export type ImportBatchExisting = {
   kind: string;
   id: string;
 } | null;
+
+export type ImportBatchFactor = {
+  term: string;
+  label: string;
+  value: number;
+  weight: number;
+};
 
 export type ImportBatchItem = {
   position: number;
@@ -968,6 +987,7 @@ export type ImportBatchItem = {
     kind: string;
     id: string;
   } | null;
+  decision: ImportBatchDecision;
 };
 
 export type ImportBatchItemJob = {
@@ -983,6 +1003,10 @@ export type ImportBatchLinks = {
 
 export type ImportBatchList = {
   batches: Array<ImportBatchSummary>;
+};
+
+export type ImportBatchRescore = {
+  reason: string;
 };
 
 export type ImportBatchSummary = {

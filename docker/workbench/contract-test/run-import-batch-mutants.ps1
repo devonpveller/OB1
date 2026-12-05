@@ -16,14 +16,17 @@ foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'import-batch-mutants.txt'
   $rows += , @{ name = $c[0]; file = $c[1]; from = $c[2].Replace('\n', "`n"); to = $c[3].Replace('\n', "`n"); by = $c[4] }
 }
 if ($Only) { $rows = @($rows | Where-Object { $_.name -eq $Only }) }
-$tests = @('src/batch/batch_test.ts', 'src/middleware/body_limit_test.ts')
+$tests = @('src/batch/batch_test.ts', 'src/batch/file_score_test.ts', 'src/middleware/body_limit_test.ts')
+# rw-import-file-score: rows whose file starts with rs/ mutate the research service's copy and run its file-score.test.ts
+$rsTests = @('file-score.test.ts')
 $work = Join-Path $env:TEMP "rwibx-mut-$(Get-Random)"
 $out = @()
 $bad = 0
-function Run-Tests($dir) {
+function Run-Tests($dir, [switch]$Rs) {
   Push-Location $dir
   try {
-    $o = & deno test --no-check --allow-net --allow-env --allow-read --allow-write $tests 2>&1 | Out-String
+    if ($Rs) { $o = & deno test --no-check --config deno.json --allow-net --allow-env --allow-read --allow-write $rsTests 2>&1 | Out-String }
+    else { $o = & deno test --no-check --allow-net --allow-env --allow-read --allow-write $tests 2>&1 | Out-String }
   } finally { Pop-Location }
   $clean = $o -replace '\x1b\[[0-9;]*m', ''
   $m = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
@@ -37,21 +40,28 @@ try {
   New-Item -ItemType Directory -Force $tree | Out-Null
   Copy-Item -Recurse -Force (Join-Path $wb 'src') (Join-Path $tree 'src')
   Copy-Item -Force (Join-Path $wb 'deno.json'), (Join-Path $wb 'deno.lock') $tree
-  foreach ($f in @('docker-compose.yml', 'init-import-batch.sql', 'revert-import-batch.sql', 'check-import-batch.sql', 'init-intake-queue.sql', 'init-research-contract.sql', 'init-references.sql', 'init-research-credibility.sql', 'init-flags.sql', 'init-cast.sql', 'init-document-gaps.sql', 'init-cleanup-dismissals.sql')) {
+  foreach ($f in @('docker-compose.yml', 'init-import-batch.sql', 'revert-import-batch.sql', 'check-import-batch.sql', 'init-file-score.sql', 'revert-file-score.sql', 'check-file-score.sql', 'init-intake-queue.sql', 'init-research-contract.sql', 'init-references.sql', 'init-research-credibility.sql', 'init-flags.sql', 'init-cast.sql', 'init-document-gaps.sql', 'init-cleanup-dismissals.sql')) {
     $p = Join-Path $docker $f
     if (Test-Path $p) { Copy-Item -Force $p (Join-Path $work "docker/$f") }
   }
+  $rsTree = Join-Path $work 'integrations/research-service'
+  New-Item -ItemType Directory -Force $rsTree | Out-Null
+  Get-ChildItem (Join-Path $docker '../integrations/research-service') -Force | Where-Object { $_.Name -ne 'archive' } | ForEach-Object { Copy-Item -Recurse -Force $_.FullName $rsTree }
   $base = Run-Tests $tree
+  $baseRs = Run-Tests $rsTree -Rs
+  Write-Host "unmutated research-service copy: $($baseRs.line)"
+  if (-not $baseRs.ok) { Write-Host "REFUSED: the unmutated research-service copy does not pass: $($baseRs.failed -join '; ')"; $bad++ }
   Write-Host "unmutated copy: $($base.line)"
   if (-not $base.ok) { Write-Host "REFUSED: the unmutated copy does not pass: $($base.failed -join '; ')"; $out += "unmutated copy FAILED: $($base.failed -join '; ')"; $bad++ }
   elseif ($rows.Count) {
     foreach ($m in $rows) {
-      $path = Join-Path $tree $m.file
+      $isRs = $m.file -like 'rs/*'
+      $path = if ($isRs) { Join-Path $rsTree ($m.file -replace '^rs/', '') } else { Join-Path $tree $m.file }
       $orig = [System.IO.File]::ReadAllText($path)
       $n = $orig -replace "`r`n", "`n"
       if (-not $n.Contains($m.from)) { Write-Host "NOT APPLIED  $($m.name): the text is not in $($m.file)"; $out += "NOT APPLIED $($m.name)"; $bad++; continue }
       [System.IO.File]::WriteAllText($path, $n.Replace($m.from, $m.to), (New-Object System.Text.UTF8Encoding $false))
-      $r = Run-Tests $tree
+      $r = if ($isRs) { Run-Tests $rsTree -Rs } else { Run-Tests $tree }
       [System.IO.File]::WriteAllText($path, $orig, (New-Object System.Text.UTF8Encoding $false))
       if ($r.ok) { Write-Host "SURVIVED     $($m.name)  ($($m.file))"; $out += "SURVIVED $($m.name)"; $bad++ }
       else { Write-Host "killed       $($m.name)  by: $(($r.failed | Select-Object -First 2) -join ' | ')"; $out += "killed $($m.name) by $(($r.failed | Select-Object -First 3) -join ' | ')" }

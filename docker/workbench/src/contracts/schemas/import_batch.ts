@@ -29,6 +29,26 @@ const ItemJob = z.object({
   error: z.string().nullable().openapi({ description: "why it failed or was refused (a fixed text, or the search gate's or the admission gate's own reason)" }),
 }).openapi("ImportBatchItemJob");
 
+const Factor = z.object({
+  term: z.string().openapi({ example: "readable", description: "the factor: readable | structure | identifiers | references | type | reason" }),
+  label: z.string().openapi({ example: "how much readable text it holds", description: "a fixed sentence for the factor, never the file's own text" }),
+  value: z.number().openapi({ example: 0.9, description: "0 to 1: how far the file goes on this factor" }),
+  weight: z.number().openapi({ example: 0.3, description: "how much the factor counts in the score (the registry's weight)" }),
+}).openapi("ImportBatchFactor");
+
+// rw-import-file-score: what the uploader is told about an Everyone item, and only the uploader
+const Decision = z.object({
+  outcome: z.string().openapi({ example: "kept_private", description: "shared (landed in the shared library) | kept_private (kept for you as Only me)" }),
+  reason_code: z.string().openapi({ example: "kept_private", description: "cleared | kept_private (a fixed set)" }),
+  reason: z.string().openapi({ example: "kept as Only me: it did not clear the bar for Everyone", description: "the fixed sentence for the code" }),
+  score: z.number().nullable().openapi({ example: 0.31, description: "the content score, 0 to 1" }),
+  floor: z.number().nullable().openapi({ example: 0.6, description: "the floor the score is held to for Everyone (never below a link's)" }),
+  version: z.string().nullable().openapi({ example: "file-score v7.1", description: "the score model's version" }),
+  factors: z.array(Factor).openapi({ description: "what the score is made of; empty for a link, which is scored by its address" }),
+  rescored: z.number().int().openapi({ example: 0, description: "how many times you asked for a re-judgement (at most 3)" }),
+  can_rescore: z.boolean().openapi({ description: "a file kept as Only me may be re-judged with your reason" }),
+}).openapi("ImportBatchDecision");
+
 export const ImportBatchItem = z.object({
   position: z.number().int().openapi({ example: 1, description: "the line (or file) number, from 1, blank lines not counted" }),
   input: z.string().openapi({ example: "https://example.org/a", description: "the line as pasted, or the file's name (the owner's alone)" }),
@@ -40,7 +60,15 @@ export const ImportBatchItem = z.object({
     kind: z.string().openapi({ example: "own_private", description: "shared (the shared library) | own_private (your Library only)" }),
     id: z.string().openapi({ example: "5e1d0c00-0000-4000-8000-0000000000c1" }),
   }).nullable().openapi({ description: "where a finished job landed" }),
+  decision: Decision.nullable().openapi({ description: "for an item added to Everyone, how its score decided who sees it; null for Only me and for an item with no score" }),
 }).openapi("ImportBatchItem");
+
+export const ImportBatchRescore = z.object({
+  reason: z.string().min(1).max(1000).openapi({
+    example: "This is the manufacturer's operations manual for the machine: a primary source, not claims about it.",
+    description: "why this file deserves a higher score. The scorer re-judges it against the file's own content: the reason alone raises nothing.",
+  }),
+}).openapi("ImportBatchRescore");
 
 export const ImportBatchTotals = z.object({
   lines: z.number().int().openapi({ example: 7, description: "non-blank lines (or files) in the batch" }),
@@ -81,12 +109,22 @@ const totals = { lines: 3, jobs: 2, left_out: 1, skipped: 0, queued: 2, running:
 const batch = {
   id: "5e1d0c00-0000-4000-8000-0000000000a1", kind: "links", who_sees: "only_me", created_at: at, totals,
   items: [
-    { position: 1, input: "https://example.org/a", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "queued", error: null }, existing: null, landed: null },
-    { position: 2, input: "not a link", outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", job: null, existing: null, landed: null },
-    { position: 3, input: "https://example.org/b", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b2", status: "queued", error: null }, existing: null, landed: null },
+    { position: 1, input: "https://example.org/a", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "queued", error: null }, existing: null, landed: null, decision: null },
+    { position: 2, input: "not a link", outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", job: null, existing: null, landed: null, decision: null },
+    { position: 3, input: "https://example.org/b", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b2", status: "queued", error: null }, existing: null, landed: null, decision: null },
   ],
 };
+const rescored = {
+  position: 1, input: "manual.pdf", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "done", error: null }, existing: null,
+  landed: { kind: "own_private", id: "5e1d0c00-0000-4000-8000-0000000000c1" },
+  decision: {
+    outcome: "kept_private", reason_code: "kept_private", reason: "kept as Only me: it did not clear the bar for Everyone", score: 0.31, floor: 0.6,
+    version: "file-score v7.1", factors: [{ term: "readable", label: "how much readable text it holds", value: 0.9, weight: 0.3 }], rescored: 1, can_rescore: true,
+  },
+};
 export const IBX = {
+  rescore: { reason: "This is the manufacturer's operations manual for the machine: a primary source, not claims about it." },
+  rescored,
   links: { text: "https://example.org/a\nnot a link\nhttps://example.org/b", who_sees: "only_me" },
   batch,
   list: { batches: [{ id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: at, totals }] },

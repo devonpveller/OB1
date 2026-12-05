@@ -42,7 +42,8 @@ import {
 } from "./start.ts";
 import { sourcesModeOf } from "./source-class.ts";
 import { actorOf, FOREIGN_PROMPTS_SQL, HIDDEN_STEER_TEXTS_SQL, nonActorView, LISTED_FOR, MAY_ACT_SQL, omitPrompts, readViewer, sharedEvents, sharedJobView, sharedTree } from "./viewer.ts";
-import { classifyClaimKind, communityOf, CredibilityGateError, loadCredibilityModel } from "./credibility.ts";
+import { classifyClaimKind, communityOf, CredibilityGateError, loadCredibilityModel, parseRegistryJson } from "./credibility.ts";
+import { buildFileScoreTerms, scoreFile, strictestLinkFloor } from "./file-score.ts";
 import { assess } from "./admission.ts";
 import { createScholarlyResolver, proxiedFetch, type ScholarlyResolver } from "./scholarly.ts";
 import { dohResolver, INTAKE_CONTENT_TYPES, type IntakeContentType, IntakeRefused, intakeFetch, mayIntakeFetch } from "./intake-fetch.ts";
@@ -1327,6 +1328,38 @@ Deno.serve({ port: PORT }, async (req) => {
     } catch (e) {
       if (e instanceof CredibilityGateError) return Response.json({ error: "credibility_gate", detail: e.message }, { status: 422 });
       return Response.json({ error: "score_failed", detail: (e as Error).message }, { status: 500 });
+    } finally { c.release(); }
+  }
+
+  // rw-import-file-score: the score of a FILE (no address) from its own content only: text, structure, identifiers and references
+  // it cites, its type; the untrusted-text screen (injection.ts, fail closed) is part of the answer. One implementation: the
+  // workbench reads it over HTTP as it reads the D15 score above. The weights, bands, floor and version are registry data
+  // (file-score.ts); the floor is never below the strictest link admission floor. The body carries NO user, flag or role: the same
+  // file scores the same for anyone. A gate error (terms missing or malformed) answers 422 and the workbench shares nothing.
+  if (req.method === "POST" && url.pathname === "/research/credibility/file-score") {
+    if (!authed(req, url)) return Response.json({ error: "unauthorized" }, { status: 401 });
+    let body: { title?: unknown; content?: unknown; content_type?: unknown; uploader_reason?: unknown };
+    try { body = await req.json(); } catch { return Response.json({ error: "bad json" }, { status: 400 }); }
+    if (typeof body.content !== "string" || typeof body.content_type !== "string" || !body.content_type) {
+      return Response.json({ error: "content and content_type required" }, { status: 400 });
+    }
+    const c = await pool.connect();
+    try {
+      const model = await loadCredibilityModel(c);
+      const rows = await c.queryObject<{ registry: string; key: string; definition: string; retired_at: string | null }>(
+        `SELECT registry, key, definition::text AS definition, retired_at::text AS retired_at FROM public.contract_registry_entries
+          WHERE registry = 'credibility_terms' AND key IN ('file_score', 'file_score_floor')`);
+      const ver = await c.queryObject<{ version: number }>(`SELECT version FROM public.contract_registries WHERE name = 'credibility_terms'`);
+      const terms = buildFileScoreTerms(
+        rows.rows.map((r) => ({ ...r, definition: parseRegistryJson(r.definition) })), Number(ver.rows[0]?.version ?? 0), strictestLinkFloor(model));
+      const a = await scoreFile(realDeps, terms, {
+        title: typeof body.title === "string" ? body.title : "", content: body.content, content_type: body.content_type,
+        uploader_reason: typeof body.uploader_reason === "string" ? body.uploader_reason.slice(0, 1000) : undefined,
+      });
+      return Response.json(a);
+    } catch (e) {
+      if (e instanceof CredibilityGateError) return Response.json({ error: "credibility_gate", detail: e.message }, { status: 422 });
+      return Response.json({ error: "score_failed" }, { status: 500 });
     } finally { c.release(); }
   }
 

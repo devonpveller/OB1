@@ -29,7 +29,7 @@ WITH t AS (
         AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.import_jobs') AND conname = 'import_jobs_batch_landing_check')
     UNION ALL SELECT 'no shared reader reads the private items: no view and no function body mentions the table',
         NOT EXISTS (SELECT 1 FROM pg_views WHERE definition ILIKE '%library_private_items%')
-        AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE prosrc ILIKE '%library_private_items%')
+        AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE prosrc ILIKE '%library_private_items%' AND proname <> 'library_text_matches_other_owner') -- slot 799's one boolean match is the only function allowed to name it
 )
 SELECT (CASE WHEN ok THEN 'ok   ' ELSE 'FAIL ' END) || fact FROM facts
 UNION ALL
