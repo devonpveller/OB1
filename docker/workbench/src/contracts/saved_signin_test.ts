@@ -239,3 +239,30 @@ t("P8 the per-person bound: B at 5000 gets a 409 that says nothing of A; A can s
   assertEquals((await call("A", "GET", S)).json.total, 7);
   await call("A", "DELETE", `${S}/${a.json.id}`);
 });
+
+// V6 integration (rw-hidden-source-reads D1 x rwr-saved, contracts/repo/saved.ts claimViews): the claims of a hidden synthesis are an admin's.
+// A saved claim filed from a SUPPRESSED synthesis (retraction_committed_at set) reads 'unavailable' - no words, topic or private flag - to the
+// saver as a non-admin, and its text to an admin acting as themselves; a claim of an ACTIVE synthesis reads the same as before for both.
+t("P9 V6 D1: a saved claim of a suppressed synthesis reads 'unavailable' to a non-admin saver and its text to an admin; a claim of an active synthesis is unchanged", async () => {
+  const rc = async (id: string) => (await sql<{ rc: boolean }>(`SELECT retraction_committed_at IS NOT NULL AS rc FROM public.sources WHERE id = $1`, [id]))[0]?.rc;
+  assertEquals([await rc(SUPP), await rc(SRC)], [true, false], "precondition: the fixture SUPP is suppressed, SRC is active");
+  const KH = crypto.randomUUID(), KV = crypto.randomUUID();
+  const KHT = `P9 claim filed from a suppressed synthesis ${MARK}`, KVT = `P9 claim filed from an active synthesis ${MARK}`;
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3), ($4, $5, 'sourced', $6)`, [KH, KHT, SUPP, KV, KVT, SRC]);
+  try {
+    for (const who of ["A", "C"]) for (const k of [KH, KV]) assertEquals((await save(who, "claim", k)).status, 201, `${who} saves ${k}`);
+    const listOf = (who: string) => call(who, "GET", `${S}?limit=500`);
+    const viewOf = (r: Res, id: string) => r.json.items.find((x: { item_id: string }) => x.item_id === id)?.view;
+    const a = await listOf("A"), c = await listOf("C");
+    assertEquals(viewOf(a, KH), { state: "unavailable", reason: null, title: null, snippet: null, url: null, topics: [], private: false }, `A (not an admin): ${JSON.stringify(viewOf(a, KH))}`);
+    assert(!a.text.includes(KHT), `A's list quotes the hidden synthesis's claim: ${a.text.slice(0, 300)}`);
+    const ag = await call("A", "GET", `${S}/favourites-by-topic`);
+    assert(!ag.text.includes(KHT), "A's favourites-by-topic quotes it");
+    assertEquals([viewOf(a, KV)?.state, viewOf(a, KV)?.title], ["active", KVT], "A: the active synthesis's claim is unchanged (the control)");
+    assertEquals([viewOf(c, KH)?.state, viewOf(c, KH)?.title], ["active", KHT], "C (an admin, as themselves): reads the hidden synthesis's claim");
+    assertEquals([viewOf(c, KV)?.state, viewOf(c, KV)?.title], ["active", KVT], "C: the active synthesis's claim is unchanged");
+  } finally {
+    await sql(`DELETE FROM public.saved_items WHERE item_id = ANY($1::uuid[])`, [[KH, KV]]);
+    await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [[KH, KV]]);
+  }
+});
