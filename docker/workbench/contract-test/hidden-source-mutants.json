@@ -899,18 +899,48 @@
     "edits": [
       {
         "file": "contracts/repo/sources.ts",
-        "find": "CASE WHEN NOT $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc",
-        "replace": "CASE WHEN FALSE AND $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc"
+        "find": "NOT $4::boolean AND ${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL",
+        "replace": "FALSE AND ${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL"
       }
     ]
   },
   {
-    "name": "M87 D1 round 8: the corroboration line match is case- and padding-sensitive",
+    "name": "M87 D1 round 9: the corroboration blank keyed back to exact text (the round 8 join)",
     "edits": [
       {
         "file": "contracts/repo/sources.ts",
-        "find": "WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text))",
-        "replace": "WHERE hc.text = sc.claim_text"
+        "find": "${CORROBORATION_LINE_OF_HIDDEN(\"sc\")} THEN NULL",
+        "replace": "EXISTS (SELECT 1 FROM public.claims hc WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text)) AND ${CLAIM_OF_HIDDEN_SYNTHESIS(\"hc\")}) THEN NULL"
+      }
+    ]
+  },
+  {
+    "name": "M88 D1 round 9: the corroboration guard ignores the job's provenance",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "WHERE cj.id = ${alias}.job_id",
+        "replace": "WHERE FALSE AND cj.id = ${alias}.job_id"
+      }
+    ]
+  },
+  {
+    "name": "M89 D1 round 9: the text backstop does not normalise white space (NBSP, tab, double space)",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "const NORM = (e: string) => `lower(btrim(regexp_replace(${e}, '[\\\\s\\\\u00a0]+', ' ', 'g')))`;",
+        "replace": "const NORM = (e: string) => `lower(btrim(${e}))`;"
+      }
+    ]
+  },
+  {
+    "name": "M90 D1 round 9: the text backstop has no prefix branch for a line cut at 2000 chars",
+    "edits": [
+      {
+        "file": "contracts/logic/hidden.ts",
+        "find": "OR (length(${NORM(`${alias}.claim_text`)}) >= 1900",
+        "replace": "OR (FALSE AND length(${NORM(`${alias}.claim_text`)}) >= 1900"
       }
     ]
   }

@@ -32,6 +32,28 @@ export const HIDDEN_LIFECYCLES_SQL = `('suppressed', 'unlinked', 'erased')`;
 export const CLAIM_OF_HIDDEN_SYNTHESIS = (alias: string) =>
   `EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = ${alias}.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)`;
 
+// D1 round 9 (attempt 8 FAIL): source_corroborations.claim_text is the synthesis LINE a corroboration was judged on (research-service/entailment.ts
+// citedLines: the whole line, tags and citations removed, whitespace not collapsed, bullets kept, cut to 2000 chars), NOT the claim's text (claim-list.ts
+// cleanClaimText: one segment, collapsed, bullets stripped), so text equality can never be complete. SQL: true for a corroboration row (alias) whose line
+// belongs to a hidden (suppressed or cut loose) synthesis. Keyed on PROVENANCE first - the job that recorded it (sc.job_id): the synthesis that job
+// persisted (result.curator.persist.synthesis_id) is hidden, or a claim the job filed (result.curator.claims.filed) was filed from a hidden synthesis -
+// and, as a fail-closed backstop for a row with no job, on NORMALISED TEXT: a hidden claim's text (lower-cased, all white space incl. NBSP collapsed)
+// lies inside the line, or the line (>= 1900 chars: the 2000-char cut) is a prefix of it.
+const NORM = (e: string) => `lower(btrim(regexp_replace(${e}, '[\\s\\u00a0]+', ' ', 'g')))`;
+export const CORROBORATION_LINE_OF_HIDDEN = (alias: string) =>
+  `(EXISTS (SELECT 1 FROM public.research_jobs cj
+             WHERE cj.id = ${alias}.job_id
+               AND (EXISTS (SELECT 1 FROM public.sources cjs
+                             WHERE cjs.id::text = cj.result -> 'curator' -> 'persist' ->> 'synthesis_id' AND cjs.retraction_committed_at IS NOT NULL)
+                    OR EXISTS (SELECT 1 FROM public.claims cjc
+                                WHERE ${CLAIM_OF_HIDDEN_SYNTHESIS("cjc")}
+                                  AND cjc.id::text IN (SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(cj.result -> 'curator' -> 'claims' -> 'filed') = 'array'
+                                                                                            THEN cj.result -> 'curator' -> 'claims' -> 'filed' ELSE '[]'::jsonb END)))))
+    OR EXISTS (SELECT 1 FROM public.claims cht
+                WHERE ${CLAIM_OF_HIDDEN_SYNTHESIS("cht")} AND length(${NORM("cht.text")}) > 0
+                  AND (position(${NORM("cht.text")} IN ${NORM(`${alias}.claim_text`)}) > 0
+                       OR (length(${NORM(`${alias}.claim_text`)}) >= 1900 AND left(${NORM("cht.text")}, length(${NORM(`${alias}.claim_text`)})) = ${NORM(`${alias}.claim_text`)}))))`;
+
 // What a non-admin reads of a hidden or erased source: the state and the reason, as a state_detail. `reason` for a
 // hidden (suppressed / cut loose) source; reason_type, note for an erased one (the note is the reason's own text).
 export function reducedStateDetail(detail: Record<string, unknown> | undefined | null, lifecycle: string | null | undefined): Record<string, unknown> {

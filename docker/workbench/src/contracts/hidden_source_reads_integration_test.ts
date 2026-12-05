@@ -1130,6 +1130,69 @@ t("D1 round 8: quality() of an active source does not quote, in corroborated_by,
   await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]).catch(() => {});
 });
 
+// ── D1 round 9: the corroboration line is NOT the claim's text (entailment.ts citedLines vs claim-list.ts cleanClaimText) - keyed on provenance ──
+t("D1 round 9: a corroboration whose line is a hidden synthesis's claim in any realistic shape (tab/newline, double space, bullet, plus a second sentence, NBSP, cut at 2000 chars) or that a hidden synthesis's job recorded is blank for every non-admin; the admin and a control read", async () => {
+  const HS = mkPlan("R9HSYN"), HC = mkPlan("R9HCUT"), VS = mkPlan("R9VSYN"), Z = mkPlan("R9ACTZ");
+  const shapes = ["f", "g", "h", "i", "j", "k", "c", "job", "ctl"];
+  const G: Record<string, Planted> = Object.fromEntries(shapes.map((k) => [k, mkPlan(`R9G${k.toUpperCase()}`)]));
+  const ALL = [HS, HC, VS, Z, ...Object.values(G)];
+  for (const p of ALL) await plantSource(p);
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]);
+  const base = `R9CLAIM hidden synthesis claim ${R}`;
+  const long = `R9LONG ${R} ` + "word ".repeat(500);          // 2500 chars: stored as its first 2000
+  const K: Record<string, string> = {};
+  const ins: unknown[] = [];
+  const rows: string[] = [];
+  const addClaim = (key: string, text: string, syn: string) => { const id = uuid(); K[key] = id; ins.push(id, text, syn); rows.push(`($${ins.length - 2}, $${ins.length - 1}, 'sourced', $${ins.length})`); };
+  const baseF = `${base} f`, baseG = `${base} g`, baseH = `${base} h`, baseI = `${base} i`, baseJ = `${base} j`;
+  addClaim("f", baseF, HS.id); addClaim("g", baseG, HS.id); addClaim("h", baseH, HS.id); addClaim("i", baseI, HS.id); addClaim("j", baseJ, HC.id);
+  addClaim("k", long.trim(), HS.id); addClaim("ctl", `R9CLAIM control active ${R}`, VS.id);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ${rows.join(", ")}`, ins);
+  // a job that persisted the suppressed synthesis HS and filed claim K.f; its corroboration line shares NO text with any claim
+  const job = uuid();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, caller, started_at, finished_at) VALUES ($1, 'done', 'workspace', 'r9', $2::jsonb, 'workbench', now(), now())`,
+    [job, JSON.stringify({ curator: { persist: { synthesis_id: HS.id }, claims: { filed: [K.f] } } })]);
+  const lines: Record<string, [string, string | null]> = {
+    f: [`\t${baseF}\n`, null],
+    g: [baseG.replace(" synthesis ", "  synthesis  "), null],
+    h: [`- ${baseH}`, null],
+    i: [`${baseI}. A second sentence the claim list cut away.`, null],
+    j: [`\u00a0${baseJ}\u00a0`, null],
+    k: [long.slice(0, 2000), null],
+    c: [`R9 completely unrelated words ${R}`, job],       // keyed by the job alone (a line that matches no claim text)
+    job: [`R9 another unrelated line ${R}`, job],
+    ctl: [`R9CLAIM control active ${R}`, null],
+  };
+  for (const k of shapes) {
+    await sql(`INSERT INTO public.source_corroborations (from_source_id, to_source_id, strength, amount, claim_text, claim_kind, verdict, model_version, job_id) VALUES ($1, $2, 'weak', 0.1, $3, 'general_theory', 'supports', 'd15 weights v1 paper p1', $4)`,
+      [G[k].id, Z.id, lines[k][0], lines[k][1]]);
+  }
+  await suppress(HS); await suppress(HC);
+  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [HC.id]);
+  const secrets = [baseF, baseG, baseH, baseI, baseJ, long.slice(0, 600), "unrelated words", "another unrelated line"];
+  for (const c of NON_ADMINS) {
+    const q = await ask(c, "GET", `${C}/sources/${Z.id}/quality`);
+    assertEquals(q.status, 200, `${c.name}: ${q.text}`);
+    const rowsOut = q.json.corroborated_by as any[];
+    for (const k of shapes.filter((x) => x !== "ctl")) {
+      const row = rowsOut.find((x) => x.source_id === G[k].id);
+      assert(row, `${c.name}: giver ${k} stays listed`);
+      assertEquals(row.claim, null, `${c.name}: shape ${k} is blank: ${JSON.stringify(row.claim).slice(0, 120)}`);
+    }
+    assertEquals(rowsOut.find((x) => x.source_id === G.ctl.id)?.claim, lines.ctl[0], `${c.name}: the control line is served`);
+    const flat = q.text.toLowerCase().replace(/\s+/g, " ");
+    for (const m of secrets) assert(!flat.includes(m.toLowerCase().replace(/\s+/g, " ")), `${c.name}: quality quotes ${m.slice(0, 40)}`);
+  }
+  const aq = await ask(CALLERS[6], "GET", `${C}/sources/${Z.id}/quality`);
+  const arows = aq.json.corroborated_by as any[];
+  for (const k of shapes) assertEquals(arows.find((x) => x.source_id === G[k].id)?.claim, lines[k][0], `the admin reads line ${k}`);
+  await sql(`DELETE FROM public.source_corroborations WHERE to_source_id = $1`, [Z.id]);
+  await sql(`DELETE FROM public.research_jobs WHERE id = $1`, [job]);
+  await sql(`DELETE FROM public.claims WHERE id = ANY($1::uuid[])`, [Object.values(K)]);
+  await sql(`DELETE FROM public.wiki_pages WHERE slug = ANY($1::text[])`, [ALL.map((p) => OWNER(p.id))]);
+  await sql(`DELETE FROM public.sources WHERE id = ANY($1::uuid[])`, [ALL.map((p) => p.id)]).catch(() => {});
+});
+
 // ── D2 (operator 2026-12-02): a hidden source's removal-time figures are an admin's, as quality() is ──────────────────
 t("D2 scores: a tombstone's fingerprint and confidence, a reopen candidate's confidence and the trail's score_at_removal are not a non-admin's; an admin reads all four", async () => {
   await sql(`UPDATE public.source_tombstones SET confidence = 0.42, fingerprint = $2 WHERE id = $1`, [ERA.tomb, `dfp-${R}`]);

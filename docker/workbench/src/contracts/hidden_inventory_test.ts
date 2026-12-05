@@ -149,13 +149,14 @@ const GUARD = /CLAIM_OF_HIDDEN_SYNTHESIS|seeHidden|seesHiddenSources|source_life
 const CLAIM_GUARDED: Record<string, string> = {
   "contracts/repo/knowledge.ts": "claims list, search, timeline, neighbours contested: CLAIM_OF_HIDDEN_SYNTHESIS",
   "contracts/repo/source_reader.ts": "the reader's claims: CLAIM_OF_HIDDEN_SYNTHESIS (dropped)",
-  "contracts/repo/sources.ts": "quality(): co-grounds / contradicts rows dropped, the corroboration line blanked (source_corroborations.claim_text)",
+  "contracts/repo/sources.ts": "quality(): co-grounds / contradicts rows dropped, the corroboration line blanked by provenance (job) with a normalised-text backstop (CORROBORATION_LINE_OF_HIDDEN)",
   "contracts/repo/ideas.ts": "produced.claims and the context graph: CLAIM_OF_HIDDEN_SYNTHESIS / lifecycle-state form",
   "contracts/repo/lifecycle.ts": "dependence claim_text blanked for a hidden synthesis's claim",
   "contracts/repo/research_runs.ts": "reused-claim text: CLAIM_OF_HIDDEN_SYNTHESIS",
   "documents/hub.ts": "contested_claims: CLAIM_OF_HIDDEN_SYNTHESIS",
 };
 const CLAIM_NOT_TEXT: Record<string, string> = {
+  "contracts/logic/hidden.ts": "the predicates themselves (CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN): existence tests, no text returned",
   "contracts/logic/dependence.ts": "pure aggregation of the rows lifecycle.ts already blanked",
   "contracts/logic/source_reader.ts": "pure placement of claims the repo already filtered",
   "contracts/repo/cleanup.ts": "counts of dependence kinds only",
@@ -173,6 +174,18 @@ const CLAIM_NOT_TEXT: Record<string, string> = {
   "documents/seed.ts": "the owner's own idea's produced claims (already filtered in ideas.ts)",
 };
 
+function walk2(rootPath: string): string[] {
+  const out: string[] = [];
+  const rec = (d: string) => {
+    for (const e of Deno.readDirSync(d)) {
+      if (e.isDirectory) { if (e.name !== "generated" && e.name !== "node_modules") rec(d + e.name + "/"); }
+      else if (e.name.endsWith(".ts") && !e.name.endsWith("_test.ts") && !e.name.endsWith("_fixtures.ts") && e.name !== "examples.ts") out.push(d + e.name);
+    }
+  };
+  rec(rootPath);
+  return out;
+}
+
 Deno.test("every file that stores or reads claim text is in the claim-text inventory, and a GUARDED file carries the hidden-synthesis predicate", async () => {
   const root = new URL("../", import.meta.url);
   const rootPath = decodeURIComponent(root.pathname).replace(/^\/([A-Za-z]:)/, "$1");
@@ -187,7 +200,16 @@ Deno.test("every file that stores or reads claim text is in the claim-text inven
   for (const f of Object.keys(CLAIM_GUARDED)) {
     assert(GUARD.test(await Deno.readTextFile(rootPath + f)), `${f} is listed as guarded (${CLAIM_GUARDED[f]}) but carries no hidden-synthesis predicate or seeHidden flag`);
   }
-  // the one COPY of claim text in a table of its own: quality() must name the guard where it reads it
-  const q = await Deno.readTextFile(rootPath + "contracts/repo/sources.ts");
-  assert(/source_corroborations sc[\s\S]{0,400}/.test(q) && /hc\.text\)\) = lower\(btrim\(sc\.claim_text\)\) AND \$\{CLAIM_OF_HIDDEN_SYNTHESIS\("hc"\)\}/.test(q), "quality() reads source_corroborations.claim_text without the hidden-synthesis guard");
+  // the one COPY of claim text in a table of its own (source_corroborations.claim_text): every read of the table that is not a count must carry
+  // the provenance guard (CORROBORATION_LINE_OF_HIDDEN, logic/hidden.ts). Per-read, not per-file: a second read of the table in sources.ts
+  // raises the first count above the second and fails. ideas.ts reads givers and amount only (no claim_text).
+  for (const f of walk2(rootPath)) {
+    const text = await Deno.readTextFile(f);
+    if (f.endsWith("contracts/logic/hidden.ts") || f.endsWith("contracts/repo/ideas.ts")) continue;
+    const reads = (text.match(/FROM public\.source_corroborations/g) ?? []).length;
+    const guards = (text.match(/\$\{CORROBORATION_LINE_OF_HIDDEN\(/g) ?? []).length;
+    assertEquals(guards, reads, `${f}: ${reads} read(s) of source_corroborations, ${guards} carrying CORROBORATION_LINE_OF_HIDDEN`);
+  }
+  const ideas = await Deno.readTextFile(rootPath + "contracts/repo/ideas.ts");
+  assert(!/sc\.claim_text/.test(ideas), "ideas.ts must not read source_corroborations.claim_text (counts only)");
 });

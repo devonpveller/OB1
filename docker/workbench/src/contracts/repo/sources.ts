@@ -9,7 +9,7 @@ import { safeReasonText, safeSignals } from "../logic/scholarly_reason.ts";
 import type { RegistryReader } from "../registry.ts";
 import { FOREIGN_IDEA, type Viewer } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
-import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN, isHiddenLifecycle, reduceIfHidden, reduceReference, reducedStateDetail, seesHiddenSources } from "../logic/hidden.ts";
 
 export interface SourceRow {
   id: string;
@@ -376,8 +376,7 @@ export async function quality(db: Db, reg: RegistryReader, id: string, f: Metada
             CASE sc.strength WHEN 'strong' THEN 'strong corroboration (entailment ' || sc.verdict || ')'
                              ELSE 'weak corroboration (entailment ' || sc.verdict || ')' END AS relation,
             sc.amount::float AS amount,
-            CASE WHEN NOT $4::boolean AND EXISTS (SELECT 1 FROM public.claims hc  -- D1 (round 8): the LINE a corroboration was judged on is the text of a claim; blank when that claim was filed from a hidden synthesis (the giver row and its amount stay: they feed the score)
-                               WHERE lower(btrim(hc.text)) = lower(btrim(sc.claim_text)) AND ${CLAIM_OF_HIDDEN_SYNTHESIS("hc")}) THEN NULL
+            CASE WHEN NOT $4::boolean AND ${CORROBORATION_LINE_OF_HIDDEN("sc")} THEN NULL  -- D1 (rounds 8-9): see CORROBORATION_LINE_OF_HIDDEN; the giver row and its amount stay (they feed the score)
                  WHEN $2::jsonb IS NULL THEN sc.claim_text
                  WHEN EXISTS (SELECT 1 FROM public.claims lc
                                WHERE btrim(lc.text) = btrim(sc.claim_text) AND lc.status = 'active'
