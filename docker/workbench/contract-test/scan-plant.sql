@@ -6,6 +6,9 @@
 BEGIN;
 CREATE FUNCTION pg_temp.onehot(k int) RETURNS vector LANGUAGE sql AS
 $$ SELECT array_agg(CASE WHEN g = k THEN 1.0::real ELSE 0.0::real END ORDER BY g)::vector FROM generate_series(1, 1024) g $$;
+-- a one-hot vector at (1-based) position k with a tiny, distinct nudge at 100 + j: near-identical, never identical (HNSW answers badly over ties)
+CREATE FUNCTION pg_temp.near(k int, j int) RETURNS vector LANGUAGE sql AS
+$$ SELECT array_agg(CASE WHEN g = k THEN 1.0::real WHEN g = 100 + j THEN 0.01::real ELSE 0.0::real END ORDER BY g)::vector FROM generate_series(1, 1024) g $$;
 CREATE FUNCTION pg_temp.u(n int) RETURNS uuid LANGUAGE sql AS $$ SELECT ('5ca00000-0000-4000-8000-' || lpad(to_hex(n), 12, '0'))::uuid $$;
 CREATE FUNCTION pg_temp.ago(d int) RETURNS timestamptz LANGUAGE sql AS $$ SELECT now() - make_interval(days => d) $$;
 
@@ -48,20 +51,20 @@ UPDATE public.sources SET retraction_committed_at = now(), retracted_at = now(),
 
 -- ── claims ───────────────────────────────────────────────────────────────────────────────────────
 INSERT INTO public.claims (id, text, embedding, created_at) VALUES
-  (pg_temp.u(21), 'Spring tides are highest near the new and full moon.', pg_temp.onehot(5), pg_temp.ago(10)),     -- pair 21/22: close, share source 13
-  (pg_temp.u(22), 'The highest tides come at new moon and at full moon.', pg_temp.onehot(5), pg_temp.ago(10)),
-  (pg_temp.u(23), 'Neap tides are the smallest of the month.', pg_temp.onehot(6), pg_temp.ago(10)),                 -- far from 21 (orthogonal): no pair
-  (pg_temp.u(24), 'Tidal range grows when the sun and moon line up.', pg_temp.onehot(5), pg_temp.ago(10)),         -- close to 21 but cites NO shared source with it: see below
+  (pg_temp.u(21), 'Spring tides are highest near the new and full moon.', pg_temp.near(5, 1), pg_temp.ago(10)),     -- pair 21/22: close, share source 13
+  (pg_temp.u(22), 'The highest tides come at new moon and at full moon.', pg_temp.near(5, 2), pg_temp.ago(10)),
+  (pg_temp.u(23), 'Neap tides are the smallest of the month.', (SELECT array_agg(CASE WHEN g = 5 THEN 0.8::real WHEN g = 6 THEN 0.6::real ELSE 0.0::real END ORDER BY g)::vector FROM generate_series(1, 1024) g), pg_temp.ago(10)),                 -- cosine distance 0.2 from 21: over the 0.08 threshold, so no pair (the nearest third neighbour of 21, so a loose threshold would propose it)
+  (pg_temp.u(24), 'Tidal range grows when the sun and moon line up.', pg_temp.near(5, 4), pg_temp.ago(10)),         -- close to 21 but cites NO shared source with it: see below
   (pg_temp.u(25), 'A claim with no stored vector: the nearest probe of the moon''s pull.', NULL, pg_temp.ago(10)),  -- embedded in memory, near 26
-  (pg_temp.u(26), 'The moon pulls hardest at the nearest probe of its orbit.', pg_temp.onehot(7), pg_temp.ago(10)),
+  (pg_temp.u(26), 'The moon pulls hardest at the nearest probe of its orbit.', pg_temp.near(8, 26), pg_temp.ago(10)),
   (pg_temp.u(27), 'Kilns for stoneware are fired near 1260 degrees.', pg_temp.onehot(9), pg_temp.ago(10)),           -- the "used source" claim
-  (pg_temp.u(28), 'A private-report claim of A: highest tides at new and full moon.', pg_temp.onehot(5), pg_temp.ago(10)),  -- A's private claim, close to 21
+  (pg_temp.u(28), 'A private-report claim of A: highest tides at new and full moon.', pg_temp.near(5, 8), pg_temp.ago(10)),  -- A's private claim, close to 21
   (pg_temp.u(29), 'B''s private-report claim about desert irrigation.', pg_temp.onehot(11), pg_temp.ago(10)),
   -- the nightly person's (lab-scan-n-0001) own private claim: only the NIGHTLY job's identity is D2-eligible (a header identity is never), so it is the one that sees it
-  (pg_temp.u(30), 'NMARKER the nightly person''s private claim: tides peak at new moon and full moon.', pg_temp.onehot(5), pg_temp.ago(10));
+  (pg_temp.u(30), 'NMARKER the nightly person''s private claim: tides peak at new moon and full moon.', pg_temp.near(5, 30), pg_temp.ago(10));
 -- filed from a HIDDEN synthesis (17): hidden with it, so never a subject, though it is close to 21 and shares source 13
 INSERT INTO public.claims (id, text, synthesis_id, embedding, created_at) VALUES
-  (pg_temp.u(31), 'HIDDENCLAIM tides are highest at new moon and at full moon.', pg_temp.u(17), pg_temp.onehot(5), pg_temp.ago(10));
+  (pg_temp.u(31), 'HIDDENCLAIM tides are highest at new moon and at full moon.', pg_temp.u(17), pg_temp.near(5, 31), pg_temp.ago(10));
 INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES
   (pg_temp.u(31), pg_temp.u(13), 'states'),
   (pg_temp.u(21), pg_temp.u(13), 'states'), (pg_temp.u(22), pg_temp.u(13), 'corroborates'),

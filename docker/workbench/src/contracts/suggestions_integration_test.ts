@@ -107,8 +107,14 @@ t("K1: a fixture for each kind produces exactly one suggestion; the controls pro
   assertEquals(Object.keys(s.json).sort(), ["created", "kept", "resolved", "scanned_at", "skipped", "watching"]);
   const l = await list(A);
   assertEquals(l.status, 200, l.text);
+  const diag = async () => JSON.stringify({
+    claimKeys: (l.json.suggestions ?? []).filter((x: { kind: string }) => x.kind === "near_duplicate_claim").map((x: { key: string }) => x.key),
+    claims: await sql(`SELECT right(id::text, 2) AS id, status, embedding IS NULL AS noemb, synthesis_id IS NOT NULL AS syn FROM public.claims WHERE id::text LIKE '5ca00000-%' ORDER BY id`),
+    summary: s.json,
+  });
   for (const [kind, key] of WANT) {
     const hit = l.by(key);
+    if (hit.length !== 1) throw new Error(`${key}: ${hit.length} in the list; ${await diag()}`);
     assertEquals(hit.length, 1, `${key}: exactly one suggestion in the list (${hit.length})`);
     assertEquals(hit[0].kind, kind);
     assertEquals(hit[0].state, "open");
@@ -202,6 +208,10 @@ t("K5: private material is its owner's alone: A's and B's 'only me' items, a pri
   for (const needle of ["AMARKER", A, "desert"]) assert(!bs.text.includes(needle));
   // nobody but the owner reads A's suggestion by id: B gets the same 404 as for an id that never existed
   const aid = ga.id as string;
+  // an all-shared row (its subjects stay live for B): the by-id read must still be the owner's alone, whatever the subjects
+  const sharedId = a.by(`orphan:${U(5)}`)[0].id as string;
+  assertEquals((await call(B, "GET", `${P}/suggestions/${sharedId}`)).status, 404, "B is refused A's all-shared suggestion by id");
+  assertEquals((await call(A, "GET", `${P}/suggestions/${sharedId}`)).status, 200);
   const other = await call(B, "GET", `${P}/suggestions/${aid}`);
   const missing = await call(B, "GET", `${P}/suggestions/5ca0dead-0000-4000-8000-000000000001`);
   const junk = await call(B, "GET", `${P}/suggestions/not-an-id`);
@@ -211,11 +221,15 @@ t("K5: private material is its owner's alone: A's and B's 'only me' items, a pri
   assertEquals((await call(A, "GET", `${P}/suggestions/${aid}`)).status, 200);
 });
 
-t("K5b: the nightly person's own private claim is proposed to that person by the nightly job and to nobody else", async () => {
-  const n = await list(NIGHT);
-  const pair = n.json.suggestions.filter((s: { kind: string; has_private: boolean }) => s.kind === "near_duplicate_claim" && s.has_private);
-  assert(pair.length >= 1, "the nightly job proposed a near-duplicate that includes N's private claim");
-  assert(pair.every((s: { subjects: { id: string }[] }) => s.subjects.some((x) => x.id === U(30))));
+t("K5b: the nightly person's own private claim is proposed to that person by the nightly job and to nobody else; read back, it is served only to an identity that may see it", async () => {
+  // the nightly job acts as the person's default identity, the one identity that is the private-claim subject here (a header identity never is)
+  const rows = await sql<{ owner_sub: string; has_private: boolean; subjects: { id: string }[] }>(
+    `SELECT owner_sub, has_private, subjects FROM public.cleanup_suggestions WHERE kind = 'near_duplicate_claim' AND state = 'open' AND subjects::text LIKE $1`, [`%${U(30)}%`]);
+  assert(rows.length >= 1, "the nightly job proposed a near-duplicate that includes N's private claim");
+  assert(rows.every((r) => r.owner_sub === NIGHT && r.has_private), `only N holds a suggestion about N's private claim (${JSON.stringify(rows.map((r) => r.owner_sub))})`);
+  // the same rows, read over HTTP by a header identity (never the private-claim subject): the claim is not visible to it, so the row is not served - fail closed
+  const viaHeader = await list(NIGHT);
+  assert(!viaHeader.text.includes(U(30)) && !viaHeader.text.includes("NMARKER"), "a caller that is not the private-claim subject is not served the stored row");
   for (const who of [A, B]) {
     const l = await list(who);
     assert(!l.text.includes(U(30)) && !l.text.includes("NMARKER"), `${who} never reads N's private claim`);

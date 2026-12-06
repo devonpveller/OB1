@@ -186,9 +186,7 @@ $labMutants = @{}
 foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'cleanup-scan-mutants.txt'))) {
   if ($ln -match '^lab-') {
     $c = $ln -split "`t"
-    $labMutants[$c[0]] = @{ file = $c[1]; from = $c[2].Replace('
-', "`n"); to = $c[3].Replace('
-', "`n") }
+    $labMutants[$c[0]] = @{ file = $c[1]; from = $c[2].Replace('\n', "`n"); to = $c[3].Replace('\n', "`n") }
   }
 }
 $mutFile = $null

@@ -51,7 +51,7 @@ export const SGX = {
     preview: { text: "A page", keeper: S1, why: ["same_address"], total: 2 },
     dependence: { counts: {}, blocking: 0, severable: 0, total: 0 }, evidence: { why: ["same_address"] }, first_seen_at: T, last_seen_at: T,
   },
-  suggestions: { suggestions: [] as unknown[], total: 1, by_kind: { duplicate_source: 1 } },
+  suggestions: { suggestions: [] as unknown[], total: 1, by_kind: {} as Record<string, number> },
   scan: { scanned_at: T, created: { duplicate_source: 1 }, kept: 0, resolved: 0, watching: 0, skipped: ["gate_unavailable"] },
 };
 SGX.suggestions.suggestions.push(SGX.suggestion);

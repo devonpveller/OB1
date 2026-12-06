@@ -20955,9 +20955,7 @@
                     }
                   ],
                   "total": 1,
-                  "by_kind": {
-                    "duplicate_source": 1
-                  }
+                  "by_kind": {}
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Suggestions"
