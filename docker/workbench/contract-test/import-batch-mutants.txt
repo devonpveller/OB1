@@ -41,8 +41,8 @@ fs-unavailable-pass	src/batch/file_score.ts	if (!a.available || !fin(a.value)	if
 fs-nonfinite-pass	src/batch/file_score.ts	!fin(a.value) || !fin(a.floor) ||	!fin(a.floor) ||	file_score_test: fileVerdict (NaN); fail closed
 fs-version-unknown	src/batch/file_score.ts	 || !KNOWN_FILE_SCORE_VERSION.test(a.version)		file_score_test: fileVerdict (unknown version)
 fs-scorer-error-pass	src/batch/runner.ts	available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none",\n  })));\n  if (v.kind	available: true, value: 1, floor: 0, version: "file-score v1.1", screen: "clean", signals: [], reason_judged: "none",\n  })));\n  if (v.kind	file_score_test: fail closed (rejects)
-fs-match-skipped	src/batch/runner.ts	 || await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)		file_score_test: a file whose text another person holds
-fs-match-tell	src/batch/runner.ts	if (v.kind === "kept_private" || await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) {	if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) { return { admit: false, keep: false, reason: "someone else has this" }; }\n  if (v.kind === "kept_private") {	file_score_test: the same answer as under the floor; lab F5
+fs-match-skipped	src/batch/runner.ts	if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return checks;		file_score_test: a file whose text another person holds
+fs-match-tell	src/batch/runner.ts	if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return checks;	if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return { admit: false, keep: false, reason: "someone else has this" };	file_score_test: the same answer as under the floor; lab F5
 fs-match-wrong-owner	src/batch/runner.ts	c.owner_sub ?? "", c.content)	"", c.content)	file_score_test: the check names the uploader
 fs-extractor-empty-admitted	src/batch/runner.ts	if (!ex?.markdown?.trim()) return void await fail(db, jobId, FAIL.unreadable);		file_score_test: an extractor-empty file; batch_test: a file, an unreadable one fails alone
 fs-decision-hidden	src/batch/repo.ts	      decision: decisionOf(r),	      decision: null,	file_score_test: rescore returns the decision; lab F1, F2
@@ -68,3 +68,21 @@ lab-fs-match-own	init-file-score.sql	WHERE p.owner_sub <> p_owner AND	WHERE p.ow
 lab-fs-decision-shape	init-file-score.sql	AND rescored BETWEEN 0 AND 3	AND rescored >= 0	lab F8: more than 3 tries accepted
 lab-fs-held-skipped	init-file-score.sql	OR EXISTS (SELECT 1 FROM public.held_sources h	OR FALSE AND EXISTS (SELECT 1 FROM public.held_sources h	lab F5: B's held source does not match
 lab-fs-norm-hash	init-file-score.sql	regexp_replace(lower(COALESCE(p_text, '')), '[^[:alnum:]]+', '', 'g')	COALESCE(p_text, '')	lab F5: the norm hash is not normalised (held plant differs only by spacing/case)
+fs-screen-flag-refused	src/batch/runner.ts	  if (v.kind === "screen_failed") return checks;	  if (v.kind === "screen_failed") return { admit: false, keep: false, reason: FAIL.screen };	file_score_test: a flagged file answers as a match
+fs-match-records-score	src/batch/runner.ts	  if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return checks;
+  return { admit: true	  if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return { admit: false, keep: true, reason: DECISION_TEXT.kept_private, record: { decision: "kept_private", reason_code: "kept_private", ...base } };
+  return { admit: true	file_score_test: a match answers exactly as a flagged file (no score written)
+t-screen-missing-is-clean	src/batch/file_score.ts	screen: typeof d.screen === "string" ? d.screen : "error"	screen: typeof d.screen === "string" ? d.screen : "clean"	file_score_test: httpFileScorer (no screen)
+t-available-undefined-passes	src/batch/file_score.ts	available: d.available === true,	available: d.available !== false,	file_score_test: httpFileScorer (no available)
+t-version-v0	src/batch/file_score.ts	/^file-score v[1-9][0-9]*\.[1-9][0-9]*$/	/^file-score v[0-9]+\.[0-9]+$/	file_score_test: fileVerdict (v0)
+t-promote-no-tx-guard	src/batch/repo.ts	        WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,	        WHERE id = $1::uuid RETURNING id`,	file_score_test: rescore (a promotion that loses the race)
+t-promote-ignores-lost-race	src/batch/repo.ts	    if (!won) return false;
+		file_score_test: rescore (a promotion that loses the race)
+rs-reason-uplift-uncapped	rs/file-score.ts	value = r3(Math.min(1, value + terms.reasonUplift));	value = r3(value + terms.reasonUplift);	file-score.test: factors (the uplift is capped at 1)
+rs-type-unknown-full	rs/file-score.ts	terms.typeFactors[contentType] ?? 0;	terms.typeFactors[contentType] ?? 1;	file-score.test: factors (an unknown type counts nothing)
+rs-hidden-not-stripped-factors	rs/file-score.ts	  const clean = stripHidden(text);	  const clean = text;	file-score.test: factors (hidden characters are not readable text)
+rs-screen-not-whole	rs/file-score.ts	{ whole: true, strict: true }); // the WHOLE text	{ strict: true }); // the WHOLE text	file-score.test: screen (an attack in the middle)
+rs-screen-not-strict	rs/file-score.ts	{ whole: true, strict: true }); // the WHOLE text	{ whole: true }); // the WHOLE text	file-score.test: screen, files (an unparseable reply)
+rs-judge-loose	rs/file-score.ts	judged = tok === "SUPPORTED" ?	judged = tok.includes("SUPPORTED") && tok !== "NOT_SUPPORTED" ?	file-score.test: reason judge (exact token)
+rs-windows-uncapped	rs/injection.ts	if (windows.length > MAX_WINDOWS) return { injected: false, reason: "detect-error" };		file-score.test: a text too long to screen in full
+lab-fs-checks-differ	src/batch/runner.ts	  if (v.kind === "screen_failed") return checks;	  if (v.kind === "screen_failed") return { admit: false, keep: true, reason: DECISION_TEXT.kept_checks, record: { decision: "kept_private", reason_code: "kept_checks", value: 0, floor: null, version: null, factors: [] } };	lab F5: a match differs from a flagged file by its score

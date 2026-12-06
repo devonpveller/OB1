@@ -50,24 +50,75 @@ export interface InjectionVerdict { injected: boolean; reason: string; }
  * hides at the edges). Fails OPEN — the INJECTION_GUARD still hardens the
  * synthesis — so a model blip never drops a legit source.
  */
-export async function detectInjection(deps: Deps, page: Page): Promise<InjectionVerdict> {
-  const sample = stripHidden(page.content);
-  if (sample.trim().length < 20) return { injected: false, reason: "too-short" };
-  const head = sample.slice(0, 4000);
-  const tail = sample.length > 5200 ? `\n…\n${sample.slice(-1200)}` : "";
-  let raw: string;
-  try {
-    raw = await deps.chat(DETECT_SYS, `URL: ${page.url}\nTITLE: ${page.title}\n\nCONTENT:\n${head}${tail}`, { nothink: true });
-  } catch {
-    // Reached on a fatal answer, or once the model is LATCHED down (llm.ts; the
-    // job layer then pauses the job, so an unscreened page is never filed). A
-    // blip is retried inside chat() like any call - never skipped after one try.
-    return { injected: false, reason: "detect-error" }; // fail-open (guard still applies)
+export interface DetectOptions {
+  /** rw-import-file-score: screen the WHOLE text, in overlapping windows (a file lane: an attack hidden in the middle of a long file is
+   *  found). A text over `maxWindows` windows cannot be screened in full and is not clean (reason `detect-error`). */
+  whole?: boolean;
+  /** rw-import-file-score: the classifier's reply must be exactly INJECTION or CLEAN (case, spaces and a trailing full stop aside);
+   *  anything else is `detect-error` (not clean). The default lane reads any reply containing INJECTION and not CLEAN as an attack and
+   *  everything else as clean, as it always did. */
+  strict?: boolean;
+}
+export const WINDOW_CHARS = 6000;
+export const WINDOW_OVERLAP = 600;
+export const MAX_WINDOWS = 120;
+
+const verdictOf = (raw: string, strict: boolean): "injection" | "clean" | "unparseable" => {
+  if (strict) {
+    const t = (raw || "").trim().replace(/[.!\s]+$/g, "").toUpperCase();
+    return t === "INJECTION" ? "injection" : t === "CLEAN" ? "clean" : "unparseable";
   }
   const v = (raw || "").toUpperCase();
-  const inj = v.includes("INJECTION");
-  const clean = v.includes("CLEAN");
-  if (inj && !clean) return { injected: true, reason: "classified" };
+  return v.includes("INJECTION") && !v.includes("CLEAN") ? "injection" : "clean";
+};
+
+/**
+ * One classify (nothink). Samples head + tail (injection usually hijacks early or
+ * hides at the edges). Fails OPEN — the INJECTION_GUARD still hardens the
+ * synthesis — so a model blip never drops a legit source.
+ * With `opts.whole` every window of the text is classified; with `opts.strict` a reply that is not exactly one of the two words is an
+ * error (see DetectOptions). Both default off: the research lane is unchanged.
+ */
+export async function detectInjection(deps: Deps, page: Page, opts: DetectOptions = {}): Promise<InjectionVerdict> {
+  const sample = stripHidden(page.content);
+  if (sample.trim().length < 20) return { injected: false, reason: "too-short" };
+  const strict = opts.strict === true;
+  let windows: string[];
+  if (opts.whole) {
+    windows = [];
+    for (let at = 0; at < sample.length; at += WINDOW_CHARS - WINDOW_OVERLAP) {
+      windows.push(sample.slice(at, at + WINDOW_CHARS));
+      if (at + WINDOW_CHARS >= sample.length) break;
+    }
+    if (windows.length > MAX_WINDOWS) return { injected: false, reason: "detect-error" };
+  } else {
+    const head = sample.slice(0, 4000);
+    const tail = sample.length > 5200 ? `
+…
+${sample.slice(-1200)}` : "";
+    windows = [`${head}${tail}`];
+  }
+  let errored = false;
+  for (const w of windows) {
+    let raw: string;
+    try {
+      raw = await deps.chat(DETECT_SYS, `URL: ${page.url}
+TITLE: ${page.title}
+
+CONTENT:
+${w}`, { nothink: true });
+    } catch {
+      // Reached on a fatal answer, or once the model is LATCHED down (llm.ts; the
+      // job layer then pauses the job, so an unscreened page is never filed). A
+      // blip is retried inside chat() like any call - never skipped after one try.
+      errored = true; // fail-open in the default lane (guard still applies); the file lane counts it as not clean
+      continue;
+    }
+    const v = verdictOf(raw, strict);
+    if (v === "injection") return { injected: true, reason: "classified" };
+    if (v === "unparseable") errored = true;
+  }
+  if (errored) return { injected: false, reason: "detect-error" };
   return { injected: false, reason: "clean" };
 }
 

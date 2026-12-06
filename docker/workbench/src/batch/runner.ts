@@ -96,13 +96,18 @@ export async function everyoneGate(
   const v = fileVerdict(await deps.fileScorer.score({ title: c.title, content: c.content, content_type: c.content_type }).catch(() => ({
     available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none",
   })));
-  if (v.kind === "screen_failed") return { admit: false, keep: false, reason: FAIL.screen };
   if (v.kind === "not_scored") return { admit: false, keep: false, reason: FAIL.notScored };
+  // a file the safety screen flagged, and a file whose text another person holds privately, get ONE answer: kept as Only me, the same
+  // generic sentence, and NO score, floor or factors written (a cleared score beside "kept" would tell which one it was)
+  const checks: EveryoneDecision = {
+    admit: false, keep: true, reason: DECISION_TEXT.kept_checks,
+    record: { decision: "kept_private", reason_code: "kept_checks", value: null, floor: null, version: null, factors: [] },
+  };
+  if (v.kind === "screen_failed") return checks;
   const base = { value: v.value, floor: v.floor, version: v.version, factors: v.signals };
-  // below the floor, or the same text another person holds privately: the same answer (kept Only me), whichever it was
-  if (v.kind === "kept_private" || await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) {
-    return { admit: false, keep: true, reason: DECISION_TEXT.kept_private, record: { decision: "kept_private", reason_code: "kept_private", ...base } };
-  }
+  // below the floor: kept, with the numbers that explain it (they say nothing about anyone else's text)
+  if (v.kind === "kept_private") return { admit: false, keep: true, reason: DECISION_TEXT.kept_private, record: { decision: "kept_private", reason_code: "kept_private", ...base } };
+  if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return checks;
   return { admit: true, record: { decision: "shared", reason_code: "cleared", ...base } };
 }
 

@@ -153,7 +153,7 @@ export async function scoreFile(deps: Pick<Deps, "chat">, terms: FileScoreTerms,
   if (!stripHidden(input.content).trim()) return off("the file has no readable text");
   // the untrusted-text screen: the research screen itself, a detector error counted as a refusal (fail closed)
   const probe = { url: "", title: input.title, content: input.content } as Parameters<typeof detectInjection>[1];
-  const v = await detectInjection(deps as Deps, probe);
+  const v = await detectInjection(deps as Deps, probe, { whole: true, strict: true }); // the WHOLE text, and a reply that is not exactly CLEAN/INJECTION is not clean
   if (v.injected) return { ...off("its text tries to instruct a reader", "injection"), available: true, value: null, floor: terms.effectiveFloor };
   if (v.reason === "detect-error") return off("the screen for untrusted text could not complete", "error");
   const signals = fileFactors(terms, input.content, input.content_type);
@@ -164,15 +164,17 @@ export async function scoreFile(deps: Pick<Deps, "chat">, terms: FileScoreTerms,
     if (value >= terms.effectiveFloor) judged = "none"; // already clears: the reason changes nothing
     else {
       // the reason is untrusted text too: screened like the file (an attack in it is no reason; an error is not judged)
-      const rv = await detectInjection(deps as Deps, { url: "", title: "reason", content: said } as Parameters<typeof detectInjection>[1]);
+      const rv = await detectInjection(deps as Deps, { url: "", title: "reason", content: said } as Parameters<typeof detectInjection>[1], { whole: true, strict: true });
       if (rv.injected) return { ...off("the reason given tries to instruct a reader", "injection"), available: true, value: null, floor: terms.effectiveFloor };
       judged = "unjudged";
       if (rv.reason !== "detect-error") {
         try {
           const head = stripHidden(input.content).slice(0, 6000);
           const raw = await deps.chat(JUDGE_SYS, `STATEMENT BY THE PERSON:\n${said.slice(0, 1000)}\n\nDOCUMENT TITLE: ${input.title}\n\nDOCUMENT TEXT:\n${head}`, { nothink: true });
-          const up = String(raw ?? "").toUpperCase();
-          judged = up.includes("NOT_SUPPORTED") ? "not_supported" : up.includes("SUPPORTED") ? "supported" : "unjudged";
+          // strict: only the exact token counts (case, spaces and a trailing full stop aside); NOT SUPPORTED, UNSUPPORTED, a sentence or
+          // nothing at all is not a yes
+          const tok = String(raw ?? "").trim().replace(/[.!\s]+$/g, "").toUpperCase();
+          judged = tok === "SUPPORTED" ? "supported" : tok === "NOT_SUPPORTED" ? "not_supported" : "unjudged";
         } catch { judged = "unjudged"; }
       }
       if (judged === "supported") {

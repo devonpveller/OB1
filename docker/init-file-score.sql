@@ -60,7 +60,7 @@ ALTER TABLE public.import_batch_items DROP CONSTRAINT IF EXISTS import_batch_ite
 ALTER TABLE public.import_batch_items ADD CONSTRAINT import_batch_items_decision_check CHECK (
     (decision IS NULL) = (reason_code IS NULL)
     AND (decision IS NULL OR decision IN ('shared', 'kept_private'))
-    AND (reason_code IS NULL OR reason_code IN ('cleared', 'kept_private'))
+    AND (reason_code IS NULL OR reason_code IN ('cleared', 'kept_private', 'kept_checks'))
     AND (uploader_reason IS NULL OR char_length(uploader_reason) <= 1000)
     AND rescored BETWEEN 0 AND 3
     AND (promoted_at IS NULL OR decision = 'shared')

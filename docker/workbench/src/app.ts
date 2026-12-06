@@ -181,8 +181,9 @@ export const uploads = uploadSessions({
 const batchRunDeps = {
   db: cdeps.db, gate: gateClient(), extract: intakeExtract, readPayload, dropPayload, ingest: ingestSource, reg: cdeps.registry, scorer: cdeps.scorer,
   // rw-import-file-score: a file for Everyone is scored by the research service's file-score door (the D15 scorer's address and key); unset = nothing is shared
-  fileScorer: Deno.env.get("RESEARCH_SCORER_URL") && Deno.env.get("RESEARCH_SCORER_KEY")
-    ? httpFileScorer(Deno.env.get("RESEARCH_SCORER_URL")!, Deno.env.get("RESEARCH_SCORER_KEY")!)
+  // (RESEARCH_FILE_SCORER_URL / _KEY override them when a lab points the file score at its own stub; unset = the D15 scorer's)
+  fileScorer: (Deno.env.get("RESEARCH_FILE_SCORER_URL") || Deno.env.get("RESEARCH_SCORER_URL")) && (Deno.env.get("RESEARCH_FILE_SCORER_KEY") || Deno.env.get("RESEARCH_SCORER_KEY"))
+    ? httpFileScorer((Deno.env.get("RESEARCH_FILE_SCORER_URL") || Deno.env.get("RESEARCH_SCORER_URL"))!, (Deno.env.get("RESEARCH_FILE_SCORER_KEY") || Deno.env.get("RESEARCH_SCORER_KEY"))!)
     : unavailableFileScorer,
 };
 export const batchRun = (jobId: string) => runBatchJob(batchRunDeps, jobId);

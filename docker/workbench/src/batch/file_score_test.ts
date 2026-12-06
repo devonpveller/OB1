@@ -62,6 +62,22 @@ Deno.test("httpFileScorer: unreachable, a non-ok answer, no body and a bad shape
   assertEquals(r.signals, [{ term: "readable", label: FACTOR_TEXT.readable, value: 0.5, weight: 0.3 }], "labels are the workbench's fixed sentences; unknown or malformed factors are dropped");
 });
 
+Deno.test("httpFileScorer: an answer with no `screen` is not clean and one with no `available` is not available", async () => {
+  const one = (d: Record<string, unknown>) => httpFileScorer("http://r.test", "k", () => Promise.resolve(Response.json(d))).score({ title: "t", content: "c", content_type: "pdf" });
+  const full = { available: true, value: 0.9, floor: 0.6, version: "file-score v1.1", screen: "clean", signals: [] };
+  assertEquals(fileVerdict(await one(full)).kind, "clear");
+  const noScreen: Record<string, unknown> = { ...full }; delete noScreen.screen;
+  assertEquals(fileVerdict(await one(noScreen)).kind, "not_scored");
+  const noAvail: Record<string, unknown> = { ...full }; delete noAvail.available;
+  assertEquals((await one(noAvail)).available, false);
+  assertEquals(fileVerdict(await one(noAvail)).kind, "not_scored");
+});
+
+Deno.test("fileVerdict: a version the registry cannot have (v0) is not known", () => {
+  for (const v of ["file-score v0.1", "file-score v1.0", "file-score v0.0", "file-score v01.1"]) assertEquals(fileVerdict(ans({ version: v })).kind, "not_scored", v);
+  assertEquals(fileVerdict(ans({ version: "file-score v12.3" })).kind, "clear");
+});
+
 // ── a scripted database ──
 type Call = { sql: string; args: unknown[] };
 function fakeDb(handle: (sql: string, args: unknown[]) => unknown[] | undefined) {
@@ -123,18 +139,29 @@ Deno.test("a file for everyone under the floor is KEPT as Only me, with its scor
   assertEquals(w.privateRows[0][0], "user-a");
 });
 
-Deno.test("a file whose text another person holds privately gets the SAME answer as one under the floor: kept as Only me, one reason code, one sentence", async () => {
-  const under = world("everyone"), matched = world("everyone", { match: true }), nomatch = world("everyone", { match: false });
-  await runBatchJob(deps(under, scorerOf(ans({ value: 0.3 }))).d, "J1");
+Deno.test("a file whose text another person holds privately gets the SAME answer as a file the safety screen flagged: kept as Only me, one generic sentence, NO score, floor or factors", async () => {
+  const flagged = world("everyone"), matched = world("everyone", { match: true }), nomatch = world("everyone", { match: false });
+  const rf = deps(flagged, scorerOf(ans({ value: 0.99, screen: "injection" })));
+  await runBatchJob(rf.d, "J1");
   const rm = deps(matched, scorerOf(ans()));
   await runBatchJob(rm.d, "J1");
   await runBatchJob(deps(nomatch, scorerOf(ans())).d, "J1");
   assertEquals(matched.matchArgs[0], ["user-a", CONTENT], "the check names the uploader and the text; the database answers one boolean");
   assertEquals([matched.status, matched.error, rm.ingested.length], ["done", null, 0], "not shared, not refused, not skipped-and-linked");
-  assertEquals(matched.decisions[0].slice(1, 3), under.decisions[0].slice(1, 3), "the same decision and reason code as under the floor");
-  assertEquals(matched.landed[0].slice(1, 2), under.landed[0].slice(1, 2));
+  assertEquals([flagged.status, flagged.error, rf.ingested.length, flagged.privateRows.length], ["done", null, 0, 1], "a flagged file is kept for its owner too");
+  // the WHOLE record is identical: the code, and no score, floor, version or factors (the cleared score is never written on a match)
+  assertEquals(matched.decisions[0], flagged.decisions[0], "the same decision record, argument for argument");
+  assertEquals(matched.decisions[0].slice(1), ["kept_private", "kept_checks", null, null, null, "[]"]);
+  assertEquals(matched.landed[0].slice(1, 2), flagged.landed[0].slice(1, 2));
   assertEquals(nomatch.landed[0].slice(1), ["shared", "S1"], "a file that matches nothing is shared on its merits");
-  assertEquals(decisionOf({ decision: "kept_private", reason_code: "kept_private", score_value: 0.8, score_floor: 0.6, score_version: "v", factors: [], rescored: 0, promoted_at: null, url_key: null })!.reason, DECISION_TEXT.kept_private);
+  const v = decisionOf({ decision: "kept_private", reason_code: "kept_checks", score_value: null, score_floor: null, score_version: null, factors: [], rescored: 0, promoted_at: null, url_key: null })!;
+  assertEquals([v.reason, v.score, v.floor, v.version, v.factors, v.can_rescore], [DECISION_TEXT.kept_checks, null, null, null, [], false]);
+});
+
+Deno.test("a file under the floor still shows its score and floor (a different, honest decision: the numbers explain it)", async () => {
+  const w = world("everyone");
+  await runBatchJob(deps(w, scorerOf(ans({ value: 0.3 }))).d, "J1");
+  assertEquals(w.decisions[0].slice(1, 5), ["kept_private", "kept_private", 0.3, 0.6]);
 });
 
 Deno.test("fail closed: an unreachable, unavailable, non-finite, floorless, unknown-version or screen-error answer shares and keeps nothing, with ONE fixed reason; the bytes stay for a retry", async () => {
@@ -159,11 +186,12 @@ Deno.test("a database error in the cross-owner check shares nothing (fail closed
   assertEquals([w.status, w.error, r.ingested.length, w.privateRows.length], ["failed", FAIL.failed, 0, 0]);
 });
 
-Deno.test("an attack on a reader is refused (nothing kept, nothing shared) even when its score would clear", async () => {
+Deno.test("an attack on a reader is never shared even when its score would clear: it is kept as Only me with the generic sentence (operator 2026-12-06)", async () => {
   const w = world("everyone");
   const r = deps(w, scorerOf(ans({ value: 0.99, screen: "injection" })));
   await runBatchJob(r.d, "J1");
-  assertEquals([w.status, w.error, r.ingested.length, w.privateRows.length], ["failed", FAIL.screen, 0, 0]);
+  assertEquals([w.status, w.error, r.ingested.length, w.privateRows.length, w.matchArgs.length], ["done", null, 0, 1, 0]);
+  assertEquals(w.decisions[0].slice(1), ["kept_private", "kept_checks", null, null, null, "[]"], "no score is written for a flagged file");
 });
 
 Deno.test("the Only me path is unchanged: no file score, no cross-owner check, no decision record", async () => {
@@ -185,7 +213,7 @@ Deno.test("an extractor-empty file is not scored and not kept", async () => {
 });
 
 // ── the uploader's re-judgement ──
-function serviceFor(o: { found?: boolean; verdict?: FileScoreAnswer | "throw"; match?: boolean; eligible?: boolean; ingest?: boolean } = {}) {
+function serviceFor(o: { found?: boolean; verdict?: FileScoreAnswer | "throw"; match?: boolean; eligible?: boolean; ingest?: boolean; lostRace?: boolean } = {}) {
   const calls: Call[] = [];
   const scored: unknown[] = [];
   const ingested: unknown[] = [];
@@ -196,7 +224,7 @@ function serviceFor(o: { found?: boolean; verdict?: FileScoreAnswer | "throw"; m
     if (/WHERE i\.batch_id = \$1::uuid ORDER BY/.test(sql)) return [{ position: 1, input: "m.pdf", outcome: "job", reason: null, job_id: "J1", job_status: "done", job_error: null, existing_kind: null, existing_id: null, landed_kind: "own_private", landed_id: "P1", decision: "kept_private", reason_code: "kept_private", score_value: 0.4, score_floor: 0.6, score_version: "file-score v1.1", factors: [], rescored: 0, promoted_at: null, url_key: null }];
     if (rescoreSql.test(sql)) return o.eligible === false ? [] : [{ item_id: "I1", job_id: "J1", private_id: "P1", title: "Manual", content: "the manual text", content_type: "pdf" }];
     if (/library_text_matches_other_owner/.test(sql)) return [{ m: o.match === true }];
-    if (/UPDATE public\.import_batch_items SET decision/.test(sql) || /UPDATE public\.import_batch_items SET decision = 'shared'/.test(sql)) return [{ id: "I1" }];
+    if (/UPDATE public\.import_batch_items SET decision/.test(sql) || /UPDATE public\.import_batch_items SET decision = 'shared'/.test(sql)) return o.lostRace ? [] : [{ id: "I1" }];
     return [];
   });
   const svc = importBatchService({
@@ -257,6 +285,15 @@ Deno.test("rescore: a score still under the floor, a screen failure, an unscorab
   }
 });
 
+Deno.test("rescore: a promotion that loses the race (the guarded UPDATE changes nothing) writes nothing else and answers 409", async () => {
+  const s = serviceFor({ verdict: ans({ value: 0.8 }), lostRace: true });
+  assertEquals((await assertRejects(() => s.svc.rescore(A, BID, 1, REASON), BatchRefused)).status, 409);
+  assert(!s.calls.some((c) => /UPDATE public\.library_private_items SET promoted/.test(c.sql)), "no promotion marker on the private row");
+  assert(!s.calls.some((c) => /UPDATE public\.import_jobs SET source_id/.test(c.sql)), "the job is not pointed at the source");
+  const up = s.calls.find((c) => /decision = 'shared'/.test(c.sql))!;
+  assert(/decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < 3/.test(up.sql), "the UPDATE is guarded on state, reason code, marker and tries");
+});
+
 Deno.test("rescore: without a file scorer or an ingest it is not configured (503), and it scores nothing", async () => {
   const f = fakeDb(() => []);
   const svc = importBatchService({ db: f.db, maxFileBytes: 1, insertFileJob: () => Promise.resolve("x"), run: () => {} });
@@ -309,7 +346,7 @@ Deno.test("slot 799: mounted once after 794; the revert undoes what the init add
 
 Deno.test("the file scorer's address is the existing scorer's (no new service, no direct model call)", () => {
   const app = Deno.readTextFileSync(new URL("../app.ts", import.meta.url));
-  assert(/httpFileScorer\(Deno\.env\.get\("RESEARCH_SCORER_URL"\)!, Deno\.env\.get\("RESEARCH_SCORER_KEY"\)!\)/.test(app));
+  assert(/httpFileScorer\(\(Deno\.env\.get\("RESEARCH_FILE_SCORER_URL"\) \|\| Deno\.env\.get\("RESEARCH_SCORER_URL"\)\)!/.test(app), "the file scorer is the D15 scorer's address unless a lab overrides it");
   for (const f of ["file_score.ts", "runner.ts", "service.ts", "repo.ts"]) {
     const src = Deno.readTextFileSync(new URL(f, import.meta.url)).split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l)).join("\n");
     assert(!/llama-cpp|LITELLM|\/v1\/chat|chat\/completions|OPENAI/i.test(src), `${f} calls a model itself`);

@@ -39,7 +39,7 @@ const off = (screen = "error"): FileScoreAnswer => ({ available: false, value: n
 export const unavailableFileScorer: FileScorer = { score: () => Promise.resolve(off()) };
 
 // the versions this workbench knows how to read: "file-score v<registry>.<terms>"
-export const KNOWN_FILE_SCORE_VERSION = /^file-score v[0-9]+\.[0-9]+$/;
+export const KNOWN_FILE_SCORE_VERSION = /^file-score v[1-9][0-9]*\.[1-9][0-9]*$/; // registry and term versions start at 1: a v0 is no version of ours
 const TERMS = new Set<string>(Object.keys(FACTOR_TEXT));
 const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -103,6 +103,9 @@ export function fileVerdict(a: FileScoreAnswer): FileVerdict {
 export const DECISION_TEXT = {
   cleared: "cleared the bar for Everyone, so it is shared",
   kept_private: "kept as Only me: it did not clear the bar for Everyone",
+  // the ONE sentence for a file that is kept after the checks without a score: the safety screen flagged it, or another person holds the same
+  // text privately. The two are not told apart, and no number is written for either (operator 2026-12-06).
+  kept_checks: "kept as Only me: it couldn't be shared after checks",
 } as const;
 export type DecisionCode = keyof typeof DECISION_TEXT;
 export const DECISION_CODES = Object.keys(DECISION_TEXT) as DecisionCode[];

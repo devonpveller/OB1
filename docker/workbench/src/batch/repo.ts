@@ -199,7 +199,7 @@ export function decisionOf(r: DecisionRow): DecisionView | null {
     outcome: r.decision, reason_code: r.reason_code, reason: DECISION_TEXT[r.reason_code],
     score: num(r.score_value), floor: num(r.score_floor), version: r.score_version, factors: r.factors ?? [], rescored: r.rescored,
     // a FILE kept private, not yet promoted, with re-judgements left: its uploader may say why it deserves more
-    can_rescore: r.decision === "kept_private" && r.url_key === null && !r.promoted_at && r.rescored < MAX_RESCORES,
+    can_rescore: r.decision === "kept_private" && r.reason_code === "kept_private" && r.url_key === null && !r.promoted_at && r.rescored < MAX_RESCORES,
   };
 }
 
@@ -317,7 +317,7 @@ export async function rescoreRow(db: Db, sub: string, batchId: string, position:
        FROM public.import_batches b JOIN public.import_batch_items i ON i.batch_id = b.id
        JOIN public.library_private_items p ON p.id = i.landed_id AND p.owner_sub = b.owner_sub
       WHERE b.id = $1::uuid AND b.owner_sub = $2 AND i.position = $3 AND i.url_key IS NULL AND i.landed_kind = 'own_private'
-        AND i.decision = 'kept_private' AND i.promoted_at IS NULL AND i.rescored < ${MAX_RESCORES}`,
+        AND i.decision = 'kept_private' AND i.reason_code = 'kept_private' AND i.promoted_at IS NULL AND i.rescored < ${MAX_RESCORES}`,
     [batchId.toLowerCase(), sub, position],
   ))[0] ?? null;
 }
@@ -327,7 +327,7 @@ export async function recordRescore(db: Db, itemId: string, d: DecisionRecord, s
   return (await db.query(
     `UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', score_value = $2, score_floor = $3, score_version = $4,
             factors = $5::jsonb, screened_at = now(), uploader_reason = $6, rescored = rescored + 1
-      WHERE id = $1::uuid AND decision = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,
+      WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,
     [itemId, d.value, d.floor, d.version, JSON.stringify(d.factors), said],
   )).length > 0;
 }
@@ -339,7 +339,7 @@ export async function promote(db: Db, r: RescoreRow, sourceId: string, d: Decisi
       `UPDATE public.import_batch_items SET decision = 'shared', reason_code = 'cleared', score_value = $2, score_floor = $3, score_version = $4,
               factors = $5::jsonb, screened_at = now(), uploader_reason = $6, rescored = rescored + 1, promoted_at = now(),
               landed_kind = 'shared', landed_id = $7::uuid
-        WHERE id = $1::uuid AND decision = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,
+        WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,
       [r.item_id, d.value, d.floor, d.version, JSON.stringify(d.factors), said, sourceId],
     )).length > 0;
     if (!won) return false;
