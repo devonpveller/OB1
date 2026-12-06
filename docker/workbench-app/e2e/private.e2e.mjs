@@ -70,7 +70,7 @@ ok(log1.length === Math.ceil(want.length / 100) && log1.slice(1).every((x) => /b
 ok((await ev(`document.title`)) === "Library - Research workbench", "the page title is the screen's: " + (await ev(`document.title`)));
 ok((await read("[data-testid=priv-title]"))[0] === "Who can see it: only me", "the heading says 'Who can see it: only me'");
 ok(!(await ev(`!!document.querySelector('select, datalist')`)), "no <select> or <datalist> on the screen");
-const markers = await read("[data-testid=priv-marker]");
+const markers = await read("[data-testid=priv-claims] [data-testid=priv-marker]");
 ok(markers.length === want.length && markers.every((m) => /^(Private: only me|Mixed: my private link)$/.test(m)), "every row carries its private marker");
 ok(await ev(`[...document.querySelectorAll('[data-testid=private-tab] button, [data-testid=private-tab] a')].every(e=>!/\\b(cite|add to|save|share|publish)\\b/i.test(e.textContent))`), "no cite, add, save or share control anywhere in the tab");
 const cc = await ev(`fetch('/workbench/contract/private/claims?limit=1').then(r=>r.headers.get('cache-control'))`);
@@ -111,6 +111,7 @@ await storage("a private source open");
 // ---- 1b. rw-private-sources-list: the moved sources are LISTED (120, newest first), page by page, with no search typed
 const listReady = () => waitFor(`document.querySelector('[data-testid=priv-sources]')?.dataset.state==='ok'`, 30000);
 await stub("/__sources/alice/120", "POST");
+const logMark = (await stub("/__log")).length;
 await openTab(); await listReady();
 const D2 = await db();
 const wantSrc = D2.alice.sources;
@@ -125,9 +126,11 @@ for (let i = 0; i < 6 && (await ev(`!!${T("priv-src-more")}`)); i++) {
 await waitFor(`!document.querySelector('[data-testid=priv-src-more]') && document.querySelector('[data-testid=priv-sources]')?.dataset.state==='ok'`);
 srcRows = await attr("[data-testid=priv-src]", "data-id");
 ok(srcRows.length === 120 && new Set(srcRows).size === 120 && wantSrc.every((x) => srcRows.includes(x)), `Load more reached all 120, each once (${srcRows.length} shown, ${new Set(srcRows).size} distinct), and then stopped offering more`);
-const srcLog = (await stub("/__log")).filter((x) => x.mode === "alice" && /private\/sources\/list/.test(x.url));
-ok(srcLog.length === 3 && !/before=/.test(srcLog[0].url) && srcLog.slice(1).every((x) => /before=/.test(x.url)) && srcLog.every((x) => x.cache === "no-store"), `three list reads, the cursor on the 2nd and 3rd, each no-store (${srcLog.length})`);
-ok(!(await stub("/__log")).some((x) => /private\/sources\?/.test(x.url)), "no search request was made to show the list");
+const srcLog = (await stub("/__log")).slice(logMark).filter((x) => x.mode === "alice" && /private\/sources\/list/.test(x.url));
+ok(srcLog.length === 3 && !/before=/.test(srcLog[0].url) && srcLog.slice(1).every((x) => /before=/.test(x.url)) , `three list reads, the cursor on the 2nd and 3rd (${srcLog.length}; the browser-side no-store is checked on the answer below and by vitest)`);
+ok(!(await stub("/__log")).slice(logMark).some((x) => /private\/sources\?/.test(x.url)), "no search request was made to show the list");
+const cc2 = await ev(`fetch('/workbench/contract/private/sources/list?limit=1').then(r=>r.headers.get('cache-control')+'|'+r.headers.get('etag'))`);
+ok(/^no-store, private\|null$/.test(cc2 || ""), "the list answer reaches the browser as no-store, private with no ETag: " + cc2);
 const srcText = await ev(`document.querySelector('[data-testid=priv-sources]').innerText`);
 ok(!/120/.test(srcText) && !/\d+\s+(sources?|emails?|podcasts?|more|left|remaining)/i.test(srcText), "the section shows no count of sources");
 for (const w of [400, 760, 1440]) { await view(w); await inner("the Only me tab with 120 listed sources"); }

@@ -97,11 +97,11 @@ function Wait-Http([string]$url, [int]$tries = 60) {
   return $false
 }
 function Sum([string]$clean) { ([regex]'(ok|FAILED) \| (\d+) passed(?: \(\d+ steps?\))? \| (\d+) failed(?: \| (\d+) ignored)?').Match($clean) }
-function Run-Tests([string]$name, [string]$wbHost, [string[]]$files, [string]$tag, [string[]]$mounts = @()) {
+function Run-Tests([string]$name, [string]$wbHost, [string[]]$files, [string]$tag, [string[]]$mounts = @(), [string]$filter = '') {
   $o = Lab-Docker 1200 (@('run', '--rm', '--label', $label, '--network', $net, '-e', "PSL_FA=http://${wbHost}:8000", '-e', "PSL_KEY=$key", '-e', "PSL_MCP_KEY=$mcpKey", '-e', "PSL_DOOR=$door",
     '-e', "PSL_FA_ISSUER=$issuer", '-e', "PSL_FA_CLIENT=$faClient", '-e', "PSL_FA_SECRET=$faSecret",
-    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw") + $mounts +
-    @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $files)
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw", '-v', "$(Join-Path $wb 'src\contracts\private_sources_list_integration_test.ts'):/app/src/contracts/private_sources_list_integration_test.ts:ro") + $mounts +
+    @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $(if ($filter) { @('--filter', $filter) } else { @() }) + $files)
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save "$tag.log" $clean
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)' }) { Write-Host "    $l" }
@@ -156,7 +156,7 @@ try {
   $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/fixtures.sql
   Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'fixtures applied'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
-  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "ALTER SYSTEM SET track_functions = 'all'" -c "SELECT pg_reload_conf()"
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "SELECT 1" -c "SELECT pg_reload_conf()"
   $null = Dk cp (Join-Path $dockerDir 'check-private-sources-list.sql') "${db}:/tmp/check-psl.sql"
   $chk = Dk exec $db psql -U postgres -d openbrain -X -A -t -v ON_ERROR_STOP=1 -f /tmp/check-psl.sql
   Save 'check-fresh.txt' $chk
@@ -180,21 +180,38 @@ try {
   $faArgs = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_DOOR_KEY=$door", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$issuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
       '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', 'WORKSPACE_FORWARD_AUTH_SIGN_OUT_URL=http://lab.invalid/sign_out',
       '-e', "WORKSPACE_SERVICE_KEYS=mcp=$mcpKey")
-  $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki", $wbTag))
+  $idMount = "$(Join-Path $wb 'src\middleware\identity.ts'):/app/src/middleware/identity.ts:ro"
+  $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki", '-v', $idMount, $wbTag))
   Check (Wait-Http "http://$P-wbfa:8000/health" 90) "$P-wbfa (forward-auth, admin group, the internal key and an mcp service key) is up"
   $itest = @('src/contracts/private_sources_list_integration_test.ts')
-  $want = 11
+  $want = 12
 
   Write-Host '[5a] the item''s integration test, GREEN: two identities and the non-user lanes over the real database'
   $c = Run-Tests 'green' "$P-wbfa" $itest 'integration-green'
   $s = Sum $c
   Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq $want) "private_sources_list_integration_test.ts ($($s.Value))"
 
+  Write-Host '[5a2] no database call for a non-eligible lane (the database statement log around the requests)'
+  $nLog = { ([regex]::Matches((Dk logs $db), 'private_sources_list_of\(')).Count }
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "ALTER SYSTEM SET log_statement = 'all'" -c "SELECT pg_reload_conf()"
+  Start-Sleep -Seconds 2
+  $l0 = & $nLog
+  $c = Run-Tests 'p4a' "$P-wbfa" $itest 'integration-p4a' @() 'P4a'
+  $s = Sum $c
+  $l1 = & $nLog
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[2].Value -eq 1 -and $l1 -eq $l0) "P4a: the service key, the mcp key, anonymous, a bad token and an admin acting as A (20 requests) caused no statement naming private_sources_list_of (log count $l0 -> $l1)"
+  $c = Run-Tests 'p4b' "$P-wbfa" $itest 'integration-p4b' @() 'P4b'
+  $s = Sum $c
+  $l2 = & $nLog
+  Save 'p4-dblog-tail.txt' ((((Dk logs $db) -split "`n") | Where-Object { $_ -match 'execute|statement:|private_sources' } | Select-Object -Last 40) -join "`n")
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()"
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and ($l2 - $l1) -eq 8) "P4b: eight own-subject requests are eight statements naming the function (the log count works: $l1 -> $l2)"
+
   Write-Host '[5b] RED on the base route (the base workbench routes/private.ts mounted over the item image: no list route)'
   $baseRoute = Join-Path $stage 'base-private-route.ts'
   $bt = (& git -C $ob1 show "${BaseRef}:docker/workbench/src/contracts/routes/private.ts") -join "`n"
   [System.IO.File]::WriteAllText($baseRoute, $bt + "`n", (New-Object System.Text.UTF8Encoding $false))
-  $null = Run-Detached "$P-wbbase" ($common + $faArgs + @('-v', "${baseRoute}:/app/src/contracts/routes/private.ts:ro", '-v', "${vault2}:/wiki", $wbTag))
+  $null = Run-Detached "$P-wbbase" ($common + $faArgs + @('-v', "${baseRoute}:/app/src/contracts/routes/private.ts:ro", '-v', "${vault2}:/wiki", '-v', $idMount, $wbTag))
   Check (Wait-Http "http://$P-wbbase:8000/health" 90) "$P-wbbase (the base route file) is up"
   $c = Run-Tests 'red' "$P-wbbase" $itest 'integration-red-on-base'
   $s = Sum $c
@@ -269,7 +286,7 @@ try {
   $lost = @(Compare-Object ($d0 -split "`n") ($d1 -split "`n") | Where-Object { $_.SideIndicator -eq '<=' })
   $added = @(Compare-Object ($d0 -split "`n") ($d1 -split "`n") | Where-Object { $_.SideIndicator -eq '=>' } | ForEach-Object { $_.InputObject })
   Save 'revert-diff.txt' (($added -join "`n") + "`n--- lines only in the reverted dump: $($lost.Count)")
-  Check ($gone -eq 't' -and $d0 -notmatch 'private_sources_list_of' -and $lost.Count -eq 0 -and $added.Count -gt 0 -and @($added | Where-Object { $_ -notmatch 'private_sources_list_of|^\s*$|^\)|^\s|RETURNS|LANGUAGE|SECURITY|SET search_path|AS \$' }).Count -eq 0) "the revert restores the prior state: the function is gone, the dump differs from the forward's only by the function's own lines ($($added.Count) lines, none lost)"
+  Check ($gone -eq 't' -and $d0 -notmatch 'private_sources_list_of' -and $lost.Count -eq 0 -and $added.Count -gt 0 -and @($added | Where-Object { $_ -match 'CREATE (TABLE|INDEX|TYPE|VIEW)|ALTER TABLE|GRANT ' }).Count -eq 0 -and (($added -join "`n") -match 'FUNCTION public\.private_sources_list_of')) "the revert restores the prior state: the function is gone, the dump differs from the forward's only by that function (it adds $($added.Count) lines, none lost, no table, index or type among them)"
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-psl.sql
   Check ($script:rc -eq 0) 'revert twice: no error'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-psl.sql

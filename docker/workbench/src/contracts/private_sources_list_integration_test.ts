@@ -53,7 +53,7 @@ async function plant(sub: string, n: number, mark: string) {
     await c.queryArray("BEGIN");
     await c.queryArray("SET LOCAL session_replication_role = replica");
     const tmpl = crypto.randomUUID();
-    await c.queryArray(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, 'https://tmpl.invalid/' || $1::text, 't', 'c', 'text/html', 'tmpl.invalid', '{}'::jsonb)`, [tmpl]);
+    await c.queryArray(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1::uuid, 'https://tmpl.invalid/' || $1::uuid::text, 't', 'c', 'text/html', 'tmpl.invalid', '{}'::jsonb)`, [tmpl]);
     await c.queryArray(
       `INSERT INTO public.inlet_private_sources
        SELECT (jsonb_populate_record(NULL::public.inlet_private_sources, to_jsonb(s) || jsonb_build_object(
@@ -87,10 +87,8 @@ async function walk(h: Record<string, string>, extra: string, limit: number) {
   }
   return { seen, pages };
 }
-const calls = async () => Number((await sql<{ c: string }>(`SELECT coalesce(sum(calls), 0)::text AS c FROM pg_stat_user_functions WHERE funcname = 'private_sources_list_of'`))[0].c);
-const flush = () => new Promise((r) => setTimeout(r, 1800));
-
-t("setup: five identities signed in; A has 120 moved sources, B none, C one", async () => {
+async function ensureAs() {
+  if (as.A) return;
   as = {
     A: { "x-brain-key": DOOR, "x-authentik-jwt": await token(A) },
     B: { "x-brain-key": DOOR, "x-authentik-jwt": await token(B) },
@@ -98,6 +96,12 @@ t("setup: five identities signed in; A has 120 moved sources, B none, C one", as
     D: { "x-brain-key": DOOR, "x-authentik-jwt": await token(D) },
     ADM: { "x-brain-key": DOOR, "x-authentik-jwt": await token(ADM, ["research-admins"]) },
   };
+  // a first request makes the person known to the workbench (an impersonation target must exist)
+  for (const u of Object.keys(as)) await req(as[u], "/workbench/auth/me");
+}
+
+t("setup: five identities signed in; A has 120 moved sources, B none, C one", async () => {
+  await ensureAs();
   for (const u of Object.keys(as)) assertEquals((await req(as[u], "/workbench/auth/me")).json.signed_in, true, `${u} signed in`);
   assertEquals((await req(as.ADM, "/workbench/auth/me")).json.admin, true);
   await plant(A, 120, MK_A);
@@ -106,7 +110,6 @@ t("setup: five identities signed in; A has 120 moved sources, B none, C one", as
   assertEquals((await truth(B)).length, 0);
   const ties = (await sql<{ n: number }>(`SELECT (count(*) - count(DISTINCT created_at))::int AS n FROM public.inlet_private_sources WHERE inlet_owner_sub = $1`, [A]))[0].n;
   assert(ties >= 40, `the plant has tied created_at values (${ties} rows share one)`);
-  assertEquals((await sql<{ t: string }>(`SHOW track_functions`))[0].t, "all", "the lab counts function calls (track_functions = all)");
 });
 
 t("L1 A pages the list with the returned cursor: every one of the 120 exactly once, newest first, in the database's own order, for several limits", async () => {
@@ -194,17 +197,23 @@ t("P3 the non-user lanes: a service key, the mcp service key, anonymous and a ba
   }
 });
 
-t("P4 no database call for a non-owner; one for each owner request", async () => {
-  await flush();
-  const c0 = await calls();
-  for (const h of [as.B, as.D, as.ADM]) for (let i = 0; i < 4; i++) await req(h, `${LIST}?kind=email&limit=${i + 1}`);
-  await req({ "x-brain-key": KEY }, LIST); await req({ "x-brain-key": MCP }, LIST); await req({ "x-brain-key": DOOR }, LIST);
-  await flush();
-  const c1 = await calls();
-  assertEquals(c1 - c0, 0, "B, D, a non-owner admin, a service key, the mcp key and anonymous caused no call of private_sources_list_of");
-  for (let i = 0; i < 5; i++) await req(as.A, `${LIST}?limit=2`);
-  await flush();
-  assertEquals((await calls()) - c1, 5, "A's five requests are five calls (the counter works)");
+// P4a / P4b make the requests; the RUNNER counts the database's own statement log around each (log_statement = all): a call of private_sources_list_of
+// is a statement naming it. P4a: none for the lanes below (no call at all). P4b: one per request for a person asking for themselves (the log works).
+t("P4a the service key, the mcp key, anonymous, a bad token and an admin acting as A: the requests that must cause NO database call", async () => {
+  await ensureAs();
+  for (let i = 0; i < 4; i++) {
+    for (const h of [{ "x-brain-key": KEY } as Record<string, string>, { "x-brain-key": MCP }, { "x-brain-key": DOOR }, { "x-brain-key": DOOR, "x-authentik-jwt": (await token(A)).slice(0, -3) + "AAA" }]) {
+      const r = await req(h, `${LIST}?kind=email&limit=${i + 1}`);
+      assert([401, 403].includes(r.status), `${r.status}`);
+    }
+  }
+  assertEquals((await req(as.ADM, "/workbench/auth/impersonate", "POST", { sub: A, reason: "lab check: no database call while acting as A" })).status, 200);
+  try { for (let i = 0; i < 4; i++) assertEquals((await req(as.ADM, `${LIST}?limit=${i + 1}`)).text, EMPTY); } finally { await req(as.ADM, "/workbench/auth/impersonate/end", "POST", {}); }
+});
+
+t("P4b A, B, D and the admin each ask for themselves twice: eight requests, eight calls of the function (what the runner's log count must see)", async () => {
+  await ensureAs();
+  for (const h of [as.A, as.B, as.D, as.ADM]) for (let i = 0; i < 2; i++) assertEquals((await req(h, `${LIST}?limit=2`)).status, 200);
 });
 
 t("P5 C sees only C's one source; A and C never see each other's", async () => {
@@ -238,7 +247,9 @@ t("S1 no leak sideways: A's titles and ids are in no shared read, search, wiki, 
   for (const who of ["A", "B", "ADM"]) {
     for (const p of shared) {
       const r = await req(as[who], p);
-      assert(!r.text.includes(MK_A) && !ids.some((id) => r.text.includes(id)), `${who} ${p}: nothing of A's moved sources (status ${r.status})`);
+      // a search answer echoes its own query (the words the caller typed): that is the caller's text, not a leak
+      const body = r.text.replace(/"(query|q)"\s*:\s*"[^"]*"/g, '""');
+      assert(!body.includes(MK_A) && !ids.some((id) => body.includes(id)), `${who} ${p}: nothing of A's moved sources (status ${r.status})`);
     }
   }
   for (const id of ids.slice(0, 8)) {
