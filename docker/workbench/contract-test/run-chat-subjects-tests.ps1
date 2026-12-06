@@ -203,7 +203,7 @@ try {
     $script:made.dirs += $tree
     $tar = Join-Path $RunDir "$BaseSha.tar"
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
-    & tar -xf $tar -C $tree
+    & (Join-Path $env:SystemRoot 'System32/tar.exe') -xf $tar -C $tree # the Windows tar (a PATH with Git's tar first reads a C: path as a remote host)
     Remove-Item -Force $tar
     $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
