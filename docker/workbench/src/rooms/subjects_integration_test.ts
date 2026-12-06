@@ -101,8 +101,16 @@ async function fixture() {
   }
   // a run of A's with a choice. The choice event type belongs to rwr-choice-point's migration (not yet in the chain): the lab widens the
   // event type check the way that migration will, so the chat's reader has rows to read. LAB ONLY (a disposable database).
-  await sql(`ALTER TABLE public.research_job_events DROP CONSTRAINT IF EXISTS research_job_events_type_check`);
-  await sql(`ALTER TABLE public.research_job_events ADD CONSTRAINT research_job_events_type_check CHECK (type IN ('stage','source','human_steer','gap','interhub_gap','branch_open','branch_close','topic','choice'))`);
+  {
+    const def = (await sql<{ d: string }>(`SELECT pg_get_constraintdef(c.oid) AS d FROM pg_constraint c WHERE c.conrelid = 'public.research_job_events'::regclass AND c.conname = 'research_job_events_type_check'`))[0]?.d ?? "";
+    const kinds = [...def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]);
+    assert(kinds.length >= 8, `the event type check was not found: ${def}`);
+    if (!kinds.includes("choice")) {
+      // every kind the check already has, plus choice (the other items' kinds, e.g. filed, stay)
+      await sql(`ALTER TABLE public.research_job_events DROP CONSTRAINT research_job_events_type_check`);
+      await sql(`ALTER TABLE public.research_job_events ADD CONSTRAINT research_job_events_type_check CHECK (type IN (${[...kinds, "choice"].map((k) => `'${k}'`).join(",")}))`);
+    }
+  }
   for (const [k, owner, prompt, marker] of [["runA", A_SUB, M.aRun, M.choice], ["runB", `subj-bob-${run}`, `bob run ${run}`, M.bChoice]] as const) {
     fx[k] = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query) VALUES ('running', 'manual', 'neutral question') RETURNING id::text`))[0].id;
     await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [fx[k], owner, prompt]);
@@ -178,12 +186,12 @@ t("S1 (acc 1, 6, 7) library: A's own private source and thought are A's context;
   assertEquals(rb.status, 201);
   assertNotEquals(rb.json.room.id, ra.json.room.id);
   await reset();
-  const b = await ask(B, rb.json.room.id, `what is in the nearest probe about composting ${M.aThought.slice(0, 20)}? ${M.aPriv}`);
+  const b = await ask(B, rb.json.room.id, `what is in the nearest probe about composting ${M.aThought.slice(9, 20)}? ${M.aPriv.slice(9)}`);
   assertEquals(b.status, 201, b.text);
   const sysB = systemOf(await stubLog());
   for (const m of [M.aPriv, M.aThought, M.bPriv, M.bThought]) assert(!sysB.includes(m), `B's context carries ${m}`);
   assert(sysB.includes(M.sh1) || sysB.includes("subj shared"), "B reads shared knowledge");
-  const seen = JSON.stringify([b.json, (await call(BASE, B, "GET", `/workbench/rooms/${rb.json.room.id}`, undefined)).json]);
+  const seen = JSON.stringify([b.json, (await call(BASE, B, "GET", `/workbench/rooms/${rb.json.room.id}`, undefined)).json]); // B typed only the marker's tail, never a whole marker
   for (const m of [M.aPriv, M.aThought, fx.pa]) assert(!seen.includes(m), `B's answer / citations / room carry ${m}`);
   // A's room is not B's: the same 404 as a room that does not exist
   const gone = await call(BASE, B, "GET", `/workbench/rooms/${ra.json.room.id}`);
@@ -333,7 +341,7 @@ t("S7 (acc 5, 8) every model call goes to the gateway alias with the chat's own 
   // a workbench whose chat URL is the upstream host: the private chat is refused with the fixed refusal, and nothing is sent
   await reset();
   const mis = await rooms(A, "document", docs.a.id, MIS);
-  assertEquals(mis.status, 201);
+  assert(mis.status === 200 || mis.status === 201, mis.text); // the room may already exist (the database is shared by both workbenches)
   const refused = await ask(A, mis.json.room.id, "plan?", MIS);
   assertEquals([refused.status, refused.json.code], [503, "chat-misrouted"]);
   assertEquals((await stubLog()).length, 0, "no request left");
@@ -344,7 +352,8 @@ t("S8 (acc 7) a private marker never reaches a shared surface: shared search, th
   await docFixture();
   const markers = [M.aPriv, M.aThought, M.aDoc, M.choice, M.aRun];
   for (const m of markers) {
-    for (const path of [`/workbench/search?q=${q(m)}`, `/workbench/contract/search?q=${q(m)}`]) {
+    // the query is echoed back, so it carries the marker's tail only; a leaked row would carry the whole marker
+    for (const path of [`/workbench/search?q=${q(m.slice(9))}`, `/workbench/contract/search?q=${q(m.slice(9))}`]) {
       for (const who of [A, B]) {
         const r = await call(BASE, who, "GET", path);
         if (who === B) assert(!r.text.includes(m), `${path} as B carries ${m}`);
