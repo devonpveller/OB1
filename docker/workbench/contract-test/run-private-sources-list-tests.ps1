@@ -189,7 +189,7 @@ try {
   $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki") + $idMount + $idMountRoute + @($wbTag))
   Check (Wait-Http "http://$P-wbfa:8000/health" 90) "$P-wbfa (forward-auth, admin group, the internal key and an mcp service key) is up"
   $itest = @('src/contracts/private_sources_list_integration_test.ts')
-  $want = 14
+  $want = 15
 
   Write-Host '[5a] the item''s integration test, GREEN: two identities and the non-user lanes over the real database'
   $c = Run-Tests 'green' "$P-wbfa" $itest 'integration-green'
@@ -242,7 +242,9 @@ try {
       @('D3', 'the cursor ignored', "AND (p_before IS NULL OR (s.created_at, s.id) < (p_before, coalesce(p_before_id, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)))", ''),
       @('D4', 'the kind filter ignored', "AND coalesce(p_kind, 'all') IN ('all', public.owner_private_source_kind(s.url, s.content_type, s.metadata))", ''),
       @('D5', 'oldest first', 'ORDER BY s.created_at DESC, s.id DESC', 'ORDER BY s.created_at ASC, s.id ASC'),
-      @('D6', 'the subject rule dropped (a blank or service subject reaches rows) AND the owner filter dropped for it', 'public.owner_private_subject_ok(p_sub) AND s.inlet_owner_sub = p_sub', 'true')
+      @('D6', 'the subject rule dropped (a blank or service subject reaches rows) AND the owner filter dropped for it', 'public.owner_private_subject_ok(p_sub) AND s.inlet_owner_sub = p_sub', 'true'),
+      @('D7', 'the owner matched by prefix (LIKE p_sub || percent)', 'AND s.inlet_owner_sub = p_sub', "AND s.inlet_owner_sub LIKE p_sub || '%'"),
+      @('D8', 'the owner matched case-insensitively (lower() = lower())', 'AND s.inlet_owner_sub = p_sub', 'AND lower(s.inlet_owner_sub) = lower(p_sub)')
     )
     $dkilled = 0; $dsurv = @()
     foreach ($m in $dm) {

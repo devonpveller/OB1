@@ -59,6 +59,7 @@ Deno.test("every refusal on a private route's path is no-store, private (require
       ["a path that is not canonical, a semicolon (the seam's 400)", "GET", "/workbench/contract/private/sources/list;x", { "x-brain-key": SVC }, "h", 400],
       ["an X-authentik header while forward-auth is off (the seam's 503)", "GET", LIST, { "x-brain-key": SVC, "x-authentik-jwt": "a.b.c" }, "h", 503],
       ["a service key (the seam's 403)", "GET", LIST, { "x-brain-key": AGENT }, "h", 403],
+      ["a percent-encoded spelling of the path, no key (requireKey 401)", "GET", "/workbench/contract/%70rivate/sources/list", {}, "h", 401],
       ["a private path with nothing behind it (404)", "GET", "/workbench/contract/private/nothing", { "x-brain-key": SVC }, "h", 404],
     ];
     for (const [name, m, t, h, host, want] of cases) {

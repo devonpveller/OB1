@@ -25,6 +25,9 @@ async function sql<T = Record<string, any>>(text: string, args: unknown[] = []):
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 10);
 const A = `psl-a-${rnd()}`, B = `psl-b-${rnd()}`, C = `psl-c-${rnd()}`, D = `psl-d-${rnd()}`, ADM = `psl-adm-${rnd()}`;
 const MK_A = `slmka${rnd()}`, MK_C = `slmkc${rnd()}`;
+// subjects that differ from A only by a suffix (A is a strict prefix of AX) or by letter case (AU): the owner filter is exact, case-sensitive equality
+const AX = `${A}x`, AU = A.toUpperCase();
+const MK_AX = `slmkx${rnd()}`, MK_AU = `slmku${rnd()}`;
 const LIST = "/workbench/contract/private/sources/list";
 
 const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -106,6 +109,9 @@ t("setup: five identities signed in; A has 120 moved sources, B none, C one", as
   assertEquals((await req(as.ADM, "/workbench/auth/me")).json.admin, true);
   await plant(A, 120, MK_A);
   await plant(C, 1, MK_C);
+  await plant(AX, 1, MK_AX);
+  await plant(AU, 1, MK_AU);
+  assert(AU !== A && AU.toLowerCase() === A.toLowerCase() && AX !== A && AX.startsWith(A), "the variant subjects differ from A");
   assertEquals((await truth(A)).length, 120);
   assertEquals((await truth(B)).length, 0);
   const ties = (await sql<{ n: number }>(`SELECT (count(*) - count(DISTINCT created_at))::int AS n FROM public.inlet_private_sources WHERE inlet_owner_sub = $1`, [A]))[0].n;
@@ -214,6 +220,26 @@ t("P4a the service key, the mcp key, anonymous, a bad token and an admin acting 
 t("P4b A, B, D and the admin each ask for themselves twice: eight requests, eight calls of the function (what the runner's log count must see)", async () => {
   await ensureAs();
   for (const h of [as.A, as.B, as.D, as.ADM]) for (let i = 0; i < 2; i++) assertEquals((await req(h, `${LIST}?limit=2`)).status, 200);
+});
+
+t("L5 the owner filter is exact: A's list holds neither A+'x' nor the upper-cased A's source (a prefix or case-insensitive match would); each variant subject sees only its own", async () => {
+  await ensureAs();
+  const want = await truth(A);
+  assertEquals(want.length, 120);
+  const { seen } = await walk(as.A, "", 50);
+  assertEquals(idsOf(seen), want, "A's walk is exactly A's 120");
+  assert(!seen.some((s: { title: string }) => s.title.includes(MK_AX) || s.title.includes(MK_AU)), "neither variant's title is in A's list");
+  const own = async (sub: string, mark: string) => {
+    const h = { "x-brain-key": DOOR, "x-authentik-jwt": await token(sub) };
+    await req(h, "/workbench/auth/me");
+    const r = await req(h, `${LIST}?limit=200`);
+    assertEquals(r.status, 200, r.text);
+    assertEquals(r.json.sources.length, 1, `${sub}: its own one source only`);
+    assert(r.json.sources[0].title.startsWith(mark), `${sub}: its own title`);
+    assert(!r.text.includes(MK_A), `${sub}: nothing of A's`);
+  };
+  await own(AX, MK_AX);
+  await own(AU, MK_AU);
 });
 
 t("P5 C sees only C's one source; A and C never see each other's", async () => {
