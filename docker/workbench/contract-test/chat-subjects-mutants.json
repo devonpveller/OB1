@@ -185,5 +185,38 @@
     "replace": "if (kind === \"library\" && !id) return { kind, id: LIBRARY_ID };"
    }
   ]
+ },
+ {
+  "name": "M18",
+  "what": "a private source chat takes every private hit, not only its own source's (T9)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "hits = rows.filter((h) => String(h.source_id).toLowerCase() === id.toLowerCase()).slice(0, MAX_PASSAGES)",
+    "replace": "hits = rows.slice(0, MAX_PASSAGES)"
+   }
+  ]
+ },
+ {
+  "name": "M19",
+  "what": "the shared-source row read loses its retraction filter (T8)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": " AND s.retraction_committed_at IS NULL`, [id],",
+    "replace": "`, [id],"
+   }
+  ]
+ },
+ {
+  "name": "M20",
+  "what": "choiceFor no longer refuses an identity with no subject (T14)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "if (!UUID_RE.test(id) || !who.sub) return null;",
+    "replace": "if (!UUID_RE.test(id)) return null;"
+   }
+  ]
  }
 ]

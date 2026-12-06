@@ -103,7 +103,7 @@ Deno.test("S1c library scope: ON with an EMPTY list reads nothing (not the libra
     { ...base, scope_enabled: true, scope_sources: [] }, "q q q", A, YES_EL);
   assertEquals(none, []);
   assertEquals(db.log.length, 0, "nothing was read");
-  const some = await contextForSubject({ db, embed: emb, privateEmbed: emb }, { ...base, scope_enabled: true, scope_sources: ["b0000000-0000-4000-8000-000000000001"] }, "q q q", A, YES_EL);
+  const some = await contextForSubject({ db, embed: emb, privateEmbed: emb }, { ...base, scope_enabled: true, scope_sources: ["b0000000-0000-4000-8000-000000000001"] }, "composting notes", A, YES_EL); // a 4+ character word, so a thought search WOULD run if scope did not stop it
   assertEquals(some.map((p) => p.text), ["listed one"]);
 });
 
@@ -206,6 +206,36 @@ Deno.test("S4 a source chat: a shared active source is open to anyone; a private
   const ownCtx = await contextForSubject({ db: priv, embed: emb }, { subject_kind: "source", subject_id: ID, scope_enabled: false, scope_sources: [] }, "first", A, YES_EL);
   assert(ownCtx.length >= 1 && ownCtx.every((p) => p.private && p.kind === "private_source"));
   assert(ownCtx.some((p) => p.text.includes(MARK)));
+});
+
+Deno.test("S4c a private source chat takes only THAT source's nearest chunks, not the caller's other private sources'", async () => {
+  const other = "b0000000-0000-4000-8000-0000000000ff";
+  const db = fakeDb([
+    { when: /inlet_private_source\(/, rows: () => [{ title: "Mine", content: "fallback text" }] },
+    { when: /owner_private_source_knn/, rows: () => [
+      { source_id: other, title: "other", kind: "email", created_at: "", idx: 0, snippet: "OTHER-SOURCE-CHUNK", score: 1 },
+      { source_id: ID, title: "Mine", kind: "email", created_at: "", idx: 4, snippet: "MY-CHUNK", score: 1 },
+    ] },
+  ]);
+  const ctx = await contextForSubject({ db, embed: emb, privateEmbed: emb }, { subject_kind: "source", subject_id: ID, scope_enabled: false, scope_sources: [] }, "anything", A, YES_EL);
+  assertEquals(ctx.map((p) => [p.text, p.chunk]), [["MY-CHUNK", 4]]);
+});
+
+Deno.test("S4d the shared-source row read keeps the retraction filter (a retracted row is not a subject even if the row is returned)", async () => {
+  const db = fakeDb([
+    // the fake answers the row only when the SQL does NOT filter retracted sources, as the table would
+    { when: /FROM public\.sources s WHERE s\.id = \$1/, rows: (_a, sql) => /retraction_committed_at IS NULL/.test(sql) ? [] : [{ title: "retracted" }] },
+  ]);
+  await assertRejects(() => checkSubject(db, "source", ID, A, NO_EL), SubjectRefused);
+});
+
+Deno.test("S3b a choice for an identity with no subject is refused (an empty owner never matches an unowned prompt)", async () => {
+  const db = fakeDb([
+    { when: /JOIN public\.research_prompts p/, rows: (a) => a[1] === "" ? [{ status: "x", prompt: "unowned" }] : [] },
+    { when: /research_job_events e WHERE e\.job_id/, rows: () => [{ payload: { question: "Q?", options: [] } }] },
+  ]);
+  const nobody: Identity = { ...A, sub: "", actor: "" };
+  await assertRejects(() => checkSubject(db, "choice", ID, nobody, NO_EL), SubjectRefused);
 });
 
 Deno.test("S4b a hidden (suppressed / cut loose / erased) source is not a subject, for anyone", async () => {
