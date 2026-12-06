@@ -221,10 +221,12 @@ Deno.test("screen: a marker straddling EACH window edge (6000, 12000) and one on
   const at = (total: number, pos: number) => { const f = FILLER(total); return `${f.slice(0, pos)}${MARK}${f.slice(pos)}`; };
   // windows start every 5400 (6000 minus the 600 overlap): the edge of window 0 is 6000, of window 1 is 11400; 6000 and 12000 are the
   // round edges a no-overlap step of 6000 would cut at, so a marker across them is whole only in the overlapped neighbour
-  for (const [total, pos] of [[20000, 5996], [20000, 11996], [30000, 5997], [30000, 17997], [20000, 19000], [20000, 11397]] as const) {
+  for (const [total, pos] of [[20000, 5996], [20000, 11996], [30000, 5997], [30000, 17997], [20000, 19000], [20000, 11397], [17300, 17250], [17300, 16900], [16900, 16850]] as const) {
     const r = await scoreFile(probe, terms(), { title: "m", content: at(total, pos), content_type: "pdf" });
     assertEquals(r.screen, "injection", `marker at ${pos} of ${total}`);
   }
+  // (17300, 17250), (17300, 16900), (16900, 16850): the last full window (ends at 16800) stops 100-500 characters short of the end, so only a final
+  // partial window reaches the marker: a loop that stops one window early (at + 6000 >= length - 1000) misses it
   // the very end of the text: a marker in the last characters
   const tail = FILLER(20000);
   assertEquals((await scoreFile(probe, terms(), { title: "m", content: `${tail}${MARK}`, content_type: "pdf" })).screen, "injection", "a marker at the end");

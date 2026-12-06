@@ -251,7 +251,7 @@ Deno.test("rescore: the reason must be given (1-1000 chars); foreign or missing 
   assertEquals((await assertRejects(() => inel.svc.rescore(A, BID, 7, REASON), BatchRefused)).status, 404, "no such item looks like no such batch");
   const q = inel.calls.find((c) => /JOIN public\.library_private_items p/.test(c.sql))!;
   assert(/b\.owner_sub = \$2/.test(q.sql) && /p\.owner_sub = b\.owner_sub/.test(q.sql) && /i\.url_key IS NULL/.test(q.sql), "the read is the caller's, a file, and its private copy is the owner's");
-  assert(new RegExp(`i\\.rescored < ${MAX_RESCORES}(?!\d)`).test(q.sql) && /promoted_at IS NULL/.test(q.sql));
+  assert(new RegExp("i\\.rescored < " + MAX_RESCORES + "(?!\\d)").test(q.sql) && /promoted_at IS NULL/.test(q.sql));
 });
 
 Deno.test("rescore: the scorer is given the file AND the reason; a score over the floor promotes it (shared, with the marker); the owner never changes", async () => {

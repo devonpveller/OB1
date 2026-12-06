@@ -94,3 +94,4 @@ rs-overlap-zero	rs/injection.ts	export const WINDOW_OVERLAP = 600;	export const 
 rs-step-6000	rs/injection.ts	at += WINDOW_CHARS - WINDOW_OVERLAP	at += WINDOW_CHARS	file-score.test: a marker straddling each window edge
 rs-final-window-skipped	rs/injection.ts	      windows.push(sample.slice(at, at + WINDOW_CHARS));\n      if (at + WINDOW_CHARS >= sample.length) break;	      if (at + WINDOW_CHARS >= sample.length - 1000) break;\n      windows.push(sample.slice(at, at + WINDOW_CHARS));	file-score.test: a marker only in the final partial window
 rs-hidden-tags-not-stripped	rs/injection.ts	(cp >= 0xe0000 && cp <= 0xe007f)	false	file-score.test: hidden characters (tag block)
+rs-final-window-early-break	rs/injection.ts	if (at + WINDOW_CHARS >= sample.length) break;	if (at + WINDOW_CHARS >= sample.length - 1000) break;	file-score.test: a marker in a final partial window that starts after the last full window (17300)
