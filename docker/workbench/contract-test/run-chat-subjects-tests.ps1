@@ -355,7 +355,8 @@ try {
     # cases above needed a default subject; the sweep is about route isolation between A and B, which a default subject changes for the cleanup routes
     $wbArgsSweep = @(); for ($i = 0; $i -lt $wbArgs.Count; $i++) { if ($wbArgs[$i] -eq '-e' -and $wbArgs[$i + 1] -like 'WORKSPACE_DEFAULT_SUB=*') { $i++ } else { $wbArgsSweep += $wbArgs[$i] } }
     $null = Dk rm -f "$P-wb"
-    $null = Dk run -d --name "$P-wb" --label $label --network $net @(@('--network-alias', 'openbrain-workbench') + $chatEnv + $wbArgsSweep + @($wbTag))
+    $restart0 = @('--network-alias', 'openbrain-workbench') + $chatEnv + $wbArgsSweep + @($wbTag)
+    $null = Dk run -d --name "$P-wb" --label $label --network $net @restart0
     Check (($script:rc -eq 0) -and (Wait-Http "http://$P-wb:8000/health" 90)) 'the workbench restarted for the sweep without a default subject'
     foreach ($walk in @('on', 'off')) {
       if ($walk -eq 'off') {
