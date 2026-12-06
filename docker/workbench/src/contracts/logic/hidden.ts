@@ -124,6 +124,16 @@ export function reduceContext<T>(v: T): unknown {
   return v;
 }
 
+// the trail's reduction of one entry's context (V6 landing fix 1). A reopen_attempt event's top-level session_id is T7's (rw-cleanup-doors-scope):
+// trail() has already masked it to null when the run is another person's, and it names the caller's own run otherwise - nothing of the source.
+// So for that kind alone the key is carried through as trail() left it (null stays null; an absent key stays absent); every other key, and
+// session_id at any depth or on any other kind, goes through the keep-list above.
+export function reduceTrailContext(kind: string, ctx: unknown): unknown {
+  const reduced = reduceContext(ctx);
+  if (kind !== "reopen_attempt" || !ctx || typeof ctx !== "object" || Array.isArray(ctx) || !Object.hasOwn(ctx, "session_id")) return reduced;
+  return { session_id: (ctx as Record<string, unknown>).session_id, ...(reduced as Record<string, unknown>) };
+}
+
 // the reduced tombstone: its state, reason and dates stay; the title and link of what was erased are null
 // the keys of a tombstone a non-admin reads (the reason, the eraser, the dates, the attempts); its title and link are null
 const TOMBSTONE_KEEP = ["id", "source_id", "reason_type", "note", "batch_run_id", "eraser_kind", "eraser_run_id", "eraser_user", "score_version",

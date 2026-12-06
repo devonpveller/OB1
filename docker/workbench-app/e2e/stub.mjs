@@ -77,6 +77,13 @@ http.createServer((req, res) => {
   if (cast) return json({ [cast[1]]: [], total: 0 });
   if (p === "/workbench/contract/uploads") return json({ uploads: [], unfinished_bytes: 0, limits: { max_file_bytes: 500 * 1024 * 1024, max_unfinished_bytes: 1024 * 1024 * 1024, max_piece_bytes: 16 * 1024 * 1024, piece_bytes: 8 * 1024 * 1024, abandon_hours: 24 } }); // the Imports screen's own read of the caller's upload sessions (rw-upload-sessions-imports)
   if (p === "/workbench/contract/research/runs") return json({ runs: [], counts: { running: 0, queued: 0, done: 0, stopped: 0, archived: 0, total: 0 } }); // the Research screen's read (rwr-research-runs)
+  // V6 landing fix 8: the integrated screens' own reads, answered as the real routes answer a person with none (the shell run opens each screen):
+  // the Research screen's private jobs (rwr-lib-private; contracts/routes/private.ts privateJobs: private, no-store, a page of the caller's own),
+  // the Podcasts screen's episodes, requests and teams (rwr-podcasts; contracts/routes/podcasts.ts). Their own e2e: private.e2e.mjs, podcasts.e2e.mjs
+  if (p === "/workbench/contract/private/jobs") { res.setHeader("cache-control", "no-store, private"); return json({ private: true, jobs: [], next: null }); }
+  if (p === "/workbench/contract/podcasts") return json({ podcasts: [] });
+  if (p === "/workbench/contract/podcasts/requests") return json({ requests: [] });
+  if (p === "/workbench/contract/teams") return json({ teams: [] });
   if (p === "/workbench/documents/folders") return json({ root: "documents/k-7f3a", folders: [""] });
   if (p === "/workbench/documents/state") {
     const path = new URL(req.url, "http://x").searchParams.get("path");

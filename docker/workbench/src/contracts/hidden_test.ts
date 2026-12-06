@@ -1,7 +1,7 @@
 // deno test src/contracts/hidden_test.ts - rw-hidden-source-reads: who is an admin for the hidden-source read, and the one reduction.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, reducedStateDetail, reduceReference, reduceTombstone, seesHiddenSources, reduceContext, sourceLeafId, orderHiddenLast,
+  HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, reducedStateDetail, reduceReference, reduceTombstone, seesHiddenSources, reduceContext, reduceTrailContext, sourceLeafId, orderHiddenLast,
 } from "./logic/hidden.ts";
 import { hiddenLast } from "./repo/ideas.ts";
 import { maskRunSources } from "./repo/research_runs.ts";
@@ -48,6 +48,20 @@ Deno.test("reduceContext is a keep-list: only the named keys survive, at any dep
     { suppressed_by: "x", notebooks: 2 }, // D2: the removal-time score is not kept
   );
   assertEquals(reduceContext([{ kind: "chunk", ref: "r", title: "T" }]), [{ kind: "chunk", ref: "r" }]);
+});
+
+Deno.test("reduceTrailContext keeps session_id of a reopen_attempt event (T7 masked it to null when the run is another person's), and of no other kind", () => {
+  // V6 landing fix 1: the hidden reduction runs AFTER T7's session mask; dropping the key turned T7's masked null into undefined and also
+  // took the caller's OWN attempt's session id away, so "exactly the other person's attempt is masked" could not hold
+  assertEquals(reduceTrailContext("reopen_attempt", { session_id: "s-own", path: "query", outcome: "note_appended", title: "T", url: "U" }),
+    { session_id: "s-own", path: "query", outcome: "note_appended" });
+  assertEquals(reduceTrailContext("reopen_attempt", { session_id: null, path: "query" }), { session_id: null, path: "query" }, "the masked key stays, as null");
+  assertEquals(Object.hasOwn(reduceTrailContext("reopen_attempt", { path: "query" }) as object, "session_id"), false, "no key is invented");
+  // any other kind: the plain keep-list (session_id is not in it)
+  assertEquals(reduceTrailContext("suppressed", { session_id: "s", suppressed_by: "x", title: "T" }), { suppressed_by: "x" });
+  assertEquals(reduceTrailContext("unlinked", { blocking: 0, session_id: "s" }), { blocking: 0 });
+  // only the top-level key: a nested session_id is still dropped
+  assertEquals(reduceTrailContext("reopen_attempt", { session_id: "s", nested: { session_id: "x" }, claims: [{ session_id: "y" }] }), { session_id: "s", claims: [{}] });
 });
 
 Deno.test("sourceLeafId reads a vault path as a source leaf whatever its form or letter case", () => {
