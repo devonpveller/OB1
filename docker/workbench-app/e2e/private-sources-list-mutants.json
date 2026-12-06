@@ -97,5 +97,38 @@
     "replace": "() => { if (live()) setList({ ...LIST_NONE, state: \"ok\" }); },"
    }
   ]
+ },
+ {
+  "name": "B1",
+  "what": "the old kind's rows stay visible while a new kind loads",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "    setList(LIST_NONE);\n    sourcesPage(kind, null).then(",
+    "replace": "    sourcesPage(kind, null).then("
+   }
+  ]
+ },
+ {
+  "name": "B3",
+  "what": "the list's sign-in note dropped",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "{list.signIn && <p className=\"meta\" role=\"status\" data-testid=\"priv-signin-src\">Sign in to see your private material.</p>}",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "B6",
+  "what": "Load more's token check dropped (an answer after a kind switch appends rows of the old kind)",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "    const t = listToken.current;\n    const epoch = stateEpoch();\n    const live = () => alive.current && t === listToken.current && epoch === stateEpoch();",
+    "replace": "    const t = listToken.current;\n    const epoch = stateEpoch();\n    const live = () => alive.current && epoch === stateEpoch();"
+   }
+  ]
  }
 ]

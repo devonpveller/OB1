@@ -28,7 +28,7 @@ try {
     }
     if (-not $ok) { continue }
     Push-Location $d
-    $o = (& deno test --allow-read --allow-env src/contracts/private_sources_list_test.ts 2>&1 | Out-String) -replace '\x1b\[[0-9;]*m', ''
+    $o = (& deno test --allow-read --allow-env --allow-net src/contracts/private_sources_list_test.ts src/contracts/private_cursor_forged_test.ts src/middleware/private_no_store_test.ts src/middleware/private_no_store_app_test.ts 2>&1 | Out-String) -replace '\x1b\[[0-9;]*m', ''
     Pop-Location
     [System.IO.File]::WriteAllText((Join-Path $Out "mutant-$($m.name).log"), $o)
     $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($o)

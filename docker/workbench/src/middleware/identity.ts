@@ -337,9 +337,7 @@ export function identitySeam(deps: SeamDeps = seamDeps(null)) {
         }
       }
     }
-    // rw-private-sources-list: every answer on a per-person private route - the seam's own 401 / 403 refusals included - is never
-    // cached (no-store, private); the routes set it again themselves
-    if (/^\/workbench\/contract\/private(\/|$)/.test(path)) c.header("cache-control", "no-store, private");
+    // (rw-private-sources-list: the no-store header of the private routes is set BEFORE requireKey and this seam, by middleware/private_no_store.ts)
     const kk = keyKind(c.req.header("x-brain-key") ?? "", deps.ring, deps.fa !== null);
     let who: Identity;
     if (kk?.kind === "service") who = await serviceIdentity(kk.name);

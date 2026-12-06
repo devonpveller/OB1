@@ -557,6 +557,46 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
     expect(window.location.search).toBe("");
     expect(document.querySelector("main select, main datalist")).toBeNull();
   });
+  it("B1: while another kind loads, the rows of the old kind are gone at once (never shown under the new kind)", async () => {
+    await plant("alice", 120);
+    expect(rowIds().length).toBe(LIST_PAGE);
+    let release: (r: Response) => void = () => {};
+    let held = "";
+    override = (url) => (/private\/sources\/list\?.*kind=email/.test(url) ? new Promise<Response>((res) => { release = res; held = url; }) : null);
+    fireEvent.click(T("priv-src-kind-email"));
+    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("loading"), { timeout: 8000 });
+    expect(rowIds().length).toBe(0);
+    override = null;
+    const r = priv.handle("alice", "GET", held)!;
+    release(j(r.status, r.body, r.headers));
+    await listDone();
+    expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true);
+  });
+  it("B3: when sign-in is on and the caller is not signed in, the list says to sign in (and not 'Nothing here.')", async () => {
+    await boot("/library/private");
+    const sf = createPrivateFake({ signIn: true });
+    override = (url) => { const r = sf.handle("admin", "GET", url); return r ? j(r.status, r.body, r.headers) : null; };
+    cleanup(); clearRequestLog(); seen = []; render(<App />); await listDone();
+    expect(T("priv-signin-src").textContent).toMatch(/Sign in/);
+    expect(Q("priv-src-empty")).toBeNull();
+    expect(rowIds().length).toBe(0);
+  });
+  it("B6: a Load more that answers after the kind was switched appends nothing of the old kind", async () => {
+    await plant("alice", 120);
+    let release: (r: Response) => void = () => {};
+    let held = "";
+    override = (url) => (/private\/sources\/list\?.*before=/.test(url) && !/kind=/.test(url) ? new Promise<Response>((res) => { release = res; held = url; }) : null);
+    fireEvent.click(more()!);
+    await waitFor(() => expect(held).not.toBe(""), { timeout: 8000 });
+    fireEvent.click(T("priv-src-kind-email"));
+    await waitFor(() => expect(listReads().some((r) => /kind=email/.test(r.url))).toBe(true), { timeout: 8000 });
+    await listDone();
+    const r = priv.handle("alice", "GET", held)!; // the older answer, of the old kind (every kind), now arrives
+    release(j(r.status, r.body, r.headers));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true);
+    expect(rowIds().length).toBe(LIST_PAGE);
+  });
   it("the fake keeps the real route's rules: kind=all includes other, limit 1-4 digits else 400, a limit above 200 is clamped, a bad cursor is the first page, a non-owner is the empty page", () => {
     priv.reset();
     const R = "/workbench/contract/private/sources/list";

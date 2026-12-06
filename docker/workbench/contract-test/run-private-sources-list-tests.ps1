@@ -180,11 +180,13 @@ try {
   $faArgs = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_DOOR_KEY=$door", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$issuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
       '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', 'WORKSPACE_FORWARD_AUTH_SIGN_OUT_URL=http://lab.invalid/sign_out',
       '-e', "WORKSPACE_SERVICE_KEYS=mcp=$mcpKey")
-  $idMount = "$(Join-Path $wb 'src\middleware\identity.ts'):/app/src/middleware/identity.ts:ro"
-  $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki", '-v', $idMount, $wbTag))
+  # the host files changed after the images were built (attempt 2: the cursor check, private_no_store.ts and its mount in app.ts, identity.ts) are mounted over the image's copies
+  $idMount = @('src/middleware/identity.ts', 'src/middleware/private_no_store.ts', 'src/app.ts') | ForEach-Object { '-v'; "$(Join-Path $wb ($_ -replace '/', '\\')):/app/$($_):ro" }
+  $idMountRoute = @('-v', "$(Join-Path $wb 'src\contracts\routes\private.ts'):/app/src/contracts/routes/private.ts:ro")
+  $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki") + $idMount + $idMountRoute + @($wbTag))
   Check (Wait-Http "http://$P-wbfa:8000/health" 90) "$P-wbfa (forward-auth, admin group, the internal key and an mcp service key) is up"
   $itest = @('src/contracts/private_sources_list_integration_test.ts')
-  $want = 12
+  $want = 14
 
   Write-Host '[5a] the item''s integration test, GREEN: two identities and the non-user lanes over the real database'
   $c = Run-Tests 'green' "$P-wbfa" $itest 'integration-green'
@@ -211,7 +213,7 @@ try {
   $baseRoute = Join-Path $stage 'base-private-route.ts'
   $bt = (& git -C $ob1 show "${BaseRef}:docker/workbench/src/contracts/routes/private.ts") -join "`n"
   [System.IO.File]::WriteAllText($baseRoute, $bt + "`n", (New-Object System.Text.UTF8Encoding $false))
-  $null = Run-Detached "$P-wbbase" ($common + $faArgs + @('-v', "${baseRoute}:/app/src/contracts/routes/private.ts:ro", '-v', "${vault2}:/wiki", '-v', $idMount, $wbTag))
+  $null = Run-Detached "$P-wbbase" ($common + $faArgs + @('-v', "${baseRoute}:/app/src/contracts/routes/private.ts:ro", '-v', "${vault2}:/wiki") + $idMount + @($wbTag))
   Check (Wait-Http "http://$P-wbbase:8000/health" 90) "$P-wbbase (the base route file) is up"
   $c = Run-Tests 'red' "$P-wbbase" $itest 'integration-red-on-base'
   $s = Sum $c

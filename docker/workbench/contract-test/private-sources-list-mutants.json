@@ -135,5 +135,49 @@
     "replace": "      c.header(\"etag\", `\"${pg.rows.map((r) => r.id).join(\"\")}\"`);\n      return send(c, PrivateSourceList, { private: true, sources: pg.rows, next: pg.next });"
    }
   ]
+ },
+ {
+  "name": "M13",
+  "what": "a cursor stamp is checked for its shape only (month 13 and +99 reach the database)",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "|| !UUID_RE.test(id) || !realInstant(at)) return null;",
+    "replace": "|| !UUID_RE.test(id)) return null;"
+   }
+  ]
+ },
+ {
+  "name": "M14",
+  "what": "the offset range is not checked (+99 reaches the database)",
+  "edits": [
+   {
+    "file": "contracts/routes/private.ts",
+    "find": "s > 59 || oh > 15 || om > 59)",
+    "replace": "s > 59 || om > 59)"
+   }
+  ]
+ },
+ {
+  "name": "M15",
+  "what": "no-store is not set before requireKey and the seam (their refusals carry none)",
+  "edits": [
+   {
+    "file": "middleware/private_no_store.ts",
+    "find": "if (PRIVATE.test(target) || PRIVATE.test(c.req.path)) c.header(\"cache-control\", \"no-store, private\");",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M16",
+  "what": "the middleware is not mounted in app.ts (the app-level tripwire)",
+  "edits": [
+   {
+    "file": "app.ts",
+    "find": "app.use(\"/workbench/*\", privateNoStore());",
+    "replace": ""
+   }
+  ]
  }
 ]

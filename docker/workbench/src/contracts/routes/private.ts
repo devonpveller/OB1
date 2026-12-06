@@ -39,6 +39,18 @@ const noStore = (c: Context) => c.header("cache-control", "no-store, private");
 // same millisecond as, the last row of a page. A cursor that does not parse is ignored (the first page).
 const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const AT_RE = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d(:?\d\d)?)$/;
+// a stamp that has the shape is not yet a time: month 13, February 30th, 24:00, 60 seconds, year 0 or an offset beyond +-15:59 are refused by
+// Postgres (22008 / 22009, a 400 or a 500) and so must never reach it. The calendar is checked here; the string itself is passed on UNCHANGED
+// (microseconds kept), so tied rows still page exactly. A failure is "does not parse": the first page.
+function realInstant(at: string): boolean {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d{1,6})?(?:Z|[+-](\d\d)(?::?(\d\d))?)$/.exec(at);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const oh = m[7] === undefined ? 0 : Number(m[7]), om = m[8] === undefined ? 0 : Number(m[8]);
+  if (y < 1 || mo < 1 || mo > 12 || h > 23 || mi > 59 || s > 59 || oh > 15 || om > 59) return false;
+  const days = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  return d >= 1 && d <= days;
+}
 function cursor(raw: string | undefined): pv.Cursor | null {
   const t = (raw ?? "").trim();
   if (!/^[A-Za-z0-9_-]{20,120}$/.test(t)) return null;
@@ -50,7 +62,7 @@ function cursor(raw: string | undefined): pv.Cursor | null {
   }
   const i = plain.indexOf("|");
   const at = plain.slice(0, i), id = plain.slice(i + 1);
-  if (i < 0 || !AT_RE.test(at) || !UUID_RE.test(id)) return null;
+  if (i < 0 || !AT_RE.test(at) || !UUID_RE.test(id) || !realInstant(at)) return null;
   return { at, id };
 }
 // the next-page cursor from the rows' internal cursor_at, and the rows as the client sees them (cursor_at removed)

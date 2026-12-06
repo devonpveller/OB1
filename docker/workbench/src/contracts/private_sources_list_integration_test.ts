@@ -265,3 +265,46 @@ t("S1 no leak sideways: A's titles and ids are in no shared read, search, wiki, 
     for (const who of ["B", "ADM"]) assert(!(await req(as[who], p)).text.includes(MK_A), `${who} ${p}`);
   }
 });
+
+// ── tester attempt 1: F2 (a forged cursor) and F1 (no-store on the refusals no handler sees) ─────────────────────────────────────────────────────
+t("L4 a cursor whose stamp has the shape but is not an instant gives the first page on the list, claims and jobs routes (never a 400 or a 500)", async () => {
+  await ensureAs();
+  const bad = ["2026-13-45 99:99:99+00", "2026-07-01 08:00:00+99", "2026-02-30 00:00:00+00", "2026-07-01 24:00:00+00", "0000-01-01 00:00:00+00", "infinity", "epoch", "2026-07-01 12:00:00.1234567+00"];
+  for (const route of ["sources/list", "claims", "jobs"]) {
+    const first = await req(as.A, `/workbench/contract/private/${route}?limit=3`);
+    assertEquals(first.status, 200, `${route}: ${first.text}`);
+    for (const at of bad) {
+      const r = await req(as.A, `/workbench/contract/private/${route}?limit=3&before=${encodeURIComponent(b64u(new TextEncoder().encode(`${at}|f5000000-0000-4000-8000-000000000001`)))}`);
+      assertEquals([r.status, r.cache, r.text], [200, "no-store, private", first.text], `${route} ${at}: the first page`);
+    }
+  }
+});
+
+t("C2 the refusals no route handler sees are no-store too: no key, a wrong key, a Host that is not host[:port], a non-canonical path, a service key on a bad path", async () => {
+  const u = new URL(FA);
+  async function raw(target: string, headers: Record<string, string>, host: string | null = u.host) {
+    const conn = await Deno.connect({ hostname: u.hostname, port: Number(u.port || 80) });
+    const h = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("");
+    await conn.write(new TextEncoder().encode(`GET ${target} HTTP/1.1\r\n${host === null ? "" : `Host: ${host}\r\n`}${h}Connection: close\r\n\r\n`));
+    const parts: number[] = [];
+    const buf = new Uint8Array(65536);
+    for (;;) { const n = await conn.read(buf); if (n === null) break; parts.push(...buf.slice(0, n)); }
+    conn.close();
+    const head = new TextDecoder().decode(new Uint8Array(parts)).split("\r\n\r\n")[0].split("\r\n");
+    return { status: Number(/^HTTP\/1\.1 (\d+)/.exec(head[0])![1]), cache: head.map((l) => l.split(": ")).find((p) => p[0].toLowerCase() === "cache-control")?.[1] ?? null, etag: head.some((l) => /^etag:/i.test(l)) };
+  }
+  const cases: [string, string, Record<string, string>, string | null][] = [
+    ["no key", LIST, {}, undefined as unknown as string],
+    ["a wrong key", LIST, { "x-brain-key": "wrong" }, undefined as unknown as string],
+    ["no key plus a token", LIST, { "x-authentik-jwt": "a.b.c" }, undefined as unknown as string],
+    ["a bad Host", LIST, { "x-brain-key": DOOR }, "h@x"],
+    ["a non-canonical path (encoded dots)", "/workbench/contract/private/sources/%2e%2e/list", { "x-brain-key": DOOR }, undefined as unknown as string],
+    ["a non-canonical path (a semicolon)", `${LIST};x`, { "x-brain-key": DOOR }, undefined as unknown as string],
+    ["the same with the mcp key", LIST, { "x-brain-key": MCP }, undefined as unknown as string],
+  ];
+  for (const [name, target, h, host] of cases) {
+    const r = await raw(target, h, host === undefined ? u.host : host);
+    assert(r.status >= 400, `${name}: refused (${r.status})`);
+    assertEquals([r.cache, r.etag], ["no-store, private", false], `${name} (${r.status})`);
+  }
+});
