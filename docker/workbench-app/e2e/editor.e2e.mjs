@@ -153,9 +153,10 @@ ok(await until(`!document.querySelector('[data-testid=source-drawer]')`), "Esc c
 // ---- 6. the In this doc tabs
 const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`));
 ok(JSON.stringify(names) === JSON.stringify(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]), `seven tabs: ${names}`);
-// what each tab really renders today: References and Coverage are built (their own panel, no placeholder); the others say
-// plainly they are not built yet. No tab shows an alert or a blank (rw-e2e-sronly-404: this once asserted "not built yet" for all seven)
-const BUILT = { References: "refs-tab", Coverage: "cov-panel" };
+// what each tab really renders today: References, Coverage, Topics (rwr-topics) and History (rwr-doc-history / history-polish) are built
+// (their own panel, no placeholder); the others say plainly they are not built yet. No tab shows an alert or a blank (rw-e2e-sronly-404:
+// this once asserted "not built yet" for all seven; V6 landing fix 7: Topics and History are built in the integrated app)
+const BUILT = { References: "refs-tab", Coverage: "cov-panel", Topics: "tpc-panel", History: "hist-panel" };
 const tabSeen = {};
 for (const t of names) {
   await click(`[data-testid=dtab-${t.toLowerCase()}]`);
