@@ -23,6 +23,11 @@ const MUTANTS = [
   { id: "M12 a failed read is an empty list in the tab", only: "request fails", file: D + "HistoryTab.tsx", from: '{changes.s === "failed" && (', to: "{false && (" },
   { id: "M13 the re-read effect clears a restore failure's message", file: D + "HistoryTab.tsx", only: "Case 9", from: "if (!again) { setErr(\"\"); setNote(\"\"); }", to: "setErr(\"\"); setNote(\"\");" },
   { id: "M14 no toast on a late restore answer", only: "Case 9", file: D + "HistoryTab.tsx", from: "if (e === LATE || (e instanceof Error && e.message === \"late\")) toastRef.current(", to: "if (false) toastRef.current(" },
+  { id: "M15 the toast is shown for a snapshot too", only: "Cases 10-12", file: D + "HistoryTab.tsx", from: "if (preview && (e === LATE", to: "if ((e === LATE" },
+  { id: "M16 the late toast is not gated by the person", only: "Cases 10-12", file: D + "HistoryTab.tsx", from: "if (same) toastRef.current(", to: "if (true) toastRef.current(" },
+  { id: "M17 the late adopt is not gated by the person", only: "Cases 10-12", file: D + "HistoryTab.tsx", from: "try { if ((await ifSamePerson(() => true)).ran) await adopt(); }", to: "try { await adopt(); }" },
+  { id: "M18 Cancel keeps a refused restore's message", only: "Cases 10-12", file: D + "HistoryTab.tsx", from: 'setErr(""); setNote(""); // a refused restore', to: "// a refused restore" },
+  { id: "M19 an older read overwrites a newer one", only: "an older read never overwrites", file: D + "changes-data.ts", from: "if (alive.current && mine === gen.current) setSt({ s: \"ready\", rows });", to: "if (alive.current) setSt({ s: \"ready\", rows });" },
 ];
 
 let bad = 0;
@@ -41,7 +46,7 @@ for (const m of MUTANTS) {
   try {
     writeFileSync(m.file, orig.replace(from, to));
     // only the test(s) that own this guard are run (a pattern on the test's name), so a run is seconds, not minutes
-    const r = spawnSync("npx", ["vitest", "run", m.only === "Case 9" ? "test/history.test.tsx" : "test/history-changes.test.tsx", "-t", JSON.stringify(m.only)], { encoding: "utf8", shell: true });
+    const r = spawnSync("npx", ["vitest", "run", /^Case 9|^Cases 10/.test(m.only) ? "test/history.test.tsx" : "test/history-changes.test.tsx", "-t", JSON.stringify(m.only)], { encoding: "utf8", shell: true });
     const out = ((r.stdout ?? "") + (r.stderr ?? "")).replace(/\x1b\[[0-9;]*m/g, "");
     const failed = /Tests\s+(\d+) failed/.exec(out);
     const names = [...new Set([...out.matchAll(/^ FAIL  test\/history(?:-changes)?\.test\.tsx > (.+)$/gm)].map((x) => x[1].slice(0, 110)))];

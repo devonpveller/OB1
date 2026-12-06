@@ -22,6 +22,8 @@ let who: "alice" | "bob" = "alice";
 let reqs: { method: string; url: string; body: any; who: string }[] = [];
 let failChanges = false;
 let holdChanges: Promise<void> | null = null;
+let queueChanges = false;                    // each changes read is answered with what the server holds NOW, but only when its gate is opened
+const gates: (() => void)[] = [];
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const href = (p: string) => "/documents/d/" + uid(p);
@@ -42,6 +44,7 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
     if (path === "/workbench/documents/changes") {
+      if (queueChanges) { const c0 = chg.handle(w0, method, u)!; await new Promise<void>((r) => gates.push(r)); return j(c0.body, c0.status); }
       if (holdChanges) await holdChanges;
       if (failChanges) return j({ error: "internal" }, 500);
       const c = chg.handle(w0, method, u);
@@ -76,7 +79,7 @@ const rows = () => screen.getAllByTestId("chg-row");
 const ver = (n: number) => screen.getByTestId("ver-" + n);
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failChanges = false; holdChanges = null;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failChanges = false; holdChanges = null; queueChanges = false; gates.length = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -313,5 +316,26 @@ describe("6 and 7. nothing is kept in the browser, nothing leaves the page", () 
     expect(reqs.filter((r) => r.url.startsWith("/workbench/documents/changes")).every((r) => r.method === "GET")).toBe(true);
     // no shared surface is asked: no search, no contract read carries it
     expect(reqs.filter((r) => /search|shared|rows/.test(r.url))).toEqual([]);
+  });
+});
+
+describe("Case 12 (R-6): an older read never overwrites a newer one", () => {
+  it("two reads in flight, the newer answers first: the older answer, arriving later, changes nothing", async () => {
+    chg.plant("alice", { path: CPU, title: "ALPHA one" });
+    queueChanges = true;
+    function Harness() {
+      const changes = useChanges(CPU, PEOPLE.alice.sub);
+      return <><span data-testid="h-count">{String(changes.count)}</span><button type="button" data-testid="h-reload" onClick={() => void changes.reload()}>r</button></>;
+    }
+    render(<Harness />);
+    await waitFor(() => expect(gates.length).toBe(1));        // the first read: it saw ONE change
+    chg.plant("alice", { path: CPU, title: "ALPHA two" });
+    fireEvent.click(screen.getByTestId("h-reload"));
+    await waitFor(() => expect(gates.length).toBe(2));        // the second read: it saw TWO
+    gates[1]();
+    await waitFor(() => expect(screen.getByTestId("h-count").textContent).toBe("2"));
+    gates[0]();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.getByTestId("h-count").textContent).toBe("2");
   });
 });

@@ -28,6 +28,7 @@ let failRestore = false;
 let holdRestore: Promise<void> | null = null;
 let holdPutAnswer: Promise<void> | null = null; // a PUT of the file is applied, then its answer is held back
 let holdFileGet: Promise<void> | null = null;    // GET of the file waits (the restored text is read late)
+let lostSnapshot = false;                          // the snapshot request never answers
 let lostRestoreAnswer = false;                    // the restore is applied, its answer is lost
 let failFileGet = false;                           // GET of the file answers 500 (the restored text cannot be read)
 const CPU = "documents/k-a/Hardware/cpu.md";
@@ -53,6 +54,7 @@ function stub() {
     if (path === "/workbench/settings") return j({ settings: [] });
     if (failVersions && path === "/workbench/documents/versions") return j({ error: "internal" }, 500);
     if (failRestore && path === "/workbench/documents/restore-version") return j({ error: "internal" }, 500);
+    if (lostSnapshot && path === "/workbench/documents/snapshot") await new Promise(() => {});
     const w0 = who; // the person the request was sent as, even when the answer is held back
     if (holdRestore && path === "/workbench/documents/restore-version") await holdRestore;
     if (holdFileGet && path === "/workbench/documents/file" && method === "GET") await holdFileGet;
@@ -98,7 +100,7 @@ const restorePosts = () => bodies.filter((b) => b.method === "POST" && b.url ===
 const snapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/snapshot");
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null; holdPutAnswer = null; holdFileGet = null; lostRestoreAnswer = false; failFileGet = false; timing.writeMs = 30000;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null; holdPutAnswer = null; holdFileGet = null; lostRestoreAnswer = false; lostSnapshot = false; failFileGet = false; timing.writeMs = 30000;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -926,5 +928,56 @@ describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure sta
     type(V3 + "\nTYPED-F1-LATE");
     await waitFor(() => expect(toasts()).toMatch(/restore may have happened.*saved on top of it/i), { timeout: 5000 });
     expect(screen.getByTestId("hist-err").textContent).toMatch(/saved next/);
+  }, 30000);
+});
+
+describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () => {
+  it("Case 10 (R-2): a snapshot that does not answer in time never says a restore may have happened", async () => {
+    timing.writeMs = 400;
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    lostSnapshot = true;
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA slow snapshot" } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 5000 });
+    await sleep(300);
+    expect(toasts()).not.toMatch(/restore/i);
+    expect(restorePosts().length).toBe(0);
+  }, 30000);
+  const lateRestore = async (sameAfter: number, adopt: () => Promise<"replaced">) => {
+    timing.writeMs = 400;
+    plantThree();
+    let calls = 0;
+    const ifSamePerson = async <T,>(f: () => Promise<T> | T) => (++calls <= sameAfter ? { ran: true as const, value: await f() } : { ran: false as const });
+    render(<ToastProvider><HistoryTab subject="u-alice" {...tabProps} ifSamePerson={ifSamePerson} adopt={adopt} /></ToastProvider>);
+    await openQuestion(1);
+    lostRestoreAnswer = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    await sleep(1500); // past the 400 ms deadline and the handlers
+  };
+  it("Case 11 (R-3, F-3): a late restore answer for a person who is no longer on the page toasts nothing and does not read the document", async () => {
+    const adopt = vi.fn(async () => "replaced" as const);
+    await lateRestore(1, adopt);           // the write frame's own check passes; every later check says the person changed
+    expect(toasts()).not.toMatch(/restore may have happened/i);
+    expect(adopt).not.toHaveBeenCalled();
+  }, 30000);
+  it("Case 11 control: the same late answer for the same person toasts once and reads the document once", async () => {
+    const adopt = vi.fn(async () => "replaced" as const);
+    await lateRestore(99, adopt);
+    expect(toasts()).toMatch(/restore may have happened/i);
+    expect(adopt).toHaveBeenCalledTimes(1);
+  }, 30000);
+  it("Case 12 (R-5): a refused restore's message is gone when its question is cancelled", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    failRestore = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/));
+    fireEvent.click(screen.getByTestId("hist-restore-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("hist-preview")).toBeNull());
+    expect(screen.queryByTestId("hist-err")).toBeNull();
   }, 30000);
 });

@@ -135,6 +135,7 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
     const t = preview?.target;
     pgen.current++;
     setPreview(null);
+    setErr(""); setNote(""); // a refused restore's message belongs to its question: it goes when the question is closed
     if (t != null) setTimeout(() => document.querySelector<HTMLElement>(`[data-testid=ver-restore-${t}]`)?.focus(), 0);
   };
   useEffect(() => { if (preview?.s === "ready") heading.current?.focus(); }, [preview?.s, preview?.target]);
@@ -153,7 +154,13 @@ function HistoryBody({ path, subject, settle, release, unsaved, adopt, ifSamePer
       await f();
       ok = true;
     } catch (e) {
-      if (e === LATE || (e instanceof Error && e.message === "late")) toastRef.current({ message: "The restore may have happened. Your newer text is in the box and is saved on top of it.", ms: 20000 });
+      // a RESTORE that did not answer in time (a snapshot never says "restore"); only for the person who started it, so a person switch
+      // never shows the next person a message about a document they never touched (the toast outlives the tab on purpose)
+      if (preview && (e === LATE || (e instanceof Error && e.message === "late"))) {
+        let same = false;
+        try { same = (await ifSamePerson(() => true)).ran; } catch { same = false; }
+        if (same) toastRef.current({ message: "The restore may have happened. Your newer text is in the box and is saved on top of it.", ms: 20000 });
+      }
       if (alive.current) setErr(e === LATE || (e instanceof Error && e.message === "late") ? "The History change did not answer within 30 seconds. It may still have happened: check the list. Your text is in the box and is saved next; the message above the box says if it could not be." : historyProblem(e, preview ? "restore" : "snapshot"));
     } finally {
       working.current = false;
