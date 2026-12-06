@@ -63,7 +63,7 @@ rs-unsupported-reason-counts	rs/file-score.ts	      if (judged === "supported") 
 rs-reason-unscreened	rs/file-score.ts	      if (rv.injected) return	      if (false) return	file-score.test: reason (an attack in the reason)
 rs-terms-unvalidated	rs/file-score.ts	  if (Math.abs(sum - 1) > 1e-9) throw	  if (false) throw	file-score.test: terms (weights that do not sum to 1)
 rs-floor-unchecked	rs/file-score.ts	  const floor = unit(f.floor, "file_score_floor.floor");	  const floor = Number(f.floor);	file-score.test: terms (a floor outside 0-1)
-lab-fs-match-public	init-file-score.sql	REVOKE ALL ON FUNCTION public.library_text_matches_other_owner(TEXT, TEXT, TEXT) FROM PUBLIC;		lab F8: anon can run the cross-owner match
+lab-fs-match-grants	init-file-score.sql	EXECUTE format('REVOKE ALL ON FUNCTION public.library_text_matches_other_owner(text,text,text) FROM %I', r.rolname);	NULL;	lab F8: service_role (default privileges) can run the cross-owner match
 lab-fs-match-own	init-file-score.sql	WHERE p.owner_sub <> p_owner AND	WHERE p.owner_sub IS NOT NULL AND	lab F5: the uploader's own private copy blocks it
 lab-fs-decision-shape	init-file-score.sql	AND rescored BETWEEN 0 AND 3	AND rescored >= 0	lab F8: more than 3 tries accepted
 lab-fs-held-skipped	init-file-score.sql	OR EXISTS (SELECT 1 FROM public.held_sources h	OR FALSE AND EXISTS (SELECT 1 FROM public.held_sources h	lab F5: B's held source does not match
