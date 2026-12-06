@@ -4,14 +4,20 @@ import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import { buildFileScoreTerms, FileScoreGateError, fileFactors, scoreFile, strictestLinkFloor, totalOf } from "./file-score.ts";
 import { parseRegistryJson } from "./credibility.ts";
 
-const sql = Deno.readTextFileSync(new URL("../../docker/init-file-score.sql", import.meta.url)).replace(/\r\n/g, "\n");
-const rowsFromSql = () => {
-  const out: Array<{ registry: string; key: string; definition: Record<string, unknown> }> = [];
-  for (const m of sql.matchAll(/\('credibility_terms', '(file_score(?:_floor)?)', '[^']*',\s*'(\{[^']*\})'\)/g)) {
-    out.push({ registry: "credibility_terms", key: m[1], definition: parseRegistryJson(m[2]) });
-  }
-  return out;
+// The rows slot 799 seeds, inlined: the service's image build runs these tests without the docker/ directory beside it. A test below (run
+// where the repo is present) reads init-file-score.sql and fails if these differ from it, so the SQL and this copy cannot drift.
+const SEED = {
+  file_score: '{"term_version":1,"weights":{"readable":0.30,"structure":0.20,"identifiers":0.15,"references":0.20,"type":0.15},"bands":{"readable_min_chars":300,"readable_full_chars":3000,"headings_full":3,"paragraphs_full":8,"identifiers_full":2,"references_full":6},"type_factors":{"pdf":1.0,"web_article":0.7},"reason_uplift":0.30}',
+  file_score_floor: '{"term_version":1,"floor":0.60}',
 };
+const rowsFromSql = () =>
+  Object.entries(SEED).map(([key, def]) => ({ registry: "credibility_terms", key, definition: parseRegistryJson(def) }));
+const sqlUrl = new URL("../../docker/init-file-score.sql", import.meta.url);
+const haveSql = (() => { try { Deno.statSync(sqlUrl); return true; } catch { return false; } })();
+Deno.test({ name: "the inlined seed rows are slot 799's own", ignore: !haveSql, fn: () => {
+  const sql = Deno.readTextFileSync(sqlUrl).split("\r\n").join("\n");
+  for (const [key, def] of Object.entries(SEED)) assert(sql.includes(`'${key}'`) && sql.includes(def), `init-file-score.sql does not carry the ${key} row as inlined here`);
+} });
 const terms = (link = 0.2) => buildFileScoreTerms(rowsFromSql(), 7, link);
 
 const para = (n: number) => `Paragraph ${n}: the pump housing is rated to 12 bar and the maintenance interval is stated for each wear part in the table that follows, with the tolerances.`;
