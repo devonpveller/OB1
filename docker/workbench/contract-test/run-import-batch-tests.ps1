@@ -471,10 +471,10 @@ try {
     foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^(fail|error):|^\s+(expected|real|body)' } | Select-Object -First 40) { Write-Host "    $l" }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
     $ran = if ($dm.Success) { [int]$dm.Groups[1].Value + [int]$dm.Groups[2].Value + [int]$dm.Groups[3].Value } else { 0 }
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $ran -ge 4 -and [int]$dm.Groups[1].Value -eq $ran) "Dredd over the batch routes ran $ran transactions: $($dm.Value) (all four operations passing; none failing or erroring)"
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $ran -ge 5 -and [int]$dm.Groups[1].Value -eq $ran) "Dredd over the batch routes ran $ran transactions: $($dm.Value) (all four operations passing; none failing or erroring)"
     $pl = @(($clean -split '\r?\n') | Where-Object { $_ -match '^pass: ' })
     foreach ($e in @(@('POST', 202, 'links', '^/workbench/intake/batch(\?\S*)?(\s|$)'), @('POST', 202, 'files', '^/workbench/intake/batch/files'),
-        @('GET', 200, 'list', '^/workbench/intake/batches(\?\S*)?(\s|$)'), @('GET', 200, 'by id', '^/workbench/intake/batches/[0-9a-f-]{36}(\s|$)'))) {
+        @('GET', 200, 'list', '^/workbench/intake/batches(\?\S*)?(\s|$)'), @('GET', 200, 'by id', '^/workbench/intake/batches/[0-9a-f-]{36}(\s|$)'), @('POST', 200, 'rescore', '^/workbench/intake/batches/[0-9a-f-]{36}/items/\d+/rescore'))) {
       $hit = @($pl | Where-Object { $_ -match "^pass: $($e[0]) \($($e[1])\) " } | Where-Object { ($_ -replace '^pass: \S+ \(\d+\) ', '') -match $e[3] })
       Check ($hit.Count -ge 1) "Dredd passed the $($e[2]) transaction ($($e[0]) $($e[1]))"
     }

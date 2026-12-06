@@ -114,6 +114,8 @@ const UPLOAD_OP = /^\/workbench\/contract\/uploads\/\{id\}(\/(pieces|finish))? >
 const BATCH_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-0000000000a1';
 const BATCH_BY_ID = /^\/workbench\/intake\/batches\/\{id\} > /;
 const BATCH_FILES = /^\/workbench\/intake\/batch\/files > /;
+// rw-import-file-score: the rescore needs a FILE kept as Only me (an Everyone file the lab's file-score stub scores 0.2), seeded the same way
+const BATCH_RESCORE = /^\/workbench\/intake\/batches\/\{id\}\/items\/\{position\}\/rescore > /;
 
 const headerOf = (t, n) => {
   const h = (t.request && t.request.headers) || {};
@@ -214,6 +216,31 @@ hooks.beforeEach((transaction, done) => {
     transaction.request.body = ['--' + b, 'Content-Disposition: form-data; name="who_sees"', '', 'only_me',
       '--' + b, 'Content-Disposition: form-data; name="files"; filename="dredd-batch.pdf"', 'Content-Type: application/pdf', '', seedPdf(64), '--' + b + '--', ''].join(crlf);
     return done();
+  }
+  if (BATCH_RESCORE.test(name)) {
+    const origin = `${transaction.protocol || 'http:'}//${transaction.host}${transaction.port ? ':' + transaction.port : ''}`;
+    const hdr = { 'x-brain-key': headerOf(transaction, 'x-brain-key') || '' };
+    const sub = headerOf(transaction, 'x-test-sub');
+    if (sub) hdr['x-test-sub'] = sub;
+    (async () => {
+      const fd = new FormData();
+      fd.append('who_sees', 'everyone');
+      fd.append('files', new Blob([seedPdf(64)], { type: 'application/pdf' }), 'dredd-score-' + Date.now() + '.pdf');
+      const r = await fetch(origin + '/workbench/intake/batch/files', { method: 'POST', headers: hdr, body: fd });
+      const j = await r.json();
+      if (r.status !== 202) throw new Error(`seed: file batch answered ${r.status}`);
+      let kept = false;
+      for (let i = 0; i < 60 && !kept; i++) {
+        const g = await (await fetch(origin + '/workbench/intake/batches/' + j.id, { headers: hdr })).json();
+        const it = (g.items || [])[0];
+        kept = !!(it && it.decision && it.decision.outcome === 'kept_private');
+        if (!kept) await new Promise((ok) => setTimeout(ok, 1000));
+      }
+      if (!kept) throw new Error('seed: the file was not kept as Only me in time');
+      transaction.fullPath = String(transaction.fullPath || '').replace(BATCH_EXAMPLE_ID, j.id).replace('/items/{position}/', '/items/1/').replace(/\/items\/1\/|\/items\/\d+\//, '/items/1/');
+      transaction.request.uri = String(transaction.request.uri || '').replace(BATCH_EXAMPLE_ID, j.id);
+    })().then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
+    return;
   }
   if (!BATCH_BY_ID.test(name)) return done();
   seedCall(transaction, 'POST', '/workbench/intake/batch', { text: 'https://example.org/dredd-batch-seed' + String.fromCharCode(10) + 'not a link', who_sees: 'only_me' }).then((r) => {

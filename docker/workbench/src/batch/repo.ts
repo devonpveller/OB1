@@ -182,8 +182,8 @@ export async function listBatches(db: Db, sub: string, limit = 50): Promise<Batc
 export interface DecisionRow {
   decision: "shared" | "kept_private" | null;
   reason_code: DecisionCode | null;
-  score_value: number | null;
-  score_floor: number | null;
+  score_value: number | string | null;
+  score_floor: number | string | null;
   score_version: string | null;
   factors: FileFactorView[] | null;
   rescored: number;
@@ -191,11 +191,13 @@ export interface DecisionRow {
   url_key: string | null;
 }
 export const MAX_RESCORES = 3;
+// the database driver may hand a double precision column back as text: the contract says a number
+const num = (v: number | string | null): number | null => (v === null || v === undefined ? null : Number(v));
 export function decisionOf(r: DecisionRow): DecisionView | null {
   if (!r.decision || !r.reason_code || !(r.reason_code in DECISION_TEXT)) return null;
   return {
     outcome: r.decision, reason_code: r.reason_code, reason: DECISION_TEXT[r.reason_code],
-    score: r.score_value, floor: r.score_floor, version: r.score_version, factors: r.factors ?? [], rescored: r.rescored,
+    score: num(r.score_value), floor: num(r.score_floor), version: r.score_version, factors: r.factors ?? [], rescored: r.rescored,
     // a FILE kept private, not yet promoted, with re-judgements left: its uploader may say why it deserves more
     can_rescore: r.decision === "kept_private" && r.url_key === null && !r.promoted_at && r.rescored < MAX_RESCORES,
   };

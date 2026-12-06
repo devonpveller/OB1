@@ -264,6 +264,11 @@ Deno.test("rescore: without a file scorer or an ingest it is not configured (503
 });
 
 // ── the decision view ──
+Deno.test("the decision view: a double precision column handed back as text is a number in the view", () => {
+  const v = decisionOf({ decision: "kept_private", reason_code: "kept_private", score_value: "0.31" as never, score_floor: "0.6" as never, score_version: "v", factors: [], rescored: 0, promoted_at: null, url_key: null })!;
+  assertEquals([v.score, v.floor, typeof v.score], [0.31, 0.6, "number"]);
+});
+
 Deno.test("the decision view: fixed sentences and the registry's numbers; a file kept private with tries left can be re-judged; nothing else can", () => {
   const row = { decision: "kept_private" as const, reason_code: "kept_private" as const, score_value: 0.3, score_floor: 0.6, score_version: "file-score v1.1", factors: sig, rescored: 0, promoted_at: null, url_key: null };
   const v = decisionOf(row)!;
