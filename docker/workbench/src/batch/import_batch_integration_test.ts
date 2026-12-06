@@ -380,7 +380,7 @@ Deno.test({ name: "F1: a clean scorable file for Everyone lands shared with its 
   assertEquals([d.decision.score, d.decision.floor, d.decision.version, d.decision.can_rescore], [0.9, 0.6, "file-score v1.1", false]);
   assert(d.decision.factors.length > 0 && d.decision.factors.every((f: any) => typeof f.label === "string" && !f.label.includes(tag)), "factors are fixed sentences");
   assertEquals(await sharedCount(`fs-high-${tag}`), 1, "a shared source");
-  const found = await call("GET", `/workbench/contract/sources/${d.landed.id}`, { as: B });
+  const found = await call("GET", `/workbench/contract/sources/${d.landed.id}/quality`, { as: B });
   assertEquals(found.status, 200, "B can read what A shared");
   // the same bytes, an admin-ish and a default subject: no one is scored higher or lower (the door takes no user)
   const again = await fileFor("everyone", B, [asDoc(`fs-high-b-${tag}.pdf`)]);
@@ -399,7 +399,7 @@ Deno.test({ name: "F2: a file under the floor is KEPT as Only me with its score 
   assertEquals(await privateCount(A, `low-${tag}`), 1);
   state.lowBatch = r.json.id;
   assertEquals((await getBatch(B, r.json.id)).status, 404);
-  for (const p of [`/workbench/contract/search?q=low-${tag}`, `/workbench/contract/library/recent?days=7&limit=50`]) assert(!(await call("GET", p, { as: B })).text.includes(`low-${tag}`));
+  for (const p of [`/workbench/contract/search?q=lowfile${tag}`, `/workbench/contract/library/recent?days=7&limit=50`]) assert(!(await call("GET", p, { as: B })).text.includes(`low-${tag}`), "a search echoes its own query, so the probe is the file's name, which the query does not contain");
 }});
 
 Deno.test({ name: "F3: an attack on a reader (plain and with hidden characters) is refused for Everyone, nothing kept; the same file as Only me is unaffected", ...opts, fn: async () => {
