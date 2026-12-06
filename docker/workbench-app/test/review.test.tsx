@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
 import { App } from "../src/App";
-import { Review } from "../src/screens/review/Review";
+import { Review, linesOf } from "../src/screens/review/Review";
 import { ToastProvider } from "../src/shell/Toast";
 import { parseRoute } from "../src/lib/router";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -23,6 +23,7 @@ const chg = createChangesFake({ docs, now: () => NOW });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
 let failDecide = false;
+let resolveUnlisted = false;
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const MARK = "PRIVATE-REVIEW-MARKER-5521";
@@ -41,6 +42,7 @@ function stub() {
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
+    if (resolveUnlisted && path === "/workbench/documents/resolve") return j({ id: ref, path: CPU, listed: false, trashed: false, archived: false });
     if (failDecide && /\/decide$/.test(path)) return j({ error: "internal" }, 500);
     const c = chg.handle(who, method, u, body ?? {});
     if (c) return j(c.body, c.status);
@@ -86,7 +88,7 @@ const ready = async () => { await waitFor(() => expect(screen.getByTestId("rev-p
 const currentVersion = () => (vers.handle("alice", "GET", `/workbench/documents/versions?path=${encodeURIComponent(CPU)}&limit=1`)!.body as any).current_version as number;
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failDecide = false;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failDecide = false; resolveUnlisted = false;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -487,5 +489,108 @@ describe("acceptance 5: nothing private is kept in the browser or on a shared su
       expect(JSON.stringify(b.body ?? {})).not.toMatch(/owner|actor|subject|user/);
       expect(b.url).toMatch(/^\/workbench\//);
     }
+  });
+});
+
+describe("fix round 1: the server's text shape, the words, the list guard, ?change=<n>", () => {
+  it("D1: the fake gives each line its terminator, as the server stores it (join of the lines with an empty string)", () => {
+    const c = plantChange();
+    const r = chg.handle("alice", "GET", `/workbench/documents/changes/${c.id}`)!.body;
+    expect(r.parts_list[0].old_text).toBe("ALPHA line two\n");
+    expect(r.parts_list[0].new_text.endsWith("\n")).toBe(true);
+    expect(r.parts_list[0].context_before.endsWith("\n")).toBe(true);
+    expect(r.parts_list[1].new_text).toBe(""); // a deletion has no new lines at all
+  });
+  it("D1: linesOf drops the one trailing terminator and nothing else", () => {
+    expect(linesOf("")).toEqual([]);
+    expect(linesOf("a\n")).toEqual(["a"]);
+    expect(linesOf("a\nb\n")).toEqual(["a", "b"]);
+    expect(linesOf("a\n\nb")).toEqual(["a", "", "b"]);   // a blank line inside is a line
+    expect(linesOf("a\n\n")).toEqual(["a", ""]);         // a blank last line is still a line
+    expect(linesOf("last, no terminator")).toEqual(["last, no terminator"]);
+  });
+  it("D1: with server-shaped text a block shows exactly its lines: no phantom empty row", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    for (const [i, n] of [[0, 8], [1, 7], [2, 6]] as const) {
+      const rows = [...within(part(i)).getByTestId("rev-diff").querySelectorAll(".rev-dl")];
+      expect(rows.length, "part " + i).toBe(n); // context before + removed + added + context after
+      for (const r of rows) expect((r.textContent ?? "").replace(/^[-+ ] ?/, "").trim(), "an empty row in part " + i).not.toBe("");
+    }
+  });
+  it("T4: sending back never claims delivery, in the box or on the part", async () => {
+    const c = plantChange({ origin_kind: "chat" });
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-comment-1"));
+    expect(screen.getByTestId("rev-cbox-1").textContent).not.toMatch(/deliver|hands it|handed|is sent to|sent to the/i);
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "why" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
+    const t = within(part(1)).getByTestId("rev-comment").textContent!;
+    expect(t).toMatch(/^Sent back to the chat as a request:/);
+    expect(document.body.textContent).not.toMatch(/deliver/i);
+  });
+  it("T3: a decision's request body holds only what the server reads", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    fireEvent.click(screen.getByTestId("rev-comment-1"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "c" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
+    fireEvent.click(screen.getByTestId("rev-accept-all"));
+    await waitFor(() => expect(part(2).getAttribute("data-decision")).toBe("accepted"));
+    const sent = posts(/decide$/).map((b) => Object.keys(b.body).sort().join(","));
+    expect(sent).toEqual(["decision,part_id", "comment,decision,part_id", "all"]);
+  });
+  it("T7: a document that is not listed shows the document sentence and asks for no changes", async () => {
+    plantChange();
+    resolveUnlisted = true;
+    renderReview();
+    await waitFor(() => expect(screen.getByTestId("rev-gone").textContent).toBe("There is no such document."));
+    expect(bodies.some((b) => /documents\/changes/.test(b.url))).toBe(false);
+  });
+  const atNumber = (n: string, subject = "u-alice", docRef = ref) => {
+    window.history.pushState({}, "", `/documents/d/${docRef}/review?change=${n}`);
+    return render(<ToastProvider><Review route={parseRoute(`/documents/d/${docRef}/review`)} params={{ ref: docRef }} subject={subject} whoAnswered /></ToastProvider>);
+  };
+  it("?change=<n> opens the n-th OPEN change counted from the oldest, without a change id in the address; closed ones are not counted", async () => {
+    const gone1 = plantChange({ title: "ALPHA discarded first" });
+    chg.handle("alice", "POST", `/workbench/documents/changes/${gone1.id}/discard`);
+    plantChange({ title: "ALPHA oldest open" });
+    plantChange({ title: "ALPHA newest open", parts: [THREE[1]] });
+    atNumber("1");
+    await ready();
+    expect(screen.getByTestId("rev-title").textContent).toBe("ALPHA oldest open");
+    expect(window.location.pathname + window.location.search).toBe(`/documents/d/${ref}/review?change=1`);
+    cleanup();
+    atNumber("2");
+    await ready();
+    expect(screen.getByTestId("rev-title").textContent).toBe("ALPHA newest open");
+    cleanup();
+    atNumber("3");
+    await waitFor(() => expect(screen.getByTestId("rev-gone").textContent).toBe("There is no such change."));
+    cleanup();
+    atNumber("0");   // not a number of a change: the list
+    await waitFor(() => expect(screen.getByTestId("rev-list")).toBeTruthy());
+  });
+  it("?change=<n> works the same for the person's own change only", async () => {
+    plantChange({ title: "ALPHA mine" });
+    who = "bob";
+    atNumber("1", "u-bob");
+    await waitFor(() => expect(screen.getByTestId("rev-gone").textContent).toBe("There is no such document."));
+    expect(bodies.some((b) => /documents\/changes/.test(b.url))).toBe(false);
+    expect(document.body.textContent).not.toMatch(/ALPHA|PRIVATE-REVIEW/);
+  });
+  it("?change=<n> is routed through the shell", async () => {
+    plantChange({ title: "ALPHA via the shell" });
+    window.history.pushState({}, "", `/documents/d/${ref}/review?change=1`);
+    render(<App />);
+    await ready();
+    expect(screen.getByTestId("rev-title").textContent).toBe("ALPHA via the shell");
   });
 });

@@ -30,6 +30,16 @@ const COMMENT_MAX = 2000;
 const sha256 = (t) => createHash("sha256").update(String(t), "utf8").digest("hex");
 const fileText = (d) => d.raw ?? `---\ntitle: ${JSON.stringify(d.title)}\n---\n${d.body}`;
 const versionCount = (d) => d.history.filter((_, i) => d.blobs?.[i] !== undefined).length;
+// the server keeps each line WITH its terminator (changes_hunks.ts toLines; a part's text is its lines joined with ""): "a\nb\n" is two lines
+const toLines = (text) => {
+  if (text === "") return [];
+  const out = [];
+  let from = 0;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", from)) { out.push(text.slice(from, i + 1)); from = i + 1; }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
+};
+const term = (l) => (l.endsWith("\n") ? l : l + "\n");
 const SUBTREE = /^(documents\/(?:[^./][^/]*\/)?)\.(trash|archive)\//;
 
 const eqLines = (a, b, at) => b.every((l, i) => a[at + i] === l);
@@ -48,13 +58,13 @@ function placeOf(cur, same, p) {
   return hits.length === 1 ? hits[0] : null;
 }
 function apply(text, same, parts) {
-  const cur = text.split("\n");
+  const cur = toLines(text);
   const placed = parts.map((p) => ({ p, at: placeOf(cur, same, p) }));
   const unfit = placed.filter((x) => x.at === null).map((x) => x.p.idx);
   if (unfit.length) return { text, unfit };
   let out = [...cur];
   for (const { p, at } of [...placed].sort((a, b) => b.at - a.at)) out.splice(at, p.old.length, ...p.neu);
-  return { text: out.join("\n"), unfit: [], applied: parts.length };
+  return { text: out.join(""), unfit: [], applied: parts.length };
 }
 
 export function createChangesFake({ docs, now = () => Date.now() }) {
@@ -70,13 +80,13 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
     const who = PEOPLE[o.owner];
     const d = docs.db().docs.get(o.path);
     const text = fileText(d);
-    const lines = text.split("\n");
+    const lines = toLines(text);
     const id = nid("c");
     const c = {
       id, owner: who.sub, path: o.path, title: o.title, origin_kind: o.origin_kind ?? "refine", origin_ref: o.origin_ref ?? "", origin_class: o.origin_class ?? "local",
       state: "open", base_version: versionCount(d) || null, base_hash: sha256(text), created_at: stamp(), closed_at: null, merged_version: null,
       parts: o.parts.map((p, i) => ({
-        id: nid("d"), idx: i, base_start: p.start, old: p.old, neu: p.neu,
+        id: nid("d"), idx: i, base_start: p.start, old: p.old.map(term), neu: p.neu.map(term),
         before: lines.slice(Math.max(0, p.start - 3), p.start), after: lines.slice(p.start + p.old.length, p.start + p.old.length + 3),
         decision: "undecided", comment: "", decided_at: null,
       })),
@@ -94,7 +104,7 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
   const places = (c) => {
     const d = docOf(c);
     const text = fileText(d);
-    const cur = text.split("\n");
+    const cur = toLines(text);
     const same = sha256(text) === c.base_hash;
     return new Map(c.parts.map((p) => [p.idx, placeOf(cur, same, p)]));
   };
@@ -139,8 +149,8 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
     return {
       ...summary(c),
       parts_list: c.parts.map((p) => ({
-        id: p.id, index: p.idx, line: p.base_start + 1, decision: p.decision, comment: p.comment, old_text: p.old.join("\n"), new_text: p.neu.join("\n"),
-        context_before: p.before.join("\n"), context_after: p.after.join("\n"), fit: open ? (fits.get(p.idx) ? "fits" : "no_longer_fits") : null, decided_at: p.decided_at,
+        id: p.id, index: p.idx, line: p.base_start + 1, decision: p.decision, comment: p.comment, old_text: p.old.join(""), new_text: p.neu.join(""),
+        context_before: p.before.join(""), context_after: p.after.join(""), fit: open ? (fits.get(p.idx) ? "fits" : "no_longer_fits") : null, decided_at: p.decided_at,
       })),
       overlap_with: overlapsOf(c),
       merge: { can_merge: open && blockers.length === 0, blockers, cites_to_place: 0 },

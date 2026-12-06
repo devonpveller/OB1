@@ -103,6 +103,12 @@ ok(await until(`!!document.querySelector('[data-testid=rev-cmp-diff]')`) && /Fro
 ok((await writesOf((u) => u.startsWith("/workbench/documents/"))).length === 0, "nothing was written by looking");
 await axeBoth("list");
 
+// ---- 1b. fix round 1: History's row link (?change=<n>) opens the change with no id in the address; diff blocks have no phantom empty row
+await go(R() + "?change=1");
+ok(await until(`!!document.querySelector('[data-testid=rev-parts]')`) && (await ev(`location.pathname + location.search`)) === R() + "?change=1", "/review?change=1 opens the oldest open change and the address carries no change id");
+ok(JSON.stringify(await ev(`[...document.querySelectorAll('[data-testid=rev-part-0] .rev-dl')].length`)) === "8" && (await ev(`[...document.querySelectorAll('.rev-diff .rev-dl')].filter(r=>r.textContent.replace(/^[-+ ] ?/,'').trim()==='').length`)) === 0, "part 1 shows its 8 lines and no diff block has an empty row");
+await go(R() + "?change=2");
+ok(await until(gone) && /no such change/i.test(await text("[data-testid=rev-gone]")), "?change=2 (there is only one) is the missing-change sentence");
 // ---- 2. acceptance 1: merge waits for every part
 ok(await openChange(A), "the change opens");
 ok(await ev(`document.querySelector('[data-testid=rev-merge]').disabled`) && /3 parts are undecided and have no comment/.test(await text("[data-testid=rev-blockers]")), "Merge is disabled and says why");

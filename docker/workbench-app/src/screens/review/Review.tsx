@@ -26,16 +26,64 @@ import "./review.css";
 
 const reviewHref = (ref: string, id?: string) => `${docHref(ref)}/review${id ? "/" + encodeURIComponent(id) : ""}`;
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this change. Nothing was sent.";
-const linesOf = (t: string) => (t === "" ? [] : t.split("\n"));
+// The server keeps each line WITH its terminator (changes_hunks.ts toLines, a part's text is its lines joined with ""): "a\nb\n" is two lines,
+// not three. One trailing terminator ends the last line; it does not start an empty one.
+export const linesOf = (t: string) => {
+  if (t === "") return [];
+  const l = t.split("\n");
+  if (l[l.length - 1] === "") l.pop();
+  return l;
+};
+const changeNumber = (): number | null => {
+  const v = new URLSearchParams(window.location.search).get("change");
+  return v !== null && /^[1-9][0-9]{0,5}$/.test(v) ? Number(v) : null;
+};
 
 export function Review({ params, subject }: ScreenProps) {
   const docRef = params.ref ?? "";
   const id = params.id ?? "";
   if (!subject) return <section className="screen rev" data-testid="review"><h1>Review</h1><p className="meta" role="status">Checking who you are...</p></section>;
   // keyed by the person and the address: another person, document or change starts from nothing
+  // /review?change=<n>: the n-th OPEN change of the document counted from the oldest (1 = oldest, as History's row link builds it), so a
+  // link never carries a change id; /review/<id> keeps working
+  const n = id ? null : changeNumber();
+  if (n !== null) return <ChangeByNumber key={subject + "\u0000" + docRef + "\u0000#" + n} docRef={docRef} n={n} subject={subject} />;
   return id
     ? <ChangeView key={subject + "\u0000" + docRef + "\u0000" + id} docRef={docRef} id={id} subject={subject} />
     : <ChangeList key={subject + "\u0000" + docRef} docRef={docRef} subject={subject} />;
+}
+
+function ChangeByNumber({ docRef, n, subject }: { docRef: string; n: number; subject: string }) {
+  const [s, setS] = useState<{ k: "loading" } | { k: "gone"; text: string } | { k: "failed" } | { k: "ready"; id: string }>({ k: "loading" });
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    let on = true;
+    setS({ k: "loading" });
+    (async () => {
+      try {
+        const st = await resolveRef(docRef);
+        if (!on) return;
+        if (!st.listed) { setS({ k: "gone", text: NOT_FOUND }); return; }
+        const open = (await readChanges(st.path)).changes.filter((c) => c.state === "open"); // newest first
+        if (!on) return;
+        const hit = open[open.length - n];
+        setS(hit ? { k: "ready", id: hit.id } : { k: "gone", text: NO_CHANGE });
+      } catch (e) {
+        if (!on) return;
+        setS(problem(e, "") === NOT_FOUND ? { k: "gone", text: NOT_FOUND } : { k: "failed" });
+      }
+    })();
+    return () => { on = false; };
+  }, [docRef, n, subject, again]);
+  if (s.k === "ready") return <ChangeView key={s.id} docRef={docRef} id={s.id} subject={subject} />;
+  return (
+    <section className="screen rev" data-testid="review">
+      <h1>Review</h1>
+      {s.k === "loading" && <p className="meta" role="status">Loading...</p>}
+      {s.k === "gone" && <><p data-testid="rev-gone">{s.text}</p><Link to={docHref(docRef)}>Back to the document</Link></>}
+      {s.k === "failed" && <p className="docs-err" role="alert" data-testid="rev-failed">Could not read this change. Nothing was changed. <button type="button" onClick={() => setAgain(again + 1)}>Try again</button></p>}
+    </section>
+  );
 }
 
 // ────────────────────────────────────────────── the list ──────────────────────────────────────────────
@@ -482,7 +530,7 @@ function CommentBox({ index, text, busy, onText, onSave, onSend, onCancel }: {
     <div className="rev-cbox" data-testid={"rev-cbox-" + index}>
       <label htmlFor={uid} className="meta">Your comment on part {index + 1}</label>
       <textarea id={uid} ref={ref} rows={3} autoComplete="off" value={text} disabled={busy} aria-describedby={uid + "n"} data-testid="rev-comment-text" onChange={(e) => onText(e.target.value)} />
-      <p id={uid + "n"} className={"meta" + (over ? " rev-over" : "")}>{over ? `${Array.from(clean).length} characters: at most ${COMMENT_MAX}.` : `At most ${COMMENT_MAX} characters. A comment counts as dealt with for Merge; sending it back also hands it to where the change came from.`}</p>
+      <p id={uid + "n"} className={"meta" + (over ? " rev-over" : "")}>{over ? `${Array.from(clean).length} characters: at most ${COMMENT_MAX}.` : `At most ${COMMENT_MAX} characters. A comment counts as dealt with for Merge. Sending it back marks the part as sent back and keeps your comment with the change; nothing is sent anywhere from here.`}</p>
       <div className="rev-acts">
         <button type="button" className="btn sm pri" data-testid="rev-comment-save" disabled={busy || !clean || over} onClick={onSave}>Save comment</button>
         <button type="button" className="btn sm" data-testid="rev-comment-send" disabled={busy || !clean || over} onClick={onSend}>Send back with this comment</button>
