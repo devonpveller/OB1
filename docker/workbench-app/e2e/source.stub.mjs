@@ -61,6 +61,10 @@ http.createServer((req, res) => {
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
+    // V6 landing fix 2: rwr-saved's Save buttons on a SHARED source ask how this person saved it (contracts/routes/saved.ts savedOfItem; nothing
+    // saved in this lab), as docs.stub.mjs answers. The owner's private source never asks: the log check above ("only the reader and the
+    // source states") is recorded before this answer, so it still sees any such read
+    if (p === "/workbench/contract/saved/of-item") return json({ saved: [] });
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });

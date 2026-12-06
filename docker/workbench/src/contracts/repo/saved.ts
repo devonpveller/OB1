@@ -77,7 +77,12 @@ async function visible(db: Db, who: Identity, kind: string, id: string): Promise
     return owner !== null && (await privateSource(db, id, owner)) !== null;
   }
   if (kind === "claim") {
-    const r = await db.query<{ ok: boolean }>(`SELECT EXISTS (SELECT 1 FROM public.claims c WHERE c.id = $1 AND ${claimVisibleTo("c", "$2")}) AS ok`, [id, owner]);
+    // V6 integration (review F2): a claim of a hidden synthesis is an admin's (D1), so for anyone else - an impersonating admin included
+    // (seesHiddenSources) - saving its id answers exactly as a missing id does
+    const r = await db.query<{ ok: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM public.claims c WHERE c.id = $1 AND ${claimVisibleTo("c", "$2")} AND ($3::boolean OR NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")})) AS ok`,
+      [id, owner, seesHiddenSources(who)],
+    );
     return !!r[0]?.ok;
   }
   if (kind === "reference") {
