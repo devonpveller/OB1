@@ -51,6 +51,7 @@ http.createServer((req, res) => {
   const f = FX[mode];
   const p = req.url.split("?")[0];
   const body = () => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b ? JSON.parse(b) : {})); });
+  if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
   if (p === "/workbench/settings" && req.method === "GET") {
     return json({ admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: ACCOUNT[mode].get(k)?.value ?? null, version: ver(mode, k) })) });
   }

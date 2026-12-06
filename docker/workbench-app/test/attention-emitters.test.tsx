@@ -330,6 +330,46 @@ describe("the person binding (R1, R3)", () => {
     await flush();
     expect(evPosts()).toHaveLength(0);
   });
+  it("F2 the late-read guard, pinned without whoami's help: a read begun under X that returns under Y does not make Y known or on", async () => {
+    vi.useFakeTimers();
+    const posted: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    setFetcher(async (url, init) => {
+      if (url === "/workbench/contract/attention") { await gate; return new Response(JSON.stringify({ state: "on", asked: true, rows: 0, untracked: [], notice: {} }), { status: 200 }); }
+      if (url.endsWith("/attention/events")) posted.push(String(init!.body));
+      return whoami(() => "u-y")(url) ?? new Response(JSON.stringify({ recorded: 1 }), { status: 200 });
+    });
+    bindSubject("u-x");
+    const late = readAttention(); // X's answer says "on"
+    bindSubject("u-y");           // the page moves to Y before it returns
+    expect(track("doc:y-held", "open")).toBe(true);
+    release();
+    await late;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(posted).toEqual([]); // X's "on" was ignored: Y is still unknown, so nothing is sent
+  });
+  it("F2 replace-on-read: the server's list REPLACES the emitter's, so a topic taken off the list tracks again", async () => {
+    SRV.untracked.set("u-x", new Set(["gossip"])); SRV.prefs.set("u-x", "on");
+    setFetcher(async (url, init) => attention("u-x", (init?.method ?? "GET").toUpperCase(), url, init?.body ? JSON.parse(String(init.body)) : undefined) ?? new Response("{}", { status: 404 }));
+    bindSubject("u-x");
+    await readAttention();
+    expect(track("gossip", "open")).toBe(false);
+    SRV.untracked.set("u-x", new Set()); // removed elsewhere (another tab)
+    await readAttention();
+    expect(track("gossip", "open")).toBe(true);
+  });
+  it("F2 setTracking(false) empties what was held: switching on later sends none of it", async () => {
+    vi.useFakeTimers();
+    const posted: string[] = [];
+    setFetcher(async (url, init) => { if (url.endsWith("/attention/events")) posted.push(String(init!.body)); return whoami(() => "u-x")(url) ?? new Response(JSON.stringify({ recorded: 1 }), { status: 200 }); });
+    bindSubject("u-x");
+    track("doc:held-then-off", "open");
+    setTracking(false); // the read says off: the held event goes
+    setTracking(true);  // later the person switches on
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(posted).toEqual([]);
+  });
   it("the events request failing (500) changes nothing: no throw, no retry, nothing kept", async () => {
     vi.useFakeTimers();
     let calls = 0;

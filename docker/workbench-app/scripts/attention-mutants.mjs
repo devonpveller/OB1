@@ -33,6 +33,12 @@ const M = [
     from: 'if (typeof document !== "undefined" && document.visibilityState !== "visible") return;', to: "" },
   { id: "E10", what: "the emitter persists the last topic to localStorage", cwd: APP, file: "src/lib/attention.ts", run: VITEST,
     from: "    queue.push({ topic, kind, count: n, sub: subject });", to: '    try { window.localStorage.setItem("attention.last", topic); } catch { /* none */ }\n    queue.push({ topic, kind, count: n, sub: subject });' },
+  { id: "E11", what: "F2: the late-read guard removed (a read that returns after a person switch is applied to the new person)", cwd: APP, file: "src/lib/attention.ts", run: VITEST, all: true,
+    from: "if (mine === subject) setTracking(", to: "if (true) setTracking(" },
+  { id: "E12", what: "F2: setTracking(false) no longer empties the held queue", cwd: APP, file: "src/lib/attention.ts", run: VITEST,
+    from: "if (!on) { queue = []; clearTimer(); }", to: "if (!on) { clearTimer(); }" },
+  { id: "E13", what: "F2: the server's list merged instead of replacing the emitter's on read", cwd: APP, file: "src/lib/attention.ts", run: VITEST, all: true,
+    from: "s.untracked, true)", to: "s.untracked, false)" },
 ];
 
 const want = process.argv.slice(2).map((x) => x.replace(/^M?-?/, ""));
@@ -54,7 +60,8 @@ for (const m of M) {
     writeFileSync(path, orig);
   }
   const out = (r.stdout ?? "") + (r.stderr ?? "");
-  const red = (out.match(/(\S.*?) ... FAILED|×\s+(.+?)(?:\s\d+ms)?$/gm) ?? []).slice(0, 3).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim());
+  const plain = out.replace(/\[[0-9;]*m/g, "");
+  const red = [...new Set((plain.match(/^\s*(?:FAIL|×)\s+.+$/gm) ?? []).concat(plain.match(/^.+ \.\.\. FAILED.*$/gm) ?? []))].slice(0, 3).map((l) => l.trim().slice(0, 140));
   const killed = r.status !== 0;
   if (!killed) survived++;
   console.log(`M-${m.id}: ${killed ? "KILLED" : "SURVIVED"} - ${m.what}${killed ? "\n    red: " + red.join(" | ") : ""}`);

@@ -60,6 +60,7 @@ http.createServer((req, res) => {
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     // V6 landing fix 2: rwr-saved's Save buttons on a SHARED source ask how this person saved it (contracts/routes/saved.ts savedOfItem; nothing
     // saved in this lab), as docs.stub.mjs answers. The owner's private source never asks: the log check above ("only the reader and the

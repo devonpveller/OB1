@@ -41,6 +41,8 @@ http.createServer((req, res) => {
     log.push({ method: req.method, url: req.url, who: fake.state.mode, keyOk });
     if (!keyOk) return json({ error: "unauthorized" }, 401);
     let body; try { body = raw ? JSON.parse(raw) : undefined; } catch { return json({ error: "bad json" }, 400); }
+    const p = req.url.split("?")[0];
+    if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     const a = fake.handle(req.method, req.url, body, fake.state.mode);
     json(a.body, a.status);
   });

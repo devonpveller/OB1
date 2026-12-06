@@ -65,6 +65,8 @@ http.createServer((req, res) => {
     log.push(entry);
     if (!keyOk) { entry.status = 401; return json({ error: "unauthorized" }, 401); }
     let body; try { body = raw ? JSON.parse(raw) : undefined; } catch { entry.status = 400; return json({ error: "bad json" }, 400); }
+    const p = req.url.split("?")[0];
+    if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters
     const a = fake.handle(req.method, req.url, body, fake.state.mode, req.headers.range ? { range: req.headers.range } : {});
     entry.status = a.status;
     if (a.audio) {
