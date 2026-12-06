@@ -393,13 +393,51 @@ t("source-states by URL: a hidden or erased source answers its state and id, its
 });
 
 // ── acceptance 4: trail and timeline ───────────────────────────────────────────────────────────────
-t("trail: a hidden or erased source's entry carries no title or link for a non-admin; the entries, kinds, reasons and order are unchanged", async () => {
+// V6 landing fix 3 (T7 x hidden-source-reads): the trail is PER CALLER since rw-cleanup-doors-scope (operator O2/R2, 2026-12-04): a source stored
+// 'suppressed' whose every blocking connection is ANOTHER user's private work reads, to that caller, as the null world's settled one - its entries'
+// lifecycle (and a 'suppressed' entry's state) 'unlinked', plus ONE read-time {kind 'unlinked', state 'current', reason null} entry. That is
+// decided per caller, the admin included (an admin does not read another person's private document either); the owner of the hold reads the
+// stored state. So "every non-admin reads the admin's entries, only reduced" holds AFTER each side's derived view is folded back to the stored
+// one. Fixture example: d0000000-...-d2 is held only by documents/links-suppressed.md, owned by 'operator' (the column default): the admin and
+// A, B, ... derive it; the single-user default identity (sub 'operator') owns that hold and reads it suppressed.
+async function storedLifecycles(ids: string[]): Promise<Map<string, string>> {
+  const rows = await sql<{ id: string; l: string }>(
+    `SELECT id::text AS id, public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l FROM public.sources WHERE id = ANY($1::uuid[])`, [ids]);
+  return new Map(rows.map((r) => [r.id, r.l]));
+}
+// the caller's derived sources (stored 'suppressed', read 'unlinked') and its entries with that view folded back to the stored state: each such
+// source's ONE synthetic 'unlinked' entry removed, its entries' lifecycle and a derived 'unlinked' state put back to 'suppressed'
+function foldDerived(entries: any[], stored: Map<string, string>) {
+  const derived = new Set(entries.filter((e) => e.source_id && e.lifecycle === "unlinked" && stored.get(String(e.source_id)) === "suppressed").map((e) => String(e.source_id)));
+  const synthetic = new Set<string>();
+  const folded = entries.flatMap((e) => {
+    const id = String(e.source_id);
+    if (!derived.has(id)) return [e];
+    if (!synthetic.has(id) && e.kind === "unlinked" && e.state === "current" && e.reason === null) {
+      synthetic.add(id);
+      return [];
+    }
+    return [{ ...e, lifecycle: "suppressed", state: e.state === "unlinked" ? "suppressed" : e.state }];
+  });
+  return { derived, synthetic, folded };
+}
+
+t("trail: a hidden or erased source's entry carries no title or link for a non-admin; the entries, kinds, reasons and order are unchanged (each caller's T7-derived view folded back)", async () => {
   const full = await ask(CALLERS[6], "GET", `${C}/trail?limit=500`);
   const strip = (e: any) => ({ kind: e.kind, source_id: e.source_id, state: e.state, reason: e.reason, lifecycle: e.lifecycle, at: e.at });
+  const stored = await storedLifecycles([...new Set((full.json.entries as any[]).filter((e) => e.source_id).map((e) => String(e.source_id)))]);
+  const fa = foldDerived(full.json.entries, stored);
+  assertEquals([...fa.synthetic].sort(), [...fa.derived].sort(), "the admin: one read-time 'unlinked' entry per derived source");
   for (const c of NON_ADMINS) {
     const r = await ask(c, "GET", `${C}/trail?limit=500`);
     assertEquals(leaks(r.text), [], c.name);
-    assertEquals(r.json.entries.map(strip), full.json.entries.map(strip), `${c.name}: counts, order, kinds, reasons unchanged`);
+    const f = foldDerived(r.json.entries, stored);
+    assertEquals([...f.synthetic].sort(), [...f.derived].sort(), `${c.name}: one read-time 'unlinked' entry per derived source`);
+    assert(!f.derived.has(SUP.id), `${c.name}: a source a SHARED claim holds is never derived`);
+    // the doors agree: what the trail derives is what the caller's cleanup listing reads as 'unlinked'
+    const listed = new Map(((await ask(c, "GET", `${C}/cleanup/sources?limit=500`)).json.sources as any[]).map((x) => [String(x.id), x.lifecycle]));
+    for (const id of f.derived) assertEquals(listed.get(id), "unlinked", `${c.name}: the cleanup listing reads derived ${id} as unlinked too`);
+    assertEquals(f.folded.map(strip), fa.folded.map(strip), `${c.name}: counts, order, kinds, reasons unchanged once each side's derived view is folded back`);
     const e = r.json.entries.find((x: any) => x.source_id === SUP.id && x.kind === "suppressed");
     assertEquals(e.reason, SUP.reason, c.name);
   }
@@ -1231,6 +1269,69 @@ t("D4 single-user: the default identity (sign-in off) restores a hidden shared s
   await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [DEF.id]);
   await sql(`DELETE FROM public.wiki_pages WHERE slug = $1`, [OWNER(DEF.id)]);
   await sql(`DELETE FROM public.sources WHERE id = $1`, [DEF.id]);
+});
+
+// ── C1 (V6 integration review 1; V6 landing fix 3): the ADMIN path of the composed doors through a source T7 derives ─────────────
+// A source stored 'suppressed' whose only blocking connection is B's private document reads 'unlinked' (rw-cleanup-doors-scope R2) to everyone
+// but B, the admin included. The admin (seesHiddenSources) reads the cleanup listing, the trail and dependence of it UNREDUCED (title, link)
+// with that derived lifecycle; A and the single-user default identity read the same derived lifecycle REDUCED; B, who holds it, reads the stored
+// 'suppressed' state, reduced. Over the real routes (identityOf, claimOwner and seesHiddenSources wired as production wires them).
+t("C1 an admin reads the cleanup listing, trail and dependence of a T7-derived 'unlinked' source unreduced with the derived lifecycle; non-admins read it reduced; the holder reads it suppressed", async () => {
+  const DU = mkPlan("HDERIV");
+  const docPath = `documents/hs-b-${R}/c1-hold-${R}.md`;
+  try {
+    // no chunk, claim or page: B's private document is the ONLY blocking connection (planted before the suppress, so the settle leaves it suppressed)
+    await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, $4, 'web_article', 'example.org', '{}')`,
+      [DU.id, DU.url, DU.title, `${DU.exc} ${DU.body}`]);
+    await sql(`INSERT INTO public.user_document_listings (path, title, outbound_links, owner_sub) VALUES ($1, $2, $3::jsonb, $4)`,
+      [docPath, `c1 hold ${R}`, JSON.stringify([{ kind: "source", id: DU.id, pin: null }]), SUB.b]);
+    await suppress(DU);
+    const st = (await sql<{ l: string; ul: string | null }>(`SELECT public.source_lifecycle_state(retraction_committed_at, unlinked_at) AS l, unlinked_at AS ul FROM public.sources WHERE id = $1`, [DU.id]))[0];
+    assertEquals([st.l, st.ul], ["suppressed", null], "precondition: stored suppressed, the real unlinked_at NULL");
+    const marks = [DU.title, DU.url, DU.exc, DU.body];
+    const leaked = (text: string) => marks.filter((m) => text.includes(m));
+    const read = async (c: Caller) => {
+      const list = await ask(c, "GET", `${C}/cleanup/sources?limit=500`);
+      const tr = await ask(c, "GET", `${C}/trail?source_id=${DU.id}&limit=100`);
+      const dep = await ask(c, "GET", `${C}/sources/${DU.id}/dependence`);
+      assertEquals([list.status, tr.status, dep.status], [200, 200, 200], `${c.name}: ${list.text.slice(0, 200)} | ${tr.text.slice(0, 200)} | ${dep.text.slice(0, 200)}`);
+      return { row: (list.json.sources as any[]).find((x) => x.id === DU.id), entries: tr.json.entries as any[], dep: dep.json, text: list.text + tr.text + dep.text,
+        rowText: JSON.stringify((list.json.sources as any[]).find((x) => x.id === DU.id) ?? null) };
+    };
+    // ---- the admin: derived lifecycle, unreduced ----
+    const adm = await read(CALLERS[6]);
+    assert(adm.row, "the admin's listing carries the source");
+    assertEquals(adm.row.lifecycle, "unlinked", `the admin's listing reads T7's derived lifecycle: ${adm.rowText}`);
+    assertEquals([adm.row.title, adm.row.url], [DU.title, DU.url], "the admin's listing row is unreduced (title, link)");
+    assert(adm.entries.length >= 2 && adm.entries.every((e) => e.lifecycle === "unlinked"), `the admin's trail entries carry the derived lifecycle: ${JSON.stringify(adm.entries.map((e) => [e.kind, e.lifecycle]))}`);
+    assertEquals(adm.entries.filter((e) => e.kind === "unlinked" && e.reason === null && e.state === "current").length, 1, "the admin's trail: ONE read-time 'unlinked' entry");
+    const sup = adm.entries.find((e) => e.kind === "suppressed");
+    assertEquals([sup?.state, sup?.reason], ["unlinked", DU.reason], "the admin's 'suppressed' entry reads the derived state and the reason");
+    assert(JSON.stringify(sup?.context ?? {}).includes(DU.title), `the admin's trail entry is unreduced (its context names the source): ${JSON.stringify(sup)}`);
+    assertEquals(adm.dep.lifecycle, "unlinked", `the admin's dependence reads the derived lifecycle: ${JSON.stringify(adm.dep).slice(0, 300)}`);
+    assert(!adm.text.includes(docPath), "the admin is not shown B's private document either");
+    // ---- non-admins who do not hold it: derived lifecycle, reduced ----
+    for (const c of [CALLERS[0], CALLERS[7]]) {
+      const r = await read(c);
+      assertEquals(leaked(r.text), [], `${c.name} reads the source's title, link or text: ${r.text.slice(0, 400)}`);
+      assert(!r.text.includes(docPath), `${c.name}: B's private document`);
+      assertEquals([r.row?.lifecycle, r.row?.title, r.row?.url ?? null], ["unlinked", "", null], `${c.name}: the listing row, derived and reduced: ${r.rowText}`);
+      assert(r.entries.every((e) => e.lifecycle === "unlinked"), `${c.name}: trail lifecycle`);
+      assertEquals(r.entries.filter((e) => e.kind === "unlinked" && e.reason === null && e.state === "current").length, 1, `${c.name}: ONE read-time 'unlinked' entry`);
+      assertEquals(r.entries.map((e) => [e.kind, e.state, e.reason, e.lifecycle, e.at]), adm.entries.map((e) => [e.kind, e.state, e.reason, e.lifecycle, e.at]), `${c.name}: the admin's entries, reduced`);
+      assertEquals(r.dep.lifecycle, "unlinked", `${c.name}: dependence lifecycle`);
+    }
+    // ---- B holds it: the stored state, reduced (B is not an admin) ----
+    const b = await read(CALLERS[1]);
+    assertEquals(leaked(b.text), [], `B reads the source's title, link or text: ${b.text.slice(0, 400)}`);
+    assertEquals([b.row?.lifecycle, b.row?.title], ["suppressed", ""], `B's listing row: stored state, reduced: ${b.rowText}`);
+    assert(b.entries.every((e) => e.lifecycle === "suppressed") && !b.entries.some((e) => e.kind === "unlinked"), `B's trail: stored, no read-time entry: ${JSON.stringify(b.entries.map((e) => [e.kind, e.lifecycle]))}`);
+    assertEquals(b.dep.lifecycle, "suppressed", "B's dependence: stored");
+  } finally {
+    await sql(`DELETE FROM public.user_document_listings WHERE path = $1`, [docPath]);
+    await sql(`DELETE FROM public.source_trail_events WHERE source_id = $1`, [DU.id]);
+    await sql(`DELETE FROM public.sources WHERE id = $1`, [DU.id]);
+  }
 });
 
 // ── teardown ───────────────────────────────────────────────────────────────────────────────────────
