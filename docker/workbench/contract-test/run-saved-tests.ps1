@@ -265,7 +265,7 @@ try {
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 14) "the saved integration test ($($sum.Value))" }
 
   if (-not $Red) {
-    Write-Host '[5d] the sign-in probes P0-P8 (src/contracts/saved_signin_test.ts): a SIGN-IN workbench, ob_workbench, forward-auth, admin act-as, service key'
+    Write-Host '[5d] the sign-in probes P0-P9 (src/contracts/saved_signin_test.ts): a SIGN-IN workbench, ob_workbench, forward-auth, admin act-as, service key'
     $door = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
     $svc = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
     $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
@@ -293,7 +293,7 @@ try {
       Save 'saved-signin.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> ' }) -join "`n")
       foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
       $sm = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-      Check ($sm.Success -and $sm.Groups[1].Value -eq 'ok' -and [int]$sm.Groups[3].Value -eq 0 -and [int]$sm.Groups[2].Value -ge 9) "the sign-in probes P0-P8 ($($sm.Value))"
+      Check ($sm.Success -and $sm.Groups[1].Value -eq 'ok' -and [int]$sm.Groups[3].Value -eq 0 -and [int]$sm.Groups[2].Value -ge 10) "the sign-in probes P0-P9 ($($sm.Value))"
     }
   }
   if (-not $Red) {
