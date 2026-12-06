@@ -135,7 +135,9 @@ await go(`/library?source=${SRCID(2)}`);
 await waitFor(`!!document.querySelector('[data-testid=source][data-ready=true]')`);
 await sleep(17000);
 ok(await ev(`!!document.querySelector('[data-testid=source]') && !document.querySelector('[role=alert]')`), "E8 events answering 500: the screen is unchanged and shows no error");
-ok(A_problems().length === 0, `E8b no console errors from the failing request (${A_problems().length})`);
+// the browser itself logs one "Failed to load resource ... 500" line for the deliberate 500; the app must add nothing (no exception, no console.error)
+const own = A_problems().filter((e) => !/Failed to load resource.*500/.test(JSON.stringify(e.params)));
+ok(own.length === 0, `E8b the failing request adds no console error or exception of the app's own (${own.length}; the browser's own 500 line is expected)`);
 await stub("/__fail/off", "POST");
 
 // E9 switching the person in place: alice's queued event never reaches bob; bob's own switch (off) is followed
