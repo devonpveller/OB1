@@ -21,7 +21,8 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
-  [switch]$NoMutants
+  [switch]$NoMutants,
+  [switch]$HostMounts
 )
 $ErrorActionPreference = 'Continue'
 . (Join-Path $Ct 'harness-subnet.ps1')
@@ -182,7 +183,9 @@ try {
       '-e', "WORKSPACE_SERVICE_KEYS=mcp=$mcpKey")
   # the host files changed after the images were built (attempt 2: the cursor check, private_no_store.ts and its mount in app.ts, identity.ts) are mounted over the image's copies
   $idMount = @('src/middleware/identity.ts', 'src/middleware/private_no_store.ts', 'src/app.ts') | ForEach-Object { '-v'; "$(Join-Path $wb ($_ -replace '/', '\\')):/app/$($_):ro" }
+  if (-not $HostMounts) { $idMount = @() }
   $idMountRoute = @('-v', "$(Join-Path $wb 'src\contracts\routes\private.ts'):/app/src/contracts/routes/private.ts:ro")
+  if (-not $HostMounts) { $idMountRoute = @() }
   $null = Run-Detached "$P-wbfa" ($common + $faArgs + @('-v', "${vault}:/wiki") + $idMount + $idMountRoute + @($wbTag))
   Check (Wait-Http "http://$P-wbfa:8000/health" 90) "$P-wbfa (forward-auth, admin group, the internal key and an mcp service key) is up"
   $itest = @('src/contracts/private_sources_list_integration_test.ts')
