@@ -99,7 +99,7 @@ const CAST_READS = ["/workbench/contract/cast/voices", "/workbench/contract/cast
 // ...and (V6 landing fix 8) the Research screen's private jobs (rwr-lib-private; private.e2e.mjs) and the Podcasts screen's teams (rwr-podcasts; podcasts.e2e.mjs)
 const SCREEN_READS = ["/workbench/contract/private/jobs", "/workbench/contract/teams"];
 const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p) && !SCREEN_READS.includes(p) && p !== "/workbench/contract/research/runs" && p !== "/workbench/contract/uploads"); // ...and the Imports screen's own read of the caller's upload sessions (checked in imports.e2e.mjs), and the Research screen's own read (checked in runs.e2e.mjs)
-ok(shellReads.join() === [...SIX, "/workbench/documents/file", "/workbench/documents/resolve", "/workbench/documents/state", "/workbench/settings"].sort().join(), `exactly those: the shell and the account read only the six and the four (the opaque id's resolve read is the deep link's): ${shellReads.join(", ")}`);
+ok(shellReads.join() === [...SIX, "/workbench/contract/attention", "/workbench/documents/file", "/workbench/documents/resolve", "/workbench/documents/state", "/workbench/settings"].sort().join(), `exactly those: the shell and the account read only the six, the person's own attention switch (rwr-attention-emitters) and the four (the opaque id's resolve read is the deep link's): ${shellReads.join(", ")}`);
 
 // ---- 3. Ctrl+K opens, Esc closes, over every screen (real key events)
 for (const [path] of ALL) {
@@ -184,7 +184,7 @@ await go("/chat"); // a screen that is still a placeholder (V6 landing fix 8: Po
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
 const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url));
-ok(wbReqs.length === 7, `each page load reads the six shell endpoints and the account (/workbench/settings) fresh (${wbReqs.length})`);
+ok(wbReqs.length === 8, `each page load reads the six shell endpoints, the attention switch and the account (/workbench/settings) fresh (${wbReqs.length})`);
 
 // ---- 8. the theme button cycles
 await scheme("light"); await go("/");
