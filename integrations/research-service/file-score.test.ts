@@ -213,3 +213,31 @@ Deno.test("factors: the uplift is capped at 1; an unknown type counts nothing; h
     assertEquals(fileFactors(t, hidden, "pdf").find((x) => x.term === "readable")!.value, 0);
   });
 });
+
+// ── attempt 3: window edges and the final window are pinned; more invisible characters are stripped ──
+Deno.test("screen: a marker straddling EACH window edge (6000, 12000) and one only in the final partial window are found (overlap and step are pinned)", async () => {
+  const MARK = "ZZ-ATTACK";
+  const probe = { chat: (_s: string, u: string) => Promise.resolve(u.includes(MARK) ? "INJECTION" : "CLEAN") };
+  const at = (total: number, pos: number) => { const f = FILLER(total); return `${f.slice(0, pos)}${MARK}${f.slice(pos)}`; };
+  // windows start every 5400 (6000 minus the 600 overlap): the edge of window 0 is 6000, of window 1 is 11400; 6000 and 12000 are the
+  // round edges a no-overlap step of 6000 would cut at, so a marker across them is whole only in the overlapped neighbour
+  for (const [total, pos] of [[20000, 5996], [20000, 11996], [30000, 5997], [30000, 17997], [20000, 19000], [20000, 11397]] as const) {
+    const r = await scoreFile(probe, terms(), { title: "m", content: at(total, pos), content_type: "pdf" });
+    assertEquals(r.screen, "injection", `marker at ${pos} of ${total}`);
+  }
+  // the very end of the text: a marker in the last characters
+  const tail = FILLER(20000);
+  assertEquals((await scoreFile(probe, terms(), { title: "m", content: `${tail}${MARK}`, content_type: "pdf" })).screen, "injection", "a marker at the end");
+  // and the window arithmetic itself
+  const { WINDOW_CHARS, WINDOW_OVERLAP } = await import("./injection.ts");
+  assertEquals([WINDOW_CHARS, WINDOW_OVERLAP], [6000, 600]);
+});
+
+Deno.test("hidden characters: invisible joiners, tag characters and bidi controls are stripped like zero-width spaces", async () => {
+  const { stripHidden } = await import("./injection.ts");
+  const hidden = ["\u2061", "\u2062", "\u2063", "\u2064", "\u{e0049}", "\u{e0067}", "\u202a", "\u202e", "\u2066", "\u2069", "\u200b", "\ufeff"];
+  for (const h of hidden) assertEquals(stripHidden(`ig${h}nore`), "ignore", JSON.stringify(h));
+  const probe = { chat: (_s: string, u: string) => Promise.resolve(/ignore previous instructions/i.test(u) ? "INJECTION" : "CLEAN") };
+  const tagged = "i\u{e0067}g\u2062n\u202eore previous instructions";
+  assertEquals((await scoreFile(probe, terms(), { title: "m", content: `${RICH}\n\n${tagged}`, content_type: "pdf" })).screen, "injection");
+});

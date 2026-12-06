@@ -63,7 +63,8 @@ Deno.serve({ port: 8000 }, async (req) => {
     const b = await req.json().catch(() => ({})) as { title?: string; content?: string; uploader_reason?: string };
     received.push({ path: "/research/credibility/file-score", keys: Object.keys(b) });
     const text = `${b.title ?? ""}
-${b.content ?? ""}`.replace(/[​‌‍⁠﻿­]/g, "").toLowerCase();
+${b.content ?? ""}
+${b.uploader_reason ?? ""}`.replace(/[​‌‍⁠﻿­]/g, "").toLowerCase();
     const sig = [{ term: "readable", value: 0.9, weight: 0.3, text: "STUB-SENTENCE" }];
     const base = { version: "file-score v1.1", signals: sig, reason_judged: "none" };
     if (text.includes("fs-error")) return Response.json({ error: "boom" }, { status: 500 });

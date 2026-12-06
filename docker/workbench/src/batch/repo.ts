@@ -332,6 +332,18 @@ export async function recordRescore(db: Db, itemId: string, d: DecisionRecord, s
   )).length > 0;
 }
 
+// A re-judgement that ends in "checks": the file is flagged by the screen, or another person holds the same text. ONE statement for both, with
+// no number and no factor, exactly the record the upload path writes (reason code kept_checks); the try is used, and the item is out of any
+// later re-judgement (the guards of rescoreRow, recordRescore and promote all require reason code kept_private).
+export async function recordChecks(db: Db, itemId: string, said: string): Promise<boolean> {
+  return (await db.query(
+    `UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_checks', score_value = NULL, score_floor = NULL, score_version = NULL,
+            factors = '[]'::jsonb, screened_at = now(), uploader_reason = $2, rescored = rescored + 1
+      WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < ${MAX_RESCORES} RETURNING id`,
+    [itemId, said],
+  )).length > 0;
+}
+
 // A re-judgement that cleared it: the shared source it became, the marker on both rows, the item landed shared (one transaction)
 export async function promote(db: Db, r: RescoreRow, sourceId: string, d: DecisionRecord, said: string): Promise<boolean> {
   return await db.tx(async (t) => {

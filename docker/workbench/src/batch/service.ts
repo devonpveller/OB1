@@ -134,13 +134,16 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
       }
       const v = fileVerdict(await deps.fileScorer.score({ title: row.title, content: row.content, content_type: row.content_type, uploader_reason: said })
         .catch(() => ({ available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none" })));
-      if (v.kind === "screen_failed") throw new BatchRefused(422, RESCORE.screen);
       if (v.kind === "not_scored") throw new BatchRefused(503, RESCORE.notScored);
-      const rec = { value: v.value, floor: v.floor, version: v.version, factors: v.signals };
-      if (v.kind === "clear" && !(await repo.matchesOtherOwner(db, who.sub, row.content))) {
+      // a flagged file or reason, and a text another person holds privately, are ONE answer (the upload path's): the same 200, the same record with
+      // no number, the same sentence; nothing tells them apart, and the item cannot be re-judged again
+      if (v.kind === "screen_failed" || (v.kind === "clear" && await repo.matchesOtherOwner(db, who.sub, row.content))) {
+        if (!(await repo.recordChecks(db, row.item_id, said))) throw new BatchRefused(409, RESCORE.none);
+      } else if (v.kind === "clear") {
+        const rec = { value: v.value, floor: v.floor, version: v.version, factors: v.signals };
         const src = await deps.ingest({ markdown: row.content, title: row.title, contentType: row.content_type, url: null, metadata: {} });
         if (!(await repo.promote(db, row, src.sourceId, { decision: "shared", reason_code: "cleared", ...rec }, said))) throw new BatchRefused(409, RESCORE.none);
-      } else if (!(await repo.recordRescore(db, row.item_id, { decision: "kept_private", reason_code: "kept_private", ...rec }, said))) {
+      } else if (!(await repo.recordRescore(db, row.item_id, { decision: "kept_private", reason_code: "kept_private", value: v.value, floor: v.floor, version: v.version, factors: v.signals }, said))) {
         throw new BatchRefused(409, RESCORE.none);
       }
       const after = (await repo.getBatch(db, who.sub, id))!.items.find((i) => i.position === position);

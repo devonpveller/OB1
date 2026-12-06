@@ -251,7 +251,7 @@ Deno.test("rescore: the reason must be given (1-1000 chars); foreign or missing 
   assertEquals((await assertRejects(() => inel.svc.rescore(A, BID, 7, REASON), BatchRefused)).status, 404, "no such item looks like no such batch");
   const q = inel.calls.find((c) => /JOIN public\.library_private_items p/.test(c.sql))!;
   assert(/b\.owner_sub = \$2/.test(q.sql) && /p\.owner_sub = b\.owner_sub/.test(q.sql) && /i\.url_key IS NULL/.test(q.sql), "the read is the caller's, a file, and its private copy is the owner's");
-  assert(new RegExp(`i\\.rescored < ${MAX_RESCORES}`).test(q.sql) && /promoted_at IS NULL/.test(q.sql));
+  assert(new RegExp(`i\\.rescored < ${MAX_RESCORES}(?!\d)`).test(q.sql) && /promoted_at IS NULL/.test(q.sql));
 });
 
 Deno.test("rescore: the scorer is given the file AND the reason; a score over the floor promotes it (shared, with the marker); the owner never changes", async () => {
@@ -273,10 +273,17 @@ Deno.test("rescore: a score still under the floor, a screen failure, an unscorab
   await under.svc.rescore(A, BID, 1, REASON);
   assertEquals(under.ingested.length, 0);
   assert(under.calls.some((c) => /rescored = rescored \+ 1/.test(c.sql) && /decision = 'kept_private'/.test(c.sql)), "the new score and the try used are recorded");
-  const matched = serviceFor({ verdict: ans({ value: 0.9 }), match: true });
-  await matched.svc.rescore(A, BID, 1, REASON);
-  assertEquals(matched.ingested.length, 0, "a text another person holds privately is not promoted");
-  assertEquals((await assertRejects(() => serviceFor({ verdict: ans({ screen: "injection" }) }).svc.rescore(A, BID, 1, REASON), BatchRefused)).status, 422);
+  assertEquals(under.calls.find((c) => /rescored = rescored \+ 1/.test(c.sql))!.args.slice(1, 5), [0.5, 0.6, "file-score v7.1", JSON.stringify(sig)], "a score under the floor keeps its numbers");
+  for (const mk of [() => serviceFor({ verdict: ans({ value: 0.9 }), match: true }), () => serviceFor({ verdict: ans({ screen: "injection" }) })]) {
+    const x = mk();
+    const item = await x.svc.rescore(A, BID, 1, REASON);
+    assertEquals(x.ingested.length, 0, "a text another person holds privately, or a flagged one, is not promoted");
+    assert(item.position === 1, "a 200 with the item, not an error");
+    const w = x.calls.filter((c) => /UPDATE public\.import_batch_items SET/.test(c.sql));
+    assertEquals(w.length, 1);
+    assert(/reason_code = 'kept_checks'/.test(w[0].sql) && /score_value = NULL, score_floor = NULL, score_version = NULL/.test(w[0].sql) && /factors = '\[\]'::jsonb/.test(w[0].sql), "no number, no factor is written");
+    assertEquals(w[0].args, ["I1", REASON], "only the item and the reason: the cleared score never reaches the statement");
+  }
   for (const v of [ans({ available: false }), ans({ version: "x" }), ans({ value: NaN }), "throw" as const]) {
     const s = serviceFor({ verdict: v });
     assertEquals((await assertRejects(() => s.svc.rescore(A, BID, 1, REASON), BatchRefused)).status, 503);
@@ -285,13 +292,30 @@ Deno.test("rescore: a score still under the floor, a screen failure, an unscorab
   }
 });
 
+Deno.test("rescore: a cross-owner match and a flagged file or reason answer IDENTICALLY (same status, same statement, same arguments), and the item cannot be re-judged again", async () => {
+  const match = serviceFor({ verdict: ans({ value: 0.9 }), match: true }), flag = serviceFor({ verdict: ans({ screen: "injection" }) });
+  const [im, ifl] = [await match.svc.rescore(A, BID, 1, REASON), await flag.svc.rescore(A, BID, 1, REASON)];
+  assertEquals(JSON.stringify(im), JSON.stringify(ifl));
+  const sq = (x: { calls: Call[] }) => x.calls.filter((c) => /UPDATE public\.import_batch_items SET/.test(c.sql)).map((c) => [c.sql, c.args]);
+  assertEquals(sq(match), sq(flag));
+  const sql = sq(match)[0][0] as string;
+  assert(/decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < 3(?!\d)/.test(sql), "a kept_checks item is out of any later re-judgement");
+});
+
+Deno.test("the try limit is exactly 3 everywhere (a 4th try is refused in SQL and in the CHECK)", () => {
+  assertEquals(MAX_RESCORES, 3);
+  const repo = Deno.readTextFileSync(new URL("repo.ts", import.meta.url));
+  assert(!/rescored < \d/.test(repo), "no literal try limit in repo.ts: it is MAX_RESCORES");
+  if (haveRepo) assert(/rescored BETWEEN 0 AND 3(?!\d)/.test(read("init-file-score.sql")), "the table allows 3 and no more");
+});
+
 Deno.test("rescore: a promotion that loses the race (the guarded UPDATE changes nothing) writes nothing else and answers 409", async () => {
   const s = serviceFor({ verdict: ans({ value: 0.8 }), lostRace: true });
   assertEquals((await assertRejects(() => s.svc.rescore(A, BID, 1, REASON), BatchRefused)).status, 409);
   assert(!s.calls.some((c) => /UPDATE public\.library_private_items SET promoted/.test(c.sql)), "no promotion marker on the private row");
   assert(!s.calls.some((c) => /UPDATE public\.import_jobs SET source_id/.test(c.sql)), "the job is not pointed at the source");
   const up = s.calls.find((c) => /decision = 'shared'/.test(c.sql))!;
-  assert(/decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < 3/.test(up.sql), "the UPDATE is guarded on state, reason code, marker and tries");
+  assert(/decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL AND rescored < 3(?!\d)/.test(up.sql), "the UPDATE is guarded on state, reason code, marker and tries");
 });
 
 Deno.test("rescore: without a file scorer or an ingest it is not configured (503), and it scores nothing", async () => {
