@@ -10,6 +10,7 @@
 //
 // Sends nothing to any model. Its reads: the account, the shared sources' states, the caller's own documents (for the picker); its one
 // write besides the account: a cite added to a document's to-place list.
+import { attentionSubject, topicId, track } from "../../lib/attention";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
@@ -171,13 +172,14 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const runAdd = async (items: Item[], skipped: Skipped, path: string, title: string) => {
     if (adding) return;
     const epoch = stateEpoch();
+    const as = attentionSubject();
     setAdding(true); setPicking(null);
     const out: Result = { title, added: 0, already: 0, notAdded: [...skipped], stopped: null };
     for (const it of items) {
       if (epoch !== stateEpoch()) return; // another person is on the page: nothing more goes out under them
       const o: AddOutcome = await addToPlace(path, it, it.from ?? "library");
       if (epoch !== stateEpoch()) return; // and this result is not theirs
-      if (o === "added") out.added++;
+      if (o === "added") { out.added++; track(topicId(it.kind, it.id), "cite", 1, as); } // attention: the cited item's opaque id
       else if (o === "already") out.already++;
       else if (o === "no-document") { out.stopped = OUTCOME_WHY["no-document"]; break; }
       else out.notAdded.push({ label: chipLabel(it, stateFor(it)), why: OUTCOME_WHY[o] });

@@ -605,7 +605,7 @@ describe("cloud and local: this item sends nothing to any model", () => {
     fireEvent.click(screen.getByTestId("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
     // rwr-source adds the source screen's own reads of the library: the reader, the reference's type, the quality, the neighbours and "used in"; rwr-saved adds saved/
-    const ok = /^\/workbench\/(settings(\/|$)|contract\/(source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours)|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;
+    const ok = /^\/workbench\/(settings(\/|$)|contract\/(attention$|source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours)|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;
     for (const r of seen) expect(r.url, r.method + " " + r.url).toMatch(ok);
     expect(seen.some((r) => /chat|completion|model|llm|v1\//.test(r.url))).toBe(false);
   });

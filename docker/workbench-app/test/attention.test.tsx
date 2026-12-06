@@ -6,7 +6,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
 import { Settings } from "../src/screens/settings/Settings";
 import { clearRequestLog, requestLog, setFetcher } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { flush, setTracking, toSlug, track } from "../src/lib/attention";
+import { bindSubject, flush, readAttention, setTracking, toSlug, track } from "../src/lib/attention";
 
 const NOTICE = {
   counted: "Counted, per topic: opens, minutes, cites, searches, research, discussion, saves.",
@@ -14,6 +14,7 @@ const NOTICE = {
   used_for: "Used only for your own Insights and suggestions.",
   private: "Private to you: it stays on this server, no other person sees it and it goes to no model.",
   retention: "Events older than 12 weeks are removed every night; Clear history removes them all now.",
+  untracked: "Your don't-track list holds the topic references you chose; it is kept until you track a topic again.",
 };
 const KINDS = ["open", "minutes", "cite", "search", "research", "discuss", "save"];
 type Ev = { topic: string; kind: string; count: number };
@@ -45,9 +46,9 @@ function connect(who: string) {
       }
       return send({ recorded: n });
     }
-    const u = path.match(/^\/workbench\/contract\/attention\/untracked\/([^/]+)$/);
-    if (u) {
-      const t = decodeURIComponent(u[1]);
+    if (path === "/workbench/contract/attention/untracked" && (method === "PUT" || method === "DELETE")) {
+      if (!body || Object.keys(body).join() !== "topic" || !/^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(body.topic)) return send({ error: "x" }, 400);
+      const t = body.topic as string;
       const set = SRV.untracked.get(who) ?? new Set<string>();
       if (method === "PUT") set.add(t); else set.delete(t);
       SRV.untracked.set(who, set);
@@ -65,6 +66,8 @@ function connect(who: string) {
 
 const open = async (who: string) => {
   connect(who);
+  bindSubject(who); // the shell does this and reads the person's own switch; Settings alone does not
+  await readAttention();
   const r = render(<Settings subject={who} whoAnswered />);
   fireEvent.click(await screen.findByTestId("sec-attention"));
   await screen.findByTestId("attention");
@@ -75,7 +78,7 @@ const posts = () => requestLog().filter((r) => r.method === "POST" && r.url.ends
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState();
   SRV.prefs.clear(); SRV.untracked.clear(); SRV.events.clear(); SRV.bodies.length = 0;
-  setTracking(false);
+  bindSubject(null); setTracking(false);
   window.localStorage.clear(); window.sessionStorage.clear();
 });
 
@@ -109,9 +112,9 @@ describe("Settings > Attention", () => {
     await open("u-alice");
     fireEvent.click(screen.getByTestId("attention-yes"));
     await waitFor(() => expect(screen.getByTestId("attention-state").textContent).toContain("on"));
-    expect(track("Machine Learning", "minutes", 7)).toBe(true);
+    expect(track("source:abc-1", "minutes", 7)).toBe(true);
     await flush();
-    expect(SRV.events.get("u-alice")).toEqual([{ topic: "machine-learning", kind: "minutes", count: 7 }]);
+    expect(SRV.events.get("u-alice")).toEqual([{ topic: "source:abc-1", kind: "minutes", count: 7 }]);
     fireEvent.click(screen.getByTestId("attention-pause"));
     await waitFor(() => expect(screen.getByTestId("attention-state").textContent).toContain("paused"));
     expect(track("rust", "open")).toBe(false);
@@ -126,9 +129,10 @@ describe("Settings > Attention", () => {
     await open("u-alice");
     fireEvent.click(screen.getByTestId("attention-yes"));
     await waitFor(() => expect(screen.getByTestId("attention-state").textContent).toContain("on"));
-    track("Rust & Go!", "cite");
-    track("   ", "open");
-    track("rust", "open", 99999);
+    expect(track("Rust & Go!", "cite")).toBe(false); // R: a name is REFUSED, never slugged into a topic
+    expect(track("   ", "open")).toBe(false);
+    expect(track("rust", "cite")).toBe(true);
+    expect(track("rust", "open", 99999)).toBe(true);
     // deno-lint-ignore no-explicit-any
     track("rust", "keystroke" as any);
     await flush();
@@ -136,8 +140,8 @@ describe("Settings > Attention", () => {
     expect(SRV.bodies).toHaveLength(1);
     for (const e of SRV.bodies[0].events) expect(Object.keys(e).sort()).toEqual(["count", "kind", "topic"]);
     expect(SRV.bodies[0].events.map((e: Ev) => e.count)).toEqual([1, 1440]);
-    expect(sent).not.toMatch(/ |!|&/); // a name is reduced to a slug: no space or punctuation survives
-    expect(SRV.bodies[0].events[0].topic).toBe("rust-go");
+    expect(sent).not.toMatch(/ |!|&/);
+    expect(SRV.bodies[0].events.map((e: Ev) => e.topic)).toEqual(["rust", "rust"]);
     expect(toSlug("   ")).toBeNull();
     expect(toSlug("Über Café")).toMatch(/^[a-z0-9][a-z0-9_.:-]*$/);
   });
@@ -152,6 +156,10 @@ describe("Settings > Attention", () => {
     expect(track("gossip", "open")).toBe(false); // the app does not even send it
     // and a stale tab that does send it still writes nothing: the server checks
     await (await import("../src/lib/api")).api("POST", "/workbench/contract/attention/events", { events: [{ topic: "gossip", kind: "open" }] });
+    // R2: the don't-track topic went in a body, never in the path
+    const ut = requestLog().filter((q) => q.url.includes("/attention/untracked"));
+    expect(ut.length).toBeGreaterThan(0);
+    for (const q of ut) expect(q.url).toBe("/workbench/contract/attention/untracked");
     expect(SRV.events.get("u-alice") ?? []).toEqual([]);
     fireEvent.click(screen.getByText("Track again"));
     await waitFor(() => expect(screen.queryByTestId("attention-untracked")).toBeNull());

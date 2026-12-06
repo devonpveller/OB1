@@ -55,7 +55,7 @@ Deno.test("R4: a service identity, and openbrain-mcp with or without a user toke
   const bodies = new Set<string>();
   const userTok = await tok("ak-user-b");
   for (const [m, p] of ROUTES) {
-    for (const h of [{ "x-brain-key": OWUIK }, { "x-brain-key": MCPK }, { "x-brain-key": MCPK, "x-ob-user-token": userTok }]) {
+    for (const h of [{ "x-brain-key": OWUIK }, { "x-brain-key": MCPK }, { "x-brain-key": MCPK, "x-ob-user-token": userTok }] as Record<string, string>[]) {
       const r = await call(a, m, p, h);
       assertEquals(r.status, 403, `${m} ${p} ${JSON.stringify(Object.keys(h))}: ${r.text}`);
       assert(!r.text.includes("ak-user-b"));

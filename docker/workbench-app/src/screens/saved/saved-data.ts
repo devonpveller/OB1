@@ -3,6 +3,7 @@
 // (GET/POST /workbench/contract/saved, GET .../saved/favourites-by-topic, GET .../saved/of-item, PATCH and DELETE .../saved/{id}).
 // Nothing read here is stored in the browser, cached across people or logged, and nothing is sent to a model. The words shown
 // for a refusal are the app's own, never the server's.
+import { attentionSubject, topicId, track } from "../../lib/attention";
 import { api, ApiError } from "../../lib/api";
 
 export type SavedKind = "reading" | "favourite";
@@ -83,9 +84,14 @@ export type SaveOutcome =
   | { kind: "failed" };
 
 export async function saveItem(item: SavedRef, how: SavedKind): Promise<SaveOutcome> {
+  const as = attentionSubject();
   try {
     const { data } = await api<any>("POST", SAVED_URL, { item_kind: item.kind, item_id: item.id, kind: how });
-    return data && typeof data.id === "string" ? { kind: "saved", id: data.id } : { kind: "failed" };
+    if (data && typeof data.id === "string") {
+      track(item.kind === "reference" ? null : topicId(item.kind, item.id), "save", 1, as); // attention: the item's opaque id, once per save, for the person who saved it
+      return { kind: "saved", id: data.id };
+    }
+    return { kind: "failed" };
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 404) return { kind: "gone" };

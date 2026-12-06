@@ -11,6 +11,8 @@
 //  - "used in" is the caller's own documents, as the server answers it.
 // Nothing here is stored in the browser, put in the page title, or sent to a model. Everything is keyed by the person (the Library is
 // drawn per subject) and a late answer for an earlier person or source is dropped.
+import { topicId } from "../../lib/attention";
+import { useTrackMinutes, useTrackOpen } from "../../lib/use-attention";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
 import { stateEpoch } from "../../lib/state";
@@ -100,7 +102,12 @@ export function SourceView(p: Props) {
   const allClaims = useMemo(() => (reader ? [...reader.chunks.flatMap((c) => c.claims), ...reader.unplaced] : []), [reader]);
   const open = allClaims.find((c) => c.claimId === claimId) ?? null;
   const openChunk = open ? chunks.find((c) => c.claims.some((x) => x.claimId === open.claimId)) ?? null : null;
-  const cite = !isPrivate && shown; // a private source is not cited in a document; a hidden one is not shown
+  const cite = !isPrivate && shown;
+  // attention (opaque ids only): the source counts as opened once it is shown, minutes while it stays open and visible; a claim opened in it too
+  const sourceTopic = shown ? topicId("source", id) : null;
+  useTrackOpen(sourceTopic);
+  useTrackMinutes(sourceTopic);
+  useTrackOpen(open ? topicId("claim", open.claimId) : null); // a private source is not cited in a document; a hidden one is not shown
 
   return (
     <div className="source" data-testid="source" data-ready={settled ? "true" : "false"} data-state={reader ? reader.state : rd.s === "ready" ? "missing" : rd.s} aria-busy={!settled}>

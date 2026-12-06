@@ -6,6 +6,8 @@
 // "Research this idea" calls the idea's own research-now (the request boundary); it never opens Start research.
 // "Refine it in chat" and "Discuss it" are not shown: their screens are not built yet.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { topicId } from "../../lib/attention";
+import { useTrackOpen } from "../../lib/use-attention";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
@@ -124,6 +126,7 @@ function IdeaView({ row, onChanged }: { row: IdeaRow; onChanged: () => void }) {
     readResearch(id).then((s) => { if (live.current) setRs(s); }, () => { if (live.current) setRs(null); });
   }, [id]);
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [load]);
+  useTrackOpen(d.state === "ok" ? topicId("idea", id) : null); // attention: an idea that loaded and is shown (an opaque id, never its text)
   // while a request is still being prepared the state moves by itself (it may end up waiting for the owner): read it again
   const waitingOn = rs?.state === "pending";
   useEffect(() => {
