@@ -257,7 +257,9 @@ describe("the person binding (R1, R3)", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(posted).toEqual([]);
     expect(attentionSubject()).toBe("u-y"); // and the emitter now follows the person the server named
-    expect(track("doc:y-1", "open")).toBe(false); // until the shell reads Y's own switch
+    expect(track("doc:y-1", "open")).toBe(true); // held until the shell reads Y's own switch, never sent before it
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(posted).toEqual([]);
     // whoami failing is a refusal to send, not a guess
     bindSubject("u-x"); setTracking(true); current = "u-x";
     setFetcher(async (url) => url.endsWith("/attention/events") ? (posted.push("sent"), new Response("{}")) : new Response("{}", { status: 500 }));
@@ -265,11 +267,34 @@ describe("the person binding (R1, R3)", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(posted).toEqual([]);
   });
+  it("an event recorded before the person's own switch has been read is held, then sent if on and dropped if off", async () => {
+    vi.useFakeTimers();
+    const posted: string[] = [];
+    let current = "u-x";
+    setFetcher(async (url, init) => {
+      if (url.endsWith("/attention/events")) posted.push(String(init!.body));
+      return whoami(() => current)(url) ?? new Response(JSON.stringify({ recorded: 1 }), { status: 200 });
+    });
+    bindSubject("u-x"); // switch not read yet
+    expect(track("doc:early-1", "open")).toBe(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(posted).toEqual([]); // still unknown: nothing sent
+    setTracking(true); // the read says on
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain("doc:early-1");
+    bindSubject("u-x"); bindSubject("u-y"); current = "u-y";
+    expect(track("doc:early-2", "open")).toBe(true);
+    setTracking(false); // the read says off: dropped, nothing ever sent
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(posted).toHaveLength(1);
+    expect(track("doc:early-3", "open")).toBe(false);
+  });
   it("the don't-track list and the switch follow the person: X's list does not filter Y, and Y's does not filter X", async () => {
     bindSubject("u-x"); setTracking(true, ["gossip"], true);
     expect(track("gossip", "open")).toBe(false);
     bindSubject("u-y");
-    expect(track("rust", "open")).toBe(false); // Y's switch is not known until read: nothing records
+    expect(track("rust", "open")).toBe(true); // Y's switch is not known until read: held, not sent (nothing records until it says on)
     setTracking(true, ["rust"], true);
     expect(track("gossip", "open")).toBe(true); // X's list is gone
     expect(track("rust", "open")).toBe(false);
@@ -300,7 +325,10 @@ describe("the person binding (R1, R3)", () => {
     bindSubject("u-y");
     release();
     await p;
-    expect(track("rust", "open")).toBe(false);
+    clearRequestLog();
+    expect(track("rust", "open")).toBe(true); // held: Y's own switch has not been read, X's answer was ignored
+    await flush();
+    expect(evPosts()).toHaveLength(0);
   });
   it("the events request failing (500) changes nothing: no throw, no retry, nothing kept", async () => {
     vi.useFakeTimers();

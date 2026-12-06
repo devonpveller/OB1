@@ -74,6 +74,7 @@ export async function clearAttention(typed: string): Promise<number> {
 // dropped at flush if that is no longer the bound subject. Nothing here is kept in the browser.
 let subject: string | null = null;
 let on = false;
+let known = false; // has the server's answer about THIS person's switch arrived? Until then events are held, not dropped (a screen opens before the read returns)
 const untracked = new Set<string>();
 let queue: { topic: string; kind: AttentionKind; count: number; sub: string }[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -87,6 +88,7 @@ export function bindSubject(sub: string | null) {
   if (sub === subject) return;
   subject = sub;
   on = false;
+  known = false;
   untracked.clear();
   queue = [];
   clearTimer();
@@ -97,9 +99,11 @@ export function attentionSubject(): string | null { return subject; }
 // queued. `replace` (the server's answer) replaces the list; the old default merged.
 export function setTracking(isOn: boolean, skip: string[] = [], replace = false) {
   on = isOn;
+  known = true;
   if (replace) untracked.clear();
   for (const t of skip) untracked.add(t);
   if (!on) { queue = []; clearTimer(); }
+  else if (queue.length > 0 && !timer) timer = setTimeout(() => void flush(), FLUSH_MS); // events held before the answer
 }
 
 // An opaque reference for one thing: kind prefix + an existing id. Returns null when the id is not already a slug (a title, a name, a
@@ -117,11 +121,15 @@ export function topicId(kind: TopicKind, id: string | null | undefined): string 
 // another person since, nothing is recorded. Returns whether the event was queued. Takes no text and sends none; never throws.
 export function track(topic: string | null, kind: AttentionKind, count = 1, as?: string | null): boolean {
   try {
-    if (!on || subject === null || !KINDS.includes(kind)) return false;
+    if ((!on && known) || subject === null || !KINDS.includes(kind)) return false;
     if (as !== undefined && as !== subject) return false;
     if (typeof topic !== "string" || !SLUG.test(topic) || untracked.has(topic)) return false;
     const n = Math.min(1440, Math.max(1, Math.round(Number.isFinite(count) ? count : 1)));
     queue.push({ topic, kind, count: n, sub: subject });
+    if (!known) { // held until the person's own switch is read: sent if on, dropped if not (setTracking empties the queue when off)
+      if (queue.length > 50) queue = queue.slice(-50);
+      return true;
+    }
     if (queue.length >= 50) void flush();
     else if (!timer) timer = setTimeout(() => void flush(), FLUSH_MS);
     return true;
@@ -135,6 +143,7 @@ export async function flush(): Promise<void> {
   const mine = subject;
   const batch = queue.filter((e) => e.sub === mine).slice(0, 50);
   queue = queue.filter((e) => e.sub === mine).slice(batch.length);
+  if (!known) { queue = [...batch, ...queue]; return; } // not yet read: keep them for the answer
   if (!on || mine === null || batch.length === 0) return;
   if (queue.length > 0) timer = setTimeout(() => void flush(), FLUSH_MS);
   try {

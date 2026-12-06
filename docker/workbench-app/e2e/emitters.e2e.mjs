@@ -54,6 +54,7 @@ const inner = async (label) => { await sleep(300); return ev(`(()=>{const m=docu
   const r = JSON.parse(j);
   ok(r.bad.length === 0 && r.page <= r.vw, `no overflow inside main at ${r.vw} px (${label}): ${r.bad.length ? r.bad.join("; ") : "ok"}, page ${r.page}`);
 }); };
+const waitFor = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(f)) return true; await sleep(150); } return false; };
 const att = () => stub("/__att");
 const SRCID = (n) => `b3000000-0000-4000-8000-0000000000${n.toString(16).padStart(2, "0")}`;
 const aliceSub = "u-alice";
@@ -102,7 +103,7 @@ ok((await rowsOf(aliceSub)).filter((e) => e.kind === "search").length === before
 await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
 await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
 ok(await waitRow(aliceSub, (e) => e.kind === "search" && e.topic === "scope:library"), "E4b the submitted search = one search event, topic scope:library (the scope id, never the query)");
-const all = JSON.stringify(await att()) + JSON.stringify(await stub("/__log"));
+const all = JSON.stringify(await att()) + JSON.stringify((await stub("/__log")).filter((x) => /attention/.test(x.url))); // the search request itself carries the query (it must); the attention routes never do
 ok(!all.includes(MARK) && !all.includes(encodeURIComponent(MARK)), "E4c the planted marker typed in the search is in no event body, URL or row");
 
 // E5 save (search overlay Save for reading) and cite
