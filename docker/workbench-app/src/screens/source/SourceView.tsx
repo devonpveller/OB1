@@ -79,13 +79,16 @@ export function SourceView(p: Props) {
   const isPrivate = !!reader?.isPrivate;
   const settled = rd.s !== "loading";
 
-  // the Library remembers the title (in memory only) for a source that is shown, and learns whether it is private
+  // the Library remembers the title (in memory only) for a source that is shown, and learns whether it is private. Only from an ANSWER
+  // (V6 landing fix 2, integration review F1): while the reader loads, or after it failed, nothing is reported, so the Library cannot take
+  // "not reported yet" for "not private" (it offers the Save buttons only once it has heard)
   useEffect(() => {
+    if (rd.s !== "ready") return;
     if (!reader) onSeen(null);
     else if (shown) onSeen({ title: reader.title, isPrivate: reader.isPrivate, state: reader.state });
     else onSeen(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reader, shown]);
+  }, [reader, shown, rd.s]);
 
   const [head] = useRead<Head | null>(id, shown && !isPrivate, () => readHead(id));
   const [qual] = useRead<Quality | null>(id, shown && !isPrivate, () => readQuality(id).catch((e) => { if ((e as { status?: number })?.status === 404) return null; throw e; }));

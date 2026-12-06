@@ -10,6 +10,9 @@
 // Environment: DOCS_TEST_BASE, DOCS_TEST_KEY, CONTRACT_TEST_DB_HOST/_PORT/_USER/_PASSWORD (superuser).
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
+import { poolDb } from "../contracts/db.ts";
+import { RegistryReader } from "../contracts/registry.ts";
+import { sever as severInternal } from "../contracts/repo/lifecycle.ts";
 
 const BASE = (Deno.env.get("DOCS_TEST_BASE") ?? "").replace(/\/+$/, "");
 const KEY = Deno.env.get("DOCS_TEST_KEY") ?? "";
@@ -747,8 +750,17 @@ t("I16b (rw-claim-actas-trail, F2): after a sever, /trail names no private claim
      JOIN public.claim_sources cs ON cs.claim_id = c.id WHERE pc.claim_id = $1 AND c.synthesis_id IS NULL AND cs.source_id = $2) AS ok`, [claim, src]))[0].ok, true,
     "the planted claim is private-only (marked, synthesis_id NULL) with a public.claim_sources edge on the source");
   assertEquals((await call("POST", `/workbench/contract/sources/${src}/suppress`, { reason: "to sever", by: "tester" })).status, 200);
-  const sev = await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
-  assertEquals(sev.status, 200, sev.text);
+  // V6 landing fix 5 (T7 x rw-claim-actas-trail): the source's ONLY blocking connection is the edge of a private-only claim of A's report, and in
+  // this lab no caller is that claim's D2 subject (sign-in off: a header identity is never eligible), so to every caller the source is "held only
+  // by another user's private work" and T7 (rw-cleanup-doors-scope O2/R2) presents it as derived 'unlinked': the sever answers as the null world
+  // does - refused, nothing severed. That is the product rule (a caller cannot act on a link it cannot see), asserted here...
+  const refused = await call("POST", `/workbench/contract/sources/${src}/sever`, { all: true });
+  assertEquals([refused.status, refused.json?.detail?.lifecycle], [409, "unlinked"], `T7: the sever of a source held only by another user's private work is the null world's refusal: ${refused.text}`);
+  assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.claim_sources WHERE claim_id = $1 AND source_id = $2`, [claim, src]))[0].n, 1, "the refused sever cut nothing");
+  // ...so the 'severed' event F2 reads back is written by the same sever code without a caller scope (the internal path: every connection),
+  // which stores exactly the event the route would (kind, ref, claims, pages). The reads below are F2's.
+  const sev = await severInternal(poolDb(pool!), new RegistryReader(poolDb(pool!), 0), src, { all: true, by: "tester" });
+  assertEquals(sev.severed.map((x) => x.kind), ["claim_edge"], `the internal sever cut the claim edge: ${JSON.stringify(sev)}`);
   // non-vacuous: the trail event itself names the claim (the leak this closes)
   const ev = await sql<{ d: string }>(`SELECT detail::text AS d FROM public.source_trail_events WHERE source_id = $1 AND kind = 'severed'`, [src]);
   assert(ev.length >= 1 && ev.some((r) => r.d.includes(claim)), "the stored severed event names the private claim id");

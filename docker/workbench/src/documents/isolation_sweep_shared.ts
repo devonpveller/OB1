@@ -47,3 +47,42 @@ export function citedByProblems(
   if (p.cb !== p.dbB) out.push(`${p.path}: cited_by for the fixture source as user B is ${p.cb}, want exactly ${p.dbB} (B's own documents) ${info}`);
   return out;
 }
+
+// V6 landing fix 4 (rw-hidden-source-reads x the sweep's A=admin pass): an admin acting as themselves FINDS a hidden (suppressed or cut
+// loose) source and its leaf page in search - by design ("search: ... the admin finds it"); nobody else does. So when A is that admin, the
+// rows naming a hidden source (`source:<id>`, `page:content/source/<id>`) are taken out of A's body before the shared comparison (and the
+// count recomputed). B must read none of them: hiddenRowsOf() names any B reads. Ids are compared lower-case.
+const LEAF = /^content\/source\/([0-9a-f-]{36})(\.md)?$/i;
+// deno-lint-ignore no-explicit-any
+function hiddenRow(r: any, hidden: Set<string>): boolean {
+  const id = String(r?.id ?? r?.slug ?? "").toLowerCase();
+  if (r?.kind === "source") return hidden.has(id);
+  if (r?.kind === "page") {
+    const m = LEAF.exec(id);
+    return !!m && hidden.has(m[1].toLowerCase());
+  }
+  return false;
+}
+/** The body with the rows naming a hidden source removed (results or sources; count/total recomputed when present). Non-JSON is returned as is. */
+export function withoutHiddenRows(raw: string, hidden: Set<string>): string {
+  // deno-lint-ignore no-explicit-any
+  let j: any;
+  try { j = JSON.parse(raw); } catch { return raw; }
+  for (const key of ["results", "sources"]) {
+    if (!Array.isArray(j?.[key])) continue;
+    // deno-lint-ignore no-explicit-any
+    j[key] = j[key].filter((r: any) => !hiddenRow(r, hidden));
+    if (typeof j.count === "number") j.count = j[key].length;
+    if (typeof j.total === "number") j.total = j[key].length;
+  }
+  return JSON.stringify(j);
+}
+/** The `kind:id` of every row of the body that names a hidden source ([] when none). */
+export function hiddenRowsOf(raw: string, hidden: Set<string>): string[] {
+  // deno-lint-ignore no-explicit-any
+  let j: any;
+  try { j = JSON.parse(raw); } catch { return []; }
+  const list = Array.isArray(j?.results) ? j.results : Array.isArray(j?.sources) ? j.sources : [];
+  // deno-lint-ignore no-explicit-any
+  return list.filter((r: any) => hiddenRow(r, hidden)).map((r: any) => `${r.kind}:${r.id ?? r.slug}`);
+}

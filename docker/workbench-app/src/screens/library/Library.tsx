@@ -378,7 +378,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
               <>
                 <button type="button" data-testid="item-add" disabled={adding || why !== null} aria-describedby={why ? "why-item" : undefined}
                   onClick={() => startAdd([{ ...openItem, from: openItem.kind === "source" ? "source" : "library" }])}>{lockedTitle ? `Add to ${lockedTitle}` : "Add to a document"}</button>
-                {!privateSeen && <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />}
+                {/* V6 landing fix 2 (review F1): a source's Save buttons wait for the reader's answer (seen for THIS item) and never show for a private one */}
+                {(openItem.kind !== "source" || (seen?.key === itemKey && !privateSeen)) && <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />}
                 <button type="button" data-testid="item-close" disabled={busy || recent.find((x) => keyOf(x) === itemKey)?.locked === true}
                   onClick={() => { void doClose([itemKey]); navigate("/library"); }}>Close this tab</button>
               </>
