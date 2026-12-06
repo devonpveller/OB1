@@ -30,7 +30,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
 import { claimVisibleTo } from "../contracts/repo/private_claims.ts";
-import { citedByOf, citedByProblems, sharedReadsDiffer, sharedText } from "./isolation_sweep_shared.ts";
+import { citedByOf, citedByProblems, hiddenRowsOf, sharedReadsDiffer, sharedText, withoutHiddenRows } from "./isolation_sweep_shared.ts";
 
 const BASE = (Deno.env.get("SWEEP_BASE") ?? "").replace(/\/+$/, "");
 const VIEWER = (Deno.env.get("SWEEP_VIEWER") ?? "").replace(/\/+$/, "");
@@ -868,9 +868,19 @@ ${batchMk.left} is not a link`, who_sees: "only_me" }, B);
   // (rw-private-report-claims-fix round 2: a difference is RECORDED and judged at the end of the case, with which result
   //  rows differ, so the isolation checks below it still run - a base red here used to hide every one of them)
   const sharedDiffs: string[] = [];
+  // V6 landing fix 4: an admin A (not impersonating) finds hidden sources by design (rw-hidden-source-reads); their rows are taken out of A's
+  // body before the comparison, and B must read none of them (isolation_sweep_shared.ts withoutHiddenRows / hiddenRowsOf)
+  const hiddenNow = new Set((await sql<{ id: string }>(
+    `SELECT id::text AS id FROM public.sources WHERE public.source_lifecycle_state(retraction_committed_at, unlinked_at) IN ('suppressed', 'unlinked')`)).map((x) => x.id.toLowerCase()));
   for (const p of [`/workbench/contract/sources/${FX_ACTIVE}`, `/workbench/contract/search?q=fixture`, `/workbench/contract/sources?limit=50`]) {
-    const a = await wb("GET", p);
+    const a0 = await wb("GET", p);
     const b = await wb("GET", p, undefined, B);
+    const bHidden = hiddenRowsOf(b.text, hiddenNow);
+    if (bHidden.length) sharedDiffs.push(`${p}: B (not an admin) reads a hidden source's row: ${bHidden.join(",")}`);
+    const aHidden = hiddenRowsOf(a0.text, hiddenNow);
+    if (aHidden.length && !aIsAdmin) sharedDiffs.push(`${p}: A (not an admin) reads a hidden source's row: ${aHidden.join(",")}`);
+    const a = aIsAdmin && aHidden.length ? { ...a0, text: withoutHiddenRows(a0.text, hiddenNow), json: JSON.parse(withoutHiddenRows(a0.text, hiddenNow)) } : a0;
+    if (aIsAdmin && aHidden.length) console.log(`sweep: ${p}: the admin A also finds ${aHidden.length} hidden row(s) (by design); compared without them`);
     if (a.status !== b.status) sharedDiffs.push(`${p}: status ${a.status} vs ${b.status}`);
     // cited_by is per-caller by design (it counts only the caller's own documents), so it is left out of the comparison;
     // the per-caller check below judges it. Every other field must read alike.

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { citedByOf, citedByProblems, sharedReadsDiffer } from "./isolation_sweep_shared.ts";
+import { citedByOf, citedByProblems, hiddenRowsOf, sharedReadsDiffer, withoutHiddenRows } from "./isolation_sweep_shared.ts";
 
 const hit = (o: Record<string, unknown> = {}) => ({ kind: "source", id: "S1", title: "Fixture", quality: 0.5, ...o });
 const body = (h: unknown) => JSON.stringify({ results: [h], total: 1 });
@@ -36,4 +36,21 @@ Deno.test("citedByProblems: a wrong or missing count, a vacuous B, and equal sub
   assertEquals(citedByProblems({ ...P, ca: 6, cb: null, dbA: 6, dbB: 1 }).length, 1);
   assertEquals(citedByProblems({ ...P, ca: 0, cb: 0, dbA: 0, dbB: 0 }).length >= 1, true);
   assertEquals(citedByProblems({ path: "/s", aSub: "b", bSub: "b", ca: 1, cb: 1, dbA: 1, dbB: 1 }).length >= 1, true);
+});
+
+Deno.test("withoutHiddenRows: an admin's extra hidden source and leaf page come out (count recomputed); everything else is compared", () => {
+  const H = "22222222-2222-4222-8222-222222222222", V = "11111111-1111-4111-8111-111111111111";
+  const hidden = new Set([H]);
+  const admin = JSON.stringify({ query: "fixture", count: 3, results: [{ kind: "source", id: V, title: "A" }, { kind: "source", id: H.toUpperCase(), title: "Hid" }, { kind: "page", id: `content/source/${H}`, title: "Hid" }] });
+  const user = JSON.stringify({ query: "fixture", count: 1, results: [{ kind: "source", id: V, title: "A" }] });
+  assert(sharedReadsDiffer(admin, user), "raw: the admin reads more");
+  assert(!sharedReadsDiffer(withoutHiddenRows(admin, hidden), user), "once the hidden rows are out the two read alike");
+  assertEquals(hiddenRowsOf(admin, hidden), [`source:${H.toUpperCase()}`, `page:content/source/${H}`]);
+  assertEquals(hiddenRowsOf(user, hidden), [], "B reads none");
+  // a visible row that differs still differs; a page that is not a source leaf is not taken out
+  const other = JSON.stringify({ query: "fixture", count: 1, results: [{ kind: "source", id: V, title: "B" }] });
+  assert(sharedReadsDiffer(withoutHiddenRows(admin, hidden), other));
+  const page = JSON.stringify({ count: 1, results: [{ kind: "page", id: `content/topic/${H}` }] });
+  assertEquals(withoutHiddenRows(page, hidden), page);
+  assertEquals(withoutHiddenRows("not json", hidden), "not json");
 });
