@@ -501,7 +501,14 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
   // event the trail door shows (repo/derived_unlinked.ts) sits in the timeline too - at the time of the event the null world's settle came
   // with, after the stored events of the same time (the synthetic events are appended and a stable sort keeps ties in that order)
   const derived = await derivedFor(db, who.sub ? who as Caller : undefined, claimOwner, stored.filter((e) => e.sid && e.lifecycle === "suppressed").map((e) => e.sid));
-  const events = [...stored, ...[...derived].filter(([, d]) => (!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to))).map(([id, d]) => (
+  // from/to are decided by POSTGRES, the same timestamptz comparison the stored rows above get (not by a JS Date: 'epoch', 'infinity' and
+  // microsecond bounds are valid timestamptz and would not agree), on the derived event's own full-precision time (at_json)
+  const ids = [...derived.keys()];
+  const inRange = new Set(ids.length ? (await db.query<{ id: string }>(
+    `SELECT u.id FROM unnest($1::text[], $2::text[]) AS u(id, at)
+      WHERE ($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ($4::timestamptz IS NULL OR u.at::timestamptz <= $4::timestamptz)`,
+    [ids, ids.map((i) => derived.get(i)!.at_json), from, to])).map((r) => r.id) : []);
+  const events = [...stored, ...[...derived].filter(([id]) => inRange.has(id)).map(([id, d]) => (
     { at: d.at as unknown as string, kind: "trail", ref: id, summary: "unlinked", sid: id, lifecycle: "unlinked" }))];
   events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {

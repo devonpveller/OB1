@@ -71,8 +71,8 @@
   "edits": [
    {
     "file": "contracts/repo/knowledge.ts",
-    "find": ".filter(([, d]) => (!from ||",
-    "replace": ".filter(() => false).filter(([, d]) => (!from ||"
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(() => false)"
    }
   ]
  },
@@ -181,8 +181,8 @@
   "edits": [
    {
     "file": "contracts/repo/knowledge.ts",
-    "find": "(!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to))",
-    "replace": "true"
+    "find": "WHERE ($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ($4::timestamptz IS NULL OR u.at::timestamptz <= $4::timestamptz)",
+    "replace": "WHERE true"
    }
   ]
  },
@@ -192,8 +192,8 @@
   "edits": [
    {
     "file": "contracts/repo/knowledge.ts",
-    "find": ".filter(([, d]) => (!from ||",
-    "replace": ".filter(([id, d]) => (!sourceId || id === sourceId) && (!from ||"
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(([id]) => inRange.has(id) && (!sourceId || id === sourceId))"
    }
   ]
  },
@@ -205,6 +205,50 @@
     "file": "contracts/repo/derived_unlinked.ts",
     "find": "{ ...e.context, kind: null, ref: null, claims: [], pages: [] }",
     "replace": "{ ...e.context, ref: null, claims: [], pages: [] }"
+   }
+  ]
+ },
+ {
+  "name": "M20",
+  "what": "the timeline's read-time event ignores from",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "M21",
+  "what": "the timeline's read-time event is compared at millisecond precision (JS Date semantics)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "[ids, ids.map((i) => derived.get(i)!.at_json), from, to]",
+    "replace": "[ids, ids.map((i) => derived.get(i)!.at.toISOString()), from, to]"
+   }
+  ]
+ },
+ {
+  "name": "M22",
+  "what": "the timeline's read-time event is decided by a JS Date comparison of from/to (the attempt-2 defect)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(([, d]) => (!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to)))"
+   }
+  ]
+ },
+ {
+  "name": "M23",
+  "what": "source-states' URL list is not capped",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "x.length > 0 && x.length < 4096))].slice(0, 200);",
+    "replace": "x.length > 0 && x.length < 4096))];"
    }
   ]
  }

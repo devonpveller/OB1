@@ -332,9 +332,12 @@ const CASES: Record<string, Plan> = {
   sevA: { tag: "tds-seva", shared: true, a: true, b: "all" },
   // a source only B holds, with a LATER 'severed' event (SQL): a multi-event history for the timeline's from/to range
   range: { tag: "tds-range", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
+  // a source only B holds whose suppress/unlink time is a MICROSECOND time, with stored events before and after it (from/to windows)
+  rus: { tag: "tds-rus", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
   free: { tag: "tds-free", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
 };
 const ONLYB = ["one", "five", "3kind", "doc", "claim", "lead"];
+const RUS_T0 = "2026-06-01T00:00:00.000700Z";
 const planted = new Map<string, Planted>();
 const urlOf = new Map<string, string>();
 async function buildWorld(w: World, withB: boolean) {
@@ -342,6 +345,14 @@ async function buildWorld(w: World, withB: boolean) {
     const p = await plant(w, plan, withB).catch((e) => { throw new Error(`planting case ${k} in ${w.name}: ${(e as Error).message}`); });
     planted.set(`${w.name}/${k}`, p);
     urlOf.set(`${w.name}/${k}`, (await w.sql<{ url: string }>(`SELECT url FROM public.sources WHERE id = $1`, [p.S]))[0].url);
+  }
+  // the 'rus' history, the same in both worlds: the suppress (and, in the null world, the settle's unlinked) at T0 = .000700 (microseconds),
+  // a stored non-anchor event (reopen_attempt) in April and one in July
+  const rus = planted.get(`${w.name}/rus`)!.S;
+  await w.sql(`UPDATE public.source_trail_events SET created_at = $2::timestamptz WHERE source_id = $1 AND kind IN ('suppressed', 'unlinked')`, [rus, RUS_T0]);
+  await w.sql(`UPDATE public.sources SET retraction_committed_at = $2::timestamptz, retracted_at = $2::timestamptz, unlinked_at = CASE WHEN unlinked_at IS NULL THEN NULL ELSE $2::timestamptz END WHERE id = $1`, [rus, RUS_T0]);
+  for (const at of ["2026-04-10T00:00:00Z", "2026-07-10T00:00:00Z"]) {
+    await w.sql(`INSERT INTO public.source_trail_events (source_id, kind, detail, actor, created_at) VALUES ($1, 'reopen_attempt', '{"path":"query","session_id":null}'::jsonb, NULL, $2::timestamptz)`, [rus, at]);
   }
   // a lead entry of the research stage about the 'one' source (no job: shared), read by GET trail's leads
   const one = planted.get(`${w.name}/one`)!.S, url = urlOf.get(`${w.name}/one`)!;
@@ -374,6 +385,8 @@ async function ensureSevered() {
   // the range case's later event (June: after every event the build restamped to April)
   await w.sql(`INSERT INTO public.source_trail_events (source_id, kind, detail, actor, created_at) VALUES ($1, 'severed', $2::jsonb, 'planted', '2026-06-01T00:00:00Z')`,
     [pl("range").S, JSON.stringify({ kind: "chunk", ref: "0", claims: [], pages: [] })]);
+  // a later stored event that is not the anchor (July): the source is "in range" for a from after the June event, and the read-time event must not be
+  await w.sql(`INSERT INTO public.source_trail_events (source_id, kind, detail, actor, created_at) VALUES ($1, 'reopen_attempt', '{"path":"query","session_id":null}'::jsonb, NULL, '2026-07-10T00:00:00Z')`, [pl("range").S]);
   const free = pl("free");
   await cl.severFor(w.db, w.reg, BCALL.who, free.S, { all: true }, BCALL.claimOwner);
 }
@@ -619,6 +632,11 @@ T("DS evidenceOnly search still returns only active sources (a derived unlinked 
   assert(many.n.q <= 2, `one query for the states and one for the derivation: ${many.n.q}`);
   assertEquals(Object.keys(r.by_id).sort(), [...ids].sort(), "the cap and the answer");
   assertEquals(Object.values(r.by_id).map((v) => v.lifecycle), ids.map(() => "unlinked"));
+  // the URL list is capped at 200 too: a URL past the cap is not answered, the first is
+  const u0 = urlFor("one");
+  const urls = Array.from({ length: 200 }, (_v, i) => `https://example.org/tds-cap/${i}`);
+  assertEquals(Object.keys((await kn.sourceStates(W1!.db, [], [...urls, u0], CALL.A.who, CALL.A.claimOwner)).by_url), [], "a URL past the 200 cap is answered");
+  assertEquals(Object.keys((await kn.sourceStates(W1!.db, [], [u0, ...urls.slice(0, 199)], CALL.A.who, CALL.A.claimOwner)).by_url), [u0], "the first URL is answered");
   // the cap: only the first 200 ids are answered
   const past = [...Array.from({ length: 200 }, (_v, i) => uid(`tds-cap2/${i}`)), ids[0]];
   assertEquals(Object.keys((await kn.sourceStates(W1!.db, past, [], CALL.A.who, CALL.A.claimOwner)).by_id), [], "an id past the 200 cap is answered");
@@ -659,6 +677,29 @@ T("DS the timeline's read-time 'unlinked' event honours from/to over a multi-eve
     assertEquals(un(await at("2026-03-01T00:00:00Z", "2026-05-31T00:00:00Z", c)).length, 0, `${c.name}: to just before the event`);
   }
 });
+
+// from/to are Postgres timestamptz inputs: words JS cannot parse and sub-millisecond bounds must filter the read-time event exactly as the stored rows
+const RUS_WINDOWS: [string | null, string | null][] = [
+  [null, null], ["epoch", null], ["-infinity", null], [null, "infinity"], ["-infinity", "infinity"], ["epoch", "infinity"],
+  [null, "2026-06-01T00:00:00.000300Z"], ["2026-06-01T00:00:00.000900Z", null], [null, "2026-06-01T00:00:00.000700Z"], ["2026-06-01T00:00:00.000700Z", null],
+  ["2026-06-01T00:00:00.000300Z", "2026-06-01T00:00:00.000900Z"], ["2026-05-15T00:00:00Z", "2026-06-15T00:00:00Z"], ["2026-06-02T00:00:00Z", null], [null, "2026-05-01T00:00:00Z"],
+];
+for (const c of NON_OWNERS) {
+  T(`DS ${c.name}: the timeline's from/to - epoch, infinity, -infinity and microsecond bounds - filter the read-time 'unlinked' event as the null world's real one is filtered`, async () => {
+    const p = pl("rus"), n = pl("rus", W2!);
+    const win = async (w: World, S: string, from: string | null, to: string | null) =>
+      [...(await kn.timeline(w.db, from, to, S, 100, null, c.who, c.claimOwner)).events as any[]].sort((a, b) => JSON.stringify([a.at, a.kind, a.summary]) < JSON.stringify([b.at, b.kind, b.summary]) ? -1 : 1);
+    const diffs: string[] = [];
+    let withEvent = 0;
+    for (const [from, to] of RUS_WINDOWS) {
+      const t1 = await win(W1!, p.S, from, to), t2 = await win(W2!, n.S, from, to);
+      if (norm(t1) !== norm(t2)) diffs.push(`${from} .. ${to}: world 1 ${JSON.stringify(t1.map((e) => e.summary))} vs null ${JSON.stringify(t2.map((e) => e.summary))}`);
+      if (t2.some((e) => e.kind === "trail" && e.summary === "unlinked")) withEvent++;
+    }
+    assertEquals(diffs, [], `${c.name}: windows where world 1 differs from the null world`);
+    assert(withEvent >= 6 && withEvent < RUS_WINDOWS.length, `the windows exercise both outcomes (${withEvent} of ${RUS_WINDOWS.length} carry the event)`);
+  });
+}
 
 // ============================== HT: the HTTP doors ==============================
 const HTTP_CALLS = { A: [A, "header"], B: [B, "header"], SVC: ["", "service"] } as const;
@@ -717,6 +758,18 @@ T("HT the timeline with an UPPER-CASE source_id and source-states by URL only, o
     const s1 = await http(W1!, who, "POST", `${C}/source-states`, { urls: [urlFor("one")] }), s2 = await http(W2!, who, "POST", `${C}/source-states`, { urls: [urlFor("one", W2!)] });
     assertEquals(s1.json.by_url[urlFor("one")].lifecycle, "unlinked", `${who}: URL only`);
     assertEquals(norm(s1.json), norm(s2.json), `${who}: URL-only source-states`);
+  }
+});
+
+T("HT the timeline's epoch / infinity / microsecond windows, over HTTP, equal the null workbench's", async () => {
+  const p = pl("rus"), n = pl("rus", W2!);
+  for (const who of ["A", "SVC"] as const) {
+    for (const [from, to] of RUS_WINDOWS) {
+      const q = (S: string) => `${C}/timeline?source_id=${S}&limit=100${from ? `&from=${encodeURIComponent(from)}` : ""}${to ? `&to=${encodeURIComponent(to)}` : ""}`;
+      const t1 = await http(W1!, who, "GET", q(p.S)), t2 = await http(W2!, who, "GET", q(n.S));
+      assertEquals(t1.status, t2.status, `${who} ${from}..${to}: status ${t1.text.slice(0, 80)}`);
+      if (t1.status === 200) assertEquals(norm(tlSorted(t1.json)), norm(tlSorted(t2.json)), `${who} ${from} .. ${to}: timeline`);
+    }
   }
 });
 
