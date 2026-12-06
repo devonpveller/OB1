@@ -194,8 +194,11 @@ BEGIN
         END IF;
         DELETE FROM public.inlet_private_claim_sources WHERE batch = v_batch;
         DELETE FROM public.inlet_private_claims WHERE inlet_batch = v_batch;
-        -- the private copies of what came back (their links cascade)
+        -- the private copies of what came back, and their links (written explicitly: with triggers off the foreign
+        -- key's ON DELETE CASCADE does not fire)
         IF v_ids IS NOT NULL THEN
+            DELETE FROM public.research_private_report_claims pc USING public.research_private_reports p
+             WHERE pc.report_id = p.id AND p.migrated_source_id = ANY(v_ids);
             DELETE FROM public.research_private_reports p WHERE p.migrated_source_id = ANY(v_ids);
             GET DIAGNOSTICS v_n = ROW_COUNT; n_copy := n_copy + v_n;
         END IF;

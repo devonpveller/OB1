@@ -68,8 +68,8 @@ function PsqlFile([string]$path, [string]$tag) {
   Write-Host "    [$tag] exit ${rc}: $msg"
   return @{ rc = $rc; msg = $msg }
 }
-function E2E([string]$phase) {
-  $o = Dk run --rm --label $label --network $net `
+function E2E([string]$phase, [string[]]$extra = @()) {
+  $o = Dk run --rm --label $label --network $net @extra `
     -e "PRP_E2E_DB_HOST=$db" -e "PRP_E2E_DB_PASSWORD=$pw" -e "PRP_E2E_APP_PASSWORD=$appPw" -e "PRP_E2E_PHASE=$phase" -e NO_COLOR=1 `
     $testTag deno test --unstable-net --allow-net --allow-env --allow-read --allow-run personal-reports.e2e.test.ts
   $o = $o -replace [regex]::Escape($pw), '***' -replace [regex]::Escape($appPw), '***'
@@ -96,7 +96,7 @@ try {
   $made.net = $true
 
   Write-Host "[3] build $testTag (the build runs the offline suite)"
-  $o = Dk build --progress=plain --target test --label $label -t $testTag $rs
+  $o = Dk build --no-cache --progress=plain --target test --label $label -t $testTag $rs
   Save 'research-test-build.log' $o
   Check ($script:rc -eq 0) "image $testTag built"
   if ($script:rc -eq 0) { $made.images += $testTag } else { throw 'build' }
@@ -121,6 +121,11 @@ try {
     Check ($r.rc -eq 0) "$f re-run after ob_app_memory exists (its grants)"
   }
   . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
+  # 420's re-run re-creates research_job_report_owner with 420's text: 796 is re-run after it (its compose note says so)
+  $r796 = PsqlFile (Join-Path $dockerDir 'init-personal-reports-private.sql') '796 again after the 420 re-run'
+  $null = Dk cp (Join-Path $dockerDir 'check-personal-reports-private.sql') "${db}:/tmp/prscheck.sql"
+  $ck0 = ((Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/prscheck.sql) | Out-String).Trim()
+  Check ($r796.rc -eq 0 -and $ck0 -match 'slot 796 rule in place=true' -and $ck0 -match 'check: OK') '796 re-run after 420''s re-run: the rule is in place again, check OK'
   $e1 = E2E 'ruled'
   Check ($e1.rc -eq 0 -and $e1.sum.Success -and $e1.sum.Groups[3].Value -eq '0' -and [int]$e1.sum.Groups[2].Value -ge 1 -and $e1.out -match 'ruled: P1-P4 green') "phase ruled: $($e1.sum.Value)"
 
@@ -129,6 +134,17 @@ try {
   Check ($rv.rc -eq 0 -and $rv.msg -match 'the rule is back') 'the revert puts slot 420''s rule back'
   $e2 = E2E 'unruled'
   Check ($e2.rc -eq 0 -and $e2.sum.Success -and $e2.sum.Groups[3].Value -eq '0' -and [int]$e2.sum.Groups[2].Value -ge 1 -and $e2.out -match 'unruled: fail-closed green') "phase unruled (fail closed): $($e2.sum.Value)"
+  # mutant V1: the research service's fail-closed arm removed (viewer.ts mounted over the image's copy) - the unruled phase must FAIL
+  $vsrc = ([System.IO.File]::ReadAllText((Join-Path $rs 'viewer.ts'))) -replace "`r`n", "`n"
+  $vfind = "                     (EXISTS (SELECT 1 FROM public.research_job_report_owner(`$1::uuid) ro WHERE ro.owner_sub IS DISTINCT FROM `$2)`n                      OR (NOT EXISTS"
+  $vrepl = "                     (EXISTS (SELECT 1 FROM public.research_job_report_owner(`$1::uuid) ro WHERE ro.owner_sub IS DISTINCT FROM `$2)`n                      OR false AND (NOT EXISTS"
+  if (([regex]::Matches($vsrc, [regex]::Escape($vfind))).Count -eq 1) {
+    $vm = Join-Path $env:TEMP "rwprs-viewer-mutant-$rand.ts"
+    [System.IO.File]::WriteAllText($vm, $vsrc.Replace($vfind, $vrepl))
+    $e3 = E2E 'unruled' @('-v', "${vm}:/app/viewer.ts:ro")
+    Check ($e3.sum.Success -and [int]$e3.sum.Groups[3].Value -ge 1) "mutant V1 (the viewer's fail-closed arm removed) killed by the unruled phase: $($e3.sum.Value)"
+    Remove-Item -Force $vm -ErrorAction SilentlyContinue
+  } else { Fail 'mutant V1 not applied (the viewer text was not found exactly once)' }
   $i2 = PsqlFile (Join-Path $dockerDir 'init-personal-reports-private.sql') '796 again'
   Check ($i2.rc -eq 0) '796 applies again'
   $null = Dk cp (Join-Path $dockerDir 'check-personal-reports-private.sql') "${db}:/tmp/prscheck.sql"

@@ -45,7 +45,8 @@
 -- Refused (nothing changed) unless slots 390, 420 and 570 are applied. One transaction; lock waits bounded (10 s).
 -- Fresh volume: runs after 780 (nothing to move). Live: a fresh DB backup, the research curator and the wiki compile
 -- STOPPED (no filing while the rule changes), psql -f, then check-personal-reports-private.sql (read-only); the images need
--- no change for the rule (they ask it). Revert: revert-personal-reports-private.sql FIRST - before any revert of 570, 420
+-- no change for the rule (they ask it). RE-RUN IT AFTER ANY RE-RUN OF 390 OR 420: each re-creates research_job_report_owner
+-- without the personal arm (the check script then says 'rule in place=false'); a re-run of 796 adds it back. Revert: revert-personal-reports-private.sql FIRST - before any revert of 570, 420
 -- or 390 (it restores into their archives' rows).
 -- ============================================================
 BEGIN;
@@ -265,12 +266,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM _p796c) THEN
         -- machine gap work naming a moved claim by id, on a tree that is not the claim owner's
         SELECT count(*) INTO n_gap FROM (
-            SELECT j.id FROM public.research_jobs j JOIN _p796c x ON j.gap_ref = 'claim:' || x.id::text
+            SELECT 1 AS one FROM public.research_jobs j JOIN _p796c x ON j.gap_ref = 'claim:' || x.id::text
              WHERE public.private_report_claims_tree_owner(j.id) IS DISTINCT FROM x.owner OR x.owner IS NULL
             UNION ALL
-            SELECT s.id FROM public.research_steers s JOIN _p796c x ON (s.gap ->> 'claim_id') = x.id::text
+            SELECT 1 FROM public.research_steers s JOIN _p796c x ON (s.gap ->> 'claim_id') = x.id::text
             UNION ALL
-            SELECT e.id FROM public.research_job_events e JOIN _p796c x ON (e.payload ->> 'claim_id') = x.id::text
+            SELECT 1 FROM public.research_job_events e JOIN _p796c x ON (e.payload ->> 'claim_id') = x.id::text
              WHERE e.type IN ('gap', 'interhub_gap')) g;
         -- another shared claim (same text, not filed from a moved synthesis)
         SELECT count(*) INTO n_dup FROM public.claims c

@@ -175,8 +175,8 @@ t(["plant"], "plant B's personal run filed shared (the pre-796 persist door and 
                  VALUES ($1, 'done', 'owui', $2, $2, 'boundary', 'derived', $3::jsonb, '{"phase":"done"}', $4::jsonb, now(), now())`,
         [id, query, JSON.stringify({ version: "b1", lexicon: hex64(), verdict_id: hex64(), topic: "prp" }), JSON.stringify(result)]);
     } else if (extra.root) {
-      await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, request_kind, branch_kind, root_job_id, parent_job_id, result, finished_at)
-                 VALUES ($1, 'done', 'manual', $2, $2, $3, 'steer', $4, $4, $5::jsonb, now())`, [id, query, kind, extra.root, JSON.stringify(result)]);
+      await sql(`INSERT INTO public.research_jobs (id, status, origin, query, anchor, request_kind, branch_kind, root_job_id, parent_job_id, rooted_step_id, result, finished_at)
+                 VALUES ($1, 'done', 'manual', $2, $2, $3, 'steer', $4, $4, 'synthesize', $5::jsonb, now())`, [id, query, kind, extra.root, JSON.stringify(result)]);
     } else {
       await sql(`INSERT INTO public.research_jobs (id, status, origin, query, request_kind, branch_kind, result, finished_at)
                  VALUES ($1, 'done', 'manual', $2, $3, 'root', $4::jsonb, now())`, [id, query, kind, JSON.stringify(result)]);
@@ -225,6 +225,10 @@ t(["plant"], "plant B's personal run filed shared (the pre-796 persist door and 
   const jO = await job("personal", null, `An ownerless question ${R}`, { outcome: "answered", synthesis: "an ownerless report", curator: { persist: { synthesis_id: synO } } });
   // a personal run whose only recorded "owner" is a service subject (never a person): its report is nobody's
   const jSvc = await job("personal", "service:prp-lab", `A service-owned question ${R}`, {});
+  // a personal run whose records name TWO people (B's prompt, A's hand-back): its report is nobody's
+  const jTwo = await job("personal", B, `A two-owner question ${R}`, {});
+  await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, 'document', $2, 'user-start', $3, 'queued')`,
+    [A, `documents/${A}/prp-${R}.md#s1`, jTwo]);
   // a personal report a shared (direct) job ALSO filed: shared knowledge, left shared and counted
   const synMix = await synth(`rk-prp-mix-${R}`, `Mixed report ${R}`, `A report two runs filed. The ${w.mix} sigma result appeared in both.`, null);
   const m1 = await claim(`The ${w.mix} sigma result appeared in both runs.`, null, synMix);
@@ -240,7 +244,7 @@ t(["plant"], "plant B's personal run filed shared (the pre-796 persist door and 
              VALUES ($1, $2, 'strong', 0.5, $3, 'descriptive', 'supports', 'lab', $4)`, [s2, s1, bText1, jB]);
   await sql(`CREATE TABLE IF NOT EXISTS public.lab_prp_plant (k TEXT PRIMARY KEY, v JSONB NOT NULL)`);
   await sql(`INSERT INTO public.lab_prp_plant (k, v) VALUES ('plant', $1::jsonb) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`,
-    [JSON.stringify({ R, w, tB, tC, s1, s2, synB, synO, synMix, synDir, synDer, b1, b2, o1, m1, d1, der1, ctl, jB, jSt, jO, jM, jD2, jDir, jDer, jSvc,
+    [JSON.stringify({ R, w, tB, tC, s1, s2, synB, synO, synMix, synDir, synDer, b1, b2, o1, m1, d1, der1, ctl, jB, jSt, jO, jM, jD2, jDir, jDer, jSvc, jTwo,
       leaf, linkPage, claimPage, clean, bText1, tBname: `Personal thread ${w.b}` })]);
   await landed(await plant());
 });
@@ -316,8 +320,10 @@ for (const [name, path] of READS) {
     const hits: string[] = [];
     for (const v of VIEWERS_NOT_B) {
       const r = await get(v, path(p));
-      // a search echoes its own query: judge the results only
-      const body = path(p).includes("/search?") ? JSON.stringify((r.json as { results?: unknown }).results ?? []) : r.text;
+      // a search echoes its own query, a neighbours read its root: judge the results / the graph only
+      const body = path(p).includes("/search?") ? JSON.stringify((r.json as { results?: unknown }).results ?? [])
+        : path(p).includes("/neighbours?") ? JSON.stringify({ nodes: (r.json as { nodes?: unknown }).nodes ?? [], links: (r.json as { links?: unknown }).links ?? [] })
+        : r.text;
       for (const s of secretsOf(p)) if (body.includes(s)) hits.push(`${v.name} -> ${r.status} carries a ${kindOf(p, s)}`);
     }
     assertEquals(hits, [], name);
@@ -367,7 +373,8 @@ t(BOTH, "[owner] B opens B's own personal run (header and signed in); its claims
   for (const v of B_VIEWERS) {
     const r = await get(v, `/workbench/contract/research/runs/${p.jB}`);
     assertEquals(r.status, 200, `${v.name}: B's run (${r.text.slice(0, 160)})`);
-    if (PHASE === "migrated") {
+    // the private views answer the SIGNED-IN owner only (slot 480's rule: a header identity is never eligible)
+    if (PHASE === "migrated" && v.base === WB_FA) {
       const c = await get(v, `/workbench/contract/private/claims?limit=200`);
       assertEquals(c.status, 200, `${v.name}: private claims (${c.text.slice(0, 160)})`);
       const ids = JSON.stringify(c.json);
@@ -390,6 +397,7 @@ t(BOTH, "[db] the rule: B's personal run and its steer are B's; the ownerless on
   assertEquals(await ro(p.jO), [null], "the ownerless personal run: a row, owner NULL (nobody)");
   assertEquals(await ro(p.jM), [B], "B's other personal run");
   assertEquals(await ro(p.jSvc), [null], "a personal run whose only recorded owner is a service subject: nobody's");
+  assertEquals(await ro(p.jTwo), [null], "a personal run whose records name two people: nobody's");
 });
 t(BOTH, "[db] B's report and the ownerless one are out of sources (vector recall included); B's is in B's private reports, the ownerless one is nobody's", async () => {
   const p = await plant();

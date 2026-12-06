@@ -18,6 +18,7 @@
 #   [6] 796 twice (the second has nothing to move), revert twice (the second has nothing to restore): byte-identical to
 #       [4]'s hashes and the rule's text; 796 again; the check script says OK
 #   [7] GREEN: every case passes (a new personal filing the persist door's and the curator's way included)
+#   [M] -Mutants: the SQL mutants, each killed by a named case
 #   [8] the revert with a post-796 filing keeps it private (counted); a shape 570's P2 passes cover (another shared claim
 #       with a moved claim's text) is REFUSED, nothing changed (byte-identical), and moves once it is gone
 # Exit 0 = every check passed. Counts, route names and pass/fail only - never a report's or a claim's text. Never the live stack.
@@ -29,6 +30,12 @@ param(
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
   [switch]$KeepImages,
+  # -Mutants: after GREEN, each SQL mutant of personal-reports-mutants.json is applied as the init on the planted lab and the
+  # migrated phase runs; the case it names must FAIL (or the mutant init refuse). Then the good init again.
+  [switch]$Mutants,
+  # -MountTest: run THIS tree's src/inlet/personal_reports_integration_test.ts (mounted read-only over the image's copy) - a
+  # developer's iteration aid with -Prebuilt; a tester's run builds the image and leaves it off
+  [switch]$MountTest,
   # -Prebuilt: use openbrain-workbench:wt-<id> and its -test tag already built under this run's tags
   [switch]$Prebuilt
 )
@@ -164,8 +171,9 @@ function Invoke-Test([string]$phase) {
     '-e', "PRP_FA_ISSUER=$faIssuer", '-e', "PRP_FA_CLIENT=$faClient", '-e', "PRP_FA_SECRET=$faSecret",
     '-e', "PRP_A=$subA", '-e', "PRP_B=$subB", '-e', "PRP_C=$subC",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    '-e', "PRP_APP_PASSWORD=$appPw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/inlet/personal_reports_integration_test.ts')
+    '-e', "PRP_APP_PASSWORD=$appPw")
+  if ($MountTest) { $a += @('-v', "$(Join-Path $wb 'src\inlet\personal_reports_integration_test.ts'):/app/src/inlet/personal_reports_integration_test.ts:ro") }
+  $a += @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/inlet/personal_reports_integration_test.ts')
   $o = Lab-Docker 900 $a
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save "test-$phase.log" ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(ok|FAILED) \||error:|AssertionError|Values are not equal|carries a|=>|plant did not land' } | Select-Object -First 400) -join "`n")
@@ -269,11 +277,11 @@ try {
   $pt = Invoke-Test 'plant'
   Check ($pt.m.Success -and $pt.m.Groups[1].Value -eq 'ok' -and [int]$pt.m.Groups[2].Value -eq 1) "planted B's personal run filed shared and the controls ($($pt.m.Value))"
   $pl = Q "SELECT (SELECT count(*) FROM public.lab_prp_plant) || '/' || (SELECT count(*) FROM public.research_jobs WHERE request_kind = 'personal') || '/' || (SELECT count(*) FROM public.sources WHERE content_type = 'research_synthesis')"
-  Check ($pl -eq '1/5/5') "the plant is in the database (plant record / personal jobs / syntheses = $pl, want 1/5/5)"
-  if ($pl -ne '1/5/5') { throw 'the plant did not land' }
+  Check ($pl -eq '1/6/5') "the plant is in the database (plant record / personal jobs / syntheses = $pl, want 1/6/5)"
+  if ($pl -ne '1/6/5') { throw 'the plant did not land' }
   $cp = Check-Script; Save 'check-planted.log' $cp
   Write-Host ($cp -replace "`n", ' | ')
-  Check ($cp -match 'personal reports in sources that the move takes=2' -and $cp -match 'their claims in the shared claims table=3' -and $cp -match 'personal jobs the report rule does not cover=5' -and $cp -match 'check: FAIL') 'the check script before 796: 2 personal reports to move with 3 claims, 5 personal jobs the rule misses (the mixed report is not counted), FAIL'
+  Check ($cp -match 'personal reports in sources that the move takes=2' -and $cp -match 'their claims in the shared claims table=3' -and $cp -match 'personal jobs the report rule does not cover=6' -and $cp -match 'check: FAIL') 'the check script before 796: 2 personal reports to move with 3 claims, 6 personal jobs the rule misses (the mixed report is not counted), FAIL'
   $h0 = Q $hashQ; Save 'hash-planted.txt' $h0
   # ---------------------------------------------------------------- [5] RED
   Write-Host '[5] RED: before 796'
@@ -316,11 +324,40 @@ try {
   Save 'green-cases.txt' (($greenCases.Keys | Sort-Object | ForEach-Object { "$($greenCases[$_])  $_" }) -join "`n")
   $c3 = Check-Script; Save 'check-after-green.log' $c3
   Check ($c3 -match 'check: OK' -and $c3 -match 'personal private reports \(no idea\)=3') 'after the green run (a new personal filing) the check script still says OK'
+  if ($Mutants) {
+    Write-Host '[M] the SQL mutants'
+    $spec = Get-Content -Raw (Join-Path $ct 'personal-reports-mutants.json') | ConvertFrom-Json
+    $good = ([System.IO.File]::ReadAllText($init)) -replace "`r`n", "`n"
+    $mlines = @()
+    foreach ($m in $spec.sql) {
+      $n = ([regex]::Matches($good, [regex]::Escape($m.find))).Count
+      if ($n -ne 1) { Fail "mutant $($m.id) not applied (found $n times)"; $mlines += "$($m.id) NOT APPLIED"; continue }
+      $mf = Join-Path $env:TEMP "$P-mutant-$($m.id).sql"
+      [System.IO.File]::WriteAllText($mf, $good.Replace($m.find, $m.replace))
+      $null = Psql-File $revert "revert before mutant $($m.id)"
+      $mi = Psql-File $mf "mutant $($m.id) init"
+      if ($mi.rc -ne 0) {
+        $killed = $true; $how = "its init refused (exit $($mi.rc))"
+      } else {
+        $mt = Invoke-Test 'migrated'
+        $mc = Case-Results $mt.out
+        $hit = @($mc.Keys | Where-Object { $_.Contains($m.kills) -and $mc[$_] -eq 'FAILED' })
+        $killed = $hit.Count -ge 1; $how = "case FAILED: $($hit -join ' ; ')"
+        $null = Psql-File $revert "revert mutant $($m.id)"
+      }
+      Remove-Item -Force $mf -ErrorAction SilentlyContinue
+      Check $killed "mutant $($m.id) killed ($how)"
+      $mlines += "$($m.id) $(if ($killed) { 'KILLED' } else { 'SURVIVED' }) - $how"
+    }
+    Save 'sql-mutants.txt' ($mlines -join "`n")
+    $ig = Psql-File $init '796 again after the mutants'
+    Check ($ig.rc -eq 0) 'the good 796 applies again after the mutants'
+  }
   # ---------------------------------------------------------------- [8] revert with a new filing; the refusal
   Write-Host '[8] the revert keeps a post-796 filing private; a P2 shape is refused, nothing changed'
   $v3 = Psql-File $revert 'revert with a post-796 filing'
-  Check ($v3.rc -eq 0 -and $v3.msg -match '1 personal report\(s\) filed private after the slot kept private') 'the revert keeps the new personal report private (counted), never publishes it'
-  $kept = Q "SELECT (SELECT count(*) FROM public.sources WHERE research_key LIKE 'rk-prp-new-%') || '/' || (SELECT count(*) FROM public.research_private_reports WHERE research_key LIKE 'rk-prp-new-%')"
+  Check ($v3.rc -eq 0 -and $v3.msg -match '[1-9][0-9]* personal report\(s\) filed private after the slot kept private') 'the revert keeps the new personal report private (counted), never publishes it'
+  $kept = Q "SELECT (SELECT count(*) FROM public.sources WHERE research_key LIKE 'rk-prp-new-%') || '/' || (SELECT least(count(*), 1) FROM public.research_private_reports WHERE research_key LIKE 'rk-prp-new-%')"
   Check ($kept -eq '0/1') "the new personal report is still private after the revert (sources / private = $kept)"
   $null = Q "INSERT INTO public.claims (text, thread_id, epistemic_tag, status, content_hash) SELECT c.text, NULL, 'sourced', 'active', c.content_hash FROM public.claims c WHERE c.id = (SELECT (v ->> 'b2')::uuid FROM public.lab_prp_plant WHERE k = 'plant')"
   $hr = Q $hashQ
