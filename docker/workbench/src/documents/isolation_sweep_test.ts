@@ -75,11 +75,12 @@ async function sql<T = Record<string, any>>(text: string, args: unknown[] = []):
   }
 }
 
-async function call(base: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, events = 3) {
+async function call(base: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, events = 3, boundMs = 8000) {
   // bounded: a stream (SSE) or a hung route must not stall the sweep; its partial body is still searched.
   // An event stream is read until `events` events (or its end event) have arrived, or 5 s have passed.
+  // (boundMs: B's own SET-UP writes may take longer on a loaded lab host - V6 landing fix 11; A's probing calls keep 8 s)
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 8000);
+  const timer = setTimeout(() => ctl.abort(), boundMs);
   let r: Response;
   try {
     r = await fetch(base + path, {
@@ -117,6 +118,19 @@ async function call(base: string, method: string, path: string, body?: unknown, 
 }
 
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+
+// V6 landing fix 11: what a set-up step that did not answer as expected was waiting on (a status 0 is call()'s own abort: an empty body).
+// The database's view of every other session that is not idle - lock waits and open transactions - so a red names its cause.
+async function stallReport(): Promise<string> {
+  try {
+    const rows = await sql<{ pid: number; state: string; wait: string | null; xact_s: number | null; q: string }>(
+      `SELECT pid, state, wait_event_type || ':' || wait_event AS wait, round(extract(epoch FROM now() - xact_start))::int AS xact_s, left(query, 140) AS q
+         FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle' ORDER BY xact_start NULLS LAST`);
+    return rows.length ? rows.map((r) => `[${r.pid} ${r.state} ${r.wait ?? "-"} ${r.xact_s ?? "-"}s] ${r.q}`).join(" | ") : "no other active session";
+  } catch (e) {
+    return `pg_stat_activity unreadable: ${String((e as Error)?.message ?? e).slice(0, 120)}`;
+  }
+}
 
 // diagnostic only (rw-research-run-steer attempt 4): the first JSON path at which two reads differ, so a "reads differently" failure names the field
 const firstJsonDiff = (ta: string, tb: string): string => {
@@ -332,15 +346,24 @@ Deno.test({ name: "isolation sweep: as user A, every route the app registers sho
   // rwr-doc-changes-api (slot 790): B's proposed change on B's own document - a title, a proposed text and a comment on a part, each a
   // marker, none shared. A must see none of it (by id, in a list, a count or an error) and A's calls must change none of it.
   const chMk = { title: `ChangeTitleSecret${rnd()}`, text: `ChangeTextSecret${rnd()}`, comment: `ChangeCommentSecret${rnd()}` };
-  const bChangeMade = await wb("POST", "/workbench/documents/changes", {
+  // V6 landing fix 11: the workspace lab stopped here with a message-less "Values are not equal." (an empty body: call()'s 8 s abort, status 0).
+  // B's two set-up writes get a 60 s bound, and a red now says the status, the body, the time taken and what the database was waiting on.
+  const setupCall = async (what: string, want: number, m: string, path: string, b: unknown) => {
+    const t0 = Date.now();
+    const r = await call(BASE, m, path, b, B, 3, 60000);
+    const ms = Date.now() - t0;
+    if (r.status !== want) assertEquals(r.status, want, `${what}: ${r.status} after ${ms} ms, body ${JSON.stringify(r.text.slice(0, 300))}; db: ${await stallReport()}`);
+    if (ms > 8000) console.log(`sweep: ${what} took ${ms} ms (over the 8 s probe bound)`);
+    return r;
+  };
+  const bChangeMade = await setupCall("B proposes a change on B's document", 201, "POST", "/workbench/documents/changes", {
     path: bPath, title: chMk.title, proposed_text: `${await Deno.readTextFile(`${VAULT}/${bPath}`)}
 ${chMk.text}
 `, origin_kind: "chat", origin_ref: "sweep",
-  }, B);
-  assertEquals(bChangeMade.status, 201, bChangeMade.text);
+  });
   const bChange: string = bChangeMade.json.id;
   const bChangePart: string = bChangeMade.json.parts_list[0].id;
-  assertEquals((await wb("POST", `/workbench/documents/changes/${bChange}/decide`, { part_id: bChangePart, comment: chMk.comment }, B)).status, 200);
+  await setupCall("B comments on the change's part", 200, "POST", `/workbench/documents/changes/${bChange}/decide`, { part_id: bChangePart, comment: chMk.comment });
   const bChangeBefore = await sql(`SELECT c.state, c.title, c.part_count, p.decision, p.comment, p.new_text FROM public.document_changes c JOIN public.document_change_parts p ON p.change_id = c.id WHERE c.id = $1::uuid ORDER BY p.idx`, [bChange]);
   console.log("sweep: B's proposed change planted (a title, a proposed text, a comment on its part)");
   // rw-settings-store: B's own settings - B's team as B's podcast.team (so the podTeam marker covers it) and a
