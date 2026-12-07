@@ -23,6 +23,7 @@ import type { Identity } from "../../middleware/identity.ts";
 import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
 import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
+import { historicBarSql, maskHistoricConfidence } from "./sources.ts";
 
 interface ListedRow {
   id: string;
@@ -262,6 +263,9 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
                        WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended') AND ${seen}), '[]'::jsonb) AS attempts
        FROM public.source_tombstones t
       WHERE t.lifted_at IS NULL AND t.readmitted_source_id IS NULL
+        -- a pre-fix bar (sources.ts historicBarSql) is not comparable: its stored attempts quote the old mean and show its yes/no,
+        -- so such a tombstone is no candidate for anyone (a lift reopens it); uniform, so absence says nothing about a private claim
+        AND NOT ${historicBarSql("t")}
         AND EXISTS (SELECT 1 FROM public.source_tombstone_attempts a
                      WHERE a.tombstone_id = t.id AND a.outcome IN ('candidate', 'note_appended') AND ${seen})
       ORDER BY (SELECT max(a.attempted_at) FROM public.source_tombstone_attempts a WHERE a.tombstone_id = t.id AND ${seen}) DESC, t.id
@@ -289,7 +293,7 @@ export async function candidates(db: Db, reg: RegistryReader, who: Identity, lim
         tombstone: {
           id: r.id, source_id: r.source_id, url: seeHidden ? r.url : null, title: seeHidden ? r.title : null, reason_type: r.reason_type, note: r.note,
           eraser_kind: r.eraser_kind, erased_by_you: r.erased_by_you, erased_at: r.erased_at,
-          confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence), score_version: r.score_version, // D2: the removal-time figure is an admin's
+          confidence: !seeHidden || r.confidence === null ? null : maskHistoricConfidence(Number(r.confidence), r.score_version), score_version: r.score_version, // D2: the removal-time figure is an admin's
         },
         evidence: c.evidence,
         dispute_preview: c.dispute_preview,

@@ -116,7 +116,7 @@ export const ReopenCandidate = z.object({
     eraser_kind: registryValue(REGISTRY.erasers, "user"),
     erased_by_you: z.boolean(),
     erased_at: Iso,
-    confidence: z.number().nullable(),
+    confidence: z.number().nullable().openapi({ description: "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone" }),
     score_version: z.string().nullable(),
   }),
   evidence: z.array(CandidateEvidence).min(1),
@@ -176,7 +176,7 @@ export const CX = {
   candidates: {
     candidates: [{
       kind: "proposed_contesting",
-      tombstone: { id: FX.tombstoneAutomation, source_id: FX.sourceErased, url: FX.erasedUrl, title: "Erased fixture source", reason_type: "debunked", note: null, eraser_kind: "user", erased_by_you: true, erased_at: FX.at, confidence: 0.42, score_version: "claim-confidence-mean-v1" },
+      tombstone: { id: FX.tombstoneAutomation, source_id: FX.sourceErased, url: FX.erasedUrl, title: "Erased fixture source", reason_type: "debunked", note: null, eraser_kind: "user", erased_by_you: true, erased_at: FX.at, confidence: 0.42, score_version: "claim-confidence-mean-v2" },
       evidence: [{ path: "intake", outcome: "candidate", session_id: null, note: null, attempted_at: FX.at, reason: "re-scored 0.8 >= floor 0.5; user-erased: awaits the operator", score: { available: true, value: 0.8, floor: 0.5, version: "v2", reason: "scored" } }],
       dispute_preview: { criticism: { tombstone_id: FX.tombstoneAutomation, reason_type: "debunked", note: null, erased_at: FX.at }, score: { available: true, value: 0.8, floor: 0.5, version: "v2", reason: "scored" } },
     }],

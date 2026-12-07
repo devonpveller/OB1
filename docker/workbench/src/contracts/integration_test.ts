@@ -281,7 +281,7 @@ async function erased(reason: string, eraser: { kind: string; run_id?: string; u
   const url = `https://example.org/reopen/${uuid()}`;
   const s = await newSource({ url, content: "original content" });
   await call("POST", `/sources/${s}/suppress`, { reason: "x" });
-  await sql(`UPDATE public.sources SET suppression_context = suppression_context || '{"score_at_removal":{"value":0.3,"version":"v1"}}'::jsonb WHERE id = $1`, [s]);
+  await sql(`UPDATE public.sources SET suppression_context = suppression_context || '{"score_at_removal":{"value":0.3,"version":"claim-confidence-mean-v2"}}'::jsonb WHERE id = $1`, [s]);
   const e = await call("POST", `/sources/${s}/erase`, { reason_type: reason, eraser });
   assertEquals(e.status, 200);
   return { url, tomb: e.json.tombstone };
@@ -345,7 +345,7 @@ t("the tombstone stores eraser, reason type, confidence, score version, fingerpr
   await call("POST", `/admission`, { url, path: "intake" });
   await call("POST", `/admission`, { url, path: "watch" });
   const r = await call("GET", `/tombstones/${tomb.id}`, undefined, { admin: true }); // D2: the fingerprint and confidence are an admin's
-  assertEquals([r.json.eraser_kind, r.json.eraser_run_id, r.json.reason_type, r.json.score_version], ["automation", "run-e", "debunked", "v1"]);
+  assertEquals([r.json.eraser_kind, r.json.eraser_run_id, r.json.reason_type, r.json.score_version], ["automation", "run-e", "debunked", "claim-confidence-mean-v2"]);
   assertEquals(Number(r.json.confidence).toFixed(1), "0.3");
   assertEquals(r.json.fingerprint.length, 64);
   assertEquals(r.json.attempts.map((a: any) => a.path), ["intake", "watch"]);

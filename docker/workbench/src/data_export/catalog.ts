@@ -166,7 +166,7 @@ export const EXPORT_KINDS: ExportKind[] = [
            FROM public.user_document_listings d
            JOIN public.reference_holders h ON h.holder_kind = 'user_document' AND h.holder_ref = d.path
            JOIN public.reference_records r ON r.id = h.reference_id
-           LEFT JOIN public.sources s ON s.id = r.source_id AND s.retracted_at IS NULL AND NOT coalesce((s.metadata ->> 'purged')::boolean, false)
+           LEFT JOIN public.sources s ON s.id = r.source_id AND s.retracted_at IS NULL AND s.retraction_committed_at IS NULL AND NOT coalesce((s.metadata ->> 'purged')::boolean, false)
            LEFT JOIN (public.held_sources hs JOIN public.ideas hi ON hi.id = hs.refinery_id AND hi.owner_sub = $1) ON hs.id = r.source_id
           WHERE d.owner_sub = $1 ORDER BY d.path, h.seq`, [ctx.sub]);
       return { rows };
@@ -214,7 +214,7 @@ export const EXPORT_KINDS: ExportKind[] = [
       const rows = await ctx.db.query<Record<string, unknown>>(
         `SELECT s.id::text AS id, u.refinery_id::text AS idea_id, u.status, s.title, s.url, s.content_type, u.added_at
            FROM public.refinery_user_sources u JOIN public.ideas i ON i.id = u.refinery_id JOIN public.sources s ON s.id = u.source_id
-          WHERE i.owner_sub = $1 AND u.status <> 'held' AND s.retracted_at IS NULL AND NOT coalesce((s.metadata ->> 'purged')::boolean, false)
+          WHERE i.owner_sub = $1 AND u.status <> 'held' AND s.retracted_at IS NULL AND s.retraction_committed_at IS NULL AND NOT coalesce((s.metadata ->> 'purged')::boolean, false)
           ORDER BY u.added_at, s.id`, [ctx.sub]);
       return { rows: rows.map((r) => ({ ...r, added_at: iso(r.added_at) })) };
     },

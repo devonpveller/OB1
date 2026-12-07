@@ -182,7 +182,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",
@@ -2093,7 +2094,8 @@
             "type": "object",
             "additionalProperties": {
               "nullable": true
-            }
+            },
+            "description": "the suppression snapshot; score_at_removal.value is the mean confidence of the SHARED claims (version claim-confidence-mean-v2), or null on a row written under any other version"
           },
           "rescored_claims": {
             "type": "integer"
@@ -2274,7 +2276,8 @@
           },
           "confidence": {
             "type": "number",
-            "nullable": true
+            "nullable": true,
+            "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
           },
           "score_version": {
             "type": "string",
@@ -2485,7 +2488,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",
@@ -6384,7 +6388,8 @@
               },
               "confidence": {
                 "type": "number",
-                "nullable": true
+                "nullable": true,
+                "description": "the removal score: the mean confidence of the SHARED claims the source grounded (a private-report claim is left out), under score_version claim-confidence-mean-v2. null for a score written before that (any other score_version): it also counted private claims and cannot be recomputed, so it is not shown to anyone"
               },
               "score_version": {
                 "type": "string",
@@ -13696,7 +13701,7 @@
                     "suppressed_by": "dredd",
                     "score_at_removal": {
                       "value": null,
-                      "version": "claim-confidence-mean-v1"
+                      "version": "claim-confidence-mean-v2"
                     }
                   },
                   "rescored_claims": 0,
@@ -13931,7 +13936,7 @@
                     "eraser_run_id": null,
                     "eraser_user": "dredd",
                     "confidence": 0.6,
-                    "score_version": "claim-confidence-mean-v1",
+                    "score_version": "claim-confidence-mean-v2",
                     "fingerprint": "b7e223a6a50b173459c9111ada3dac1b6874113d671194471fff4cd7ca87a055",
                     "erased_at": "2026-10-17T12:00:00.000Z",
                     "lifted_at": null,
@@ -14071,7 +14076,7 @@
                   "eraser_run_id": "cleanup-run-fixture",
                   "eraser_user": null,
                   "confidence": 0.42,
-                  "score_version": "claim-confidence-mean-v1",
+                  "score_version": "claim-confidence-mean-v2",
                   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "erased_at": "2026-10-17T12:00:00.000Z",
                   "lifted_at": null,
@@ -14329,7 +14334,7 @@
                     "eraser_run_id": "cleanup-run-fixture",
                     "eraser_user": null,
                     "confidence": 0.42,
-                    "score_version": "claim-confidence-mean-v1",
+                    "score_version": "claim-confidence-mean-v2",
                     "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "erased_at": "2026-10-17T12:00:00.000Z",
                     "lifted_at": null,
@@ -18797,7 +18802,7 @@
                         "erased_by_you": true,
                         "erased_at": "2026-10-17T12:00:00.000Z",
                         "confidence": 0.42,
-                        "score_version": "claim-confidence-mean-v1"
+                        "score_version": "claim-confidence-mean-v2"
                       },
                       "evidence": [
                         {

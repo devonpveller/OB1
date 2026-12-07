@@ -9,7 +9,7 @@ import { type AdmissionScorer, decideReopen } from "../logic/reopen.ts";
 import type { MetadataFilter } from "../logic/scope.ts";
 import type { RegistryReader } from "../registry.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, isHiddenLifecycle, seesHiddenSources } from "../logic/hidden.ts";
-import { hiddenSourceIds, tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
+import { hiddenSourceIds, maskHistoricConfidence, SCORE_VERSION, tombstoneAs, tombstoneById, tombstoneForUrl, tombstoneOut } from "./sources.ts";
 import {
   adminSeesOwnerless, FOREIGN_HELD_TARGET, FOREIGN_IDEA, HIDDEN_RUN_SETS_CTE, type Viewer,
 } from "../../documents/ownership.ts";
@@ -20,6 +20,7 @@ export type { Caller };
 import { mayLiftTombstone } from "../logic/lift.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { ownsRef } from "./actions.ts";
+import { claimIdVisibleTo, claimNotPrivate } from "./private_claims.ts";
 
 export class Conflict extends Error {
   constructor(message: string, public detail: Record<string, unknown> = {}) {
@@ -167,6 +168,11 @@ async function settleUnlinked(db: Db, id: string, actor: string | null): Promise
   return { lifecycle: cur.lifecycle, blocking: b };
 }
 
+// rw-trail-score-shared: the snapshot is stored in suppression_context and shown to every reader (and the erase copies it to
+// the tombstone), so it is a mean over SHARED claims only (claimNotPrivate: a private-only claim of someone's idea report is
+// left out; a mixed claim is shared knowledge and stays in). A row written before this fix carries HISTORIC_SCORE_VERSION:
+// its mean also counted private-only claims and the claim confidences have moved since (the suppression re-scored them), so
+// it cannot be recomputed - sources.ts maskHistoricContext / maskHistoricConfidence null it for every reader, the owner included (no oracle).
 // Stage 1. The committed retraction IS the suppressed state, so every consumer that already
 // filters retraction_committed_at excludes it from that moment; claims it grounded are
 // re-scored now (claim_confidence ignores suppressed edges since 230-init-research-contract).
@@ -186,8 +192,8 @@ export async function suppress(db: Db, id: string, reason: string, by: string | 
           'citing_pages', (SELECT count(*) FROM public.source_dependence(s.id) d WHERE d.kind = 'citing_page'),
           'score_at_removal', jsonb_build_object(
               'value', (SELECT avg(c.confidence) FROM public.claim_sources cs JOIN public.claims c ON c.id = cs.claim_id
-                         WHERE cs.source_id = s.id AND cs.edge_type <> 'contradicts'),
-              'version', 'claim-confidence-mean-v1')) AS ctx
+                         WHERE cs.source_id = s.id AND cs.edge_type <> 'contradicts' AND ${claimNotPrivate("c")}),
+              'version', '${SCORE_VERSION}')) AS ctx
          FROM public.sources s WHERE s.id = $1`,
       [id, by],
     ))[0].ctx;
@@ -458,9 +464,16 @@ export async function admission(db: Db, reg: RegistryReader, scorer: AdmissionSc
     : await scorer.score({ url: req.url, title: c.title ?? tb.title, content: c.content ?? "", content_type: c.content_type ?? "web_article" });
   let decision = decideReopen({
     path, gate, score,
-    tombstone: { confidence: tb.confidence === null ? null : Number(tb.confidence), score_version: tb.score_version, fingerprint: tb.fingerprint },
+    // rw-trail-score-shared (tester attempt 1, TP4): a pre-fix (v1) bar counted private claims, so it is NOT computable here - no
+    // numeric compare (the admit/refuse outcome would be a yes/no oracle on the old mean) and no number in the stored reason text.
+    tombstone: { confidence: tb.confidence === null ? null : maskHistoricConfidence(Number(tb.confidence), tb.score_version), score_version: tb.score_version, fingerprint: tb.fingerprint },
     candidateFingerprint: c.content ? await sha256(c.content) : null,
   });
+  // a pre-fix (not SCORE_VERSION) bar was masked to null above, so barCheck says the tombstone "lacks" a confidence; it has one, and
+  // the honest reason (no number) is that the old score is not comparable. Only a lift reopens it.
+  if (path === "bar_check" && tb.confidence !== null && tb.score_version !== SCORE_VERSION) {
+    decision = { outcome: "refused", admits: false, reason: "the bar cannot be compared: the removal score predates the shared-claims fix (pre-fix score); reopen by a lift" };
+  }
   if (decision.admits && !c.content) {
     decision = { outcome: "refused", admits: false, reason: `${decision.reason}; but no candidate content was given to admit` };
   }

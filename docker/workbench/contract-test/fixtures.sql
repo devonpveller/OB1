@@ -139,7 +139,7 @@ INSERT INTO public.refinery_members (refinery_id, member_kind, member_ref) VALUE
 UPDATE public.sources
    SET retracted_at = now(), retraction_committed_at = now(), retracted_by = 'fixture',
        suppression_reason = 'misattributed quote',
-       suppression_context = '{"title": "Suppressed fixture source", "url": "https://example.org/suppressed", "score_at_removal": {"value": 0.6, "version": "claim-confidence-mean-v1"}}'
+       suppression_context = '{"title": "Suppressed fixture source", "url": "https://example.org/suppressed", "score_at_removal": {"value": 0.6, "version": "claim-confidence-mean-v2"}}'
  WHERE id IN ('22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333',
               '44444444-4444-4444-8444-444444444444', 'd0000000-0000-4000-8000-0000000000d2');
 UPDATE public.sources SET unlinked_at = now() WHERE id = '33333333-3333-4333-8333-333333333333';
@@ -150,7 +150,7 @@ INSERT INTO public.source_tombstones (id, source_id, url, url_key, title, reason
                                       eraser_kind, eraser_run_id, confidence, score_version, fingerprint) VALUES
   ('66666666-6666-4666-8666-666666666666', '55555555-5555-4555-8555-555555555555', 'https://example.org/erased',
    public.contract_url_key('https://example.org/erased'), 'Erased fixture source', 'debunked', NULL, 'batch-fixture-1',
-   'automation', 'cleanup-run-fixture', 0.42, 'claim-confidence-mean-v1', repeat('a', 64)),
+   'automation', 'cleanup-run-fixture', 0.42, 'claim-confidence-mean-v2', repeat('a', 64)),
   ('66666666-6666-4666-8666-666666666667', '55555555-5555-4555-8555-555555555556', 'https://example.org/lift-me',
    public.contract_url_key('https://example.org/lift-me'), 'Tombstone the run lifts', 'deliberate', 'removed on purpose', NULL,
    'user', NULL, NULL, NULL, NULL);

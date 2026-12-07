@@ -12,6 +12,7 @@ import { type Caller, derivedUnlinked, type DerivedUnlinked, maskSevered } from 
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTrailContext } from "../logic/hidden.ts";
+import { maskHistoricContext, trailEventDetailSql } from "./sources.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -561,7 +562,7 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
 export async function trail(db: Db, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
   claimOwner: string | null = null, seeHidden = false) { // V6 integration: (..., who, claimOwner, seeHidden) - rw-hidden-source-reads
   if (f) return { entries: [], leads: [] };
-  const rows = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
+  const rows0 = await db.query<{ kind: string; source_id: string; tombstone_id: string | null; state: string;
     reason: string | null; context: Record<string, unknown>; at: string; lifecycle: string | null }>(
     `SELECT x.*, ${LIFECYCLE_OF("x.source_id")} AS lifecycle FROM (
        SELECT 'suppressed' AS kind, s.id AS source_id, NULL::uuid AS tombstone_id,
@@ -580,13 +581,16 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
                                  'eraser_kind', t.eraser_kind), t.erased_at
          FROM public.source_tombstones t
        UNION ALL
-       SELECT te.kind, te.source_id, te.tombstone_id, 'current', NULL, te.detail, te.created_at
+       SELECT te.kind, te.source_id, te.tombstone_id, 'current', NULL, ${trailEventDetailSql("te")}, te.created_at
          FROM public.source_trail_events te WHERE te.kind NOT IN ('suppressed', 'erased')
      ) x
      WHERE ($1::uuid IS NULL OR x.source_id = $1)
      ORDER BY x.at DESC LIMIT $2`,
     [sourceId, limit],
   );
+  // rw-trail-score-shared: a pre-fix score_at_removal (version v1, private claims counted in) reads null to everyone; it runs FIRST, so every
+  // later step (reopen mask, maskSevered, keptTrailClaims, derived lifecycle, V6 reduction) sees the masked context
+  const rows = rows0.map((r) => ({ ...r, context: maskHistoricContext(r.context) }));
   // rw-cleanup-doors-scope: a reopen_attempt event carries the session of the research run that met the tombstoned URL; when that run
   // is another person's (the session rule, documents/ownership.ts) the event stays - its kind, time and order - and its session_id is
   // masked on this read (null). Read-time only; the stored events are not rewritten.

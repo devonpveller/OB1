@@ -26,6 +26,7 @@ const REDUCED: Record<string, string> = {
   "contracts/repo/cast.ts": "grounding labels, share preview: reduceIfHidden",
   "contracts/repo/lifecycle.ts": "dependence (titles of other sources), tombstone writes: hiddenSourceIds; erase/lift answers reduced in routes/lifecycle.ts",
   "contracts/repo/library.ts": "active sources only (SQL filter)",
+  "data_export/catalog.ts": "rwr-data-export (V7 integration): the caller's own export; a shared source or reference target is written only when its retraction is neither staged nor committed (retracted_at IS NULL AND retraction_committed_at IS NULL), so a hidden source's title and link are never exported; held sources are the caller's own (owner-checked join)",
   "documents/hub.ts": "hub centre title: isHiddenLifecycle",
   "documents/seed.ts": "a hidden dossier is not transcluded: hiddenSourceIds",
   "intake/repo.ts": "extract and import rows: reduceIfHidden",
@@ -128,6 +129,7 @@ const VAULT: Record<string, string> = {
   "routes/note-refs.ts": "notes/*.md only (notePath)",
   "util/changeslog.ts": "the notes/Changes log",
   "util/vault.ts": "the primitives (no route)",
+  "data_export/documents.ts": "rwr-data-export (V7 integration): documents/ files of the caller's own folder and the caller's own listing rows (owner_sub = caller); never a path from a request",
   "documents/changes.ts": "rwr-doc-changes-api: documents/ paths of the caller's own documents (ownedPath, then the listing row's owner_sub)",
 };
 
@@ -174,6 +176,7 @@ const CLAIM_NOT_TEXT: Record<string, string> = {
   "contracts/logic/source_reader.ts": "pure placement of claims the repo already filtered",
   "contracts/repo/cleanup.ts": "counts of dependence kinds only",
   "contracts/repo/episode_inputs.ts": "the owner's own private report (owner_sub bound)",
+  "data_export/catalog.ts": "rwr-data-export (V7 integration): claim text only from the caller's OWN private store (repo/private.ts owner-scoped reads) and research_private_reports (owner_sub bound); no shared claim, so no hidden synthesis's claim, is exported",
   "contracts/repo/flags.ts": "a table-name map for an existence check; nothing returned",
   "contracts/repo/gaps.ts": "a boolean (coveredBy)",
   "contracts/repo/library.ts": "waiting-claims excludes hidden-synthesis claims for every caller (inline predicate, decided 6b); recent counts only",
