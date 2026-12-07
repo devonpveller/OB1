@@ -1,0 +1,20 @@
+{
+  "item": "rw-personal-reports-private (slot 796)",
+  "note": "unit mutants: run-personal-reports-mutants.ps1 (deno, no docker); sql mutants: run-personal-reports-lab.ps1 -Mutants (each applied as the init on the planted lab, then the migrated phase; the named case must FAIL)",
+  "unit": [
+    { "id": "U1", "dir": "integrations/research-curator", "file": "report-privacy.ts", "find": "  if (row?.personal) {\n    throw new PersonalReportUnruled(", "replace": "  if (false && row?.personal) {\n    throw new PersonalReportUnruled(", "test": "report-privacy.test.ts", "kills": "a personal run the rule does not cover (a database without slot 796) is REFUSED" },
+    { "id": "U2", "dir": "integrations/kubernetes-deployment", "file": "research-filed.ts", "find": "  if (row?.personal) {\n    throw new PersonalReportUnruled(", "replace": "  if (false && row?.personal) {\n    throw new PersonalReportUnruled(", "test": "report-privacy.test.ts", "kills": "a personal run the rule does not cover is refused (fail closed)" },
+    { "id": "U3", "dir": "integrations/kubernetes-deployment", "file": "index.ts", "find": "return c.json({ error: \"personal_report_unruled\", detail: e.message }, 409);", "replace": "privateReport = false;", "test": "report-privacy.test.ts", "kills": "the persist door asks it and answers 409 with nothing written on a refusal" },
+    { "id": "U4", "dir": "integrations/research-curator", "file": "index.ts", "find": "  try { return await isPrivateRun(c, jobIdRaw); } finally { c.release(); }", "replace": "  try { return (await c.queryObject<{ hit: boolean }>(`SELECT true AS hit FROM public.research_job_report_owner($1::uuid)`, [jobIdRaw])).rows.length > 0; } finally { c.release(); }", "test": "report-privacy.test.ts", "kills": "the curator's filing asks it at the privacy stage" }
+  ],
+  "sql": [
+    { "id": "S1", "find": "    SELECT r.id INTO v_root FROM public.research_jobs j JOIN public.research_jobs r ON r.id = coalesce(j.root_job_id, j.id)\n     WHERE j.id = p_job AND r.request_kind = 'personal';", "replace": "    SELECT r.id INTO v_root FROM public.research_jobs j JOIN public.research_jobs r ON r.id = coalesce(j.root_job_id, j.id)\n     WHERE j.id = p_job AND r.request_kind = 'personal-none';", "kills": "[db] the rule" },
+    { "id": "S2", "find": "       AND o.s !~* '^(service|system|anonymous):' AND lower(o.s) <> 'operator';", "replace": "       AND lower(o.s) <> 'operator';", "kills": "[db] the rule" },
+    { "id": "S3", "find": "    HAVING bool_or(l.personal) AND bool_and(l.hit);", "replace": "    HAVING bool_or(l.personal);", "kills": "[control] a personal report a shared job also filed stays shared" },
+    { "id": "S4", "find": "    owner_sub := CASE WHEN cardinality(v_owners) = 1 THEN v_owners[1] END;", "replace": "    owner_sub := v_owners[1];", "kills": "[db] the rule" },
+    { "id": "S5", "find": "        DELETE FROM _p796_jobs t WHERE t.new_result IS NOT DISTINCT FROM t.result AND t.new_metrics IS NOT DISTINCT FROM t.metrics;", "replace": "        DELETE FROM _p796_jobs t;", "kills": "[db] A's direct run no longer names B's claim" },
+    { "id": "S6", "find": "    IF EXISTS (SELECT 1 FROM _p796c WHERE length(n) >= 24) THEN", "replace": "    IF false THEN", "kills": "[db] the report's leaf, the page linking it and the page carrying B's sentence" },
+    { "id": "S7", "find": "         WHERE sc.claim_text NOT LIKE 'private-text:%' AND public.private_report_claims_job_private(sc.job_id);", "replace": "         WHERE false;", "kills": "[db] B's run's corroboration line" },
+    { "id": "S8", "find": "      FROM public.wiki_pages w WHERE public.report_isolation_page_shows_report(w.slug, w.body, w.links);\n    GET DIAGNOSTICS n_spages = ROW_COUNT;", "replace": "      FROM public.wiki_pages w WHERE false;\n    GET DIAGNOSTICS n_spages = ROW_COUNT;", "kills": "[db] the report's leaf, the page linking it and the page carrying B's sentence" }
+  ]
+}

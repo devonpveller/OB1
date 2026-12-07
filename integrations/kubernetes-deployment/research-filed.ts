@@ -51,3 +51,23 @@ export async function recordFiledEvent(
   if (r.rows.length === 0) throw new Error(`filed event: research job ${f.jobId} does not exist`);
   return Number(r.rows[0].id);
 }
+
+/**
+ * rw-personal-reports-private (slot 796): is this job's report PRIVATE? The database's one rule
+ * (research_job_report_owner: an idea's research, or - since slot 796 - a 'personal' request's) decides; never the
+ * job's text. FAIL CLOSED: a job whose tree root is a 'personal' request while the rule names no owner row (a database
+ * without slot 796) is refused - its report is never filed as a shared source for want of the rule.
+ */
+export const REPORT_PRIVACY_SQL =
+  `SELECT EXISTS (SELECT 1 FROM public.research_job_report_owner($1::uuid)) AS private_report,
+          coalesce((SELECT r.request_kind = 'personal' FROM public.research_jobs j JOIN public.research_jobs r ON r.id = coalesce(j.root_job_id, j.id)
+                     WHERE j.id = $1::uuid), false) AS personal`;
+export class PersonalReportUnruled extends Error {}
+export async function reportIsPrivate(c: FiledClient, jobId: string): Promise<boolean> {
+  const row = (await c.queryObject<{ private_report: boolean; personal: boolean }>(REPORT_PRIVACY_SQL, [jobId])).rows[0];
+  if (row?.private_report) return true;
+  if (row?.personal) {
+    throw new PersonalReportUnruled(`research job ${jobId} is a personal request but the database names no owner for its report (slot 796 not applied): not filed`);
+  }
+  return false;
+}

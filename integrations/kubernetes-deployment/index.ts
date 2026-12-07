@@ -24,7 +24,7 @@
  *   OPEN_BRAIN_CITATION_BASE_URL - Optional base URL for search/fetch citation links
  */
 
-import { parseFiledJobId, recordFiledEvent } from "./research-filed.ts";
+import { parseFiledJobId, PersonalReportUnruled, recordFiledEvent, reportIsPrivate } from "./research-filed.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPTransport } from "@hono/mcp";
 import { Hono } from "hono";
@@ -2168,11 +2168,19 @@ app.post("/research/persist", async (c) => {
     // the job's text). A row = an idea job: the report goes to research_private_reports, never a shared sources row,
     // and nothing this answers or records names it. No job id = not an idea job (an interactive or legacy caller).
     // A database without slot 390 fails the filing (never files an idea's report shared for want of the rule).
+    // rw-personal-reports-private (slot 796): the rule also names a 'personal' request's owner; a personal job the
+    // rule does not cover (a database without 796) is refused, nothing written (reportIsPrivate, research-filed.ts).
     let privateReport = false;
     if (filedJob.jobId) {
-      const o = await client.queryObject<{ hit: boolean }>(
-        `SELECT true AS hit FROM public.research_job_report_owner($1::uuid)`, [filedJob.jobId]);
-      privateReport = o.rows.length > 0;
+      try {
+        privateReport = await reportIsPrivate(client, filedJob.jobId);
+      } catch (e) {
+        if (e instanceof PersonalReportUnruled) {
+          await client.queryArray("ROLLBACK").catch(() => {});
+          return c.json({ error: "personal_report_unruled", detail: e.message }, 409);
+        }
+        throw e;
+      }
     }
     let synthesisId: string | null = null;
     if (privateReport) {

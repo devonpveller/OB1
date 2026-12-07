@@ -40,6 +40,7 @@ import { claimMetadataFor, writeClaims, detectConflicts, parseSynthesisClaims, M
 import { ResilientPool } from "./pool.ts";
 import { makeLimits } from "./limits.ts";
 import { restatesPrivateClaim, threadTextFor } from "./private-claims.ts";
+import { isPrivateRun } from "./report-privacy.ts";
 
 // --- Config -----------------------------------------------------------------
 const DB_HOST = Deno.env.get("DB_HOST") || "openbrain-db";
@@ -587,15 +588,12 @@ function lossLine(l: Loss): string {
     `query="${l.query}" cause: ${l.detail}`;
 }
 
-// rw-report-isolation: the run is an idea's research when the database's rule says so (never its text)
-async function isIdeaJob(jobIdRaw: string | undefined): Promise<boolean> {
-  const jobId = (jobIdRaw || "").trim();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) return false; // no job: not an idea's run
+// rw-report-isolation: the run's report is private when the database's rule says so (never its text) - an idea's
+// research, or (rw-personal-reports-private, slot 796) a 'personal' request's; a personal run the rule does not cover
+// (a database without 796) stops the filing (report-privacy.ts: fail closed, nothing written)
+async function isPrivateReportRun(jobIdRaw: string | undefined): Promise<boolean> {
   const c = await pool.connect();
-  try {
-    const r = await c.queryObject<{ hit: boolean }>(`SELECT true AS hit FROM public.research_job_report_owner($1::uuid)`, [jobId]);
-    return r.rows.length > 0;
-  } finally { c.release(); }
+  try { return await isPrivateRun(c, jobIdRaw); } finally { c.release(); }
 }
 
 // --- HTTP server ------------------------------------------------------------
@@ -649,10 +647,11 @@ Deno.serve({ port: PORT }, async (req) => {
           }
         }
       }
-      // rw-report-isolation: is this an idea's research? The database's rule (research_job_report_owner, slot 390) -
-      // the same one persist applies. A failure stops the filing (never treat an idea's run as shared by default).
+      // rw-report-isolation: is this a private report's run (an idea's research; since slot 796 a 'personal'
+      // request's)? The database's rule (research_job_report_owner) - the same one persist applies. A failure stops
+      // the filing (never treat a private run as shared by default); a personal run the rule does not cover too.
       stage = "privacy";
-      const privateRun = await isIdeaJob(pkg.job_id);
+      const privateRun = await isPrivateReportRun(pkg.job_id);
       stage = "embed";
       const claimEmb = await embed(claim.slice(0, 1600));
       stage = "resolve";
