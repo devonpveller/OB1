@@ -272,5 +272,7 @@ Deno.test("no shared surface reads the own-thoughts repo (only its route)", asyn
     }
   }
   await walk(new URL("../", import.meta.url), "");
-  assertEquals(offenders, ["contracts/routes/own_thoughts.ts"]);
+  // rwr-chat-subjects-api: a person's library chat is the one other reader - it reads their OWN thoughts, keyed by the identity seam's subject and
+  // only when ownThoughtsEligible (rooms/subjects.ts); the room is per person, never a shared surface
+  assertEquals(offenders, ["contracts/routes/own_thoughts.ts", "rooms/subjects.ts"]);
 });

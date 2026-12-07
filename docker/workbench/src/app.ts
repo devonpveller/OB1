@@ -248,7 +248,7 @@ app.route("/workbench/documents", documentsChangesRouter(docDeps)); // rwr-doc-c
 app.route("/workbench/documents", documentsRouter(docDeps)); // research-workbench P2b — user documents (D12)
 app.route("/workbench/workspace", workspaceRouter(cdeps.db)); // research-workbench P2b — the bell's acknowledgement
 app.route("/workbench/idea-schedule", ideaScheduleRouter(cdeps.db)); // rw-idea-schedule - when research on my ideas starts; research now
-app.route("/workbench/rooms", roomsRouter({ db: cdeps.db, embed: cdeps.embed })); // rw-p8a3-room - the research room (per user) and its scoped chat
+app.route("/workbench/rooms", roomsRouter({ db: cdeps.db, embed: cdeps.embed, privateEmbed: cdeps.privateEmbed, docs: { db: cdeps.db, reg: cdeps.registry } })); // rw-p8a3-room - the research room (per user) and its scoped chat
 app.route("/workbench/ideas", ideasRouter({ db: cdeps.db, embed: cdeps.embed })); // rw-p8a4-ideas - idea edit / research now / draft through the owner-checked functions
 app.route("/workbench/settings", settingsRouter({ db: cdeps.db, reg: cdeps.registry, mountsRoot: cdeps.mountsRoot })); // rw-settings-store - my settings, and the shared ones (admins)
 app.route("/workbench/auth", authRouter({ // rw-identity — who am I, impersonation, the audit log
