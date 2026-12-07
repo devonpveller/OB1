@@ -35,7 +35,8 @@ http.createServer((req, res) => {
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
     const me = PEOPLE[mode];
-    if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     if (p === "/workbench/settings") return json({ admin: false, settings: [] }); // the shell reads the account's keys (appearance): none stored
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
