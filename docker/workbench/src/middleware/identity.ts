@@ -341,6 +341,7 @@ export function identitySeam(deps: SeamDeps = seamDeps(null)) {
         }
       }
     }
+    // (rw-private-sources-list: the no-store header of the private routes is set BEFORE requireKey and this seam, by middleware/private_no_store.ts)
     const kk = keyKind(c.req.header("x-brain-key") ?? "", deps.ring, deps.fa !== null);
     let who: Identity;
     if (kk?.kind === "service") who = await serviceIdentity(kk.name);

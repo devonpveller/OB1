@@ -14,6 +14,8 @@
 //   * never cached: every answer is Cache-Control: no-store, private (the viewer's forwarder passes it through).
 //   * never shared: these reads feed nothing - no wiki, digest, research, shared search or room context reads them,
 //     and no write path starts here (GET only).
+//   * rw-private-sources-list: GET /private/sources/list pages the owner's moved sources (id, title, kind, created_at, a short snippet)
+//     newest first through private_sources_list_of (slot 801); the same rules (an empty page, never a count, for anyone else).
 //   * semantic search embeds the QUERY only, with the workbench's own key (deps.privateEmbed: PRIVATE_EMBEDDING_API_KEY,
 //     no MCP fallback); blank or failing = 503 "search is not available", the same for everyone.
 import type { Context } from "hono";
@@ -22,7 +24,7 @@ import { seamIdentity } from "../../middleware/identity.ts";
 import { privateEligible, type PrivateViewConfig, privateViewConfig, signInRequired } from "../../identity/private_view.ts";
 import * as pv from "../repo/private.ts";
 import { limit, pathParam, queryParam, UUID_RE } from "../schemas/common.ts";
-import { PrivateClaimOne, PrivateClaims, PrivateHits, PrivateJobs, PrivateJobText } from "../schemas/private.ts";
+import { PrivateClaimOne, PrivateClaims, PrivateHits, PrivateJobs, PrivateJobText, PrivateSourceList } from "../schemas/private.ts";
 import { EX } from "../schemas/examples.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
@@ -37,6 +39,18 @@ const noStore = (c: Context) => c.header("cache-control", "no-store, private");
 // same millisecond as, the last row of a page. A cursor that does not parse is ignored (the first page).
 const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const AT_RE = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d(:?\d\d)?)$/;
+// a stamp that has the shape is not yet a time: month 13, February 30th, 24:00, 60 seconds, year 0 or an offset beyond +-15:59 are refused by
+// Postgres (22008 / 22009, a 400 or a 500) and so must never reach it. The calendar is checked here; the string itself is passed on UNCHANGED
+// (microseconds kept), so tied rows still page exactly. A failure is "does not parse": the first page.
+function realInstant(at: string): boolean {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d{1,6})?(?:Z|[+-](\d\d)(?::?(\d\d))?)$/.exec(at);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const oh = m[7] === undefined ? 0 : Number(m[7]), om = m[8] === undefined ? 0 : Number(m[8]);
+  if (y < 1 || mo < 1 || mo > 12 || h > 23 || mi > 59 || s > 59 || oh > 15 || om > 59) return false;
+  const days = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  return d >= 1 && d <= days;
+}
 function cursor(raw: string | undefined): pv.Cursor | null {
   const t = (raw ?? "").trim();
   if (!/^[A-Za-z0-9_-]{20,120}$/.test(t)) return null;
@@ -48,7 +62,7 @@ function cursor(raw: string | undefined): pv.Cursor | null {
   }
   const i = plain.indexOf("|");
   const at = plain.slice(0, i), id = plain.slice(i + 1);
-  if (i < 0 || !AT_RE.test(at) || !UUID_RE.test(id)) return null;
+  if (i < 0 || !AT_RE.test(at) || !UUID_RE.test(id) || !realInstant(at)) return null;
   return { at, id };
 }
 // the next-page cursor from the rows' internal cursor_at, and the rows as the client sees them (cursor_at removed)
@@ -156,6 +170,37 @@ export function registerPrivate(app: ContractApp, deps: ContractDeps) {
         return c.json(UNAVAILABLE, 503);
       }
       return send(c, PrivateHits, { private: true, mode, hits: await pv.knnHits(deps.db, sub, vec, kind, n) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rw-private-sources-list: the owner's moved sources as a LIST (the search above finds a part; this lists every source), newest first.
+  // The same owner() rule as every /private/* route; anyone else gets the very answer an owner with none gets (an empty page with no
+  // cursor), and no database call. No count, no total: a full page carries a cursor, and the last page's is null.
+  // a parameter the schema refuses (400) answers before the handler runs: the header is set first, for every answer
+  app.use(`${PREFIX}/private/sources/list`, async (c, next) => { noStore(c); await next(); });
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/private/sources/list`, operationId: "privateSourcesList", tags: T,
+    summary: "list my moved sources (email bodies, podcast transcripts), newest first, page by page (the signed-in owner only; anyone else: the same empty page an owner with none gets)",
+    request: {
+      query: z.object({
+        kind: queryParam("kind", "all", "all | email | podcast"),
+        before: queryParam("before", "", "the cursor a previous page returned as next"),
+        limit: limit(50, 200),
+      }),
+    },
+    responses: { 200: json(PrivateSourceList, EX.privateSourceList, "newest first; no count"), ...errors },
+  }), async (c) => {
+    noStore(c);
+    try {
+      const sub = owner(c);
+      if (!sub) return send(c, PrivateSourceList, { private: true, sources: [], next: null, ...signIn(c) });
+      const q = c.req.valid("query");
+      const n = clamp(q.limit, 50, 200);
+      const rows = await pv.sourcesList(deps.db, sub, word(q.kind, ["all", "email", "podcast"], "all"), cursor(q.before), n);
+      const pg = page(rows, n);
+      return send(c, PrivateSourceList, { private: true, sources: pg.rows, next: pg.next });
     } catch (e) {
       return fail(c, e);
     }

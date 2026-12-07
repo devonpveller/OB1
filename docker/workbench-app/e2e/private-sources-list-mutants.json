@@ -1,0 +1,134 @@
+[
+ {
+  "name": "A1",
+  "what": "the tab capped at one page again (the cursor of the first page is dropped: no Load more)",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "next: typeof pg.next === \"string\" ? pg.next : null, stuck: pg.next === undefined, signIn: pg.signIn, more: \"idle\" });",
+    "replace": "next: null, stuck: pg.next === undefined, signIn: pg.signIn, more: \"idle\" });"
+   }
+  ]
+ },
+ {
+  "name": "A2",
+  "what": "Load more ignores the cursor (asks for the first page again)",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "sourcesPage(kind, from).then(",
+    "replace": "sourcesPage(kind, null).then("
+   }
+  ]
+ },
+ {
+  "name": "A3",
+  "what": "a count of the sources not loaded on the control",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "{list.more === \"loading\" ? \"Loading...\" : \"Load more\"}",
+    "replace": "{list.more === \"loading\" ? \"Loading...\" : `Load more (${Math.max(0, 120 - list.rows.length)} left)`}"
+   }
+  ]
+ },
+ {
+  "name": "A4",
+  "what": "Load more still offered after the cursor is null",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "{list.state === \"ok\" && list.next !== null && (",
+    "replace": "{list.state === \"ok\" && ("
+   }
+  ]
+ },
+ {
+  "name": "A5",
+  "what": "the kind filter ignored by the list",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "sourcesPage(kind, null).then(",
+    "replace": "sourcesPage(\"all\", null).then("
+   }
+  ]
+ },
+ {
+  "name": "A6",
+  "what": "a person with none sees different words than the plain Nothing here.",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "<p className=\"empty\" data-testid=\"priv-src-empty\">Nothing here.</p>",
+    "replace": "<p className=\"empty\" data-testid=\"priv-src-empty\">You have no moved sources.</p>"
+   }
+  ]
+ },
+ {
+  "name": "A7",
+  "what": "the listed titles kept in browser storage",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "(pg) => { if (live()) setList({ state: \"ok\", rows: dedupe(pg.rows),",
+    "replace": "(pg) => { window.localStorage.setItem(\"psl\", pg.rows.map((r) => r.title).join()); if (live()) setList({ state: \"ok\", rows: dedupe(pg.rows),"
+   }
+  ]
+ },
+ {
+  "name": "A8",
+  "what": "the list request names a person (a sub parameter)",
+  "edits": [
+   {
+    "file": "src/screens/library/private-data.ts",
+    "find": "qs({ kind: kind !== \"all\" ? kind : undefined, before, limit: LIST_PAGE })",
+    "replace": "qs({ kind: kind !== \"all\" ? kind : undefined, before, limit: LIST_PAGE, sub: \"x\" })"
+   }
+  ]
+ },
+ {
+  "name": "A9",
+  "what": "a failed first read shown as nothing here (the error swallowed into an empty list)",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "() => { if (live()) setList({ ...LIST_NONE, state: \"failed\" }); },",
+    "replace": "() => { if (live()) setList({ ...LIST_NONE, state: \"ok\" }); },"
+   }
+  ]
+ },
+ {
+  "name": "B1",
+  "what": "the old kind's rows stay visible while a new kind loads",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "    setList(LIST_NONE);\n    sourcesPage(kind, null).then(",
+    "replace": "    sourcesPage(kind, null).then("
+   }
+  ]
+ },
+ {
+  "name": "B3",
+  "what": "the list's sign-in note dropped",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "{list.signIn && <p className=\"meta\" role=\"status\" data-testid=\"priv-signin-src\">Sign in to see your private material.</p>}",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "B6",
+  "what": "Load more's token check dropped (an answer after a kind switch appends rows of the old kind)",
+  "edits": [
+   {
+    "file": "src/screens/library/PrivateTab.tsx",
+    "find": "    const t = listToken.current;\n    const epoch = stateEpoch();\n    const live = () => alive.current && t === listToken.current && epoch === stateEpoch();",
+    "replace": "    const t = listToken.current;\n    const epoch = stateEpoch();\n    const live = () => alive.current && epoch === stateEpoch();"
+   }
+  ]
+ }
+]

@@ -29,6 +29,15 @@ export interface PrivateHitRow {
   score: number;
 }
 
+export interface PrivateSourceListRow {
+  id: string;
+  title: string;
+  kind: string;
+  created_at: string;
+  snippet: string;
+  cursor_at?: string;
+}
+
 export interface PrivateJobRow {
   id: string;
   root_job_id: string | null;
@@ -85,6 +94,17 @@ export function knnHits(db: Db, sub: string, vec: number[], kind: string, limit:
          FROM public.owner_private_source_knn($1, $2::vector, $3, $4)`,
       [sub, `[${vec.join(",")}]`, kind, limit],
     ).then(num<PrivateHitRow>("score"))
+  );
+}
+
+// rw-private-sources-list (slot 801): the owner's moved sources, newest first, one row per source, keyset-paged on (created_at, id)
+export function sourcesList(db: Db, sub: string, kind: string, before: Cursor | null, limit: number) {
+  return guarded(() =>
+    db.query<PrivateSourceListRow>(
+      `SELECT source_id::text AS id, title, kind, created_at, created_at::text AS cursor_at, snippet
+         FROM public.private_sources_list_of($1, $2, $3::timestamptz, $4::uuid, $5)`,
+      [sub, kind, before?.at ?? null, before?.id ?? null, limit],
+    )
   );
 }
 

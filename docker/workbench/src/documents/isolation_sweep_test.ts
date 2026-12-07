@@ -642,7 +642,10 @@ ${batchMk.left} is not a link`, who_sees: "only_me" }, B);
   assert(routes.length > 50, `the router lists ${routes.length} routes`);
   // rw-owner-private-view: the private views are on the router's own table, so every pass below calls them
   const privateRoutes = routes.filter((r) => r.path.startsWith("/workbench/contract/private/"));
-  assertEquals(privateRoutes.length, 5, `the sweep enumerates the five private routes (${privateRoutes.map((r) => r.path).join(", ")})`);
+  // rw-private-sources-list: the sixth is the owner's paged list of moved sources (GET /private/sources/list); B's planted moved source
+  // (below) is in the store it reads, so A's pass over it proves it names none of B's
+  assertEquals(privateRoutes.length, 6, `the sweep enumerates the six private routes (${privateRoutes.map((r) => r.path).join(", ")})`);
+  assert(privateRoutes.some((r) => r.path === "/workbench/contract/private/sources/list"), "the sweep calls the sources list route");
   const fill = (path: string, v: string) =>
     path.replace(/:([A-Za-z_]+)(\{[^}]*\})?/g, (_m, _n, re) => (re && re.includes(".")) ? v : encodeURIComponent(v));
   const reads = routes.filter((x) => ["GET", "HEAD"].includes(x.method));

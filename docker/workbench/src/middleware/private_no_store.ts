@@ -1,0 +1,17 @@
+// rw-private-sources-list (tester attempt 1, F1): every answer on a per-person private route is Cache-Control: no-store, private - the ones
+// the route never sees too: requireKey's 401 (it runs before the identity seam), the seam's early refusals (a bad Host, a path that is not
+// canonical, an X-authentik header while forward-auth is off) and the framework's own 404 / 405. The header is set BEFORE anything can answer,
+// from the raw request target (so an encoded or odd spelling of the path is covered too). It carries no data and no validator; the routes
+// set the same value again themselves.
+import type { Context, Next } from "hono";
+
+const PRIVATE = /^\/workbench\/contract\/private(?:[/?#%;]|$)/i;
+
+export function privateNoStore() {
+  return async (c: Context, next: Next) => {
+    let target = "";
+    try { target = new URL(c.req.url).pathname; } catch { target = c.req.path; }
+    if (PRIVATE.test(target) || PRIVATE.test(c.req.path)) c.header("cache-control", "no-store, private");
+    await next();
+  };
+}

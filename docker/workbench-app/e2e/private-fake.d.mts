@@ -16,5 +16,7 @@ export function createPrivateFake(opts?: { now?: () => number; signIn?: boolean 
   reset(): void;
   ownerRows(person: string): { claims: string[]; jobs: string[]; sources: string[] };
   plantClaims(person: string, k: number, text?: string): void;
+  plantSources(person: string, k: number, o?: { tie?: number; kind?: string; text?: string }): void;
+  setSources(person: string, k: number, o?: { tie?: number; kind?: string; text?: string }): void;
   dropAll(person: string): void;
 };

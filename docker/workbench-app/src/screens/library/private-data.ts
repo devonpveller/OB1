@@ -6,13 +6,16 @@
 // Paging: claims and jobs page on `next`. A list is read until `next` is null, so every row of the owner is seen (a list that stops
 // at the first page hides most of the owner's rows: the review lesson of rw-owner-private-view). Each row is kept once (by id), a
 // cursor the server repeats ends the read (so a stuck cursor cannot loop for ever) and the end is SAID: the screen shows "not read to
-// the end" when it is not. Moved sources (email bodies, podcast transcripts) are SEARCHED, not listed: the route has no cursor.
+// the end" when it is not. Moved sources (email bodies, podcast transcripts) are LISTED page by page
+// (rw-private-sources-list: sourcesPage, one page at a time on `next`; the person asks for the next with "Load more") and, separately, SEARCHED
+// (searchSources: the words in them). The list shows no count of what has not been loaded.
 // A 200 that is not the route's shape is a FAILED read, never an empty list.
 import { api, ApiError } from "../../lib/api";
 
 export const BASE = "/workbench/contract/private";
 export const PAGE = 100; // the page size asked for (the route allows 200)
 export const MAX_PAGES = 1000;
+export const LIST_PAGE = 50; // the page size asked for the moved-sources list (the route allows 200)
 export const HITS_MAX = 50; // the most the source search returns (the route's own cap)
 export const MIN_QUERY = 2;
 
@@ -21,6 +24,7 @@ export type PrivClaim = {
   id: string; kind: "private" | "mixed" | string; text: string; status: string; epistemic_tag: string; confidence: number; contradicted: boolean; created_at: string;
   private_sources: PrivSource[]; private_parents: { id: string; text: string }[]; shared_sources: { id: string; title: string; url: string }[];
 };
+export type PrivListed = { id: string; title: string; kind: string; created_at: string; snippet: string };
 export type PrivHit = { source_id: string; title: string; kind: string; created_at: string; idx: number; snippet: string; score: number };
 export type PrivJob = { id: string; root_job_id: string | null; created_at: string; state: string; query: string | null };
 export type PrivJobText = { id: string; query: string | null; result: Record<string, unknown> | null; progress: Record<string, unknown> | null; error: string | null };
@@ -75,6 +79,18 @@ export async function jobsPage(before: string | null): Promise<Page<PrivJob>> {
   checkPrivate(data);
   if (!Array.isArray(data.jobs)) throw new Error("unexpected answer: jobs");
   return { rows: data.jobs.map(jobOf), next: nextOf(data.next), signIn: data.sign_in_required === true };
+}
+
+function listedOf(x: any): PrivListed {
+  return { id: str(x?.id, "source id"), title: strOr(x?.title), kind: strOr(x?.kind, "other"), created_at: strOr(x?.created_at), snippet: strOr(x?.snippet) };
+}
+/** One page of the owner's moved sources, newest first (GET /private/sources/list). `next` null = the last page; the caller keeps the
+ *  rows, asks for the next page only when the person does, and never shows a count of what it has not loaded. */
+export async function sourcesPage(kind: string, before: string | null): Promise<Page<PrivListed>> {
+  const { data } = await api("GET", `${BASE}/sources/list${qs({ kind: kind !== "all" ? kind : undefined, before, limit: LIST_PAGE })}`);
+  checkPrivate(data);
+  if (!Array.isArray(data.sources)) throw new Error("unexpected answer: sources");
+  return { rows: data.sources.map(listedOf), next: nextOf(data.next), signIn: data.sign_in_required === true };
 }
 
 /** One page after another until `next` is null. `onRows` is told the rows so far after every page (so the screen shows them as they

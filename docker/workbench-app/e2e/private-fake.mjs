@@ -8,6 +8,10 @@
 //   GET /workbench/contract/private/sources?q=&mode=text|semantic&kind=all|email|podcast&limit=   best first, limit default 20, at most
 //        50, q of at least 2 characters else no hits, ONE ROW PER MATCHING CHUNK (a source can appear several times), no `next`, no
 //        count; semantic mode is 503 "search is not available" (no embedder in the fake, as in a lab without a key)
+//   GET /workbench/contract/private/sources/list?kind=all|email|podcast&before=&limit=   (rw-private-sources-list) the owner's moved sources,
+//        ONE ROW PER SOURCE { id, title, kind, created_at, snippet } newest first (created_at, then id), limit default 50 and at most 200
+//        (1 to 4 digits, else 400), `next` as claims (set whenever the page is full), kind all includes "other", an unknown kind is all, a
+//        cursor that does not parse is ignored, no count or total; anyone who is not a planted owner gets { private, sources: [], next: null }
 //   GET /workbench/contract/private/jobs?before=&limit=            as claims (default 50, at most 200)
 //   GET /workbench/contract/private/jobs/<id>                      the job's own text, or the unknown-id 404
 // Every answer is `Cache-Control: no-store, private` and says `private: true`. Whose: ONLY the caller's own rows. Anyone who is not a
@@ -127,7 +131,7 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
     return w ? w.sub : null; // a planted person is eligible as themselves; an admin who is not the owner, a service, anyone else: nobody
   };
   const ok = (body) => ({ status: 200, body: { private: true, ...body }, headers: HEAD });
-  const empty = (key, extra = {}) => ok({ [key]: [], ...("claims jobs".includes(key) ? { next: null } : {}), ...(signIn ? { sign_in_required: true } : {}), ...extra });
+  const empty = (key, extra = {}) => ok({ [key]: [], ...(["claims", "jobs", "sources"].includes(key) ? { next: null } : {}), ...(signIn ? { sign_in_required: true } : {}), ...extra });
   const nf = () => ({ status: 404, body: NOT_FOUND, headers: HEAD });
 
   function handle(person, method, url) {
@@ -159,6 +163,15 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
       if (!c) return nf();
       const { cursor_at, owner, ...claim } = c;
       return ok({ claim });
+    }
+    if (rest === "sources/list") {
+      if (!sub) return empty("sources");
+      const n = clamp(q("limit") ?? undefined, 50, 200);
+      const kind = word(q("kind") ?? undefined, ["all", "email", "podcast"], "all");
+      const mine = msources.filter((s) => s.owner === sub && (kind === "all" || s.kind === kind))
+        .map((s) => ({ id: s.id, title: s.title, kind: s.kind, created_at: s.created_at, cursor_at: s.created_at, snippet: String((s.bodies[0] ?? s.content) ?? "").replace(/\s+/g, " ").trim().slice(0, 160) }));
+      const pg = pageOf(mine, cursorOf(q("before") ?? undefined), n);
+      return ok({ sources: pg.rows, next: pg.next });
     }
     if (rest === "sources") {
       const mode = word(q("mode") ?? undefined, ["text", "semantic"], "text");
@@ -205,6 +218,17 @@ export function createPrivateFake({ now = () => Date.now(), signIn = false } = {
     // test and stub controls (not routes)
     ownerRows(person) { const sub = PEOPLE[person]?.sub; return { claims: claims.filter((c) => c.owner === sub).map((c) => c.id), jobs: jobs.filter((j) => j.owner === sub).map((j) => j.id), sources: msources.filter((s) => s.owner === sub).map((s) => s.id) }; },
     plantClaims(person, k, text = "extra") { const sub = PEOPLE[person].sub; const t = now(); for (let i = 0; i < k; i++) { const at = iso(t + (i + 1) * 1000); claims.push({ id: CLAIM_ID(100000 + claims.length), owner: sub, kind: "private", text: `${text} ${i}`, status: "active", epistemic_tag: "sourced", confidence: 0.5, contradicted: false, created_at: at, cursor_at: at, private_sources: [], private_parents: [], shared_sources: [] }); } },
+    // k more moved sources for `person`, in groups of `tie` that share one created_at (a page boundary can fall inside a tie), newer than the planted ones
+    plantSources(person, k, { tie = 4, kind = "mixed", text = "planted" } = {}) {
+      const sub = PEOPLE[person].sub; const t = now();
+      for (let i = 0; i < k; i++) {
+        seq++;
+        const kd = kind === "mixed" ? (i % 2 === 0 ? "email" : "podcast") : kind;
+        msources.push({ id: MSRC_ID(50000 + seq), owner: sub, kind: kd, title: `${person === "alice" ? PRIV_MARK : BOB_MARK} ${text} ${i + 1}`, created_at: iso(t + 3600e3 + Math.floor(i / tie) * 1000), bodies: [`${text} body of source ${i + 1}`], content: "" });
+      }
+    },
+    // exactly k moved sources for `person` (every other one of theirs is removed first); the claims and jobs are left as they are
+    setSources(person, k, o) { const sub = PEOPLE[person].sub; msources = msources.filter((s) => s.owner !== sub); this.plantSources(person, k, o); },
     dropAll(person) { const sub = PEOPLE[person].sub; claims = claims.filter((c) => c.owner !== sub); jobs = jobs.filter((j) => j.owner !== sub); msources = msources.filter((s) => s.owner !== sub); },
   };
 }

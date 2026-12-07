@@ -5,6 +5,7 @@
 //   POST /__mode/<alice|bob|admin>       who the next requests belong to
 //   POST /__reset                        the planted data again, empty log, mode alice
 //   POST /__plant/<person>/<n>           n more private claims for that person (newer than the rest); body {text} is their text
+//   POST /__sources/<person>/<n>        exactly n moved sources for that person (tied created_at, both kinds); the rest of theirs are removed
 //   POST /__drop/<person>                every private row of that person is removed
 //   GET  /__log                          every request seen (method, url, mode, the door key present, the cache header the browser sent)
 //   GET  /__db                           alice's planted ids (claims, jobs, sources) and the marks
@@ -39,6 +40,8 @@ http.createServer((req, res) => {
     if (m && PEOPLE3[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__plant\/(\w+)\/(\d+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { priv.plantClaims(m[1], Number(m[2]), typeof body.text === "string" ? body.text : "extra"); return json({ ok: true }); }
+    m = /^\/__sources\/(\w+)\/(\d+)$/.exec(p);
+    if (m && PEOPLE[m[1]]) { priv.setSources(m[1], Number(m[2]), { tie: 4 }); return json({ ok: true }); }
     m = /^\/__drop\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { priv.dropAll(m[1]); return json({ ok: true }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, cache: req.headers["cache-control"] ?? null });

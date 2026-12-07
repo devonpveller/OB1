@@ -8449,6 +8449,72 @@
           "score"
         ]
       },
+      "PrivateSourceList": {
+        "type": "object",
+        "properties": {
+          "private": {
+            "type": "boolean",
+            "example": true,
+            "description": "always true: the owner's private material - never shared, cached or fed to the wiki, digest or research"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateSourceListed"
+            }
+          },
+          "next": {
+            "type": "string",
+            "nullable": true,
+            "example": null,
+            "description": "the cursor of the next page (pass it as `before`), or null"
+          },
+          "sign_in_required": {
+            "type": "boolean",
+            "description": "present (true) on the empty answer when sign-in is on and the caller is not a signed-in user"
+          }
+        },
+        "required": [
+          "private",
+          "sources",
+          "next"
+        ]
+      },
+      "PrivateSourceListed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "f5000000-0000-4000-8000-000000000001",
+            "description": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "example": "email",
+            "description": "email | podcast | other"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "the first words of the source's body, plain text (no markers); may be empty"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "created_at",
+          "snippet"
+        ]
+      },
       "PrivateJobs": {
         "type": "object",
         "properties": {
@@ -23365,6 +23431,126 @@
                   "required": [
                     "error"
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/private/sources/list": {
+      "get": {
+        "operationId": "privateSourcesList",
+        "tags": [
+          "owner-private (rw-owner-private-view)"
+        ],
+        "summary": "list my moved sources (email bodies, podcast transcripts), newest first, page by page (the signed-in owner only; anyone else: the same empty page an owner with none gets)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "all | email | podcast"
+            },
+            "required": false,
+            "description": "all | email | podcast",
+            "name": "kind",
+            "in": "query",
+            "example": "all"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "the cursor a previous page returned as next"
+            },
+            "required": false,
+            "description": "the cursor a previous page returned as next",
+            "name": "before",
+            "in": "query",
+            "example": ""
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-200, default 50"
+            },
+            "required": false,
+            "description": "1-200, default 50",
+            "name": "limit",
+            "in": "query",
+            "example": "50"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "newest first; no count",
+            "content": {
+              "application/json": {
+                "example": {
+                  "private": true,
+                  "next": null,
+                  "sources": [
+                    {
+                      "id": "f5000000-0000-4000-8000-000000000001",
+                      "title": "Fixture email body",
+                      "kind": "email",
+                      "created_at": "2026-10-17T12:00:00.000Z",
+                      "snippet": "a fixture line of the body"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateSourceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

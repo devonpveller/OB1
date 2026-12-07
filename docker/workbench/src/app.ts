@@ -37,6 +37,7 @@
 //                            is Authentik forward-auth at the edge; inert without WORKSPACE_FORWARD_AUTH_*)
 import { Hono } from "hono";
 import { requireKey } from "./middleware/auth.ts";
+import { privateNoStore } from "./middleware/private_no_store.ts";
 import { identitySeam, seamDeps } from "./middleware/identity.ts";
 import { authRouter } from "./routes/auth.ts";
 import { ownerScope } from "./middleware/owner-scope.ts";
@@ -197,6 +198,8 @@ export const seam = seamDeps(cdeps.db);
 
 // Everything else requires the door-injected secret (G7). The gate is
 // registered before the resource routers so it runs first in the chain.
+// rw-private-sources-list: no-store on every answer of the per-person private routes, refusals of the two gates below included
+app.use("/workbench/*", privateNoStore());
 app.use("/workbench/*", requireKey(seam.ring));
 // research-workbench P2b: the identity seam - the ONE place that resolves who the request's user is
 // (src/middleware/identity.ts); user front-end state is read and written for that identity only.
