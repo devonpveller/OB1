@@ -3,7 +3,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import type { Db } from "./db.ts";
 import { RegistryReader } from "./registry.ts";
-import { getSuggestion, listSuggestions, runScan, type ScanDeps } from "./repo/suggestions.ts";
+import { ActingAsAnother, actsAsSelf, getSuggestion, listSuggestions, runScan, type ScanDeps } from "./repo/suggestions.ts";
 import { GateRefusal, GateUnavailable } from "../fetch-gate/client.ts";
 import { scanOnce } from "./repo/suggestions.ts";
 import { jobConfig, nightOf, shouldRun } from "./scan_job.ts";
@@ -23,7 +23,7 @@ function reader(db: Db) {
 
 interface Plant {
   shared?: unknown[]; priv?: unknown[]; counts?: Record<string, Record<string, number>>; slice?: string[]; urls?: Record<string, string>; open?: unknown[];
-  unembedded?: unknown[]; neighbours?: unknown[];
+  unembedded?: unknown[]; neighbours?: unknown[]; pairs?: unknown[]; claimRows?: unknown[];
 }
 function fake(p: Plant = {}) {
   const log: { sql: string; args: unknown[] }[] = [];
@@ -41,6 +41,8 @@ function fake(p: Plant = {}) {
       if (/kind = 'dead_link' AND state IN/.test(s)) return r(p.open ?? []);
       if (/ORDER BY md5\(s\.id::text \|\| \$1\) LIMIT/.test(s) && /s\.url ~\* '\^https\?:\/\/' AND s\.content_type NOT IN/.test(s)) return r((p.slice ?? []).map((id) => ({ id })));
       if (/SELECT s\.id::text AS id, s\.url, s\.title FROM public\.sources s WHERE s\.id = ANY/.test(s)) return r((args[0] as string[]).filter((i) => p.urls?.[i]).map((id) => ({ id, url: p.urls![id], title: "T" })));
+      if (/^WITH base AS \(/.test(s)) return r(p.pairs ?? []);
+      if (/FROM public\.claims c WHERE c\.id = ANY\(\$1::uuid\[\]\)/.test(s)) return r(p.claimRows ?? []);
       if (/c\.embedding IS NULL AND/.test(s)) return r(p.unembedded ?? []);
       if (/FROM \(SELECT c2\.id, c2\.embedding FROM public\.claims c2 WHERE c2\.id <> \$1::uuid/.test(s)) return r(p.neighbours ?? []);
       return r([]);
@@ -264,4 +266,45 @@ Deno.test("T10 migration files: slot 802 is mounted once, the revert undoes what
   assertEquals([...fwd.matchAll(/\('suggestion_states', '([a-z_]+)'/g)].map((m) => m[1]).sort(), ["open", "resolved", "watching"]);
   assert(!/(ALTER|CREATE (OR REPLACE )?(TRIGGER|FUNCTION|VIEW)|UPDATE|INSERT INTO) .*public\.(sources|claims|tombstones|reference_records|cleanup_dismissals)/i.test(fwd), "no other table is touched");
   assert(/cleanup suggestions check: /.test(chk));
+});
+
+// rwr-cleanup-scan attempt 2, F1: the near-duplicate dependence counts only the edges the caller may see (the knowledge door's rule, knowledge.ts claimVisibleTo on the parent)
+Deno.test("T11 the near-duplicate edge count is the caller's own view: an edge whose parent claim is another person's private claim is not counted", async () => {
+  const C1 = "c1000000-0000-4000-8000-000000000001", C2 = "c2000000-0000-4000-8000-000000000002";
+  const { db, log } = fake({
+    pairs: [{ a_id: C1, b_id: C2, dist: 0.01, shared: 1 }],
+    claimRows: [{ id: C1, text: "one", is_private: false, edges: 2 }, { id: C2, text: "two", is_private: false, edges: 2 }],
+  });
+  await runScan(mk(db), A, "user-a");
+  const q = log.find((l) => /FROM public\.claims c WHERE c\.id = ANY\(\$1::uuid\[\]\)/.test(l.sql));
+  assert(q, "the claim rows were read");
+  assert(/FROM public\.claim_sources e/.test(q.sql) && /research_private_report_claims/.test(q.sql) && /e\.parent_claim_id/.test(q.sql), "the edge count filters the parent claim by visibility");
+  assert(/source_lifecycle_state\(es\.retraction_committed_at, es\.unlinked_at\) = 'active'/.test(q.sql), "and counts no edge to a hidden source");
+  assertEquals(q.args[1], "user-a", "the visibility is bound to the caller's claim owner");
+});
+
+// rwr-cleanup-scan attempt 2, F2: acting as another person never reads, scans, lists, serves or writes that person's private material
+const IMP: Identity = { sub: "user-b", actor: "admin-1", name: "B", key: "user-b", kind: "user", admin: true, impersonating: { reason: "support", since: "2026-12-06T00:00:00Z" } } as Identity;
+const ONBEHALF: Identity = { sub: "user-b", actor: "svc-mcp", name: "B", key: "user-b", kind: "on-behalf" } as Identity;
+Deno.test("T12 acting as another person (impersonating admin, on-behalf caller): no scan, no write, an empty list, nothing by id, and no statement at all", async () => {
+  assertEquals([actsAsSelf(A), actsAsSelf(IMP), actsAsSelf(ONBEHALF), actsAsSelf({ sub: "u", key: "u" })], [true, false, false, true]);
+  for (const who of [IMP, ONBEHALF]) {
+    const { db, log } = fake({ priv: [{ id: S1, title: "PRIVATE", url: "https://p.example/x", hash: "h", at: "2026-01-01T00:00:00Z" }] });
+    let refused: unknown = null;
+    try {
+      await runScan(mk(db), who, null);
+    } catch (e) {
+      refused = e;
+    }
+    assert(refused instanceof ActingAsAnother, "the scan is refused");
+    assertEquals(await listSuggestions(db, who, null, { limit: 10 }), { suggestions: [], total: 0, by_kind: {} });
+    assertEquals(await getSuggestion(db, who, null, S1), null);
+    assertEquals(log.length, 0, `no statement was sent while acting as another person: ${log.map((l) => l.sql.slice(0, 60)).join(" | ")}`);
+  }
+});
+
+Deno.test("T13 a dismissed suggestion is not served by id either (the list leaves it out; the route summary says open suggestions)", async () => {
+  const { db, log } = fake();
+  await getSuggestion(db, A, "user-a", S1);
+  assert(/cleanup_dismissals d WHERE d\.owner_sub = \$1 AND d\.kind = 'suggestion'/.test(log[0].sql), "the by-id read leaves out the caller's dismissed suggestion");
 });

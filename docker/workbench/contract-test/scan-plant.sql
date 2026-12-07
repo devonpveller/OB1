@@ -43,6 +43,10 @@ INSERT INTO public.sources (id, url, title, content, content_type, domain, metad
   -- the other source (claim 24 cites only this one, so 24 shares no source with 21)
   (pg_temp.u(16), 'https://othersrc.example.org/o', 'Another claim source', 'A page of lunar facts that one claim cites on its own. Plenty of text so it is a real source and not a stub.', 'web_article', 'othersrc.example.org', '{}', pg_temp.ago(30));
 
+-- cited only by A's PRIVATE-report claim 28 (attempt 2, the act-as case): not an orphan for A when A is signed in as A (the claim is A's own), an orphan for anyone else
+INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata, created_at) VALUES
+  (pg_temp.u(19), 'https://aclaim.example.org/c', 'Cited only by a private claim', 'A page about salt marsh drainage that only one private report claim cites. Plenty of text so it is a real source here.', 'web_article', 'aclaim.example.org', '{}', pg_temp.ago(30));
+
 -- a HIDDEN (suppressed) source: it is nobody's subject. 17 is the synthesis a claim was filed from (its claims go with it); 18 shares 14's address
 INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata, created_at) VALUES
   (pg_temp.u(17), 'https://hidden-report.example.org/r', 'Hidden report', 'A synthesis that was suppressed; the claims filed from it are hidden with it. Plenty of text so it is a real row here.', 'research_synthesis', 'hidden-report.example.org', '{}', pg_temp.ago(30)),
@@ -72,7 +76,7 @@ INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES
   (pg_temp.u(24), pg_temp.u(16), 'states'),
   (pg_temp.u(25), pg_temp.u(13), 'states'), (pg_temp.u(26), pg_temp.u(13), 'states'),
   (pg_temp.u(27), pg_temp.u(6), 'states'),
-  (pg_temp.u(28), pg_temp.u(13), 'states'),
+  (pg_temp.u(28), pg_temp.u(13), 'states'), (pg_temp.u(28), pg_temp.u(19), 'states'),
   (pg_temp.u(29), pg_temp.u(9), 'states'),
   (pg_temp.u(30), pg_temp.u(13), 'states');
 

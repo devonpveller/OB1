@@ -339,29 +339,48 @@ try {
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (the nightly job off)"
   Check (Wait-Http "http://$P-wb-night:8000/health" 90) "$P-wb-night is up (the nightly job on, window $winNow UTC)"
   Check (Wait-Http "http://$P-wb-day:8000/health" 90) "$P-wb-day is up (the nightly job on, window $winAway UTC, not now)"
+  # attempt 2 (K19, acting as another person): a SIGN-IN workbench (forward-auth, a lab HS256 signer); the same database, the same stubs, the nightly job off
+  $faDoor = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+  $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+  $faIssuer = 'https://authentik.lab.invalid/application/o/scan/'; $faClient = "scan-client-$rand"
+  $faArgs = @('-e', "WORKSPACE_DOOR_KEY=$faDoor", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$faIssuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
+      '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', 'WORKSPACE_FORWARD_AUTH_SIGN_OUT_URL=http://lab.invalid/sign_out')
+  $null = Run-Detached "$P-wb-fa" (@('--network-alias', 'wb-fa') + $wbArgs + $faArgs + @($wbTag))
+  Check (Wait-Http "http://$P-wb-fa:8000/health" 90) "$P-wb-fa is up (sign-in: forward-auth, admin group research-admins)"
   Start-Sleep -Seconds 20   # the in-window workbench scans at start-up; give it its time before the test reads
-  $ips = @(foreach ($n in @("$P-wb", "$P-wb-night", "$P-wb-day")) { (Dk inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $n).Trim() })
+  $ips = @(foreach ($n in @("$P-wb", "$P-wb-night", "$P-wb-day", "$P-wb-fa")) { (Dk inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $n).Trim() })
   $gateIp = (Dk inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$P-gate").Trim()
   Write-Host "  workbench addresses $($ips -join ', '), gate $gateIp"
 
-  Write-Host '[5a] the integration test (K1-K10)'
+  Write-Host '[5a] the integration test (K1-K19)'
   # the working tree's test file is mounted over the image's copy, so a test-only change needs no rebuild (a landing builds the committed tree)
   $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/contracts/suggestions_integration_test.ts'):/app/src/contracts/suggestions_integration_test.ts:ro",
     '-e', "SCAN_TEST_BASE=http://$P-wb:8000", '-e', "SCAN_TEST_KEY=$key", '-e', "SCAN_TEST_SERVICE_KEY=$svcKey",
     '-e', 'SCAN_TEST_GATE=http://stub-gate:8080', '-e', 'SCAN_TEST_TARGET=http://stub-target:8080', '-e', 'SCAN_TEST_EMBED=http://stub-embed:8080',
+    '-e', "SCAN_TEST_FA_BASE=http://$P-wb-fa:8000", '-e', "SCAN_TEST_FA_DOOR=$faDoor", '-e', "SCAN_TEST_FA_ISSUER=$faIssuer", '-e', "SCAN_TEST_FA_CLIENT=$faClient", '-e', "SCAN_TEST_FA_SECRET=$faSecret",
     '-e', "SCAN_TEST_WB_IPS=$($ips -join ',')", '-e', "SCAN_TEST_GATE_IP=$gateIp", '-e', "SCAN_TEST_NIGHT_SUB=$nightSub", '-e', "SCAN_TEST_DAY_SUB=$daySub",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/contracts/suggestions_integration_test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  foreach ($x in @($key, $svcKey, $faDoor, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
   Save 'suggestions-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^K\d|error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^K\d' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+  if ($Mutant) {
+    # a kill is VALID only when a case failed on an ANSWER, not because the mutant broke the workbench: an internal error, a SQL error or a bind error in a
+    # workbench log makes the run INVALID (attempt 1 found three such invalid kills)
+    $mlog = (Dk logs --tail 3000 "$P-wb") + "`n" + (Dk logs --tail 3000 "$P-wb-fa")
+    Save 'mutant-workbench.log' $mlog
+    $bad = @(($mlog -split "`n") | Where-Object { $_ -match '\[contract\] error:|\[contract\] response violates|syntax error|bind message|could not determine data type|ReferenceError|TypeError' })
+    Write-Host "  failed cases: $((($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() }) -join ' | ')"
+    Check ($bad.Count -eq 0) "the mutant did not break the workbench: $($bad.Count) internal-error line(s) in its logs$(if ($bad.Count) { ' - INVALID KILL: ' + $bad[0].Trim().Substring(0, [Math]::Min(160, $bad[0].Trim().Length)) })"
+  }
   if ($Red -or $Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "$(if ($Red) { "RED: the cases fail on the base $BaseSha" } else { "MUTANT $Mutant is killed" }) ($($sum.Value))" }
-  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 11) "the integration test ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 20) "the integration test ($($sum.Value))" }
 
   if (-not $Red -and -not $Mutant) {
     Write-Host '[5b] the workbench logs name no planted marker, address or title'
-    $wlog = (Dk logs --tail 3000 "$P-wb") + "`n" + (Dk logs --tail 3000 "$P-wb-night") + "`n" + (Dk logs --tail 3000 "$P-wb-day")
+    $wlog = (Dk logs --tail 3000 "$P-wb") + "`n" + (Dk logs --tail 3000 "$P-wb-night") + "`n" + (Dk logs --tail 3000 "$P-wb-day") + "`n" + (Dk logs --tail 3000 "$P-wb-fa")
     Save 'workbench.log' $wlog
     foreach ($mk in @('AMARKER', 'BMARKER', 'NMARKER', 'HIDDENCLAIM', 'shared.example.org', 'Hidden twin', 'orphan.example.org')) { Check ($wlog -notmatch $mk) "the workbench logs hold no $mk" }
     Check ($wlog -match 'nightly: 1/1 scanned') 'the in-window workbench logged its nightly run (1 of 1 people)'

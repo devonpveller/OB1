@@ -32,6 +32,7 @@ import { claimIdVisibleTo, claimNotPrivate, claimVisibleTo } from "./private_cla
 import { type Caller, FOREIGN_CONNECTION } from "./derived_unlinked.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS } from "../logic/hidden.ts";
 import type { RegistryReader } from "../registry.ts";
+import { Forbidden } from "./lifecycle.ts";
 // a pgvector literal (util/embed.ts has the same one, but that module reads config.ts at import, which this module graph must not)
 const toVector = (v: number[]) => `[${v.join(",")}]`;
 
@@ -166,7 +167,20 @@ export async function scanOnce<T>(sub: string, fn: () => Promise<T>): Promise<T 
   }
 }
 
+// ACTING AS ANOTHER PERSON (impersonating admin, on-behalf caller): decision D2 (identity/private_view.ts) and saved.ts ownerFor say such a
+// caller is not the owner of the person's private things, and the operator decided (12-06) that act-as never opens a person's private material.
+// A scan reads that material (the person's "only me" items, private-report claims, scoped counts) and writes rows derived from it, and a stored
+// row's counts and previews were derived from it too. So while acting as another person: no scan runs (ActingAsAnother, a 403 at the route),
+// nothing is listed (an empty answer) and nothing is served by id (the same not-found). The person's own scan and list are untouched.
+export const actsAsSelf = (who: Caller & { actor?: string }): boolean => !who.impersonating && (who.actor === undefined || who.actor === who.sub);
+export class ActingAsAnother extends Forbidden {
+  constructor() {
+    super("not available while acting as another person");
+  }
+}
+
 export async function runScan(deps: ScanDeps, who: Caller, claimOwner: string | null): Promise<ScanSummary> {
+  if (!actsAsSelf(who)) throw new ActingAsAnother();
   const lim = { ...SCAN_LIMITS, ...(deps.limits ?? {}) };
   const now = deps.now ?? Date.now;
   const sum: ScanSummary = { scanned_at: new Date(now()).toISOString(), created: Object.fromEntries(KINDS.map((k) => [k, 0])), kept: 0, resolved: 0, watching: 0, skipped: [] };
@@ -305,9 +319,11 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
   const rows = ids.length
     ? await db.query<ClaimRow & { edges: number }>(
       `SELECT c.id::text AS id, left(c.text, 400) AS text, NOT (${claimNotPrivate("c")}) AS is_private,
-              (SELECT count(*)::int FROM public.claim_sources e WHERE e.claim_id = c.id) AS edges
+              (SELECT count(*)::int FROM public.claim_sources e LEFT JOIN public.sources es ON es.id = e.source_id
+                WHERE e.claim_id = c.id AND ${claimIdVisibleTo("e.parent_claim_id", "$2")}
+                  AND (es.id IS NULL OR public.source_lifecycle_state(es.retraction_committed_at, es.unlinked_at) = 'active')) AS edges
          FROM public.claims c WHERE c.id = ANY($1::uuid[])`,
-      [ids],
+      [ids, claimOwner],
     )
     : [];
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -336,7 +352,6 @@ async function orphans(deps: ScanDeps, who: Caller, claimOwner: string | null, l
         AND NOT EXISTS (SELECT 1 FROM public.claim_sources cs WHERE cs.source_id = s.id AND ${claimIdVisibleTo("cs.claim_id", "$2")})
         AND NOT EXISTS (SELECT 1 FROM public.podcast_presenter_grounding g JOIN public.podcast_presenters pp ON pp.id = g.presenter_id
                          WHERE g.kind = 'source' AND g.ref = s.id::text AND (g.owner_sub = $1 OR pp.shared))
-        AND NOT EXISTS (SELECT 1 FROM public.ideas i WHERE i.dossier_source_id = s.id AND i.owner_sub = $1)
       ORDER BY s.created_at, s.id LIMIT $4`,
     [who.sub, claimOwner, GRACE_DAYS, lim.orphanCandidates],
   );
@@ -518,6 +533,7 @@ const liveSql = (sj = "sj") => `
 const NOT_DISMISSED = `NOT EXISTS (SELECT 1 FROM public.cleanup_dismissals d WHERE d.owner_sub = $1 AND d.kind = 'suggestion' AND d.ref = x.key)`;
 
 export async function listSuggestions(db: Db, who: Caller, claimOwner: string | null, o: { limit: number; kind?: string }) {
+  if (!actsAsSelf(who)) return { suggestions: [], total: 0, by_kind: {} };
   const args: unknown[] = [who.sub, claimOwner];
   let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;
   const base = w;
@@ -536,10 +552,11 @@ export async function listSuggestions(db: Db, who: Caller, claimOwner: string | 
   return { suggestions: rows, total, by_kind: Object.fromEntries(byKind.map((r) => [r.kind, r.n])) };
 }
 
-// One of the caller's own open suggestions, or null: another person's, a missing one, a resolved one and one whose subject is gone are all null.
+// One of the caller's own open suggestions, or null: another person's, a missing one, a resolved one, a dismissed one and one whose subject is gone are all null.
 export async function getSuggestion(db: Db, who: Caller, claimOwner: string | null, id: string): Promise<SuggestionRow | null> {
+  if (!actsAsSelf(who)) return null;
   return (await db.query<SuggestionRow>(
-    `SELECT ${COLS} FROM public.cleanup_suggestions x WHERE x.id::text = $3 AND x.owner_sub = $1 AND x.state = 'open' AND ${liveSql()}`,
+    `SELECT ${COLS} FROM public.cleanup_suggestions x WHERE x.id::text = $3 AND x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`,
     [who.sub, claimOwner, id],
   ))[0] ?? null;
 }

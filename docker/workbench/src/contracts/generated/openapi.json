@@ -21022,7 +21022,7 @@
         "tags": [
           "cleanup view (D5)"
         ],
-        "summary": "one of the caller's own open suggestions; another person's is not found",
+        "summary": "one of the caller's own open suggestions (not a dismissed one); another person's is not found",
         "parameters": [
           {
             "schema": {
@@ -21145,7 +21145,7 @@
         "tags": [
           "cleanup view (D5)"
         ],
-        "summary": "Scan again: run the cleanup scan now for the caller (proposals only; nothing is changed)",
+        "summary": "Scan again: run the cleanup scan now for the caller (proposals only; nothing is changed); refused while acting as another person",
         "description": "Finds duplicate sources, near-duplicate claims, orphan sources, dead links (checked through the search gateway only), sources below the bar and empty topics, as the caller sees them, and records each as a suggestion of the caller's. A second scan does not duplicate an open suggestion. Send no body.",
         "responses": {
           "200": {

@@ -37,7 +37,7 @@ export function registerSuggestions(app: ContractApp, deps: ContractDeps) {
 
   op(app, createRoute({
     method: "get", path: `${P}/suggestions/{id}`, operationId: "cleanupSuggestion", tags: T,
-    summary: "one of the caller's own open suggestions; another person's is not found",
+    summary: "one of the caller's own open suggestions (not a dismissed one); another person's is not found",
     request: { params: z.object({ id: pathParam("id", SGX.suggestion.id, "suggestion id") }) },
     responses: { 200: json(Suggestion, SGX.suggestion, "the suggestion"), ...errors },
   }), async (c) => {
@@ -52,13 +52,14 @@ export function registerSuggestions(app: ContractApp, deps: ContractDeps) {
 
   op(app, createRoute({
     method: "post", path: `${P}/scan`, operationId: "cleanupScan", tags: T,
-    summary: "Scan again: run the cleanup scan now for the caller (proposals only; nothing is changed)",
+    summary: "Scan again: run the cleanup scan now for the caller (proposals only; nothing is changed); refused while acting as another person",
     description: "Finds duplicate sources, near-duplicate claims, orphan sources, dead links (checked through the search gateway only), sources below the bar and empty topics, as the caller sees them, " +
       "and records each as a suggestion of the caller's. A second scan does not duplicate an open suggestion. Send no body.",
     responses: { 200: json(ScanResult, SGX.scan, "what the scan did"), ...errors },
   }), async (c) => {
     try {
       const who = await identityOf(c);
+      if (!sg.actsAsSelf(who)) throw new sg.ActingAsAnother();
       const owner = claimOwner(c);
       const r = await sg.scanOnce(who.sub, () => sg.runScan(
         { db: deps.db, registry: deps.registry, gateFetch: deps.gateFetch ?? null, privateEmbed: deps.privateEmbed ?? null, scorer: deps.scorer, limits: deps.scanLimits }, who, owner,
