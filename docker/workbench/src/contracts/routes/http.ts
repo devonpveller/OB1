@@ -45,6 +45,10 @@ export interface ContractDeps {
   uploads?: import("../../uploads/sessions.ts").UploadSessions;
   // rwr-import-batch-api: the caller's import batches (src/batch/service.ts), built by src/app.ts; absent = the batch routes answer 503
   importBatch?: import("../../batch/service.ts").ImportBatchService;
+  // rwr-cleanup-scan: the cleanup scan's dead-link checks go through the search gate's client (fetch-gate/client.ts) and nothing else;
+  // absent = the scan skips them ("gate_unavailable"). The scan embeds with privateEmbed (the workbench's own key) and scores with scorer.
+  gateFetch?: import("../../fetch-gate/client.ts").GateFetch;
+  scanLimits?: { linkChecks?: number; rescores?: number }; // the operator's load knobs (logic/suggestions.ts limitsFromEnv)
 }
 
 export const PREFIX = "/workbench/contract";

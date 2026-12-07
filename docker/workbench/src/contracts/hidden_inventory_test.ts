@@ -38,6 +38,7 @@ const REDUCED: Record<string, string> = {
   "routes/search.ts": "wiki search: hidden leaf pages are not hits",
   // V6 integration: files from items built beside rw-hidden-source-reads
   "batch/repo.ts": "rwr-import-batch-api existingCopies: a shared source only when active (lifecycle = 'active'); otherwise the caller's own private items and held sources; an id is returned, no field",
+  "contracts/repo/suggestions.ts": "rwr-cleanup-scan: only live shared sources are subjects (lifecycle active in SQL); a stored preview is re-checked on every read (liveSql), so a source hidden later drops out and no title is served",
   "contracts/repo/saved.ts": "rwr-saved: a source that is not active reads as its state and reason only (logic/saved.ts hidden()); a claim of a hidden synthesis reads unavailable to a non-admin (seesHiddenSources, CLAIM_OF_HIDDEN_SYNTHESIS)",
 };
 
@@ -163,6 +164,7 @@ const CLAIM_GUARDED: Record<string, string> = {
   "contracts/repo/lifecycle.ts": "dependence claim_text blanked for a hidden synthesis's claim",
   "contracts/repo/research_runs.ts": "reused-claim text: CLAIM_OF_HIDDEN_SYNTHESIS",
   "documents/hub.ts": "contested_claims: CLAIM_OF_HIDDEN_SYNTHESIS",
+  "contracts/repo/suggestions.ts": "rwr-cleanup-scan: CLAIM_LIVE (CLAIM_OF_HIDDEN_SYNTHESIS) on every claim it selects, and again on read (liveSql)",
   "contracts/repo/saved.ts": "rwr-saved claim views: a claim of a hidden synthesis reads unavailable to a non-admin (CLAIM_OF_HIDDEN_SYNTHESIS, V6 integration)",
 };
 const CLAIM_NOT_TEXT: Record<string, string> = {

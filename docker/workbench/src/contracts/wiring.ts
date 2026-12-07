@@ -6,6 +6,8 @@ import { pool } from "../db/pool.ts";
 import { embed, privateEmbedder } from "../util/embed.ts";
 import { privateViewConfig } from "../identity/private_view.ts";
 import { chunkText } from "../util/chunk.ts";
+import { gateClient } from "../fetch-gate/client.ts";
+import { limitsFromEnv } from "./logic/suggestions.ts";
 import { poolDb } from "./db.ts";
 import { RegistryReader } from "./registry.ts";
 import { httpScorer, unavailableScorer } from "./logic/reopen.ts";
@@ -37,6 +39,9 @@ export function contractDeps(): ContractDeps {
     }) ?? undefined,
     // rw-owner-private-view: the private views (identity mode; the private search's own embedding key)
     privateEmbed: privateEmbedder(),
+    // rwr-cleanup-scan: the cleanup scan checks a link through the search gate only (an unconfigured client sends nothing)
+    gateFetch: gateClient(),
+    scanLimits: limitsFromEnv((k) => Deno.env.get(k)),
     privateView: privateViewConfig(),
   };
 }

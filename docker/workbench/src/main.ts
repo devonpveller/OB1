@@ -1,11 +1,12 @@
 // openbrain-workbench - the process: the app (src/app.ts) plus the vault repo, the nightly
 // empty-trash, the start-up reconcile and the server.
-import { app, docDeps, seam, uploadCfg, uploads } from "./app.ts";
+import { app, docDeps, scanDeps, seam, uploadCfg, uploads } from "./app.ts";
 import { config } from "./config.ts";
 import { emptyDocumentsTrash, reconcileOnStart } from "./routes/documents.ts";
 import { ensureVaultRepo } from "./util/vault.ts";
 import { emptyTrash } from "./repositories/notes.ts";
-import { sweepExpiredImpersonations } from "./identity/store.ts";
+import { sweepExpiredImpersonations, users as workspaceUsers } from "./identity/store.ts";
+import { jobConfig, startNightlyScan } from "./contracts/scan_job.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
 import { purgeOlderThan } from "./contracts/repo/attention.ts";
@@ -56,6 +57,18 @@ try {
   if (n) console.log(`[intake] ${n} job(s) interrupted by the restart marked failed`);
 } catch (e) {
   console.error("[intake] the start-up sweep failed:", (e as Error).message);
+}
+
+// rwr-cleanup-scan: the nightly cleanup scan, off hours, once a night, PROPOSALS only. Shipped inert: WORKBENCH_CLEANUP_SCAN=on starts it.
+{
+  const view = privateViewConfig();
+  const jc = jobConfig();
+  startNightlyScan(jc, {
+    scan: scanDeps, view, log: (m) => console.log(m),
+    // with sign-in on, the people the workbench has seen sign in; with it off, the one default identity (when one is named)
+    people: async () => view.signIn ? (await workspaceUsers(docDeps.db, 500)).map((u) => u.sub) : view.defaultSub ? [view.defaultSub] : [],
+  });
+  if (jc.enabled) console.log(`[cleanup-scan] nightly scan on, window ${jc.window.from}-${jc.window.to} local`);
 }
 
 // rwr-upload-sessions: a finish the last process did not complete reopens (before the listener); then the sweep removes

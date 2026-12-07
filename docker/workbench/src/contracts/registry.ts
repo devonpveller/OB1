@@ -58,6 +58,9 @@ export const REGISTRY = {
   gapStates: "gap_states",
   // rwr-cleanup (init-cleanup-dismissals.sql, slot 710): what a person can tell Cleanup not to show again
   dismissalKinds: "dismissal_kinds",
+  // rwr-cleanup-scan (init-cleanup-suggestions.sql, slot 802): what the cleanup scan proposes, and where a suggestion stands
+  suggestionKinds: "suggestion_kinds",
+  suggestionStates: "suggestion_states",
   // rwr-saved (init-saved-items.sql, slot 791): the reading list and favourites
   savedKinds: "saved_kinds",
   savedItemKinds: "saved_item_kinds",

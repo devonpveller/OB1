@@ -571,6 +571,7 @@ try {
   $skipOps = @(
     @{ re = '/sessions/\{id\}/(steer|cancel)$' },
     @{ re = '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' },
+    @{ re = '/cleanup/suggestions/\{id\}$' },  # rwr-cleanup-scan: GET /cleanup/suggestions/{id} (SUGGESTION_BY_ID in dredd-hooks.js)
     @{ re = '/cleanup/dismissals/\{id\}$' },  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
     @{ re = '/private/(claims|jobs)/\{id\}$' },  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID)
     @{ re = '/research/runs/\{id\}/document$' },  # rwr-research-runs: POST .../document writes a vault file the lab does not mount (RUN_DOCUMENT in dredd-hooks.js)

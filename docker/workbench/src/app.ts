@@ -144,6 +144,8 @@ const cdeps = {
     }
   },
 };
+// rwr-cleanup-scan: what the nightly scan (main.ts) and "Scan again" run with: the gate client, the workbench's own embedding key, the D15 scorer
+export const scanDeps = { db: cdeps.db, registry: cdeps.registry, gateFetch: cdeps.gateFetch, privateEmbed: cdeps.privateEmbed ?? null, scorer: cdeps.scorer, limits: cdeps.scanLimits };
 // research-workbench P2b: the documents API shares the contract's database seam and registry reader.
 export const docDeps = { db: cdeps.db, reg: cdeps.registry, embed: cdeps.embed, chunk: cdeps.chunk, research: researchClient(), refetch: refetchClient() };
 // rwr-upload-sessions: the caller's large-file uploads in pieces, on the workbench's own volume (UPLOAD_DIR), handed to the
