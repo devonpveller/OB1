@@ -89,6 +89,7 @@ import * as refinery from "./documents/refinery.ts";
 import { Conflict, NotFound } from "./contracts/repo/lifecycle.ts";
 import { ResearchUnavailable } from "./contracts/repo/gaps.ts";
 import type { Identity } from "./middleware/identity.ts";
+import { ownDocumentsReader } from "./data_export/documents.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
 import { INTAKE_CONTENT_TYPES, isIntakeContentType } from "./intake/content_types.ts";
 
@@ -121,6 +122,8 @@ const cdeps = {
     const d = await createDocument({ db: cbase.db, reg: cbase.registry }, { title: input.title, body: input.body, fields: input.fields }, who);
     return { path: d.path };
   },
+  // rwr-data-export: the caller's own documents with their versions, for their data export
+  exportDocuments: ownDocumentsReader({ db: cbase.db, reg: cbase.registry }),
   readOwnDocument: async (path: string, who: Identity) => {
     try {
       const d = await readDocument({ db: cbase.db, reg: cbase.registry }, path, who);

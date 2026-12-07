@@ -49,6 +49,9 @@ export interface ContractDeps {
   // absent = the scan skips them ("gate_unavailable"). The scan embeds with privateEmbed (the workbench's own key) and scores with scorer.
   gateFetch?: import("../../fetch-gate/client.ts").GateFetch;
   scanLimits?: { linkChecks?: number; rescores?: number }; // the operator's load knobs (logic/suggestions.ts limitsFromEnv)
+  // rwr-data-export: the caller's own documents with their versions (documents/ module; injected by src/app.ts for the same reason as
+  // readOwnDocument). Absent = the export's documents file is empty.
+  exportDocuments?: (sub: string) => Promise<import("../../data_export/catalog.ts").ExportDocument[]>;
 }
 
 export const PREFIX = "/workbench/contract";

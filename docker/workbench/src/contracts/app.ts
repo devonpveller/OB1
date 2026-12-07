@@ -17,6 +17,7 @@ import { registerGaps } from "./routes/gaps.ts";
 import { registerDismissals } from "./routes/dismissals.ts";
 import { registerSuggestions } from "./routes/suggestions.ts";
 import { registerSaved } from "./routes/saved.ts";
+import { registerDataExport } from "./routes/data_export.ts";
 import { registerInlets } from "./routes/inlets.ts";
 import { registerUploads } from "./routes/uploads.ts";
 import { registerImportBatch } from "./routes/import_batch.ts";
@@ -54,6 +55,7 @@ export function createContractApp(deps: ContractDeps) {
   registerDismissals(app, deps); // rwr-cleanup (slot 710): "not again for this" on Cleanup (per user)
   registerSuggestions(app, deps); // rwr-cleanup-scan (slot 802): the caller's own cleanup suggestions + Scan again (proposals only; per user; no MCP tool)
   registerSaved(app, deps); // rwr-saved (slot 791): the caller's own reading list and favourites (per user; no MCP tool)
+  registerDataExport(app, deps); // rwr-data-export (slot 793): the caller's own data as a zip, made in the background (per user; no MCP tool)
   registerInlets(app, deps); // rwr-imports-server-api (slot 600): the caller's own inlet connections
   registerUploads(app, deps); // rwr-upload-sessions (slot 610): the caller's own large-file uploads in pieces
   registerImportBatch(app, deps); // rwr-import-batch-api (slot 794): many links / files, Library-only landing (per user; no MCP tool)

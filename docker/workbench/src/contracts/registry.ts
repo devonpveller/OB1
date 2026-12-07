@@ -67,6 +67,9 @@ export const REGISTRY = {
   // rwr-attention-api (init-attention.sql, slot 792): what attention tracking counts, and a person's switch
   attentionKinds: "attention_kinds",
   attentionStates: "attention_states",
+  // rwr-data-export (init-data-export.sql, slot 793): what an export holds and what it is made of
+  dataExportScopes: "data_export_scopes",
+  dataExportFormats: "data_export_formats",
   // rwr-cast-edit-api (init-cast.sql, slot 560): the cast model's new fields
   podcastFormatKinds: "podcast_format_kinds",
   podcastFormatUses: "podcast_format_uses",

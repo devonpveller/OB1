@@ -10,6 +10,7 @@ import { jobConfig, startNightlyScan } from "./contracts/scan_job.ts";
 import { flushExpiredRefusals, logRefusal } from "./identity/refusal_log.ts";
 import { sweepStaleJobs } from "./intake/repo.ts";
 import { purgeOlderThan } from "./contracts/repo/attention.ts";
+import { startExpirySweeper } from "./data_export/jobs.ts";
 import { DEFAULT_IDENTITY_LOG, privateViewConfig, privateViewsMode } from "./identity/private_view.ts";
 
 // Make sure we can commit notes / the Changes log into the vault (best-effort).
@@ -70,6 +71,8 @@ try {
   });
   if (jc.enabled) console.log(`[cleanup-scan] nightly scan on, window ${jc.window.from}-${jc.window.to} local`);
 }
+// rwr-data-export: an export file is deleted when it expires (the sweep also runs on every read of the exports); stale queued / running jobs are failed
+startExpirySweeper(docDeps.db);
 
 // rwr-upload-sessions: a finish the last process did not complete reopens (before the listener); then the sweep removes
 // uploads untouched for UPLOAD_ABANDON_HOURS with their pieces, and any directory on the volume that is no session's

@@ -18,6 +18,7 @@ import { Settings } from "./screens/settings/Settings";
 import { Library } from "./screens/library/Library";
 import { Voices } from "./screens/voices/Voices";
 import { Podcasts } from "./screens/podcasts/Podcasts";
+import { YourDataScreen } from "./screens/your-data/YourDataScreen";
 
 export type Group = "everywhere" | "housekeeping";
 // What every screen is given. `params` holds the route's `:name` segments, decoded (so /documents/d/:ref with
@@ -46,6 +47,7 @@ export const ROUTES: RouteDef[] = [
   { path: "/imports", label: "Imports", group: "housekeeping", phase: 5, will: "Bring links and files in, and see what happened to each.", inMenu: true, screen: Imports },
   { path: "/removals", label: "Removals and trail", group: "housekeeping", phase: 5, will: "What was removed, when, and why.", inMenu: true, screen: RemovalsScreen },
   { path: "/cleanup", label: "Cleanup", group: "housekeeping", phase: 5, will: "Sources waiting to be cleaned up.", inMenu: true, screen: CleanupScreen },
+  { path: "/your-data", label: "Your data", group: "housekeeping", phase: 6, will: "Export everything that is yours as a zip and download it.", inMenu: true, screen: YourDataScreen },
   { path: "/settings", label: "Settings", group: "housekeeping", phase: 6, will: "Your account, privacy and preferences.", inMenu: true, screen: Settings },
   // not in the menu
   { path: "/library/for-document", label: "Library", phase: 2, will: "Sources and claims chosen for the document you have locked.", inMenu: false, screen: Library },

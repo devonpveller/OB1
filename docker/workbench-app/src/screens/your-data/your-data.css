@@ -1,0 +1,22 @@
+/* Your data (rwr-data-export). Every rule is under .yourdata (test/your-data-css-scope.test.ts); colour only through the tokens the app tests for
+   contrast. Nothing may be wider than main at 400 px: rows, choices and buttons wrap, and text breaks anywhere. */
+.yourdata { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; }
+.yourdata h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.yourdata .yd-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0 0 12px; padding: 0; border: 0; }
+.yourdata .yd-group legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.yourdata .yd-choice { display: flex; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; }
+.yourdata .yd-choice span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.yourdata .yd-help { font-weight: 400; }
+.yourdata .yd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.yourdata .yd-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.yourdata .yd-row[data-state="expired"], .yourdata .yd-row[data-state="failed"] { border-style: dashed; color: var(--fg-2); }
+.yourdata .yd-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.yourdata .yd-what { min-width: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--fg); font-weight: 600; }
+.yourdata .yd-when { margin: 0; overflow-wrap: anywhere; }
+.yourdata .yd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.yourdata .yd-actions .btn { min-width: 0; max-width: 100%; white-space: normal; text-align: center; }
+.yourdata .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.yourdata .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.yourdata .empty { margin: 0; color: var(--fg-2); }
+.yourdata .btn:focus-visible, .yourdata a:focus-visible, .yourdata input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.yourdata .yd-incl { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
