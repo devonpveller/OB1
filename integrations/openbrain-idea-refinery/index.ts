@@ -32,6 +32,7 @@ import { Pool } from "postgres";
 import { deliverForIdea as deliverDossier, deliverHandbacks, type JobResult } from "./deliver.ts";
 import { AGE_ONE_HORIZON, AGE_PER_OWNER, ownerSetting, settingBool, settingNumber } from "./settings.ts";
 import { channelRefusal, type MmMember } from "./mm-privacy.ts";
+import { type DoorAnswer, resumeGapDeliveries, runGapResearch, threadSourceLinks } from "./gap.ts";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 const num = (k: string, d: number) => {
@@ -48,9 +49,6 @@ const DB_PASSWORD = env("DB_PASSWORD");
 const PORT = num("PORT", 8080);
 const RESEARCH_URL = env("RESEARCH_URL", "http://openbrain-research:8000").replace(/\/+$/, "");
 const MCP_ACCESS_KEY = env("MCP_ACCESS_KEY");
-// research_jobs.origin is CHECK-constrained to owui|agent|notebook|manual, so we
-// ride the un-attributed `agent` lane and throttle ourselves (below).
-const RESEARCH_ORIGIN = env("RESEARCH_ORIGIN", "agent");
 
 // Mattermost: the brainstorm loop only (dossiers go to the idea's room, rw-idea-privacy). Mattermost runs in the
 // agent-org compose project, published on the host at :8065; an OB container reaches it via host.docker.internal.
@@ -168,34 +166,35 @@ async function ageIdeas(): Promise<number> {
 }
 
 // ── research service client ─────────────────────────────────────────────────────
-class Backpressure extends Error {}
-
-// Brainstorm gap research (IR.4) still submits an ad-hoc job to the research service.
-async function submitResearch(query: string): Promise<string> {
-  const r = await fetch(`${RESEARCH_URL}/research`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-brain-key": MCP_ACCESS_KEY },
-    body: JSON.stringify({ query, origin: RESEARCH_ORIGIN }),
-  });
-  if (r.status === 429) throw new Backpressure("research queue 429");
-  if (!r.ok) throw new Error(`research submit ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
-  const d = await r.json();
-  if (!d.job_id) throw new Error("research submit: no job_id in response");
-  return String(d.job_id);
+// rw-boundary-brainstorm: a brainstorm's gap research goes through the request boundary (POST /research/derived), the
+// refinery's only submit path: it sends the personal item, the boundary forms the public question. A refusal is an
+// answer ({refused}), not an error; no job exists then. Nothing here posts a query to /research.
+const DOOR_TIMEOUT_MS = num("IDEA_DOOR_TIMEOUT_MS", 420_000);
+async function submitDerived(body: Record<string, unknown>): Promise<DoorAnswer> {
+  for (let i = 0; ; i++) {
+    const r = await fetch(`${RESEARCH_URL}/research/derived`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-brain-key": MCP_ACCESS_KEY },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(DOOR_TIMEOUT_MS), // longer than the boundary's worst case (the local model up to ~120 s, then up to 5 link fetches)
+    });
+    if (r.status === 429 && i < BACKPRESSURE_RETRIES) { await sleep(BACKPRESSURE_MS); continue; }
+    // the door answers fixed codes; never echo our own request into a log
+    if (!r.ok) throw new Error(`research derived submit ${r.status}: ${(await r.text().catch(() => "")).slice(0, 120)}`);
+    const d = await r.json();
+    if (d.job_id) return { jobId: String(d.job_id) };
+    if (d.refused) return { refused: String(d.refused) };
+    throw new Error("research derived submit: neither job_id nor refused in the response");
+  }
 }
 
-async function submitWithBackpressure(query: string): Promise<string> {
-  for (let i = 0; ; i++) {
-    try {
-      return await submitResearch(query);
-    } catch (e) {
-      if (e instanceof Backpressure && i < BACKPRESSURE_RETRIES) {
-        await sleep(BACKPRESSURE_MS);
-        continue;
-      }
-      throw e;
-    }
-  }
+async function recordDelivered(d: { job_id: string; ok: boolean }): Promise<void> {
+  const r = await fetch(`${RESEARCH_URL}/research/derived/delivered`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-brain-key": MCP_ACCESS_KEY },
+    body: JSON.stringify({ deliveries: [d] }),
+  });
+  if (!r.ok) throw new Error(`research derived delivered ${r.status}`);
 }
 
 async function jobResult(jobId: string): Promise<{ status: string; result?: JobResult; error?: string }> {
@@ -203,6 +202,31 @@ async function jobResult(jobId: string): Promise<{ status: string; result?: JobR
   if (!r.ok) return { status: "unknown" };
   const j = await r.json();
   return { status: j.status, result: j.result, error: j.error };
+}
+
+// rw-boundary-brainstorm: a brainstorm-gap job's result. GET /research/jobs/:id answers 404 to this key for it (slot 780:
+// a brainstorm run is its owner's alone), so the refinery reads it through the one narrow read the service gives the
+// caller that opened the hand-back (research-service GET /research/derived/result/:id). 404 = not finished yet (or not
+// ours): keep polling until the deadline, as before.
+const gapInFlight = new Set<string>();
+async function derivedResult(jobId: string): Promise<{ status: string; result?: JobResult; error?: string }> {
+  const r = await fetch(`${RESEARCH_URL}/research/derived/result/${jobId}`, { headers: { "x-brain-key": MCP_ACCESS_KEY } });
+  if (!r.ok) { await r.body?.cancel(); return { status: "unknown" }; }
+  const j = await r.json();
+  return { status: j.status, result: j.result ?? undefined, error: j.error };
+}
+
+async function pollDerived(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string }> {
+  const deadline = Date.now() + JOB_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const jr = await derivedResult(jobId);
+      if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
+      if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
+    } catch { /* transient; poll again */ }
+    await sleep(POLL_MS);
+  }
+  return { ok: false, error: "poll timeout" };
 }
 
 async function pollJob(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string }> {
@@ -605,7 +629,7 @@ async function brainstormReply(channelId: string, threadRoot: string, bid: strin
   for (const p of ordered.slice(1)) {
     if (p.type) continue;
     const content = String(p.message ?? "").trim();
-    if (content) turns.push({ role: p.user_id === bid ? "assistant" : "user", content });
+    if (content) turns.push({ role: p.user_id === bid ? "assistant" : "user", content, user_id: String(p.user_id ?? ""), post_id: String(p.id ?? "") });
   }
   const recent = turns.slice(-10);
   // deno-lint-ignore no-explicit-any
@@ -674,25 +698,69 @@ async function brainstormReply(channelId: string, threadRoot: string, bid: strin
   }
 
   // GAP — nothing grounded survived: open research on the specific gap (never answer from memory).
-  const gq = await chatJson([{ role: "system", content: GAP_QUERY_SYSTEM }, { role: "user", content: `IDEA:\n${dossier.slice(0, 1500)}\n\nUSER ASKED:\n${lastUser.content}` }]);
-  const gapQuery = String(gq.gap_query ?? "").trim() || lastUser.content;
-  await privatePost(channelId, `🔎 No grounded claims cover that yet — I won't answer from guesswork. I've started research on:\n> ${gapQuery}\n\nI'll follow up in this thread when it lands, then we can hone it on solid ground.`, threadRoot);
-  gapResearch(channelId, threadRoot, gapQuery).catch((e) => console.error(`gap research failed (${threadRoot.slice(0, 8)}): ${(e as Error).message}`));
+  // rw-boundary-brainstorm: the gap goes through the request boundary, detached (the door may ask the local model; the
+  // research then runs for minutes). No question is built from the raw reply: a gap the model cannot phrase starts no job
+  // and the thread gets one private rephrase message (gap.ts).
+  const ownerSub = (await sqlRows<{ owner_sub: string | null }>(`SELECT owner_sub FROM ideas WHERE thread_root = $1 LIMIT 1`, [threadRoot]).catch(() => []))[0]?.owner_sub ?? null;
+  const links = threadSourceLinks(ordered, bid, String(ordered[0].id));
+  const username = await userName(String(lastUser.user_id));
+  runGapResearch({
+    phrase: async () => {
+      const gq = await chatJson([{ role: "system", content: GAP_QUERY_SYSTEM }, { role: "user", content: `IDEA:
+${dossier.slice(0, 1500)}
+
+USER ASKED:
+${lastUser.content}` }]);
+      return typeof gq.gap_query === "string" ? gq.gap_query : null;
+    },
+    door: submitDerived,
+    poll: pollDerived,
+    onJob: (id, done) => { if (done) gapInFlight.delete(id); else gapInFlight.add(id); },
+    post: (m) => privatePost(channelId, m, threadRoot),
+    delivered: recordDelivered,
+  }, { channelId, threadRoot, postId: String(lastUser.post_id), ownerSub, reply: lastUser.content, username, links })
+    .catch((e) => console.error(`gap research failed (${threadRoot.slice(0, 8)}): ${(e as Error).message}`));
 }
 
-// Detached: run the LOCAL research engine on a gap, then post the synthesis back to the thread.
-// The research curator persists new claims, so subsequent turns in this thread can ground on them.
-async function gapResearch(channelId: string, threadRoot: string, query: string): Promise<void> {
-  const jobId = await submitWithBackpressure(query);
-  const jr = await pollJob(jobId);
-  if (!jr.ok) { await privatePost(channelId, `⚠ Research on that gap didn't complete (${jr.error ?? "unknown"}). Try again or rephrase.`, threadRoot); return; }
-  const synthesis = String(jr.result?.synthesis ?? "").trim() || "_(the research returned no synthesis)_";
-  // deno-lint-ignore no-explicit-any
-  const sources = Array.isArray(jr.result?.cited_sources) ? jr.result!.cited_sources as any[] : [];
-  const srcLines = sources.slice(0, 6).map((s, i) => `${i + 1}. ${String(s.title ?? s.url ?? "source")}${s.url ? ` — ${s.url}` : ""}`);
-  const parts = [`🔬 **Research landed on that gap** — now grounded, so we can keep honing:`, synthesis];
-  if (srcLines.length) parts.push(`**Sources**\n${srcLines.join("\n")}`);
-  await privatePost(channelId, parts.join("\n\n"), threadRoot);
+// rw-boundary-brainstorm: the resume sweep. A gap's delivery lives in a detached promise: a refinery restart, a door call that
+// timed out while the service went on, or a failed delivery record leaves a queued brainstorm-gap hand-back whose job
+// finished and whose thread was never told. Every GAP_RESUME_MS (and once at start) the finished ones of THIS channel are
+// read through the narrow read, posted (through the channel check) and closed delivered / failed (gap.ts resumeGapDeliveries).
+const GAP_RESUME_MS = num("IDEA_GAP_RESUME_MS", 60000);
+let gapResumeChannel = "";
+let gapResumeStarted = false;
+let gapResumeBusy = false;
+const gapUnreadable = new Set<string>();
+async function gapResumeTick(): Promise<void> {
+  if (gapResumeBusy || !gapResumeChannel) return;
+  gapResumeBusy = true;
+  try {
+    const n = await resumeGapDeliveries({
+      channelId: gapResumeChannel,
+      list: () => sqlRows<{ job_id: string; deliver: Record<string, unknown> | null }>(`SELECT job_id::text AS job_id, deliver FROM public.handback_deliverables('brainstorm-gap', 100)`),
+      inFlight: (id) => gapInFlight.has(id),
+      read: async (id) => {
+        if (gapUnreadable.has(id)) return null;
+        const jr = await derivedResult(id);
+        if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
+        if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
+        gapUnreadable.add(id); // not ours (another key's row): do not ask again until a restart
+        return null;
+      },
+      post: (root, m) => privatePost(gapResumeChannel, m, root),
+      delivered: recordDelivered,
+    });
+    if (n) console.log(`gap resume: closed ${n} undelivered brainstorm-gap hand-back(s)`);
+  } catch (e) {
+    console.error(`gap resume failed: ${(e as Error).message}`);
+  } finally { gapResumeBusy = false; }
+}
+function startGapResume(channelId: string): void {
+  gapResumeChannel = channelId;
+  if (gapResumeStarted) return;
+  gapResumeStarted = true;
+  void gapResumeTick();
+  setInterval(() => { void gapResumeTick(); }, Math.max(5000, GAP_RESUME_MS));
 }
 
 /** rw-settings-store: the owner of the idea whose dossier thread this is wants brainstorms (default: yes). */
@@ -716,6 +784,7 @@ async function brainstormLoop(): Promise<void> {
     setTimeout(brainstormLoop, refused ? 600000 : 60000);
     return;
   }
+  startGapResume(channelId);
   console.log(`brainstorm loop live on #${MM_CHANNEL} (LOCAL model ${CHAT_MODEL} @ ${CHAT_API_BASE})`);
   let since = Date.now();
   const seen = new Set<string>();

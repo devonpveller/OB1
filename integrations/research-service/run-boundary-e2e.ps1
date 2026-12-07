@@ -163,6 +163,10 @@ try {
   Check ($script:rc -eq 0) "420 re-run after ob_app_memory exists (the grants)$(if ($script:rc) { ': ' + $o })"
   # rw-research-run-steer (review 2): slot 780's grants go to ob_app_memory only once it exists - re-run it too
   . (Join-Path $dockerDir 'workbench\contract-test\run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
+  # rw-boundary-brainstorm (slot 798): handback_result_visible's grant goes to ob_app_memory only once it exists - run it again too
+  $null = Dk cp (Join-Path $dockerDir 'init-handback-result.sql') "${db}:/tmp/i798.sql"
+  $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f /tmp/i798.sql
+  Check ($script:rc -eq 0) "[798] run again after ob_app_memory exists$(if ($script:rc) { ': ' + $o })"
   $pages = "rwbnd-pages-$rand"
   $o = Dk run -d --name $pages --label $label --network $net --network-alias news.example.org --network-alias blog.example.org -e PORT=8080 `
     $testTag deno run --allow-net --allow-env --allow-read fixtures/boundary-lab-pages.ts
@@ -216,6 +220,34 @@ try {
   foreach ($l in ($o -split "`n") | Where-Object { $_ -match '^PGRST' }) { Write-Host "    $l" }
   Check ($prc -eq 0 -and $o -match 'PGRST summary: 0 slot-420 object') 'TF2: through PostgREST (anon = service_role) every slot-420 function and table is refused'
 
+  Write-Host '[4c] slot-798 drill (rw-boundary-brainstorm): init, check, revert, revert again, init, init again - twice, byte-identical'
+  $null = Dk cp (Join-Path $dockerDir 'revert-handback-result.sql') "${db}:/tmp/r798.sql"
+  $null = Dk cp (Join-Path $dockerDir 'check-handback-result.sql') "${db}:/tmp/c798.sql"
+  $fnSql = "SELECT coalesce((SELECT md5(concat_ws('|', pg_get_functiondef(p.oid), p.proacl::text, obj_description(p.oid, 'pg_proc'))) FROM pg_proc p WHERE p.oid = to_regprocedure('public.handback_result_visible(uuid,text)')), 'absent')"
+  $othersSql = "SELECT md5(string_agg(p.proname || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, ''), ',' ORDER BY p.proname)) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'handback%' AND p.proname <> 'handback_result_visible'"
+  function F798 { return ((Dk exec $db psql -U postgres -d openbrain -X -A -t -c $fnSql) | Out-String).Trim() }
+  function O798 { return ((Dk exec $db psql -U postgres -d openbrain -X -A -t -c $othersSql) | Out-String).Trim() }
+  function Run798([string]$f) { $null = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f $f; return $script:rc }
+  $fn0 = F798; $ot0 = O798
+  Check ($fn0 -ne 'absent' -and $fn0.Length -eq 32) "798: in place after the re-run (definition + ACL + comment md5 $fn0)"
+  $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -A -t -f /tmp/c798.sql
+  Check ($script:rc -eq 0 -and $o -match 'check 798: ok') "798 check: SECURITY DEFINER boolean, search_path pinned, executable by ob_app_memory only$(if ($script:rc) { ': ' + $o })"
+  for ($round = 1; $round -le 2; $round++) {
+    $r1 = Run798 '/tmp/r798.sql'; $gone = F798; $r2 = Run798 '/tmp/r798.sql'
+    Check ($r1 -eq 0 -and $r2 -eq 0 -and $gone -eq 'absent') "798 round ${round}: revert runs, the function is gone, revert again changes nothing"
+    Check ((O798) -eq $ot0) "798 round ${round}: the revert touched no other hand-back function (md5 of the others unchanged)"
+    $i1 = Run798 '/tmp/i798.sql'; $back = F798; $i2 = Run798 '/tmp/i798.sql'
+    Check ($i1 -eq 0 -and $i2 -eq 0 -and $back -eq $fn0 -and (F798) -eq $fn0) "798 round ${round}: init restores it BYTE-IDENTICAL ($back = $fn0), a second init changes nothing"
+    $o = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -A -t -f /tmp/c798.sql
+    Check ($script:rc -eq 0 -and $o -match 'check 798: ok') "798 round ${round}: the check passes after init"
+  }
+  # nobody else can call it: a role that is not ob_app_memory, and PostgREST's anonymous role, are refused
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rwb798_other') THEN CREATE ROLE rwb798_other NOLOGIN; END IF; END `$`$; GRANT USAGE ON SCHEMA public TO rwb798_other"
+  $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -c "SET ROLE rwb798_other; SELECT public.handback_result_visible(gen_random_uuid(), 'x')"
+  Check ($o -match 'permission denied') '798: a role other than ob_app_memory is refused (42501)'
+  $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -c "SET ROLE service_role; SELECT public.handback_result_visible(gen_random_uuid(), 'x')"
+  Check ($o -match 'permission denied') "798: service_role (PostgREST's anonymous role) is refused"
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -c "REVOKE USAGE ON SCHEMA public FROM rwb798_other; DROP ROLE IF EXISTS rwb798_other"
   Write-Host '[5] slot-420 drill: revert, revert again, init, init again, revert, revert again, init'
   $f420 = Join-Path $dockerDir 'init-request-boundary.sql'; $r420 = Join-Path $dockerDir 'revert-request-boundary.sql'
   $chk = Join-Path $rs 'fixtures\boundary-drill-check.sql'
@@ -316,7 +348,15 @@ try {
     'docker/workbench/src/contracts/cleanup_scope_integration_test.ts',
     # rwr-idea-capture-api (landed on development with OB1 b81eedd): the ideas integration test reads the hand-back
     # through slot 580's owner-scoped idea_handback_* functions and asserts one row as the lab's superuser
-    'docker/workbench/src/ideas/ideas_integration_test.ts')
+    'docker/workbench/src/ideas/ideas_integration_test.ts',
+    # rw-boundary-brainstorm: the narrow read of a finished brainstorm-gap job (boundary.ts derivedResultVisible) - its unit test, and the
+    # refinery+service lab (tests and a lab runner: they read the hand-back as the lab's superuser, no application path)
+    'integrations/research-service/boundary-result.test.ts', 'integrations/openbrain-idea-refinery/lab/refinery-gap.lab.ts',
+    'integrations/openbrain-idea-refinery/lab/run-refinery-gap-lab.ps1',
+    # rw-boundary-brainstorm (slot 798): the one-job visibility function, its revert and its check
+    'docker/init-handback-result.sql', 'docker/revert-handback-result.sql', 'docker/check-handback-result.sql',
+    # rw-boundary-brainstorm: the refinery's gap module (it lists handback_deliverables for the resume sweep), its test, and the mutant list that anchors on it
+    'integrations/openbrain-idea-refinery/gap.ts', 'integrations/openbrain-idea-refinery/gap.test.ts', 'integrations/openbrain-idea-refinery/mutants.gap.json')
   $names = @(Get-ChildItem -Path $ob1 -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git|archive)\\' -and $_.Length -lt 5MB } |
     Where-Object { Select-String -Path $_.FullName -Pattern 'research_handbacks|handback_(open|pending|claim|deliverables|delivered|owned|deliver)' -Quiet } |
     ForEach-Object { $_.FullName.Substring($ob1.Length + 1).Replace('\', '/') })

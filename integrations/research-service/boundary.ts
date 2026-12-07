@@ -420,6 +420,20 @@ export function parseDeliveries(body: unknown): { deliveries: Delivery[] } | { e
   return { deliveries: out };
 }
 
+/** rw-boundary-brainstorm: the brainstorm's finished gap result, readable ONLY by the caller that opened it. Slot 780
+ *  (run_private_to_other) makes a brainstorm hand-back's run read as a missing id (404) for every viewer but its owner,
+ *  and the refinery - a service key, no on-behalf-of - is not the owner; so it cannot poll GET /research/jobs/:id. This
+ *  is the one narrow read it gets instead, decided for EXACTLY ONE job by slot 798's handback_result_visible: the job is
+ *  finished, and a queued 'brainstorm-gap' hand-back names it whose deliver.caller (stamped by the door from the key,
+ *  never the caller's word) is exactly this caller. No list and no cap (the first version scanned handback_deliverables,
+ *  oldest first, 500 at most, and starved every newer job once 500 rows were orphaned). Anyone else, any other purpose, a
+ *  running job, a delivered one: false (the route answers 404, byte for byte a missing id). */
+export async function derivedResultVisible(c: Q, jobId: string, caller: string): Promise<boolean> {
+  if (!UUID.test(jobId) || !String(caller ?? "").trim()) return false;
+  const r = await c.queryObject<{ v: boolean | null }>(`SELECT public.handback_result_visible($1::uuid, $2) AS v`, [jobId, caller]);
+  return r.rows[0]?.v === true;
+}
+
 /** The delivery on the private hand-back (slot 460's SECURITY DEFINER handback_deliver: the caller that opened it
  *  only, a queued row only, the two ids only). True when a hand-back took it. */
 export async function recordDelivery(c: Q, d: Delivery, caller: string): Promise<boolean> {

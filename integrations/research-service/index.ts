@@ -32,7 +32,7 @@ import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
-import { type BoundaryDeps, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
+import { type BoundaryDeps, derivedResultVisible, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
 import { approveIdeaQuestion, drainIdeaHandbacks } from "./boundary-ideas.ts";
 import { runCeilings } from "./depth.ts";
@@ -1590,6 +1590,26 @@ Deno.serve({ port: PORT }, async (req) => {
       return Response.json({ error: "delivery_failed", delivered }, { status: 500 });
     } finally { c.release(); }
     return Response.json({ delivered }, { status: 200 });
+  }
+
+  // rw-boundary-brainstorm: the finished result of a brainstorm-gap job, for the caller that opened it (boundary.ts
+  // derivedResultVisible: purpose brainstorm-gap, hand-back still queued, deliver.caller = this caller). Every other
+  // reader - another key, another purpose, a running or delivered job, a stranger's id - gets the missing-id 404.
+  // The body is the shared allow-list view (status, synthesis, sources, claims): a derived question is public.
+  const resultMatch = url.pathname.match(/^\/research\/derived\/result\/([0-9a-f-]{36})$/i);
+  if (req.method === "GET" && resultMatch) {
+    const caller = callerOf(req, url);
+    if (!caller) return Response.json({ error: "unauthorized" }, { status: 401 });
+    const c = await pool.connect();
+    try {
+      if (!(await derivedResultVisible(c, resultMatch[1], caller.name))) return Response.json({ error: "not found" }, { status: 404 });
+      const row = (await c.queryObject<Record<string, unknown>>(`SELECT id, status, result FROM research_jobs WHERE id = $1::uuid`, [resultMatch[1]])).rows[0];
+      if (!row) return Response.json({ error: "not found" }, { status: 404 });
+      return Response.json(sharedJobView(row));
+    } catch (e) {
+      console.error(`[boundary] reading a derived result failed (${(e as { fields?: { code?: string } }).fields?.code ?? (e as Error).name})`);
+      return Response.json({ error: "result_failed" }, { status: 500 });
+    } finally { c.release(); }
   }
 
   // rw-boundary-ideas (plan 09 D7): the OWNER approves an (edited) question for their idea that the boundary could not
