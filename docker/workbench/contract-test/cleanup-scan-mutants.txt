@@ -42,7 +42,7 @@ lab-owner-literal	src/contracts/repo/suggestions.ts	[who.sub, d.kind, d.key, d.s
 lab-list-no-owner	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()} AND $1::text IS NOT NULL`;	integration K5, K7 (another person's rows and totals)
 lab-get-no-owner	src/contracts/repo/suggestions.ts	WHERE x.id::text = $3 AND x.owner_sub = $1 AND x.state = 'open'	WHERE x.id::text = $3 AND $1::text IS NOT NULL AND x.state = 'open'	integration K5 (another person's suggestion by id)
 lab-no-dismiss-filter	src/contracts/repo/suggestions.ts	let w = `x.owner_sub = $1 AND x.state = 'open' AND ${NOT_DISMISSED} AND ${liveSql()}`;	let w = `x.owner_sub = $1 AND x.state = 'open' AND $1::text IS NOT NULL AND ${liveSql()}`;	integration K7 (a dismissed suggestion stays in the list)
-lab-dedupe-none	src/contracts/repo/suggestions.ts	ON CONFLICT (owner_sub, kind, key) WHERE state IN ('open', 'watching')	ON CONFLICT DO NOTHING	integration K1 (the dead link never opens), K6
+lab-dedupe-none	src/contracts/repo/suggestions.ts	[who.sub, d.kind, d.key, d.state,	[who.sub, d.kind, d.key + crypto.randomUUID(), d.state,	integration K1 (the dead link never opens), K6
 lab-user-only-off	src/middleware/identity.ts	cleanup\/(dismissals|suggestions|scan)|	cleanup\/dismissals|	integration K9 (a service key can scan)
 lab-night-always	src/contracts/scan_job.ts	return inWindow(now, w) && nightOf(now, w) !== lastNight;	return nightOf(now, w) !== lastNight;	integration K6 (the out-of-window workbench scans)
 # attempt 2: the three kills the tester found invalid are rewritten (a \n for the newline, a valid SQL replacement), and one lab mutant per guard that no case caught
