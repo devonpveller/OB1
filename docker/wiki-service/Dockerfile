@@ -1,17 +1,23 @@
+# git is NOT pinned (rw-wiki-git-maint-cause lifts the rw-wiki-git-pin stopgap).
+# git 2.54's detached auto-maintenance ran overlapping, unlocked geometric
+# repacks that lost objects; the vault now never auto-maintains and the service
+# runs maintenance itself in the foreground once per compile
+# (lib/vault-maintenance.mjs). The image gate below runs that module's tests
+# against THIS image's git, so a git that breaks the fix fails the build.
 FROM node:22-alpine
 
 # git: D16 local commit-per-compile of the wiki volume.
 # openssh-client: optional private-remote push (deploy key over SSH).
 # tzdata: so TZ=America/New_York resolves (Alpine has no zone data by
 # default) - the service's log times and commit dates read as local time.
-RUN apk add --no-cache git openssh-client tzdata
+RUN apk add --no-cache git openssh-client tzdata && git --version
 
 WORKDIR /app
 COPY wiki-service.mjs ./
 COPY lib ./lib
 # Build gate: the planner/sweep consistency invariant (lib/entity-links.mjs)
 # is unit-tested at image build — a regression cannot ship silently.
-RUN node --test ./lib/entity-links.test.mjs ./lib/drain-supervisor.test.mjs ./lib/outage-notify.test.mjs ./lib/vault-gitignore.test.mjs ./lib/staged-sweep.test.mjs ./lib/compile-commit.test.mjs ./lib/pull-rebase.test.mjs
+RUN node --test ./lib/entity-links.test.mjs ./lib/drain-supervisor.test.mjs ./lib/outage-notify.test.mjs ./lib/vault-gitignore.test.mjs ./lib/staged-sweep.test.mjs ./lib/compile-commit.test.mjs ./lib/pull-rebase.test.mjs ./lib/vault-maintenance.test.mjs
 
 # generate-wiki.mjs is bind-mounted read-only at /recipes (compose).
 # The wiki volume mounts at /wiki (content + .git live there).
