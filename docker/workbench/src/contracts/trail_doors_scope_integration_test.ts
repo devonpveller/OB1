@@ -514,8 +514,11 @@ T("TM read-time only: no read rewrote a stored 'severed' event - B's refs are st
 });
 
 // ============================== DS: the knowledge-read doors say what the cleanup doors say ==============================
+// V7 integration: since rw-hidden-source-reads (V6, repo/knowledge.ts search) a caller WITHOUT seeHidden gets no hit for a source with a committed
+// retraction (suppressed or unlinked) and no leaf page of it. These cases are about the lifecycle a hit READS (derived unlinked vs stored), so they
+// ask the search as the one reader who sees hidden sources (seeHidden: true, the admin door); the V6 rule itself is pinned by "DS V6 ..." below.
 const SEARCH = (w: World, c: Caller, tag: string, extra: Record<string, unknown> = {}) =>
-  kn.search(w.db, { q: `doors scope ${tag}`, kinds: ["source", "page"], refinery_id: null, limit: 25, evidenceOnly: false, filter: null, owner: c.who.sub, claimOwner: c.claimOwner, who: c.who, ...extra } as any);
+  kn.search(w.db, { q: `doors scope ${tag}`, kinds: ["source", "page"], refinery_id: null, limit: 25, evidenceOnly: false, filter: null, owner: c.who.sub, claimOwner: c.claimOwner, who: c.who, seeHidden: true, ...extra } as any);
 const hitsOf = async (w: World, c: Caller, k: string, extra: Record<string, unknown> = {}) => {
   const p = pl(k, w), r = await SEARCH(w, c, CASES[k].tag, extra);
   return { source: r.results.filter((h: any) => h.kind === "source" && h.id === p.S), page: r.results.filter((h: any) => h.kind === "page" && h.id === `content/source/${p.S}`) };
@@ -613,7 +616,7 @@ T("DS no caller argument = the stored state (a backward-compatible signature): s
   const p = pl("one");
   assertEquals((await kn.sourceStates(W1!.db, [p.S], [urlFor("one")])).by_id[p.S].lifecycle, "suppressed");
   assertEquals((await kn.sourceStates(W1!.db, [p.S], [urlFor("one")])).by_url[urlFor("one")].lifecycle, "suppressed");
-  const r = await kn.search(W1!.db, { q: `doors scope ${CASES.one.tag}`, kinds: ["source"], refinery_id: null, limit: 5, evidenceOnly: false, filter: null });
+  const r = await kn.search(W1!.db, { q: `doors scope ${CASES.one.tag}`, kinds: ["source"], refinery_id: null, limit: 5, evidenceOnly: false, filter: null, seeHidden: true });
   assertEquals(r.results.filter((h: any) => h.id === p.S).map((h: any) => h.lifecycle), ["suppressed"]);
 });
 
@@ -701,6 +704,19 @@ for (const c of NON_OWNERS) {
   });
 }
 
+T("DS V6 a caller who does not see hidden sources gets no hit for a hidden source or its leaf page (the null world and this one agree); with seeHidden the hit reads the caller's own lifecycle", async () => {
+  for (const c of [...NON_OWNERS, BCALL]) {
+    for (const k of ["one", "3kind", "lead"]) {
+      const h1 = await hitsOf(W1!, c, k, { seeHidden: false }), h2 = await hitsOf(W2!, c, k, { seeHidden: false });
+      assertEquals([h1.source.length, h1.page.length], [0, 0], `${c.name} ${k}: no hit without seeHidden`);
+      assertEquals(norm(h1), norm(h2), `${c.name} ${k}: the null world answers the same`);
+    }
+  }
+  // the admin reading: the hit exists and says what the caller's own world says (unlinked for a caller whose scoped blocking is 0)
+  const h = await hitsOf(W1!, NON_OWNERS[0], "one", { seeHidden: true });
+  assertEquals([h.source.length, h.page.length], [1, 1], "with seeHidden the hit and the leaf page are there");
+});
+
 // ============================== HT: the HTTP doors ==============================
 const HTTP_CALLS = { A: [A, "header"], B: [B, "header"], SVC: ["", "service"] } as const;
 async function http(w: World, who: "A" | "B" | "SVC", method: string, path: string, body?: unknown) {
@@ -734,7 +750,8 @@ T("HT the HTTP doors answer A and a service caller as the null workbench does: s
       const h1 = await http(W1!, who, "GET", `${C}/search?q=${q}&kinds=source,page`), h2 = await http(W2!, who, "GET", `${C}/search?q=${q}&kinds=source,page`);
       assertEquals(h1.status, 200, h1.text);
       const mine = (j: any, S: string) => j.results.filter((h: any) => h.id === S || h.id === `content/source/${S}`);
-      assertEquals(mine(h1.json, p.S).map((h: any) => h.lifecycle), ["unlinked", "unlinked"], `${who} ${k}: search`);
+      // V7 integration: V6 (search, no seeHidden): a hidden source and its leaf page are no hit for a non-admin, so there is nothing to derive
+      assertEquals(mine(h1.json, p.S), [], `${who} ${k}: search (V6: a hidden source is no hit for a caller who does not see hidden sources)`);
       assertEquals(norm(mine(h1.json, p.S)), norm(mine(h2.json, n.S)), `${who} ${k}: search hits`);
       const t1 = await http(W1!, who, "GET", `${C}/timeline?source_id=${p.S}&limit=100`), t2 = await http(W2!, who, "GET", `${C}/timeline?source_id=${n.S}&limit=100`);
       assertEquals(t1.status, 200, t1.text);
