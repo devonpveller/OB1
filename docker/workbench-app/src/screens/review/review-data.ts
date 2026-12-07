@@ -68,8 +68,8 @@ export function changeOf(d: any): Change {
   return { ...s, partsList, overlapWith, canMerge: d.merge.can_merge === true, blockers: d.merge.blockers.filter((b: unknown) => typeof b === "string"), citesToPlace: num(d.merge.cites_to_place) ?? 0 };
 }
 
-export async function readChanges(path: string): Promise<Listing> {
-  const { data } = await api<any>("GET", `/workbench/documents/changes?path=${encodeURIComponent(path)}&state=all&limit=${LIST_LIMIT}`);
+export async function readChanges(path: string, state: "all" | "open" = "all"): Promise<Listing> {
+  const { data } = await api<any>("GET", `/workbench/documents/changes?path=${encodeURIComponent(path)}&state=${state}&limit=${LIST_LIMIT}`);
   if (!isObj(data) || !Array.isArray(data.changes) || !isObj(data.counts)) throw new Error(UNEXPECTED);
   const c = data.counts;
   return { counts: { open: num(c.open) ?? 0, merged: num(c.merged) ?? 0, discarded: num(c.discarded) ?? 0 }, changes: data.changes.map(summaryOf) };

@@ -14,11 +14,13 @@ import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createVersionsFake } from "../e2e/versions-fake.mjs";
+import { createChangesFake } from "../e2e/changes-fake.mjs";
 
 configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const vers = createVersionsFake({ docs, now: () => NOW });
+const chg = createChangesFake({ docs, vers, now: () => NOW });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
 let failVersions = false;
@@ -26,6 +28,7 @@ let failRestore = false;
 let holdRestore: Promise<void> | null = null;
 let holdPutAnswer: Promise<void> | null = null; // a PUT of the file is applied, then its answer is held back
 let holdFileGet: Promise<void> | null = null;    // GET of the file waits (the restored text is read late)
+let lostSnapshot = false;                          // the snapshot request never answers
 let lostRestoreAnswer = false;                    // the restore is applied, its answer is lost
 let failFileGet = false;                           // GET of the file answers 500 (the restored text cannot be read)
 const CPU = "documents/k-a/Hardware/cpu.md";
@@ -51,10 +54,13 @@ function stub() {
     if (path === "/workbench/settings") return j({ settings: [] });
     if (failVersions && path === "/workbench/documents/versions") return j({ error: "internal" }, 500);
     if (failRestore && path === "/workbench/documents/restore-version") return j({ error: "internal" }, 500);
+    if (lostSnapshot && path === "/workbench/documents/snapshot") await new Promise(() => {});
     const w0 = who; // the person the request was sent as, even when the answer is held back
     if (holdRestore && path === "/workbench/documents/restore-version") await holdRestore;
     if (holdFileGet && path === "/workbench/documents/file" && method === "GET") await holdFileGet;
     if (failFileGet && path === "/workbench/documents/file" && method === "GET") return j({ error: "internal" }, 500);
+    const cg = chg.handle(w0, method, u);
+    if (cg) return j(cg.body, cg.status);
     const v = vers.handle(w0, method, u, body ?? {});
     if (lostRestoreAnswer && path === "/workbench/documents/restore-version") await new Promise(() => {}); // applied on the server, answer never arrives
     if (v) return j(v.body, v.status);
@@ -94,7 +100,7 @@ const restorePosts = () => bodies.filter((b) => b.method === "POST" && b.url ===
 const snapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/workbench/documents/snapshot");
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null; holdPutAnswer = null; holdFileGet = null; lostRestoreAnswer = false; failFileGet = false; timing.writeMs = 30000;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); vers.reset(); chg.reset(); who = "alice"; failVersions = false; failRestore = false; holdRestore = null; holdPutAnswer = null; holdFileGet = null; lostRestoreAnswer = false; lostSnapshot = false; failFileGet = false; timing.writeMs = 30000;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -447,12 +453,16 @@ describe("guards the attempt-1 mutants slipped through", () => {
 });
 
 describe("proposed changes", () => {
-  it("the list waits for the changes back end: no section, no request, no number on the tab until it exists", async () => {
+  // rwr-history-changes replaced the pin "no request, no section" knowingly: the list is read and shown now (test/history-changes.test.tsx
+  // holds the acceptance cases). What stays pinned here: with none planted the tab says so, and it reads only the existing list route.
+  it("the tab reads the open changes through the existing list route only, and with none it says so (no number on the tab)", async () => {
     plantThree();
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
-    expect(screen.queryByTestId("hist-changes")).toBeNull();
-    expect(bodies.some((b) => /documents\/changes|document_changes/.test(b.url))).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("chg-empty")).toBeTruthy());
+    const asked = bodies.filter((b) => /documents\/changes|document_changes/.test(b.url));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((b) => b.method === "GET" && b.url.startsWith("/workbench/documents/changes?"))).toBe(true);
     expect(screen.queryByTestId("dbadge-history")).toBeNull();
   });
 });
@@ -889,5 +899,85 @@ describe("FU-c a restore applied on the server whose answer never arrives", () =
     await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 5000 });
     await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-LOST-ANSWER"), { timeout: 8000 });
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
+  }, 30000);
+});
+
+describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure stays visible; a late answer says the restore may have happened", () => {
+  it("a refused restore's message is still shown after typing in the box makes the question be read again", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    failRestore = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/));
+    const reads = bodies.filter((b) => b.url.startsWith("/workbench/documents/compare")).length;
+    type(V3 + "\nTYPED-F1");
+    // the effect-driven re-read runs (a new comparison is read) and the message is still there
+    await waitFor(() => expect(bodies.filter((b) => b.url.startsWith("/workbench/documents/compare")).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
+    expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/);
+  }, 30000);
+  it("a restore that does not answer in time toasts that it may have happened and that the newer text is saved on top of it", async () => {
+    timing.writeMs = 400;
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    lostRestoreAnswer = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    type(V3 + "\nTYPED-F1-LATE");
+    await waitFor(() => expect(toasts()).toMatch(/restore may have happened.*saved on top of it/i), { timeout: 5000 });
+    expect(screen.getByTestId("hist-err").textContent).toMatch(/saved next/);
+  }, 30000);
+});
+
+describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () => {
+  it("Case 10 (R-2): a snapshot that does not answer in time never says a restore may have happened", async () => {
+    timing.writeMs = 400;
+    plantThree();
+    await openDoc();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    lostSnapshot = true;
+    fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA slow snapshot" } });
+    fireEvent.click(screen.getByTestId("hist-snap-add"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 5000 });
+    await sleep(300);
+    expect(toasts()).not.toMatch(/restore/i);
+    expect(restorePosts().length).toBe(0);
+  }, 30000);
+  const lateRestore = async (sameAfter: number, adopt: () => Promise<"replaced">) => {
+    timing.writeMs = 400;
+    plantThree();
+    let calls = 0;
+    const ifSamePerson = async <T,>(f: () => Promise<T> | T) => (++calls <= sameAfter ? { ran: true as const, value: await f() } : { ran: false as const });
+    render(<ToastProvider><HistoryTab subject="u-alice" {...tabProps} ifSamePerson={ifSamePerson} adopt={adopt} /></ToastProvider>);
+    await openQuestion(1);
+    lostRestoreAnswer = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(restorePosts().length).toBe(1));
+    await sleep(1500); // past the 400 ms deadline and the handlers
+  };
+  it("Case 11 (R-3, F-3): a late restore answer for a person who is no longer on the page toasts nothing and does not read the document", async () => {
+    const adopt = vi.fn(async () => "replaced" as const);
+    await lateRestore(1, adopt);           // the write frame's own check passes; every later check says the person changed
+    expect(toasts()).not.toMatch(/restore may have happened/i);
+    expect(adopt).not.toHaveBeenCalled();
+  }, 30000);
+  it("Case 11 control: the same late answer for the same person toasts once and reads the document once", async () => {
+    const adopt = vi.fn(async () => "replaced" as const);
+    await lateRestore(99, adopt);
+    expect(toasts()).toMatch(/restore may have happened/i);
+    expect(adopt).toHaveBeenCalledTimes(1);
+  }, 30000);
+  it("Case 12 (R-5): a refused restore's message is gone when its question is cancelled", async () => {
+    plantThree();
+    await openDoc();
+    await openQuestion(1);
+    failRestore = true;
+    fireEvent.click(screen.getByTestId("hist-restore-ok"));
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/));
+    fireEvent.click(screen.getByTestId("hist-restore-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("hist-preview")).toBeNull());
+    expect(screen.queryByTestId("hist-err")).toBeNull();
   }, 30000);
 });

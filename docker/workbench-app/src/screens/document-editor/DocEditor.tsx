@@ -33,6 +33,7 @@ import { locatePassage, rememberPlace, startOfSelection } from "./coverage-data"
 import { CoverageTab, useCoverage } from "./CoverageTab";
 import { TopicsTab } from "./TopicsTab";
 import { HistoryTab } from "./HistoryTab";
+import { useChanges } from "./changes-data";
 import { SourceDrawer, type DrawerTarget } from "./SourceDrawer";
 
 type Load = { s: "loading" } | { s: "gone" } | { s: "failed" } | { s: "ready"; doc: Loaded };
@@ -119,6 +120,8 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   // rwr-doc-coverage: the Coverage tab's state lives here so its number shows on the tab while another tab is open
   const covCtx = { path, subject, selection, locate: (t: string, nth?: number, id?: string) => locatePassage(view.current, t, nth, id), startOfSelection: () => startOfSelection(view.current), remember: (id: string, pos: number) => rememberPlace(view.current, id, pos) };
   const cov = useCoverage(covCtx);
+  // rwr-history-changes: the open changes live here so their number shows on the History tab while another tab is open
+  const changes = useChanges(path, subject);
 
   // ── the saving machine ──
   const doSave = useCallback(async (commit: boolean): Promise<boolean> => {
@@ -450,7 +453,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open }} />
+        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} /> }} badges={{ coverage: cov.open, history: changes.count }} />
       </div>
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>

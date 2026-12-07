@@ -90,7 +90,39 @@ ok(JSON.stringify(await rows()) === JSON.stringify(["ver-3", "ver-2", "ver-1"]),
 ok(/current/.test(await text("[data-testid=ver-3]")) && /Edited/.test(await text("[data-testid=ver-3]")) && /Created/.test(await text("[data-testid=ver-1]")), "v3 is current and edited; v1 is created");
 ok((await text("[data-testid=ver-2]")).includes("a snapshot name with one long unbroken word"), "the snapshot name is on v2");
 ok(!(await has("select, datalist, [role=listbox], [role=combobox]")), "no select, datalist or listbox on the page");
-ok(!(await has("[data-testid=hist-changes]")) && !/documents\/changes/.test(JSON.stringify((await stub("/__log")).map((x) => x.url))), "no proposed-changes section and no request for one (that back end is not built)");
+// rwr-history-changes: the proposed changes (planted: 3 open of alice's on this document, one merged, one discarded; bob has one on his own)
+ok(await until(`/3 proposed changes/.test(document.querySelector('[data-testid=chg-total]')?.textContent||'')`), "the tab says '3 proposed changes'");
+ok(await text("[data-testid=dbadge-history]") === "3", "the History tab carries the number 3");
+const chgRows = await ev(`[...document.querySelectorAll('[data-testid=chg-row]')].map(r=>r.textContent)`);
+ok(chgRows.length === 3 && !chgRows.some((t) => /already merged|already discarded/.test(t)), `exactly the three open changes are listed (${chgRows.length}), no merged or discarded one`);
+ok(chgRows.some((t) => /tighten the intro/.test(t) && /Chat/.test(t) && /based on v1/.test(t) && /re-checked against v3/.test(t)), "the change written against v1 shows 're-checked against v3'");
+ok(chgRows.filter((t) => /re-checked/.test(t)).length === 1, "the two on the current version show no flag");
+const hrefs = await ev(`[...document.querySelectorAll('[data-testid=chg-link]')].map(a=>a.getAttribute('href'))`);
+ok(hrefs.length === 3 && hrefs.every((h) => h.startsWith(H(CPU) + "/review?change=") && /change=[123]$/.test(h)), `each row links to Review by the document's address and its place: ${hrefs}`);
+const pageText = await ev(`document.body.innerHTML + '|' + document.title + '|' + location.href`);
+ok(!/c0000000-|k-a|cpu\.md|u-alice/.test(pageText.replace(/<script[\s\S]*?<\/script>/g, "")), "no change id, owner, folder or path is on the page, in an attribute or in the address");
+const store = await ev(`Promise.all([indexedDB.databases?indexedDB.databases():[], self.caches?caches.keys():[]]).then(([d,c])=>JSON.stringify([Object.keys(localStorage).map(k=>[k,localStorage.getItem(k)]), Object.keys(sessionStorage), d, c]))`);
+ok(!store.includes("PRIVATE-CHANGE-MARKER-8123"), "no change title in localStorage, sessionStorage, IndexedDB or the cache API");
+ok(!/search|shared/.test(JSON.stringify((await stub("/__log")).map((x) => x.url))), "no search or shared-row request was made");
+ok(!(await overflowing()).length, "nothing overflows inside main with the list shown at this width");
+await viewport(400, 900);
+ok(!(await overflowing()).length, "at 400 px nothing overflows inside main with the changes list shown (a long unbroken title)");
+await axeBoth("History tab with the proposed changes at 400px");
+await viewport(1440, 900);
+// bob, on his own document: his own change, never alice's; and on alice's document: nothing at all
+await setMode("bob");
+ok(await openHist(BRAVO) && await until(`/1 proposed change/.test(document.querySelector('[data-testid=chg-total]')?.textContent||'')`), "bob sees his own one change on his own document");
+ok(!(await ev(`document.body.innerHTML`)).includes("ALPHA"), "bob's page has nothing of alice's");
+await go(H(CPU));
+ok(await until(`!!document.querySelector('[data-testid=doc-gone]')`), "alice's document, opened by bob, is the missing-document page");
+const gone = await ev(`document.body.innerText`);
+ok(!/proposed change|ALPHA|re-checked/.test(gone) && !gone.includes("PRIVATE-CHANGE-MARKER"), "bob's page names no change, count or flag of alice's");
+const asBob = await asApp(`/workbench/documents/changes?path=${encodeURIComponent(CPU)}&state=open&limit=200`);
+const asBobNone = await asApp(`/workbench/documents/changes?path=${encodeURIComponent("documents/k-b/none.md")}&state=open&limit=200`);
+ok(asBob.status === 404 && asBob.status === asBobNone.status && asBob.body === asBobNone.body, "the route answers bob for alice's document with the same bytes as for a missing one");
+await setMode("alice");
+await stub("/__reset", "POST");
+ok(await openHist(), "alice's document opens on History again after the reset");
 
 // ---- 2. restore: the first press writes nothing
 const before = (await writesOf((u) => u.startsWith("/workbench/documents/"))).length;

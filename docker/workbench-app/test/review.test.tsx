@@ -578,6 +578,21 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     atNumber("0");   // not a number of a change: the list
     await waitFor(() => expect(screen.getByTestId("rev-list")).toBeTruthy());
   });
+  it("?change=<n> on a document that is not listed shows the document sentence and asks for no changes (the guard holds on this door too)", async () => {
+    plantChange();
+    resolveUnlisted = true;
+    atNumber("1");
+    await waitFor(() => expect(screen.getByTestId("rev-gone").textContent).toBe("There is no such document."));
+    expect(bodies.some((b) => /documents\/changes/.test(b.url))).toBe(false);
+  });
+  it("?change=<n> asks for the open changes only (state=open), not every state", async () => {
+    plantChange({ title: "ALPHA one" });
+    atNumber("1");
+    await ready();
+    const asked = bodies.filter((b) => /documents\/changes\?/.test(b.url)).map((b) => b.url);
+    expect(asked.length).toBeGreaterThan(0);
+    for (const u of asked) expect(u).toMatch(/state=open/);
+  });
   it("?change=<n> works the same for the person's own change only", async () => {
     plantChange({ title: "ALPHA mine" });
     who = "bob";

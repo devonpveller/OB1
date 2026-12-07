@@ -64,7 +64,7 @@ function ChangeByNumber({ docRef, n, subject }: { docRef: string; n: number; sub
         const st = await resolveRef(docRef);
         if (!on) return;
         if (!st.listed) { setS({ k: "gone", text: NOT_FOUND }); return; }
-        const open = (await readChanges(st.path)).changes.filter((c) => c.state === "open"); // newest first
+        const open = (await readChanges(st.path, "open")).changes.filter((c) => c.state === "open"); // newest first (state=open: closed ones cannot push an open one past the cap)
         if (!on) return;
         const hit = open[open.length - n];
         setS(hit ? { k: "ready", id: hit.id } : { k: "gone", text: NO_CHANGE });

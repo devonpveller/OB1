@@ -56,5 +56,6 @@ e2e
 !e2e/export-fake.mjs
 !e2e/export-fake.d.mts
 # the shared fake proposed-changes back end is used by the vitest suite too (test/review.test.tsx)
+# the shared fake proposed-changes list route is used by the vitest suite too (test/history-changes.test.tsx, test/history.test.tsx)
 !e2e/changes-fake.mjs
 !e2e/changes-fake.d.mts

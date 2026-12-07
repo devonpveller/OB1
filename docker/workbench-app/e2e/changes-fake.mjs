@@ -67,16 +67,39 @@ function apply(text, same, parts) {
   return { text: out.join(""), unfit: [], applied: parts.length };
 }
 
-export function createChangesFake({ docs, now = () => Date.now() }) {
+// `vers` (optional, rwr-history-changes): the versions fake (versions-fake.mjs); with it a change's base version and its re-checked-against
+// version are the document's current version as that route reports it (the History tab's tests), without it the document's own version count.
+export function createChangesFake({ docs, vers = null, now = () => Date.now() }) {
   let changes = [];
   let n = 0;
   const reset = () => { changes = []; n = 0; };
   const nid = (k) => `c${k}000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
   const stamp = () => new Date(now() + n).toISOString();
+  const currentVersion = (person, path, d) => {
+    if (!vers) return versionCount(d) || null;
+    const r = vers.handle(person, "GET", `/workbench/documents/versions?path=${encodeURIComponent(path)}&limit=1`);
+    return r && r.status === 200 ? r.body.current_version : null;
+  };
 
   // plant({ owner: "alice", path, title, origin_kind, origin_ref, origin_class, parts: [{ start, old: [..], neu: [..] }] }): the parts are
   // line hunks against the file as it is now (start = 0-based line of the first replaced line, or the line an insertion goes before)
-  function plant(o) {
+  // The History tab's form (rwr-history-changes): plant(person, { path, title, kind, ref, cls, state, parts: <a count> }) answers the new id; the
+  // change has that many undecided one-line parts and is written against the document and its current version as they are NOW.
+  function plant(o, h) {
+    if (typeof o === "string") {
+      const who = PEOPLE[o];
+      const d = docs.db().docs.get(h.path);
+      if (!d || d.owner !== who.sub) throw new Error("plant: not that person's document");
+      const state = h.state ?? "open";
+      const c = plant1({ owner: o, path: h.path, title: h.title, origin_kind: h.kind ?? "chat", origin_ref: h.ref ?? "", origin_class: h.cls ?? "local",
+        parts: Array.from({ length: h.parts ?? 1 }, (_, i) => ({ start: i, old: [], neu: [] })) });
+      c.state = state;
+      if (state !== "open") c.closed_at = c.created_at;
+      return c.id;
+    }
+    return plant1(o);
+  }
+  function plant1(o) {
     const who = PEOPLE[o.owner];
     const d = docs.db().docs.get(o.path);
     const text = fileText(d);
@@ -84,7 +107,7 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
     const id = nid("c");
     const c = {
       id, owner: who.sub, path: o.path, title: o.title, origin_kind: o.origin_kind ?? "refine", origin_ref: o.origin_ref ?? "", origin_class: o.origin_class ?? "local",
-      state: "open", base_version: versionCount(d) || null, base_hash: sha256(text), created_at: stamp(), closed_at: null, merged_version: null,
+      person: o.owner, state: "open", base_version: currentVersion(o.owner, o.path, d), base_hash: sha256(text), created_at: stamp(), closed_at: null, merged_version: null,
       parts: o.parts.map((p, i) => ({
         id: nid("d"), idx: i, base_start: p.start, old: p.old.map(term), neu: p.neu.map(term),
         before: lines.slice(Math.max(0, p.start - 3), p.start), after: lines.slice(p.start + p.old.length, p.start + p.old.length + 3),
@@ -137,7 +160,7 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
     const moved = c.state === "open" && sha256(fileText(d)) !== c.base_hash;
     return {
       id: c.id, path: c.path, title: c.title, origin: { kind: c.origin_kind, ref: c.origin_ref, class: c.origin_class }, state: c.state, base_version: c.base_version,
-      re_checked_against: moved ? versionCount(d) : null, document_moved_on: moved, parts: counts(c.parts), overlaps: overlapsOf(c).length,
+      re_checked_against: moved ? currentVersion(c.person, c.path, d) : null, document_moved_on: moved, parts: counts(c.parts), overlaps: overlapsOf(c).length,
       created_at: c.created_at, closed_at: c.closed_at, merged_version: c.merged_version,
     };
   };
@@ -254,5 +277,6 @@ export function createChangesFake({ docs, now = () => Date.now() }) {
     c.state = "merged"; c.closed_at = stamp(); c.merged_version = versionCount(d);
     return { status: 200, body: { version: c.merged_version, applied: res.applied, cites_to_place: 0, cites_queued: 0, change: full(c) } };
   }
-  return { handle, reset, plant, all: () => changes };
+  const setState = (id, state) => { const c = changes.find((x) => x.id === id); if (c) c.state = state; };
+  return { handle, reset, plant, setState, all: () => changes, rows: () => changes.map((c) => ({ ...c })) };
 }
