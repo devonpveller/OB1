@@ -514,7 +514,7 @@
     "edits": [
       {
         "file": "contracts/repo/knowledge.ts",
-        "find": "}, isHiddenLifecycle(r.lifecycle), seeHidden, [\"kind\", \"id\", \"page_class\"",
+        "find": "}, isHiddenLifecycle(derived.has(leafSourceOf(r.slug)?.toLowerCase() ?? \"\") ? \"unlinked\" : r.lifecycle), seeHidden, [\"kind\", \"id\", \"page_class\"",
         "replace": "}, false, seeHidden, [\"kind\", \"id\", \"page_class\""
       }
     ]
@@ -754,8 +754,8 @@
     "edits": [
       {
         "file": "contracts/repo/cleanup.ts",
-        "find": "confidence: !seeHidden || r.confidence === null ? null : Number(r.confidence),",
-        "replace": "confidence: r.confidence === null ? null : Number(r.confidence),"
+        "find": "confidence: !seeHidden || r.confidence === null ? null : maskHistoricConfidence(Number(r.confidence), r.score_version),",
+        "replace": "confidence: r.confidence === null ? null : maskHistoricConfidence(Number(r.confidence), r.score_version),"
       }
     ]
   },
@@ -941,6 +941,16 @@
         "file": "contracts/logic/hidden.ts",
         "find": "OR (length(${NORM(`${alias}.claim_text`)}) >= 1900",
         "replace": "OR (FALSE AND length(${NORM(`${alias}.claim_text`)}) >= 1900"
+      }
+    ]
+  },
+  {
+    "name": "X10 trail-score: the cleanup row's historic confidence mask is dropped (an admin reads a pre-fix figure)",
+    "edits": [
+      {
+        "file": "contracts/repo/cleanup.ts",
+        "find": "null : maskHistoricConfidence(Number(r.confidence), r.score_version), score_version: r.score_version",
+        "replace": "null : Number(r.confidence), score_version: r.score_version"
       }
     ]
   }

@@ -1252,6 +1252,23 @@ t("D2 scores: a tombstone's fingerprint and confidence, a reopen candidate's con
   }
 });
 
+// V7 integration (landing fix 4): the cleanup row's confidence passes TWO rules: a non-admin reads none (D2, above) and nobody reads a figure under a label
+// other than the shared-claims one (rw-trail-score-shared maskHistoricConfidence). The second is visible only to the one reader who sees confidences.
+t("D2 historic: an admin reads a reopen candidate's confidence under the v2 label and null under any other (maskHistoricConfidence on the cleanup row)", async () => {
+  const adm = CALLERS[6];
+  const cand = async () => (await ask(adm, "GET", `${C}/cleanup/reopen-candidates?limit=500`)).json.candidates.find((x: any) => x.tombstone.id === ERA.tomb);
+  try {
+    await sql(`UPDATE public.source_tombstones SET confidence = 0.4333, score_version = 'claim-confidence-mean-v2' WHERE id = $1`, [ERA.tomb]);
+    assertEquals(Math.round((await cand()).tombstone.confidence * 10000), 4333, "under the v2 label the admin reads the figure");
+    await sql(`UPDATE public.source_tombstones SET score_version = 'claim-confidence-mean-v1' WHERE id = $1`, [ERA.tomb]);
+    const h = await cand();
+    assert(h, "the tombstone is still a candidate (its reason does not reopen by the bar)");
+    assertEquals(h.tombstone.confidence, null, "under the pre-fix label the figure reads null, for the admin too");
+  } finally {
+    await sql(`UPDATE public.source_tombstones SET confidence = 0.42, score_version = 'claim-confidence-mean-v2' WHERE id = $1`, [ERA.tomb]);
+  }
+});
+
 // ── D4 (operator 2026-12-02): sign-in off, the single-user default may restore (the 400-A4 rule); its reads stay masked ──
 t("D4 single-user: the default identity (sign-in off) restores a hidden shared source, and still reads it reduced; another user does not", async () => {
   const DEF = mkPlan("HDEF");
