@@ -8,7 +8,7 @@ import type { MetadataFilter } from "../logic/scope.ts";
 import { OWN_QUERY } from "./sessions.ts";
 import type { Who } from "../../sessions/repo.ts";
 import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER } from "../../documents/ownership.ts";
-import { derivedUnlinked } from "./derived_unlinked.ts";
+import { type Caller, derivedUnlinked, type DerivedUnlinked, maskSevered } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTrailContext } from "../logic/hidden.ts";
@@ -23,6 +23,19 @@ export const LIFECYCLE_OF = (id: string) => `COALESCE(
 // a source (or report) leaf page: content/source/<uuid>
 const LEAF_RX = `'^content/source/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'`;
 const LEAF_ID = (slug: string) => `substr(${slug}, 16)::uuid`;
+
+// rw-trail-doors-scope: the ONE way a read door here turns the stored 'suppressed' into what the caller's own view says
+// (repo/derived_unlinked.ts: a suppressed source held only by other users' private work reads 'unlinked' to a caller whose scoped
+// blocking is 0). Of `ids` only the uuids are asked, in ONE query for any number; no caller (`who` absent: an internal or legacy read)
+// = nothing derived, the stored state as before. Nothing is written.
+async function derivedFor(db: Db, who: Caller | undefined, claimOwner: string | null, ids: Iterable<string | null | undefined>): Promise<Map<string, DerivedUnlinked>> {
+  const want = [...new Set([...ids].filter((x): x is string => typeof x === "string" && UUIDRX.test(x)).map((x) => x.toLowerCase()))];
+  if (!who || !want.length) return new Map();
+  return await derivedUnlinked(db, who, claimOwner, want);
+}
+// the source a page slug is the leaf page of (content/source/<uuid>), else null
+const leafSourceOf = (slug: string): string | null => (LEAF_SLUG.test(slug) ? slug.slice("content/source/".length) : null);
+const LEAF_SLUG = /^content\/source\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 const STATEMENT_TIMEOUT_MS = 3000;
 
@@ -40,7 +53,9 @@ const PAGE_STATE = `CASE WHEN EXISTS (SELECT 1 FROM public.page_compile_marks m
 
 // rw-hidden-source-reads: `seeHidden` (logic/hidden.ts seesHiddenSources) - a non-admin reads the leaf page of a hidden or erased
 // source by its id only (no title); default false = fail closed
-export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null, seeHidden = false) {
+// rw-trail-doors-scope: `who` - the caller, for the lifecycle a source's leaf page reads (absent = the stored state)
+export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null, seeHidden = false,
+  who?: Caller) {
   if (f) return { root: slug, depth, truncated: false, nodes: [], links: [] };
   const rows = await bounded(db, (t) =>
     t.query<{ slug: string; title: string; page_class: string; links: unknown; d: number; state: string; lifecycle: string | null; contested: boolean }>(
@@ -71,6 +86,8 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
       [slug, depth, limit, classes, viewer, seeHidden],
     )
   );
+  // a source's leaf page carries its source's lifecycle: the caller's own view of it (rw-trail-doors-scope)
+  const derived = await derivedFor(db, who, viewer, rows.filter((r) => r.lifecycle === "suppressed").map((r) => leafSourceOf(r.slug)));
   const present = new Set(rows.map((r) => r.slug));
   const seen = new Set<string>();
   const links: { source: string; target: string }[] = [];
@@ -86,8 +103,8 @@ export async function neighbours(db: Db, slug: string, depth: number, limit: num
     nodes: rows.map((r) => reduceIfHidden({
       kind: "page", id: r.slug, title: r.title || r.slug.split("/").pop() || r.slug,
       page_class: r.page_class, state: r.state, distance: Number(r.d),
-      lifecycle: r.lifecycle ?? null, contested: !!r.contested,
-    }, isHiddenLifecycle(r.lifecycle), seeHidden, ["kind", "id", "page_class", "state", "distance", "lifecycle"], { title: r.slug.split("/").pop() || r.slug, contested: false })),
+      lifecycle: derived.has(leafSourceOf(r.slug)?.toLowerCase() ?? "") ? "unlinked" : r.lifecycle ?? null, contested: !!r.contested,
+    }, isHiddenLifecycle(derived.has(leafSourceOf(r.slug)?.toLowerCase() ?? "") ? "unlinked" : r.lifecycle), seeHidden, ["kind", "id", "page_class", "state", "distance", "lifecycle"], { title: r.slug.split("/").pop() || r.slug, contested: false })),
   };
 }
 
@@ -303,6 +320,8 @@ export interface SearchQuery {
   viewer?: string | null;
   /** rw-hidden-source-reads: the caller is an admin; false = a hidden or erased source is never a hit (its title and text are not searched) */
   seeHidden?: boolean;
+  /** rw-trail-doors-scope: the caller, for the lifecycle a source hit (and a source's leaf page) reads: absent = the stored state */
+  who?: Caller;
 }
 
 type BaseHit = { kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; page_class: string | null };
@@ -430,6 +449,15 @@ export async function search(db: Db, s: SearchQuery) {
     // out of scope whatever their own metadata says (rw-p0-contract2 attempt 2).
     if (s.refinery_id && !s.evidenceOnly && !s.filter) hits.push(...await searchHeld(db, s.q, s.refinery_id, s.limit, mf));
   }
+  // rw-trail-doors-scope: a suppressed source held only by other users' private work reads 'unlinked' to this caller, as on the cleanup doors
+  // (the source hit's state and lifecycle, and the lifecycle of the source's leaf page); evidenceOnly already kept only the active ones
+  const derived = await derivedFor(db, s.who, "claimOwner" in s ? s.claimOwner ?? null : null,
+    hits.filter((h) => h.lifecycle === "suppressed").map((h) => (h.kind === "source" ? h.id : leafSourceOf(h.id))));
+  for (const h of hits) {
+    if (h.lifecycle !== "suppressed" || !derived.has(((h.kind === "source" ? h.id : leafSourceOf(h.id)) ?? "").toLowerCase())) continue;
+    h.lifecycle = "unlinked";
+    if (h.kind === "source") h.state = "unlinked";
+  }
   return { query: s.q, kinds: s.kinds, scope: { refinery_id: s.refinery_id }, count: hits.length, results: await enrich(db, hits, s) };
 }
 
@@ -471,7 +499,7 @@ async function searchHeld(db: Db, q: string, refineryId: string, limit: number, 
 export async function timeline(db: Db, from: string | null, to: string | null, sourceId: string | null, limit: number, f: MetadataFilter, who: Who = { sub: "", key: "" },
   claimOwner: string | null = null, seeHidden = false) { // rw-private-claim-d2: the D2 subject for claim_created; $5 stays the session subject
   if (f) return { from, to, events: [] };
-  const events = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
+  const stored = await db.query<{ at: string; kind: string; ref: string; summary: string; sid: string | null; lifecycle: string | null }>(
     `SELECT e.*, CASE WHEN e.sid IS NOT NULL THEN ${LIFECYCLE_OF("e.sid")} END AS lifecycle FROM (
        SELECT r.edited_at AS at, 'source_revision' AS kind, r.source_id::text || '@' || r.revision AS ref,
               'revision ' || r.revision || ' by ' || r.edited_by AS summary, r.source_id AS sid
@@ -493,16 +521,30 @@ export async function timeline(db: Db, from: string | null, to: string | null, s
      ORDER BY e.at DESC LIMIT $4`,
     [from, to, sourceId, limit, who.sub, who.actor ?? who.sub, claimOwner, who.key, seeHidden], // V6 integration: $8 is the run-owner key (V5 run-steer), seeHidden is $9
   );
+  // rw-trail-doors-scope: a source held only by other users' private work reads 'unlinked' to this caller, and the read-time 'unlinked' trail
+  // event the trail door shows (repo/derived_unlinked.ts) sits in the timeline too - at the time of the event the null world's settle came
+  // with, after the stored events of the same time (the synthetic events are appended and a stable sort keeps ties in that order)
+  const derived = await derivedFor(db, who.sub ? who as Caller : undefined, claimOwner, stored.filter((e) => e.sid && e.lifecycle === "suppressed").map((e) => e.sid));
+  // from/to are decided by POSTGRES, the same timestamptz comparison the stored rows above get (not by a JS Date: 'epoch', 'infinity' and
+  // microsecond bounds are valid timestamptz and would not agree), on the derived event's own full-precision time (at_json)
+  const ids = [...derived.keys()];
+  const inRange = new Set(ids.length ? (await db.query<{ id: string }>(
+    `SELECT u.id FROM unnest($1::text[], $2::text[]) AS u(id, at)
+      WHERE ($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ($4::timestamptz IS NULL OR u.at::timestamptz <= $4::timestamptz)`,
+    [ids, ids.map((i) => derived.get(i)!.at_json), from, to])).map((r) => r.id) : []);
+  const events = [...stored, ...[...derived].filter(([id]) => inRange.has(id)).map(([id, d]) => (
+    { at: d.at as unknown as string, kind: "trail", ref: id, summary: "unlinked", sid: id, lifecycle: "unlinked" }))];
+  events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {
     from, to,
-    events: events.map((e) => ({
+    events: events.slice(0, Math.max(limit, 0)).map((e) => ({
       // rw-hidden-source-reads: a revision event of a hidden or erased source carries its revision number and editor: an admin's. The event stays
       // (count, order, kind, time); its ref is the source id and its summary the kind.
       ...reduceIfHidden({
         at: e.at, kind: e.kind, ref: e.ref, summary: e.summary, source_id: e.sid ?? null,
-        // an event about a source names its state now; a source with neither a row nor a tombstone reads erased
-        lifecycle: e.sid ? e.lifecycle ?? "erased" : null,
-      }, e.kind === "source_revision" && !!e.sid && isHiddenLifecycle(e.lifecycle ?? "erased"), seeHidden, ["at", "kind", "source_id", "lifecycle"],
+        // an event about a source names its state now (the caller's own view of it: rw-trail-doors-scope); a source with neither a row nor a tombstone reads erased
+        lifecycle: e.sid ? (derived.has(e.sid) ? "unlinked" : e.lifecycle ?? "erased") : null,
+      }, e.kind === "source_revision" && !!e.sid && isHiddenLifecycle(derived.has(e.sid) ? "unlinked" : e.lifecycle ?? "erased"), seeHidden, ["at", "kind", "source_id", "lifecycle"],
       { ref: e.sid, summary: "revision" }),
     })),
   };
@@ -550,20 +592,25 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   // masked on this read (null). Read-time only; the stored events are not rewritten.
   const sids = rows.filter((r) => r.kind === "reopen_attempt").map((r) => String(r.context?.session_id ?? ""));
   const hidden = await hiddenSessionIds(db, who, sids);
-  const masked = (r: (typeof rows)[number]) =>
+  const reopenMasked = (r: (typeof rows)[number]) =>
     r.kind === "reopen_attempt" && hidden.has(String(r.context?.session_id ?? "")) ? { ...r, context: { ...r.context, session_id: null } } : r;
+  // rw-trail-doors-scope: a 'severed' event written by another person's own cleanup names that person's ref (a session id, a document
+  // path, a claim edge, a report, a lead) in its detail: the same per-kind predicates as the cleanup doors (FOREIGN_CONNECTION) mask it here
+  const severedAt = rows.flatMap((r, i) => (r.kind === "severed" ? [i] : []));
+  const severed = await maskSevered(db, who, claimOwner, severedAt.map((i) => rows[i]));
+  const shown = rows.map((r, i) => (r.kind === "severed" ? severed[severedAt.indexOf(i)] : reopenMasked(r)));
   // R2 (repo/derived_unlinked.ts): a source held only by other users' private work reads unlinked to this caller on every door - its entries'
   // state and lifecycle, and ONE read-time 'unlinked' entry placed right after the event the null world's settle came with
   const derived = await derivedUnlinked(db, who, claimOwner, [...new Set(rows.filter((r) => r.source_id).map((r) => String(r.source_id)))]);
-  const seen = (r: (typeof rows)[number]) => {
+  const seen = (r: (typeof rows)[number], i: number) => {
     const d = derived.get(String(r.source_id));
-    return d ? { ...masked(r), state: r.state === "suppressed" ? "unlinked" : r.state, lifecycle: "unlinked" } : { ...masked(r), lifecycle: r.lifecycle ?? "erased" };
+    return d ? { ...keptRows[i], state: r.state === "suppressed" ? "unlinked" : r.state, lifecycle: "unlinked" } : { ...keptRows[i], lifecycle: r.lifecycle ?? "erased" };
   };
   // rw-claim-actas-trail (F2): a severed event's claim ids are kept only when visible to the D2 subject (fail closed), on top of
-  // the T7 masking and derived lifecycle above
-  const kept = await keptTrailClaims(db, rows.flatMap((r) => claimIdsOf(r.context)), claimOwner);
-  const keptRows = rows.map((r) => ({ ...r, context: withKeptClaims(r.context, kept) }));
-  const entries: any[] = keptRows.map((r) => ({ ...seen(r), counts_as_evidence: false }));
+  // the T7 masking and derived lifecycle above. V7 integration: runs on rw-trail-doors-scope's maskSevered output (`shown`), never on raw rows
+  const kept = await keptTrailClaims(db, shown.flatMap((r) => claimIdsOf(r.context)), claimOwner);
+  const keptRows = shown.map((r) => ({ ...r, context: withKeptClaims(r.context, kept) }));
+  const entries: any[] = rows.map((r, i) => ({ ...seen(r, i), counts_as_evidence: false }));
   // The null world's 'unlinked' event is the NEWEST stored event of its source (written by the settle after the event it follows), so among
   // entries of the same time it comes AFTER them all (the sources-row 'suppressed' entry and the event rows ahead of it). The synthetic
   // entries are appended after the rows and a STABLE sort by time (newest first) keeps every tie in that order.
@@ -581,7 +628,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
       return reduceIfHidden({ ...e, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
         ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceTrailContext(e.kind, e.context) });
     }),
-    leads: await leads(db, sourceId, limit, who, seeHidden),
+    leads: await leads(db, sourceId, limit, who, seeHidden, claimOwner),
   };
 }
 
@@ -627,7 +674,7 @@ const NUM = (e: string) => `CASE WHEN jsonb_typeof(${e}) = 'number' THEN (${e} #
 // events of research sessions (every judged hit). Each branch is bounded by the limit on its own; a job another
 // user owns is skipped where it is read (FOREIGN_JOB); an entry whose job row is gone is skipped (fail closed).
 // Scoped to a source: entries about it (its id, or its URL's key) and the leads it was found via.
-export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, seeHidden = false) {
+export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, seeHidden = false, claimOwner: string | null = null) {
   const admin = adminSeesOwnerless(who);
   const notForeign = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
       WHERE j.id = ${jobCol} AND NOT (${FOREIGN_JOB("j", "$3", "$4", admin)} OR ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")})))`;
@@ -673,11 +720,13 @@ export async function leads(db: Db, sourceId: string | null, limit: number, who:
       [sourceId, limit, who.sub, who.key],
     )
   );
+  // rw-trail-doors-scope: the lead's source reads the caller's own lifecycle
+  const derived = await derivedFor(db, who.sub ? who as Caller : undefined, claimOwner, rows.filter((r) => r.lifecycle === "suppressed").map((r) => r.source_id));
   return rows.map((r) => ({
     id: r.id, origin: r.origin, stage: r.stage,
     url: !seeHidden && (r.url_hidden || (r.source_id && (r.lifecycle === null || isHiddenLifecycle(r.lifecycle)))) ? "" : r.url,
     source_id: r.source_id ?? null,
-    lifecycle: r.source_id ? r.lifecycle ?? "erased" : null,
+    lifecycle: r.source_id ? (derived.has(r.source_id.toLowerCase()) ? "unlinked" : r.lifecycle ?? "erased") : null,
     found_via: r.found_via ?? null, path: Array.isArray(r.path) ? r.path : [],
     score: r.score === null || r.score === undefined ? null : Number(r.score),
     floor: r.floor === null || r.floor === undefined ? null : Number(r.floor),
@@ -691,7 +740,9 @@ const UUIDRX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // research-workbench P8a-1 (D5): the lifecycle state of a batch of sources by id and by URL - shared knowledge
 // only (sources rows and tombstones). A held source, another user's anything, an unknown id or URL: absent.
-export async function sourceStates(db: Db, ids: string[], urls: string[], seeHidden = false) {
+// `who` (rw-trail-doors-scope, optional - a backward-compatible argument): the caller; a suppressed source held only by other users' private
+// work reads 'unlinked' to a caller whose scoped blocking is 0, by id and by URL alike. Absent = the stored state, as before.
+export async function sourceStates(db: Db, ids: string[], urls: string[], seeHidden = false, who?: Caller, claimOwner: string | null = null) {
   const okIds = [...new Set(ids.filter((x) => typeof x === "string" && UUIDRX.test(x)).map((x) => x.toLowerCase()))].slice(0, 200);
   const okUrls = [...new Set(urls.filter((x) => typeof x === "string" && x.length > 0 && x.length < 4096))].slice(0, 200);
   if (!okIds.length && !okUrls.length) return { by_id: {}, by_url: {} };
@@ -718,11 +769,12 @@ export async function sourceStates(db: Db, ids: string[], urls: string[], seeHid
           ORDER BY s.created_at LIMIT 1) s`,
     [okIds, okUrls],
   );
+  const derived = await derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === "suppressed").map((r) => r.id));
   const by_id: Record<string, { id: string; url: string | null; lifecycle: string; tombstone_id: string | null }> = {};
   const by_url: Record<string, { id: string; url: string | null; lifecycle: string; tombstone_id: string | null }> = {};
   for (const r of rows) {
     // rw-hidden-source-reads: a hidden or erased source's link is an admin's to read (the state stays)
-    const v = { id: r.id, url: !seeHidden && isHiddenLifecycle(r.lifecycle) ? null : r.url ?? null, lifecycle: r.lifecycle, tombstone_id: r.tombstone_id ?? null };
+    const v = { id: r.id, url: !seeHidden && isHiddenLifecycle(r.lifecycle) ? null : r.url ?? null, lifecycle: derived.has(r.id) ? "unlinked" : r.lifecycle, tombstone_id: r.tombstone_id ?? null };
     if (r.by === "id") by_id[r.q] = v;
     // a live row wins over a tombstone of the same URL (a lifted, readmitted URL)
     else if (!by_url[r.q] || by_url[r.q].lifecycle === "erased") by_url[r.q] = v;

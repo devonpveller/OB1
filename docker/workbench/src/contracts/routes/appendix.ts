@@ -157,7 +157,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const depth = Math.min(5, Math.max(1, Number(q.depth ?? 2) || 2));
       return send(c, Neighbours, await kn.neighbours(deps.db, q.id.replace(/^\/+|\/+$/g, ""), depth,
-        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c), seesHiddenSources(await identityOf(c))));
+        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c), seesHiddenSources(await identityOf(c)), await identityOf(c)));
     } catch (e) {
       return fail(c, e);
     }
@@ -206,13 +206,14 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
     try {
       const q = c.req.valid("query");
       // rw-p2b-workspace: a refinery's held sources are its owner's - another user's refinery scopes nothing
-      const owner = (await identityOf(c)).sub;
+      const who = await identityOf(c);
+      const owner = who.sub;
       const refinery = q.refinery_id && await requireIdea(deps.db, q.refinery_id, owner).then(() => q.refinery_id, () => null);
       // rwr-picker round 3: a search answer can hold the caller's own held sources (and, later, own thoughts); the
       // browser must not keep it in its HTTP cache (the URL is the same for whoever signs in next)
       const res = send(c, Search, await kn.search(deps.db, {
         q: q.q.trim(), kinds: parseList(q.kinds), refinery_id: refinery || null, limit: parseLimit(q.limit, 25, 50),
-        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner, claimOwner: claimOwner(c), seeHidden: seesHiddenSources(await identityOf(c)),
+        evidenceOnly: parseFlag(q.evidence_only), filter: parseMetadataFilter(q.metadata_filter), owner, claimOwner: claimOwner(c), seeHidden: seesHiddenSources(await identityOf(c)), who,
       }));
       if (res.status < 300) res.headers.set("Cache-Control", "no-store, private");
       return res;
@@ -263,14 +264,16 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
     method: "post", path: `${PREFIX}/source-states`, operationId: "sourceStates", tags: T,
     summary: "sourceStates(ids[], urls[]) - the lifecycle state of up to 200 sources by id and by URL (shared knowledge only)",
     description: "A sources row or a tombstone (erased). A held source, an unknown id or URL is absent from the answer - " +
-      "never a hint. Under metadata_filter nothing is answered (sources outside the filter are not found; fail closed).",
+      "never a hint. Under metadata_filter nothing is answered (sources outside the filter are not found; fail closed). " +
+      "The state is the caller's own view (rw-trail-doors-scope): a suppressed source that only other users' private work still holds reads " +
+      "'unlinked' to a caller whose own connections to it are none, as the cleanup doors say; the request is unchanged.",
     request: { body: body(SourceStatesRequest, EX.sourceStatesRequest), query: z.object({ metadata_filter: metadataFilter }) },
     responses: { 200: json(SourceStates, EX.sourceStates, "states by id and by URL"), ...errors },
   }), async (c) => {
     try {
       if (parseMetadataFilter(c.req.valid("query").metadata_filter)) return send(c, SourceStates, { by_id: {}, by_url: {} });
       const b = c.req.valid("json");
-      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? [], seesHiddenSources(await identityOf(c))));
+      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? [], seesHiddenSources(await identityOf(c)), await identityOf(c), claimOwner(c)));
     } catch (e) {
       return fail(c, e);
     }

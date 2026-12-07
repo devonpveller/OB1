@@ -1,0 +1,255 @@
+[
+ {
+  "name": "M1",
+  "what": "trail masking applied to report_session events only",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "    if (foreign.has(i)) return { ...e, context",
+    "replace": "    if (foreign.has(i) && d.kind === \"report_session\") return { ...e, context"
+   }
+  ]
+ },
+ {
+  "name": "M2",
+  "what": "masked events keep their claims[] and pages[] (only the ref is masked)",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "{ ...e.context, kind: null, ref: null, claims: [], pages: [] }",
+    "replace": "{ ...e.context, kind: null, ref: null }"
+   }
+  ]
+ },
+ {
+  "name": "M3",
+  "what": "source-states derived for ids but not for URLs",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "lifecycle: derived.has(r.id) ? \"unlinked\" : r.lifecycle, tombstone_id",
+    "replace": "lifecycle: r.by === \"id\" && derived.has(r.id) ? \"unlinked\" : r.lifecycle, tombstone_id"
+   }
+  ]
+ },
+ {
+  "name": "M4",
+  "what": "search derives the source hit but leaves the leaf page stored",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "if (h.lifecycle !== \"suppressed\" || !derived.has(((h.kind === \"source\" ? h.id : leafSourceOf(h.id)) ?? \"\").toLowerCase())) continue;",
+    "replace": "if (h.lifecycle !== \"suppressed\" || !derived.has(((h.kind === \"source\" ? h.id : null) ?? \"\").toLowerCase())) continue;"
+   }
+  ]
+ },
+ {
+  "name": "M5",
+  "what": "derived applied to every caller (a caller whose scoped blocking is above 0 included)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "  return await derivedUnlinked(db, who, claimOwner, want);",
+    "replace": "  return new Map(want.map((i): [string, DerivedUnlinked] => [i, { at: new Date(0), at_json: \"\", anchor_id: null, dependenceRow: null as never }]));"
+   }
+  ]
+ },
+ {
+  "name": "M6",
+  "what": "the owner masked from its own severed events",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "[who.sub, who.key, claimOwner, detail.map((_d, i) => i),",
+    "replace": "[who.sub + \"~\", who.key + \"~\", claimOwner, detail.map((_d, i) => i),"
+   }
+  ]
+ },
+ {
+  "name": "M7",
+  "what": "the timeline has no read-time 'unlinked' event",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(() => false)"
+   }
+  ]
+ },
+ {
+  "name": "M8",
+  "what": "the timeline's event lifecycle left stored",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "lifecycle: e.sid ? (derived.has(e.sid) ? \"unlinked\" : e.lifecycle ?? \"erased\") : null,",
+    "replace": "lifecycle: e.sid ? e.lifecycle ?? \"erased\" : null,"
+   }
+  ]
+ },
+ {
+  "name": "M9",
+  "what": "neighbours' leaf-page lifecycle left stored",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "lifecycle: derived.has(leafSourceOf(r.slug)?.toLowerCase() ?? \"\") ? \"unlinked\" : r.lifecycle ?? null, contested",
+    "replace": "lifecycle: r.lifecycle ?? null, contested"
+   }
+  ]
+ },
+ {
+  "name": "M10",
+  "what": "the trail's lead entries' lifecycle left stored",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "lifecycle: r.source_id ? (derived.has(r.source_id.toLowerCase()) ? \"unlinked\" : r.lifecycle ?? \"erased\") : null,",
+    "replace": "lifecycle: r.source_id ? r.lifecycle ?? \"erased\" : null,"
+   }
+  ]
+ },
+ {
+  "name": "M11",
+  "what": "source-states loses its 200-id cap",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".map((x) => x.toLowerCase()))].slice(0, 200);",
+    "replace": ".map((x) => x.toLowerCase()))];"
+   }
+  ]
+ },
+ {
+  "name": "M12",
+  "what": "GET trail does not mask the severed events at all",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "const severed = await maskSevered(db, who, claimOwner, severedAt.map((i) => rows[i]));",
+    "replace": "const severed = severedAt.map((i) => rows[i]);"
+   }
+  ]
+ },
+ {
+  "name": "M13",
+  "what": "a kept severed event keeps the claims and pages the caller may not read",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "return keepClaims.length === claims.length && keepPages.length === pages.length ? e :",
+    "replace": "return true ? e :"
+   }
+  ]
+ },
+ {
+  "name": "M14",
+  "what": "source-states derives for a caller with no D2 subject (the owner's own private claim edge is not seen)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\").map((r) => r.id))",
+    "replace": "derivedFor(db, who, null, rows.filter((r) => r.lifecycle === \"suppressed\").map((r) => r.id))"
+   }
+  ]
+ },
+ {
+  "name": "M15",
+  "what": "search derives for the caller but evidenceOnly lets a derived unlinked through (treated as active)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "hits.push(...(s.evidenceOnly ? rows.filter((r) => r.lifecycle === \"active\") : rows));",
+    "replace": "hits.push(...(s.evidenceOnly ? rows.filter((r) => r.lifecycle !== \"erased\") : rows));"
+   }
+  ]
+ },
+ {
+  "name": "M16",
+  "what": "source-states derives only for rows looked up by id (a URL-only lookup reads the stored state)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\").map((r) => r.id))",
+    "replace": "derivedFor(db, who, claimOwner, rows.filter((r) => r.lifecycle === \"suppressed\" && r.by === \"id\").map((r) => r.id))"
+   }
+  ]
+ },
+ {
+  "name": "M17",
+  "what": "the timeline's read-time 'unlinked' event ignores from/to",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "WHERE ($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ($4::timestamptz IS NULL OR u.at::timestamptz <= $4::timestamptz)",
+    "replace": "WHERE true"
+   }
+  ]
+ },
+ {
+  "name": "M18",
+  "what": "the timeline's synthetic event is matched to source_id case-sensitively (the attempt-1 defect)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(([id]) => inRange.has(id) && (!sourceId || id === sourceId))"
+   }
+  ]
+ },
+ {
+  "name": "M19",
+  "what": "a masked severed event leaves detail.kind visible",
+  "edits": [
+   {
+    "file": "contracts/repo/derived_unlinked.ts",
+    "find": "{ ...e.context, kind: null, ref: null, claims: [], pages: [] }",
+    "replace": "{ ...e.context, ref: null, claims: [], pages: [] }"
+   }
+  ]
+ },
+ {
+  "name": "M20",
+  "what": "the timeline's read-time event ignores from",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "($3::timestamptz IS NULL OR u.at::timestamptz >= $3::timestamptz) AND ",
+    "replace": "($3::timestamptz IS NULL OR true) AND "
+   }
+  ]
+ },
+ {
+  "name": "M21",
+  "what": "the timeline's read-time event is compared at millisecond precision (JS Date semantics)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "[ids, ids.map((i) => derived.get(i)!.at_json), from, to]",
+    "replace": "[ids, ids.map((i) => derived.get(i)!.at.toISOString()), from, to]"
+   }
+  ]
+ },
+ {
+  "name": "M22",
+  "what": "the timeline's read-time event is decided by a JS Date comparison of from/to (the attempt-2 defect)",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": ".filter(([id]) => inRange.has(id))",
+    "replace": ".filter(([, d]) => (!from || d.at >= new Date(from)) && (!to || d.at <= new Date(to)))"
+   }
+  ]
+ },
+ {
+  "name": "M23",
+  "what": "source-states' URL list is not capped",
+  "edits": [
+   {
+    "file": "contracts/repo/knowledge.ts",
+    "find": "x.length > 0 && x.length < 4096))].slice(0, 200);",
+    "replace": "x.length > 0 && x.length < 4096))];"
+   }
+  ]
+ }
+]
