@@ -11,7 +11,7 @@ import { navigate } from "../src/lib/router";
 import { resetState } from "../src/lib/state";
 import { titles } from "../src/lib/recent";
 import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
-import { createLibraryFake, SRC_PRIVATE_A, PRIVATE_MARKER } from "../e2e/library-fake.mjs";
+import { createLibraryFake, SRC, SRC_PRIVATE_A, PRIVATE_MARKER } from "../e2e/library-fake.mjs";
 import { createRunsFake } from "../e2e/runs-fake.mjs";
 import { createPrivateFake, PRIV_MARK, BOB_MARK, PRIV_CLAIM_MIXED, PRIV_CLAIM_PRIVATE, PRIV_JOBS, PRIV_POD, SHARED_GROUNDING, CLAIM_ID, JOB_ID } from "../e2e/private-fake.mjs";
 import { snippetParts, readAll, PAGE, type Page } from "../src/screens/library/private-data";
@@ -277,6 +277,45 @@ describe("what a private row offers", () => {
     expect((T("item-add") as HTMLButtonElement).disabled).toBe(true);
     expect(document.title).toBe("Library - Research workbench");
     expect(document.title).not.toMatch(/PRIVATE|inbox/);
+  });
+});
+
+describe("nothing private is offered to save (V6 landing fix 2, integration review F1)", () => {
+  const savedAsked = () => seen.filter((r) => r.url.includes("/contract/saved")).map((r) => r.url);
+  it("the owner's private source: no Save buttons while the reader loads, none once it says private, and its saved state is never asked", async () => {
+    // boot() with the reader of the private source held back until released, so the "still loading" window can be looked at
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let held = true;
+    cleanup(); clearRequestLog(); resetState(); titles.clear();
+    lib.reset(); docs.reset(); priv.reset(); who = "alice"; seen = [];
+    window.localStorage.clear(); window.sessionStorage.clear();
+    window.history.pushState({}, "", `/library?source=${SRC_PRIVATE_A}&from=private`);
+    wire();
+    override = (url) => {
+      if (!held || !url.includes(`/sources/${SRC_PRIVATE_A}/reader`)) return null;
+      return gate.then(() => {
+        held = false;
+        const r = lib.handle("alice", "GET", url, undefined) as { status: number; body: unknown } | null;
+        return r ? j(r.status, r.body) : j(404, { error: "no fake" });
+      });
+    };
+    render(<App />);
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("false"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(Q("save-buttons"), "no Save buttons while the reader is still loading").toBeNull();
+    expect(savedAsked()).toEqual([]);
+    await act(async () => { release(); await gate; });
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 8000 });
+    expect(T("source-private-marker").textContent).toBe("Private: only me");
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(Q("save-buttons"), "no Save buttons on the owner's private source").toBeNull();
+    expect(savedAsked(), "its saved state was never asked").toEqual([]);
+  });
+  it("a shared source (the control): the Save buttons appear once the reader has answered", async () => {
+    await boot(`/library?source=${SRC(1)}`);
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 8000 });
+    await waitFor(() => expect(Q("save-buttons")).not.toBeNull());
   });
 });
 

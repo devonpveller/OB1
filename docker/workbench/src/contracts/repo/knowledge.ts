@@ -11,7 +11,7 @@ import { adminSeesOwnerless, FOREIGN_JOB, hiddenSessionIds, PRIVATE_RUN_OF_OTHER
 import { derivedUnlinked } from "./derived_unlinked.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { hiddenSourceIds } from "./sources.ts";
-import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceContext } from "../logic/hidden.ts";
+import { CLAIM_OF_HIDDEN_SYNTHESIS, HIDDEN_LIFECYCLES_SQL, isHiddenLifecycle, maskSourceRow, reduceIfHidden, reduceTrailContext } from "../logic/hidden.ts";
 
 // research-workbench P8a-1 (D5): a source's lifecycle state NOW, from its row - or 'erased' when only its
 // tombstone is left; NULL when the id names neither. `id` is a uuid expression.
@@ -575,10 +575,11 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
   return {
     // rw-hidden-source-reads: the entry of a hidden or erased source names it (title, link) only to an admin; it runs AFTER T7's
     // derived lifecycle (seen() above), so a derived-unlinked entry and the synthetic 'unlinked' entry are reduced like stored ones
+    // (a reopen_attempt keeps T7's session_id as seen() left it: null when masked - V6 landing fix 1)
     entries: entries.slice(0, Math.max(limit, 0)).map((e) => {
       const lifecycle = e.lifecycle ?? "erased";
       return reduceIfHidden({ ...e, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
-        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceContext(e.context) });
+        ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceTrailContext(e.kind, e.context) });
     }),
     leads: await leads(db, sourceId, limit, who, seeHidden),
   };
