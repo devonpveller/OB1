@@ -1,0 +1,9 @@
+// Types for changes-fake.mjs (the shared fake proposed-changes back end), so the vitest suite type-checks.
+export type PlantPart = { start: number; old: string[]; neu: string[] };
+export type Planted = { id: string; owner: string; path: string; title: string; state: string; parts: { id: string; idx: number; decision: string; comment: string }[] };
+export function createChangesFake(opts: { docs: { db(): any }; now?: () => number }): {
+  handle(person: string, method: string, url: string, body?: Record<string, unknown>): { status: number; body: any } | null;
+  reset(): void;
+  plant(o: { owner: string; path: string; title: string; origin_kind?: string; origin_ref?: string; origin_class?: string; parts: PlantPart[] }): Planted;
+  all(): Planted[];
+};

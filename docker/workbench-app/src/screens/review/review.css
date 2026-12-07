@@ -1,0 +1,38 @@
+/* The Review screen (rwr-doc-review). Every rule applies only inside .rev; colours come from the shared tokens (light and dark).
+   Nothing is wider than main: texts, diffs and titles wrap anywhere, rows wrap, the boxes are as wide as their card (400 px rule). */
+.rev { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rev * { min-width: 0; }
+.rev .rev-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.rev .rev-head h1 { margin: 0; overflow-wrap: anywhere; }
+.rev .rev-sec { display: flex; flex-direction: column; gap: 8px; }
+.rev .rev-h { margin: 0; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.rev .rev-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.rev .rev-title { overflow-wrap: anywhere; font-weight: 600; }
+.rev .rev-list, .rev .rev-parts, .rev .rev-steps { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rev .rev-list, .rev .rev-parts { list-style: none; }
+.rev .rev-steps { padding-left: 20px; gap: 4px; overflow-wrap: anywhere; }
+.rev .rev-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.rev .rev-part { display: flex; flex-direction: column; gap: 8px; }
+.rev .rev-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.rev .rev-diff { margin: 0; padding: 6px 8px; max-height: 260px; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.rev .rev-dl { display: block; }
+.rev .rev-ctx { color: var(--fg-2); }
+.rev .rev-add { background: var(--accent-soft); }
+.rev .rev-del { background: var(--danger-soft); }
+.rev .rev-comment { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rev .rev-cbox { display: flex; flex-direction: column; gap: 6px; }
+.rev .rev-cbox textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel-2); color: var(--fg); font: inherit; }
+.rev .rev-over { color: var(--danger); }
+.rev .rev-note { display: flex; flex-direction: column; gap: 6px; }
+.rev .rev-note p { margin: 0; overflow-wrap: anywhere; }
+.rev .rev-confirm { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--amber-soft); border: 1px solid var(--amber-line); color: var(--amber-text); }
+.rev .rev-confirm p { margin: 0; overflow-wrap: anywhere; }
+.rev .rev-confirm .btn { background: var(--panel); color: var(--fg); }
+.rev .rev-picks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.rev .rev-pick { flex: 1 1 200px; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
+.rev .rev-opt { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.rev .btn.sm { min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; }
+.rev .btn { white-space: normal; }
+.rev .danger-line { border-color: var(--danger); color: var(--danger); }
+.rev .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
+.rev .meta, .rev p { overflow-wrap: anywhere; }

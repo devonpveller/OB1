@@ -63,6 +63,7 @@ export async function restoreTo(path: string, version: number): Promise<Restored
 // The server's commit message names the document's path, so it is never put on the screen: only what KIND of save it was.
 export function whatChanged(message: string, version: number): string {
   if (/^documents: create /.test(message)) return "Created";
+  if (/^documents: merge change into /.test(message)) return "Merged a proposed change";
   const r = /^documents: restore .* to v(\d+)$/.exec(message);
   if (r) return `Restored from v${r[1]}`;
   if (/^documents: (edit|recover) /.test(message)) return version === 1 ? "Created" : "Edited";

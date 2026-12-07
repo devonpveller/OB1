@@ -8,6 +8,7 @@ import type { Route } from "./lib/router";
 import { Home } from "./screens/home/Home";
 import { Documents } from "./screens/documents/Documents";
 import { DocumentScreen, LegacyDocument } from "./screens/documents/DocumentScreen";
+import { Review } from "./screens/review/Review";
 import { Imports } from "./screens/imports/Imports";
 import { StartResearch } from "./screens/research-start/StartResearch";
 import { Research } from "./screens/research/Research";
@@ -55,6 +56,8 @@ export const ROUTES: RouteDef[] = [
   { path: "/library/insights", label: "Library", phase: 8, will: "What the library has learned across your documents.", inMenu: false, screen: Library },
   { path: "/library/private", label: "Library", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them.", inMenu: false, screen: Library },
   { path: "/documents/d/:ref", label: "Document", phase: 1, will: "The writing surface, with its references, topics and history.", inMenu: false, screen: DocumentScreen },
+  { path: "/documents/d/:ref/review", label: "Review", phase: 1, will: "Look over a proposed change part by part and merge what you accepted as a new version.", inMenu: false, screen: Review },
+  { path: "/documents/d/:ref/review/:id", label: "Review", phase: 1, will: "Look over a proposed change part by part and merge what you accepted as a new version.", inMenu: false, screen: Review },
   // an old /documents/<path> address: resolved to the id form and replaced (no path left in history)
   { path: "/documents/:id", label: "Document", phase: 1, will: "The writing surface, with its references, topics and history.", inMenu: false, screen: LegacyDocument },
   { path: "/research/start", label: "Start research", phase: 3, will: "Ask a question and choose how deep the run goes.", inMenu: false, screen: StartResearch },
