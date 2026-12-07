@@ -826,6 +826,11 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
   // the erase path copies the same value onto the tombstone
   const sev = await call("POST", `/workbench/contract/sources/${lo.src}/sever`, { all: true });
   assertEquals(sev.status, 200, `sever status ${sev.status}`);
+  // V7 integration: since rw-cleanup-doors-scope (T7) a sever acts only on the connections the caller may touch, so this caller cannot clear the
+  // private-only claim's edge and the erase below would be refused (409) for a reason that is not under test here. The erase COPY is: clear the
+  // remaining edges directly and settle the source to unlinked, then erase.
+  await sql(`DELETE FROM public.claim_sources WHERE source_id = $1`, [lo.src]);
+  await sql(`UPDATE public.sources SET unlinked_at = coalesce(unlinked_at, now()) WHERE id = $1`, [lo.src]);
   const er = await call("POST", `/workbench/contract/sources/${lo.src}/erase`, { reason_type: "debunked", eraser: { kind: "user", user: "t" } });
   assertEquals(er.status, 200, `erase status ${er.status}`);
   assert(Math.abs(Number(er.json.tombstone.confidence) - 0.6) < 1e-6, `the tombstone carries the shared-only mean (0.6000) -> ${Number(er.json.tombstone.confidence).toFixed(4)}`);
