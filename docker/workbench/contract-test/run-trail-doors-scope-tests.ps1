@@ -334,7 +334,14 @@ try {
   if (-not $sum.Success -or [int]$sum.Groups[3].Value -gt 0) { Save 'doors-scope-tail.log' (($clean -split "`n" | Select-Object -Last 120) -join "`n") }
 
   # the mutants: each applied to a COPY of src (one line each), the in-process cases run against it in a fresh pair of databases
-  if ($Mutants -and -not $Red) {
+  # V7 landing fix round 1: a mutant is judged only against a GREEN in-process baseline. Against a red one every mutant "dies" of the cases that are
+  # already red (attempt 1 of the V7 landing reported "killed 29 of 29" over 9 red cases), which proves nothing: refuse, say so, judge none.
+  $baseGreen = ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0)
+  if ($Mutants -and -not $Red -and -not $baseGreen) {
+    Fail "INVALID: the mutants were NOT judged - the in-process baseline is red ($($sum.Value)); a kill against a red baseline proves nothing"
+    Save 'mutants-summary.txt' 'INVALID: baseline red, no mutant judged'
+  }
+  if ($Mutants -and -not $Red -and $baseGreen) {
     $mut = Get-Content -Raw (Join-Path $ct 'trail-doors-scope-mutants.json') | ConvertFrom-Json
     $want = if ($Mutants -eq 'all') { @($mut | ForEach-Object { $_.name }) } else { @($Mutants -split ',' | ForEach-Object { $_.Trim() }) }
     $killed = 0; $survived = @()
