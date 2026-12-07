@@ -5,7 +5,7 @@
 // src/batch/runner.ts, which reaches a link through the search gate alone.
 import { createRoute, z } from "../deps.ts";
 import { ErrorBody, pathParam } from "../schemas/common.ts";
-import { ImportBatch, ImportBatchLinks, ImportBatchList, IBX } from "../schemas/import_batch.ts";
+import { ImportBatch, ImportBatchItem, ImportBatchLinks, ImportBatchList, ImportBatchRescore, IBX } from "../schemas/import_batch.ts";
 import { type ContractApp, type ContractDeps, body, errors, fail, json, op, send } from "./http.ts";
 import { identityOf } from "../../middleware/identity.ts";
 import { BatchRefused } from "../../batch/service.ts";
@@ -16,8 +16,16 @@ const P = "/workbench/intake";
 const errorContent = (description: string) => ({ content: { "application/json": { schema: ErrorBody } }, description });
 const batchErrors = {
   ...errors,
+  409: errorContent("the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)"),
   413: errorContent("a file over the intake's file limit, or the body over its cap"),
+  422: errorContent("the reason or the file tries to instruct a reader: not re-judged"),
   503: errorContent("batches are not configured on this workbench"),
+};
+const itemParam = {
+  params: z.object({
+    id: pathParam("id", IBX.batch.id, "batch id"),
+    position: z.coerce.number().int().min(1).openapi({ param: { name: "position", in: "path", example: 1 }, example: 1, description: "the item's number in the batch, from 1" }),
+  }),
 };
 const idParam = { params: z.object({ id: pathParam("id", IBX.batch.id, "batch id") }) };
 
@@ -113,6 +121,25 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       return send(c, ImportBatch, await svc().get(await whoOf(c), c.req.valid("param").id));
+    } catch (e) {
+      return refused(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "post", path: `${P}/batches/{id}/items/{position}/rescore`, operationId: "rescoreImportBatchItem", tags: ["import-batches"],
+    summary: "say why a file kept as Only me deserves more: the scorer re-judges it with your reason in hand",
+    description: "Only for a file you added to Everyone that scored under the floor and was kept as Only me. The scorer re-judges the file against its own " +
+      "content with your reason in hand (for example: it is the manufacturer's operations manual, a primary source and not claims). Your reason " +
+      "alone raises nothing, and who you are raises nothing: only what the file's text bears out moves the score. At or above the floor, with a " +
+      "clean screen and no other person's text matching, the file is moved to the shared library; otherwise it stays yours with the new score and " +
+      "its factors. At most 3 re-judgements for an item. The owner's alone: another person's batch or item answers exactly as a missing one.",
+    request: { ...itemParam, body: body(ImportBatchRescore, IBX.rescore) },
+    responses: { 200: json(ImportBatchItem, IBX.rescored, "the item with its new decision"), ...batchErrors },
+  }), async (c) => {
+    try {
+      const p = c.req.valid("param");
+      return send(c, ImportBatchItem, await svc().rescore(await whoOf(c), p.id, p.position, c.req.valid("json").reason));
     } catch (e) {
       return refused(c, e);
     }

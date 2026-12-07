@@ -8061,6 +8061,9 @@
               "id"
             ],
             "description": "where a finished job landed"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ImportBatchDecision"
           }
         },
         "required": [
@@ -8070,7 +8073,8 @@
           "reason",
           "job",
           "existing",
-          "landed"
+          "landed",
+          "decision"
         ]
       },
       "ImportBatchItemJob": {
@@ -8119,6 +8123,104 @@
           "id"
         ],
         "description": "for a skipped item, the copy that already exists"
+      },
+      "ImportBatchDecision": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "example": "kept_private",
+            "description": "shared (landed in the shared library) | kept_private (kept for you as Only me)"
+          },
+          "reason_code": {
+            "type": "string",
+            "example": "kept_private",
+            "description": "cleared | kept_private (a fixed set)"
+          },
+          "reason": {
+            "type": "string",
+            "example": "kept as Only me: it did not clear the bar for Everyone",
+            "description": "the fixed sentence for the code"
+          },
+          "score": {
+            "type": "number",
+            "nullable": true,
+            "example": 0.31,
+            "description": "the content score, 0 to 1"
+          },
+          "floor": {
+            "type": "number",
+            "nullable": true,
+            "example": 0.6,
+            "description": "the floor the score is held to for Everyone (never below a link's)"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true,
+            "example": "file-score v7.1",
+            "description": "the score model's version"
+          },
+          "factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportBatchFactor"
+            },
+            "description": "what the score is made of; empty for a link, which is scored by its address"
+          },
+          "rescored": {
+            "type": "integer",
+            "example": 0,
+            "description": "how many times you asked for a re-judgement (at most 3)"
+          },
+          "can_rescore": {
+            "type": "boolean",
+            "description": "a file kept as Only me may be re-judged with your reason"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason_code",
+          "reason",
+          "score",
+          "floor",
+          "version",
+          "factors",
+          "rescored",
+          "can_rescore"
+        ],
+        "description": "for an item added to Everyone, how its score decided who sees it; null for Only me and for an item with no score"
+      },
+      "ImportBatchFactor": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "example": "readable",
+            "description": "the factor: readable | structure | identifiers | references | type | reason"
+          },
+          "label": {
+            "type": "string",
+            "example": "how much readable text it holds",
+            "description": "a fixed sentence for the factor, never the file's own text"
+          },
+          "value": {
+            "type": "number",
+            "example": 0.9,
+            "description": "0 to 1: how far the file goes on this factor"
+          },
+          "weight": {
+            "type": "number",
+            "example": 0.3,
+            "description": "how much the factor counts in the score (the registry's weight)"
+          }
+        },
+        "required": [
+          "term",
+          "label",
+          "value",
+          "weight"
+        ]
       },
       "ImportBatchLinks": {
         "type": "object",
@@ -8190,6 +8292,21 @@
           "who_sees",
           "created_at",
           "totals"
+        ]
+      },
+      "ImportBatchRescore": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "example": "This is the manufacturer's operations manual for the machine: a primary source, not claims about it.",
+            "description": "why this file deserves a higher score. The scorer re-judges it against the file's own content: the reason alone raises nothing."
+          }
+        },
+        "required": [
+          "reason"
         ]
       },
       "PrivateClaims": {
@@ -22468,7 +22585,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 2,
@@ -22477,7 +22595,8 @@
                       "reason": "not a web link: a link starts with http:// or https://",
                       "job": null,
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 3,
@@ -22490,7 +22609,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     }
                   ]
                 },
@@ -22521,7 +22641,7 @@
             }
           },
           "409": {
-            "description": "refused by the lifecycle (the body says why)",
+            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22541,7 +22661,7 @@
             }
           },
           "422": {
-            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "description": "the reason or the file tries to instruct a reader: not re-judged",
             "content": {
               "application/json": {
                 "schema": {
@@ -22641,7 +22761,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 2,
@@ -22650,7 +22771,8 @@
                       "reason": "not a web link: a link starts with http:// or https://",
                       "job": null,
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 3,
@@ -22663,7 +22785,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     }
                   ]
                 },
@@ -22694,7 +22817,7 @@
             }
           },
           "409": {
-            "description": "refused by the lifecycle (the body says why)",
+            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22714,7 +22837,7 @@
             }
           },
           "422": {
-            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "description": "the reason or the file tries to instruct a reader: not re-judged",
             "content": {
               "application/json": {
                 "schema": {
@@ -22807,7 +22930,7 @@
             }
           },
           "409": {
-            "description": "refused by the lifecycle (the body says why)",
+            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22827,7 +22950,7 @@
             }
           },
           "422": {
-            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "description": "the reason or the file tries to instruct a reader: not re-judged",
             "content": {
               "application/json": {
                 "schema": {
@@ -22914,7 +23037,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 2,
@@ -22923,7 +23047,8 @@
                       "reason": "not a web link: a link starts with http:// or https://",
                       "job": null,
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     },
                     {
                       "position": 3,
@@ -22936,7 +23061,8 @@
                         "error": null
                       },
                       "existing": null,
-                      "landed": null
+                      "landed": null,
+                      "decision": null
                     }
                   ]
                 },
@@ -22967,7 +23093,7 @@
             }
           },
           "409": {
-            "description": "refused by the lifecycle (the body says why)",
+            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22987,7 +23113,173 @@
             }
           },
           "422": {
-            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "batches are not configured on this workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/batches/{id}/items/{position}/rescore": {
+      "post": {
+        "operationId": "rescoreImportBatchItem",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "say why a file kept as Only me deserves more: the scorer re-judges it with your reason in hand",
+        "description": "Only for a file you added to Everyone that scored under the floor and was kept as Only me. The scorer re-judges the file against its own content with your reason in hand (for example: it is the manufacturer's operations manual, a primary source and not claims). Your reason alone raises nothing, and who you are raises nothing: only what the file's text bears out moves the score. At or above the floor, with a clean screen and no other person's text matching, the file is moved to the shared library; otherwise it stays yours with the new score and its factors. At most 3 re-judgements for an item. The owner's alone: another person's batch or item answers exactly as a missing one.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "batch id"
+            },
+            "required": true,
+            "description": "batch id",
+            "name": "id",
+            "in": "path",
+            "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "example": 1,
+              "description": "the item's number in the batch, from 1"
+            },
+            "required": true,
+            "description": "the item's number in the batch, from 1",
+            "name": "position",
+            "in": "path",
+            "example": 1
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "reason": "This is the manufacturer's operations manual for the machine: a primary source, not claims about it."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ImportBatchRescore"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the item with its new decision",
+            "content": {
+              "application/json": {
+                "example": {
+                  "position": 1,
+                  "input": "manual.pdf",
+                  "outcome": "job",
+                  "reason": null,
+                  "job": {
+                    "id": "5e1d0c00-0000-4000-8000-0000000000b1",
+                    "status": "done",
+                    "error": null
+                  },
+                  "existing": null,
+                  "landed": {
+                    "kind": "own_private",
+                    "id": "5e1d0c00-0000-4000-8000-0000000000c1"
+                  },
+                  "decision": {
+                    "outcome": "kept_private",
+                    "reason_code": "kept_private",
+                    "reason": "kept as Only me: it did not clear the bar for Everyone",
+                    "score": 0.31,
+                    "floor": 0.6,
+                    "version": "file-score v7.1",
+                    "factors": [
+                      {
+                        "term": "readable",
+                        "label": "how much readable text it holds",
+                        "value": 0.9,
+                        "weight": 0.3
+                      }
+                    ],
+                    "rescored": 1,
+                    "can_rescore": true
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "a file over the intake's file limit, or the body over its cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the reason or the file tries to instruct a reader: not re-judged",
             "content": {
               "application/json": {
                 "schema": {

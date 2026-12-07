@@ -100,7 +100,7 @@ $ob1 = Split-Path -Parent $dockerDir                 # .../OB1
 $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (for the smoke script)
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
 $net = "rwp0-net-$rand"
-$dbA = "rwp0-dba-$rand"; $dbB = "rwp0-dbb-$rand"; $wbName = "rwp0-wb-$rand"; $embName = "rwp0-embed-$rand"
+$dbA = "rwp0-dba-$rand"; $dbB = "rwp0-dbb-$rand"; $wbName = "rwp0-wb-$rand"; $embName = "rwp0-embed-$rand"; $resName = "rwp0-res-$rand"; $extName = "rwp0-ext-$rand"; $fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 $short = ($Id -replace '^wt-', '')
 $tag = "openbrain-workbench:wt-$short"
 $testTag = "openbrain-workbench:wt-$short-test"
@@ -455,10 +455,18 @@ try {
   if (-not (Start-Db $dbB)) { throw 'db B' }
   $o = Dk run -d --name $embName --label $label --network $net -v "${ct}:/ct:ro" $tag deno run --allow-net /ct/stub-embed.ts
   if ($script:rc -eq 0) { $made.containers += $embName }
+  # rw-import-file-score: the rescore Dredd transaction seeds a FILE for Everyone and waits for it to be kept as Only me, which needs an
+  # extractor and a file scorer: the same stubs the import-batch lab uses (the stub scorer answers the file-score door only for this key;
+  # the D15 scorer address is NOT set, so no other transaction changes)
+  $o = Dk run -d --name $extName --label $label --network $net -v "${ct}:/ct:ro" $tag deno run --allow-net /ct/stub-extract.ts
+  if ($script:rc -eq 0) { $made.containers += $extName }
+  $o = Dk run -d --name $resName --label $label --network $net -v "${ct}:/ct:ro" -e "DB_HOST=$dbB" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e "STUB_CALLERS=workspace=workspace:$fsKey" $tag deno run --allow-net --allow-env --allow-read --config /app/deno.json /ct/stub-research.ts
+  if ($script:rc -eq 0) { $made.containers += $resName }
   $o = Dk run -d --name $wbName --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
     -e "DB_HOST=$dbB" -e "DB_USER=$($script:wbRole[$dbB].role)" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e OPEN_BRAIN_URL=http://unreachable.invalid `
     -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/tmp/wiki -e WIKI_ASSETS_DIR=/tmp/wiki/assets `
     -e CONTRACT_MOUNTS_ROOT=/mounts -e WORKSPACE_IDENTITY_HEADER=X-Test-Sub -v "$(Join-Path $ob1 'recipes'):/recipes:ro" `
+    -e "EXTRACT_URL=http://${extName}:8000" -e "RESEARCH_FILE_SCORER_URL=http://${resName}:8000" -e "RESEARCH_FILE_SCORER_KEY=$fsKey" `
     -v "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro" $tag
   Check ($script:rc -eq 0) "workbench $wbName started"
   if ($script:rc -eq 0) { $made.containers += $wbName }

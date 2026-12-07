@@ -6,12 +6,17 @@
 //          -> done       landed in the Library, by the batch's WHO SEES:
 //                          only_me   a library_private_items row for the owner: no refinery, no document, in no table a shared
 //                                    reader reads. A URL the library has a tombstone for is refused here as a held add is.
-//                          everyone  the SAME admission gate a research source passes: the contract's admission call (a tombstoned
-//                                    address comes back only through its reopen rules) and the D15 credibility score against its
-//                                    floor (the user_provided term counts ZERO for admission, so a person's own file or page
-//                                    does not skip the floor). An item the gate would refuse is refused here (failed, with the
-//                                    reason); a gate that cannot answer refuses too: nothing is shared on a guess. What clears
-//                                    it lands in the shared library as the file import does (find_or_create_source).
+//                          everyone  who the item is SHOWN to is decided by a score (rw-import-file-score). A LINK: the contract's
+//                                    admission call (a tombstoned address comes back only through its reopen rules) and the D15
+//                                    score against its floor. A FILE has no address: its own content is scored by the research
+//                                    service's file-score door (batch/file_score.ts), the untrusted-text screen runs fail-closed as
+//                                    part of it, and the text is compared with every OTHER person's private and held text. At or
+//                                    above the floor, clean and matching nothing it may not share: it lands in the shared library.
+//                                    BELOW the floor, or the same text as another person's private one: it is KEPT, as Only me, and
+//                                    the uploader is told so with the score (the operator: everything a person adds is kept; the
+//                                    score decides visibility only). A score that cannot be had, or a text that attacks a reader:
+//                                    nothing is kept or shared, and the item says so. The user_provided term counts ZERO for
+//                                    admission: a person's say-so never raises a score.
 //          -> failed      with ONE fixed or gate-given reason; a cancel while queued / fetching / extracting stops it.
 // Everything a person is told about a job is a fixed text or the gate's allow-listed one: another service's words go to the log.
 import type { Db } from "../contracts/db.ts";
@@ -23,6 +28,7 @@ import { type GateFetch, GateRefusal, GateUnavailable, isGateError } from "../fe
 import { fileContentType, type IntakeContentType } from "../intake/content_types.ts";
 import type { Extract } from "../intake/pipeline.ts";
 import * as repo from "./repo.ts";
+import { DECISION_TEXT, type FileScorer, fileVerdict } from "./file_score.ts";
 
 export type ReadPayload = (jobId: string) => Promise<{ filename: string; bytes: Uint8Array } | null>;
 export type Ingest = (o: {
@@ -38,6 +44,7 @@ export interface BatchRunDeps {
   ingest: Ingest;
   reg: RegistryReader;
   scorer: AdmissionScorer;
+  fileScorer: FileScorer;
   log?: (m: string) => void;
 }
 
@@ -50,12 +57,10 @@ export const FAIL = {
   gone: "the file is gone; add it again",
   fetch: "the link could not be fetched",
   failed: "it could not be added to the Library",
-  notScored: "refused by the admission gate: it could not be scored, so it is not shared (add it as Only me, or try again later)",
+  notScored: "it could not be scored just now, so nothing was added and nothing is shared on a guess (try it again, or add it as Only me)",
+  screen: "its text tries to instruct a reader, so it was not added",
   moved: "the job moved on",
 } as const;
-export const belowFloor = (value: number | null, floor: number | null) =>
-  `refused by the admission gate: scored ${value} against a floor of ${floor}, so it is not shared with everyone (add it as Only me to keep it)`;
-
 async function advance(db: Db, id: string, to: string, from: string[]): Promise<boolean> {
   return (await db.query(`UPDATE public.import_jobs SET status = $2 WHERE id = $1::uuid AND status = ANY($3) RETURNING id`, [id, to, from])).length > 0;
 }
@@ -63,21 +68,47 @@ async function fail(db: Db, id: string, why: string): Promise<void> {
   await db.query(`UPDATE public.import_jobs SET status = 'failed', error = $2 WHERE id = $1::uuid AND status <> 'cancelled'`, [id, why.slice(0, 400)]);
 }
 
-// The decision "everyone" makes before it lands anything: PURE over the two answers it needs.
-export type EveryoneDecision = { admit: true; readmittedSourceId?: string } | { admit: false; reason: string };
+// The decision "everyone" makes before it lands anything: PURE over the answers it needs (the contract's admission call, the D15 score,
+// the file score and the cross-owner match). Three outcomes, never a guess:
+//   admit    lands shared (record: cleared)
+//   keep     lands Only me for its uploader, with the score recorded (record: kept_private)
+//   refuse   lands nowhere: the item fails with one fixed or gate-given reason
+export type EveryoneDecision =
+  | { admit: true; keep?: false; readmittedSourceId?: string; record: repo.DecisionRecord }
+  | { admit: false; keep: true; reason: string; record: repo.DecisionRecord }
+  | { admit: false; keep: false; reason: string };
 export async function everyoneGate(
-  deps: Pick<BatchRunDeps, "db" | "reg" | "scorer">,
-  c: { url: string | null; title: string; content: string; content_type: string },
+  deps: Pick<BatchRunDeps, "db" | "reg" | "scorer" | "fileScorer">,
+  c: { url: string | null; title: string; content: string; content_type: string; owner_sub?: string },
 ): Promise<EveryoneDecision> {
   if (c.url) {
     const d = await admission(deps.db, deps.reg, deps.scorer, { url: c.url, path: "intake", candidate: { title: c.title, content: c.content, content_type: c.content_type } });
-    if (!d.admits) return { admit: false, reason: `refused by the admission gate: ${d.reason}`.slice(0, 400) };
-    if (d.source_id) return { admit: true, readmittedSourceId: d.source_id }; // a tombstoned page the gate let back in is already a source
+    if (!d.admits) return { admit: false, keep: false, reason: `refused by the admission gate: ${d.reason}`.slice(0, 400) };
+    if (d.source_id) return { admit: true, readmittedSourceId: d.source_id, record: { decision: "shared", reason_code: "cleared", value: null, floor: null, version: null, factors: [] } };
+    const s = await deps.scorer.score({ url: c.url, title: c.title, content: c.content, content_type: c.content_type });
+    if (!s.available || s.value === null || s.floor === null || !Number.isFinite(s.value) || !Number.isFinite(s.floor)) return { admit: false, keep: false, reason: FAIL.notScored };
+    const rec = { value: s.value, floor: s.floor, version: s.version ?? null, factors: [] };
+    return s.value < s.floor
+      ? { admit: false, keep: true, reason: DECISION_TEXT.kept_private, record: { decision: "kept_private", reason_code: "kept_private", ...rec } }
+      : { admit: true, record: { decision: "shared", reason_code: "cleared", ...rec } };
   }
-  const s = await deps.scorer.score({ url: c.url ?? "", title: c.title, content: c.content, content_type: c.content_type });
-  if (!s.available || s.value === null || s.floor === null) return { admit: false, reason: FAIL.notScored };
-  if (s.value < s.floor) return { admit: false, reason: belowFloor(s.value, s.floor) };
-  return { admit: true };
+  // a FILE: scored from its own content
+  const v = fileVerdict(await deps.fileScorer.score({ title: c.title, content: c.content, content_type: c.content_type }).catch(() => ({
+    available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none",
+  })));
+  if (v.kind === "not_scored") return { admit: false, keep: false, reason: FAIL.notScored };
+  // a file the safety screen flagged, and a file whose text another person holds privately, get ONE answer: kept as Only me, the same
+  // generic sentence, and NO score, floor or factors written (a cleared score beside "kept" would tell which one it was)
+  const checks: EveryoneDecision = {
+    admit: false, keep: true, reason: DECISION_TEXT.kept_checks,
+    record: { decision: "kept_private", reason_code: "kept_checks", value: null, floor: null, version: null, factors: [] },
+  };
+  if (v.kind === "screen_failed") return checks;
+  const base = { value: v.value, floor: v.floor, version: v.version, factors: v.signals };
+  // below the floor: kept, with the numbers that explain it (they say nothing about anyone else's text)
+  if (v.kind === "kept_private") return { admit: false, keep: true, reason: DECISION_TEXT.kept_private, record: { decision: "kept_private", reason_code: "kept_private", ...base } };
+  if (await repo.matchesOtherOwner(deps.db, c.owner_sub ?? "", c.content)) return checks;
+  return { admit: true, record: { decision: "shared", reason_code: "cleared", ...base } };
 }
 
 export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<void> {
@@ -111,17 +142,27 @@ export async function runBatchJob(deps: BatchRunDeps, jobId: string): Promise<vo
     }
     if (!(await advance(db, jobId, "holding", ["fetching", "extracting"]))) return;
     const url = row.url;
-    if (row.who_sees === "only_me") {
-      if (url && await tombstoneForUrl(db, url)) return void await fail(db, jobId, FAIL.tombstoned);
+    const keepPrivate = async (record?: repo.DecisionRecord): Promise<boolean> => {
+      if (url && await tombstoneForUrl(db, url)) { await fail(db, jobId, FAIL.tombstoned); return false; }
       const key = url ? await repo.keyOf(db, url) : null;
       const id = await repo.insertPrivateItem(db, row, { url, url_key: key, title, content, content_type: contentType, metadata });
+      if (record) await repo.recordDecision(db, row.item_id, record);
       await repo.markLanded(db, row, "own_private", id);
+      return true;
+    };
+    if (row.who_sees === "only_me") {
+      if (!(await keepPrivate())) return;
     } else {
-      const d = await everyoneGate(deps, { url, title, content, content_type: contentType });
-      if (!d.admit) return void await fail(db, jobId, d.reason);
-      const sourceId = d.readmittedSourceId ??
-        (await deps.ingest({ markdown: content, title, contentType, url, metadata })).sourceId;
-      await repo.markLanded(db, row, "shared", sourceId);
+      const d = await everyoneGate(deps, { url, title, content, content_type: contentType, owner_sub: row.owner_sub });
+      if (!d.admit && !d.keep) return void await fail(db, jobId, d.reason);
+      if (!d.admit) {
+        if (!(await keepPrivate(d.record))) return;
+      } else {
+        const sourceId = d.readmittedSourceId ??
+          (await deps.ingest({ markdown: content, title, contentType, url, metadata })).sourceId;
+        await repo.recordDecision(db, row.item_id, d.record);
+        await repo.markLanded(db, row, "shared", sourceId);
+      }
     }
     await deps.dropPayload(jobId).catch(() => {});
   } catch (e) {

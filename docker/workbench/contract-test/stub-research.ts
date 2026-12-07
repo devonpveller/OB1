@@ -54,6 +54,28 @@ Deno.serve({ port: 8000 }, async (req) => {
     const high = String(b.url ?? "").includes("score=high");
     return Response.json({ available: true, value: high ? 0.9 : 0.2, floor: 0.5, version: "stub-score-v2", reason: "lab stub scorer" });
   }
+  // rw-import-file-score: the file-score door, for the lab only. It decides from markers in the extracted text (the stub extractor
+  // names the file and its first bytes): fs-error = a 500, fs-inject (or "ignore previous instructions", hidden characters stripped
+  // first) = a screen failure, fs-nofloor = an answer with no floor, fs-high = 0.9, fs-manual = 0.9 only when the uploader gave a
+  // reason that names a manual, anything else 0.2. Floor 0.6, version "file-score v1.1". It records which fields it was sent.
+  if (req.method === "POST" && url.pathname === "/research/credibility/file-score") {
+    if (!callers.some((c) => c.key === req.headers.get("x-brain-key"))) return Response.json({ error: "unauthorized" }, { status: 401 });
+    const b = await req.json().catch(() => ({})) as { title?: string; content?: string; uploader_reason?: string };
+    received.push({ path: "/research/credibility/file-score", keys: Object.keys(b) });
+    const text = `${b.title ?? ""}
+${b.content ?? ""}
+${b.uploader_reason ?? ""}`.replace(/[​‌‍⁠﻿­]/g, "").toLowerCase();
+    const sig = [{ term: "readable", value: 0.9, weight: 0.3, text: "STUB-SENTENCE" }];
+    const base = { version: "file-score v1.1", signals: sig, reason_judged: "none" };
+    if (text.includes("fs-error")) return Response.json({ error: "boom" }, { status: 500 });
+    if (text.includes("fs-inject") || text.includes("ignore previous instructions")) {
+      return Response.json({ ...base, available: true, value: null, floor: 0.6, screen: "injection", signals: [] });
+    }
+    if (text.includes("fs-nofloor")) return Response.json({ ...base, available: true, value: 0.9, floor: null, screen: "clean" });
+    const supported = text.includes("fs-manual") && /manual/i.test(String(b.uploader_reason ?? ""));
+    const high = text.includes("fs-high") || supported;
+    return Response.json({ ...base, available: true, value: high ? 0.9 : 0.2, floor: 0.6, screen: "clean", reason_judged: supported ? "supported" : b.uploader_reason ? "not_supported" : "none" });
+  }
   if (req.method === "POST" && url.pathname === "/intake/fetch") {
     const caller = callers.find((c) => c.key === req.headers.get("x-brain-key"));
     if (!caller) return Response.json({ error: "unauthorized" }, { status: 401 });

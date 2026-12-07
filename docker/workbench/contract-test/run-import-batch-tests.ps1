@@ -74,6 +74,7 @@ if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
 $evStage = Join-Path $env:TEMP "$P-evstage"; New-Item -ItemType Directory -Force $evStage | Out-Null
 $stage = Join-Path $env:TEMP "$P-initdb"
 $stage0 = Join-Path $env:TEMP "$P-initdb-pre794"
+$stage1 = Join-Path $env:TEMP "$P-initdb-pre799"
 $vault = Join-Path $env:TEMP "$P-vault"; New-Item -ItemType Directory -Force $vault | Out-Null
 foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page about contract retrieval fixtures.'),
     @('content/source/11111111-1111-4111-8111-111111111111', 'Active fixture source', 'Leaf.'),
@@ -139,7 +140,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker 6000 ([string[]]$args) }
+function DkLong { Lab-Docker 14400 ([string[]]$args) }
 
 $shimCases = @(
   @('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', '--driver', 'macvlan', 'n'),
@@ -210,17 +211,21 @@ try {
   $rx = [regex]'(\.{1,2}/[A-Za-z0-9_./-]+\.sql):/docker-entrypoint-initdb\.d/([0-9]{3}-[a-z0-9.-]+\.sql)'
   New-Item -ItemType Directory -Force $stage | Out-Null
   New-Item -ItemType Directory -Force $stage0 | Out-Null
+  New-Item -ItemType Directory -Force $stage1 | Out-Null
   $chain = @($rx.Matches($compose) | ForEach-Object { , @($_.Groups[1].Value, $_.Groups[2].Value) })
   foreach ($m in $chain) {
     Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1])
-    if ($m[1] -ne '794-init-import-batch.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage0 $m[1]) }
+    if ($m[1] -ne '794-init-import-batch.sql' -and $m[1] -ne '799-init-file-score.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage0 $m[1]) }
+    if ($m[1] -ne '799-init-file-score.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage1 $m[1]) }
   }
   if ($Mutant -and $labMutants[$Mutant].file -like 'init-*') {
-    $sf = Join-Path $stage '794-init-import-batch.sql'
+    $sf = Join-Path $stage $(if ($labMutants[$Mutant].file -eq 'init-file-score.sql') { '799-init-file-score.sql' } else { '794-init-import-batch.sql' })
     $t = (Get-Content -Raw $sf) -replace "`r`n", "`n"
     [System.IO.File]::WriteAllText($sf, $t.Replace($labMutants[$Mutant].from, $labMutants[$Mutant].to), (New-Object System.Text.UTF8Encoding $false))
     Write-Host "  the staged 794 init carries the mutant"
   }
+  Check (@($chain | Where-Object { $_[1] -eq '799-init-file-score.sql' }).Count -eq 1) 'the chain mounts 799-init-file-score.sql once'
+  Check (([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '799-init-file-score.sql')) -gt ([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '794-init-import-batch.sql'))) 'and 799 runs after 794'
   Check (@($chain | Where-Object { $_[1] -eq '794-init-import-batch.sql' }).Count -eq 1) "the chain mounts 794-init-import-batch.sql ($($chain.Count) migrations)"
   $order = @($chain | ForEach-Object { $_[1] })
   foreach ($dep in @('360-init-intake-queue.sql', '480-init-owner-private-view.sql', '610-init-upload-sessions.sql')) {
@@ -318,15 +323,15 @@ try {
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
-  Write-Host '[5a] the integration test (B1-B10)'
+  Write-Host '[5a] the integration test (B1-B10, F1-F8)'
   # the working tree's test file is mounted over the image's copy, so a test-only change needs no rebuild (a landing builds the committed tree)
   $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/batch/import_batch_integration_test.ts'):/app/src/batch/import_batch_integration_test.ts:ro",
     '-e', "IBX_TEST_BASE=http://$P-wb:8000", '-e', "IBX_TEST_KEY=$key", '-e', "IBX_TEST_SERVICE_KEY=$svcKey",
-    '-e', 'IBX_TEST_TARGET=http://stub-target:8080', '-e', 'IBX_TEST_GATE=http://stub-gate:8080',
+    '-e', 'IBX_TEST_TARGET=http://stub-target:8080', '-e', 'IBX_TEST_GATE=http://stub-gate:8080', '-e', 'IBX_TEST_RESEARCH=http://stub-research:8000',
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/batch/import_batch_integration_test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
-  Save 'import-batch-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^B\d|error:|Assertion|=> ' }) -join "`n")
+  Save 'import-batch-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^[BF]\d|error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^B5:' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red -or $Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "$(if ($Red) { "RED: the cases fail on the base $BaseSha" } else { "MUTANT $Mutant is killed" }) ($($sum.Value))" }
@@ -391,6 +396,60 @@ try {
   }
 
   if (-not $Red -and -not $Mutant) {
+    Write-Host '[5c2] slot 799: the check, then the two-cycle rehearsal on a database whose chain stops before 799 (794 applied)'
+    $null = Dk cp (Join-Path $dockerDir 'check-file-score.sql') "${db}:/tmp/c799.sql"
+    $chk9 = (Dk exec $db psql -U postgres -d openbrain -X -A -t -v ON_ERROR_STOP=1 -f /tmp/c799.sql | Out-String).Trim()
+    Save 'check-799.log' $chk9
+    Check ($chk9 -match 'file score check: PASS' -and $chk9 -notmatch '(?m)^FAIL') 'check-file-score.sql: PASS on the lab chain'
+    $chk4 = (Dk exec $db psql -U postgres -d openbrain -X -A -t -v ON_ERROR_STOP=1 -f /tmp/c794.sql | Out-String).Trim()
+    Check ($chk4 -match 'import batch check: PASS') 'check-import-batch.sql (794) still PASSES with 799 applied (the one named function is allowed)'
+    $db1 = "$P-db1"
+    if (-not (Start-Db $db1 $stage1 '')) { throw 'db1' }
+    $errs1 = @(((Dk logs $db1) -split "`n") | Where-Object { $_ -match 'ERROR:' })
+    Check ($errs1.Count -eq 0) "the pre-799 chain ran with no ERROR ($($errs1.Count))"
+    $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
+    $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
+    foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-file-score.sql") "${db1}:/tmp/$f.sql" }
+    $pre9 = & $dumpF (Dk exec $db1 sh -c "$dump")
+    Check ($pre9 -notmatch 'norm_hash' -and $pre9 -notmatch 'reason_code') 'the pre-799 schema has no norm_hash and no decision columns'
+    $regBefore = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.contract_registry_entries where registry = 'credibility_terms'" | Out-String).Trim()
+    $plant9 = "WITH b AS (INSERT INTO public.import_batches (owner_sub, actor_sub, kind, who_sees) VALUES ('rehearsal', 'rehearsal', 'files', 'everyone') RETURNING id), i AS (INSERT INTO public.import_batch_items (batch_id, position, outcome, input, reason) SELECT id, 1, 'left_out', 'x.pdf', 'r' FROM b RETURNING batch_id) INSERT INTO public.library_private_items (owner_sub, batch_id, title, content, content_type, content_hash) SELECT 'rehearsal', batch_id, 't', 'planted text', 'pdf', md5('planted text') FROM i"
+    $d1 = $null
+    for ($cycle = 1; $cycle -le 2; $cycle++) {
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
+      Check ($script:rc -eq 0) "cycle ${cycle}: init-file-score.sql forward: no error"
+      $dF = & $dumpF (Dk exec $db1 sh -c "$dump")
+      if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
+      Check ((& $dumpF (Dk exec $db1 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      $c1 = (Dk exec $db1 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
+      Check ($c1 -match 'file score check: PASS') "cycle ${cycle}: check-file-score.sql PASS after the forward"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant9
+      Check ($script:rc -eq 0) "cycle ${cycle}: a batch, an item and a private item planted"
+      $nh = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select (norm_hash = public.text_norm_hash('planted text'))::text from public.library_private_items where owner_sub = 'rehearsal'" | Out-String).Trim()
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -c "UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', score_value = 0.3 WHERE input = 'x.pdf'"
+      Check ($script:rc -eq 0) "cycle ${cycle}: a decision recorded on the item"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
+      Check ($script:rc -eq 0) "cycle ${cycle}: revert-file-score.sql applied (with decision rows present)"
+      $r1 = & $dumpF (Dk exec $db1 sh -c "$dump")
+      if ($r1 -ne $pre9) { Save "revert799-diff-$cycle.log" ((Compare-Object ($pre9 -split "`n") ($r1 -split "`n") | Out-String)) }
+      Check ($r1 -eq $pre9) "cycle ${cycle}: the revert restores the pre-799 schema byte for byte (dump with grants identical)"
+      $regAfter = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.contract_registry_entries where registry = 'credibility_terms'" | Out-String).Trim()
+      Check ($regAfter -eq $regBefore) "cycle ${cycle}: the two registry rows are gone again ($regBefore rows)"
+      $kept = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.library_private_items where owner_sub = 'rehearsal'" | Out-String).Trim()
+      Check ($kept -eq '1') "cycle ${cycle}: the private item itself is kept by the revert"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
+      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db1 sh -c "$dump")) -eq $pre9)) "cycle ${cycle}: revert twice: no error, the pre-799 schema byte for byte"
+      $cR = (Dk exec $db1 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
+      Check ($cR -match 'file score check: FAIL') "cycle ${cycle}: after the revert the check says FAIL"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -c "DELETE FROM public.import_batch_items WHERE input = 'x.pdf'"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -c "DELETE FROM public.library_private_items WHERE owner_sub = 'rehearsal'"
+      $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -c "DELETE FROM public.import_batches WHERE owner_sub = 'rehearsal'"
+    }
+    Save 'schema-roundtrip-799.log' "two cycles; forward schema identical across cycles; norm hash of the planted row matched: $nh`n$chk9"
+  }
+
+  if (-not $Red -and -not $Mutant) {
     Write-Host '[5d] Dredd over the four batch operations (generated/openapi.json against the lab workbench; hooks as the contract run)'
     $dreddTag = "rw-dredd:wt-$short"
     $null = Dk image inspect $dreddTag
@@ -412,10 +471,10 @@ try {
     foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^(fail|error):|^\s+(expected|real|body)' } | Select-Object -First 40) { Write-Host "    $l" }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
     $ran = if ($dm.Success) { [int]$dm.Groups[1].Value + [int]$dm.Groups[2].Value + [int]$dm.Groups[3].Value } else { 0 }
-    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $ran -ge 4 -and [int]$dm.Groups[1].Value -eq $ran) "Dredd over the batch routes ran $ran transactions: $($dm.Value) (all four operations passing; none failing or erroring)"
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and $ran -ge 5 -and [int]$dm.Groups[1].Value -eq $ran) "Dredd over the batch routes ran $ran transactions: $($dm.Value) (all four operations passing; none failing or erroring)"
     $pl = @(($clean -split '\r?\n') | Where-Object { $_ -match '^pass: ' })
     foreach ($e in @(@('POST', 202, 'links', '^/workbench/intake/batch(\?\S*)?(\s|$)'), @('POST', 202, 'files', '^/workbench/intake/batch/files'),
-        @('GET', 200, 'list', '^/workbench/intake/batches(\?\S*)?(\s|$)'), @('GET', 200, 'by id', '^/workbench/intake/batches/[0-9a-f-]{36}(\s|$)'))) {
+        @('GET', 200, 'list', '^/workbench/intake/batches(\?\S*)?(\s|$)'), @('GET', 200, 'by id', '^/workbench/intake/batches/[0-9a-f-]{36}(\s|$)'), @('POST', 200, 'rescore', '^/workbench/intake/batches/[0-9a-f-]{36}/items/\d+/rescore'))) {
       $hit = @($pl | Where-Object { $_ -match "^pass: $($e[0]) \($($e[1])\) " } | Where-Object { ($_ -replace '^pass: \S+ \(\d+\) ', '') -match $e[3] })
       Check ($hit.Count -ge 1) "Dredd passed the $($e[2]) transaction ($($e[0]) $($e[1]))"
     }

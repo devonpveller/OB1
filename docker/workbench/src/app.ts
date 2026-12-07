@@ -56,6 +56,7 @@ import { uploadSessions } from "./uploads/sessions.ts";
 import { researchIntakeFetch } from "./intake/research_fetch.ts";
 import { gateClient } from "./fetch-gate/client.ts";
 import { importBatchService } from "./batch/service.ts";
+import { httpFileScorer, unavailableFileScorer } from "./batch/file_score.ts";
 import { BATCH_FILE_JOB_SQL, batchJobArgs } from "./batch/repo.ts";
 import { runBatchJob, runJobs } from "./batch/runner.ts";
 import { ingestSource } from "./repositories/import.ts";
@@ -180,10 +181,15 @@ export const uploads = uploadSessions({
 // admission call and the D15 score before it lands (batch/runner.ts).
 const batchRunDeps = {
   db: cdeps.db, gate: gateClient(), extract: intakeExtract, readPayload, dropPayload, ingest: ingestSource, reg: cdeps.registry, scorer: cdeps.scorer,
+  // rw-import-file-score: a file for Everyone is scored by the research service's file-score door (the D15 scorer's address and key); unset = nothing is shared
+  // (RESEARCH_FILE_SCORER_URL / _KEY override them when a lab points the file score at its own stub; unset = the D15 scorer's)
+  fileScorer: (Deno.env.get("RESEARCH_FILE_SCORER_URL") || Deno.env.get("RESEARCH_SCORER_URL")) && (Deno.env.get("RESEARCH_FILE_SCORER_KEY") || Deno.env.get("RESEARCH_SCORER_KEY"))
+    ? httpFileScorer((Deno.env.get("RESEARCH_FILE_SCORER_URL") || Deno.env.get("RESEARCH_SCORER_URL"))!, (Deno.env.get("RESEARCH_FILE_SCORER_KEY") || Deno.env.get("RESEARCH_SCORER_KEY"))!)
+    : unavailableFileScorer,
 };
 export const batchRun = (jobId: string) => runBatchJob(batchRunDeps, jobId);
 export const importBatch = importBatchService({
-  db: cdeps.db, maxFileBytes: INTAKE_MAX_FILE_BYTES,
+  db: cdeps.db, maxFileBytes: INTAKE_MAX_FILE_BYTES, fileScorer: batchRunDeps.fileScorer, ingest: ingestSource,
   insertFileJob: async (who, filename, bytes, batchId) =>
     (await insertJobWithPayload<{ id: string }>(BATCH_FILE_JOB_SQL, batchJobArgs(who, null, filename, batchId), filename, bytes)).id,
   run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },
