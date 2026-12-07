@@ -806,7 +806,9 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
       const t = await call("GET", `/workbench/contract/trail?source_id=${src}&limit=50`, undefined, who);
       assertEquals(t.status, 200, `trail status ${t.status}`);
       const sup = (t.json.entries as any[]).find((e) => e.kind === "suppressed");
-      return [r.json.state_detail.context.score_at_removal, sup.context.score_at_removal];
+      // V7 integration: since rw-hidden-source-reads (V6) a non-admin reads a hidden source's context reduced, so the figure may be ABSENT here;
+      // what it may never be is a number that moved with the private claim (checked below); the admin read of the mask is pinned in trail_score_shared_test.ts
+      return [r.json.state_detail?.context?.score_at_removal, sup?.context?.score_at_removal];
     };
     return { src, stored: (await sql<{ v: any }>(`SELECT suppression_context -> 'score_at_removal' AS v FROM public.sources WHERE id = $1`, [src]))[0].v,
       seen: { B: await read(B), lane: await read({}), A: await read(A) }, read };
@@ -816,10 +818,10 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
     assert(r.stored.version === "claim-confidence-mean-v2", `the stored label is v2 -> ${r.stored.version === "claim-confidence-mean-v2"}`);
     assert(Math.abs(Number(r.stored.value) - 0.6) < 1e-6, `the stored mean is the two shared claims only (0.6000) -> ${Number(r.stored.value).toFixed(4)}`);
   }
-  const vals = (x: Record<string, any[]>) => Object.entries(x).map(([w, a]) => `${w}:${a.map((v) => Number(v.value).toFixed(4)).join("/")}`).join(" ");
+  const vals = (x: Record<string, any[]>) => Object.entries(x).map(([w, a]) => `${w}:${a.map((v) => (v ? Number(v.value).toFixed(4) : "hidden")).join("/")}`).join(" ");
   assert(JSON.stringify(lo.seen) === JSON.stringify(hi.seen), `what B, the lane and A read is the same for private 0.05 and 0.95 -> false (lo ${vals(lo.seen)} | hi ${vals(hi.seen)})`);
   for (const w of ["B", "lane", "A"] as const) {
-    for (const x of lo.seen[w]) assert(JSON.stringify(x) === JSON.stringify(lo.stored), `${w} reads the stored shared-only snapshot -> false (${Number(x.value).toFixed(4)})`);
+    for (const x of lo.seen[w]) assert(x === undefined || JSON.stringify(x) === JSON.stringify(lo.stored), `${w} reads the stored shared-only snapshot, or nothing (V6 reduction) -> false (${x ? Number(x.value).toFixed(4) : "hidden"})`);
   }
   // the erase path copies the same value onto the tombstone
   const sev = await call("POST", `/workbench/contract/sources/${lo.src}/sever`, { all: true });
@@ -830,7 +832,7 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
   // a row written before the fix (version v1, a mean that counted the private claim): null for B, the lane and A, on both reads
   await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', '{"value":0.4333,"version":"claim-confidence-mean-v1"}'::jsonb) WHERE id = $1`, [hi.src]);
   for (const who of [B, {}, A]) {
-    for (const x of await hi.read(who)) assert(x.value === null && x.version === "claim-confidence-mean-v1", `a historic score reads null -> ${x.value === null} (value ${x.value})`);
+    for (const x of await hi.read(who)) assert(x === undefined || (x.value === null && x.version === "claim-confidence-mean-v1"), `a historic score reads null or nothing -> ${x?.value === null} (value ${x?.value})`);
   }
 });
 
