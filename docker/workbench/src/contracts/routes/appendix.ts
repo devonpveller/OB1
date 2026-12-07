@@ -157,7 +157,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
       const q = c.req.valid("query");
       const depth = Math.min(5, Math.max(1, Number(q.depth ?? 2) || 2));
       return send(c, Neighbours, await kn.neighbours(deps.db, q.id.replace(/^\/+|\/+$/g, ""), depth,
-        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c), seesHiddenSources(await identityOf(c)), await identityOf(c)));
+        parseLimit(q.limit, 400, 800), parseList(q.kinds), parseMetadataFilter(q.metadata_filter), claimOwner(c), await identityOf(c), seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }
@@ -273,7 +273,7 @@ function registerKnowledgeReads(app: ContractApp, deps: ContractDeps) {
     try {
       if (parseMetadataFilter(c.req.valid("query").metadata_filter)) return send(c, SourceStates, { by_id: {}, by_url: {} });
       const b = c.req.valid("json");
-      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? [], seesHiddenSources(await identityOf(c)), await identityOf(c), claimOwner(c)));
+      return send(c, SourceStates, await kn.sourceStates(deps.db, b.ids ?? [], b.urls ?? [], await identityOf(c), claimOwner(c), seesHiddenSources(await identityOf(c))));
     } catch (e) {
       return fail(c, e);
     }

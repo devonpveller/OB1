@@ -54,8 +54,8 @@ const PAGE_STATE = `CASE WHEN EXISTS (SELECT 1 FROM public.page_compile_marks m
 // rw-hidden-source-reads: `seeHidden` (logic/hidden.ts seesHiddenSources) - a non-admin reads the leaf page of a hidden or erased
 // source by its id only (no title); default false = fail closed
 // rw-trail-doors-scope: `who` - the caller, for the lifecycle a source's leaf page reads (absent = the stored state)
-export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null, seeHidden = false,
-  who?: Caller) {
+export async function neighbours(db: Db, slug: string, depth: number, limit: number, classes: string[], f: MetadataFilter, viewer: string | null = null, who?: Caller,
+  seeHidden = false) {
   if (f) return { root: slug, depth, truncated: false, nodes: [], links: [] };
   const rows = await bounded(db, (t) =>
     t.query<{ slug: string; title: string; page_class: string; links: unknown; d: number; state: string; lifecycle: string | null; contested: boolean }>(
@@ -628,7 +628,7 @@ export async function trail(db: Db, sourceId: string | null, limit: number, f: M
       return reduceIfHidden({ ...e, lifecycle, counts_as_evidence: false }, isHiddenLifecycle(lifecycle), seeHidden,
         ["kind", "source_id", "tombstone_id", "state", "reason", "at", "counts_as_evidence", "lifecycle"], { context: reduceTrailContext(e.kind, e.context) });
     }),
-    leads: await leads(db, sourceId, limit, who, seeHidden, claimOwner),
+    leads: await leads(db, sourceId, limit, who, claimOwner, seeHidden),
   };
 }
 
@@ -674,7 +674,7 @@ const NUM = (e: string) => `CASE WHEN jsonb_typeof(${e}) = 'number' THEN (${e} #
 // events of research sessions (every judged hit). Each branch is bounded by the limit on its own; a job another
 // user owns is skipped where it is read (FOREIGN_JOB); an entry whose job row is gone is skipped (fail closed).
 // Scoped to a source: entries about it (its id, or its URL's key) and the leads it was found via.
-export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, seeHidden = false, claimOwner: string | null = null) {
+export async function leads(db: Db, sourceId: string | null, limit: number, who: Who, claimOwner: string | null = null, seeHidden = false) {
   const admin = adminSeesOwnerless(who);
   const notForeign = (jobCol: string) => `(${jobCol} IS NULL OR EXISTS (SELECT 1 FROM public.research_jobs j
       WHERE j.id = ${jobCol} AND NOT (${FOREIGN_JOB("j", "$3", "$4", admin)} OR ${PRIVATE_RUN_OF_OTHER("j", "$3", "$4")})))`;
@@ -742,7 +742,7 @@ const UUIDRX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // only (sources rows and tombstones). A held source, another user's anything, an unknown id or URL: absent.
 // `who` (rw-trail-doors-scope, optional - a backward-compatible argument): the caller; a suppressed source held only by other users' private
 // work reads 'unlinked' to a caller whose scoped blocking is 0, by id and by URL alike. Absent = the stored state, as before.
-export async function sourceStates(db: Db, ids: string[], urls: string[], seeHidden = false, who?: Caller, claimOwner: string | null = null) {
+export async function sourceStates(db: Db, ids: string[], urls: string[], who?: Caller, claimOwner: string | null = null, seeHidden = false) {
   const okIds = [...new Set(ids.filter((x) => typeof x === "string" && UUIDRX.test(x)).map((x) => x.toLowerCase()))].slice(0, 200);
   const okUrls = [...new Set(urls.filter((x) => typeof x === "string" && x.length > 0 && x.length < 4096))].slice(0, 200);
   if (!okIds.length && !okUrls.length) return { by_id: {}, by_url: {} };
