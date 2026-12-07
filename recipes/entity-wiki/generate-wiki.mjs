@@ -1336,7 +1336,7 @@ async function emitLeafPages(sb, outDir, run) {
           // body, [Source N] links, Research-questions breadcrumb). MUST match
           // notebook-synth's confirmedSources select, or whichever emitter runs
           // last would overwrite the prose leaf with a metadata-less one.
-          `select=id,url,title,content,content_type,notebook,created_at,metadata,research_query&id=in.(${list})`,
+          `select=id,url,title,content,content_type,notebook,created_at,metadata,research_query,retraction_committed_at&id=in.(${list})`,
         )) || [];
       srcs += writeSourceLeaves(rows, outDir);
       await maybeFlushWikiPages();

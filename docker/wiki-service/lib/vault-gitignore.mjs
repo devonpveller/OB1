@@ -25,6 +25,8 @@ export const REQUIRED_IGNORES = [
   ".wikistate.json",
   "assets/",
   ".failed-entity-ids.json",
+  ".withdrawn-pages.json",
+  ".wikistate.json.tmp-*",
   "planned.json",
   ".compile-notifications.jsonl",
   // rw-p1a-render's ledgers (content/ = the compile's out-dir) and their locks
