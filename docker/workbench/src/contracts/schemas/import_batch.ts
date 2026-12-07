@@ -39,7 +39,7 @@ const Factor = z.object({
 // rw-import-file-score: what the uploader is told about an Everyone item, and only the uploader
 const Decision = z.object({
   outcome: z.string().openapi({ example: "kept_private", description: "shared (landed in the shared library) | kept_private (kept for you as Only me)" }),
-  reason_code: z.string().openapi({ example: "kept_private", description: "cleared | kept_private (a fixed set)" }),
+  reason_code: z.string().openapi({ example: "kept_private", description: "cleared | kept_private | kept_checks (a fixed set)" }),
   reason: z.string().openapi({ example: "kept as Only me: it did not clear the bar for Everyone", description: "the fixed sentence for the code" }),
   score: z.number().nullable().openapi({ example: 0.31, description: "the content score, 0 to 1" }),
   floor: z.number().nullable().openapi({ example: 0.6, description: "the floor the score is held to for Everyone (never below a link's)" }),

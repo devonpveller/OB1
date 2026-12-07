@@ -18,7 +18,7 @@ const batchErrors = {
   ...errors,
   409: errorContent("the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)"),
   413: errorContent("a file over the intake's file limit, or the body over its cap"),
-  422: errorContent("the reason or the file tries to instruct a reader: not re-judged"),
+  422: errorContent("the request could not be processed (a flagged reason or file is answered 200, kept after checks)"),
   503: errorContent("batches are not configured on this workbench"),
 };
 const itemParam = {

@@ -358,8 +358,8 @@ screen (`injection.ts`) **fail-closed**. The workbench reads it over HTTP (`src/
 `fileVerdict` turns the answer into one outcome; anything it does not trust (unreachable, unavailable, non-finite, no floor, unknown
 version, a screen that errored) is "not scored": nothing is kept or shared. **At or above the floor, clean, and matching no other
 person's private or held text** (`library_text_matches_other_owner`, one boolean, `ob_workbench` only): shared. **Below the floor, or
-equal to another person's private text** (the same answer for both): **kept as Only me** with the score and factors on the item
-(`decision`, visible to its owner alone). A text that attacks a reader, or an unreadable file, is not ingested. For a file kept private,
+equal to another person's private text, or flagged by the safety screen** (a match and a flag get one answer, `kept_checks`, with no score): **kept as Only me**. A file under the floor keeps the score and factors on the item
+(`decision`, visible to its owner alone). An unreadable file, or one whose screen or score could not be run, is not ingested. For a file kept private,
 `POST /workbench/intake/batches/{id}/items/{n}/rescore {reason}` has the scorer re-judge it with the uploader's reason in hand (only a reason
 the content supports moves the score; 3 tries); at or above the floor it is promoted to the shared library. The link path is the D15 score
 as before, except that a link under the floor is now kept as Only me instead of refused. Slot 799 (`init-file-score.sql`,

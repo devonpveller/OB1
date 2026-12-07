@@ -8311,7 +8311,7 @@
           "reason_code": {
             "type": "string",
             "example": "kept_private",
-            "description": "cleared | kept_private (a fixed set)"
+            "description": "cleared | kept_private | kept_checks (a fixed set)"
           },
           "reason": {
             "type": "string",
@@ -23184,7 +23184,7 @@
             }
           },
           "422": {
-            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23360,7 +23360,7 @@
             }
           },
           "422": {
-            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23473,7 +23473,7 @@
             }
           },
           "422": {
-            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23636,7 +23636,7 @@
             }
           },
           "422": {
-            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23802,7 +23802,7 @@
             }
           },
           "422": {
-            "description": "the reason or the file tries to instruct a reader: not re-judged",
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
             "content": {
               "application/json": {
                 "schema": {
