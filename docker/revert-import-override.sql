@@ -18,7 +18,6 @@ ALTER TABLE public.import_batch_items ADD CONSTRAINT import_batch_items_decision
     AND rescored BETWEEN 0 AND 3
     AND (promoted_at IS NULL OR decision = 'shared')
     AND (jsonb_typeof(factors) = 'array'));
-COMMENT ON COLUMN public.import_batch_items.override_requested_by IS NULL;
 ALTER TABLE public.import_batch_items DROP COLUMN IF EXISTS override_answered_at;
 ALTER TABLE public.import_batch_items DROP COLUMN IF EXISTS override_answer;
 ALTER TABLE public.import_batch_items DROP COLUMN IF EXISTS override_requests;

@@ -22,7 +22,8 @@ WITH facts AS (
         NOT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a JOIN pg_roles ro ON ro.oid = a.grantee
                      WHERE c.oid = 'public.import_batch_items'::regclass AND NOT ro.rolsuper AND ro.oid <> c.relowner AND ro.rolname <> 'ob_workbench')
     UNION ALL SELECT 'no item is shared by an override without an accepted request (read-only scan of the rows)',
-        NOT EXISTS (SELECT 1 FROM public.import_batch_items WHERE reason_code = 'override' AND (override_answer IS DISTINCT FROM 'accepted' OR promoted_at IS NULL))
+        NOT EXISTS (SELECT 1 FROM public.import_batch_items i
+                     WHERE to_jsonb(i) ->> 'reason_code' = 'override' AND (to_jsonb(i) ->> 'override_answer' IS DISTINCT FROM 'accepted' OR to_jsonb(i) ->> 'promoted_at' IS NULL))
 )
 SELECT (CASE WHEN ok THEN 'ok   ' ELSE 'FAIL ' END) || fact FROM facts
 UNION ALL
