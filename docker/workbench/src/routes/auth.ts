@@ -10,6 +10,9 @@
 //   POST /impersonate/end               back to the admin's own identity; logged
 //   GET  /users                         admins only: whom an admin can impersonate (users seen signed in)
 //   GET  /audit?actor&subject&action&since&limit   admins only: the audit log (reading it is logged)
+//   POST /import-override {batch_id, position}   admins only (rw-import-admin-override, slot 806): ASK to share one file kept as Only me for
+//                                       a low score with Everyone. A request only: the uploader answers it (accept / decline) on their own
+//                                       item, and nothing is shared until they accept. The request is written to admin_audit with it.
 // Every POST here is a write through the viewer's forwarder, so it needs the viewer's own Origin
 // (the forwarder's CSRF guard) - the workspace page's fetch sends it.
 import { Hono } from "hono";
@@ -20,6 +23,7 @@ import * as store from "../identity/store.ts";
 import { identityOf, type Identity, rawTarget, seamPath } from "../middleware/identity.ts";
 import { reasonProblem } from "../identity/reason.ts";
 import type { PrivateViewsMode } from "../identity/private_view.ts";
+import { BatchRefused, type ImportBatchService } from "../batch/service.ts";
 
 export interface AuthDeps {
   db: Db;
@@ -28,6 +32,8 @@ export interface AuthDeps {
   // rw-owner-private-view (D4): to whom the private views are served - signed-in users, the default identity (sign-in
   // off), or nobody (sign-in off and WORKSPACE_DEFAULT_SUB blank)
   privateViews?: PrivateViewsMode;
+  // rw-import-admin-override: the import batch service the admin's request goes to (absent: the route answers 503)
+  importBatch?: ImportBatchService;
 }
 
 function me(who: Identity, deps: AuthDeps) {
@@ -105,6 +111,27 @@ export function authRouter(deps: AuthDeps) {
     // the end and its audit row: one transaction (rw-identity-harden F-d)
     await store.endImpersonation(deps.db, who.actor, (e) => e.reason);
     return c.json({ impersonating: null });
+  });
+
+  r.post("/import-override", async (c) => {
+    const who = await adminOnly(c, "import-override");
+    if (who instanceof Response) return who;
+    // an administrator asks as themselves: while acting as the uploader (impersonating) they would be asking themselves, so it is refused
+    if (who.impersonating) return c.json({ error: "end the impersonation first: an administrator asks as themselves" }, 409);
+    let body: Record<string, unknown> = {};
+    try { body = await c.req.json(); } catch { /* empty */ }
+    const id = typeof body.batch_id === "string" ? body.batch_id.trim() : "";
+    const position = body.position;
+    if (!id || typeof position !== "number" || !Number.isInteger(position) || position < 1) {
+      return c.json({ error: "name the file: batch_id and its position (a whole number from 1)" }, 400);
+    }
+    if (!deps.importBatch) return c.json({ error: "batches are not configured on this workbench" }, 503);
+    try {
+      return c.json(await deps.importBatch.requestOverride({ sub: who.sub, actor: who.actor, name: who.name }, id, position));
+    } catch (e) {
+      if (e instanceof BatchRefused) return c.json({ error: e.message }, e.status);
+      throw e;
+    }
   });
 
   r.get("/users", async (c) => {

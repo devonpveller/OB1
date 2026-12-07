@@ -16,7 +16,8 @@ const P = "/workbench/intake";
 const errorContent = (description: string) => ({ content: { "application/json": { schema: ErrorBody } }, description });
 const batchErrors = {
   ...errors,
-  409: errorContent("the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)"),
+  403: errorContent("an administrator acting as the uploader (a request is answered by the person who added the file)"),
+  409: errorContent("nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)"),
   413: errorContent("a file over the intake's file limit, or the body over its cap"),
   422: errorContent("the request could not be processed (a flagged reason or file is answered 200, kept after checks)"),
   503: errorContent("batches are not configured on this workbench"),
@@ -144,4 +145,33 @@ export function registerImportBatch(app: ContractApp, deps: ContractDeps) {
       return refused(c, e);
     }
   });
+
+  // rw-import-admin-override (slot 806): the uploader's answer to an administrator's request to share a kept-private file. The request itself is
+  // made at POST /workbench/auth/import-override (admins only, audited, not part of this contract: it is an identity door). The pending request,
+  // with what would be shared, is on the item (override_request) for the uploader alone.
+  for (const answer of ["accept", "decline"] as const) {
+    op(app, createRoute({
+      method: "post", path: `${P}/batches/{id}/items/{position}/override/${answer}`, operationId: `${answer}ImportBatchOverride`, tags: ["import-batches"],
+      summary: answer === "accept"
+        ? "accept an administrator's request: the file is shared with Everyone (this one item, nothing else)"
+        : "decline an administrator's request: the file stays Only me",
+      description: answer === "accept"
+        ? "Only the person who added the file can answer, and only while a request waits on the item (override_request). The safety screen and the " +
+          "cross-owner match are checked again now; a file that fails either, or that cannot be shared for any other reason, is refused with one answer (409, the " +
+          "same words), so nothing tells why. The score and the floor are not consulted and not changed. The item lands in the shared library with " +
+          "reason code override. An administrator acting as you cannot accept (403). Another person's batch answers exactly as a missing one (404)."
+        : "Only the person who added the file can answer, and only while a request waits. The file stays Only me, nothing else changes, and the " +
+          "answer is recorded. An administrator may ask once more after a decline (at most 2 requests for an item). Another person's batch answers " +
+          "exactly as a missing one (404).",
+      request: itemParam,
+      responses: { 200: json(ImportBatchItem, answer === "accept" ? IBX.accepted : IBX.rescored, answer === "accept" ? "the item, now shared" : "the item, still Only me"), ...batchErrors },
+    }), async (c) => {
+      try {
+        const p = c.req.valid("param");
+        return send(c, ImportBatchItem, await svc().answerOverride(await whoOf(c), p.id, p.position, answer));
+      } catch (e) {
+        return refused(c, e);
+      }
+    });
+  }
 }

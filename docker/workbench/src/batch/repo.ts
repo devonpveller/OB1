@@ -123,6 +123,16 @@ export interface BatchItemView {
   existing: { kind: string; id: string } | null;
   landed: { kind: string; id: string } | null;
   decision: DecisionView | null;
+  // rw-import-admin-override (slot 806): an administrator's pending request to share this file with Everyone, with what would be shared.
+  // Present only while it is pending, only for the uploader, and it names no administrator.
+  override_request: OverrideRequestView | null;
+}
+export interface OverrideRequestView {
+  state: "pending";
+  sentence: string;
+  title: string;
+  file_name: string;
+  text: string;
 }
 export interface BatchTotals {
   lines: number;
@@ -203,7 +213,22 @@ export function decisionOf(r: DecisionRow): DecisionView | null {
   };
 }
 
+// the ONE sentence the uploader reads about a request (no administrator is named), and the one refusal every answer that cannot share it gives
+export const OVERRIDE_TEXT = {
+  asked: "An administrator asks to share this file with Everyone. It stays Only me unless you agree. If you accept, the title, the file name and the text below become findable by everyone.",
+  refused: "this file cannot be shared with Everyone",
+  notYours: "only the person who added the file can answer a request about it",
+  adminRefused: "this file cannot be asked about: only a file kept as Only me for a low score, not shared, with no request waiting and a request left, can be",
+  audit: "this action could not be recorded in the audit log, so it was not run",
+  notScored: "it could not be checked just now; nothing changed (try again later)",
+} as const;
+export const MAX_OVERRIDE_REQUESTS = 2;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// a request an administrator made that the uploader has not answered, on a file still kept as Only me for a low score (the one state the uploader is asked about)
+const PENDING_SQL = `(i.override_requested_at IS NOT NULL AND i.override_answer IS NULL AND i.decision = 'kept_private' AND i.reason_code = 'kept_private'
+  AND i.promoted_at IS NULL AND i.url_key IS NULL AND i.landed_kind = 'own_private')`;
 
 export async function getBatch(db: Db, sub: string, id: string): Promise<BatchView | null> {
   if (!UUID.test(id)) return null;
@@ -219,11 +244,15 @@ export async function getBatch(db: Db, sub: string, id: string): Promise<BatchVi
   const rows = await db.query<{
     position: number; input: string; outcome: BatchItemView["outcome"]; reason: string | null; job_id: string | null; job_status: string | null;
     job_error: string | null; existing_kind: string | null; existing_id: string | null; landed_kind: string | null; landed_id: string | null;
+    ov_pending: boolean; ov_title: string | null; ov_text: string | null;
   } & DecisionRow>(
     `SELECT i.position, i.input, i.outcome, i.reason, i.job_id::text AS job_id, j.status AS job_status, j.error AS job_error,
             i.existing_kind, i.existing_id::text AS existing_id, i.landed_kind, i.landed_id::text AS landed_id,
-            i.decision, i.reason_code, i.score_value, i.score_floor, i.score_version, i.factors, i.rescored, i.promoted_at, i.url_key
+            i.decision, i.reason_code, i.score_value, i.score_floor, i.score_version, i.factors, i.rescored, i.promoted_at, i.url_key,
+            (${PENDING_SQL} AND lp.id IS NOT NULL) AS ov_pending, CASE WHEN ${PENDING_SQL} THEN lp.title END AS ov_title,
+            CASE WHEN ${PENDING_SQL} THEN lp.content END AS ov_text
        FROM public.import_batch_items i LEFT JOIN public.import_jobs j ON j.id = i.job_id
+       LEFT JOIN public.library_private_items lp ON lp.id = i.landed_id AND lp.batch_id = i.batch_id AND i.landed_kind = 'own_private'
       WHERE i.batch_id = $1::uuid ORDER BY i.position`,
     [id.toLowerCase()],
   );
@@ -235,6 +264,9 @@ export async function getBatch(db: Db, sub: string, id: string): Promise<BatchVi
       existing: r.existing_kind && r.existing_id ? { kind: r.existing_kind, id: r.existing_id } : null,
       landed: r.landed_kind && r.landed_id ? { kind: r.landed_kind, id: r.landed_id } : null,
       decision: decisionOf(r),
+      override_request: r.ov_pending && r.ov_title !== null && r.ov_text !== null
+        ? { state: "pending", sentence: OVERRIDE_TEXT.asked, title: r.ov_title, file_name: r.input, text: r.ov_text }
+        : null,
     })),
   };
 }
@@ -359,4 +391,78 @@ export async function promote(db: Db, r: RescoreRow, sourceId: string, d: Decisi
     await t.query(`UPDATE public.import_jobs SET source_id = $2::uuid WHERE id = $1::uuid`, [r.job_id, sourceId]);
     return true;
   });
+}
+
+// ── the admin override REQUEST (rw-import-admin-override, slot 806) ─────────────────────────────────────────────────────────────
+// A request changes NOTHING but its own five columns: the score, the floor, the version, the factors, the decision and the file stay as
+// they were. The only item a request can be made on: a FILE (no url key), kept as Only me for a low score (reason code kept_private; a
+// file kept after the checks, kept_checks, is never eligible), not shared, not another request pending, fewer than 2 requests made
+// (a request and one more after a decline), and not the administrator's own file.
+const ELIGIBLE_SQL = `i.url_key IS NULL AND i.landed_kind = 'own_private' AND i.decision = 'kept_private' AND i.reason_code = 'kept_private'
+  AND i.promoted_at IS NULL`;
+export type RequestOutcome = { kind: "none" } | { kind: "refused" } | { kind: "made"; owner: string; requests: number };
+
+/** Asks to share ONE kept-private file. `onMade` runs in the same transaction (the audit row): when it throws nothing is recorded. */
+export async function requestOverride(
+  db: Db, admin: string, batchId: string, position: number, onMade: (t: Db, made: { owner: string; requests: number }) => Promise<void>,
+): Promise<RequestOutcome> {
+  if (!UUID.test(batchId) || !Number.isInteger(position) || position < 1) return { kind: "none" };
+  return await db.tx(async (t) => {
+    const won = await t.query<{ owner: string; requests: number }>(
+      `UPDATE public.import_batch_items i SET override_requested_by = $3, override_requested_at = now(), override_requests = i.override_requests + 1,
+              override_answer = NULL, override_answered_at = NULL
+         FROM public.import_batches b
+        WHERE i.batch_id = b.id AND b.id = $1::uuid AND i.position = $2 AND b.owner_sub <> $3 AND ${ELIGIBLE_SQL}
+          AND i.override_requests < ${MAX_OVERRIDE_REQUESTS} AND (i.override_requested_at IS NULL OR i.override_answer = 'declined')
+          AND EXISTS (SELECT 1 FROM public.library_private_items p WHERE p.id = i.landed_id AND p.batch_id = b.id AND p.owner_sub = b.owner_sub)
+        RETURNING b.owner_sub AS owner, i.override_requests AS requests`,
+      [batchId.toLowerCase(), position, admin],
+    );
+    if (won.length) {
+      await onMade(t, { owner: won[0].owner, requests: Number(won[0].requests) });
+      return { kind: "made" as const, owner: won[0].owner, requests: Number(won[0].requests) };
+    }
+    const there = await t.query(`SELECT 1 FROM public.import_batch_items i WHERE i.batch_id = $1::uuid AND i.position = $2`, [batchId.toLowerCase(), position]);
+    return there.length ? { kind: "refused" as const } : { kind: "none" as const };
+  });
+}
+
+/** The pending request on the UPLOADER's own item, locked for the answer (the guards are the pending state: nothing else is answerable). */
+export async function pendingOverrideRow(t: Db, sub: string, batchId: string, position: number): Promise<RescoreRow | null> {
+  if (!UUID.test(batchId) || !Number.isInteger(position) || position < 1) return null;
+  return (await t.query<RescoreRow>(
+    `SELECT i.id::text AS item_id, i.job_id::text AS job_id, p.id::text AS private_id, p.title, p.content, p.content_type
+       FROM public.import_batches b JOIN public.import_batch_items i ON i.batch_id = b.id
+       JOIN public.library_private_items p ON p.id = i.landed_id AND p.batch_id = b.id AND p.owner_sub = b.owner_sub
+      WHERE b.id = $1::uuid AND b.owner_sub = $2 AND i.position = $3 AND ${ELIGIBLE_SQL}
+        AND i.override_requested_at IS NOT NULL AND i.override_answer IS NULL
+        FOR UPDATE OF i`,
+    [batchId.toLowerCase(), sub, position],
+  ))[0] ?? null;
+}
+
+/** The uploader accepted and the file is now a shared source: the item lands shared with reason code override. The score, floor, version and
+ *  factors are NOT written (they stay what the scoring wrote); the answer's time and the promotion marker are. */
+export async function acceptOverride(t: Db, r: RescoreRow, sourceId: string): Promise<boolean> {
+  const won = (await t.query(
+    `UPDATE public.import_batch_items SET decision = 'shared', reason_code = 'override', promoted_at = now(), landed_kind = 'shared', landed_id = $2::uuid,
+            override_answer = 'accepted', override_answered_at = now()
+      WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL
+        AND override_requested_at IS NOT NULL AND override_answer IS NULL RETURNING id`,
+    [r.item_id, sourceId],
+  )).length > 0;
+  if (!won) return false;
+  await t.query(`UPDATE public.library_private_items SET promoted_source_id = $2::uuid, promoted_at = now() WHERE id = $1::uuid`, [r.private_id, sourceId]);
+  await t.query(`UPDATE public.import_jobs SET source_id = $2::uuid WHERE id = $1::uuid`, [r.job_id, sourceId]);
+  return true;
+}
+
+/** The uploader declined: the file stays Only me, the request is answered, nothing else changes. */
+export async function declineOverride(t: Db, r: RescoreRow): Promise<boolean> {
+  return (await t.query(
+    `UPDATE public.import_batch_items SET override_answer = 'declined', override_answered_at = now()
+      WHERE id = $1::uuid AND decision = 'kept_private' AND reason_code = 'kept_private' AND promoted_at IS NULL
+        AND override_requested_at IS NOT NULL AND override_answer IS NULL RETURNING id`,
+    [r.item_id],
+  )).length > 0;
 }

@@ -106,6 +106,8 @@ export const DECISION_TEXT = {
   // the ONE sentence for a file that is kept after the checks without a score: the safety screen flagged it, or another person holds the same
   // text privately. The two are not told apart, and no number is written for either (operator 2026-12-06).
   kept_checks: "kept as Only me: it couldn't be shared after checks",
+  // rw-import-admin-override (slot 806): the uploader agreed to a request to share it. No administrator is named.
+  override: "shared with Everyone: you agreed to a request to share it",
 } as const;
 export type DecisionCode = keyof typeof DECISION_TEXT;
 export const DECISION_CODES = Object.keys(DECISION_TEXT) as DecisionCode[];
