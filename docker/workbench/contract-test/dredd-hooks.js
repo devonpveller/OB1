@@ -207,16 +207,30 @@ hooks.beforeEach((transaction, done) => {
   done();
 });
 
+// V7 landing fix 6: Dredd applies `--only` AFTER the beforeEach hooks and AFTER its check of `transaction.fail` (build/TransactionRunner.js
+// executeTransaction), so a seed that fails for a transaction `--only` leaves out is still reported as a failure of that transaction. The hooks run in
+// Dredd's own process, so the names given with --only are in process.argv: a seed hook does nothing for a transaction that is not selected.
+const ONLY_NAMES = (() => {
+  const out = [];
+  const a = process.argv;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === '--only' && i + 1 < a.length) out.push(a[i + 1]);
+    else if (a[i].startsWith('--only=')) out.push(a[i].slice('--only='.length));
+  }
+  return out;
+})();
+const notSelected = (transaction) => ONLY_NAMES.length > 0 && !ONLY_NAMES.includes(String(transaction.name || ''));
+
 // seeds the by-id upload transactions that run (2xx); after the skip rule above, so a skipped one is never seeded
 hooks.beforeEach((transaction, done) => {
-  if (transaction.skip || !UPLOAD_OP.test(String(transaction.name || ''))) return done();
+  if (transaction.skip || notSelected(transaction) || !UPLOAD_OP.test(String(transaction.name || ''))) return done();
   seedUploadTransaction(transaction).then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
 });
 
 // seeds the batch operations that run (2xx); after the skip rule above, so a skipped one is never seeded
 hooks.beforeEach((transaction, done) => {
   const name = String(transaction.name || '');
-  if (transaction.skip) return done();
+  if (transaction.skip || notSelected(transaction)) return done();
   if (BATCH_FILES.test(name)) {
     const b = 'dreddbatchboundary';
     const crlf = String.fromCharCode(13, 10);
