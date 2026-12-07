@@ -54,6 +54,7 @@ export function Attention({ epoch }: { epoch: () => number }) {
         <p>{a.notice.used_for}</p>
         <p>{a.notice.private}</p>
         <p className="meta">{a.notice.retention}</p>
+        {a.notice.untracked && <p className="meta" data-testid="attention-notice-untracked">{a.notice.untracked}</p>}
       </div>
 
       {!a.asked ? (

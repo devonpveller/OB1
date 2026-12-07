@@ -285,7 +285,11 @@ const ON_BEHALF_HEADER = "x-on-behalf-of";
 // fails a check is 401 - never a downgrade.
 export const USER_TOKEN_HEADER = "x-ob-user-token";
 export const USER_TOKEN_SERVICES: ReadonlySet<string> = new Set(["mcp"]);
+// rwr-attention-emitters (R4): attention is the person's own and goes to no model, so no openbrain-mcp user-token read may reach
+// contract/attention (defence in depth: no MCP tool names it today, and this keeps it so by construction).
+const NO_USER_TOKEN = /^\/workbench\/contract\/attention(\/|$)/;
 export function userTokenRoute(method: string, path: string): boolean {
+  if (NO_USER_TOKEN.test(path)) return false;
   return (method === "GET" && /^\/workbench\/contract\/[^?#]*$/.test(path)) || (method === "POST" && path === "/workbench/contract/diff-check");
 }
 export function userTokenConfig(env: (k: string) => string | undefined): OidcConfig | null {
@@ -352,6 +356,11 @@ export function identitySeam(deps: SeamDeps = seamDeps(null)) {
     // round 3 (review r-mcp-identity F3): service `mcp` (openbrain-mcp's contract tools) is LEAST PRIVILEGE by
     // construction: exactly the contract reads userTokenRoute names, with or without a user token. Every other route -
     // a contract write, a notes or sources route, anything not USER_ONLY - is 403 for it.
+    // rwr-attention-emitters (R4): every attention route, GET included, gives a service identity (openbrain-mcp with or without
+    // a user token too) the one USER_ONLY refusal body, before any user-token handling can run
+    if (who.kind === "service" && NO_USER_TOKEN.test(path)) {
+      return c.json({ error: "a service has no user front end; sign in as a user" }, 403);
+    }
     if (who.kind === "service" && USER_TOKEN_SERVICES.has(who.sub.slice("service:".length)) && !userTokenRoute(c.req.method, path)) {
       return c.json({ error: "openbrain-mcp's service key reaches the contract reads only" }, 403);
     }

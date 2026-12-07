@@ -78,6 +78,7 @@ http.createServer((req, res) => {
     try { body = raw ? JSON.parse(raw) : {}; } catch { return json({ error: "bad json" }, 400); }
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });

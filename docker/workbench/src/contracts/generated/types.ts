@@ -87,6 +87,7 @@ export type AttentionNotice = {
   used_for: string;
   private: string;
   retention: string;
+  untracked: string;
 };
 
 export type AttentionRecorded = {
@@ -95,6 +96,10 @@ export type AttentionRecorded = {
 
 export type AttentionStateSet = {
   state: string; /** registry: attention_states */
+};
+
+export type AttentionTopicSet = {
+  topic: string;
 };
 
 export type AttentionUntracked = {

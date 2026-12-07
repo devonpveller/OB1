@@ -56,6 +56,7 @@ http.createServer(async (req, res) => {
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, keys: Object.keys(form ?? j) });
   if (p === "/workbench/settings" && req.method === "GET") return json({ admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: null, version: 0 })) });
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
+  if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
   if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: SUB[mode], name: NAME[mode] });
   const r = fake.handle({ who: SUB[mode], method: req.method, path: p, query: Object.fromEntries(u.searchParams), json: j, form, bytes });
   if (r) return json(r.body, r.status);

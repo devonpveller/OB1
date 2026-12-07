@@ -10,10 +10,6 @@ export const TOPIC_RE = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
 export const topic = (example = "machine-learning") =>
   z.string().regex(TOPIC_RE).openapi({ example, description: "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text" });
 
-// the path form: Dredd needs the example on the PARAMETER too (episode_fix1_test.ts)
-export const topicPath = (example = "gossip") =>
-  z.string().regex(TOPIC_RE).openapi({ param: { name: "topic", in: "path", example }, description: "a topic reference (slug); never text" });
-
 export const CLEAR_PHRASE = "clear history";
 
 // What the person is told before they switch it on (asked once). Served by the API so the front end and the contract say
@@ -24,10 +20,11 @@ export const NOTICE = {
   used_for: "Used only for your own Insights and suggestions.",
   private: "Private to you: it stays on this server, no other person sees it and it goes to no model.",
   retention: "Events older than 12 weeks are removed every night; Clear history removes them all now.",
+  untracked: "Your don't-track list holds the topic references you chose; it is kept until you track a topic again.",
 };
 
 export const AttentionNotice = z.object({
-  counted: z.string(), never_kept: z.string(), used_for: z.string(), private: z.string(), retention: z.string(),
+  counted: z.string(), never_kept: z.string(), used_for: z.string(), private: z.string(), retention: z.string(), untracked: z.string(),
 }).openapi("AttentionNotice");
 
 export const Attention = z.object({
@@ -65,6 +62,11 @@ export const AttentionCleared = z.object({
   deleted: z.number().int().openapi({ description: "how many of the caller's events were deleted for good" }),
 }).openapi("AttentionCleared");
 
+// R2: the don't-track topic travels in the body, never in the path (the act-as audit stores path + query)
+export const AttentionTopicSet = z.object({
+  topic: topic(),
+}).strict().openapi("AttentionTopicSet");
+
 export const AttentionUntracked = z.object({
   topic: topic(),
   tracked: z.boolean().openapi({ description: "false while the topic is on the don't-track list" }),
@@ -79,5 +81,6 @@ export const ATX = {
   recorded: { recorded: 1 },
   clear: { confirm: CLEAR_PHRASE },
   cleared: { deleted: 12 },
+  topicSet: { topic: "gossip" },
   untracked: { topic: "gossip", tracked: false },
 };

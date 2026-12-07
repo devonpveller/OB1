@@ -10382,6 +10382,9 @@
           },
           "retention": {
             "type": "string"
+          },
+          "untracked": {
+            "type": "string"
           }
         },
         "required": [
@@ -10389,7 +10392,8 @@
           "never_kept",
           "used_for",
           "private",
-          "retention"
+          "retention",
+          "untracked"
         ]
       },
       "AttentionStateSet": {
@@ -10485,6 +10489,21 @@
           "topic",
           "tracked"
         ]
+      },
+      "AttentionTopicSet": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "machine-learning",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
       },
       "AttentionCleared": {
         "type": "object",
@@ -28030,7 +28049,8 @@
                     "never_kept": "Never kept: any text, whether from a private source or typed by you.",
                     "used_for": "Used only for your own Insights and suggestions.",
                     "private": "Private to you: it stays on this server, no other person sees it and it goes to no model.",
-                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now."
+                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now.",
+                    "untracked": "Your don't-track list holds the topic references you chose; it is kept until you track a topic again."
                   }
                 },
                 "schema": {
@@ -28130,7 +28150,8 @@
                     "never_kept": "Never kept: any text, whether from a private source or typed by you.",
                     "used_for": "Used only for your own Insights and suggestions.",
                     "private": "Private to you: it stays on this server, no other person sees it and it goes to no model.",
-                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now."
+                    "retention": "Events older than 12 weeks are removed every night; Clear history removes them all now.",
+                    "untracked": "Your don't-track list holds the topic references you chose; it is kept until you track a topic again."
                   }
                 },
                 "schema": {
@@ -28286,28 +28307,27 @@
         }
       }
     },
-    "/workbench/contract/attention/untracked/{topic}": {
+    "/workbench/contract/attention/untracked": {
       "put": {
         "operationId": "attentionUntrack",
         "tags": [
           "attention (Q7)"
         ],
         "summary": "stop tracking one topic for the caller (no further rows for it)",
-        "description": "Earlier rows for the topic stay until Clear history or the 12-week retention.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
-              "description": "a topic reference (slug); never text"
-            },
-            "required": true,
-            "description": "a topic reference (slug); never text",
-            "name": "topic",
-            "in": "path",
-            "example": "gossip"
+        "description": "The topic is in the body ({topic}), never in the path. Earlier rows for the topic stay until Clear history or the 12-week retention.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "topic": "gossip"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AttentionTopicSet"
+              }
+            }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "the topic is on the caller's don't-track list",
@@ -28381,20 +28401,19 @@
           "attention (Q7)"
         ],
         "summary": "track one topic again for the caller",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
-              "description": "a topic reference (slug); never text"
-            },
-            "required": true,
-            "description": "a topic reference (slug); never text",
-            "name": "topic",
-            "in": "path",
-            "example": "gossip"
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "topic": "gossip"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AttentionTopicSet"
+              }
+            }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "the topic is off the caller's don't-track list",

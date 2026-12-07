@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { type ThemeChoice } from "./lib/theme";
 import { chooseLook, syncAppearanceSubject, useAppearance } from "./lib/appearance";
 import { useRoute } from "./lib/router";
+import { bindSubject, readAttention } from "./lib/attention";
 import { getLastDocument, getLockedDocument, loadAccountState, setLockedDocument, stateEpoch, subscribeState } from "./lib/state";
 import { loadShellData, useShellData, type Load } from "./lib/shell-data";
 import { matchRoute, routeParams } from "./routes";
@@ -47,6 +48,12 @@ function Shell({ load }: { load: Load }) {
   // The person's look (theme, accent, density, text size) is kept with the account too: read when the person is known, and
   // forgotten at once (then read for the new person) when a different person is on the page.
   useEffect(() => { syncAppearanceSubject(subject); }, [subject]);
+  // Attention tracking belongs to the person (rwr-attention-emitters, R1/R3): a different person on the page empties the previous
+  // person's switch, don't-track list and queued events at once, then their OWN switch and list are read as the server has them.
+  useEffect(() => {
+    bindSubject(subject);
+    if (subject !== null) void readAttention().catch(() => {});
+  }, [subject]);
 
   const unlock = useCallback(() => {
     const was = getLockedDocument();

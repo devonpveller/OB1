@@ -23,6 +23,7 @@ http.createServer((req, res) => {
   if (pl) { let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => { fake.plant(pl[1], pl[2], JSON.parse(raw)); json({ ok: true }); }); return; }
   const p = req.url.split("?")[0];
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
+  if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
   if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: SUB[mode], name: NAME[mode] });
   if (p === "/workbench/contract/sessions") return json({ sessions: [] });
   if (p === "/workbench/intake/jobs") return json({ jobs: [] });

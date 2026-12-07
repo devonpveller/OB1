@@ -11,6 +11,7 @@
 // It is a modal dialog: focus moves into it, Tab stays inside it, Esc or Close (or a click on the backdrop) closes it, and focus AND scroll
 // return to what they were: the page behind is inert while it is open (App) and nothing here scrolls it. The keys are handled at the
 // DOCUMENT while it is open (a click on its own text drops focus to <body>, and a handler on the dialog would never hear Esc then).
+import { attentionSubject, topicId, track } from "../lib/attention";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ItemPicker, type PickerItem, type PickerScope } from "../components/picker";
 import { getLockedDocument, stateEpoch, subscribeState } from "../lib/state";
@@ -94,6 +95,18 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   ], [doc, topics]);
   const start: PickerScope = scopeNow === "document" && doc ? scopes[0] : scopeNow === "library+mine" ? MINE : LIB;
 
+  // attention: a search counts once per query the person ACTS on (opens a result, adds or saves from it), never per keystroke; the topic is
+  // the scope's id (scope:library, scope:library-mine, scope:document), never the query
+  const searched = useRef<string | null>(null);
+  const bornAs = useRef(attentionSubject());
+  const countSearch = (kind: PickerScope["kind"]) => {
+    const q = query.trim();
+    if (q === "" || searched.current === q) return;
+    searched.current = q;
+    const scopeId = kind === "library+mine" ? "library-mine" : kind;
+    track(topicId("scope", scopeId), "search", 1, bornAs.current);
+  };
+
   const same = useCallback((e: number) => live.current && e === stateEpoch(), []);
 
   const add = async (chosen: PickerItem[]) => {
@@ -101,6 +114,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
     const target = getLockedDocument();
     if (!target) { setSaid({ kind: "note", text: "No document is locked. Lock one (Documents, then Lock) and Add all to references will put the ticked sources and claims in its to-place list." }); return; }
     const e = stateEpoch();
+    countSearch(scopeNow);
     setBusy(true); setSaid(null);
     const s = await addAllToReferences(target.id, chosen, () => same(e));
     if (!same(e)) return; // another person is on the page: this result is not theirs
@@ -112,6 +126,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   const save = async (chosen: PickerItem[]) => {
     if (busy) return;
     const e = stateEpoch();
+    countSearch(scopeNow);
     setBusy(true); setSaid(null);
     const s = await saveAllForReading(chosen, () => same(e));
     if (!same(e)) return;
@@ -120,6 +135,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   };
   const open = async (item: PickerItem) => {
     const e = stateEpoch();
+    countSearch(scopeNow);
     const to = await openTargetOf(item);
     if (!same(e)) return;
     if (to === null) { setSaid({ kind: "note", text: "A thought has no screen of its own: it is private to you and stays here." }); return; }

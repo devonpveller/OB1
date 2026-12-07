@@ -113,11 +113,11 @@ t("T4: no event row can hold free text: the columns are exactly id, owner_sub, t
 t("T5: a topic marked 'don't track' produces no rows; tracking it again brings it back", async () => {
   await call(A, "PUT", `${AT}/state`, { state: "on" });
   const t2 = `${TOPIC}-skip`;
-  assertEquals((await call(A, "PUT", `${AT}/untracked/${t2}`)).status, 200);
+  assertEquals((await call(A, "PUT", `${AT}/untracked`, { topic: `${t2}` })).status, 200);
   assertEquals((await call(A, "GET", AT)).json.untracked, [t2]);
   assertEquals((await ev(A, { topic: t2 })).json, { recorded: 0 });
   assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.attention_events WHERE topic = $1`, [t2]))[0].n, 0);
-  assertEquals((await call(A, "DELETE", `${AT}/untracked/${t2}`)).status, 200);
+  assertEquals((await call(A, "DELETE", `${AT}/untracked`, { topic: `${t2}` })).status, 200);
   assertEquals((await ev(A, { topic: t2 })).json, { recorded: 1 });
 });
 
@@ -125,7 +125,7 @@ t("T6: two identities: B's state, list and counts never change or show anything 
   const b0 = (await call(B, "GET", AT)).text;
   await call(A, "PUT", `${AT}/state`, { state: "on" });
   await ev(A, { topic: `${TOPIC}-six` });
-  await call(A, "PUT", `${AT}/untracked/${TOPIC}-hidden`);
+  await call(A, "PUT", `${AT}/untracked`, { topic: `${TOPIC}-hidden` });
   const b1 = await call(B, "GET", AT);
   assertEquals(b1.text, b0, "B's answer is byte-identical before and after A acted");
   assert(!b1.text.includes(`${TOPIC}-six`) && !b1.text.includes(`${TOPIC}-hidden`));

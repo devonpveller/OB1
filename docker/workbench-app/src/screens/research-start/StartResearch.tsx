@@ -10,6 +10,7 @@
 //  - it calls only the workbench's routes (lib/api.ts); nothing is stored (no storage, no URL beyond the document's
 //    opaque id, no cache); a toast never carries a title; a different person on the page empties the dialog;
 //  - a document that is not the person's own is the same one sentence as a missing one (the title is never learned).
+import { attentionSubject, topicId, track } from "../../lib/attention";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { navigate } from "../../lib/router";
 import { ApiError } from "../../lib/api";
@@ -165,7 +166,9 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
   const start = async () => {
     if (!body || !current?.res?.ok || !current.res.question || starting) return;
     setStarting(true); setNote(null);
+    const as = attentionSubject();
     const out = await startResearch(body, current.res.question);
+    if (out.kind === "started") track(topicId("run", out.jobId), "research", 1, as); // attention: the run's opaque id, never the question
     if (!live.current) return; // the page moved on (a different person, or left): nothing more happens
     setStarting(false);
     if (out.kind === "started") {

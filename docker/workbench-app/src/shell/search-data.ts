@@ -2,6 +2,7 @@
 // server resolves: this code never names a person. Search is RETRIEVAL ONLY: no model is called and nothing found here is sent
 // anywhere but back to the person's own screen (or, on an "Add", to their own document's to-place list). Nothing is kept in the
 // browser: no storage, no module-level copy of a result - a result lives in the state of the dialog that shows it.
+import { attentionSubject, topicId, track } from "../lib/attention";
 import { api } from "../lib/api";
 import { itemFromHit, type MineSearch, type PickerItem, type SearchHit } from "../components/picker";
 import { addToPlace, itemUrl, OUTCOME_WHY, type AddOutcome } from "../screens/library/library-data";
@@ -58,12 +59,13 @@ export type AddSummary = { added: number; already: number; notAdded: { title: st
 // still on the page: when it is not, nothing more goes out and the summary is dropped by the caller.
 export async function addAllToReferences(path: string, items: PickerItem[], alive: () => boolean): Promise<AddSummary> {
   const out: AddSummary = { added: 0, already: 0, notAdded: [], heldKeys: [], stopped: false };
+  const as = attentionSubject();
   for (const it of items) {
     if (!isCitable(it)) { out.notAdded.push({ title: it.title, why: ONLY }); continue; }
     if (!alive()) { out.stopped = true; return out; }
     const o: AddOutcome = await addToPlace(path, { kind: it.kind, id: it.id });
     if (!alive()) { out.stopped = true; return out; }
-    if (o === "added") { out.added++; out.heldKeys.push(`${it.kind}:${it.id}`); }
+    if (o === "added") { out.added++; out.heldKeys.push(`${it.kind}:${it.id}`); track(topicId(it.kind, it.id), "cite", 1, as); } // attention: the opaque id of what was cited
     else if (o === "already") { out.already++; out.heldKeys.push(`${it.kind}:${it.id}`); }
     else if (o === "no-document") { out.notAdded.push({ title: it.title, why: OUTCOME_WHY["no-document"] }); out.stopped = true; return out; }
     else out.notAdded.push({ title: it.title, why: OUTCOME_WHY[o] });

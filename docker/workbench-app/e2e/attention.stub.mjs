@@ -141,14 +141,15 @@ http.createServer((req, res) => {
   }
   // attention routes, per person (mirrors the real server: the switch is checked at write, no user field, typed clear)
   if (p.startsWith("/workbench/contract/attention")) {
-    const NOTICE = { counted: "Counted, per topic: opens, minutes, cites, searches, research, discussion, saves.", never_kept: "Never kept: any text, whether from a private source or typed by you.", used_for: "Used only for your own Insights and suggestions.", private: "Private to you: it stays on this server, no other person sees it and it goes to no model.", retention: "Events older than 12 weeks are removed every night; Clear history removes them all now." };
+    const NOTICE = { counted: "Counted, per topic: opens, minutes, cites, searches, research, discussion, saves.", never_kept: "Never kept: any text, whether from a private source or typed by you.", used_for: "Used only for your own Insights and suggestions.", private: "Private to you: it stays on this server, no other person sees it and it goes to no model.", retention: "Events older than 12 weeks are removed every night; Clear history removes them all now.", untracked: "Your don't-track list holds the topic references you chose; it is kept until you track a topic again." };
     globalThis.ATT ??= {};
     const me = (globalThis.ATT[SUB[mode]] ??= { state: null, untracked: [], events: [] });
     const view = () => ({ state: me.state ?? "off", asked: me.state !== null, rows: me.events.length, untracked: [...me.untracked].sort(), notice: NOTICE });
     const asend = (o, s = 200) => { wire.push({ mode, method: req.method, url: req.url, status: s, body: JSON.stringify(o) }); return json(o, s); };
     let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
       const b = raw ? JSON.parse(raw) : {};
-      const tm = p.match(/^\/workbench\/contract\/attention\/untracked\/([a-z0-9][a-z0-9_.:-]{0,79})$/);
+      // R2: the topic is in the body; the old path form is gone (404 below)
+      const tm = p === "/workbench/contract/attention/untracked" && /^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(b.topic ?? "") ? [null, b.topic] : null;
       if (p === "/workbench/contract/attention" && req.method === "GET") return asend(view());
       if (p === "/workbench/contract/attention/state" && req.method === "PUT") { if (!["on", "paused", "off"].includes(b.state)) return asend({ error: "not a state" }, 422); me.state = b.state; return asend(view()); }
       if (p === "/workbench/contract/attention/events" && req.method === "POST") { let n = 0; for (const e of b.events ?? []) if (me.state === "on" && !me.untracked.includes(e.topic)) { me.events.push(e); n++; } return asend({ recorded: n }); }

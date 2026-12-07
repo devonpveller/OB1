@@ -13,6 +13,8 @@ import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { replaceUrl } from "../../lib/router";
+import { topicId } from "../../lib/attention";
+import { useTrackMinutes, useTrackOpen } from "../../lib/use-attention";
 import { getLastDocument, getLockedDocument, setLastDocument, setLockedDocument } from "../../lib/state";
 import { DocEditor } from "../document-editor/DocEditor";
 import { docHref, DOC_PREFIX, goesText, NOT_FOUND, problem, readFile, readListing, readState, resolveRef, restore, unarchive } from "./docs-data";
@@ -98,6 +100,10 @@ function DocumentFor({ docRef, subject }: { docRef: string; subject: string }) {
     }
   }, [docRef]);
   useEffect(() => { live.current = true; void read(); return () => { live.current = false; }; }, [read]);
+  // attention (an opaque id, never the title): a document that opened for reading or writing counts as opened, then minutes while it stays open and visible
+  const docTopic = view.state === "writing" || view.state === "open" ? topicId("doc", docRef) : null;
+  useTrackOpen(docTopic);
+  useTrackMinutes(docTopic);
 
   const act = (from: string, f: () => Promise<string>, done: string, fallback: string) => {
     setBusy(true); setErr("");
