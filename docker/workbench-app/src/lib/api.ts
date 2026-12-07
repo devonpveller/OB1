@@ -17,6 +17,17 @@ export function clearRequestLog() {
   log.length = 0;
 }
 
+// rw-upload-imports-polish (FU-2): the server's clock minus this page's, from the `Date` header of the latest answer. A screen that judges
+// how old something the server stamped is (an upload's last piece) reads serverNow(), never Date.now() alone: a page whose clock is
+// an hour off would call a running upload quiet. No header (or one that does not parse) leaves the last known difference.
+let clockSkew = 0;
+export const serverNow = () => Date.now() + clockSkew;
+export const resetServerClock = () => { clockSkew = 0; };
+function noteServerDate(r: Response) {
+  const t = Date.parse(r.headers?.get?.("date") ?? "");
+  if (Number.isFinite(t)) clockSkew = t - Date.now();
+}
+
 export class ApiError extends Error {
   constructor(public status: number, public body: Record<string, unknown>) {
     super(String(body?.error ?? `HTTP ${status}`));
@@ -78,6 +89,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
     credentials: "same-origin",
     cache: "no-store", // the answers are one person's data: the browser must not keep them in its HTTP cache
   });
+  noteServerDate(r);
   const text = await r.text();
   let data: any = {};
   try {

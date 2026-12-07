@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ACTIVE, CANCELLABLE, KINDS, MAX_ATTEMPTS as FAKE_MAX, RETRIED_ALREADY } from "../e2e/imports-fake.mjs";
-import { FILE_LIMIT_BYTES, JOBS_LIMIT, MAX_ATTEMPTS, UPLOAD_LIMIT_BYTES } from "../src/screens/imports/imports-data";
+import { FILE_LIMIT_BYTES, JOBS_LIMIT, MAX_ATTEMPTS, UPLOAD_LIMIT_BYTES, UPLOAD_TUNING } from "../src/screens/imports/imports-data";
 import { MB, NO_SUCH_UPLOAD, UPLOAD_LIMITS } from "../e2e/imports-fake.mjs";
 import { SINGLE_REQUEST_LIMIT } from "../src/lib/uploads";
 
@@ -113,5 +113,15 @@ describe.skipIf(!haveUploads)("the upload limit, quota and refusals are the uplo
     expect(s).toContain(`NO_SUCH_UPLOAD = "${NO_SUCH_UPLOAD}"`);
     for (const t of ["the file is ${size} bytes; one upload is at most ${limits.maxFileBytes} bytes", "your unfinished uploads already come to ${used} bytes; with this one they would pass your limit of ${limits.maxUnfinishedBytes} bytes: finish or cancel one first",
       "the file is not complete: ", "a piece is arriving already: wait for it to finish, then send this one again", "the piece is empty", "overlaps the piece already received at offset", "this upload is being finished already", "this upload is being finished; it can be cancelled once that ends", "this upload is finished: it is an add job now (cancel that from the queue)", "s SHA-256 as 64 hexadecimal characters", "this upload is ${r.state}: it takes no more pieces", "the joined file's sha256 is ${joined.sha256}, not the ${r.sha256} declared: a piece was not the file's; start the upload again"]) expect(s, t).toContain(t);
+  });
+});
+
+// rw-upload-imports-polish FU-1: a piece may take up to the server's piece window to arrive, and the server stamps updated_at only
+// after it landed: the screen's "someone is sending" window must be longer, or a healthy slow upload reads 'paused' in a second tab.
+describe.skipIf(!haveUploads)("the activity window is above the server's piece window", () => {
+  it("UPLOAD_TUNING.activeMs is greater than UPLOAD_PIECE_READ_MS's default", () => {
+    const m = readFileSync(resolve(UPLOADS, "limits.ts"), "utf8").match(/pieceReadMs: num\(env\("UPLOAD_PIECE_READ_MS"\), ([\d_]+), \d+\)/);
+    expect(m).toBeTruthy();
+    expect(UPLOAD_TUNING.activeMs).toBeGreaterThan(Number(m![1].replace(/_/g, "")));
   });
 });
