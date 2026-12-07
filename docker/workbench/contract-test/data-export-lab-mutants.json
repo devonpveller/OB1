@@ -1,0 +1,24 @@
+[
+  {
+    "name": "X11 data-export: the references join no longer excludes a committed retraction (a hidden source's title and link are exported)",
+    "run": "run-data-export-tests.ps1 -Mutant -WbMount 'src/data_export/catalog.ts=<the file with the edit applied>'; the lab case E17 must go red",
+    "edits": [
+      {
+        "file": "data_export/catalog.ts",
+        "find": "s ON s.id = r.source_id AND s.retracted_at IS NULL AND s.retraction_committed_at IS NULL AND NOT coalesce",
+        "replace": "s ON s.id = r.source_id AND s.retracted_at IS NULL AND NOT coalesce"
+      }
+    ]
+  },
+  {
+    "name": "X12 data-export: added_shared_sources no longer excludes a committed retraction (a hidden source's title and link are exported)",
+    "run": "run-data-export-tests.ps1 -Mutant -WbMount 'src/data_export/catalog.ts=<the file with the edit applied>'; the lab case E17 must go red",
+    "edits": [
+      {
+        "file": "data_export/catalog.ts",
+        "find": "u.status <> 'held' AND s.retracted_at IS NULL AND s.retraction_committed_at IS NULL AND NOT coalesce",
+        "replace": "u.status <> 'held' AND s.retracted_at IS NULL AND NOT coalesce"
+      }
+    ]
+  }
+]

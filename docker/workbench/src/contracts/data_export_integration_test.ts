@@ -406,6 +406,31 @@ t("E14 references: a reference in A's document is in A's references.json and CSL
   for (const [n, b] of x.files) assert(!dec.decode(b).includes(rb), `B's reference id in ${n}`);
 });
 
+// V7 landing fix 5: the integrator's `s.retraction_committed_at IS NULL` on the two source joins of data_export/catalog.ts (added_shared_sources and
+// references). The marker is planted as a source whose retraction is COMMITTED while retracted_at stays NULL, so the older `retracted_at IS NULL`
+// filter does not hide it and only the committed-retraction condition (V6's definition of a hidden source) can.
+t("E17 a hidden (committed-retraction) shared source the caller added or cited is exported without its title and link; the same source visible is exported", async () => {
+  await plant();
+  const H = `DX-HIDDEN-${R}`;
+  const src = (await sql<{ id: string }>(`INSERT INTO public.sources (url, title, content, content_type) VALUES ($1, $2, 'hidden text', 'web_article') RETURNING id`,
+    [`https://hidden.example.org/${H}`, `Hidden ${H}`]))[0].id;
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'active', $3)`, [P[A].idea, src, A]);
+  const ref = crypto.randomUUID();
+  await sql(`INSERT INTO public.reference_records (id, source_id, selectors, provenance, pinned_revision) VALUES ($1, $2, $3::jsonb, 'user', 1)`,
+    [ref, src, JSON.stringify({ quote: { exact: `quote ${H}`, prefix: "", suffix: "" }, position: { start: 0, end: 5 } })]);
+  await sql(`INSERT INTO public.reference_holders (holder_kind, holder_ref, reference_id, cited_ref, origin, seq, number) VALUES ('user_document', $1, $2, $3, 'cited', 9, 9)`,
+    [P[A].doc, ref, src]);
+  const before = await exportOf(A);
+  assert(before.text("added_shared_sources.json").includes(`Hidden ${H}`), "control: the visible source's title is in added_shared_sources.json");
+  assert(before.text("references.json").includes(`https://hidden.example.org/${H}`), "control: the visible source's link is in references.json");
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [src]);
+  const after = await exportOf(A);
+  for (const [n, b] of after.files) {
+    const text = dec.decode(b);
+    assert(!text.includes(`Hidden ${H}`) && !text.includes(`hidden.example.org/${H}`), `a hidden source's title or link is in ${n}`);
+  }
+});
+
 t("E15 notifications: an event on B's document (new path, legacy listing path) or B's idea that A has an ack row for never rides along in A's notifications.json; A's own does", async () => {
   await plant();
   const ev = async (subject: string, entity: string, key: string) =>
