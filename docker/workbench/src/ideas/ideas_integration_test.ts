@@ -833,7 +833,11 @@ t("I16c (rw-trail-score-shared): score_at_removal is a mean over SHARED claims -
   await sql(`UPDATE public.sources SET unlinked_at = coalesce(unlinked_at, now()) WHERE id = $1`, [lo.src]);
   const er = await call("POST", `/workbench/contract/sources/${lo.src}/erase`, { reason_type: "debunked", eraser: { kind: "user", user: "t" } });
   assertEquals(er.status, 200, `erase status ${er.status}`);
-  assert(Math.abs(Number(er.json.tombstone.confidence) - 0.6) < 1e-6, `the tombstone carries the shared-only mean (0.6000) -> ${Number(er.json.tombstone.confidence).toFixed(4)}`);
+  // V7 integration: since rw-hidden-source-reads (V6) the removal-time figure is an admin's, so this (non-admin) caller reads no confidence on the erase answer;
+  // the copy itself is read from the row, and what the caller was shown must not be a number
+  const tomb = (await sql<{ confidence: number | null; score_version: string | null }>(`SELECT confidence, score_version FROM public.source_tombstones WHERE source_id = $1`, [lo.src]))[0];
+  assert(Math.abs(Number(tomb.confidence) - 0.6) < 1e-6 && tomb.score_version === "claim-confidence-mean-v2", `the tombstone carries the shared-only mean (0.6000) -> ${Number(tomb.confidence).toFixed(4)} ${tomb.score_version}`);
+  assert(er.json.tombstone.confidence == null, `the erase answer shows a non-admin no figure -> ${er.json.tombstone.confidence}`);
   // a row written before the fix (version v1, a mean that counted the private claim): null for B, the lane and A, on both reads
   await sql(`UPDATE public.sources SET suppression_context = jsonb_set(suppression_context, '{score_at_removal}', '{"value":0.4333,"version":"claim-confidence-mean-v1"}'::jsonb) WHERE id = $1`, [hi.src]);
   for (const who of [B, {}, A]) {
