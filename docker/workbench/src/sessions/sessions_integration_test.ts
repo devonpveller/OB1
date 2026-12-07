@@ -1220,3 +1220,88 @@ Deno.test({ name: "S36 ATK2 every steering verb on live-shape private runs: non-
   atkLog("steering verbs", out);
   assertEquals(bad, []);
 } });
+
+// ── rw-boundary-direct (plan 09 PD0e): a question typed into Open WebUI stays its user's ─────────────────────────
+// Tests only: slots 420/580/780, origin.ts requestKindOf and OWN_QUERY are built; these pin them. B1 = anchor
+// acceptance 2 and 4, B2 = acceptance 3. (The tool's 403 retry - acceptance 1 - is frontend/owui/tools/tests.)
+const BD_READS = (id: string) => [`${C}/sessions/${id}`, `${C}/sessions/${id}/flow`, `${C}/timeline?limit=500`, `${C}/jobs?kinds=research&limit=200`, `${C}/sessions?limit=200`];
+
+// A steer or gap branch of `root`, as the research service writes one (research_jobs_branch_shape_check: parent, root, step, anchor).
+async function plantBranch(root: string, kind: "steer" | "gap", text: string, anchor: string): Promise<string> {
+  const r = await sql<{ id: string }>(
+    `INSERT INTO public.research_jobs (status, origin, caller, query, parent_job_id, root_job_id, branch_kind, rooted_step_id, anchor, progress, finished_at)
+     SELECT 'done', origin, caller, $2, $1::uuid, $1::uuid, $3, 'p2', $4, '{"phase":"done"}', now() FROM public.research_jobs WHERE id = $1::uuid
+     RETURNING id::text`, [root, text, kind, anchor]);
+  return r[0].id;
+}
+const kindOf = async (id: string) => (await sql<{ k: string }>(`SELECT request_kind AS k FROM public.research_jobs WHERE id = $1::uuid`, [id]))[0].k;
+
+Deno.test({ name: "B1 rw-boundary-direct: a typed question's job is direct (Open WebUI's key, the user's subject) or unclassified (the shared key); its prompt reads empty for a second user in every read", ...opts, fn: async () => {
+  const L = await lab();
+  // acceptance 2: with Open WebUI's own key the job is the signed-in user's: a prompt row with their subject, kind direct
+  assertEquals(await kindOf(L.jobs.owui), "direct");
+  const own = await sql<{ owner_sub: string; prompt: string }>(`SELECT owner_sub, prompt FROM public.research_prompts WHERE job_id = $1::uuid`, [L.jobs.owui]);
+  assertEquals([own[0]?.owner_sub, own[0]?.prompt], [sub("alice"), L.prompts.owui]);
+  // acceptance 4: a shared-key caller (not in RESEARCH_SERVICE_CALLERS, no on-behalf subject) files an 'unclassified' job
+  assertEquals(await kindOf(L.jobs.manual), "unclassified");
+  const bo = await new Browser().signIn("bob");
+  for (const [name, id] of [["owui", L.jobs.owui], ["manual", L.jobs.manual]] as const) {
+    for (const p of BD_READS(id)) {
+      const r = await bo.req("GET", p);
+      assert([200, 404].includes(r.status), `${name} ${p}: ${r.status}`);
+      for (const m of [L.prompts.owui, L.prompts.manual]) assert(!r.text.includes(m), `${name}: bob reads a typed question at ${p}`);
+    }
+    const card = (await cardsOf(bo)).get(id);
+    if (card) assertEquals(card.query, "", `${name}: the card's question is empty for bob`);
+  }
+  // the owner reads her own question (unchanged)
+  const al = await new Browser().signIn("alice");
+  assertEquals((await cardsOf(al)).get(L.jobs.owui)?.query, L.prompts.owui);
+} });
+
+Deno.test({ name: "B2 rw-boundary-direct: a steer and a gap branch of a direct root keep its kind; their anchor and text are empty for a second user in session, tree and timeline reads; the owner and the admin act-as view are unchanged", ...opts, fn: async () => {
+  const L = await lab();
+  const steerText = `BdSteerText${rnd()}`, gapText = `BdGapText${rnd()}`;
+  // the branches' STORED anchor copy is deliberately NOT the root's question (a stale or foreign copy): the anchor a read
+  // returns must come from OWN_QUERY on the parent, never from this column (trust.ts JOB_COLS)
+  const storedAnchor = `BdStoredAnchor${rnd()}`;
+  const steer = await plantBranch(L.jobs.owui, "steer", steerText, storedAnchor);
+  const gap = await plantBranch(L.jobs.owui, "gap", gapText, storedAnchor);
+  assertEquals([await kindOf(steer), await kindOf(gap)], ["direct", "direct"], "a branch of a direct root keeps its parent's kind");
+  const mSteer = `BdUncSteer${rnd()}`;
+  const uSteer = await plantBranch(L.jobs.manual, "steer", mSteer, storedAnchor);
+  const bo = await new Browser().signIn("bob");
+  for (const id of [L.jobs.owui, steer, gap, L.jobs.manual, uSteer]) {
+    for (const p of [...BD_READS(id), `${C}/sessions/${id}/coverage`]) {
+      const r = await bo.req("GET", p);
+      assert([200, 404].includes(r.status), `${p}: ${r.status}`);
+      for (const m of [L.prompts.owui, L.prompts.manual, steerText, gapText, mSteer, storedAnchor]) assert(!r.text.includes(m), `bob reads ${m.slice(0, 12)} at ${p}`);
+    }
+  }
+  const bc = await bo.req("GET", `${C}/sessions/${steer}/coverage`);
+  assertEquals(bc.status, 404, "a second user's coverage of a branch is the missing-id 404");
+  // the owner: the tree carries her branches' text; coverage's anchor is the root's question (a branch's anchor is its parent's)
+  const al = await new Browser().signIn("alice");
+  const tree = (await cardsOf(al)).get(L.jobs.owui)?.tree as any[];
+  assert(tree.some((b) => b.query === steerText), "alice reads her steer's text in her tree");
+  const cov = await al.req("GET", `${C}/sessions/${steer}/coverage`);
+  assertEquals([cov.status, cov.json.anchor], [200, L.prompts.owui], cov.text.slice(0, 200));
+  assert(!cov.text.includes(storedAnchor), "the branch's stored anchor copy is never read");
+  // the admin acting as alice reads exactly what alice reads
+  const ad = await new Browser().signIn("admin");
+  const go = await ad.req("POST", "/workbench/auth/impersonate", { sub: sub("alice"), reason: `rw-boundary-direct act-as ${rnd()}` });
+  assertEquals(go.status, 200, go.text);
+  try {
+    const t2 = (await cardsOf(ad)).get(L.jobs.owui)?.tree as any[];
+    assert(t2.some((b) => b.query === steerText), "act-as: the steer text is alice's view");
+    const c2 = await ad.req("GET", `${C}/sessions/${steer}/coverage`);
+    assertEquals([c2.status, c2.json.anchor], [200, L.prompts.owui]);
+  } finally {
+    await ad.req("POST", "/workbench/auth/impersonate/end", {});
+  }
+  // an unclassified root's branch: bob's coverage is the 404 (checked above); the admin who does not own it reads the question
+  // through OWN_QUERY (decision D5: a service:shared-key prompt is an admin's), still never the stored copy
+  const adm = await ad.req("GET", `${C}/sessions/${uSteer}/coverage`);
+  atkLog("admin (not acting as) coverage of an unclassified root's steer", [adm.status, adm.json.anchor ?? null]);
+  assert(!adm.text.includes(storedAnchor), "the admin's anchor is not the stored copy");
+} });
