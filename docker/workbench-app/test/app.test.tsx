@@ -22,7 +22,7 @@ describe("the frame", () => {
     render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);
     expect(screen.getByTestId("topbar")).toBeTruthy();
     expect(screen.getByTestId("rail")).toBeTruthy();
-    expect(screen.getByTestId("coming").textContent).toMatch(/phase 4/);
+    expect(screen.getByTestId("chat")).toBeTruthy(); // /chat is a built screen now (rwr-chat); with no one known it says so
   });
   it("follows navigation", () => {
     render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);

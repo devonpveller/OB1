@@ -18,6 +18,7 @@ import { CleanupScreen } from "./screens/cleanup/Cleanup";
 import { Settings } from "./screens/settings/Settings";
 import { Library } from "./screens/library/Library";
 import { Voices } from "./screens/voices/Voices";
+import { Chat } from "./screens/chat/Chat";
 import { Podcasts } from "./screens/podcasts/Podcasts";
 import { YourDataScreen } from "./screens/your-data/YourDataScreen";
 
@@ -39,7 +40,7 @@ export type RouteDef = {
 export const ROUTES: RouteDef[] = [
   { path: "/", label: "Home", group: "everywhere", phase: 0, will: "Ask the library, pick up where you left off, and see what is running.", inMenu: true, screen: Home },
   { path: "/research", label: "Research", group: "everywhere", phase: 3, will: "Every research run as a tree of questions and branches.", inMenu: true, screen: Research },
-  { path: "/chat", label: "Chat", group: "everywhere", phase: 4, will: "Chat about everything, a document, an idea or a research run.", inMenu: true },
+  { path: "/chat", label: "Chat", group: "everywhere", phase: 4, will: "Chat about everything, a document, an idea or a research run.", inMenu: true, screen: Chat },
   { path: "/documents", label: "Documents", group: "everywhere", phase: 1, will: "Your documents in folders: open, archive, restore.", inMenu: true, screen: Documents },
   { path: "/ideas", label: "Ideas", group: "everywhere", phase: 4, will: "Capture an idea and refine it with its sources.", inMenu: true, screen: Ideas },
   { path: "/podcasts", label: "Podcasts", group: "everywhere", phase: 3, will: "Your episodes and the live discussions.", inMenu: true, screen: Podcasts },

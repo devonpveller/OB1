@@ -80,10 +80,12 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe("the route table's screen field (the shared seam later screens plug into)", () => {
   it("App renders a route's `screen` when it has one, else its placeholder", () => {
     for (const r of ROUTES) expect(r.path === "/" || r.path.startsWith("/documents") || r.path === "/library" || r.path.startsWith("/library/") || r.path === "/research/start" || r.path === "/research" || r.path === "/imports" || r.path === "/ideas" || r.path === "/removals" || r.path === "/cleanup" || r.path === "/settings" || r.path === "/your-data" ||
-    r.path === "/your-data" || r.path === "/cast" || r.path === "/podcasts" ? !!r.screen : !r.screen, r.path).toBe(true);
+    r.path === "/your-data" || r.path === "/cast" || r.path === "/podcasts" || r.path === "/chat" ? !!r.screen : !r.screen, r.path).toBe(true);
   });
   it("giving an entry a `screen` is the whole change: App renders it with the route's params", () => {
-    const def = ROUTES.find((r) => r.path === "/chat")!; // a route with no screen yet
+    const def = ROUTES.find((r) => r.path === "/chat")!; // every route has a screen now: take /chat's away for the test, put it back after
+    const orig = def.screen;
+    delete def.screen;
     const seen: ScreenProps[] = [];
     const Probe = (p: ScreenProps) => { seen.push(p); return <h1 data-testid="probe">probe</h1>; };
     def.screen = Probe;
@@ -96,8 +98,10 @@ describe("the route table's screen field (the shared seam later screens plug int
     } finally { delete def.screen; }
     cleanup();
     window.history.pushState({}, "", "/chat");
-    render(<App />);
-    expect(screen.getByTestId("coming").textContent).toMatch(/phase 4/);
+    try {
+      render(<App />);
+      expect(screen.getByTestId("coming").textContent).toMatch(/phase 4/);
+    } finally { def.screen = orig; }
   });
   it("params are the decoded `:name` segments (an encoded slash stays inside its segment)", () => {
     const r = parseRoute("/documents/documents%2Fk-a%2FStack%2Fa%20b.md");
