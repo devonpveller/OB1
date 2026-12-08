@@ -427,11 +427,20 @@ export async function requestOverride(
   });
 }
 
-/** The pending request on the UPLOADER's own item, locked for the answer (the guards are the pending state: nothing else is answerable). */
-export async function pendingOverrideRow(t: Db, sub: string, batchId: string, position: number): Promise<RescoreRow | null> {
+/** The pending request's row plus whether the text is still what was stored when the file landed (rw-override-pool-fix, F4). */
+export interface OverrideRow extends RescoreRow {
+  content_same: boolean;
+}
+
+/** The pending request on the UPLOADER's own item, locked for the answer (the guards are the pending state: nothing else is answerable).
+ *  content_same is read in the SAME statement as the text, under the same lock: md5(content) against the content_hash written when the file
+ *  landed, so the text that is screened, matched and shared is the text the hash vouches for (nothing in src edits the content; a grant lets a
+ *  writer do it, and then the accept is refused, not shared). */
+export async function pendingOverrideRow(t: Db, sub: string, batchId: string, position: number): Promise<OverrideRow | null> {
   if (!UUID.test(batchId) || !Number.isInteger(position) || position < 1) return null;
-  return (await t.query<RescoreRow>(
-    `SELECT i.id::text AS item_id, i.job_id::text AS job_id, p.id::text AS private_id, p.title, p.content, p.content_type
+  return (await t.query<OverrideRow>(
+    `SELECT i.id::text AS item_id, i.job_id::text AS job_id, p.id::text AS private_id, p.title, p.content, p.content_type,
+            (md5(p.content) IS NOT DISTINCT FROM p.content_hash) AS content_same
        FROM public.import_batches b JOIN public.import_batch_items i ON i.batch_id = b.id
        JOIN public.library_private_items p ON p.id = i.landed_id AND p.batch_id = b.id AND p.owner_sub = b.owner_sub
       WHERE b.id = $1::uuid AND b.owner_sub = $2 AND i.position = $3 AND ${ELIGIBLE_SQL}

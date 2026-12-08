@@ -40,6 +40,7 @@ param(
   [string]$CaddyImage = 'caddy:2-alpine',
   [string]$BaseSha = '73e0c92f',
   [string]$Mutant = '',
+  [int]$RedMin = 8,   # -Red: how many override cases must fail on the base (rw-override-pool-fix runs it against 6d2fb269 with the cases that are red there)
   [switch]$Red,
   [switch]$Prebuilt,
   [switch]$KeepImages
@@ -372,16 +373,16 @@ try {
       Save 'override-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^O\d|error:|Assertion|=> ' }) -join "`n")
       foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
       $osum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-      if ($Red) { Check ($osum.Success -and [int]$osum.Groups[3].Value -ge 8) "RED: the override cases fail on the base $BaseSha ($($osum.Value))" }
+      if ($Red) { Check ($osum.Success -and [int]$osum.Groups[3].Value -ge $RedMin) "RED: the override cases fail on the base $BaseSha ($($osum.Value))" }
       elseif ($ovMutant) { Check ($osum.Success -and [int]$osum.Groups[3].Value -ge 1) "MUTANT $Mutant is killed ($($osum.Value))" }
       else { Check ($osum.Success -and $osum.Groups[1].Value -eq 'ok' -and [int]$osum.Groups[3].Value -eq 0 -and [int]$osum.Groups[2].Value -ge 10) "the override integration test ($($osum.Value))" }
       if (-not $Red -and -not $Mutant) {
         $slog = Dk logs --tail 4000 $wbs
         Save 'workbench-signin.log' ($slog -replace [regex]::Escape($door), '<door>' -replace [regex]::Escape($faSecret), '<fa>')
-        Check ($slog -notmatch 'OVRMARK|OVRPLANT') 'the sign-in workbench log names no planted marker (no override text reaches a log)'
+        Check ($slog -notmatch 'OVRMARK|OVRPLANT|OVRDBL|OVRRACE|OVRCHG|OVRNEW|OVRBURST') 'the sign-in workbench log names no planted marker (no override text reaches a log)'
         Check ($slog -notmatch 'low-[0-9a-f]{10}') "nor a file's name"
         $wlog2 = Dk logs --tail 4000 "$P-wb"
-        Check ($wlog2 -notmatch 'OVRMARK|OVRPLANT') 'the header-mode workbench log names none either'
+        Check ($wlog2 -notmatch 'OVRMARK|OVRPLANT|OVRDBL|OVRRACE|OVRCHG|OVRNEW|OVRBURST') 'the header-mode workbench log names none either'
       }
     }
   }

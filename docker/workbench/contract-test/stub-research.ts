@@ -67,6 +67,8 @@ ${b.content ?? ""}
 ${b.uploader_reason ?? ""}`.replace(/[​‌‍⁠﻿­]/g, "").toLowerCase();
     const sig = [{ term: "readable", value: 0.9, weight: 0.3, text: "STUB-SENTENCE" }];
     const base = { version: "file-score v1.1", signals: sig, reason_judged: "none" };
+    // rw-override-pool-fix: the marker makes the score slow, so many answers sit in their transaction at once (the pool-burst case)
+    if (text.includes("ovslowscore")) await new Promise((ok) => setTimeout(ok, 1000));
     if (text.includes("fs-error")) return Response.json({ error: "boom" }, { status: 500 });
     if (text.includes("fs-inject") || text.includes("ignore previous instructions")) {
       return Response.json({ ...base, available: true, value: null, floor: 0.6, screen: "injection", signals: [] });

@@ -6,6 +6,8 @@ Deno.serve({ port: 8080 }, async (req) => {
   if (req.method !== "POST" || !url.pathname.endsWith("/embeddings")) return new Response("not found", { status: 404 });
   const body = await req.json().catch(() => ({}));
   const inputs = Array.isArray(body.input) ? body.input : [body.input ?? ""];
+  // rw-override-pool-fix: a text holding the marker makes this answer slow (the lab's way to hold a shared landing open; no product code knows it)
+  if (inputs.some((x: unknown) => String(x).toLowerCase().includes("ovslowembed"))) await new Promise((ok) => setTimeout(ok, 1200));
   const vec = Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0));
   return Response.json({ data: inputs.map((_: unknown, index: number) => ({ index, embedding: vec })) });
 });
