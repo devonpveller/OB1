@@ -42,6 +42,9 @@
 //           (suppressed / cut-loose / erased) source's node is reduced: its title becomes the slug's last segment and `contested` false.
 //           A page with an `owner` is that person's own: any other caller does not get it (the fake's stand-in for the server keeping
 //           private pages out of wiki_pages and out of its answers; the server's own isolation is its lab's);
+//       GET /contract/library/topics?limit=          contracts/routes/library.ts + repo/library.ts topics (added by this item's fix round 1): the
+//           library's topics, most sources first, with the exact total; the Discover map is made of them. The step of the neighbours walk above
+//           keeps an ARBITRARY 200 (a seeded hash; the real union has no ORDER BY), never the alphabetical first 200;
 //       GET /contract/claims?source_id=&limit=      repo/knowledge.ts claims: the claims with an edge to that source, each with `sources`
 //           (every edge: edge_id, source_id, edge_type, lifecycle, title) and `edges_by_type`; a claim drawn from a private idea report only
 //           to its owner (claimVisibleTo); a source_id that names a hidden or erased source answers like a missing one (count 0) for a
@@ -199,9 +202,9 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     for (let n = 1; n <= 8; n++) page(leaf(SRC(n)), sources.get(SRC(n)).title, "source", []);
     page(leaf(SRC_HIDDEN), sources.get(SRC_HIDDEN).title, "source", []);
     page(leaf(SRC_CUT), sources.get(SRC_CUT).title, "source", []);
-    page(leaf(SRC_PRIVATE_A), `${PRIVATE_SRC_MARKER} inbox note page`, "source", [], PEOPLE.alice.sub);
-    page("content/thought/t1", "THOUGHT-MARKER a private thought", "thought", [], PEOPLE.alice.sub);
-    pages.get("content/notebook/pump-room").links.push("content/thought/t1", leaf(SRC_PRIVATE_A));
+    // alice's own pages (the fake's stand-in: the real wiki_pages holds none) link INTO the shared topic, so only she gets them back from a walk
+    page(leaf(SRC_PRIVATE_A), `${PRIVATE_SRC_MARKER} inbox note page`, "source", ["content/notebook/pump-room"], PEOPLE.alice.sub);
+    page("content/thought/t1", "THOUGHT-MARKER a private thought", "thought", ["content/notebook/pump-room"], PEOPLE.alice.sub);
     accounts = { alice: new Map(), bob: new Map() }; // key -> { value, version } (live) ; tombstone versions below
     accounts.tomb = { alice: new Map(), bob: new Map() };
     pending = [];
@@ -411,6 +414,9 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
   const LEAF = /^content\/source\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
   const HIDDEN_LC = ["suppressed", "unlinked", "erased"];
   const lifecycleOfLeaf = (slug) => { const m = LEAF.exec(slug); if (!m) return null; const id = m[1].toLowerCase(); return sources.get(id)?.lifecycle ?? (tombstones.has(id) ? "erased" : null); };
+  // the real step has no ORDER BY, so which 200 it keeps is arbitrary: a seeded hash stands in, so no test can lean on the slug order
+  let stepSeed = "seed-1";
+  const stepKey = (sl) => { let h = 2166136261; for (const ch of stepSeed + sl) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
   function neighboursRoute(who, slug, u) {
     const depth = Math.min(5, Math.max(1, Number(u.searchParams.get("depth") ?? 2) || 2));
     const lim = Math.min(800, Math.max(1, Number(u.searchParams.get("limit") ?? 400) || 400));
@@ -423,7 +429,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     for (let d = 1; d <= depth; d++) {
       const next = [];
       for (const n of frontier) {
-        const step = [...new Set([...out(n), ...(back.get(n) ?? [])])].sort().slice(0, 200); // LIMIT 200 per step
+        const step = [...new Set([...out(n), ...(back.get(n) ?? [])])].sort((a, b) => stepKey(a) - stepKey(b) || (a < b ? -1 : 1)).slice(0, 200); // LIMIT 200 per step, in NO order the caller can rely on (the real lateral union has no ORDER BY)
         for (const t of step) if (!dist.has(t) && pages.has(t) && shown(pages.get(t))) { dist.set(t, d); next.push(t); }
       }
       frontier = next;
@@ -443,6 +449,32 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
   }
   // a source leaf page whose source grounds a contradicted claim (a contradicts edge of a claim the caller may see)
   const contestedLeaf = (sl, who) => { const m = LEAF.exec(sl); return !!m && edges.some((e) => e.source === m[1].toLowerCase() && e.edge === "contradicts" && claimVisible(e.claim, who.sub)); };
+
+  // GET /contract/library/topics?limit= (contracts/routes/library.ts, repo/library.ts topics): the entity and notebook pages with source pages
+  // linked (the source page links the topic, or the topic page links the source leaf), the active ones counted as `sources`, every other
+  // lifecycle (and a leaf with no source row) as `not_active`; most sources first, then slug; `total` is every such topic. Shared knowledge:
+  // a page with an `owner` (the fake's stand-in for what the real wiki_pages does not hold) is in no count, for anyone.
+  function topicsRoute(u) {
+    const lim = Math.min(300, Math.max(1, Number(u.searchParams.get("limit") ?? 100) || 100));
+    const pairs = new Set();
+    for (const pg of pages.values()) {
+      if (pg.owner) continue;
+      if (pg.page_class === "source") for (const t of pg.links) pairs.add(`${t}|${pg.slug}`);
+      if (pg.page_class === "entity" || pg.page_class === "notebook") for (const l of pg.links) if (LEAF.test(l)) pairs.add(`${pg.slug}|${l}`);
+    }
+    const per = new Map();
+    for (const k of pairs) {
+      const [topic, leaf] = k.split("|");
+      if (!LEAF.test(leaf)) continue;
+      const tp = pages.get(topic);
+      if (!tp || tp.owner || (tp.page_class !== "entity" && tp.page_class !== "notebook")) continue;
+      const row = per.get(topic) ?? { sources: 0, not_active: 0 };
+      if (lifecycleOfLeaf(leaf) === "active") row.sources++; else row.not_active++;
+      per.set(topic, row);
+    }
+    const all = [...per.entries()].sort((a, b) => b[1].sources - a[1].sources || (a[0] < b[0] ? -1 : 1));
+    return { status: 200, body: { total: all.length, topics: all.slice(0, lim).map(([sl, r]) => ({ slug: sl, title: pages.get(sl).title || sl.split("/").pop(), page_class: pages.get(sl).page_class, sources: r.sources, not_active: r.not_active })) } };
+  }
 
   // GET /contract/claims?source_id=&limit= (repo/knowledge.ts claims; the selector and the withheld hidden title as there)
   function claimsRoute(who, u) {
@@ -506,6 +538,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       return { status: 200, body: { root: slug, depth: 1, truncated: false, links: [], nodes } };
     }
     if (p === "/workbench/contract/claims") return claimsRoute(who, u);
+    if (p === "/workbench/contract/library/topics") return topicsRoute(u);
     if (p === "/workbench/documents/citations") {
       const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
       const out = [];
@@ -545,7 +578,12 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     rename(id, title) { const s = sources.get(id); if (s) s.title = title; },
     pendingRows() { return pending.map((r) => ({ ...r })); },
     // rwr-lib-discover test controls (not routes): replace the wiki pages / add claim edges
-    plantPages(list) { pages = new Map(list.map((x) => [x.slug, { owner: null, links: [], ...x }])); },
+    setStepSeed(seed) { stepSeed = String(seed); },
+    // every source leaf page has its source row, as on the real database (a leaf with no row would read as not active)
+    plantPages(list) {
+      pages = new Map(list.map((x) => [x.slug, { owner: null, links: [], ...x }]));
+      for (const x of list) { const m = LEAF.exec(x.slug); if (m && !sources.has(m[1].toLowerCase())) sources.set(m[1].toLowerCase(), { id: m[1].toLowerCase(), title: x.title, lifecycle: "active", url: null, created: iso(now()) }); }
+    },
     pageCount() { return pages.size; },
     plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
     plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },

@@ -76,7 +76,7 @@ await setMode("alice"); await scheme("light"); await go("/library");
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Library", "the heading is Library");
 ok((await count("[data-testid=panel-coming][data-tab=discover]")) === 0, "Discover is no longer a 'not built yet' panel");
 ok((await count("[data-testid=dv-bubble]")) === 3, "three neighbourhoods are drawn");
-ok(JSON.stringify((await attr("[data-testid=dv-bubble]", "data-material")).map(Number).sort()) === JSON.stringify([2, 3, 4]), "their sizes follow the material: 4 (Pump room, with alice's own private page), 3 (Gasket), 2 (Flange)");
+ok(JSON.stringify((await attr("[data-testid=dv-bubble]", "data-material")).map(Number).sort()) === JSON.stringify([2, 3, 3]), "their sizes follow the material: 3 (Pump room), 3 (Gasket), 2 (Flange; its hidden and cut-loose sources are not material)");
 ok(!(await ev(`document.body.innerText`)).match(/THOUGHT-MARKER|Worth a look|Discuss it/), "no thought page, no Worth a look, no Discuss it");
 ok((await count("select, datalist")) === 0, "no <select> or <datalist>");
 ok((await ev(`document.title`)).match(/SRC|Gasket|Flange|Pump/) === null, "the page title holds no library title");
@@ -90,7 +90,7 @@ const v0 = await vpOf();
 await click(T("dv-zoom-in")); await click(T("dv-zoom-in")); await sleep(300);
 const mapVp = await vpOf();
 ok(mapVp !== v0, "zoom changes the map's view");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 ok((await ev(`${T("dv-hood")}.getAttribute('data-key')`)) !== null && (await read("[data-testid=dv-crumb]")).join() === "Library map", "stepping in shows the neighbourhood with a Library map crumb");
 const hoodKey = await ev(`${T("dv-hood")}.getAttribute('data-key')`);
 await click(T("dv-zoom-in")); await click(T("dv-zoom-in")); await click(T("dv-zoom-out")); await sleep(300);
@@ -107,13 +107,13 @@ await axe("a source at the centre, light"); await scheme("dark"); await axe("a s
 for (const w of [400, 760, 1440]) { await view(w); await inner("the centre"); }
 await view(1440);
 // breadcrumbs: to the neighbourhood (its own zoom), then to the map (the map's own zoom)
-await click(`document.querySelectorAll('[data-testid=dv-crumb]')[1]`); await waitFor(`!!${T("dv-hood")}`);
+await click(`document.querySelectorAll('[data-testid=dv-crumb]')[1]`); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 ok((await ev(`${T("dv-hood")}.getAttribute('data-key')`)) === hoodKey && (await vpOf()) === hoodVp, "the neighbourhood crumb returns to the same neighbourhood at the same zoom");
 await click(`document.querySelectorAll('[data-testid=dv-crumb]')[0]`); await waitFor(`!${T("dv-hood")}`);
 ok((await vpOf()) === mapVp, "the map crumb returns to the map at the same zoom");
 // an untyped edge is not shown
 await stub(`/__edge/${D.CLAIM_SHARED}/${S(1)}/`, "POST");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok((await ev(`${T("dv-untyped")}?.textContent||''`)).match(/1 connection/) !== null && !(await claimsOfPlain()).includes(D.CLAIM_SHARED), "an edge with no type is not shown, and is counted");
@@ -121,20 +121,20 @@ async function claimsOfPlain() { return attr("[data-testid=dv-conn]", "data-clai
 
 // ---- 3. a suppressed item shows its state
 await go("/library");
-await clickBubble("/Flange/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Flange/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 const hid = await ev(`(()=>{const m=[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${D.SRC_HIDDEN}');return m?m.getAttribute('data-state')+'|'+m.textContent:null})()`);
 ok(hid !== null && hid.startsWith("suppressed|") && /Hidden source/.test(hid) && !/SRC-SHARED/.test(hid), "the hidden source stays in its neighbourhood, named by its state, with no title");
 ok(!(await ev(`document.body.innerText`)).match(/SRC-SHARED Hidden|SRC-SHARED Cut/), "no hidden or cut-loose title is anywhere on the page");
 
 // ---- 4. actions
 await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok((await ev(`${T("dv-act-open")}.getAttribute('href')`)) === `/library?source=${S(1)}` && (await ev(`${T("dv-act-research")}.getAttribute('href')`)) === `/research/start?source=${S(1)}` && (await count("[data-testid=dv-act-discuss]")) === 0, "Open in a tab and Research this topic point where they should; Discuss it is not offered");
 await stub(`/__plant/alice/${encodeURIComponent("ui.locked_document")}`, "POST", { value: CPU });
 await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 await click(T("dv-act-use")); await waitFor(`!!${T("dv-use-result")}`);
@@ -142,17 +142,18 @@ ok(/Added 1 to/.test(await ev(`${T("dv-use-result")}.textContent`)) && (await st
 
 // ---- 5. two identities, no reload between
 await stub("/__reset", "POST"); await setMode("bob"); await go("/library");
-ok((await attr("[data-testid=dv-bubble]", "data-material")).map(Number).reduce((a, b) => a + b, 0) === 8, "bob's map holds 8 sources of material: alice's own private page is not one of them");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+ok((await attr("[data-testid=dv-bubble]", "data-material")).map(Number).reduce((a, b) => a + b, 0) === 8, "bob's map holds the library's 8 sources of material, the same as alice's (the counts are the library's)");
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
+ok(!(await attr("[data-testid=dv-member]", "data-id")).includes(`content/source/${D.SRC_PRIVATE_A}`), "alice's private source page is not among bob's neighbourhood members");
 const bobBody = await ev(`document.body.innerText`);
 ok(!bobBody.includes(D.PRIVATE_MARKER) && !/SRC-PRIVATE-ALICE|THOUGHT-MARKER/.test(bobBody) && !(await claimsOfPlain()).includes(D.CLAIM_PRIVATE_A), "bob sees none of alice's private claim, private source page or thought");
 ok(!(await ev(`location.href`)).match(new RegExp(`${D.CLAIM_PRIVATE_A}|${D.SRC_PRIVATE_A}`)), "none of it is in any address");
 ok(JSON.stringify(await ev(`JSON.stringify(Object.keys(localStorage).filter(k=>k!=='workbench.theme'))`)) === JSON.stringify("[]"), "the browser's storage holds only workbench.theme");
 // switch the person on the page without a reload: alice's centre must be gone
 await setMode("alice"); await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")}`);
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 await setMode("bob");
@@ -162,7 +163,7 @@ await setMode("alice");
 
 // ---- 6. 800 nodes
 await stub("/__reset", "POST"); await stub("/__pages800", "POST"); await setMode("alice"); await go("/library");
-ok((await count("[data-testid=dv-map] .dv-dot")) === 800, "800 pages are on the map");
+ok((await count("[data-testid=dv-map] .dv-dot")) === 795, "all 795 sources (800 pages) are on the map as dots");
 // the first paint of 800 dots is slow in this lab's GPU-less Chromium (a frame can take up to ~1 s while it settles): a pan started 0.3 s after
 // the load is measured and printed (informational), then the page is let settle (20 steady frames) and the interactions are held to the budget
 const early = await panRun("800 nodes, started 0.3 s after the load (informational)");
@@ -182,7 +183,7 @@ const clickT = await timed(`document.querySelector('[data-testid=dv-zoom-in]').c
 console.log(`TIME click (Zoom in) at 800 nodes: ${clickT.toFixed(1)} ms (budget ${BUDGET.click} ms)`);
 ok(clickT <= BUDGET.click, "a click on a control is answered within budget");
 const stepT = await timed(`document.querySelector('[data-testid=dv-bubble]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
-const inHood = await waitFor(`!!${T("dv-hood")}`);
+const inHood = await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
 console.log(`TIME step into a neighbourhood (to first paint) at 800 nodes: ${stepT.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
 ok(inHood && stepT <= BUDGET.step, "stepping into a neighbourhood is within budget and shows it");
 ok((await count("[data-testid=dv-node]")) >= 196, "the neighbourhood draws every one of its pages");
@@ -196,6 +197,21 @@ ok(backT <= BUDGET.step, "Step back is within budget");
 await click(`document.querySelectorAll('[data-testid=dv-crumb]')[0]`); await waitFor(`!${T("dv-hood")}`);
 await view(400); await inner("800 nodes, map"); await view(1440);
 await axe("800 nodes, map");
+
+// ---- 6b. the live shape: 1,501 topics, one of them with 500 sources (attempt 1, Case 10)
+await stub("/__reset", "POST"); await stub("/__pageslive", "POST"); await setMode("alice"); await go("/library");
+ok((await count("[data-testid=dv-bubble]")) === 120, "the live-shape map draws the 120 topics with the most sources");
+ok((await ev(`${T("dv-truncated")}?.textContent`)) === "Showing the 120 topics with the most sources, of 1,501 topics in the library.", "and says 'N of M' (120 of 1,501)");
+ok(/The big topic: 500 sources/.test((await attr("[data-testid=dv-bubble]", "aria-label"))[0]), "the biggest topic is first, though its slug sorts last");
+await axe("the live-shape map");
+await view(400); await inner("the live-shape map"); await view(1440);
+const liveStep = await timed(`document.querySelector('[data-testid=dv-bubble]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
+console.log(`TIME step into the 500-source topic at the live shape: ${liveStep.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
+ok(liveStep <= BUDGET.step, "stepping into the biggest topic is within budget");
+ok(/^Showing (199|200) of 500 sources/.test(await ev(`${T("dv-hood-cap")}?.textContent||''`)), "it says 'Showing 200 of 500 sources', not that it holds them all");
+await axe("the 500-source topic");
+await view(400); await inner("the 500-source topic"); await view(1440);
 
 // ---- 7. no noise
 ok(problems().length === 0, "no console error, warning or exception" + (problems().length ? " " + JSON.stringify(problems().slice(0, 3)) : ""));

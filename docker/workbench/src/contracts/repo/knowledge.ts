@@ -22,8 +22,8 @@ export const LIFECYCLE_OF = (id: string) => `COALESCE(
     (SELECT public.source_lifecycle_state(ls.retraction_committed_at, ls.unlinked_at) FROM public.sources ls WHERE ls.id = (${id})),
     (SELECT 'erased'::text FROM public.source_tombstones lt WHERE lt.source_id = (${id})))`;
 // a source (or report) leaf page: content/source/<uuid>
-const LEAF_RX = `'^content/source/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'`;
-const LEAF_ID = (slug: string) => `substr(${slug}, 16)::uuid`;
+export const LEAF_RX = `'^content/source/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'`;
+export const LEAF_ID = (slug: string) => `substr(${slug}, 16)::uuid`;
 
 // rw-trail-doors-scope: the ONE way a read door here turns the stored 'suppressed' into what the caller's own view says
 // (repo/derived_unlinked.ts: a suppressed source held only by other users' private work reads 'unlinked' to a caller whose scoped

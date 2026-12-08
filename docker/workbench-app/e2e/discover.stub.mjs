@@ -58,6 +58,24 @@ http.createServer((req, res) => {
       lib.plantPages(list);
       return json({ ok: true, pages: lib.pageCount() });
     }
+    if (p === "/__pageslive") {
+      // the live shape: 1,500 entities of 3 sources each and one of 500, all linked from the one hub page content/entities (attempt 1, Case 10)
+      const list = [], entities = [];
+      const leafOf = (i) => `content/source/b5000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      let n = 0;
+      for (let e = 0; e < 1500; e++) {
+        const links = [];
+        for (let k = 0; k < 3; k++, n++) { links.push(leafOf(n)); list.push({ slug: leafOf(n), title: `SRC-LIVE ${n}`, page_class: "source", links: [] }); }
+        entities.push(`content/person/e${String(e).padStart(4, "0")}`);
+        list.push({ slug: entities[e], title: `Person ${e}`, page_class: "entity", links });
+      }
+      const big = [];
+      for (let k = 0; k < 500; k++, n++) { big.push(leafOf(n)); list.push({ slug: leafOf(n), title: `SRC-LIVE ${n}`, page_class: "source", links: [] }); }
+      list.push({ slug: "content/tool/zzz-big", title: "The big topic", page_class: "entity", links: big });
+      list.push({ slug: "content/entities", title: "Entities", page_class: "root", links: [...entities, "content/tool/zzz-big"] });
+      lib.plantPages(list);
+      return json({ ok: true, pages: lib.pageCount() });
+    }
     m = /^\/__edge\/([0-9a-f-]+)\/([0-9a-f-]+)\/(\w*)$/.exec(p);
     if (m) { lib.plantEdge(m[1], m[2], m[3]); return json({ ok: true }); }
     m = /^\/__rename\/([^/]+)$/.exec(p);

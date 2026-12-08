@@ -13,7 +13,7 @@ import { createContractApp } from "./app.ts";
 import { unavailableScorer } from "./logic/reopen.ts";
 import { chunkText } from "../util/chunk.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
-import { RecentSources, WaitingClaims } from "./schemas/library.ts";
+import { LibraryTopics, RecentSources, WaitingClaims } from "./schemas/library.ts";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
 const ignore = !HOST;
@@ -200,5 +200,82 @@ t("recent: no user's private material is in the answer (a held source and a priv
     assertEquals(Number(rows[0].n), 0); // a private report never lives in sources, so this read cannot show one
   } finally {
     await cleanup();
+  }
+});
+
+// ---- rwr-lib-discover: contract/library/topics ----
+async function leafPage(sourceId: string, links: string[] = []) {
+  const slug = `content/source/${sourceId}`;
+  await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'source', $2, 'b', $3::jsonb)`, [slug, `${MARK} leaf`, JSON.stringify(links)]);
+  return slug;
+}
+async function topicPage(name: string, cls: "entity" | "notebook", links: string[]) {
+  const slug = cls === "entity" ? `content/tool/${MARK}-${name}` : `content/notebooks/${MARK}-${name}/${MARK}-${name}`;
+  await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, $2, $3, 'b', $4::jsonb)`, [slug, cls, `${MARK} ${name}`, JSON.stringify(links)]);
+  return slug;
+}
+async function cleanupPages() {
+  await sql(`DELETE FROM public.wiki_pages WHERE title LIKE $1`, [`${MARK}%`]);
+  await cleanup();
+}
+const mineTopics = (j: Record<string, any>) => (j.topics as { slug: string; title: string; sources: number; not_active: number; page_class: string }[]).filter((x) => x.title.startsWith(MARK));
+
+t("topics: the topic pages with the most active sources first; either link direction counts; a hidden source is a count, not material; a topic with no source is absent", async () => {
+  try {
+    const base = await get("/topics?limit=300");
+    assert(LibraryTopics.safeParse(base.json).success);
+    const a1 = await source("a1"), a2 = await source("a2"), a3 = await source("a3"), gone = await source("gone", { suppressed: true });
+    const l1 = await leafPage(a1), l2 = await leafPage(a2), l3 = await leafPage(a3), lg = await leafPage(gone);
+    const big = await topicPage("big", "entity", [l1, l2, lg]); // the topic page links its sources
+    await topicPage("hub", "notebook", [l3]);
+    await topicPage("empty", "entity", []); // no source: not a topic of the map
+    const reverse = await topicPage("reverse", "entity", []);
+    await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l3, JSON.stringify([reverse])]); // the SOURCE page links the topic
+    await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'thought', $2, 'b', $3::jsonb)`, [`content/thought/${MARK}`, `${MARK} thought`, JSON.stringify([l1])]);
+    const r = await get("/topics?limit=300");
+    assertEquals(r.status, 200);
+    assert(LibraryTopics.safeParse(r.json).success);
+    assertEquals(r.json.total, base.json.total + 3); // big, hub, reverse
+    const mine = mineTopics(r.json);
+    const by = Object.fromEntries(mine.map((x) => [x.title.slice(MARK.length + 1), x]));
+    assertEquals(by.big.sources, 2);
+    assertEquals(by.big.not_active, 1);
+    assertEquals(by.big.slug, big);
+    assertEquals(by.hub.sources, 1);
+    assertEquals(by.hub.page_class, "notebook");
+    assertEquals(by.reverse.sources, 1);
+    assertEquals(by.empty, undefined);
+    // the order: most sources first, then slug
+    const order = (r.json.topics as { sources: number; slug: string }[]);
+    for (let i = 1; i < order.length; i++) assert(order[i - 1].sources > order[i].sources || (order[i - 1].sources === order[i].sources && order[i - 1].slug < order[i].slug));
+    // no title of the hidden source anywhere in the answer; the same answer for another user
+    assert(!JSON.stringify(r.json).includes(`${MARK} gone`));
+    const o = await get("/topics?limit=300", "user-b");
+    assertEquals(o.json, r.json);
+  } finally {
+    await cleanupPages();
+  }
+});
+
+t("topics: a live-like volume - the total is exact past the page, the page is the limit (cap 300), and it answers in seconds", async () => {
+  try {
+    const base = await get("/topics?limit=1");
+    const s = await source("vol");
+    await sql(
+      `INSERT INTO public.wiki_pages (slug, page_class, title, body, links)
+       SELECT 'content/tool/' || $1 || '-v' || g, 'entity', $1 || ' v' || g, 'b', jsonb_build_array($2::text) FROM generate_series(1, 5000) g`,
+      [MARK, `content/source/${s}`],
+    );
+    await leafPage(s);
+    const t0 = performance.now();
+    const r = await get("/topics?limit=5");
+    const took = performance.now() - t0;
+    assertEquals(r.json.topics.length, 5);
+    assertEquals(r.json.total, base.json.total + 5000);
+    const big = await get("/topics?limit=9999");
+    assertEquals(big.json.topics.length, 300);
+    assert(took < 8000, `took ${took} ms`);
+  } finally {
+    await cleanupPages();
   }
 });

@@ -3,6 +3,7 @@
 // in held_sources, and neither is read here). No caller identity is used or needed.
 import type { Db } from "../db.ts";
 import { claimNotPrivate } from "./private_claims.ts";
+import { LEAF_ID, LEAF_RX, LIFECYCLE_OF } from "./knowledge.ts";
 
 // An active claim that is not contradicted and has exactly ONE distinct active source behind it (an edge that
 // states or corroborates, from a source that is not retracted) - the same rule the claims read's `corroborations`
@@ -54,5 +55,46 @@ export async function recentSources(db: Db, days: number, limit: number) {
     sources_total: src.length ? Number(src[0].total) : 0,
     claims_total: Number(cl[0]?.n ?? 0),
     sources: src.map((r) => ({ id: r.id, title: r.title ?? "", url: r.url, content_type: r.content_type, created_at: r.created_at })),
+  };
+}
+
+// rwr-lib-discover: the library's TOPICS - the entity and notebook pages that have source leaf pages linked to them (in either
+// direction: the source page links the topic, or the topic page links the source), the ones with the most sources first. This is what
+// the Discover map is made of: a page-graph walk from one hub page reaches only an arbitrary 200 neighbours per step
+// (knowledge.ts neighbours), which on a library of ~57,000 entity pages is a 0.35% slice with no grouping.
+// Shared knowledge only: wiki_pages holds no per-user rows (private pages are refused at the wiki guard; a private source lives in
+// inlet_private_sources, never in public.sources), so the answer is the same for every caller. A source's lifecycle is read as the page
+// graph reads it (LIFECYCLE_OF): `sources` counts the ACTIVE ones, `not_active` the hidden, cut-loose and erased ones (a count, never a
+// title - the same fact neighbours already gives as a node id). Order: sources DESC, then slug, so the page is stable.
+export async function topics(db: Db, limit: number) {
+  const rows = await db.tx(async (t) => {
+    await t.query(`SET LOCAL statement_timeout = 8000`);
+    return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
+      `WITH links AS (
+         SELECT s.slug AS leaf, l.target AS topic
+           FROM public.wiki_pages s CROSS JOIN LATERAL jsonb_array_elements_text(s.links) AS l(target)
+          WHERE s.page_class = 'source'
+         UNION
+         SELECT l.target AS leaf, e.slug AS topic
+           FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) AS l(target)
+          WHERE e.page_class IN ('entity', 'notebook') AND l.target ~ ${LEAF_RX}
+       ), per AS (
+         SELECT k.topic, ${LIFECYCLE_OF(LEAF_ID("k.leaf"))} AS lc
+           FROM links k
+          WHERE k.leaf ~ ${LEAF_RX}
+       ), grouped AS (
+         SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
+           FROM per p GROUP BY p.topic
+       )
+       SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
+         FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
+        ORDER BY g.sources DESC, w.slug ASC
+        LIMIT $1`,
+      [limit],
+    );
+  });
+  return {
+    total: rows.length ? Number(rows[0].total) : 0,
+    topics: rows.map((r) => ({ slug: r.slug, title: r.title || r.slug.split("/").pop() || r.slug, page_class: r.page_class, sources: Number(r.sources), not_active: Number(r.not_active) })),
   };
 }

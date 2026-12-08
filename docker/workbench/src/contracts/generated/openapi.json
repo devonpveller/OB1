@@ -6718,6 +6718,61 @@
           "created_at"
         ]
       },
+      "LibraryTopics": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "description": "every topic page with at least one source page linked, not only this page"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryTopic"
+            },
+            "description": "most sources first, then slug; at most `limit`"
+          }
+        },
+        "required": [
+          "total",
+          "topics"
+        ]
+      },
+      "LibraryTopic": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "example": "content/tool/tool-fixture",
+            "description": "the topic's page slug (an entity or a notebook hub)"
+          },
+          "title": {
+            "type": "string"
+          },
+          "page_class": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "page_classes",
+            "example": "entity",
+            "description": "A key of the `page_classes` registry (GET /workbench/contract/registries/page_classes)."
+          },
+          "sources": {
+            "type": "integer",
+            "description": "ACTIVE source pages linked to the topic (either direction): the material"
+          },
+          "not_active": {
+            "type": "integer",
+            "description": "hidden, cut-loose or erased source pages linked to it: a count only, never a title"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "page_class",
+          "sources",
+          "not_active"
+        ]
+      },
       "Flag": {
         "type": "object",
         "properties": {
@@ -19352,6 +19407,103 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/RecentSources"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/library/topics": {
+      "get": {
+        "operationId": "libraryTopics",
+        "tags": [
+          "library (shared knowledge)"
+        ],
+        "summary": "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-300, default 100"
+            },
+            "required": false,
+            "description": "1-300, default 100",
+            "name": "limit",
+            "in": "query",
+            "example": "100"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the topics the Discover map is made of (shared knowledge: the same for every user)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "total": 1,
+                  "topics": [
+                    {
+                      "slug": "content/tool/tool-fixture",
+                      "title": "Fixture entity",
+                      "page_class": "entity",
+                      "sources": 1,
+                      "not_active": 0
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTopics"
                 }
               }
             }

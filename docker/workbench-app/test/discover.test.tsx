@@ -97,12 +97,13 @@ describe("the map", () => {
     expect(Q("discover")).toBeTruthy();
     expect(bubbles().length).toBe(3);
     expect(bubbleWith(/Gasket/).getAttribute("data-material")).toBe("3"); // SRC(6), SRC(7), SRC(8)
-    expect(bubbleWith(/Pump room/).getAttribute("data-material")).toBe("4"); // SRC(1..3) and alice's own private source page
+    expect(bubbleWith(/Pump room/).getAttribute("data-material")).toBe("3"); // SRC(1..3)
     expect(bubbleWith(/Flange/).getAttribute("data-material")).toBe("2"); // SRC(4), SRC(5): the hidden and the cut-loose one are not material
     // size stands for material: the bubbles' radii follow it
     const r = (re: RegExp) => Number(bubbleWith(re).getAttribute("data-r"));
-    expect(r(/Pump room/)).toBeGreaterThan(r(/Gasket/));
+    expect(r(/Pump room/)).toBe(r(/Gasket/));
     expect(r(/Gasket/)).toBeGreaterThan(r(/Flange/));
+    expect(Q("dv-truncated")).toBeNull(); // nothing is capped: no "N of M" note
   });
   it("a hub page, a thought and a note are never drawn; Worth a look and Discuss it are not offered", async () => {
     await boot();
@@ -321,15 +322,20 @@ describe("two identities: only what the caller may read", () => {
     expect(window.location.href).not.toMatch(new RegExp(`${CLAIM_PRIVATE_A}|${SRC_PRIVATE_A}`));
     expect(seen.every((r) => r.who === "bob")).toBe(true);
   });
-  it("the neighbourhood's material differs by who asks: alice's own private source page counts for her and for nobody else", async () => {
+  it("the counts are the library's, the same for both; alice's own planted private pages come back to her walk and to nobody else's", async () => {
     await boot();
-    const mat = () => bubbles().reduce((n, b) => n + Number(b.getAttribute("data-material")), 0);
+    const mat = () => bubbles().map((b) => `${b.getAttribute("data-key")}:${b.getAttribute("data-material")}/${b.getAttribute("data-notactive")}`).sort();
     const alice = mat();
+    await stepIn(/Pump room/);
+    expect(all("dv-member").some((m) => m.getAttribute("data-id") === `content/source/${SRC_PRIVATE_A}`)).toBe(true); // the fake's stand-in, hers
     cleanup(); who = "bob"; resetState(); titles.clear();
     window.history.pushState({}, "", "/library");
     wire(); render(<App />);
     await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
-    expect(mat()).toBe(alice - 1);
+    expect(mat()).toEqual(alice);
+    await stepIn(/Pump room/);
+    expect(all("dv-member").some((m) => m.getAttribute("data-id") === `content/source/${SRC_PRIVATE_A}`)).toBe(false);
+    expect(Q("dv-hood-cap")).toBeNull();
   });
   it("everything bound to alice is gone when bob arrives without a reload: the centre, the picker, the result, the breadcrumbs", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -396,21 +402,84 @@ describe("the actions", () => {
 });
 
 describe("800 nodes", () => {
-  it("draws all 800 pages on the map, and a step in, a zoom and a click each finish inside the unit-test budget (the e2e holds the real one)", async () => {
+  it("draws all 795 sources of 800 pages on the map, and a step in, a zoom and a click each finish inside the unit-test budget (the e2e holds the real one)", async () => {
     await boot("/library", planted800);
-    expect(document.querySelectorAll("[data-testid=dv-map] .dv-dot").length).toBe(800); // every page is a dot in its neighbourhood's bubble
+    expect(document.querySelectorAll("[data-testid=dv-map] .dv-dot").length).toBe(795); // every source is a dot in its topic's bubble (5 topics: 195 x 4 + 15)
     expect(Q("dv-truncated")).toBeNull();
     const big = bubbleWith(/Big topic 0/);
     expect(Number(big.getAttribute("data-material"))).toBe(195);
     const t0 = performance.now();
     fireEvent.click(big);
     await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
-    expect(all("dv-node").length).toBe(196); // the topic page and its 195 sources
+    await waitFor(() => expect(all("dv-node").length).toBe(196)); // the topic page and its 195 sources
     const t1 = performance.now();
     fireEvent.click(screen.getByTestId("dv-zoom-in"));
     const t2 = performance.now();
     expect(t1 - t0).toBeLessThan(5000);
     expect(t2 - t1).toBeLessThan(1000);
+  });
+});
+
+describe("the live shape (attempt 1, Case 10): a library of thousands of topics, a topic of hundreds of sources", () => {
+  // content/entities on the live library links ~5,000 of ~57,000 entity pages; a page-graph walk keeps an arbitrary 200 per step. Here: 1,500
+  // entities with 3 sources each and one with 500, all linked from the one hub page, and a fake whose step keeps a seeded arbitrary 200.
+  const plantLive = () => {
+    const list: { slug: string; title: string; page_class: string; links: string[] }[] = [];
+    const entities: string[] = [];
+    const leafOf = (i: number) => `content/source/b5000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    let n = 0;
+    for (let e = 0; e < 1500; e++) {
+      const links: string[] = [];
+      for (let k = 0; k < 3; k++, n++) { links.push(leafOf(n)); list.push({ slug: leafOf(n), title: `SRC-LIVE ${n}`, page_class: "source", links: [] }); }
+      entities.push(`content/person/e${String(e).padStart(4, "0")}`);
+      list.push({ slug: entities[e], title: `Person ${e}`, page_class: "entity", links });
+    }
+    const big: string[] = [];
+    for (let k = 0; k < 500; k++, n++) { big.push(leafOf(n)); list.push({ slug: leafOf(n), title: `SRC-LIVE ${n}`, page_class: "source", links: [] }); }
+    list.push({ slug: "content/tool/zzz-big", title: "The big topic", page_class: "entity", links: big });
+    list.push({ slug: "content/entities", title: "Entities", page_class: "root", links: [...entities, "content/tool/zzz-big"] });
+    lib.plantPages(list);
+  };
+  it("the map is the 120 topics with the most sources and says 'N of M'; the biggest is first, whatever its slug", async () => {
+    await boot("/library", plantLive);
+    expect(bubbles().length).toBe(120);
+    expect(bubbles()[0].getAttribute("aria-label")).toMatch(/The big topic: 500 sources/);
+    expect(screen.getByTestId("dv-truncated").textContent).toBe("Showing the 120 topics with the most sources, of 1,501 topics in the library.");
+    expect(document.querySelectorAll("[data-testid=dv-map] .dv-dot").length).toBeLessThanOrEqual(808);
+    expect(Q("dv-hoods")!.querySelectorAll("li").length).toBe(120);
+  });
+  it("stepping into the big topic shows 200 of its 500 sources and says so; the 200 are whatever the server's step kept, not the first by slug", async () => {
+    await boot("/library", plantLive);
+    await stepIn(/The big topic/);
+    await waitFor(() => expect(Q("dv-hood-cap")).toBeTruthy());
+    expect(screen.getByTestId("dv-hood-cap").textContent).toMatch(/^Showing (199|200) of 500 sources/); // 200 neighbours, one of them may be the hub page that links the topic (not material)
+    const ids = all("dv-node").filter((x) => x.getAttribute("data-cls") === "source").map((x) => x.getAttribute("data-id")!);
+    expect(ids.length).toBeGreaterThanOrEqual(199);
+    expect(ids.length).toBeLessThanOrEqual(200);
+    const alphabetical = Array.from({ length: 500 }, (_, k) => `content/source/b5000000-0000-4000-8000-${String(4500 + k).padStart(12, "0")}`).sort().slice(0, 200);
+    expect(new Set(ids)).not.toEqual(new Set(alphabetical)); // the fake does not hand out the alphabetical first 200 (the real step has no order)
+    expect(screen.getByTestId("dv-hood-count").textContent).toMatch(/^500 sources/);
+  });
+  it("the screen holds whichever 200 the server kept: another step order gives another 200 and the same words", async () => {
+    await boot("/library", () => { plantLive(); lib.setStepSeed("seed-A"); });
+    await stepIn(/The big topic/);
+    await waitFor(() => expect(Q("dv-hood-cap")).toBeTruthy());
+    const first = all("dv-node").map((x) => x.getAttribute("data-id")).sort();
+    const words = screen.getByTestId("dv-hood-cap").textContent!.replace(/\d+ of 500/, "N of 500");
+    await boot("/library", () => { plantLive(); lib.setStepSeed("seed-B"); });
+    await stepIn(/The big topic/);
+    await waitFor(() => expect(Q("dv-hood-cap")).toBeTruthy());
+    const second = all("dv-node").map((x) => x.getAttribute("data-id")).sort();
+    expect(second).not.toEqual(first);
+    expect(screen.getByTestId("dv-hood-cap").textContent!.replace(/\d+ of 500/, "N of 500")).toBe(words);
+    expect(Math.abs(second.length - first.length)).toBeLessThanOrEqual(1);
+  });
+  it("a small topic (3 sources) is shown whole, with no 'N of M' note", async () => {
+    await boot("/library", plantLive);
+    fireEvent.click(all("dv-bubble").find((b) => /Person 0:/.test(b.getAttribute("aria-label") ?? "")) ?? bubbles()[5]);
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-hood-wait")).toBeNull());
+    expect(Q("dv-hood-cap")).toBeNull();
   });
 });
 
@@ -422,7 +491,7 @@ describe("the reads", () => {
     const base = (await import("../src/lib/api")) as any;
     let fail = true;
     base.setFetcher(async (url: string, init?: RequestInit) => {
-      if (fail && url.includes("/contract/neighbours")) return new Response(JSON.stringify({ error: "down" }), { status: 500, headers: { "content-type": "application/json" } });
+      if (fail && url.includes("/contract/library/topics")) return new Response(JSON.stringify({ error: "down" }), { status: 500, headers: { "content-type": "application/json" } });
       const method = (init?.method ?? "GET").toUpperCase();
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       const me = PEOPLE[who];
@@ -441,12 +510,15 @@ describe("the reads", () => {
     await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
     expect(bubbles().length).toBeGreaterThan(0);
   });
-  it("the map is read from each candidate hub page, a hub that has no row adds nothing, and no hub page becomes a neighbourhood", async () => {
+  it("the map is ONE topics read (the 120 with the most sources); no page-graph walk happens until a neighbourhood is stepped into", async () => {
     await boot();
-    const ids = seen.filter((r) => r.url.includes("/contract/neighbours")).map((r) => decodeURIComponent(new URL(r.url, "http://x").searchParams.get("id") ?? ""));
-    expect(ids.sort()).toEqual(["content/entities", "content/notebooks", "entities", "notebooks"]);
-    for (const r of seen.filter((x) => x.url.includes("/contract/neighbours") && /id=(notebooks|entities)/.test(x.url))) expect(r.url).toMatch(/depth=2&limit=800/);
-    expect(bubbles().length).toBe(3);
+    const urls = seen.map((r) => r.url);
+    expect(urls.filter((u) => u.includes("/contract/library/topics"))).toEqual(["/workbench/contract/library/topics?limit=120"]);
+    expect(urls.some((u) => u.includes("/contract/neighbours"))).toBe(false);
+    await stepIn(/Gasket/);
+    const walks = seen.map((r) => r.url).filter((u) => u.includes("/contract/neighbours"));
+    expect(walks).toHaveLength(1);
+    expect(decodeURIComponent(walks[0])).toMatch(/id=content\/tool\/gasket&depth=1&limit=800/);
   });
   it("the other tabs still say they are not built yet", async () => {
     await boot();

@@ -1,43 +1,17 @@
 // The Discover map's model (rwr-lib-discover): pure rules, each a unit test.
 import { describe, it, expect } from "vitest";
 import {
-  neighbourhoods, bubbles, memberLayout, fit, zoomAt, panBy, clampK, connectionsOf, edgeWord, EDGE_WORDS, isShown, LOOSE, ZOOM_MAX, ZOOM_MIN, type PNode, type PLink, type ClaimRow,
+  hoodsOf, bubbles, memberLayout, fit, zoomAt, panBy, clampK, connectionsOf, edgeWord, EDGE_WORDS, isShown, ZOOM_MAX, ZOOM_MIN, DOT_BUDGET, type PNode, type ClaimRow,
 } from "../src/screens/discover/discover-model";
 
 const n = (id: string, cls: PNode["cls"] = "source", lifecycle: string | null = "active", title = id): PNode => ({ id, title, cls, lifecycle, contested: false, distance: 1 });
-const sample = () => {
-  const nodes = [n("t1", "entity", null, "Topic one"), n("t2", "notebook", null, "Topic two"), n("a"), n("b"), n("c"), n("d"), n("e", "source", "suppressed"), n("lone")];
-  const links: PLink[] = [
-    { source: "t1", target: "a" }, { source: "t1", target: "b" }, { source: "t1", target: "c" }, { source: "a", target: "b" },
-    { source: "t2", target: "d" }, { source: "t2", target: "e" }, { source: "d", target: "e" },
-  ];
-  return { nodes, links };
-};
+const topic = (slug: string, sources: number, not_active = 0, page_class = "entity", title = slug) => ({ slug, title, page_class, sources, not_active });
 
-describe("neighbourhoods", () => {
-  it("groups by link density: two clusters and the one page linked to nothing", () => {
-    const { nodes, links } = sample();
-    const h = neighbourhoods(nodes, links);
-    expect(h.map((x) => x.key).sort()).toEqual([LOOSE, "t1", "t2"].sort());
-    const one = h.find((x) => x.key === "t1")!;
-    expect(one.members.map((m) => m.id).sort()).toEqual(["a", "b", "c", "t1"]);
-    expect(one.material).toBe(3);
-    expect(one.title).toBe("Topic one"); // named after its best-linked topic page
-    const two = h.find((x) => x.key === "t2")!;
-    expect(two.material).toBe(1);   // d
-    expect(two.notActive).toBe(1);  // e is not dropped and not material
-    expect(h.find((x) => x.key === LOOSE)!.members.map((m) => m.id)).toEqual(["lone"]);
-  });
-  it("is deterministic: the same read in any order gives the same groups, keys and order", () => {
-    const { nodes, links } = sample();
-    const a = neighbourhoods(nodes, links);
-    const b = neighbourhoods([...nodes].reverse(), [...links].reverse());
-    expect(b.map((x) => [x.key, x.members.map((m) => m.id)])).toEqual(a.map((x) => [x.key, x.members.map((m) => m.id)]));
-  });
-  it("lists the biggest material first", () => {
-    const { nodes, links } = sample();
-    const h = neighbourhoods(nodes, links);
-    expect(h[0].material).toBeGreaterThanOrEqual(h[1].material);
+describe("hoods from the server's topics", () => {
+  it("one neighbourhood per topic, sized by the server's exact count of active sources; not-active ones are counted apart", () => {
+    const h = hoodsOf([topic("a", 40, 2), topic("b", 3, 0, "notebook", "  ")]);
+    expect(h.map((x) => [x.key, x.material, x.notActive, x.cls])).toEqual([["a", 40, 2, "entity"], ["b", 3, 0, "notebook"]]);
+    expect(h[1].title).toBe("a topic page"); // a blank title never becomes a blank bubble
   });
   it("only library material is shown: a thought, a note and a root page are not", () => {
     expect(["entity", "notebook", "source"].every(isShown)).toBe(true);
@@ -47,12 +21,8 @@ describe("neighbourhoods", () => {
 
 describe("layout", () => {
   it("bubbles never overlap, and a bigger material is a bigger bubble", () => {
-    const nodes: PNode[] = [], links: PLink[] = [];
-    for (let h = 0; h < 12; h++) {
-      nodes.push(n(`t${h}`, "entity", null));
-      for (let i = 0; i < (h + 1) * 3; i++) { nodes.push(n(`s${h}-${i}`)); links.push({ source: `t${h}`, target: `s${h}-${i}` }); }
-    }
-    const { shown } = bubbles(neighbourhoods(nodes, links));
+    const hoods = hoodsOf(Array.from({ length: 12 }, (_, h) => topic(`t${h}`, (h + 1) * 3)));
+    const { shown } = bubbles(hoods);
     expect(shown.length).toBe(12);
     for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) {
       expect(Math.hypot(shown[i].x - shown[j].x, shown[i].y - shown[j].y)).toBeGreaterThanOrEqual(shown[i].r + shown[j].r);
@@ -61,11 +31,17 @@ describe("layout", () => {
     expect(sorted[0].r).toBeLessThan(sorted[sorted.length - 1].r);
   });
   it("at most 120 neighbourhoods are drawn; the rest are named in `more`", () => {
-    const nodes: PNode[] = [], links: PLink[] = [];
-    for (let h = 0; h < 130; h++) { nodes.push(n(`t${h}`, "entity", null), n(`s${h}`)); links.push({ source: `t${h}`, target: `s${h}` }); }
-    const r = bubbles(neighbourhoods(nodes, links));
+    const r = bubbles(hoodsOf(Array.from({ length: 130 }, (_, h) => topic(`t${h}`, 1))));
     expect(r.shown.length).toBe(120);
     expect(r.more.length).toBe(10);
+  });
+  it("one dot per source, shared out by material: never more than 800 in all, a small topic keeps its few", () => {
+    const { shown } = bubbles(hoodsOf([topic("big", 5000), topic("mid", 300), topic("one", 1), topic("two", 2)]));
+    const dots = shown.reduce((n, b) => n + b.dots.length, 0);
+    expect(dots).toBeLessThanOrEqual(DOT_BUDGET + 8);
+    expect(shown.find((b) => b.hood.key === "one")!.dots.length).toBe(1);
+    expect(shown.find((b) => b.hood.key === "two")!.dots.length).toBe(2);
+    expect(shown.find((b) => b.hood.key === "big")!.dots.length).toBeLessThanOrEqual(250);
   });
   it("member positions are distinct and stable (800 pages, no simulation)", () => {
     const ms = Array.from({ length: 800 }, (_, i) => n(`s${i}`));

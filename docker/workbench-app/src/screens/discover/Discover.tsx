@@ -3,7 +3,7 @@
 // sources; breadcrumbs and Step back return to the EXACT earlier view (the same neighbourhood, centre and zoom).
 //
 // What is drawn as a connection has a type the contract sent (a claim's edge_type) - nothing is guessed. A page link has no type in the
-// contract, so page links only decide the grouping and are never drawn. Sends nothing to any model; reads only (the one write is
+// contract, so no page link is ever drawn. The neighbourhoods are the library's topics as the server counts them. Sends nothing to any model; reads only (the one write is
 // "Use in a document...", a cite added to a document's To place list, the Library's own call).
 //
 // Everything below belongs to ONE person: a different person gets a new tree (key = subject), so the view, the centre, the picker and
@@ -16,10 +16,10 @@ import { titles } from "../../lib/recent";
 import { startResearchBuilt, discussionBuilt } from "../../lib/features";
 import { OUTCOME_WHY, STATE_TEXT, addToPlace, chipLabel, itemUrl, searchMyDocuments, type ChipState } from "../library/library-data";
 import {
-  WORLD_H, WORLD_W, bubbles, connectionsOf, edgeWord, fit, isActive, memberLayout, neighbourhoods, panBy, zoomAt,
+  WORLD_H, WORLD_W, bubbles, connectionsOf, edgeWord, fit, isActive, memberLayout, panBy, zoomAt,
   type Bubble, type ClaimRow, type Hood, type Placed, type PNode, type Vp,
 } from "./discover-model";
-import { readClaimsOf, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, type Library, type Topic, type TopicPage } from "./discover-data";
+import { readClaimsOf, readHood, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, type Library, type Topic, type TopicPage } from "./discover-data";
 import "./discover.css";
 
 type Ref =
@@ -64,19 +64,24 @@ function DiscoverFor() {
     return () => { live = false; };
   }, [tick]);
 
-  const hoods = useMemo(() => (lib.s === "ready" ? neighbourhoods(lib.v.nodes, lib.v.links) : []), [lib]);
+  const hoods = useMemo(() => (lib.s === "ready" ? lib.v.hoods : []), [lib]);
   const layout = useMemo(() => bubbles(hoods), [hoods]);
+  const hoodCache = useRef(new Map<string, { members: PNode[]; truncated: boolean }>()); // what stepping in read, so a breadcrumb back shows the same pages
+  const pendingFit = useRef(false); // a fresh step into a neighbourhood is fitted when its pages arrive; a breadcrumb back is restored exactly
 
   const [cur, setCur] = useState<Snap>({ level: "map" });
   const [trail, setTrail] = useState<Crumb[]>([]);
   const [vp, setVp] = useState<Vp>({ x: WORLD_W / 2, y: WORLD_H / 2, k: 1 });
   const live = useRef<Vp>(vp);
   const hoodOf = (key: string | null) => hoods.find((h) => h.key === key) ?? null;
-  const placedFor = useCallback((h: Hood | null) => (h ? memberLayout(h.members) : []), []);
-
+  const fitMembers = (placed: Placed[]) => fit(placed.map((p) => ({ x: p.x, y: p.y, r: 9 })));
   const homeVp = (s: Snap): Vp => {
     if (s.level === "map") return fit(layout.shown.map((b) => ({ x: b.x, y: b.y, r: b.r })));
-    if (s.level === "hood") return fit(placedFor(hoodOf(s.hood)).map((p) => ({ x: p.x, y: p.y, r: 9 })));
+    if (s.level === "hood") {
+      const got = hoodCache.current.get(s.hood);
+      if (got) return fitMembers(memberLayout(got.members));
+      pendingFit.current = true;
+    }
     return live.current;
   };
   const setView = (v: Vp) => { live.current = v; setVp(v); };
@@ -98,6 +103,7 @@ function DiscoverFor() {
   const back = (to: number) => { // to = how many earlier views stay on the trail; the view at that index is restored exactly
     const c = trail[to];
     if (!c) return;
+    pendingFit.current = false;
     setTrail(trail.slice(0, to));
     setCur(c.snap);
     setView(c.vp);
@@ -114,11 +120,12 @@ function DiscoverFor() {
           <button type="button" onClick={() => setTick((n) => n + 1)} data-testid="dv-retry">Try again</button>
         </p>
       )}
-      {lib.s === "ready" && lib.v.nodes.length === 0 && <p className="empty" data-testid="dv-empty">Nothing in the library to map yet.</p>}
-      {lib.s === "ready" && lib.v.nodes.length > 0 && (
+      {lib.s === "ready" && lib.v.hoods.length === 0 && <p className="empty" data-testid="dv-empty">Nothing in the library to map yet.</p>}
+      {lib.s === "ready" && lib.v.hoods.length > 0 && (
         <>
-          {lib.v.unread > 0 && <p className="note" role="status" data-testid="dv-partial">Part of the library could not be read, so the map may be missing some of it.</p>}
-          {lib.v.truncated && <p className="note" role="status" data-testid="dv-truncated">The library is bigger than one map: the nearest 800 pages are drawn.</p>}
+          {lib.v.total > layout.shown.length && (
+            <p className="note" role="status" data-testid="dv-truncated">Showing the {layout.shown.length} topics with the most sources, of {lib.v.total.toLocaleString("en-US")} topics in the library.</p>
+          )}
           <nav aria-label="Where you are" className="dv-trail" data-testid="dv-trail">
             <ol className="dv-crumbs">
               {trail.map((c, i) => (
@@ -134,13 +141,11 @@ function DiscoverFor() {
               <BubbleLayer shown={layout.shown} onPick={(h) => go({ level: "hood", hood: h.key })} />
             </Canvas>
           )}
-          {cur.level === "map" && layout.more.length > 0 && (
-            <p className="meta" data-testid="dv-more">{layout.more.length} smaller neighbourhoods are not drawn: {layout.more.slice(0, 12).map((h) => h.title).join(", ")}{layout.more.length > 12 ? ", and more" : ""}.</p>
-          )}
           {cur.level === "map" && <HoodList hoods={hoods} onPick={(h) => go({ level: "hood", hood: h.key })} />}
 
           {cur.level === "hood" && hoodOf(cur.hood) && (
-            <HoodView hood={hoodOf(cur.hood)!} placed={placedFor(hoodOf(cur.hood))} vp={vp} live={live} setView={setView}
+            <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} vp={vp} live={live} setView={setView}
+              onLoaded={(placed) => { if (pendingFit.current) { pendingFit.current = false; setView(fitMembers(placed)); } }}
               onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })} />
           )}
           {cur.level === "hood" && !hoodOf(cur.hood) && <p className="err" data-testid="dv-lost">That neighbourhood is not in what was read now. Step back.</p>}
@@ -247,30 +252,63 @@ function HoodList({ hoods, onPick }: { hoods: Hood[]; onPick: (h: Hood) => void 
 
 // ── inside a neighbourhood ──
 const SHOW_FIRST = 60;
-function HoodView(p: { hood: Hood; placed: Placed[]; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void }) {
+function HoodView(p: { hood: Hood; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onLoaded: (placed: Placed[]) => void }) {
   const [all, setAll] = useState(false);
-  const byId = useMemo(() => new Map(p.hood.members.map((m) => [m.id, m])), [p.hood]);
+  const [got, setGot] = useState<Load<{ members: PNode[]; truncated: boolean }>>(() => { const c = p.cache.get(p.hood.key); return c ? { s: "ready", v: c } : { s: "loading" }; });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const cached = p.cache.get(p.hood.key);
+    if (cached) return;
+    let liveF = true;
+    const epoch = stateEpoch();
+    setGot({ s: "loading" });
+    readHood(p.hood.key).then((v) => {
+      if (!liveF || epoch !== stateEpoch()) return;
+      p.cache.set(p.hood.key, v);
+      p.onLoaded(memberLayout(v.members));
+      setGot({ s: "ready", v });
+    }, () => { if (liveF && epoch === stateEpoch()) setGot({ s: "failed" }); });
+    return () => { liveF = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.hood.key, tick]);
+  const members = got.s === "ready" ? got.v.members : [];
+  const placed = useMemo(() => memberLayout(members), [members]);
+  const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
   const pick = useCallback((id: string) => { const n = byId.get(id); if (n) p.onPick(n); }, [byId, p.onPick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = all ? p.hood.members : p.hood.members.slice(0, SHOW_FIRST);
+  const shown = all ? members : members.slice(0, SHOW_FIRST);
+  const shownSources = members.filter((m) => m.cls === "source" && isActive(m)).length;
+  const shownOff = members.filter((m) => m.cls === "source" && !isActive(m)).length;
+  const capped = got.s === "ready" && (shownSources < p.hood.material || shownOff < p.hood.notActive);
   return (
     <div className="dv-hood" data-testid="dv-hood" data-key={p.hood.key}>
       <h3 className="dv-h">{p.hood.title}</h3>
-      <p className="meta" data-testid="dv-hood-count">{p.hood.material} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive} hidden or cut loose (shown by their state)` : ""}{p.hood.topics ? `, ${p.hood.topics} topic ${p.hood.topics === 1 ? "page" : "pages"}` : ""}.</p>
-      <Canvas key={"hood:" + p.hood.key} vp={p.vp} live={p.live} setView={p.setView} level="hood" label={`${p.hood.members.length} pages in ${p.hood.title}`}>
-        <NodeLayer placed={p.placed} onPick={pick} />
-      </Canvas>
-      <ul className="dv-members" aria-label={`Pages in ${p.hood.title}`} data-testid="dv-members">
-        {shown.map((m) => (
-          <li key={m.id} className="dv-row">
-            <button type="button" data-testid="dv-member" data-id={m.id} data-state={m.lifecycle ?? "active"} data-cls={m.cls} onClick={() => p.onPick(m)}>
-              <span className="dv-text">{labelOf(m)}</span>
-            </button>
-            <span className="meta">{m.cls === "source" ? (isActive(m) ? "source" : "source, not active") : "topic"}{m.contested ? ", contested" : ""}</span>
-          </li>
-        ))}
-      </ul>
-      {!all && p.hood.members.length > SHOW_FIRST && (
-        <button type="button" data-testid="dv-show-all" onClick={() => setAll(true)}>Show all {p.hood.members.length} pages</button>
+      <p className="meta" data-testid="dv-hood-count">{p.hood.material.toLocaleString("en-US")} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose (shown by their state)` : ""}.</p>
+      {got.s === "loading" && <p className="meta" role="status" data-testid="dv-hood-wait">Reading what is in it.</p>}
+      {got.s === "failed" && (
+        <p className="err" role="alert" data-testid="dv-hood-error">What is in it could not be read just now. <button type="button" onClick={() => setTick((n) => n + 1)} data-testid="dv-hood-retry">Try again</button></p>
+      )}
+      {capped && (
+        <p className="note" role="status" data-testid="dv-hood-cap">Showing {shownSources.toLocaleString("en-US")} of {p.hood.material.toLocaleString("en-US")} sources{p.hood.notActive ? ` and ${shownOff.toLocaleString("en-US")} of ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose` : ""}: the library gives at most 200 pages next to a page, and which 200 is not ordered.</p>
+      )}
+      {got.s === "ready" && (
+        <>
+          <Canvas key={"hood:" + p.hood.key} vp={p.vp} live={p.live} setView={p.setView} level="hood" label={`${members.length} pages in ${p.hood.title}`}>
+            <NodeLayer placed={placed} onPick={pick} />
+          </Canvas>
+          <ul className="dv-members" aria-label={`Pages in ${p.hood.title}`} data-testid="dv-members">
+            {shown.map((m) => (
+              <li key={m.id} className="dv-row">
+                <button type="button" data-testid="dv-member" data-id={m.id} data-state={m.lifecycle ?? "active"} data-cls={m.cls} onClick={() => p.onPick(m)}>
+                  <span className="dv-text">{labelOf(m)}</span>
+                </button>
+                <span className="meta">{m.cls === "source" ? (isActive(m) ? "source" : "source, not active") : "topic"}{m.contested ? ", contested" : ""}</span>
+              </li>
+            ))}
+          </ul>
+          {!all && members.length > SHOW_FIRST && (
+            <button type="button" data-testid="dv-show-all" onClick={() => setAll(true)}>Show all {members.length} pages</button>
+          )}
+        </>
       )}
     </div>
   );
