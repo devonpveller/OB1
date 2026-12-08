@@ -1,0 +1,453 @@
+// The Discover tab (rwr-lib-discover): the library as a map of topics. Neighbourhoods are bubbles (size = how much material); click one
+// to step inside (its pages, drawn and listed); click a page to make it the centre, with how its claims connect to it and to other
+// sources; breadcrumbs and Step back return to the EXACT earlier view (the same neighbourhood, centre and zoom).
+//
+// What is drawn as a connection has a type the contract sent (a claim's edge_type) - nothing is guessed. A page link has no type in the
+// contract, so page links only decide the grouping and are never drawn. Sends nothing to any model; reads only (the one write is
+// "Use in a document...", a cite added to a document's To place list, the Library's own call).
+//
+// Everything below belongs to ONE person: a different person gets a new tree (key = subject), so the view, the centre, the picker and
+// the result of the last person are gone with the old tree. Nothing is stored in the browser, put in the page title or the address.
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "../../shell/Link";
+import { ItemPicker, type PickerItem } from "../../components/picker";
+import { getLockedDocument, stateEpoch, subscribeState } from "../../lib/state";
+import { titles } from "../../lib/recent";
+import { startResearchBuilt, discussionBuilt } from "../../lib/features";
+import { OUTCOME_WHY, STATE_TEXT, addToPlace, chipLabel, itemUrl, searchMyDocuments, type ChipState } from "../library/library-data";
+import {
+  WORLD_H, WORLD_W, bubbles, connectionsOf, edgeWord, fit, isActive, memberLayout, neighbourhoods, panBy, zoomAt,
+  type Bubble, type ClaimRow, type Hood, type Placed, type PNode, type Vp,
+} from "./discover-model";
+import { readClaimsOf, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, type Library, type Topic, type TopicPage } from "./discover-data";
+import "./discover.css";
+
+type Ref =
+  | { kind: "source"; id: string; title: string; lifecycle: string | null }
+  | { kind: "claim"; claim: ClaimRow; sourceId: string }
+  | { kind: "topic"; slug: string; title: string };
+type Snap = { level: "map" } | { level: "hood"; hood: string } | { level: "centre"; ref: Ref; hood: string | null };
+type Crumb = { snap: Snap; vp: Vp; label: string };
+type Load<T> = { s: "loading" } | { s: "failed" } | { s: "ready"; v: T };
+
+const refKey = (r: Ref) => (r.kind === "source" ? `source:${r.id}` : r.kind === "claim" ? `claim:${r.claim.id}` : `topic:${r.slug}`);
+const lifecycleState = (lc: string | null): ChipState => (lc === "suppressed" || lc === "unlinked" || lc === "erased" ? lc : "active");
+
+// What a page is called on screen: its title when it is active material, its STATE (never its title) when it is not.
+export function labelOf(n: { cls: string; id: string; title: string; lifecycle: string | null }): string {
+  if (n.cls !== "source") return n.title.trim() || "a topic page";
+  const id = sourceIdOf(n.id) ?? n.id;
+  if (isActive(n)) return n.title.trim() || `Source ${id.slice(0, 8)}`;
+  return chipLabel({ kind: "source", id }, lifecycleState(n.lifecycle));
+}
+
+export function Discover(props: { subject: string | null; whoAnswered: boolean }) {
+  if (!props.subject) {
+    return props.whoAnswered
+      ? <p className="card meta" data-testid="dv-nobody">Could not tell who you are, so nothing is shown.</p>
+      : <p className="card meta" role="status" data-testid="dv-waiting">Checking who you are...</p>;
+  }
+  return <DiscoverFor key={props.subject} />;
+}
+
+function DiscoverFor() {
+  const [lib, setLib] = useState<Load<Library>>({ s: "loading" });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const epoch = stateEpoch();
+    setLib({ s: "loading" });
+    readLibrary().then(
+      (v) => { if (live && epoch === stateEpoch()) setLib({ s: "ready", v }); },
+      () => { if (live && epoch === stateEpoch()) setLib({ s: "failed" }); },
+    );
+    return () => { live = false; };
+  }, [tick]);
+
+  const hoods = useMemo(() => (lib.s === "ready" ? neighbourhoods(lib.v.nodes, lib.v.links) : []), [lib]);
+  const layout = useMemo(() => bubbles(hoods), [hoods]);
+
+  const [cur, setCur] = useState<Snap>({ level: "map" });
+  const [trail, setTrail] = useState<Crumb[]>([]);
+  const [vp, setVp] = useState<Vp>({ x: WORLD_W / 2, y: WORLD_H / 2, k: 1 });
+  const live = useRef<Vp>(vp);
+  const hoodOf = (key: string | null) => hoods.find((h) => h.key === key) ?? null;
+  const placedFor = useCallback((h: Hood | null) => (h ? memberLayout(h.members) : []), []);
+
+  const homeVp = (s: Snap): Vp => {
+    if (s.level === "map") return fit(layout.shown.map((b) => ({ x: b.x, y: b.y, r: b.r })));
+    if (s.level === "hood") return fit(placedFor(hoodOf(s.hood)).map((p) => ({ x: p.x, y: p.y, r: 9 })));
+    return live.current;
+  };
+  const setView = (v: Vp) => { live.current = v; setVp(v); };
+  // the first draw of the map: fitted to what was read
+  useEffect(() => { if (lib.s === "ready") setView(fit(layout.shown.map((b) => ({ x: b.x, y: b.y, r: b.r })))); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [layout]);
+
+  const labelOfSnap = (s: Snap): string => {
+    if (s.level === "map") return "Library map";
+    if (s.level === "hood") return hoodOf(s.hood)?.title ?? "A neighbourhood";
+    return s.ref.kind === "source" ? labelOf({ cls: "source", id: `content/source/${s.ref.id}`, title: s.ref.title, lifecycle: s.ref.lifecycle })
+      : s.ref.kind === "claim" ? "A claim" : s.ref.title || "A topic page";
+  };
+  const go = (next: Snap) => {
+    const crumb: Crumb = { snap: cur, vp: live.current, label: labelOfSnap(cur) }; // taken NOW: the updater below runs after the view is replaced
+    setTrail((t) => [...t, crumb]);
+    setCur(next);
+    setView(homeVp(next));
+  };
+  const back = (to: number) => { // to = how many earlier views stay on the trail; the view at that index is restored exactly
+    const c = trail[to];
+    if (!c) return;
+    setTrail(trail.slice(0, to));
+    setCur(c.snap);
+    setView(c.vp);
+  };
+
+  return (
+    <section className="discover" aria-labelledby="h-discover" data-testid="discover">
+      <h2 id="h-discover">Discover</h2>
+      <p className="meta">The shared library as a map of topics. A bigger bubble holds more material. Click one to step inside.</p>
+      {lib.s === "loading" && <p className="meta" role="status" data-testid="dv-loading">Reading the library.</p>}
+      {lib.s === "failed" && (
+        <p className="err" role="alert" data-testid="dv-error">
+          The library could not be read just now. Nothing is shown rather than an empty map.{" "}
+          <button type="button" onClick={() => setTick((n) => n + 1)} data-testid="dv-retry">Try again</button>
+        </p>
+      )}
+      {lib.s === "ready" && lib.v.nodes.length === 0 && <p className="empty" data-testid="dv-empty">Nothing in the library to map yet.</p>}
+      {lib.s === "ready" && lib.v.nodes.length > 0 && (
+        <>
+          {lib.v.unread > 0 && <p className="note" role="status" data-testid="dv-partial">Part of the library could not be read, so the map may be missing some of it.</p>}
+          {lib.v.truncated && <p className="note" role="status" data-testid="dv-truncated">The library is bigger than one map: the nearest 800 pages are drawn.</p>}
+          <nav aria-label="Where you are" className="dv-trail" data-testid="dv-trail">
+            <ol className="dv-crumbs">
+              {trail.map((c, i) => (
+                <li key={i}><button type="button" className="dv-crumb" data-testid="dv-crumb" onClick={() => back(i)}>{c.label}</button></li>
+              ))}
+              <li><span aria-current="location" data-testid="dv-here">{labelOfSnap(cur)}</span></li>
+            </ol>
+            {trail.length > 0 && <button type="button" data-testid="dv-back" onClick={() => back(trail.length - 1)}>Step back</button>}
+          </nav>
+
+          {cur.level === "map" && (
+            <Canvas key="map" vp={vp} live={live} setView={setView} level="map" label={`Map of ${layout.shown.length} neighbourhoods`}>
+              <BubbleLayer shown={layout.shown} onPick={(h) => go({ level: "hood", hood: h.key })} />
+            </Canvas>
+          )}
+          {cur.level === "map" && layout.more.length > 0 && (
+            <p className="meta" data-testid="dv-more">{layout.more.length} smaller neighbourhoods are not drawn: {layout.more.slice(0, 12).map((h) => h.title).join(", ")}{layout.more.length > 12 ? ", and more" : ""}.</p>
+          )}
+          {cur.level === "map" && <HoodList hoods={hoods} onPick={(h) => go({ level: "hood", hood: h.key })} />}
+
+          {cur.level === "hood" && hoodOf(cur.hood) && (
+            <HoodView hood={hoodOf(cur.hood)!} placed={placedFor(hoodOf(cur.hood))} vp={vp} live={live} setView={setView}
+              onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })} />
+          )}
+          {cur.level === "hood" && !hoodOf(cur.hood) && <p className="err" data-testid="dv-lost">That neighbourhood is not in what was read now. Step back.</p>}
+
+          {cur.level === "centre" && (
+            <Centre key={refKey(cur.ref)} refx={cur.ref} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+const refOfNode = (n: PNode): Ref =>
+  n.cls === "source"
+    ? { kind: "source", id: sourceIdOf(n.id) ?? n.id, title: n.title, lifecycle: n.lifecycle }
+    : { kind: "topic", slug: n.id, title: n.title };
+
+// ── the canvas: a pan and a zoom over an SVG; the layer inside is memoised, so panning only moves one transform ──
+function Canvas(p: { vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; level: "map" | "hood"; label: string; children: React.ReactNode; hoodKey?: string }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const g = useRef<SVGGElement>(null);
+  const drag = useRef<{ x: number; y: number; vp0: Vp; moved: boolean } | null>(null);
+  const moved = useRef(false);
+  const raf = useRef(0);
+  const setLive = (v: Vp) => {
+    p.live.current = v;
+    g.current?.setAttribute("transform", `translate(${v.x} ${v.y}) scale(${v.k})`);
+    if (svg.current) { svg.current.setAttribute("data-zoom", v.k.toFixed(3)); svg.current.setAttribute("data-x", v.x.toFixed(1)); svg.current.setAttribute("data-y", v.y.toFixed(1)); }
+  };
+  const commit = () => { cancelAnimationFrame(raf.current); raf.current = requestAnimationFrame(() => p.setView(p.live.current)); };
+  const scale = () => { const r = svg.current?.getBoundingClientRect(); return r && r.width ? WORLD_W / r.width : 1; };
+  const at = (cx: number, cy: number) => { const r = svg.current?.getBoundingClientRect(); return r && r.width ? { x: (cx - r.left) * (WORLD_W / r.width), y: (cy - r.top) * (WORLD_H / r.height) } : { x: WORLD_W / 2, y: WORLD_H / 2 }; };
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  // a wheel zoom needs preventDefault (the page must not scroll under the map), which React's own wheel listener cannot do (passive)
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const on = (e: WheelEvent) => { e.preventDefault(); const c = at(e.clientX, e.clientY); setLive(zoomAt(p.live.current, c.x, c.y, e.deltaY < 0 ? 1.15 : 1 / 1.15)); commit(); };
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const zoom = (f: number) => { const v = zoomAt(p.live.current, WORLD_W / 2, WORLD_H / 2, f); p.setView(v); };
+  return (
+    <div className="dv-canvas">
+      <div className="dv-tools" role="group" aria-label="Zoom the map">
+        <button type="button" data-testid="dv-zoom-in" onClick={() => zoom(1.25)}>Zoom in</button>
+        <button type="button" data-testid="dv-zoom-out" onClick={() => zoom(0.8)}>Zoom out</button>
+        <span className="meta" data-testid="dv-zoom-level">{Math.round(p.vp.k * 100)}%</span>
+      </div>
+      <svg ref={svg} className="dv-svg" viewBox={`0 0 ${WORLD_W} ${WORLD_H}`} role="group" aria-label={p.label} data-testid="dv-map" data-level={p.level}
+        data-zoom={p.vp.k.toFixed(3)} data-x={p.vp.x.toFixed(1)} data-y={p.vp.y.toFixed(1)}
+        onPointerDown={(e) => { if (e.button !== 0) return; drag.current = { x: e.clientX, y: e.clientY, vp0: p.live.current, moved: false }; moved.current = false; }}
+        onPointerMove={(e) => {
+          const d = drag.current; if (!d) return;
+          const dx = e.clientX - d.x, dy = e.clientY - d.y;
+          if (!d.moved && Math.hypot(dx, dy) < 4) return;
+          if (!d.moved) { d.moved = true; moved.current = true; try { svg.current?.setPointerCapture?.(e.pointerId); } catch { /* not every environment can */ } }
+          const s = scale();
+          setLive(panBy(d.vp0, dx * s, dy * s));
+        }}
+        onPointerUp={() => { if (drag.current?.moved) { commit(); setTimeout(() => { moved.current = false; }, 60); } drag.current = null; }} // the click that ends a drag comes at once; after that a click is a click
+        onPointerCancel={() => { drag.current = null; moved.current = false; }}
+        onClickCapture={(e) => { if (moved.current) { e.stopPropagation(); e.preventDefault(); moved.current = false; } }}>
+        <g ref={g} transform={`translate(${p.vp.x} ${p.vp.y}) scale(${p.vp.k})`}>{p.children}</g>
+      </svg>
+      <p className="meta dv-hint">Drag to pan, scroll or use the buttons to zoom. The lists below do the same without the map.</p>
+    </div>
+  );
+}
+
+const BubbleLayer = memo(function BubbleLayer({ shown, onPick }: { shown: Bubble[]; onPick: (h: Hood) => void }) {
+  return (
+    <>
+      {shown.map((b) => {
+        const h = b.hood;
+        const text = `${h.title}: ${h.material} ${h.material === 1 ? "source" : "sources"}${h.notActive ? `, ${h.notActive} hidden or cut loose` : ""}. Step inside`;
+        return (
+          <g key={h.key} className="dv-bubble" role="button" tabIndex={0} aria-label={text} data-testid="dv-bubble" data-key={h.key} data-material={h.material} data-notactive={h.notActive} data-r={b.r.toFixed(1)}
+            onClick={() => onPick(h)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(h); } }}>
+            <circle cx={b.x} cy={b.y} r={b.r} className="dv-bubble-ring" />
+            {b.dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={2.2} className="dv-dot" aria-hidden="true" />)}
+            <text x={b.x} y={b.y + b.r + 14} textAnchor="middle" className="dv-bubble-label" aria-hidden="true">{h.title.length > 28 ? h.title.slice(0, 27) + "…" : h.title}</text>
+          </g>
+        );
+      })}
+    </>
+  );
+});
+
+function HoodList({ hoods, onPick }: { hoods: Hood[]; onPick: (h: Hood) => void }) {
+  return (
+    <ul className="dv-hoods" aria-label="Neighbourhoods" data-testid="dv-hoods">
+      {hoods.map((h) => (
+        <li key={h.key} className="dv-row">
+          <button type="button" data-testid="dv-hood-open" data-key={h.key} onClick={() => onPick(h)}><span className="dv-text">{h.title}</span></button>
+          <span className="meta">{h.material} {h.material === 1 ? "source" : "sources"}{h.notActive ? `, ${h.notActive} hidden or cut loose` : ""}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ── inside a neighbourhood ──
+const SHOW_FIRST = 60;
+function HoodView(p: { hood: Hood; placed: Placed[]; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void }) {
+  const [all, setAll] = useState(false);
+  const byId = useMemo(() => new Map(p.hood.members.map((m) => [m.id, m])), [p.hood]);
+  const pick = useCallback((id: string) => { const n = byId.get(id); if (n) p.onPick(n); }, [byId, p.onPick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = all ? p.hood.members : p.hood.members.slice(0, SHOW_FIRST);
+  return (
+    <div className="dv-hood" data-testid="dv-hood" data-key={p.hood.key}>
+      <h3 className="dv-h">{p.hood.title}</h3>
+      <p className="meta" data-testid="dv-hood-count">{p.hood.material} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive} hidden or cut loose (shown by their state)` : ""}{p.hood.topics ? `, ${p.hood.topics} topic ${p.hood.topics === 1 ? "page" : "pages"}` : ""}.</p>
+      <Canvas key={"hood:" + p.hood.key} vp={p.vp} live={p.live} setView={p.setView} level="hood" label={`${p.hood.members.length} pages in ${p.hood.title}`}>
+        <NodeLayer placed={p.placed} onPick={pick} />
+      </Canvas>
+      <ul className="dv-members" aria-label={`Pages in ${p.hood.title}`} data-testid="dv-members">
+        {shown.map((m) => (
+          <li key={m.id} className="dv-row">
+            <button type="button" data-testid="dv-member" data-id={m.id} data-state={m.lifecycle ?? "active"} data-cls={m.cls} onClick={() => p.onPick(m)}>
+              <span className="dv-text">{labelOf(m)}</span>
+            </button>
+            <span className="meta">{m.cls === "source" ? (isActive(m) ? "source" : "source, not active") : "topic"}{m.contested ? ", contested" : ""}</span>
+          </li>
+        ))}
+      </ul>
+      {!all && p.hood.members.length > SHOW_FIRST && (
+        <button type="button" data-testid="dv-show-all" onClick={() => setAll(true)}>Show all {p.hood.members.length} pages</button>
+      )}
+    </div>
+  );
+}
+
+const NodeLayer = memo(function NodeLayer({ placed, onPick }: { placed: Placed[]; onPick: (id: string) => void }) {
+  return (
+    <g onClick={(e) => { const t = (e.target as Element).closest("[data-nid]"); if (t) onPick(t.getAttribute("data-nid")!); }}>
+      {placed.map(({ node: n, x, y }) => {
+        const st = n.lifecycle ?? "active";
+        const cls = `dv-node dv-${n.cls}${isActive(n) ? "" : " dv-off"}${n.contested ? " dv-contested" : ""}`;
+        return n.cls === "source"
+          ? <circle key={n.id} cx={x} cy={y} r={6} className={cls} data-testid="dv-node" data-nid={n.id} data-id={n.id} data-state={st} data-cls={n.cls} />
+          : <rect key={n.id} x={x - 8} y={y - 8} width={16} height={16} rx={n.cls === "notebook" ? 2 : 8} className={cls} data-testid="dv-node" data-nid={n.id} data-id={n.id} data-state={st} data-cls={n.cls} />;
+      })}
+    </g>
+  );
+});
+
+// ── the centre ──
+type CentreData = { claims: ClaimRow[]; topics: Topic[]; pages: TopicPage[]; pagesTruncated: boolean };
+function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
+  const key = refKey(refx);
+  const [got, setGot] = useState<Load<CentreData>>({ s: "loading" });
+  const locked = useSyncExternalStore(subscribeState, getLockedDocument);
+  const [adding, setAdding] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+
+  const srcActive = refx.kind === "source" && isActive({ lifecycle: refx.lifecycle });
+  useEffect(() => {
+    let liveF = true;
+    const epoch = stateEpoch();
+    const ok = (d: Partial<CentreData>) => { if (liveF && epoch === stateEpoch()) setGot({ s: "ready", v: { claims: [], topics: [], pages: [], pagesTruncated: false, ...d } }); };
+    const no = () => { if (liveF && epoch === stateEpoch()) setGot({ s: "failed" }); };
+    setGot({ s: "loading" });
+    if (refx.kind === "source") {
+      if (!srcActive) ok({});
+      else if (refx.title.trim()) titles.remember("source", refx.id, refx.title); // the Library's chip names it now (memory only)
+      if (srcActive) Promise.all([readClaimsOf(refx.id), readTopicsOf(refx.id).catch(() => [] as Topic[])]).then(([claims, topics]) => {
+        for (const c of claims) if (c.text) titles.remember("claim", c.id, c.text);
+        ok({ claims, topics });
+      }, no);
+    } else if (refx.kind === "topic") {
+      readPagesNear(refx.slug).then((r) => ok({ pages: r.pages, pagesTruncated: r.truncated }), no);
+    } else ok({});
+    return () => { liveF = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const item = refx.kind === "source" && srcActive ? { kind: "source" as const, id: refx.id } : refx.kind === "claim" ? { kind: "claim" as const, id: refx.claim.id } : null;
+  const runAdd = async (path: string, title: string) => {
+    if (!item || adding) return;
+    const epoch = stateEpoch();
+    setAdding(true); setPicking(false); setResult(null);
+    const o = await addToPlace(path, item, "library");
+    if (epoch !== stateEpoch()) return; // another person is on the page: this result is not theirs
+    setAdding(false);
+    setResult(o === "added" ? `Added 1 to ${title}.` : o === "already" ? `Already waiting in ${title}.` : `Not added: ${OUTCOME_WHY[o]}.`);
+  };
+
+  const heading = refx.kind === "source" ? labelOf({ cls: "source", id: `content/source/${refx.id}`, title: refx.title, lifecycle: refx.lifecycle })
+    : refx.kind === "claim" ? "Claim" : refx.title || "A topic page";
+  const stateText = refx.kind === "source"
+    ? (srcActive ? "A source in the shared library." : STATE_TEXT[lifecycleState(refx.lifecycle)] ?? "This source is not available.")
+    : refx.kind === "claim" ? (refx.claim.contradicted ? "A claim; something in the library contradicts it." : "A claim.") : "A topic page.";
+  const conns = got.s === "ready" && refx.kind === "source" ? connectionsOf(refx.id, got.v.claims) : null;
+
+  return (
+    <section className="dv-centre" aria-labelledby="h-dv-centre" data-testid="dv-centre" data-kind={refx.kind} data-id={refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.claim.id : refx.slug}>
+      <h3 id="h-dv-centre" className="dv-h dv-text" data-testid="dv-centre-title">{heading}</h3>
+      <p className="meta dv-text" data-testid="dv-centre-state">{stateText}</p>
+      {refx.kind === "claim" && <p className="dv-text" data-testid="dv-claim-text">{refx.claim.text}</p>}
+
+      <div className="dv-actions" role="group" aria-label="What to do with it">
+        {refx.kind !== "topic" && (
+          <Link to={itemUrl(refx.kind, refx.kind === "source" ? refx.id : refx.claim.id)} className="btn" data-testid="dv-act-open">Open in a tab</Link>
+        )}
+        {startResearchBuilt && (srcActive || refx.kind === "topic") && (
+          <Link to={srcActive ? `/research/start?source=${encodeURIComponent((refx as { id: string }).id)}` : "/research/start"} className="btn" data-testid="dv-act-research">Research this topic</Link>
+        )}
+        {item && (
+          <button type="button" data-testid="dv-act-use" disabled={adding}
+            onClick={() => { setResult(null); if (locked) void runAdd(locked.id, locked.title); else setPicking(true); }}>
+            {adding ? "Adding" : locked ? `Use in ${locked.title}` : "Use in a document..."}
+          </button>
+        )}
+        {discussionBuilt && <button type="button" data-testid="dv-act-discuss">Discuss it</button>}
+      </div>
+      <div role="status" aria-live="polite">{result && <p className="result dv-text" data-testid="dv-use-result">{result}</p>}</div>
+      {picking && (
+        <ItemPicker mode="single" title="Which document?" subtitle="It goes to that document's To place list. Nothing is locked or changed."
+          scope={{ kind: "library+mine" }} onlyKinds={["document"]} mineSearch={searchMyDocuments} confirmLabel={() => "Use here"}
+          onCancel={() => setPicking(false)}
+          onConfirm={(sel: PickerItem[]) => { const d = sel[0]; if (d) void runAdd(d.id, d.title); }} />
+      )}
+
+      {got.s === "loading" && <p className="meta" role="status" data-testid="dv-centre-wait">Reading how it connects.</p>}
+      {got.s === "failed" && <p className="err" role="alert" data-testid="dv-centre-error">How it connects could not be read just now. Step back and try again.</p>}
+
+      {conns && got.s === "ready" && (
+        <>
+          <h4 className="dv-sub">How its claims connect to it</h4>
+          {conns.onSource.length === 0 && <p className="meta" data-testid="dv-no-claims">No claims are recorded on this source yet.</p>}
+          <ul className="dv-list">
+            {conns.onSource.map((r) => (
+              <li key={r.claim.id} className="dv-row dv-conn" data-testid="dv-conn" data-claim={r.claim.id} data-types={r.types.join(",")}>
+                <span className="dv-types">{r.types.map((t) => <span key={t} className={"dv-type dv-type-" + (t === "contradicts" ? "no" : "ok")}>{edgeWord(t)}</span>)}</span>
+                <span className="dv-text">{r.claim.text}</span>
+                <button type="button" data-testid="dv-step-claim" onClick={() => onGo({ kind: "claim", claim: r.claim, sourceId: (refx as { id: string }).id })}>Look at this claim</button>
+              </li>
+            ))}
+          </ul>
+          {conns.untyped > 0 && <p className="meta" data-testid="dv-untyped">{conns.untyped} {conns.untyped === 1 ? "connection has" : "connections have"} no type, so {conns.untyped === 1 ? "it is" : "they are"} not shown.</p>}
+          {conns.others.length > 0 && (
+            <>
+              <h4 className="dv-sub">The same claims, in other sources</h4>
+              <ul className="dv-list">
+                {conns.others.map((o, i) => <OtherRow key={i} o={o} onGo={onGo} />)}
+              </ul>
+            </>
+          )}
+          {got.v.topics.length > 0 && (
+            <>
+              <h4 className="dv-sub">Topics it sits in</h4>
+              <ul className="dv-list">
+                {got.v.topics.map((t) => (
+                  <li key={t.id} className="dv-row"><button type="button" data-testid="dv-topic" onClick={() => onGo({ kind: "topic", slug: t.id, title: t.title })}><span className="dv-text">{t.title}</span></button></li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+
+      {refx.kind === "claim" && (
+        <>
+          <h4 className="dv-sub">Where it comes from</h4>
+          <ul className="dv-list">
+            {refx.claim.edges.filter((e) => e.type).map((e, i) => (
+              <OtherRow key={i} o={{ claim: refx.claim, source: { id: e.sourceId, lifecycle: e.lifecycle, title: e.title }, type: e.type }} onGo={onGo} />
+            ))}
+          </ul>
+          {refx.claim.edges.some((e) => !e.type) && <p className="meta" data-testid="dv-untyped">{refx.claim.edges.filter((e) => !e.type).length} connection(s) have no type, so they are not shown.</p>}
+        </>
+      )}
+
+      {refx.kind === "topic" && got.s === "ready" && (
+        <>
+          <h4 className="dv-sub">Pages next to it</h4>
+          <p className="meta">These are links between pages, not typed connections. Open a source to see how its claims connect.</p>
+          {got.v.pagesTruncated && <p className="note" role="status">Only the nearest pages are listed.</p>}
+          <ul className="dv-list" data-testid="dv-pages">
+            {got.v.pages.map((pg) => (
+              <li key={pg.id} className="dv-row">
+                <button type="button" data-testid="dv-page" data-id={pg.id} data-state={pg.lifecycle ?? "active"}
+                  onClick={() => onGo(refOfNode({ id: pg.id, title: pg.title, cls: pg.cls, lifecycle: pg.lifecycle, contested: pg.contested, distance: 1 }))}>
+                  <span className="dv-text">{labelOf(pg)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+function OtherRow({ o, onGo }: { o: { claim: ClaimRow; source: { id: string; lifecycle: string; title: string }; type: string }; onGo: (r: Ref) => void }) {
+  const active = o.source.lifecycle === "active";
+  const name = active ? (o.source.title.trim() || `Source ${o.source.id.slice(0, 8)}`) : chipLabel({ kind: "source", id: o.source.id }, lifecycleState(o.source.lifecycle));
+  return (
+    <li className="dv-row dv-conn" data-testid="dv-other" data-source={o.source.id} data-type={o.type}>
+      <span className="dv-types"><span className={"dv-type dv-type-" + (o.type === "contradicts" ? "no" : "ok")}>{edgeWord(o.type)}</span></span>
+      <span className="dv-text">{name}</span>
+      <span className="meta dv-text">{o.claim.text}</span>
+      <button type="button" data-testid="dv-step-source" onClick={() => onGo({ kind: "source", id: o.source.id, title: active ? o.source.title : "", lifecycle: o.source.lifecycle })}>Look at this source</button>
+    </li>
+  );
+}

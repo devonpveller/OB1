@@ -34,6 +34,18 @@
 //           (the CALLER's own documents whose links name the source), and POST .../pending-refs/<id>/place (the quote must be
 //           a substring of the source text, else 422 "the quote is not in revision N of <id>").
 //     A claim cite of a private-report claim that is not the caller's answers 404 "no such claim" (claimVisibleTo, as the real route).
+//   - the Discover tab (rwr-lib-discover), each as the real route answers it:
+//       GET /contract/neighbours?id=&depth=&limit=   contracts/routes/appendix.ts + contracts/repo/knowledge.ts neighbours: the walk over
+//           wiki_pages in BOTH directions (a page's own links and the pages that link to it, at most 200 per step), nodes nearest first
+//           then by slug, at most `limit` (default 400, at most 800), `truncated` when the cap was reached; links ({source, target}, NO
+//           type) only between returned nodes; the leaf page of a source carries its source's lifecycle, and for a non-admin a hidden
+//           (suppressed / cut-loose / erased) source's node is reduced: its title becomes the slug's last segment and `contested` false.
+//           A page with an `owner` is that person's own: any other caller does not get it (the fake's stand-in for the server keeping
+//           private pages out of wiki_pages and out of its answers; the server's own isolation is its lab's);
+//       GET /contract/claims?source_id=&limit=      repo/knowledge.ts claims: the claims with an edge to that source, each with `sources`
+//           (every edge: edge_id, source_id, edge_type, lifecycle, title) and `edges_by_type`; a claim drawn from a private idea report only
+//           to its owner (claimVisibleTo); a source_id that names a hidden or erased source answers like a missing one (count 0) for a
+//           non-admin; the title of a hidden source's edge is withheld ("").
 // Identity comes from the `person` the caller passes (the stub's mode), never from a body. The fake is not the server: the
 // server's own isolation is its lab's (the contract tests).
 import { PEOPLE } from "./docs-fake.mjs";
@@ -135,7 +147,7 @@ export function settingProblem(key, value) {
 }
 
 export function createLibraryFake({ docs, now = () => Date.now() }) {
-  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph;
+  let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph, pages;
   const reset = () => {
     const t = now();
     sources = new Map();
@@ -174,6 +186,22 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       { slug: "content/notebook/pump-room", title: "Pump room notebook", page_class: "notebook", lifecycle: null },
       { slug: "content/thought/t1", title: "THOUGHT-MARKER a private thought", page_class: "thought", lifecycle: null },
     ]]]);
+    // rwr-lib-discover: the wiki_pages the Discover map reads. Two compiler-owned hub pages (notebooks, entities) link the topics; each topic
+    // links the source leaf pages it holds; the page graph is shared material only (alice's private source and thought are hers)
+    pages = new Map();
+    const page = (slug, title, page_class, links = [], owner = null) => pages.set(slug, { slug, title, page_class, links, owner });
+    const leaf = (id) => `content/source/${id}`;
+    page("notebooks", "Notebooks", "root", ["content/notebook/pump-room"]);
+    page("entities", "Entities", "root", ["content/tool/flange", "content/tool/gasket"]);
+    page("content/notebook/pump-room", "Pump room notebook", "notebook", [leaf(SRC(1)), leaf(SRC(2)), leaf(SRC(3))]);
+    page("content/tool/flange", "Flange", "entity", [leaf(SRC(4)), leaf(SRC(5)), leaf(SRC_HIDDEN), leaf(SRC_CUT)]);
+    page("content/tool/gasket", "Gasket", "entity", [leaf(SRC(6)), leaf(SRC(7)), leaf(SRC(8))]);
+    for (let n = 1; n <= 8; n++) page(leaf(SRC(n)), sources.get(SRC(n)).title, "source", []);
+    page(leaf(SRC_HIDDEN), sources.get(SRC_HIDDEN).title, "source", []);
+    page(leaf(SRC_CUT), sources.get(SRC_CUT).title, "source", []);
+    page(leaf(SRC_PRIVATE_A), `${PRIVATE_SRC_MARKER} inbox note page`, "source", [], PEOPLE.alice.sub);
+    page("content/thought/t1", "THOUGHT-MARKER a private thought", "thought", [], PEOPLE.alice.sub);
+    pages.get("content/notebook/pump-room").links.push("content/thought/t1", leaf(SRC_PRIVATE_A));
     accounts = { alice: new Map(), bob: new Map() }; // key -> { value, version } (live) ; tombstone versions below
     accounts.tomb = { alice: new Map(), bob: new Map() };
     pending = [];
@@ -379,6 +407,65 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     return err(404, "no source with this id"); // a missing, held, erased, another user's private source: one answer
   }
 
+  // GET /contract/neighbours (contracts/routes/appendix.ts, repo/knowledge.ts neighbours)
+  const LEAF = /^content\/source\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  const HIDDEN_LC = ["suppressed", "unlinked", "erased"];
+  const lifecycleOfLeaf = (slug) => { const m = LEAF.exec(slug); if (!m) return null; const id = m[1].toLowerCase(); return sources.get(id)?.lifecycle ?? (tombstones.has(id) ? "erased" : null); };
+  function neighboursRoute(who, slug, u) {
+    const depth = Math.min(5, Math.max(1, Number(u.searchParams.get("depth") ?? 2) || 2));
+    const lim = Math.min(800, Math.max(1, Number(u.searchParams.get("limit") ?? 400) || 400));
+    const shown = (pg) => !!pg && (!pg.owner || pg.owner === who.sub); // a page of someone else's is not in the caller's answer
+    const out = (sl) => (shown(pages.get(sl)) ? pages.get(sl).links : []);
+    const back = new Map();
+    for (const pg of pages.values()) if (shown(pg)) for (const t of pg.links) { if (!back.has(t)) back.set(t, []); back.get(t).push(pg.slug); }
+    const dist = new Map([[slug, 0]]);
+    let frontier = [slug];
+    for (let d = 1; d <= depth; d++) {
+      const next = [];
+      for (const n of frontier) {
+        const step = [...new Set([...out(n), ...(back.get(n) ?? [])])].sort().slice(0, 200); // LIMIT 200 per step
+        for (const t of step) if (!dist.has(t) && pages.has(t) && shown(pages.get(t))) { dist.set(t, d); next.push(t); }
+      }
+      frontier = next;
+    }
+    const rows = [...dist.entries()].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).slice(0, lim);
+    const present = new Set(rows.map(([sl]) => sl));
+    const links = [];
+    const seen = new Set();
+    for (const [sl] of rows) for (const t of out(sl)) { if (!present.has(t) || seen.has(`${sl} ${t}`)) continue; seen.add(`${sl} ${t}`); links.push({ source: sl, target: t }); }
+    const nodes = rows.map(([sl, d]) => {
+      const pg = pages.get(sl);
+      const lifecycle = lifecycleOfLeaf(sl);
+      const hidden = lifecycle !== null && HIDDEN_LC.includes(lifecycle);
+      return { kind: "page", id: sl, title: hidden ? (sl.split("/").pop() || sl) : (pg.title || sl.split("/").pop()), page_class: pg.page_class, state: "current", distance: d, lifecycle, contested: hidden ? false : contestedLeaf(sl, who) };
+    });
+    return { status: 200, body: { root: slug, depth, truncated: rows.length >= lim, links, nodes } };
+  }
+  // a source leaf page whose source grounds a contradicted claim (a contradicts edge of a claim the caller may see)
+  const contestedLeaf = (sl, who) => { const m = LEAF.exec(sl); return !!m && edges.some((e) => e.source === m[1].toLowerCase() && e.edge === "contradicts" && claimVisible(e.claim, who.sub)); };
+
+  // GET /contract/claims?source_id=&limit= (repo/knowledge.ts claims; the selector and the withheld hidden title as there)
+  function claimsRoute(who, u) {
+    const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
+    const lim = Math.min(200, Math.max(1, Number(u.searchParams.get("limit") ?? 50) || 50));
+    if (sid && ((sources.get(sid) && HIDDEN_LC.includes(sources.get(sid).lifecycle)) || tombstones.has(sid))) return { status: 200, body: { count: 0, claims: [] } };
+    const ids = [...new Set(edges.filter((e) => !sid || e.source === sid).map((e) => e.claim))].filter((c) => claims.has(c) && claimVisible(c, who.sub));
+    const rows = ids.slice(0, lim).map((cid, k) => {
+      const c = claims.get(cid);
+      const es = edges.map((e, i) => ({ e, i })).filter(({ e }) => e.claim === cid && (sources.has(e.source) || privSources.has(e.source)))
+        .map(({ e, i }) => {
+          const s = sources.get(e.source);
+          const hidden = !!s && HIDDEN_LC.includes(s.lifecycle);
+          return { edge_id: i + 1, source_id: e.source, edge_type: e.edge, lifecycle: s ? s.lifecycle : "active", title: hidden ? "" : (s ? s.title : "") , url: null };
+        }).filter((e) => !privSources.has(e.source_id));
+      const byType = {};
+      for (const e of es) byType[e.edge_type] = (byType[e.edge_type] ?? 0) + 1;
+      return { id: c.id, text: c.text, epistemic_tag: "sourced", status: "active", confidence: 0.5, contradicted: es.some((e) => e.edge_type === "contradicts"), grounded: true, thread_id: null, synthesis_id: null,
+        state: "current", state_detail: {}, edges_by_type: byType, sources: es, verdict: null, corroborations: 0, contradicted_by_newer: false, community_only: null, community_consensus: null };
+    });
+    return { status: 200, body: { count: rows.length, claims: rows } };
+  }
+
   function sourceRead(who, method, p, u) {
     if (method !== "GET") return null;
     let m = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(p);
@@ -406,15 +493,19 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       return { status: 200, body: { source: { id: s.id, url: s.url, title: s.title, content: s.content ?? "", content_type: s.content_type ?? "article" }, gravity: { notebooks: 0, pages: 0 } } };
     }
     if (p === "/workbench/contract/neighbours") {
-      const slug = u.searchParams.get("id") ?? "";
+      const slug = (u.searchParams.get("id") ?? "").replace(/^\/+|\/+$/g, "");
+      const lm = /^content\/source\/([0-9a-f-]{36})$/i.exec(slug);
+      if (pages.has(slug) && !(lm && graph.has(lm[1].toLowerCase()))) return neighboursRoute(who, slug, u); // (the source screen's own planted graph for SRC(1) stays as it was)
       const sm = /^content\/source\/([0-9a-f-]{36})$/i.exec(slug);
-      if (!sm) return null;
+      if (!sm) return { status: 200, body: { root: slug, depth: 1, truncated: false, nodes: [], links: [] } }; // no such page: the walk finds nothing
+
       const near = graph.get(sm[1].toLowerCase()) ?? [];
       const root = sources.get(sm[1].toLowerCase());
       const nodes = root ? [{ kind: "page", id: slug, title: root.title, page_class: "source", state: "current", distance: 0, lifecycle: root.lifecycle, contested: false }] : [];
       for (const n of near) nodes.push({ kind: "page", id: n.slug, title: n.title, page_class: n.page_class, state: "current", distance: 1, lifecycle: n.lifecycle, contested: false });
       return { status: 200, body: { root: slug, depth: 1, truncated: false, links: [], nodes } };
     }
+    if (p === "/workbench/contract/claims") return claimsRoute(who, u);
     if (p === "/workbench/documents/citations") {
       const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
       const out = [];
@@ -453,6 +544,11 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     setUrl(id, url) { const s = sources.get(id); if (s) s.url = url; },
     rename(id, title) { const s = sources.get(id); if (s) s.title = title; },
     pendingRows() { return pending.map((r) => ({ ...r })); },
+    // rwr-lib-discover test controls (not routes): replace the wiki pages / add claim edges
+    plantPages(list) { pages = new Map(list.map((x) => [x.slug, { owner: null, links: [], ...x }])); },
+    pageCount() { return pages.size; },
+    plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
+    plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },
     account(person) { return Object.fromEntries([...accounts[person].entries()].map(([k, v]) => [k, { ...v }])); },
     plantAccount(person, key, value) { const c = cur(person, key); accounts[person].set(key, { value, version: c + 1 }); accounts.tomb[person].delete(key); },
     privateClaimOwner(id) { return privateClaims.get(id) ?? null; },

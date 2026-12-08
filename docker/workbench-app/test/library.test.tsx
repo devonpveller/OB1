@@ -81,9 +81,8 @@ describe("the tabs", () => {
     expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library");
   });
-  it("each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
+  it("(Discover is built by rwr-lib-discover: test/discover.test.tsx) each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
     const want: [string, string, RegExp][] = [
-      ["/library", "discover", /Discover is not built yet/],
       ["/library/for-document", "fordoc", /For my document is not built yet/],
       ["/library/insights", "insights", /Insights is not built yet/],
     ];

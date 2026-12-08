@@ -1,0 +1,449 @@
+// Discover (rwr-lib-discover): the Library's first tab. A map of neighbourhoods (size = material), step inside, a centre item with typed
+// connections, breadcrumbs that return to the exact earlier view, and the actions. The back end is the shared fake of the real routes
+// (e2e/library-fake.mjs: neighbours + claims copied from contracts/repo/knowledge.ts, over e2e/docs-fake.mjs); the e2e stub drives the same.
+// Planted marks: SRC-SHARED is in every shared source title; SRC-PRIVATE-ALICE is alice's private source page; THOUGHT-MARKER her
+// private thought page; CLAIM-PRIVATE-ALICE-REPORT is a claim drawn from her PRIVATE idea report.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
+import { readFileSync, readdirSync } from "node:fs";
+import { App } from "../src/App";
+import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { navigate } from "../src/lib/router";
+import { resetState } from "../src/lib/state";
+import { titles } from "../src/lib/recent";
+import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
+import {
+  createLibraryFake, SRC, SRC_HIDDEN, SRC_CUT, CLAIM_SHARED, CLAIM_PRIVATE_A, CLAIM_TORQUE, CLAIM_LOST, PRIVATE_MARKER, PRIVATE_SRC_MARKER, SRC_PRIVATE_A,
+} from "../e2e/library-fake.mjs";
+import { createSavedFake } from "../e2e/saved-fake.mjs";
+
+type Person = "alice" | "bob";
+const CPU = "documents/k-a/Hardware/cpu.md";
+const docs = createFake();
+const lib = createLibraryFake({ docs });
+const saved = createSavedFake();
+let who: Person;
+let seen: { method: string; url: string; body: any; who: Person }[];
+
+function wire() {
+  setFetcher(async (url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    seen.push({ method, url, body, who });
+    const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    const p = url.split("?")[0];
+    const me = PEOPLE[who];
+    if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
+    if (p === "/workbench/contract/sessions") return j(200, { sessions: [] });
+    if (p === "/workbench/intake/jobs") return j(200, { jobs: [] });
+    if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
+    if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
+    const r = lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
+    if (!r) return j(404, { error: `no fake for ${method} ${url}` });
+    return j(r.status, r.body);
+  });
+}
+
+async function boot(path = "/library", plant?: () => void) {
+  cleanup(); clearRequestLog(); resetState(); titles.clear();
+  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = [];
+  plant?.();
+  window.history.pushState({}, "", path);
+  wire();
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
+}
+const Q = (id: string) => screen.queryByTestId(id);
+const all = (id: string) => screen.queryAllByTestId(id);
+const bubbles = () => all("dv-bubble");
+const bubbleWith = (re: RegExp) => bubbles().find((b) => re.test(b.getAttribute("aria-label") ?? ""))!;
+const vp = () => { const m = screen.getByTestId("dv-map"); return `${m.getAttribute("data-zoom")}|${m.getAttribute("data-x")}|${m.getAttribute("data-y")}`; };
+const crumbs = () => all("dv-crumb").map((c) => c.textContent);
+const stepIn = async (re: RegExp) => { fireEvent.click(bubbleWith(re)); await waitFor(() => expect(Q("dv-hood")).toBeTruthy()); };
+const openSource = async (n: number) => {
+  fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC(n)}`)!);
+  await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+  await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+};
+const lockDoc = () => lib.plantAccount("alice", "ui.locked_document", CPU);
+// 800 pages as the contract's walk can give them: a topic page has at most 200 neighbours per step (knowledge.ts neighbours, LIMIT 200), so
+// five topics hold 4 x 195 + 15 sources; the two hub pages hold the topics (notebooks: t0 t1; entities: t2 t3 t4)
+const planted800 = () => {
+  const list: { slug: string; title: string; page_class: string; links: string[] }[] = [];
+  const hold = [195, 195, 195, 195, 15];
+  let n = 0;
+  hold.forEach((count, t) => {
+    const srcs: string[] = [];
+    for (let i = 0; i < count; i++, n++) {
+      const slug = `content/source/b4000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      srcs.push(slug);
+      list.push({ slug, title: `SRC-BIG ${n}`, page_class: "source", links: [] });
+    }
+    list.push({ slug: `content/tool/topic-${t}`, title: `Big topic ${t}`, page_class: t < 2 ? "notebook" : "entity", links: srcs });
+  });
+  list.push({ slug: "notebooks", title: "Notebooks", page_class: "root", links: ["content/tool/topic-0", "content/tool/topic-1"] });
+  list.push({ slug: "entities", title: "Entities", page_class: "root", links: ["content/tool/topic-2", "content/tool/topic-3", "content/tool/topic-4"] });
+  lib.plantPages(list);
+};
+
+beforeEach(() => { vi.useRealTimers(); });
+afterEach(() => { cleanup(); });
+
+describe("the map", () => {
+  it("Discover is the Library's own address and shows a map of neighbourhoods, sized by material; the 'not built yet' panel is gone", async () => {
+    await boot();
+    expect(Q("panel-coming")).toBeNull();
+    expect(Q("discover")).toBeTruthy();
+    expect(bubbles().length).toBe(3);
+    expect(bubbleWith(/Gasket/).getAttribute("data-material")).toBe("3"); // SRC(6), SRC(7), SRC(8)
+    expect(bubbleWith(/Pump room/).getAttribute("data-material")).toBe("4"); // SRC(1..3) and alice's own private source page
+    expect(bubbleWith(/Flange/).getAttribute("data-material")).toBe("2"); // SRC(4), SRC(5): the hidden and the cut-loose one are not material
+    // size stands for material: the bubbles' radii follow it
+    const r = (re: RegExp) => Number(bubbleWith(re).getAttribute("data-r"));
+    expect(r(/Pump room/)).toBeGreaterThan(r(/Gasket/));
+    expect(r(/Gasket/)).toBeGreaterThan(r(/Flange/));
+  });
+  it("a hub page, a thought and a note are never drawn; Worth a look and Discuss it are not offered", async () => {
+    await boot();
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/THOUGHT-MARKER/);
+    expect(Q("dv-worth")).toBeNull();
+    expect(text).not.toMatch(/Worth a look/i);
+    expect(Q("dv-act-discuss")).toBeNull();
+    // no neighbourhood is called after a hub page
+    expect(bubbles().map((b) => b.getAttribute("aria-label")).join("|")).not.toMatch(/Notebooks|Entities/);
+  });
+  it("sends nothing to any model: every request is one of the workbench's own reads, and the map's reads are GETs", async () => {
+    await boot();
+    const urls = seen.map((r) => `${r.method} ${r.url.split("?")[0]}`);
+    const allowed = /^(GET|PUT) \/workbench\/(settings|workspace\/whoami|auth\/me|contract\/(neighbours|claims|sessions|attention|cleanup\/.*|library\/.*|saved\/.*)|intake\/jobs)/;
+    for (const u of urls) expect(u, u).toMatch(allowed);
+    expect(urls.some((u) => /chat|completions|embed|llm|litellm|model/i.test(u))).toBe(false);
+  });
+  it("the page title and the browser's storage never hold a title from the library", async () => {
+    await boot();
+    await stepIn(/Gasket/);
+    expect(document.title).not.toMatch(/SRC-|Gasket|Flange|Pump/);
+    const keys = Object.keys(window.localStorage);
+    expect(keys.every((k) => k === "workbench.theme")).toBe(true);
+    expect(Object.keys(window.sessionStorage).length).toBe(0);
+    for (const k of keys) expect(window.localStorage.getItem(k)).not.toMatch(/SRC-|Gasket|Flange/);
+  });
+  it("no <select> or <datalist> in the tab; its only picker is the one ItemPicker", async () => {
+    await boot();
+    await stepIn(/Gasket/);
+    expect(document.body.querySelector("select, datalist")).toBeNull();
+    for (const f of readdirSync("src/screens/discover")) {
+      if (!/\.tsx?$/.test(f)) continue;
+      const src = readFileSync(`src/screens/discover/${f}`, "utf8").replace(/\/\/.*$/gm, "");
+      expect(src, f).not.toMatch(/<select|<datalist|role="(listbox|option|combobox)"/);
+    }
+  });
+});
+
+describe("pan and click", () => {
+  it("a drag pans the map and does not click the bubble it ends on; a click after it is a click", async () => {
+    await boot();
+    const svg = screen.getByTestId("dv-map");
+    const before = vp();
+    fireEvent.pointerDown(svg, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(svg, { clientX: 160, clientY: 130, pointerId: 1 });
+    fireEvent.pointerUp(svg, { clientX: 160, clientY: 130, pointerId: 1 });
+    expect(svg.getAttribute("data-x")).not.toBe(before.split("|")[1]);
+    fireEvent.click(bubbleWith(/Gasket/)); // the click that ends the drag
+    expect(Q("dv-hood")).toBeNull();
+    await new Promise((r) => setTimeout(r, 120));
+    fireEvent.click(bubbleWith(/Gasket/));
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+  });
+  it("a bubble is a button for the keyboard: Enter steps in", async () => {
+    await boot();
+    fireEvent.keyDown(bubbleWith(/Gasket/), { key: "Enter" });
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+  });
+  it("a tap that does not move is a click, not a pan", async () => {
+    await boot();
+    const svg = screen.getByTestId("dv-map");
+    const before = svg.getAttribute("data-x");
+    fireEvent.pointerDown(svg, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(svg, { clientX: 101, clientY: 101, pointerId: 1 });
+    fireEvent.pointerUp(svg, { clientX: 101, clientY: 101, pointerId: 1 });
+    expect(svg.getAttribute("data-x")).toBe(before);
+    fireEvent.click(bubbleWith(/Gasket/));
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+  });
+});
+
+describe("stepping in, the centre and the breadcrumbs", () => {
+  it("clicking a bubble steps inside: its pages are the members, drawn as nodes and listed; Step back returns to the map", async () => {
+    await boot();
+    expect(Q("dv-back")).toBeNull();
+    await stepIn(/Gasket/);
+    expect(crumbs()).toEqual(["Library map"]);
+    expect(Q("dv-hood")!.textContent).toMatch(/Gasket/);
+    expect(all("dv-node").length).toBe(4); // the topic page and its three sources
+    expect(all("dv-member").map((m) => m.getAttribute("data-id"))).toContain(`content/source/${SRC(6)}`);
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-hood")).toBeNull());
+    expect(bubbles().length).toBeGreaterThanOrEqual(2);
+    expect(Q("dv-back")).toBeNull();
+  });
+  it("a source at the centre shows its claims with the edge types the contract sent, and the other sources on the same claim", async () => {
+    await boot("/library", () => { lib.plantEdge(CLAIM_SHARED, SRC(1), "corroborates"); });
+    await stepIn(/Pump room/);
+    await openSource(1);
+    const rows = all("dv-conn");
+    const byClaim = (id: string) => rows.find((r) => r.getAttribute("data-claim") === id);
+    expect(byClaim(CLAIM_TORQUE)!.getAttribute("data-types")).toBe("states,corroborates"); // one claim, two edges
+    expect(byClaim(CLAIM_TORQUE)!.textContent).toMatch(/states/);
+    expect(byClaim(CLAIM_TORQUE)!.textContent).toMatch(/supports/);
+    expect(byClaim(CLAIM_LOST)!.getAttribute("data-types")).toBe("contradicts");
+    expect(byClaim(CLAIM_LOST)!.textContent).toMatch(/contradicts/);
+    // CLAIM_SHARED is stated by SRC(2) and (planted) corroborated by SRC(1): SRC(2) is "the same claim, another source", typed by its own edge
+    const others = all("dv-other");
+    const two = others.find((o) => o.getAttribute("data-source") === SRC(2))!;
+    expect(two.getAttribute("data-type")).toBe("states");
+    expect(two.textContent).toMatch(/SRC-SHARED Source 2/);
+    // every typed row's type is one the response held
+    for (const r of [...rows, ...others]) expect(r.getAttribute("data-type") ?? r.getAttribute("data-types")).toMatch(/^[a-z_]+(,[a-z_]+)*$/);
+  });
+  it("an edge with no type is not shown, and is counted; a type this app has no words for is shown as the contract sent it", async () => {
+    await boot("/library", () => {
+      lib.plantClaim("c3000000-0000-4000-8000-0000000000e1", "CLAIM-NOTYPE a claim with a blank edge");
+      lib.plantEdge("c3000000-0000-4000-8000-0000000000e1", SRC(1), "");
+      lib.plantClaim("c3000000-0000-4000-8000-0000000000e2", "CLAIM-ODD a claim with a new edge type");
+      lib.plantEdge("c3000000-0000-4000-8000-0000000000e2", SRC(1), "refines");
+    });
+    await stepIn(/Pump room/);
+    await openSource(1);
+    expect(Q("dv-centre")!.textContent).not.toMatch(/CLAIM-NOTYPE/);
+    expect(screen.getByTestId("dv-untyped").textContent).toMatch(/1 connection/);
+    const odd = all("dv-conn").find((r) => r.getAttribute("data-claim") === "c3000000-0000-4000-8000-0000000000e2")!;
+    expect(odd.getAttribute("data-types")).toBe("refines");
+    expect(odd.textContent).toMatch(/refines/);
+  });
+  it("a claim can be stepped into; it shows where it comes from, typed", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    await openSource(1);
+    fireEvent.click(within(all("dv-conn").find((r) => r.getAttribute("data-claim") === CLAIM_TORQUE)!).getByTestId("dv-step-claim"));
+    await waitFor(() => expect(Q("dv-centre")!.getAttribute("data-kind")).toBe("claim"));
+    expect(Q("dv-centre")!.textContent).toMatch(/12 Nm/);
+    expect(crumbs().length).toBe(3); // map, neighbourhood, source
+  });
+  it("breadcrumbs return to the exact earlier view: the same neighbourhood, centre and zoom", async () => {
+    await boot();
+    const v0 = vp();
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    const mapVp = vp();
+    expect(mapVp).not.toBe(v0);
+    await stepIn(/Pump room/);
+    const hoodTitle = Q("dv-hood")!.getAttribute("data-key");
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    const hoodVp = vp();
+    await openSource(1);
+    const centreTitle = Q("dv-centre")!.getAttribute("data-id");
+    expect(crumbs()).toHaveLength(2);
+    // to the neighbourhood: its own zoom, not the map's
+    fireEvent.click(all("dv-crumb")[1]);
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    expect(Q("dv-centre")).toBeNull();
+    expect(Q("dv-hood")!.getAttribute("data-key")).toBe(hoodTitle);
+    expect(vp()).toBe(hoodVp);
+    // to the map: the map's own zoom
+    fireEvent.click(all("dv-crumb")[0]);
+    await waitFor(() => expect(Q("dv-hood")).toBeNull());
+    expect(vp()).toBe(mapVp);
+    // forward again to the same centre, then Step back twice
+    await stepIn(/Pump room/);
+    await openSource(1);
+    expect(Q("dv-centre")!.getAttribute("data-id")).toBe(centreTitle);
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    expect(Q("dv-hood")!.getAttribute("data-key")).toBe(hoodTitle);
+  });
+  it("Step back from the centre lands on the neighbourhood at the zoom it was left at", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    fireEvent.click(screen.getByTestId("dv-zoom-out"));
+    const left = vp();
+    await openSource(1);
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    expect(vp()).toBe(left);
+  });
+});
+
+describe("suppressed items show their state", () => {
+  it("a hidden and a cut-loose source stay in their neighbourhood, named by their state and counted apart from the material", async () => {
+    await boot();
+    const b = bubbleWith(/Flange/);
+    expect(Number(b.getAttribute("data-notactive"))).toBe(2); // SRC_HIDDEN and SRC_CUT
+    await stepIn(/Flange/);
+    const hidden = all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC_HIDDEN}`)!;
+    expect(hidden.getAttribute("data-state")).toBe("suppressed");
+    expect(hidden.textContent).toMatch(/Hidden source/);
+    expect(hidden.textContent).not.toMatch(/SRC-SHARED Hidden source/);
+    const cut = all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC_CUT}`)!;
+    expect(cut.getAttribute("data-state")).toBe("unlinked");
+    expect(cut.textContent).toMatch(/Cut-loose source/);
+    expect(all("dv-node").some((n) => n.getAttribute("data-state") === "suppressed")).toBe(true); // drawn, dashed, not dropped
+    expect(document.body.textContent).not.toMatch(/SRC-SHARED Hidden source|SRC-SHARED Cut loose source/);
+    // stepping to it shows its state and no claims
+    fireEvent.click(hidden);
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    expect(Q("dv-centre")!.textContent).toMatch(/hidden/i);
+    expect(Q("dv-centre")!.textContent).not.toMatch(/SRC-SHARED Hidden/);
+    expect(all("dv-conn")).toHaveLength(0);
+  });
+});
+
+describe("two identities: only what the caller may read", () => {
+  it("alice's private claim is hers; bob's centre, counts and addresses hold none of it", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    await openSource(1);
+    expect(Q("dv-centre")!.textContent).toMatch(new RegExp(PRIVATE_MARKER)); // the owner sees her own
+    cleanup(); who = "bob"; resetState(); titles.clear(); seen = [];
+    window.history.pushState({}, "", "/library");
+    wire(); render(<App />);
+    await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
+    await stepIn(/Pump room/);
+    await openSource(1);
+    expect(all("dv-conn").some((r) => r.getAttribute("data-claim") === CLAIM_PRIVATE_A)).toBe(false);
+    expect(document.body.textContent).not.toMatch(new RegExp(`${PRIVATE_MARKER}|${PRIVATE_SRC_MARKER}|THOUGHT-MARKER|ALPHA`));
+    // her private source page is not a member of any bob neighbourhood, and not in a count
+    expect(all("dv-member").some((m) => m.getAttribute("data-id") === `content/source/${SRC_PRIVATE_A}`)).toBe(false);
+    expect(window.location.href).not.toMatch(new RegExp(`${CLAIM_PRIVATE_A}|${SRC_PRIVATE_A}`));
+    expect(seen.every((r) => r.who === "bob")).toBe(true);
+  });
+  it("the neighbourhood's material differs by who asks: alice's own private source page counts for her and for nobody else", async () => {
+    await boot();
+    const mat = () => bubbles().reduce((n, b) => n + Number(b.getAttribute("data-material")), 0);
+    const alice = mat();
+    cleanup(); who = "bob"; resetState(); titles.clear();
+    window.history.pushState({}, "", "/library");
+    wire(); render(<App />);
+    await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
+    expect(mat()).toBe(alice - 1);
+  });
+  it("everything bound to alice is gone when bob arrives without a reload: the centre, the picker, the result, the breadcrumbs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await boot("/library", () => { lockDoc(); });
+      await stepIn(/Pump room/);
+      await openSource(1);
+      fireEvent.click(screen.getByTestId("dv-act-use"));
+      await waitFor(() => expect(screen.getByTestId("dv-use-result")).toBeTruthy());
+      who = "bob";
+      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
+      await waitFor(() => expect(Q("dv-map")).toBeTruthy());
+      expect(Q("dv-centre")).toBeNull();
+      expect(Q("dv-use-result")).toBeNull();
+      expect(Q("dv-hood")).toBeNull();
+      expect(all("dv-crumb")).toHaveLength(0);
+      expect(Q("picker")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/ALPHA|CLAIM-PRIVATE/);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("the actions", () => {
+  it("Open in a tab is the Library tab's own address; Research this topic opens Start research for the source; Discuss it is not offered", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    await openSource(1);
+    expect(screen.getByTestId("dv-act-open").getAttribute("href")).toBe(`/library?source=${SRC(1)}`);
+    expect(screen.getByTestId("dv-act-research").getAttribute("href")).toBe(`/research/start?source=${SRC(1)}`);
+    expect(Q("dv-act-discuss")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Discuss it/);
+  });
+  it("Use in a document adds the source to the locked document's To place list, once, and says so", async () => {
+    await boot("/library", () => { lockDoc(); });
+    await stepIn(/Pump room/);
+    await openSource(1);
+    fireEvent.click(screen.getByTestId("dv-act-use"));
+    await waitFor(() => expect(screen.getByTestId("dv-use-result").textContent).toMatch(/Added 1 to/));
+    const posts = seen.filter((r) => r.method === "POST" && r.url.includes("pending-refs"));
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({ path: CPU, source_id: SRC(1) });
+    expect(lib.pendingRows()).toHaveLength(1);
+  });
+  it("with no document locked, Use in a document asks which one through the ItemPicker, and writes nothing until one is chosen", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    await openSource(1);
+    fireEvent.click(screen.getByTestId("dv-act-use"));
+    await waitFor(() => expect(screen.getByTestId("picker")).toBeTruthy());
+    expect(seen.some((r) => r.method === "POST" && r.url.includes("pending-refs"))).toBe(false);
+    fireEvent.click(within(screen.getByTestId("picker")).getAllByRole("button", { name: /cancel/i })[0]);
+    await waitFor(() => expect(Q("picker")).toBeNull());
+    expect(lib.pendingRows()).toHaveLength(0);
+  });
+  it("a hidden source offers no add, no research and no tab to open from here", async () => {
+    await boot();
+    await stepIn(/Flange/);
+    fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC_HIDDEN}`)!);
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    expect(Q("dv-act-use")).toBeNull();
+    expect(Q("dv-act-research")).toBeNull();
+  });
+});
+
+describe("800 nodes", () => {
+  it("draws all 800 pages on the map, and a step in, a zoom and a click each finish inside the unit-test budget (the e2e holds the real one)", async () => {
+    await boot("/library", planted800);
+    expect(document.querySelectorAll("[data-testid=dv-map] .dv-dot").length).toBe(800); // every page is a dot in its neighbourhood's bubble
+    expect(Q("dv-truncated")).toBeNull();
+    const big = bubbleWith(/Big topic 0/);
+    expect(Number(big.getAttribute("data-material"))).toBe(195);
+    const t0 = performance.now();
+    fireEvent.click(big);
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    expect(all("dv-node").length).toBe(196); // the topic page and its 195 sources
+    const t1 = performance.now();
+    fireEvent.click(screen.getByTestId("dv-zoom-in"));
+    const t2 = performance.now();
+    expect(t1 - t0).toBeLessThan(5000);
+    expect(t2 - t1).toBeLessThan(1000);
+  });
+});
+
+describe("the reads", () => {
+  it("a failed map read says so and offers a retry; it does not show an empty map as if the library were empty", async () => {
+    cleanup(); clearRequestLog(); resetState(); titles.clear(); lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = [];
+    window.history.pushState({}, "", "/library");
+    wire();
+    const base = (await import("../src/lib/api")) as any;
+    let fail = true;
+    base.setFetcher(async (url: string, init?: RequestInit) => {
+      if (fail && url.includes("/contract/neighbours")) return new Response(JSON.stringify({ error: "down" }), { status: 500, headers: { "content-type": "application/json" } });
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const me = PEOPLE[who];
+      const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      const p = url.split("?")[0];
+      if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
+      const r = lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
+      return r ? j(r.status, r.body) : j(404, { error: "none" });
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("dv-error")).toBeTruthy());
+    expect(Q("dv-map")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId("dv-retry"));
+    await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
+    expect(bubbles().length).toBeGreaterThan(0);
+  });
+  it("the other tabs still say they are not built yet", async () => {
+    await boot();
+    act(() => navigate("/library/insights"));
+    await waitFor(() => expect(screen.getByTestId("panel-coming")).toBeTruthy());
+  });
+});

@@ -68,7 +68,7 @@ await setMode("alice"); await scheme("light"); await go("/library");
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Library", "the heading is Library");
 // V6 landing fix 6: rwr-lib-private added "Only me" (Library.tsx TABS)
 ok(JSON.stringify(await read("[data-testid=library-tabs] a")) === JSON.stringify(["Discover", "For my document", "Saved", "Insights", "Only me"]), "five tabs in order");
-for (const [p, t, re] of [["/library", "discover", /Discover is not built yet/], ["/library/for-document", "fordoc", /For my document is not built yet/], ["/library/insights", "insights", /Insights is not built yet.*phase 8/]]) {
+for (const [p, t, re] of [["/library/for-document", "fordoc", /For my document is not built yet/], ["/library/insights", "insights", /Insights is not built yet.*phase 8/]]) {
   await go(p);
   const txt = (await read("[data-testid=panel-coming]"))[0] ?? "";
   ok(re.test(txt) && (await ev(`document.querySelectorAll('[data-testid=panel-coming] button, [data-testid=panel-coming] a, [data-testid=panel-coming] input').length`)) === 0, `${t}: says plainly it is not built yet and has nothing to press`);

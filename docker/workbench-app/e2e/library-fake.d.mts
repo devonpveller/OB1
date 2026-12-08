@@ -37,6 +37,10 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   setUrl(id: string, url: string): void;
   placedRecords(): { id: string; source_id: string; pinned_revision: number; scope: string; holder: string; selectors: { quote?: { exact: string; prefix: string; suffix: string }; position?: { start: number; end: number } } }[];
   pendingRows(): PendingRow[];
+  plantPages(list: { slug: string; title: string; page_class: string; links?: string[]; owner?: string | null }[]): void;
+  pageCount(): number;
+  plantEdge(claim: string, source: string, edge: string): void;
+  plantClaim(id: string, text: string): void;
   account(person: string): Record<string, { value: unknown; version: number }>;
   plantAccount(person: string, key: string, value: unknown): void;
   privateClaimOwner(id: string): string | null;
