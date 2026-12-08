@@ -17,7 +17,11 @@ const enc = encodeURIComponent;
 const bad = () => new Error("unexpected answer");
 const str = (v: unknown, max = 400) => (typeof v === "string" ? v.slice(0, max) : "");
 
-export const ROOTS = ["notebooks", "entities"] as const;
+// The library's hub pages, by the slug each might have in wiki_pages (wiki-service.mjs writes the vault-root home linking [[entities]] and
+// [[notebooks]]; the entities hub is content/entities.md and notebook hubs are content/notebooks/<nb>/<nb>). The live rows were not
+// checked from the build host (findings, "Open risk"): a slug with no row answers with no nodes, so every candidate is asked and only the
+// ones that exist contribute. This ONE constant is where a wrong guess is fixed.
+export const ROOTS = ["notebooks", "entities", "content/notebooks", "content/entities"] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SOURCE_PAGE = "content/source/";
 export const sourceIdOf = (pageId: string): string | null => {

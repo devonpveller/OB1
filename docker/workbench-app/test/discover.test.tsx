@@ -441,6 +441,13 @@ describe("the reads", () => {
     await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
     expect(bubbles().length).toBeGreaterThan(0);
   });
+  it("the map is read from each candidate hub page, a hub that has no row adds nothing, and no hub page becomes a neighbourhood", async () => {
+    await boot();
+    const ids = seen.filter((r) => r.url.includes("/contract/neighbours")).map((r) => decodeURIComponent(new URL(r.url, "http://x").searchParams.get("id") ?? ""));
+    expect(ids.sort()).toEqual(["content/entities", "content/notebooks", "entities", "notebooks"]);
+    for (const r of seen.filter((x) => x.url.includes("/contract/neighbours") && /id=(notebooks|entities)/.test(x.url))) expect(r.url).toMatch(/depth=2&limit=800/);
+    expect(bubbles().length).toBe(3);
+  });
   it("the other tabs still say they are not built yet", async () => {
     await boot();
     act(() => navigate("/library/insights"));
