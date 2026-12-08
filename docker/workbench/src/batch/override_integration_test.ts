@@ -251,6 +251,10 @@ Deno.test({ name: "O5: decline (or no answer) leaves it Only me; one more reques
   assertEquals(decisionCols(after), decisionCols(before), "a decline changes no decision column");
   assertEquals([after.override_answer, after.override_requests], ["declined", 1]);
   assert(after.answered_at);
+  // both answers are audited: the decline is a row by the uploader, about the uploader, on the decline route (and names no administrator)
+  const au = await sql<J>(`SELECT actor_sub, subject_sub, action, route, reason FROM public.admin_audit WHERE route LIKE $1 ORDER BY id`, [`%${f.batch}%`]);
+  assertEquals(au.map((x) => [x.actor_sub, x.subject_sub, x.action]), [[A, A, "request"]]);
+  assert(au[0].route.endsWith("/override/decline") && !JSON.stringify(au[0]).includes(C), "the decline row names the uploader and no administrator");
   assertEquals(await sourcesNamed(`low-${tag}`), 0);
   assertEquals((await answer("A", f.batch, "accept")).status, 409, "a declined request cannot be accepted later");
   assertEquals((await answer("A", f.batch, "decline")).status, 409);
