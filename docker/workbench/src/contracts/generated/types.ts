@@ -712,6 +712,7 @@ export type DriftingRow = {
     at: string;
     days_ago: number;
   } | null;
+  new_since: NewSince;
   place: Place;
 };
 
@@ -1224,6 +1225,14 @@ export type Neighbours = {
   truncated: boolean;
   nodes: Array<GraphNode>;
   links: Array<GraphLink>;
+};
+
+export type NewSince = {
+  available: boolean;
+  reason: string | null;
+  new_sources: number | null;
+  new_claims: number | null;
+  contested_claims: number | null;
 };
 
 export type NotImplemented = {

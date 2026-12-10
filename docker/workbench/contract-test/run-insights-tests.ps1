@@ -3,7 +3,7 @@
 #   [5a] insights_integration_test.ts (N1-N12, two identities), [5b] the existing attention suites still green (T1-T10, P1-P9),
 #   [5c] logs and tables carry no planted marker, [5d] Dredd over the six insights operations, [5e] the mutants
 #   (insights-mutants/MI*.<target>.ts: one changed source file mounted over a lab workbench, no build; MI0 is the red baseline = the routes
-#   absent; each must turn N1-N12 red; <target> = attention | insights | app).
+#   absent; each must turn N1-N12 red; <target> = attention | insights | app | library | logic).
 #
 #   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-insights-tests.ps1 -Id wt-<id> -Subnet <x.y.z.0/24> [-Out <dir>] [-NoMutants] [-MutantsOnly]
 #
@@ -188,7 +188,7 @@ try {
   Write-Host '[5a] the item''s integration test (N1-N12: two identities, pause, range, owner filters), one run'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_integration_test.ts') 'integration-N1-N12'
   $s = Sum $c
-  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 12) "insights_integration_test.ts ($($s.Value))"
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 15) "insights_integration_test.ts ($($s.Value))"
 
   Write-Host '[5b] the attention suites are still green (T1-T10 and the probes P1-P9)'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/attention_integration_test.ts', 'src/contracts/attention_isolation_test.ts') 'attention-suites'
@@ -228,7 +228,7 @@ try {
   }
   if (-not $NoMutants) {
     Write-Host '[5e] mutation proofs (one source file mounted over a workbench; no build): each must turn the insights suite red'
-    $dest = @{ attention = '/app/src/contracts/repo/attention.ts'; insights = '/app/src/contracts/repo/insights.ts'; app = '/app/src/contracts/app.ts' }
+    $dest = @{ attention = '/app/src/contracts/repo/attention.ts'; insights = '/app/src/contracts/repo/insights.ts'; app = '/app/src/contracts/app.ts'; library = '/app/src/contracts/repo/library.ts'; logic = '/app/src/contracts/logic/insights.ts' }
     foreach ($mf in Get-ChildItem $MutDir -Filter 'MI*.ts' | Sort-Object Name) {
       $target = ($mf.BaseName -split '\.')[-1]
       foreach ($cname in @("$P-wbm")) { $null = Dk rm -f -v $cname; $script:made.containers = @($script:made.containers | Where-Object { $_ -ne $cname }) }

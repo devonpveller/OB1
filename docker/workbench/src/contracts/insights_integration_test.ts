@@ -61,6 +61,7 @@ const ideaA = uuid(), ideaB = uuid(), docA = uuid(), runX = uuid();
 const topicIdeaA = `idea:${ideaA}`, topicIdeaB = `idea:${ideaB}`, topicDocA = `doc:${docA}`, topicRun = `run:${runX}`;
 // the response walk (middleware/owner-scope.ts) masks another person's idea id wherever it rides, even inside a topic B planted themselves
 const MASKED = "idea:(another user's refinery)";
+const srcS = uuid(), srcS2 = uuid(), srcS3 = uuid(), srcH = uuid(), claimC0 = uuid(), claimC1 = uuid(), claimH = uuid();
 const X = `${MK}-x`, Y = `${MK}-y`, Z = `${MK}-z`; // A's plain topics: X heavy early, Y heavy late, Z untracked
 
 async function setup() {
@@ -80,7 +81,8 @@ const once = () => (ready ??= (async () => {
   await plant(A, topicDocA, "open", 6, 38); await plant(A, `doc:${uuid()}`, "open", 7, 38);
   await call(A, "PUT", `${AT}/untracked`, { topic: Z });
   // B plants an event that names A's idea and A's document and a run that is nobody's: ids B cannot open
-  await plant(B, topicIdeaA, "open", 9, 38); await plant(B, topicDocA, "open", 9, 38); await plant(B, topicRun, "open", 9, 38);
+  // B also acts on A's document LATER than A did (a cite today): A's own last action must stay A's (MI3, second case)
+  await plant(B, topicIdeaA, "open", 9, 38); await plant(B, topicDocA, "open", 9, 38); await plant(B, topicDocA, "cite", 1, 0); await plant(B, topicRun, "open", 9, 38);
   await plant(B, topicIdeaB, "open", 3, 38); await plant(B, topicIdeaB, "open", 1, 0);
   await plant(B, `${MK}-b`, "open", 4, 2);
   // C: events, then paused
@@ -155,7 +157,7 @@ t("N3: the heatmap has the interests' topics in the interests' order, one cell p
   assertEquals(sumOf(h.json, topicIdeaA), 8 + 3 + 1);
   const hb = await get(B, "heatmap", "weeks=12&limit=50");
   assertEquals(sumOf(hb.json, MASKED), 9);
-  assertEquals(sumOf(hb.json, topicDocA), 9);
+  assertEquals(sumOf(hb.json, topicDocA), 9 + 3);
 });
 
 t("N4: paused or off returns the state and no ranked rows from before the pause, on every attention route; switching on shows them again", async () => {
@@ -200,6 +202,9 @@ t("N5: drifting compares the range with the days before and builds where-you-lef
   assertEquals(r2.json.compared_with, { from: dayOf(5), to: dayOf(3) });
   assert(!r2.json.drifting.some((x: any) => x.topic === X));
   // the doc topic resolves for its owner; a random doc id (nobody's) has no place and is not an error
+  // A's last action on the document is A's own (open, 38 days ago), though B acted on it LATER (a cite today)
+  const aDoc = d.json.drifting.find((r: any) => r.topic === topicDocA);
+  assertEquals([aDoc.last.action, aDoc.last.days_ago], ["open", 38]);
   const docs = d.json.drifting.filter((r: any) => r.kind === "doc");
   assertEquals(docs.map((r: any) => r.place).sort((a: any, b: any) => (a === null ? 1 : b === null ? -1 : 0)), [{ kind: "doc", id: docA }, null]);
 });
@@ -320,4 +325,69 @@ t("N12: the planted marker lives only in the attention tables: no other table, a
     if (n > 0) hit.push(table_name);
   }
   assertEquals(hit, [], "no shared surface holds the marker");
+});
+
+const plantSource = (id: string) => sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, 'body', 'web_article', 'example.org', '{}')`, [id, `https://example.org/insfx/${id}`, `src ${id.slice(0, 8)}`]);
+
+t("N13: far-future, reversed, huge and malformed ranges are clean 400s on every route that takes one, never a 500, the same for A and B", async () => {
+  await once();
+  const bad = ["from=9999-12-31&to=9999-12-31", "from=2026-12-09&to=9999-12-31", "from=2099-12-31&to=2100-01-01", "from=1999-12-31&to=2000-01-02", "from=0001-01-01&to=0001-01-02",
+    "from=2026-12-09&to=2026-12-08", "from=2000-01-01&to=2099-12-31", "from=2026-12-09", "to=2026-12-09", "from=&to=2026-12-09", "from=26-1-1&to=26-1-2", "from=2026-12-09T00:00:00Z&to=2026-12-10",
+    "from=2026-02-30&to=2026-03-01", "from=%27%20OR%201%3D1--&to=2026-12-01", "from=2026-12-01&to=2026-12-02&to=9999-12-31", "from=2026-12-01%00&to=2026-12-02"];
+  for (const route of ["interests", "heatmap", "drifting", "days"]) {
+    for (const q of bad) {
+      const a = await get(A, route, q);
+      const b = await get(B, route, q);
+      assert(a.status === 400 || a.status === 200, `${route}?${q}: ${a.status} ${a.text.slice(0, 80)}`);
+      assertEquals([b.status, b.text], [a.status, a.text], `${route}?${q}: A and B get the same answer`);
+      assert(!/SQL|postgres|stack|displacement/i.test(a.text), a.text);
+    }
+  }
+  for (const q of ["from=9999-12-31&to=9999-12-31", "from=2000-01-01&to=2099-12-31", "from=2026-12-09&to=2026-12-08"]) for (const route of ["interests", "heatmap", "drifting", "days"]) assertEquals((await get(A, route, q)).status, 400, `${route}?${q}`);
+  for (const q of ["from=2099-12-31&to=2099-12-31", "from=2000-01-01&to=2000-01-01"]) for (const route of ["interests", "heatmap", "drifting", "days"]) assertEquals((await get(A, route, q)).status, 200, `${route}?${q}`);
+  for (const q of ["limit=0", "limit=-3", "limit=abc", "limit=99999", "weeks=0", "weeks=abc", "weeks=-1"]) for (const route of ["interests", "heatmap", "drifting"]) assert([200, 400].includes((await get(A, route, q)).status), `${route}?${q}: never a 500`);
+});
+
+t("N14: what is new since: counts for source, claim and idea topics; an explicit 'not available' for doc, run and scope; nothing for what the caller cannot open", async () => {
+  await once();
+  // the shared library: S (active) with claim C0 (an old edge); then, AFTER A's last action: C1 grounded on S, S2 corroborates C0, S3 contradicts C0,
+  // and a claim filed from a hidden (retracted) synthesis H that is also grounded on S
+  for (const id of [srcS, srcS2, srcS3, srcH]) await plantSource(id);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [srcH]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag) VALUES ($1, $3, 'sourced'), ($2, $4, 'sourced')`, [claimC0, claimC1, `c0 insfx`, `c1 insfx`]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3)`, [claimH, `ch insfx`, srcH]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type, created_at) VALUES ($1, $2, 'states', now() - interval '30 days')`, [claimC0, srcS]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, 'states'), ($3, $2, 'states'), ($4, $5, 'corroborates'), ($4, $6, 'contradicts')`, [claimC1, srcS, claimH, claimC0, srcS2, srcS3]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by, added_at) VALUES ($1, $2, 'held', $5, now()), ($1, $3, 'held', $5, now()), ($1, $4, 'held', $5, now() - interval '30 days')`, [ideaA, uuid(), uuid(), uuid(), A]);
+  for (const who of [A, B]) for (const tp of [`source:${srcS}`, `claim:${claimC0}`]) { await plant(who, tp, "open", 8, 40); await plant(who, tp, "open", 1, 1); }
+  await plant(A, topicRun, "open", 2, 40);
+  const d = await get(A, "drifting");
+  const row = (t: string) => d.json.drifting.find((r: any) => r.topic === t);
+  assertEquals(row(`source:${srcS}`).new_since, { available: true, reason: null, new_sources: 2, new_claims: 1, contested_claims: 1 }, "S: C1 is new (the hidden synthesis's claim is not), C0 gained a contradiction, S2 and S3 joined");
+  assertEquals(row(`claim:${claimC0}`).new_since, { available: true, reason: null, new_sources: 1, new_claims: null, contested_claims: 1 });
+  assertEquals(row(topicIdeaA).new_since, { available: true, reason: null, new_sources: 2, new_claims: null, contested_claims: null }, "two held sources added since, the old one is not counted");
+  assertEquals(row(topicDocA).new_since, { available: false, reason: "no_library_mapping", new_sources: null, new_claims: null, contested_claims: null });
+  assertEquals(row(topicRun).new_since.reason, "no_library_mapping");
+  // B: the same shared source and claim (anyone may open them) but B's own last action; A's idea is not B's to open: nothing said about it
+  const b = await get(B, "drifting");
+  const brow = (t: string) => b.json.drifting.find((r: any) => r.topic === t);
+  assertEquals(brow(`source:${srcS}`).new_since.available, true);
+  const maskedRow = b.json.drifting.find((r: any) => r.topic === MASKED);
+  assertEquals(maskedRow.new_since, { available: false, reason: "not_openable", new_sources: null, new_claims: null, contested_claims: null });
+  assert(!b.text.includes(ideaA));
+  // counts only: no text, no id beyond the topic
+  assertEquals(Object.keys(row(`source:${srcS}`).new_since).sort(), ["available", "contested_claims", "new_claims", "new_sources", "reason"]);
+  assert(!d.text.includes(`c1 insfx`) && !d.text.includes(`c0 insfx`));
+});
+
+t("N15: the library totals drop what the library drops: a claim from a hidden synthesis is not counted; a visible one is", async () => {
+  await once();
+  const before = (await get(A, "library")).json.shared.claims;
+  const [vis, hid, hs] = [uuid(), uuid(), uuid()];
+  await plantSource(hs);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [hs]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag) VALUES ($1, $2, 'sourced')`, [vis, `vis insfx`]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3)`, [hid, `hid insfx`, hs]);
+  const after = (await get(A, "library")).json.shared;
+  assertEquals(after.claims, before + 1, "the visible claim counts, the hidden synthesis's does not");
 });

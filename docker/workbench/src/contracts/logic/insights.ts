@@ -13,15 +13,19 @@ export const DAY_MS = 86_400_000;
 export const DEFAULT_TREND_DAYS = 28;
 export const MAX_SPAN_DAYS = 400;
 
+export const MIN_DAY = Date.parse("2000-01-01T00:00:00Z");
+export const MAX_DAY = Date.parse("2099-12-31T00:00:00Z");
+export const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function parseDay(raw: string | undefined, name: string): number | null {
   if (raw === undefined || raw === "") return null;
   if (!DAY_RE.test(raw)) throw new BadRequest(`${name} must be a day, YYYY-MM-DD`);
   const t = Date.parse(raw + "T00:00:00Z");
   if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== raw) throw new BadRequest(`${name} must be a real day, YYYY-MM-DD`);
+  // bounded BEFORE any SQL: a day near the end of the calendar makes `to + 1 day` leave what the database can hold (a 500 otherwise)
+  if (t < MIN_DAY || t > MAX_DAY) throw new BadRequest(`${name} must be between ${isoDay(MIN_DAY)} and ${isoDay(MAX_DAY)}`);
   return t;
 }
-export const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const startOfDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
 
 export interface Window { from: number; to: number } // [from, to) in epoch ms (UTC days)

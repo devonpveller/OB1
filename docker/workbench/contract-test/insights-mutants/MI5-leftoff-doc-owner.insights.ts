@@ -13,7 +13,7 @@ import type { Identity } from "../../middleware/identity.ts";
 import { aggregate, type BucketCounts, driftingTopics, DAY_MS, gridPoints, isoDay, kindOfTopic, parseDay, pointsOf, rankTopics, type TopicAgg, type Trend, trendOf, weekStarts, windowsFor } from "../logic/insights.ts";
 import * as at from "./attention.ts";
 import { ownRun, listRuns } from "./research_runs.ts";
-import { activeSourceIds, libraryTotals } from "./library.ts";
+import { activeSourceIds, libraryTotals, type NewSince, newSinceClaim, newSinceSource } from "./library.ts";
 import { BadRequest } from "../logic/scope.ts";
 
 export const MAX_INTERESTS = 50;
@@ -98,6 +98,35 @@ export async function resolvePlaces(db: Db, who: Identity, topics: string[]): Pr
   return out;
 }
 
+// "What is new since" the caller last touched a topic: opaque counts only, from the shared library, for the kinds that map to it.
+//   source:  claims grounded on it since, contested ones, other sources that joined its claims   (only a source the caller may open)
+//   claim:   sources that grounded it since, contradicting edges since                           (only a claim the library shows)
+//   idea:    sources the caller added to their own idea since                                    (only the caller's own idea)
+//   others:  doc, run, scope and unknown references have no library mapping: available false, reason named.
+export interface NewSinceAnswer { available: boolean; reason: string | null; new_sources: number | null; new_claims: number | null; contested_claims: number | null }
+const NA = (reason: string): NewSinceAnswer => ({ available: false, reason, new_sources: null, new_claims: null, contested_claims: null });
+const OK = (n: NewSince): NewSinceAnswer => ({ available: true, reason: null, ...n });
+
+export async function newSince(db: Db, who: Identity, topic: string, place: Place | null, since: string | null): Promise<NewSinceAnswer> {
+  const k = kindOfTopic(topic);
+  const id = topic.slice(k.length + 1);
+  if (since === null) return NA("no_last_action");
+  if (k === "source" || k === "idea") {
+    if (!place) return NA("not_openable"); // a thing the caller may not open has nothing said about it
+    if (k === "source") { const r = await newSinceSource(db, place.id, since); return r ? OK(r) : NA("not_openable"); }
+    const n = Number((await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM public.refinery_user_sources rus JOIN public.ideas i ON i.id = rus.refinery_id
+        WHERE rus.refinery_id = $1::uuid AND i.owner_sub = $2 AND rus.added_at > $3::timestamptz`, [place.id, who.sub, since]))[0]?.n ?? 0);
+    return OK({ new_sources: n, new_claims: null, contested_claims: null });
+  }
+  if (k === "claim") {
+    if (!UUID.test(id)) return NA("not_openable");
+    const r = await newSinceClaim(db, id, since);
+    return r ? OK(r) : NA("not_openable");
+  }
+  return NA("no_library_mapping");
+}
+
 export async function drifting(db: Db, who: Identity, o: { from?: string; to?: string; limit: number }) {
   const s = await at.insightState(db, who);
   const w = windowsFor(o.from, o.to);
@@ -108,10 +137,11 @@ export async function drifting(db: Db, who: Identity, o: { from?: string; to?: s
   const [last, places] = await Promise.all([at.insightLastActions(db, who, topics), resolvePlaces(db, who, topics)]);
   return {
     ...head(s), range: w.range, compared_with: w.compared_with,
-    drifting: falling.map((a) => ({
+    drifting: await Promise.all(falling.map(async (a) => ({
       topic: a.topic, kind: kindOfTopic(a.topic), points: a.trend_points, prior_points: a.prior_points,
       trend: trendOf(a.trend_points, a.prior_points), last: last.get(a.topic) ?? null, place: places.get(a.topic) ?? null,
-    })),
+      new_since: await newSince(db, who, a.topic, places.get(a.topic) ?? null, last.get(a.topic)?.at ?? null),
+    }))),
   };
 }
 

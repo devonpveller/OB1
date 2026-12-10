@@ -8,7 +8,7 @@ import type { Db } from "./db.ts";
 import { unavailableScorer } from "./logic/reopen.ts";
 import { aggregate, driftingTopics, pointsOf, rankTopics, trendOf, type TopicKindCounts, weekStarts, windowsFor, WEIGHTS } from "./logic/insights.ts";
 import { BadRequest } from "./logic/scope.ts";
-import { days, drifting, heatmap, interests, resolvePlaces, tracked } from "./repo/insights.ts";
+import { days, drifting, heatmap, interests, newSince, resolvePlaces, tracked } from "./repo/insights.ts";
 import { USER_ONLY } from "../middleware/identity.ts";
 import type { Identity } from "../middleware/identity.ts";
 
@@ -192,4 +192,35 @@ Deno.test("I11: no model, no network, no text store in the insights code (static
     assert(!/public\.attention_(events|prefs|untracked)/.test(src), `${f} does not name an attention table`);
     assert(!/\b(INSERT|UPDATE|DELETE)\b/.test(src), `${f} writes nothing`);
   }
+});
+
+Deno.test("I12: a day outside 2000-01-01..2099-12-31 is a 400 before any SQL, on every route that takes a range (the far-future 500)", async () => {
+  for (const [f, t] of [["9999-12-31", "9999-12-31"], ["2099-12-31", "2100-01-01"], ["1999-12-31", "2000-01-02"], ["0001-01-01", "0001-01-02"], ["2026-12-09", "9999-12-31"], ["2026-12-09", "2026-12-08"], ["", "2026-12-08"], ["2026-12-09", ""], ["2026-12-9", "2026-12-10"], ["2026-12-09T00:00:00Z", "2026-12-10"], ["2000-01-01", "2099-12-31"]]) {
+    const { db, log } = recorder(on);
+    for (const fn of [() => interests(db, A, { from: f, to: t, limit: 5 }), () => heatmap(db, A, { from: f, to: t, limit: 5, weeks: 4 }), () => drifting(db, A, { from: f, to: t, limit: 5 }), () => days(db, A, { from: f, to: t })]) {
+      await assertRejects(fn, BadRequest, "", `${f} ${t}`);
+    }
+    assertEquals(log.filter((l) => /GROUP BY/.test(l.sql)).length, 0, "no aggregate ran");
+  }
+  // the edges that are fine
+  assertEquals(windowsFor("2000-01-01", "2000-01-01").range, { from: "2000-01-01", to: "2000-01-01" });
+  assertEquals(windowsFor("2099-12-31", "2099-12-31").range, { from: "2099-12-31", to: "2099-12-31" });
+});
+
+Deno.test("I13: new_since: source/claim/idea map to the library, doc/run/scope/unknown say not available with a reason; nothing for what the caller cannot open", async () => {
+  const id = D(1);
+  const { db, log } = recorder();
+  const since = "2026-11-02T00:00:00.000Z";
+  for (const t of [`doc:${id}`, `run:${id}`, `scope:x`, "weird"]) assertEquals(await newSince(db, A, t, null, since), { available: false, reason: "no_library_mapping", new_sources: null, new_claims: null, contested_claims: null }, t);
+  assertEquals((await newSince(db, A, `source:${id}`, null, since)).reason, "not_openable");
+  assertEquals((await newSince(db, A, `idea:${id}`, null, since)).reason, "not_openable");
+  assertEquals((await newSince(db, A, `idea:${id}`, { kind: "idea", id }, null)).reason, "no_last_action");
+  assertEquals(log.length, 0, "no SQL ran for any of those");
+  const idea = await newSince(db, A, `idea:${id}`, { kind: "idea", id }, since);
+  assertEquals([idea.available, idea.new_sources, idea.new_claims], [true, 0, null]);
+  const q = log.find((l) => /refinery_user_sources/.test(l.sql))!;
+  assert(/i\.owner_sub = \$2/.test(q.sql) && q.args[1] === "user-a", q.sql);
+  const c = await newSince(db, A, `claim:${id}`, null, since);
+  assertEquals(c.available, false, "a claim the library does not show");
+  assert(log.some((l) => /claimNotPrivate|research_private_report_claims/.test(l.sql)), "the private-report marker test is in the claim read");
 });

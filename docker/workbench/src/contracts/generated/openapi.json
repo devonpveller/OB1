@@ -11201,6 +11201,9 @@
               "days_ago"
             ]
           },
+          "new_since": {
+            "$ref": "#/components/schemas/NewSince"
+          },
           "place": {
             "$ref": "#/components/schemas/Place"
           }
@@ -11212,8 +11215,47 @@
           "prior_points",
           "trend",
           "last",
+          "new_since",
           "place"
         ]
+      },
+      "NewSince": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "false = there is no library mapping for this kind of topic, or nothing the caller may open; nothing below is a zero"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "example": "no_library_mapping",
+            "description": "why it is not available: no_library_mapping (doc, run, scope or unknown), not_openable, no_last_action"
+          },
+          "new_sources": {
+            "type": "integer",
+            "nullable": true,
+            "description": "sources that joined since the caller's last action; null = not applicable to this kind"
+          },
+          "new_claims": {
+            "type": "integer",
+            "nullable": true,
+            "description": "claims grounded on a source since; null = not applicable to this kind"
+          },
+          "contested_claims": {
+            "type": "integer",
+            "nullable": true,
+            "description": "claims that gained a contradicting edge since; null = not applicable to this kind"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "new_sources",
+          "new_claims",
+          "contested_claims"
+        ],
+        "description": "what is new in the library around this topic since the last action: counts only"
       },
       "Place": {
         "type": "object",
@@ -30499,6 +30541,13 @@
                       "place": {
                         "kind": "idea",
                         "id": "3f2a6c1e-0000-4000-8000-000000000001"
+                      },
+                      "new_since": {
+                        "available": true,
+                        "reason": null,
+                        "new_sources": 2,
+                        "new_claims": null,
+                        "contested_claims": null
                       }
                     }
                   ]
