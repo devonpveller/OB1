@@ -329,6 +329,13 @@ export function parseRun(v: unknown): { run: DerivedRun } | { error: string } {
   return { run };
 }
 
+/** rw-brainstorm-gap-caller (slot 805): handback_open refuses, with this fixed SQLSTATE and no detail, a brainstorm-gap open or re-open by a
+ *  caller that did not first open the row (or names no caller). The door answers it with its fixed refusal, never the error's text. */
+export const HANDBACK_REFUSED_CODE = "RW805";
+export function handbackRefused(e: unknown): boolean {
+  return (e as { fields?: { code?: string } } | null)?.fields?.code === HANDBACK_REFUSED_CODE;
+}
+
 /** The hand-back row (slot 420's SECURITY DEFINER handback_open: the app role has no grant on the table). */
 export async function openHandback(c: Q, h: {
   item: PersonalItem; purpose: Purpose; jobId: string | null; state: "queued" | "refused" | "awaiting_owner";

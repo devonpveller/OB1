@@ -32,7 +32,7 @@ import { Pool } from "postgres";
 import { deliverForIdea as deliverDossier, deliverHandbacks, type JobResult } from "./deliver.ts";
 import { AGE_ONE_HORIZON, AGE_PER_OWNER, ownerSetting, settingBool, settingNumber } from "./settings.ts";
 import { channelRefusal, type MmMember } from "./mm-privacy.ts";
-import { type DoorAnswer, resumeGapDeliveries, runGapResearch, threadSourceLinks } from "./gap.ts";
+import { type DerivedAnswer, type DoorAnswer, fetchDerivedResult, gapReader, resumeGapDeliveries, runGapResearch, threadSourceLinks } from "./gap.ts";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 const num = (k: string, d: number) => {
@@ -209,11 +209,8 @@ async function jobResult(jobId: string): Promise<{ status: string; result?: JobR
 // caller that opened the hand-back (research-service GET /research/derived/result/:id). 404 = not finished yet (or not
 // ours): keep polling until the deadline, as before.
 const gapInFlight = new Set<string>();
-async function derivedResult(jobId: string): Promise<{ status: string; result?: JobResult; error?: string }> {
-  const r = await fetch(`${RESEARCH_URL}/research/derived/result/${jobId}`, { headers: { "x-brain-key": MCP_ACCESS_KEY } });
-  if (!r.ok) { await r.body?.cancel(); return { status: "unknown" }; }
-  const j = await r.json();
-  return { status: j.status, result: j.result ?? undefined, error: j.error };
+async function derivedResult(jobId: string): Promise<DerivedAnswer> {
+  return await fetchDerivedResult(fetch, RESEARCH_URL, MCP_ACCESS_KEY, jobId);
 }
 
 async function pollDerived(jobId: string): Promise<{ ok: boolean; result?: JobResult; error?: string }> {
@@ -730,7 +727,7 @@ const GAP_RESUME_MS = num("IDEA_GAP_RESUME_MS", 60000);
 let gapResumeChannel = "";
 let gapResumeStarted = false;
 let gapResumeBusy = false;
-const gapUnreadable = new Set<string>();
+const gapUnreadable = new Set<string>(); // 404 only: this key may not read the row (another caller's)
 async function gapResumeTick(): Promise<void> {
   if (gapResumeBusy || !gapResumeChannel) return;
   gapResumeBusy = true;
@@ -739,14 +736,8 @@ async function gapResumeTick(): Promise<void> {
       channelId: gapResumeChannel,
       list: () => sqlRows<{ job_id: string; deliver: Record<string, unknown> | null }>(`SELECT job_id::text AS job_id, deliver FROM public.handback_deliverables('brainstorm-gap', 100)`),
       inFlight: (id) => gapInFlight.has(id),
-      read: async (id) => {
-        if (gapUnreadable.has(id)) return null;
-        const jr = await derivedResult(id);
-        if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
-        if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
-        gapUnreadable.add(id); // not ours (another key's row): do not ask again until a restart
-        return null;
-      },
+      // rw-brainstorm-gap-caller: only a 404 is "not ours" (cached); a 5xx or a network error throws and the row is retried next tick
+      read: gapReader((id) => derivedResult(id), gapUnreadable),
       post: (root, m) => privatePost(gapResumeChannel, m, root),
       delivered: recordDelivered,
     });

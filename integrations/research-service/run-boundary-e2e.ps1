@@ -355,6 +355,10 @@ try {
     'integrations/openbrain-idea-refinery/lab/run-refinery-gap-lab.ps1',
     # rw-boundary-brainstorm (slot 798): the one-job visibility function, its revert and its check
     'docker/init-handback-result.sql', 'docker/revert-handback-result.sql', 'docker/check-handback-result.sql',
+    # rw-brainstorm-gap-caller (slot 805): replaces handback_open (its init, revert and check), the lab that plays another caller against it as ob_app_memory
+    # (a scratch database, no application path), and the door's unit test of how it answers the refusal
+    'docker/init-handback-caller.sql', 'docker/revert-handback-caller.sql', 'docker/check-handback-caller.sql',
+    'docker/handback-caller-lab/handback-caller-lab.sql', 'docker/handback-caller-lab/run-handback-caller-lab.ps1', 'integrations/research-service/boundary-caller.test.ts',
     # rw-boundary-brainstorm: the refinery's gap module (it lists handback_deliverables for the resume sweep), its test, and the mutant list that anchors on it
     'integrations/openbrain-idea-refinery/gap.ts', 'integrations/openbrain-idea-refinery/gap.test.ts', 'integrations/openbrain-idea-refinery/mutants.gap.json',
     # V7 integration: rw-personal-reports-private (slot 796) reads a personal root's hand-back owner as the input of the report-owner rule, and the integration tests
