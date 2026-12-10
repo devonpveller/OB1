@@ -24,6 +24,9 @@ const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let who: Person;
 let seen: { method: string; url: string; body: any; who: Person }[];
+// fix round 2 (F3): while set, the page-graph walk around a SOURCE page (the centre's "topics it sits in" read) answers 500 with server text
+let failTopicsRead: false | "500" = false;
+const SERVER_TEXT = "SECRET-SERVER-TEXT db.internal:5432";
 
 function wire() {
   setFetcher(async (url, init) => {
@@ -33,6 +36,7 @@ function wire() {
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     const p = url.split("?")[0];
     const me = PEOPLE[who];
+    if (failTopicsRead && p === "/workbench/contract/neighbours" && decodeURIComponent(url).includes("id=content/source/")) return j(500, { error: SERVER_TEXT });
     if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     if (p === "/workbench/contract/sessions") return j(200, { sessions: [] });
@@ -47,7 +51,7 @@ function wire() {
 
 async function boot(path = "/library", plant?: () => void) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = [];
+  lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = []; failTopicsRead = false;
   plant?.();
   window.history.pushState({}, "", path);
   wire();
@@ -509,6 +513,38 @@ describe("the reads", () => {
     fireEvent.click(screen.getByTestId("dv-retry"));
     await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
     expect(bubbles().length).toBeGreaterThan(0);
+  });
+  it("a failed topics read at a source's centre shows the R4 failure (what happened, Retry, Show details with allow-listed text), never an empty topics list; Retry reads again", async () => {
+    await boot();
+    await stepIn(/Pump room/);
+    failTopicsRead = "500";
+    await openSource(1);
+    await waitFor(() => expect(Q("dv-topics-error")).toBeTruthy());
+    const box = screen.getByTestId("dv-topics-error");
+    expect(box.getAttribute("role")).toBe("alert");
+    expect(box.textContent).toMatch(/could not be read just now/);
+    expect(box.textContent).toMatch(/you can try again/);
+    expect(Q("dv-topic")).toBeNull(); // not an empty list that reads as "no topics"
+    expect(document.body.textContent).not.toMatch(/Topics it sits in/);
+    expect(Q("dv-topics-details")).toBeNull();
+    // the claims, which were read fine, are still there: the failure is the topics read's own
+    expect(all("dv-conn").length).toBeGreaterThan(0);
+    // Show details: a fixed sentence by status class, never the server's own text
+    fireEvent.click(screen.getByTestId("dv-topics-details-toggle"));
+    expect(screen.getByTestId("dv-topics-details").textContent).toMatch(/HTTP 500/);
+    expect(document.body.textContent).not.toContain(SERVER_TEXT);
+    expect(document.body.textContent).not.toMatch(/db\.internal|SECRET/);
+    expect(screen.getByTestId("dv-topics-details-toggle").textContent).toBe("Hide details");
+    // Retry while it still fails: the failure stays, honestly
+    fireEvent.click(screen.getByTestId("dv-topics-retry"));
+    await waitFor(() => expect(Q("dv-topics-error")).toBeTruthy());
+    expect(Q("dv-topic")).toBeNull();
+    // Retry once it works: the topics appear and the failure is gone
+    failTopicsRead = false;
+    fireEvent.click(screen.getByTestId("dv-topics-retry"));
+    await waitFor(() => expect(all("dv-topic").length).toBeGreaterThan(0));
+    expect(Q("dv-topics-error")).toBeNull();
+    expect(all("dv-topic").some((t) => /Pump room/.test(t.textContent ?? ""))).toBe(true);
   });
   it("the map is ONE topics read (the 120 with the most sources); no page-graph walk happens until a neighbourhood is stepped into", async () => {
     await boot();

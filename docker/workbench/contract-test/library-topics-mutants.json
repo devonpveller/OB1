@@ -1,0 +1,23 @@
+[
+  {
+    "name": "M1 the HAVING active > 0 is removed (a topic whose sources are all hidden, cut loose or erased comes back)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
+",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M2 the HAVING counts any source, not the active ones (hidden and erased keep a topic)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "HAVING count(*) FILTER (WHERE p.lc = 'active') > 0",
+        "replace": "HAVING count(*) > 0"
+      }
+    ]
+  }
+]

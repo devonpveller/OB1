@@ -472,7 +472,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       if (lifecycleOfLeaf(leaf) === "active") row.sources++; else row.not_active++;
       per.set(topic, row);
     }
-    const all = [...per.entries()].sort((a, b) => b[1].sources - a[1].sources || (a[0] < b[0] ? -1 : 1));
+    // fix round 2 (F2): HAVING count(*) FILTER (WHERE lc = 'active') > 0 - a topic with no active source is not returned (nor counted in total)
+    const all = [...per.entries()].filter(([, r]) => r.sources > 0).sort((a, b) => b[1].sources - a[1].sources || (a[0] < b[0] ? -1 : 1));
     return { status: 200, body: { total: all.length, topics: all.slice(0, lim).map(([sl, r]) => ({ slug: sl, title: pages.get(sl).title || sl.split("/").pop(), page_class: pages.get(sl).page_class, sources: r.sources, not_active: r.not_active })) } };
   }
 

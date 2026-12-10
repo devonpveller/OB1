@@ -257,6 +257,42 @@ t("topics: the topic pages with the most active sources first; either link direc
   }
 });
 
+t("topics: a topic whose sources are all hidden, cut loose or erased is not returned (fix round 2, F2); one active source keeps it", async () => {
+  const tombs: string[] = [];
+  try {
+    const base = await get("/topics?limit=300");
+    const hid = await source("hid", { suppressed: true });
+    const cut = await source("cut");
+    await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [cut]);
+    const erasedId = crypto.randomUUID(); // no sources row, only its tombstone: the erased state
+    tombs.push(erasedId);
+    await sql(
+      `INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind)
+       VALUES ($1, $2, public.contract_url_key($2), $3, 'deliberate', 'user')`,
+      [erasedId, `https://example.org/${MARK}/${erasedId}`, `${MARK} erased`],
+    );
+    const live = await source("live");
+    const lh = await leafPage(hid), lc = await leafPage(cut), le = await leafPage(erasedId), ll = await leafPage(live);
+    await topicPage("onlyhidden", "entity", [lh]);
+    await topicPage("onlycut", "entity", [lc]);
+    await topicPage("onlyerased", "entity", [le]);
+    await topicPage("mixed", "entity", [lh, le, ll]); // one active source: stays, the others as a count
+    const r = await get("/topics?limit=300");
+    assertEquals(r.status, 200);
+    assert(LibraryTopics.safeParse(r.json).success);
+    const by = Object.fromEntries(mineTopics(r.json).map((x) => [x.title.slice(MARK.length + 1), x]));
+    assertEquals(by.onlyhidden, undefined);
+    assertEquals(by.onlycut, undefined);
+    assertEquals(by.onlyerased, undefined);
+    assertEquals(by.mixed.sources, 1);
+    assertEquals(by.mixed.not_active, 2);
+    assertEquals(r.json.total, base.json.total + 1); // the total does not count the topics left out
+  } finally {
+    for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]);
+    await cleanupPages();
+  }
+});
+
 t("topics: a live-like volume - the total is exact past the page, the page is the limit (cap 300), and it answers in seconds", async () => {
   try {
     const base = await get("/topics?limit=1");

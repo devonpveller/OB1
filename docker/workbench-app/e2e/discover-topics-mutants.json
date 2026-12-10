@@ -1,0 +1,35 @@
+[
+ {
+  "name": "F3-M1",
+  "what": "the swallow is restored: a failed topics read becomes an empty list again (no error, no Retry)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "(e) => { if (liveF && epoch === stateEpoch()) setTopicsGot({ s: \"failed\", why: whyFailed(e) }); },",
+    "replace": "() => { if (liveF && epoch === stateEpoch()) setTopicsGot({ s: \"ready\", v: [] }); },"
+   }
+  ]
+ },
+ {
+  "name": "F3-M2",
+  "what": "the failure shows raw server text in Show details instead of the allow-listed sentence",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "setTopicsGot({ s: \"failed\", why: whyFailed(e) })",
+    "replace": "setTopicsGot({ s: \"failed\", why: String((e as { body?: { error?: unknown } })?.body?.error ?? whyFailed(e)) })"
+   }
+  ]
+ },
+ {
+  "name": "F3-M3",
+  "what": "Retry does nothing (the button no longer re-reads)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "<TopicsFailure why={topicsGot.why} onRetry={() => setTopicsTick((n) => n + 1)} />",
+    "replace": "<TopicsFailure why={topicsGot.why} onRetry={() => undefined} />"
+   }
+  ]
+ }
+]

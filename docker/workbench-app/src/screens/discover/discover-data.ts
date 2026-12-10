@@ -65,6 +65,16 @@ export async function readHood(slug: string): Promise<{ members: PNode[]; trunca
 }
 
 export type Topic = { id: string; title: string };
+// What a failed read may say in "Show details": ONLY a fixed sentence picked by the answer's status class. Never the server's own text, a
+// body, a url, an id or a message (R4: no raw server text on the page).
+export function whyFailed(e: unknown): string {
+  const st = e instanceof ApiError ? e.status : -1;
+  if (st === 0 || st < 0) return "The page could not get an answer from the library. The connection may be down, or the read was refused here.";
+  if (st === 401 || st === 403) return "The library refused this read (HTTP " + st + "). You may need to sign in again.";
+  if (st === 408 || st === 429 || st === 503 || st === 504) return "The library was busy or slow (HTTP " + st + "). Trying again in a moment often works.";
+  if (st >= 500) return "The library had a problem reading this (HTTP " + st + "). It was not your doing; trying again may work.";
+  return "The library answered with HTTP " + st + " instead of the topics.";
+}
 export async function readTopicsOf(sourceId: string): Promise<Topic[]> {
   const w = await walk(`${SOURCE_PAGE}${sourceId}`, 1, 60);
   const out: Topic[] = [];

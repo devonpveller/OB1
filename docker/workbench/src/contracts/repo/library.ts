@@ -66,6 +66,8 @@ export async function recentSources(db: Db, days: number, limit: number) {
 // inlet_private_sources, never in public.sources), so the answer is the same for every caller. A source's lifecycle is read as the page
 // graph reads it (LIFECYCLE_OF): `sources` counts the ACTIVE ones, `not_active` the hidden, cut-loose and erased ones (a count, never a
 // title - the same fact neighbours already gives as a node id). Order: sources DESC, then slug, so the page is stable.
+// A topic with no ACTIVE source is not returned at all (HAVING; fix round 2, F2): a map of material does not list a topic whose sources are all
+// hidden, cut loose or erased, and an entity named only from an erased source is the purge class of problem. `total` counts what is returned.
 export async function topics(db: Db, limit: number) {
   const rows = await db.tx(async (t) => {
     await t.query(`SET LOCAL statement_timeout = 8000`);
@@ -85,6 +87,7 @@ export async function topics(db: Db, limit: number) {
        ), grouped AS (
          SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
            FROM per p GROUP BY p.topic
+          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
        )
        SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
          FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')

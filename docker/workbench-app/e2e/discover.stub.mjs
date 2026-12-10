@@ -2,6 +2,8 @@
 // the same shared fake (library-fake.mjs: GET contract/neighbours, GET contract/claims), plus two controls:
 //   POST /__pages800                      replace the library's pages with 800 (five topics holding 195, 195, 195, 195 and 15 sources)
 //   POST /__edge/<claim>/<source>/<type>  add a claim-to-source edge (type may be empty)
+//   POST /__failtopics/<on|off>           fix round 2 (F3): while on, the page-graph walk around a SOURCE page (the centre's "topics it sits in"
+//                                         read, GET contract/neighbours?id=content/source/...) answers 500 with server text the page must never show
 // (the Library stub's own header follows)
 // Stub workbench for the Library shell e2e lab (rwr-lib-shell): the shell's reads and the two shared fakes the vitest suite
 // (test/library.test.tsx) drives - the documents back end (docs-fake.mjs) and the Library's own routes (library-fake.mjs:
@@ -24,6 +26,7 @@ const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let mode = "alice";
 let log = [];
+let failTopics = false;
 
 http.createServer((req, res) => {
   const json = (o, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store", ...h }); res.end(JSON.stringify(o)); };
@@ -39,7 +42,7 @@ http.createServer((req, res) => {
       return json({ pending: lib.pendingRows(), accounts: { alice: lib.account("alice"), bob: lib.account("bob") },
         ids: { SRC: Array.from({ length: 12 }, (_, i) => SRC(i + 1)), SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER, SRC_PRIVATE_A, CLAIM_TORQUE, CLAIM_LOST } });
     }
-    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; failTopics = false; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -76,6 +79,8 @@ http.createServer((req, res) => {
       lib.plantPages(list);
       return json({ ok: true, pages: lib.pageCount() });
     }
+    m = /^\/__failtopics\/(on|off)$/.exec(p);
+    if (m) { failTopics = m[1] === "on"; return json({ ok: true, failTopics }); }
     m = /^\/__edge\/([0-9a-f-]+)\/([0-9a-f-]+)\/(\w*)$/.exec(p);
     if (m) { lib.plantEdge(m[1], m[2], m[3]); return json({ ok: true }); }
     m = /^\/__rename\/([^/]+)$/.exec(p);
@@ -84,6 +89,7 @@ http.createServer((req, res) => {
     if (m && PEOPLE[m[1]]) { lib.plantAccount(m[1], decodeURIComponent(m[2]), body.value); return json({ ok: true }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
     const me = PEOPLE[mode];
+    if (failTopics && p === "/workbench/contract/neighbours" && decodeURIComponent(u.search).includes("id=content/source/")) return json({ error: "SECRET-SERVER-TEXT db.internal:5432" }, 500);
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });

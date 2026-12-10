@@ -19,7 +19,7 @@ import {
   WORLD_H, WORLD_W, bubbles, connectionsOf, edgeWord, fit, isActive, memberLayout, panBy, zoomAt,
   type Bubble, type ClaimRow, type Hood, type Placed, type PNode, type Vp,
 } from "./discover-model";
-import { readClaimsOf, readHood, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, type Library, type Topic, type TopicPage } from "./discover-data";
+import { readClaimsOf, readHood, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, whyFailed, type Library, type Topic, type TopicPage } from "./discover-data";
 import "./discover.css";
 
 type Ref =
@@ -29,6 +29,7 @@ type Ref =
 type Snap = { level: "map" } | { level: "hood"; hood: string } | { level: "centre"; ref: Ref; hood: string | null };
 type Crumb = { snap: Snap; vp: Vp; label: string };
 type Load<T> = { s: "loading" } | { s: "failed" } | { s: "ready"; v: T };
+type TopicsLoad = { s: "loading" } | { s: "failed"; why: string } | { s: "ready"; v: Topic[] };
 
 const refKey = (r: Ref) => (r.kind === "source" ? `source:${r.id}` : r.kind === "claim" ? `claim:${r.claim.id}` : `topic:${r.slug}`);
 const lifecycleState = (lc: string | null): ChipState => (lc === "suppressed" || lc === "unlinked" || lc === "erased" ? lc : "active");
@@ -328,11 +329,27 @@ const NodeLayer = memo(function NodeLayer({ placed, onPick }: { placed: Placed[]
   );
 });
 
+// R4: what happened, that trying again is fine, Retry, and Show details (a fixed sentence by status class; never the server's text).
+function TopicsFailure({ why, onRetry }: { why: string; onRetry: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="err" role="alert" data-testid="dv-topics-error">
+      <p>The topics this source sits in could not be read just now. Nothing is wrong with the source, and you can try again.{" "}
+        <button type="button" onClick={onRetry} data-testid="dv-topics-retry">Retry</button>{" "}
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid="dv-topics-details-toggle">{open ? "Hide details" : "Show details"}</button>
+      </p>
+      {open && <p className="meta" data-testid="dv-topics-details">{why}</p>}
+    </div>
+  );
+}
+
 // ── the centre ──
-type CentreData = { claims: ClaimRow[]; topics: Topic[]; pages: TopicPage[]; pagesTruncated: boolean };
+type CentreData = { claims: ClaimRow[]; pages: TopicPage[]; pagesTruncated: boolean };
 function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
   const key = refKey(refx);
   const [got, setGot] = useState<Load<CentreData>>({ s: "loading" });
+  const [topicsGot, setTopicsGot] = useState<TopicsLoad>({ s: "loading" });
+  const [topicsTick, setTopicsTick] = useState(0);
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<string | null>(null);
@@ -342,15 +359,15 @@ function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
   useEffect(() => {
     let liveF = true;
     const epoch = stateEpoch();
-    const ok = (d: Partial<CentreData>) => { if (liveF && epoch === stateEpoch()) setGot({ s: "ready", v: { claims: [], topics: [], pages: [], pagesTruncated: false, ...d } }); };
+    const ok = (d: Partial<CentreData>) => { if (liveF && epoch === stateEpoch()) setGot({ s: "ready", v: { claims: [], pages: [], pagesTruncated: false, ...d } }); };
     const no = () => { if (liveF && epoch === stateEpoch()) setGot({ s: "failed" }); };
     setGot({ s: "loading" });
     if (refx.kind === "source") {
       if (!srcActive) ok({});
       else if (refx.title.trim()) titles.remember("source", refx.id, refx.title); // the Library's chip names it now (memory only)
-      if (srcActive) Promise.all([readClaimsOf(refx.id), readTopicsOf(refx.id).catch(() => [] as Topic[])]).then(([claims, topics]) => {
+      if (srcActive) readClaimsOf(refx.id).then((claims) => {
         for (const c of claims) if (c.text) titles.remember("claim", c.id, c.text);
-        ok({ claims, topics });
+        ok({ claims });
       }, no);
     } else if (refx.kind === "topic") {
       readPagesNear(refx.slug).then((r) => ok({ pages: r.pages, pagesTruncated: r.truncated }), no);
@@ -358,6 +375,20 @@ function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
     return () => { liveF = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+
+  // The topics it sits in are their own read: a failure of it says so, with Retry, and never shows as "no topics" (R4). The claims above do not wait for it.
+  useEffect(() => {
+    if (!(refx.kind === "source" && srcActive)) { setTopicsGot({ s: "ready", v: [] }); return; }
+    let liveF = true;
+    const epoch = stateEpoch();
+    setTopicsGot({ s: "loading" });
+    readTopicsOf(refx.id).then(
+      (v) => { if (liveF && epoch === stateEpoch()) setTopicsGot({ s: "ready", v }); },
+      (e) => { if (liveF && epoch === stateEpoch()) setTopicsGot({ s: "failed", why: whyFailed(e) }); },
+    );
+    return () => { liveF = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, topicsTick]);
 
   const item = refx.kind === "source" && srcActive ? { kind: "source" as const, id: refx.id } : refx.kind === "claim" ? { kind: "claim" as const, id: refx.claim.id } : null;
   const runAdd = async (path: string, title: string) => {
@@ -431,11 +462,13 @@ function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
               </ul>
             </>
           )}
-          {got.v.topics.length > 0 && (
+          {topicsGot.s === "loading" && <p className="meta" role="status" data-testid="dv-topics-wait">Reading the topics it sits in.</p>}
+          {topicsGot.s === "failed" && <TopicsFailure why={topicsGot.why} onRetry={() => setTopicsTick((n) => n + 1)} />}
+          {topicsGot.s === "ready" && topicsGot.v.length > 0 && (
             <>
               <h4 className="dv-sub">Topics it sits in</h4>
               <ul className="dv-list">
-                {got.v.topics.map((t) => (
+                {topicsGot.v.map((t) => (
                   <li key={t.id} className="dv-row"><button type="button" data-testid="dv-topic" onClick={() => onGo({ kind: "topic", slug: t.id, title: t.title })}><span className="dv-text">{t.title}</span></button></li>
                 ))}
               </ul>

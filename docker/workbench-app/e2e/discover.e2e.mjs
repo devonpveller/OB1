@@ -119,6 +119,27 @@ await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok((await ev(`${T("dv-untyped")}?.textContent||''`)).match(/1 connection/) !== null && !(await claimsOfPlain()).includes(D.CLAIM_SHARED), "an edge with no type is not shown, and is counted");
 async function claimsOfPlain() { return attr("[data-testid=dv-conn]", "data-claim"); }
 
+// ---- 2b. fix round 2 (F3): a failed topics read at the centre is an R4 failure, never an empty topics list
+await stub("/__failtopics/on", "POST");
+await go("/library");
+await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
+await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")} && !!${T("dv-topics-error")}`);
+const tfText = await ev(`${T("dv-topics-error")}.textContent`);
+ok(/could not be read just now/.test(tfText) && /try again/.test(tfText), "a failed topics read says what happened and that you can try again");
+ok(await ev(`${T("dv-topics-retry")}?.textContent==='Retry'`), "the failure has a Retry button");
+ok((await count("[data-testid=dv-topic]")) === 0 && !(await ev(`document.body.innerText`)).match(/Topics it sits in/), "no empty topics list stands in for the failure");
+ok((await count("[data-testid=dv-conn]")) > 0, "the claims, read fine, are still shown");
+await click(T("dv-topics-details-toggle"));
+const tfWhy = await ev(`${T("dv-topics-details")}?.textContent||''`);
+ok(/HTTP 500/.test(tfWhy) && !/SECRET|db\.internal/.test(await ev(`document.body.innerText`)), "Show details gives an allow-listed sentence (HTTP 500), never the server's text");
+await axe("a source centre with a failed topics read");
+await view(400); await inner("a failed topics read"); await view(1440);
+await stub("/__failtopics/off", "POST");
+await click(T("dv-topics-retry"));
+await waitFor(`${T("dv-topic")} !== null && ${T("dv-topics-error")} === null`);
+ok((await count("[data-testid=dv-topic]")) > 0, "Retry reads again and the topics appear");
+
 // ---- 3. a suppressed item shows its state
 await go("/library");
 await clickBubble("/Flange/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
