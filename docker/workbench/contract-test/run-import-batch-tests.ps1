@@ -182,15 +182,9 @@ function Start-Db([string]$name, [string]$dir, [string]$alias) {
 . (Join-Path $ct 'lab-throughput.ps1')
 # the lab mutants: contract-test/import-batch-mutants.txt, the rows named lab-* (name, file, text, replacement, killed by; tab separated).
 # A src/ file is mounted over the lab workbench (no build); an init-*.sql file is changed in the STAGED initdb copy before the database starts.
-$labMutants = @{}
-foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'import-batch-mutants.txt'))) {
-  if ($ln -match '^lab-') {
-    $c = $ln -split "`t"
-    $labMutants[$c[0]] = @{ file = $c[1]; from = $c[2].Replace('
-', "`n"); to = $c[3].Replace('
-', "`n") }
-  }
-}
+# decoded by import-batch-lab-mutants.ps1 (a two-character backslash-n is a newline; shared with check-import-batch-lab-mutants.ps1)
+. (Join-Path $PSScriptRoot 'import-batch-lab-mutants.ps1')
+$labMutants = Read-LabMutants (Join-Path $PSScriptRoot 'import-batch-mutants.txt')
 $mutFile = $null
 if ($Mutant) {
   if (-not $labMutants.ContainsKey($Mutant)) { Write-Host "REFUSED: unknown lab mutant '$Mutant' ($($labMutants.Keys -join ', '))"; exit 2 }
