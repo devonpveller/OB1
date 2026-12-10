@@ -77,7 +77,7 @@ $stage = Join-Path $env:TEMP "$P-initdb"
 $stage0 = Join-Path $env:TEMP "$P-initdb-pre794"
 $stage1 = Join-Path $env:TEMP "$P-initdb-pre799"
 $stage2 = Join-Path $env:TEMP "$P-initdb-pre806"
-$ovMutant = $Mutant -like 'lab-ov-*'
+$ovMutant = $Mutant -like 'lab-ov*'
 $vault = Join-Path $env:TEMP "$P-vault"; New-Item -ItemType Directory -Force $vault | Out-Null
 foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page about contract retrieval fixtures.'),
     @('content/source/11111111-1111-4111-8111-111111111111', 'Active fixture source', 'Leaf.'),
