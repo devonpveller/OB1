@@ -35,9 +35,13 @@ param(
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
   [switch]$Prebuilt,
-  [switch]$KeepImages
+  [switch]$KeepImages,
+  # -Red: the RED run. Run THIS script from a copy of the BASE tree with only the test files laid over it (no slot 809, no stage reporting):
+  # the workbench is built with its test gate skipped (a red-base image, never green) and the cases that fail are the proof the tests pin the change.
+  [switch]$Red
 )
 $ErrorActionPreference = 'Continue'
+$redArgs = @(); if ($Red) { $redArgs = @('--build-arg', 'WORKBENCH_TEST_GATE=skipped') }
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
 . (Join-Path $PSScriptRoot 'harness-subnet.ps1')
 $w = Test-HarnessSubnet $Subnet
@@ -196,7 +200,7 @@ try {
       $script:made.images += $t
     }
   } else {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @redArgs -t $wbTag $wb
     $clean = ($o -replace '\x1b\[[0-9;]*m', '')
     Save 'build-workbench.log' ((($clean -split "`n") | Where-Object { $_ -match 'pod_progress|stage|ok \||FAILED|passed|error' } | Select-Object -Last 120) -join "`n")
     Check ($script:rc -eq 0) "$wbTag built at OB1 $($sha.Substring(0, 7)) (its build test gate passed, src/contracts/pod_progress_test.ts included)"
@@ -205,7 +209,7 @@ try {
     $gate = ([regex]'ok \| (\d+) passed \| (\d+) failed').Matches($clean)
     if ($gate.Count) { Pass "the workbench build test gate: $($gate[$gate.Count - 1].Value)" }
     Check ($clean -match 'pod_progress_test\.ts' -or $clean -match 'the three stages read as') 'the build gate ran pod_progress_test.ts'
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @redArgs --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
     Check ($script:rc -eq 0) "$wbTestTag (this tree's test stage) built"
     $script:made.images += $wbTestTag
   }
