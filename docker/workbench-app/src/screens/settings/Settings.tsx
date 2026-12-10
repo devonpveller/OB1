@@ -3,7 +3,7 @@
 // setting - what it is, who can see it (its tag), and a control that saves as you go ("Saved"). The sections themselves
 // (appearance, defaults, notifications, ...) are later items; this is the frame and whatever keys the registry holds.
 // Nothing is kept in the browser: the account holds every value, so another browser shows the same.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import "./settings.css";
 import { Link } from "../../shell/Link";
 import { TagChip } from "./TagChip";
@@ -11,6 +11,9 @@ import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
 import { syncAppearanceSubject } from "../../lib/appearance";
+import { FailureCard } from "../../components/failure";
+import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
+import { replaceUrl } from "../../lib/router";
 import {
   HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, saveSetting, sectionsOf, show,
   type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
@@ -18,7 +21,7 @@ import {
 import { readSourcesOptions } from "../research-start/start-data";
 
 const ATTENTION_ID = "user-attention-tracking";
-type Mode = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Loaded };
+type Mode = { state: "loading" } | { state: "failed"; why: string } | { state: "ok"; data: Loaded };
 
 // the highest a number field takes: the registry's max, or the admin's ceiling when that is lower
 const maxOf = (r: Setting): number | undefined => {
@@ -307,7 +310,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
     const mine = ++turn.current;
     loadSettings().then(
       (data) => { if (mine === turn.current) setMode({ state: "ok", data }); },
-      () => { if (mine === turn.current) setMode({ state: "failed" }); },
+      (e) => { if (mine === turn.current) setMode({ state: "failed", why: e instanceof Error ? e.message : "" }); },
     );
   }, []);
   // the person's look is kept in lib/appearance (the shell tells it the same thing; it is idempotent)
@@ -340,12 +343,57 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
     return () => { on = false; };
   }, [mode.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const search = useSearch();
+  const arrival = useMemo(() => parseFixLink(search), [search]);
+  const spanelRef = useRef<HTMLDivElement>(null);
+  const landed = useRef("");
   const data = mode.state === "ok" ? mode.data : null;
   const yours: Section[] = data ? sectionsOf("user", data.user) : [];
   const admins: Section[] = data && data.admin ? sectionsOf("admin", data.shared) : [];
   const all = [...yours, ...admins];
-  const onAttention = sel === ATTENTION_ID && data !== null; // rwr-attention-api: a panel of the person's own, not a registry section
-  const current = onAttention ? null : all.find((s) => s.id === sel) ?? all[0] ?? null;
+  // rwr-fix-link: until the arrival has been acted on, the pane it names is the one shown (no flash of the first pane)
+  const wantPane = arrival && data !== null && landed.current !== search && (all.some((s) => s.id === arrival.pane) || arrival.pane === ATTENTION_ID) ? arrival.pane : null;
+  const shown = wantPane ?? sel;
+  const onAttention = shown === ATTENTION_ID && data !== null; // rwr-attention-api: a panel of the person's own, not a registry section
+  const current = onAttention ? null : all.find((s) => s.id === shown) ?? all[0] ?? null;
+
+  // rwr-fix-link: arriving from a failure card's fix link (/settings?pane=..&row=..&from=..). The pane opens, the row is scrolled to and
+  // marked (data-arrive), and the banner says where you came from. A pane or row that is not there lands on the pane (or the first one)
+  // with a plain note; the key asked for is never echoed. `landed` holds the address already acted on, so a later click on another
+  // pane is the person's own.
+  type Landing = { state: "hit"; label: string } | { state: "note"; note: string };
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const curId = onAttention ? ATTENTION_ID : current?.id ?? null;
+  const fromScreen = arrival?.from && Object.prototype.hasOwnProperty.call(FROM_SCREENS, arrival.from) ? FROM_SCREENS[arrival.from] : null;
+
+  useEffect(() => {
+    if (!arrival) { landed.current = ""; setLanding(null); return; }
+    if (!data || landed.current === search) return;
+    const paneOk = all.some((s) => s.id === arrival.pane) || arrival.pane === ATTENTION_ID;
+    landed.current = search;
+    if (paneOk) setSel(arrival.pane);
+    if (!paneOk) { setLanding({ state: "note", note: "That part of Settings is not available to you, so the first one is open." }); return; }
+    const key = arrival.row;
+    const row = key ? all.flatMap((s) => (s.id === arrival.pane ? s.keys : [])).find((k) => k.key === key) : undefined;
+    if (!key) setLanding({ state: "note", note: "This is the page that has the setting." });
+    else if (!row) setLanding({ state: "note", note: "That setting is not on this page (it may have moved or been removed), so nothing is highlighted." });
+    else setLanding({ state: "hit", label: row.label });
+  }, [arrival, data, search, curId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // mark the row (a plain attribute: React does not own it) and scroll to it; re-marked after a save re-reads the rows
+  const hitKey = landing?.state === "hit" && arrival?.row && curId === arrival.pane ? arrival.row : null;
+  useEffect(() => {
+    const root = spanelRef.current;
+    if (!root) return;
+    root.querySelectorAll("[data-arrive]").forEach((n) => n.removeAttribute("data-arrive"));
+    if (!hitKey) return;
+    const el = Array.from(root.querySelectorAll<HTMLElement>("[data-key]")).find((n) => n.getAttribute("data-key") === hitKey);
+    if (!el) return;
+    el.setAttribute("data-arrive", "true");
+    if (landed.current === search) el.scrollIntoView?.({ block: "center", behavior: "auto" });
+    return () => { el.removeAttribute("data-arrive"); };
+  }, [hitKey, mode, curId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clearArrival = () => { setLanding(null); replaceUrl("/settings"); };
 
   return (
     <section className="screen settings" data-testid="settings" aria-labelledby="h-settings">
@@ -368,9 +416,22 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
         </ul>
       </div>
 
+      {arrival && landing && (
+        <div className="arrival" role="status" data-testid="arrival-banner">
+          <span className="arrival-text">
+            Opened from {fromScreen ? fromScreen.label : "a link"}.{" "}
+            {landing.state === "hit" ? <><b>{landing.label}</b> is highlighted below. Change it, then go back and try again.</> : landing.note}
+          </span>
+          {fromScreen && <Link to={fromScreen.path}>Back to {fromScreen.label}</Link>}
+          <button type="button" onClick={clearArrival}>{landing.state === "hit" ? "Clear highlight" : "Dismiss"}</button>
+        </div>
+      )}
       {mode.state === "loading" && <p className="meta" role="status" data-testid="settings-loading">Loading your settings...</p>}
       {mode.state === "failed" && (
-        <p className="meta" data-testid="settings-failed">Could not load your settings. <button type="button" onClick={() => { setMode({ state: "loading" }); load(); }}>Try again</button></p>
+        <div data-testid="settings-failed">
+          <FailureCard what="Your settings could not be read." fixable={false} next="Nothing was changed. Try again; if it keeps failing, the server is not answering and an admin can see why."
+            retryLabel="Try again" details={mode.why} onRetry={() => { setMode({ state: "loading" }); load(); }} />
+        </div>
       )}
 
       {data && (
@@ -400,7 +461,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
               </>
             )}
           </nav>
-          <div className="card spanel" data-testid="spanel" aria-labelledby="h-section">
+          <div className="card spanel" data-testid="spanel" aria-labelledby="h-section" ref={spanelRef}>
             {onAttention ? (
               <>
                 <h2 id="h-section" data-testid="section-title">Attention</h2>
