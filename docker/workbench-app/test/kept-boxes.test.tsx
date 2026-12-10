@@ -6,12 +6,11 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { keptKey, keptSettled, KEPT_BOXES, resetKept, type KeptBox } from "../src/lib/kept-query";
+import { keptKey, keptSettled, KEPT_BOXES, resetKept, setKeptActAs, type KeptBox } from "../src/lib/kept-query";
 import { fakeServer } from "./kept-fake";
 import { Documents } from "../src/screens/documents/Documents";
 import { Podcasts } from "../src/screens/podcasts/Podcasts";
 import { Research } from "../src/screens/research/Research";
-import { Imports } from "../src/screens/imports/Imports";
 import { PrivateTab } from "../src/screens/library/PrivateTab";
 import { SearchOverlay } from "../src/shell/SearchOverlay";
 import type { ScreenProps } from "../src/routes";
@@ -19,7 +18,6 @@ import { ToastProvider } from "../src/shell/Toast";
 import { createFake as createDocs } from "../e2e/docs-fake.mjs";
 import { createFake as createPodcasts } from "../e2e/podcasts-fake.mjs";
 import { createRunsFake } from "../e2e/runs-fake.mjs";
-import { createFake as createImports } from "../e2e/imports-fake.mjs";
 import { createPrivateFake } from "../e2e/private-fake.mjs";
 
 let server = fakeServer();
@@ -35,6 +33,7 @@ const typeKept = async (el: HTMLElement, text: string) => {
 const stored = (box: KeptBox) => server.stored(box)?.slots.general;
 
 beforeEach(() => {
+  setKeptActAs(false);
   server = fakeServer();
   resetState();
   clearRequestLog();
@@ -74,16 +73,13 @@ describe("Documents: Filter by title", () => {
     await open().catch(() => {});
     await waitFor(() => expect((screen.getByTestId("docs-filter") as HTMLInputElement).value).toBe(word));
     expect(titles().every((t) => t.toLowerCase().includes(word))).toBe(true);
-    fireEvent.click(screen.getByTestId("docs-kept-x"));
-    await settle();
-    expect((screen.getByTestId("docs-filter") as HTMLInputElement).value).toBe("");
+    // the artboard draws no x and no chips: emptying the box by hand keeps the recent search on the server and shows the whole list again
+    await typeKept(screen.getByTestId("docs-filter"), "");
     expect(titles().length).toBe(all.length);
     expect(stored("documents")).toEqual({ q: "", recent: [word] });
-    expect(screen.getAllByTestId("docs-kept-chip").map((c) => c.textContent)).toEqual([word]);
-    fireEvent.click(screen.getByTestId("docs-kept-chip"));
-    await settle();
-    expect((screen.getByTestId("docs-filter") as HTMLInputElement).value).toBe(word);
-    expect(titles().every((t) => t.toLowerCase().includes(word))).toBe(true);
+    expect(screen.queryByTestId("docs-kept-x")).toBeNull();
+    expect(screen.queryByTestId("docs-kept-chip")).toBeNull();
+    expect(screen.queryByTestId("docs-kept-line")).toBeNull();
   });
   it("a filter that matches nothing says so, and is kept", async () => {
     await open();
@@ -183,13 +179,12 @@ describe("Find a run", () => {
     await open().catch(() => {});
     await waitFor(() => expect((screen.getByTestId("runs-find") as HTMLInputElement).value).toBe("sensor"));
     expect(rowCount()).toBe(2);
-    fireEvent.click(screen.getByTestId("runs-kept-x"));
-    await settle();
+    await typeKept(screen.getByTestId("runs-find"), "");
     expect(rowCount()).toBe(3);
-    expect(screen.getAllByTestId("runs-kept-chip").map((c) => c.textContent)).toEqual(["sensor"]);
-    fireEvent.click(screen.getByTestId("runs-kept-chip"));
-    await settle();
-    expect(rowCount()).toBe(2);
+    expect(stored("runs")).toEqual({ q: "", recent: ["sensor"] });
+    expect(screen.queryByTestId("runs-kept-x")).toBeNull();
+    expect(screen.queryByTestId("runs-kept-chip")).toBeNull();
+    expect(screen.queryByTestId("runs-kept-line")).toBeNull();
   });
   it("a search with no match says so", async () => {
     await open();
@@ -198,44 +193,10 @@ describe("Find a run", () => {
   });
 });
 
-describe("Imports: Find an import", () => {
-  let fake = createImports();
-  const wire = () => setFetcher(async (u, init) => {
-    const s = await server.handle(u, init);
-    if (s) return s;
-    const x = new URL(u, "http://x");
-    const method = init?.method ?? "GET";
-    const json = init?.body && !(init.body instanceof FormData) ? JSON.parse(String(init.body)) : {};
-    const r = fake.handle({ who: "u-alice", method, path: x.pathname, query: Object.fromEntries(x.searchParams), json, form: null });
-    return r ? j(r.body, r.status) : j({}, 404);
-  });
-  beforeEach(() => {
-    fake = createImports();
-    fake.seed("u-alice", { url: "https://alpha.example/held-article", status: "held", created: Date.now() - 3600_000 });
-    fake.seed("u-alice", { url: "https://beta.example/other-page", status: "failed", error: "the page answered with an error", created: Date.now() - 7200_000 });
-    fake.seed("u-alice", { filename: "alpha-notes.pdf", status: "done", created: Date.now() - 9000_000 });
-    wire();
-  });
-  const open = async () => {
-    render(<Imports subject="u-alice" whoAnswered />);
-    await waitFor(() => expect(screen.getAllByTestId("imp-title").length).toBeGreaterThan(0));
-  };
-  const names = () => screen.queryAllByTestId("imp-title").map((e) => e.textContent ?? "");
-
-  it("keeps the search across a reload; the x keeps the chip", async () => {
-    await open();
-    expect(names().length).toBe(3);
-    await typeKept(screen.getByTestId("imp-find"), "alpha");
-    expect(names().length).toBe(2);
-    expect(stored("imports")).toEqual({ q: "alpha", recent: ["alpha"] });
-    reload();
-    await open().catch(() => {});
-    await waitFor(() => expect((screen.getByTestId("imp-find") as HTMLInputElement).value).toBe("alpha"));
-    expect(names().length).toBe(2);
-    fireEvent.click(screen.getByTestId("imp-kept-x"));
-    await settle();
-    expect(names().length).toBe(3);
-    expect(screen.getAllByTestId("imp-kept-chip").map((c) => c.textContent)).toEqual(["alpha"]);
+describe("Imports has no find box (its artboard draws none)", () => {
+  it("the screen carries no kept-query box; the imports key is covered at hook level only", async () => {
+    const { readFileSync } = await import("node:fs");
+    expect(readFileSync("src/screens/imports/Imports.tsx", "utf8")).not.toMatch(/kept-query|KeptBox|KeptField|useKeptQuery/);
   });
 });
 
@@ -275,6 +236,43 @@ describe("Library (Only me): the moved sources' search", () => {
     fireEvent.click(screen.getByTestId("priv-kept-chip"));
     await waitFor(() => expect(screen.getByTestId("priv-src-clear")).toBeTruthy());
     expect((screen.getByTestId("priv-src-q") as HTMLInputElement).value).toBe("budget");
+  });
+});
+
+describe("act-as: no box replays a kept query (it would be written into admin_audit.route as ?q=<text>)", () => {
+  const priv = createPrivateFake();
+  const seen: string[] = [];
+  beforeEach(() => {
+    seen.length = 0;
+    setFetcher(async (u, init) => {
+      seen.push(u);
+      const s = await server.handle(u, init);
+      if (s) return s;
+      const r = priv.handle("alice", (init?.method ?? "GET").toUpperCase(), u);
+      return r ? new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } }) : j({ error: "no" }, 404);
+    });
+  });
+  it("the Library box does not search a kept query under act-as, even from a server that still holds it", async () => {
+    server.mine("alice").set(keptKey("library"), { version: 1, value: { slots: { general: { q: "ALPHA-PRIVATE-WORDS", recent: ["ALPHA-PRIVATE-WORDS"] } } } });
+    setKeptActAs(true);
+    render(<PrivateTab />);
+    await waitFor(() => expect(screen.getByTestId("priv-sources")).toBeTruthy());
+    await settle();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect((screen.getByTestId("priv-src-q") as HTMLInputElement).value).toBe("");
+    expect(seen.filter((u) => /[?&]q=/.test(u)).length).toBe(0);
+    expect(seen.join(" ")).not.toContain("ALPHA-PRIVATE");
+    expect(screen.queryByTestId("priv-kept-chip")).toBeNull();
+  });
+  it("Ctrl K opens empty under act-as and sends no search", async () => {
+    server.mine("alice").set(keptKey("ctrl_k"), { version: 1, value: { slots: { general: { q: "ALPHA-PRIVATE-WORDS", recent: ["ALPHA-PRIVATE-WORDS"] } } } });
+    setKeptActAs(true);
+    render(<SearchOverlay onClose={() => {}} />);
+    const box = (await screen.findByTestId("picker-q")) as HTMLInputElement;
+    await settle();
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(box.value).toBe("");
+    expect(seen.join(" ")).not.toContain("ALPHA-PRIVATE");
   });
 });
 
@@ -324,6 +322,72 @@ describe("Ctrl K", () => {
     await settle();
     expect(Object.keys(window.localStorage)).toEqual(["workbench.theme"]);
     expect(Object.keys(window.sessionStorage)).toEqual([]);
+  });
+});
+
+describe("the last list shows at once, then refreshes (in-session cache, memory only)", () => {
+  // every read but the settings routes hangs: whatever is on screen came from the cache
+  const hang = () => setFetcher(async (u, init) => { const s = await server.handle(u, init); return s ?? new Promise<Response>(() => {}); });
+  const docs = createDocs();
+  const podcasts = createPodcasts();
+  const runs = createRunsFake();
+  const wire = () => setFetcher(async (u, init) => {
+    const s = await server.handle(u, init);
+    if (s) return s;
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (u.startsWith("/workbench/contract/private/")) return j({ jobs: [], next: null, private: true });
+    const d = docs.handle("alice", method, u, body ?? {});
+    if (d) return j(d.body, d.status);
+    const r = runs.handle(method, u, body, "u-alice");
+    if (r && !u.includes("podcasts")) return j(r.body, r.status);
+    const a = podcasts.handle(method, u, body, "alice");
+    return j(a.body ?? {}, a.status);
+  });
+  beforeEach(() => {
+    docs.reset();
+    runs.addRun({ owner: "u-alice", question: "Cached run question", topic: "t", status: "done", created: Date.now() - 3600_000 });
+    podcasts.seed.episode(podcasts.people.alice.sub, { title: "Cached episode", shared: false });
+    wire();
+  });
+  const props = { subject: "u-alice", whoAnswered: true } as ScreenProps;
+
+  it("Documents: the second open shows the last list before the read answers; a change of person drops it", async () => {
+    render(<ToastProvider><Documents {...props} /></ToastProvider>);
+    await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBeGreaterThan(1));
+    const n = screen.getAllByTestId("doc-row").length;
+    cleanup(); hang();
+    render(<ToastProvider><Documents {...props} /></ToastProvider>);
+    expect(screen.queryByTestId("docs-loading")).toBeNull();
+    expect(screen.getAllByTestId("doc-row").length).toBe(n); // from memory, the read is still pending
+    cleanup();
+    act(() => { resetState(); });
+    render(<ToastProvider><Documents {...props} /></ToastProvider>);
+    expect(screen.getByTestId("docs-loading")).toBeTruthy(); // the person changed: nothing of the last list
+    expect(screen.queryAllByTestId("doc-row").length).toBe(0);
+  });
+  it("Podcasts: the same", async () => {
+    render(<Podcasts subject="u-alice" whoAnswered />);
+    await waitFor(() => expect(screen.getAllByTestId("episode").length).toBeGreaterThan(0));
+    const n = screen.getAllByTestId("episode").length;
+    cleanup(); hang();
+    render(<Podcasts subject="u-alice" whoAnswered />);
+    expect(screen.getAllByTestId("episode").length).toBe(n);
+    cleanup();
+    act(() => { resetState(); });
+    render(<Podcasts subject="u-alice" whoAnswered />);
+    expect(screen.queryAllByTestId("episode").length).toBe(0);
+  });
+  it("Find a run: the same", async () => {
+    render(<ToastProvider><Research subject="u-alice" whoAnswered /></ToastProvider>);
+    await waitFor(() => expect(screen.getByTestId("runs-list")).toBeTruthy());
+    cleanup(); hang();
+    render(<ToastProvider><Research subject="u-alice" whoAnswered /></ToastProvider>);
+    expect(screen.getByTestId("runs-list")).toBeTruthy(); // from memory
+    cleanup();
+    act(() => { resetState(); });
+    render(<ToastProvider><Research subject="u-alice" whoAnswered /></ToastProvider>);
+    expect(screen.queryByTestId("runs-list")).toBeNull();
   });
 });
 

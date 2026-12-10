@@ -1,7 +1,8 @@
 {
   "_howto": [
     "rwr-r3-memory (slot 808): the named mutants for the tester. Each is ONE edit: in `file` replace the text `find` (it occurs once) with `replace`, rebuild what the layer names, run `kills`, and the case named there must FAIL; undo the edit and it must pass. 'db' = run-kept-queries-tests.ps1 (needs a plane lease; the workbench image is rebuilt from the edited tree, or mount the edited file over the lab workbench); 'app' = `npx vitest run <file>` in OB1/docker/workbench-app.",
-    "The three the anchor's brief asked for by name: the owner filters (M1-M3), the clear-on-switch (M4-M6), the size cap (M7-M9). M10-M13 are the other places this item's own logic can be wrong."
+    "The three the anchor's brief asked for by name: the owner filters (M1-M3), the clear-on-switch (M4-M6), the size cap (M7-M9). M10-M13 are the other places this item's own logic can be wrong.",
+    "Fix round 1 adds MA1-MA6 (act-as, Case 11), MT1 and MT2 (the tester's guards), MC1 (the in-session list cache). 'deno' = settings_test.ts over the routes (act-as cannot be signed in to in the labs, which log in by header): run it in the test-stage image with the mutated routes.ts mounted."
   ],
   "mutants": [
     {
@@ -115,6 +116,86 @@
       "find": "  if (t === \"\" || BAD_CHAR.test(t) || CREDENTIAL.test(t)) return null;",
       "replace": "  if (t === \"\") return null;",
       "kills": "kept-query.test.tsx 'does not keep ... a credential shape' and 'a credential-shaped or invisible query is used by the box but never sent'"
+    },
+    {
+      "id": "MA1-actas-read",
+      "layer": "deno",
+      "file": "OB1/docker/workbench/src/settings/routes.ts",
+      "find": "settings: actingAs(who) ? withholdKept(settings) : settings",
+      "replace": "settings",
+      "kills": "settings_test.ts KA1: an admin acting as alice is sent alice's kept query text"
+    },
+    {
+      "id": "MA2-actas-write",
+      "layer": "deno",
+      "file": "OB1/docker/workbench/src/settings/routes.ts",
+      "find": "    if (k.type === \"kept_query\" && actingAs(who)) return c.json(KEPT_UNDER_ACT_AS, 403);\n    const p = parseWrite(",
+      "replace": "    const p = parseWrite(",
+      "kills": "settings_test.ts KA2: an acting admin's write is stored under alice"
+    },
+    {
+      "id": "MA2b-actas-delete",
+      "layer": "deno",
+      "file": "OB1/docker/workbench/src/settings/routes.ts",
+      "find": "    if (k.type === \"kept_query\" && actingAs(who)) return c.json(KEPT_UNDER_ACT_AS, 403);\n    // ?version=N",
+      "replace": "    // ?version=N",
+      "kills": "settings_test.ts KA2: an acting admin's delete clears alice's row"
+    },
+    {
+      "id": "MA3-actas-no-read",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "  if (actAs) {\n    for (const box of KEPT_BOXES)",
+      "replace": "  if (false) {\n    for (const box of KEPT_BOXES)",
+      "kills": "kept-query.test.tsx 'with the shell's flag set, every box starts empty...'; kept-boxes.test.tsx the Library and Ctrl K act-as cases (a kept query is replayed as ?q=<text>)"
+    },
+    {
+      "id": "MA4-actas-no-write",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "  if (actAs) return Promise.resolve(false); // never written under act-as\n",
+      "replace": "",
+      "kills": "kept-query.test.tsx 'typing under act-as is shown but never written'"
+    },
+    {
+      "id": "MA5-actas-shell-flag",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/shell-data.ts",
+      "find": "      setKeptActAs(!!m && !!m.impersonating); // an admin acting as someone: their kept search queries are neither read nor written\n",
+      "replace": "",
+      "kills": "kept-query.test.tsx 'the shell sets the flag from /auth/me'"
+    },
+    {
+      "id": "MA6-actas-403-stops",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "      if (e instanceof ApiError && e.status === 403) actAs = true;",
+      "replace": "      if (e instanceof ApiError && e.status === 403) actAs = actAs;",
+      "kills": "kept-query.test.tsx 'the server's own refusal (403 on a kept write) stops further writes'"
+    },
+    {
+      "id": "MT1-read-generation",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "      if (my !== gen) return;\n      const list",
+      "replace": "      const list",
+      "kills": "kept-query.test.tsx MT1 (the tester's: a late read for the previous person fills the new person's copy)"
+    },
+    {
+      "id": "MT2-cache-not-dropped",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "  boxes = new Map();\n  resultCache = new Map();\n",
+      "replace": "  boxes = new Map();\n",
+      "kills": "kept-query.test.tsx MT2 and kept-boxes.test.tsx 'the last list shows at once' (a change of person drops it)"
+    },
+    {
+      "id": "MC1-list-not-cached",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/screens/documents/Documents.tsx",
+      "find": "rememberCached(\"documents\", \"list\", data); ",
+      "replace": "",
+      "kills": "kept-boxes.test.tsx 'Documents: the second open shows the last list before the read answers'"
     }
   ]
 }

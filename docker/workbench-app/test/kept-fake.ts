@@ -24,6 +24,7 @@ export function fakeServer() {
   const seen: { method: string; url: string; body?: any; who: string }[] = [];
   let who = "alice";
   let down = 0;
+  let acting = false; // an admin is acting as `who`: the real server withholds kept queries and refuses their writes (settings/routes.ts actingAs)
   const mine = (w = who) => { if (!stores.has(w)) stores.set(w, new Map()); return stores.get(w)!; };
   const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status });
   // `handle` answers the settings routes only (null: not one), so a screen test puts it in front of its own fake
@@ -34,11 +35,12 @@ export function fakeServer() {
     if (down) return json(down, { error: "down" });
     const u = new URL(url, "http://x");
     if (u.pathname === "/workbench/settings" && method === "GET") {
-      return json(200, { admin: false, settings: KEPT_BOXES.map((b) => ({ key: keptKey(b), value: mine().get(keptKey(b))?.value ?? null, version: mine().get(keptKey(b))?.version ?? 0 })) });
+      return json(200, { admin: false, settings: KEPT_BOXES.map((b) => ({ key: keptKey(b), value: acting ? null : mine().get(keptKey(b))?.value ?? null, version: acting ? 0 : mine().get(keptKey(b))?.version ?? 0 })) });
     }
     const m = /^\/workbench\/settings\/(.+)$/.exec(u.pathname);
     if (m && method === "PUT") {
       const key = decodeURIComponent(m[1]);
+      if (acting) return json(403, { error: "kept searches are not kept while acting as another person" });
       const why = problem(body.value);
       if (why) return json(400, { error: `${key}: ${why}` });
       const cur = mine().get(key)?.version ?? 0;
@@ -53,6 +55,7 @@ export function fakeServer() {
     handle, fetcher, seen, mine,
     as: (w: string) => { who = w; },
     set down(n: number) { down = n; },
+    set acting(b: boolean) { acting = b; },
     puts: (box: KeptBox) => seen.filter((r) => r.method === "PUT" && r.url.endsWith(encodeURIComponent(keptKey(box)))),
     stored: (box: KeptBox, w = who) => mine(w).get(keptKey(box))?.value as { slots: Record<string, { q: string; recent: string[] }> } | undefined,
   };

@@ -15,8 +15,8 @@ import { TypedConfirm } from "../../shell/TypedConfirm";
 import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
 import { getLastDocument, getLockedDocument, setLastDocument, setLockedDocument, stateEpoch } from "../../lib/state";
-import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
-import { KeptBox } from "../../components/kept/KeptBox";
+import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptField } from "../../components/kept/KeptBox";
 import {
   ago, archive, createDocument, createFolder, deleteForever, docHref, emptyTrash, foldersFor, goesText, hrefOfPath, linkedText, LIST_LIMIT,
   problem, readListing, restore, trash, unarchive, type DocRow, type Listing, type Tab,
@@ -63,7 +63,8 @@ export function Documents({ subject, whoAnswered }: ScreenProps) {
 }
 
 function DocumentsFor() {
-  const [load, setLoad] = useState<Load>({ state: "loading" });
+  // the last list of this person's documents (memory only) shows at once and is read again in the background (rwr-r3-memory)
+  const [load, setLoad] = useState<Load>(() => { const c = peekCached<Listing>("documents", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
   const [tab, setTab] = useState<Tab>("active");
   const [folder, setFolder] = useState<string | null>(null); // null = All documents
   const [busy, setBusy] = useState(false);
@@ -79,7 +80,7 @@ function DocumentsFor() {
 
   const reload = useCallback(() => {
     const my = ++seq.current;
-    readListing().then((data) => { if (live.current && my === seq.current) setLoad({ state: "ok", data }); },
+    readListing().then((data) => { if (live.current && my === seq.current) { rememberCached("documents", "list", data); setLoad({ state: "ok", data }); } },
       () => { if (live.current && my === seq.current) setLoad({ state: "failed" }); });
   }, []);
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, [reload]);
@@ -199,7 +200,6 @@ function DocumentsFor() {
           }, "The document could not be made.", true)} />
       )}
       {err && <p className="docs-err" role="alert" data-testid="docs-error">{err}</p>}
-      <KeptBox kept={kept} label="Filter by title" placeholder="Filter by title" testid="docs-kept" inputTestid="docs-filter" />
 
       {load.state === "loading" && <p className="meta" role="status" data-testid="docs-loading">Loading...</p>}
       {load.state === "failed" && <p className="meta" data-testid="docs-failed">Could not load your documents. <button type="button" onClick={reload}>Try again</button></p>}
@@ -219,6 +219,8 @@ function DocumentsFor() {
           </nav>
           <div className="card docs-table">
             <div className="docs-tabs" role="group" aria-label="Show">
+              {/* the artboard's box: right of the tabs, 220 px, no label, no line (Documents.dc.html) */}
+              <KeptField kept={kept} ariaLabel="Filter documents" placeholder="Filter by title" className="kq-field-docs" testid="docs-filter" />
               {TABS.map(([t, label]) => (
                 <button type="button" key={t} className={"tab" + (tab === t ? " tabon" : "")} aria-pressed={tab === t} data-testid={"tab-" + t}
                   onClick={() => { setTab(t); closeAsk(); }}>{label}</button>

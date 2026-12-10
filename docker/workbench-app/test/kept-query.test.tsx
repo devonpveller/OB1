@@ -14,6 +14,7 @@ import {
 } from "../src/lib/kept-query";
 import { KeptBox as KeptBoxView } from "../src/components/kept/KeptBox";
 import { fakeServer, problem } from "./kept-fake";
+import { isKeptActAs, setKeptActAs } from "../src/lib/kept-query";
 
 let server = fakeServer();
 const settle = async () => { await act(async () => { await Promise.all(KEPT_BOXES.map((b) => keptSettled(b))); await new Promise((r) => setTimeout(r, 0)); }); };
@@ -37,6 +38,7 @@ const type = async (text: string) => { fireEvent.change(input(), { target: { val
 const reload = () => { cleanup(); resetKept(); };
 
 beforeEach(() => {
+  setKeptActAs(false);
   server = fakeServer();
   setFetcher(server.fetcher);
   resetState();
@@ -332,5 +334,98 @@ describe("the hook can be driven without React", () => {
     expect(getLockedDocument()).toBeNull();
     expect(requestLog().every((r) => !/localStorage/.test(String(r)))).toBe(true);
     clearRequestLog();
+  });
+});
+
+describe("act-as: an admin acting as a person neither reads nor writes that person's kept queries (Case 11)", () => {
+  const alice = { slots: { general: { q: "ALICE-PRIVATE-WORDS", recent: ["ALICE-PRIVATE-WORDS"] } } };
+  it("with the shell's flag set, every box starts empty, reads nothing from the account (even from a server that would answer) and shows none of alice's text", async () => {
+    server.mine("alice").set(keptKey("ctrl_k"), { value: alice, version: 1 });
+    setKeptActAs(true);
+    render(<Harness box="ctrl_k" />);
+    await settle();
+    expect(screen.getByTestId("ready").textContent).toBe("true");
+    expect(input().value).toBe("");
+    expect(document.body.textContent).not.toContain("ALICE-PRIVATE");
+    expect(server.seen.filter((r) => r.url.startsWith("/workbench/settings")).length).toBe(0); // not even a read of the list
+    expect(keptOf("ctrl_k", "general")).toEqual({ q: "", recent: [] });
+  });
+  it("typing under act-as is shown but never written: no PUT is sent, alice's recent chips are untouched", async () => {
+    server.mine("alice").set(keptKey("library"), { value: alice, version: 1 });
+    setKeptActAs(true);
+    render(<Harness box="library" />);
+    await settle();
+    await type("the admin's own words");
+    expect(input().value).toBe("the admin's own words");
+    expect(server.puts("library").length).toBe(0);
+    expect(server.stored("library", "alice")).toEqual(alice);
+    await act(async () => { await keepQuery("library", "general", "more admin words"); await clearQuery("library", "general"); });
+    expect(server.puts("library").length).toBe(0);
+  });
+  it("the server's own refusal (403 on a kept write) stops further writes even if the shell never said so", async () => {
+    server.acting = true; // the server knows; the flag is not set yet (the /auth/me answer has not come)
+    render(<Harness box="documents" />);
+    await settle();
+    expect(input().value).toBe(""); // the withheld list: nothing to show
+    await type("first");
+    expect(server.puts("documents").length).toBe(1); // refused 403 ...
+    expect(isKeptActAs()).toBe(true);
+    await type("second");
+    expect(server.puts("documents").length).toBe(1); // ... and nothing more is sent
+  });
+  it("the shell sets the flag from /auth/me (impersonating) and clears it when the admin stops", async () => {
+    const { loadShellData } = await import("../src/lib/shell-data");
+    const me = (imp: unknown) => setFetcher(async (u) => new Response(JSON.stringify(u.startsWith("/workbench/auth/me") ? { kind: "user", impersonating: imp } : {}), { status: 200 }));
+    me({ sub: "u-alice", name: "Alice", reason: "support", since: "t", until: null });
+    await loadShellData(() => {});
+    expect(isKeptActAs()).toBe(true);
+    me(null);
+    await loadShellData(() => {});
+    expect(isKeptActAs()).toBe(false);
+  });
+});
+
+describe("the guards the tester pinned (fix round 1: MT1 and MT2)", () => {
+  it("MT1: the previous person's settings read, still on the wire when the person changes, never fills the new person's copy", async () => {
+    server.mine("alice").set(keptKey("ctrl_k"), { value: { slots: { general: { q: "ALICE-MARKER-Q", recent: ["ALICE-MARKER-Q"] } } }, version: 1 });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const orig = server.fetcher;
+    let held = 0;
+    setFetcher(async (url, init) => {
+      const r = await orig(url, init); // answered for alice
+      if ((init?.method ?? "GET") === "GET" && held++ === 0) await gate; // ... but the answer is held on the wire
+      return r;
+    });
+    const p = loadKept();
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    server.as("bob");
+    server.down = 503; // bob's own read fails: only alice's late answer could fill the copy
+    act(() => { resetState(); });
+    render(<Harness box="ctrl_k" />);
+    await act(async () => { release(); await p; });
+    await settle();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(keptOf("ctrl_k", "general").q).not.toContain("ALICE");
+    expect(document.body.innerHTML).not.toContain("ALICE-MARKER-Q");
+  });
+  it("MT2: the previous person's cached results are never shown to the next person who asks the same words", async () => {
+    let resolveBob: (v: string[]) => void = () => {};
+    const { unmount } = render(<Harness box="podcasts" fetcher={async (q) => [`ALICE-RESULT for ${q}`]} />);
+    await settle();
+    fireEvent.change(input(), { target: { value: "shared words" } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await settle();
+    await waitFor(() => expect(document.body.innerHTML).toContain("ALICE-RESULT"));
+    unmount();
+    server.as("bob");
+    act(() => { resetState(); });
+    server.mine("bob").set(keptKey("podcasts"), { value: { slots: { general: { q: "shared words", recent: ["shared words"] } } }, version: 1 });
+    render(<Harness box="podcasts" fetcher={() => new Promise<string[]>((r) => { resolveBob = r; })} />);
+    await settle();
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(document.body.innerHTML).not.toContain("ALICE-RESULT");
+    await act(async () => { resolveBob(["BOB-RESULT"]); await new Promise((r) => setTimeout(r, 5)); });
+    expect(document.body.innerHTML).toContain("BOB-RESULT");
   });
 });

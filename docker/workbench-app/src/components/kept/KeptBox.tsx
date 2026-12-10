@@ -29,6 +29,16 @@ export function KeptClear<T>({ kept, testid = "kept", onClear }: { kept: Kept<T>
   return <button type="button" className="kq-x" onClick={() => { kept.clear(); onClear?.(); }} aria-label="Clear the search" data-testid={testid + "-x"}>{"\u00d7"}</button>;
 }
 
+// The bare box the artboards draw (Documents "Filter by title", Research "Find a run"): one input, no visible label, no x, no kept line. The query is still kept
+// (and its recent ones), shown at once and kept after it rests; the artboards draw nothing more.
+export function KeptField<T>({ kept, ariaLabel, placeholder, className, testid }: { kept: Kept<T>; ariaLabel: string; placeholder: string; className?: string; testid: string }) {
+  return (
+    <input type="text" className={"kq-field" + (className ? " " + className : "")} aria-label={ariaLabel} placeholder={placeholder} value={kept.text} maxLength={MAX_LEN}
+      autoComplete="off" spellCheck={false} onChange={(e) => kept.setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); kept.submit(); } }}
+      onBlur={kept.submit} data-testid={testid} />
+  );
+}
+
 // A whole box: label, input, x and the kept line (the screens that draw their own input use KeptLine and KeptClear directly)
 export function KeptBox<T>({ kept, label, placeholder, testid = "kept", inputTestid }: { kept: Kept<T>; label: string; placeholder?: string; testid?: string; inputTestid?: string }) {
   const id = useId();

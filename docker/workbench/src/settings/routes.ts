@@ -26,7 +26,7 @@ import type { RegistryReader } from "../contracts/registry.ts";
 import { BadRequest } from "../contracts/logic/scope.ts";
 import { NotFound } from "../contracts/repo/lifecycle.ts";
 import { settingsAdmin } from "../contracts/routes/system.ts";
-import { identityOf } from "../middleware/identity.ts";
+import { identityOf, type Identity } from "../middleware/identity.ts";
 import * as store from "./store.ts";
 
 export interface SettingsDeps {
@@ -58,6 +58,17 @@ export function parseWrite(b: unknown): { value: unknown; version: number | null
     version = o.version as number;
   }
   return { value: o.value, version };
+}
+
+// rwr-r3-memory (fix round 1, Case 11): a person's kept search queries are typed, possibly private text. While an admin ACTS AS that person (the seam:
+// impersonating, or the actor is not the subject) they are neither READ (the list answers them as never stored: no value, version 0) nor WRITTEN (a write or a
+// delete is refused with a fixed "not kept" message that never carries text). The app then starts every box empty and never replays a kept query - a replay would
+// put the text into the request line the seam writes to admin_audit.route - and an acting admin's typing never lands in the person's recent chips. The same
+// rule the operator set for private chats (act-as refuses them). Only the kept_query type is withheld; every other setting behaves as before.
+export const actingAs = (who: Pick<Identity, "sub" | "actor" | "impersonating">) => !!who.impersonating || who.actor !== who.sub;
+const KEPT_UNDER_ACT_AS = { error: "kept searches are not kept while acting as another person" };
+export function withholdKept<T extends { type: string; key: string }>(rows: T[]): T[] {
+  return rows.map((r) => (r.type === "kept_query" ? { ...r, value: null, is_default: true, version: 0, updated_at: null } : r));
 }
 
 const KEY_RX = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
@@ -167,7 +178,8 @@ export function settingsRouter(deps: SettingsDeps) {
   // ── the user tier: always the caller's own ───────────────────────────────────────────────────
   r.get("/", async (c) => {
     const who = await identityOf(c);
-    return c.json({ admin: settingsAdmin(who), settings: await store.userSettings(deps.db, who.sub) });
+    const settings = await store.userSettings(deps.db, who.sub);
+    return c.json({ admin: settingsAdmin(who), settings: actingAs(who) ? withholdKept(settings) : settings });
   });
   r.put("/:key", async (c) => {
     const who = await identityOf(c);
@@ -175,6 +187,7 @@ export function settingsRouter(deps: SettingsDeps) {
     if (k instanceof Response) return k;
     if (k.tier !== "user") return notYours(c, who, k, `${k.key} is a shared setting: only an admin changes it (PUT /workbench/settings/admin/${k.key})`);
     if (!k.editable) return c.json({ error: `${k.key} is read-only here` }, 409);
+    if (k.type === "kept_query" && actingAs(who)) return c.json(KEPT_UNDER_ACT_AS, 403);
     const p = parseWrite(await c.req.json().catch(() => null));
     if (typeof p === "string") return c.json({ error: p }, 400);
     try {
@@ -188,6 +201,7 @@ export function settingsRouter(deps: SettingsDeps) {
     const k = await known(c);
     if (k instanceof Response) return k;
     if (k.tier !== "user") return notYours(c, who, k, `${k.key} is a shared setting: only an admin changes it`);
+    if (k.type === "kept_query" && actingAs(who)) return c.json(KEPT_UNDER_ACT_AS, 403);
     // ?version=N: the version the caller last read; a stale one is refused (409) and nothing is deleted
     const v = c.req.query("version");
     if (v !== undefined && !/^\d{1,9}$/.test(v)) return c.json({ error: "version must be a whole number" }, 400);

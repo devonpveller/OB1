@@ -351,3 +351,7 @@ a.row:hover { background: var(--bg); }
 .kq-chip { max-width: 100%; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kq-overlay { padding: 6px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); justify-content: space-between; }
 .kq-overlay .kq-line { flex: 1 1 auto; }
+/* the bare boxes the artboards draw: Documents "Filter by title" (right of the tabs, 220 px) and Research "Find a run" (top of the list) */
+.kq-field { min-width: 0; max-width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; }
+.kq-field-docs { margin-left: auto; margin-bottom: 6px; width: 220px; }
+.kq-field-runs { height: 32px; width: 100%; }

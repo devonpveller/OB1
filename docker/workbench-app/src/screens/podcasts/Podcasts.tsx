@@ -9,7 +9,7 @@
 // for anyone else's row, and a refusal never says whose it was. No model is called from here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
-import { MAX_LEN, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { MAX_LEN, peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
 import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import {
@@ -41,21 +41,22 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
 }
 
 // One list: loads on mount and on reload(); a failed RE-read keeps what is on screen (never an empty list).
-function useList<T>(read: () => Promise<T>): [Load<T>, () => void] {
-  const [s, setS] = useState<Load<T>>({ state: "loading" });
+// `cached` names a list kept in memory for the box (rwr-r3-memory): shown at once on the next open, then read again.
+function useList<T>(read: () => Promise<T>, cached?: string): [Load<T>, () => void] {
+  const [s, setS] = useState<Load<T>>(() => { const c = cached ? peekCached<T>("podcasts", cached) : undefined; return c !== undefined ? { state: "ok", data: c } : { state: "loading" }; });
   const live = useRef(true);
   const go = useCallback(() => {
     read().then(
-      (data) => { if (live.current) setS({ state: "ok", data }); },
+      (data) => { if (live.current) { if (cached) rememberCached("podcasts", cached, data); setS({ state: "ok", data }); } },
       () => { if (live.current) setS((x) => (x.state === "ok" ? x : { state: "failed" })); },
     );
-  }, [read]);
+  }, [read, cached]);
   useEffect(() => { live.current = true; go(); return () => { live.current = false; }; }, [go]);
   return [s, go];
 }
 
 function PodcastsScreen({ search }: { search: string }) {
-  const [eps, reloadEps] = useList(readEpisodes);
+  const [eps, reloadEps] = useList(readEpisodes, "episodes");
   const [reqs, reloadReqs] = useList(readRequests);
   const [tab, setTab] = useState<Tab>("all");
   const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)

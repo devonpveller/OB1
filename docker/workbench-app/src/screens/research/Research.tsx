@@ -15,8 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { navigate } from "../../lib/router";
 import { Link } from "../../shell/Link";
-import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
-import { KeptBox } from "../../components/kept/KeptBox";
+import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptField } from "../../components/kept/KeptBox";
 import { useToast } from "../../shell/Toast";
 import { ago } from "../home/home-data";
 import {
@@ -54,13 +54,14 @@ type Filter = Group | "archived" | null;
 // not be dropped by a refresh of the counts.
 type ListState = { state: "loading" } | { state: "failed" } | { state: "ok"; data: { runs: RunRow[]; counts: Counts } };
 function useRuns(): [ListState, () => void] {
-  const [list, setList] = useState<ListState>({ state: "loading" });
+  // the last list of this person's runs (memory only) shows at once and is read again in the background (rwr-r3-memory)
+  const [list, setList] = useState<ListState>(() => { const c = peekCached<Extract<ListState, { state: "ok" }>["data"]>("runs", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
   const alive = useRef(true);
   const token = useRef(0);
   const reload = useCallback(() => {
     const t = ++token.current;
     readRuns().then(
-      (data) => { if (alive.current && t === token.current) setList({ state: "ok", data }); },
+      (data) => { if (alive.current && t === token.current) { rememberCached("runs", "list", data); setList({ state: "ok", data }); } },
       () => { if (alive.current && t === token.current) setList((s) => (s.state === "ok" ? s : { state: "failed" })); },
     );
   }, []);
@@ -97,7 +98,7 @@ function ResearchFor() {
       {data && (
         <div className="rs-cols">
           <div className="rs-list" data-testid="runs-list">
-            <KeptBox kept={kept} label="Find a run" placeholder="Find a run" testid="runs-kept" inputTestid="runs-find" />
+            <KeptField kept={kept} ariaLabel="Find a run" placeholder="Find a run" className="kq-field-runs" testid="runs-find" />
             <Counters counts={data.counts} filter={filter} onFilter={setFilter} />
             <div className="seg rs-by" role="group" aria-label="Group runs by">
               {(["date", "document", "topic"] as GroupBy[]).map((g) => (

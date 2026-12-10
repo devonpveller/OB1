@@ -99,6 +99,18 @@ function cacheResult(key: string, v: unknown) {
   while (resultCache.size > RESULT_CAP) resultCache.delete(resultCache.keys().next().value as string);
 }
 
+// The list a box narrows (Documents, Podcasts, Find a run): the screen's own list read is the box's "results" for a locally narrowed box. It is kept in the same
+// in-memory cache (per box + slot), so reopening the screen shows the kept query AND the last list at once, then the screen reads it again in the background.
+// MEMORY ONLY: dropped by resetKept() (a person change, sign-out, a screen's subject guard), never stored in the browser or on the server.
+export function peekCached<T>(box: KeptBox, what: string): T | undefined {
+  fresh();
+  return resultCache.get(resultKey(box, currentSlot(), "\u0002" + what)) as T | undefined;
+}
+export function rememberCached(box: KeptBox, what: string, v: unknown): void {
+  fresh();
+  cacheResult(resultKey(box, currentSlot(), "\u0002" + what), v);
+}
+
 // Forget everything held for the person on this page (nothing is written): the person changed, or signed out.
 export function resetKept(announce = true) {
   gen++;
@@ -118,6 +130,17 @@ export function syncKeptSubject(next: string | null | undefined): void {
   if (!next) return;
   if (knownSubject !== null && knownSubject !== next) resetKept(false);
   knownSubject = next;
+}
+// ACT-AS (fix round 1, Case 11): while an admin acts as a person, that person's kept queries are neither read nor written (the server withholds them and
+// refuses writes; this is the app's side, so no box ever starts from, replays or writes a kept query - a replay would put the text into the request
+// line the identity seam logs to admin_audit.route). The shell sets it from /workbench/auth/me; a 403 from a kept write sets it too. It is NOT cleared by a
+// reset: the next /auth/me answer decides, and until then the safe state (nothing kept) stands.
+let actAs = false;
+export const isKeptActAs = (): boolean => actAs;
+export function setKeptActAs(v: boolean): void {
+  if (v === actAs) return;
+  actAs = v;
+  if (v) resetKept(); // anything already read for the page is dropped
 }
 // the epoch moved without a reset reaching us (a test, a late import): never serve a copy of a previous epoch
 function fresh() {
@@ -140,6 +163,11 @@ export const currentSlot = (): string => {
 interface SettingOut { key: string; value: unknown; version: number }
 export function loadKept(): Promise<void> {
   fresh();
+  if (actAs) {
+    for (const box of KEPT_BOXES) { const d = dataOf(box); d.slots = {}; d.version = 0; d.loaded = true; }
+    emit();
+    return Promise.resolve();
+  }
   if (loading) return loading;
   const my = gen;
   const p = (async () => {
@@ -185,6 +213,7 @@ function wire(d: BoxData, keep: string): { slots: Record<string, KeptSlot> } {
 // One queued, versioned write per box. A write of a previous epoch never runs. A refused-as-stale write reads the server's copy, lays this
 // page's slot over it and writes once more.
 function push(box: KeptBox, slot: string): Promise<boolean> {
+  if (actAs) return Promise.resolve(false); // never written under act-as
   const my = gen;
   const d = dataOf(box);
   d.pending++;
@@ -213,7 +242,8 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
         }
       }
       return false;
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) actAs = true; // the server refuses kept writes while acting as someone: stop writing
       return false; // not saved: the page still shows it, the next change writes again
     } finally {
       d.pending--;
