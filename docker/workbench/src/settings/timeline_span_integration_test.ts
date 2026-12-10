@@ -62,7 +62,7 @@ const GOOD = ["this_week", "this_month", "this_week;hidden", "custom:2026-10-10.
 const BAD = [
   "custom:2026-12-04..2026-10-10", "last_year", "all", "", "this_week;shown", "THIS_WEEK", " this_week", "custom:2026-02-31..2026-03-04",
   "custom:2026-13-01..2026-13-02", "custom:1999-12-31..2026-01-01", "custom:2026-01-01..2101-01-01", "custom:2026-1-1..2026-1-2", "custom:2026-10-10",
-  "custom:2026-10-10..2026-12-04;hidden;hidden", "this_week\u0000", "x".repeat(65), "x".repeat(5000), 42, true, null, ["this_week"], { preset: "this_week" },
+  "custom:2026-10-10..2026-12-04;hidden;hidden", "x".repeat(65), "x".repeat(5000), 42, true, null, ["this_week"], { preset: "this_week" },
 ];
 
 t("T1: the catalog - one key, user tier, string, section ui, tag only_you, editable, default this_week; the app's own state, so no email-style extras", async () => {
@@ -97,6 +97,9 @@ t("T3: a refused span is a clean 400, says which rule, and stores nothing", asyn
       assert((msg.includes(K) || v === null || typeof v === "object") && msg.length < 400, `a short message that names the key: ${msg.slice(0, 200)}`);
       assert(!/stack|at file:|deno|SELECT|INSERT/i.test(msg), `no internals in: ${msg.slice(0, 200)}`);
     }
+    const nul = await put(A, "this_week" + String.fromCharCode(0)); // a NUL cannot be stored in text: refused before it reaches the span rule
+    assertEquals(nul.status, 400, nul.text);
+    assert(String(nul.json.error ?? "").length < 200, "a short, clean message for a NUL character");
     assertEquals((await stored(`ts-a-${RUN}`)).length, 0, "nothing was stored by a refused write");
     const rev = await put(A, "custom:2026-12-04..2026-10-10");
     assert(/starts on or before|real calendar|this_week/.test(rev.text), `the reason is in words: ${rev.text}`);

@@ -274,7 +274,7 @@ try {
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-timeline-span.sql
     Check ($script:rc -eq 0) 'init-timeline-span.sql re-run on a migrated database: no error'
     Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
-    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('ts-rv-$rand', 'library.timeline_span', '"this_month"')"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('ts-rv-$rand', 'library.timeline_span', to_jsonb('this_month'::text))"
     Check ($script:rc -eq 0) 'a stored span (this_month for a scratch owner) is inserted'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-timeline-span.sql
     Check ($script:rc -eq 0) 'revert-timeline-span.sql applied'
