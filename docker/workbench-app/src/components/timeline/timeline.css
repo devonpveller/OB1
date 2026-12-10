@@ -1,0 +1,55 @@
+/* The Library time strip (rwr-lib-timeline). Every rule is under .tl (test/timeline-css-scope.test.ts); colour only through the tokens
+   the app tests for contrast. The strip is about 50 px high with no card around it. Nothing may be wider than main at 400 px: the
+   three columns (what it measures, the bars, the controls) wrap into rows, the segmented control and the chips wrap, text breaks. */
+.tl { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 14px; min-width: 0; max-width: 100%; position: relative; }
+.tl .tl-what { flex: 0 1 150px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+.tl .tl-what strong { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.tl .tl-what .meta { font-size: 11px; }
+.tl .tl-mid { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.tl .tl-bars { position: relative; height: 28px; touch-action: none; cursor: crosshair; user-select: none; min-width: 0; }
+.tl .tl-bars:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tl .tl-cols { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: flex-end; gap: 1px; pointer-events: none; }
+.tl .tl-col { flex: 1 1 0; min-width: 0; background: var(--accent); border-radius: 1px 1px 0 0; }
+.tl .tl-col[data-in="false"] { background: var(--line-strong); }
+.tl .tl-col[data-empty="true"] { opacity: 0.5; }
+.tl .tl-band { position: absolute; top: -2px; bottom: -2px; background: var(--accent-soft); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); box-sizing: border-box; opacity: 0.85; pointer-events: none; }
+.tl .tl-handle { position: absolute; top: 8px; width: 8px; height: 14px; background: var(--accent); border-radius: 3px; pointer-events: auto; cursor: ew-resize; }
+.tl .tl-handle[data-handle="left"] { left: -6px; }
+.tl .tl-handle[data-handle="right"] { right: -6px; }
+.tl .tl-x { position: absolute; right: 3px; top: 0; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-strong); color: var(--on-accent); font-size: 11px; line-height: 1; cursor: pointer; pointer-events: auto; }
+.tl .tl-now { position: absolute; right: 0; top: -2px; bottom: -2px; width: 2px; background: var(--fg); pointer-events: none; }
+.tl .tl-tip { position: absolute; top: -26px; transform: translateX(-50%); background: var(--fg); color: var(--bg); font-size: 11px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; z-index: 5; max-width: 100vw; }
+.tl .tl-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); font-family: var(--font-mono); height: 14px; gap: 6px; }
+.tl .tl-side { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; position: relative; }
+.tl .tl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.tl .tl-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); overflow: hidden; min-width: 0; max-width: 100%; }
+.tl .tl-seg button { height: 30px; padding: 0 14px; border: 0; border-right: 1px solid var(--line); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; background: var(--panel); color: var(--fg-2); min-width: 0; }
+.tl .tl-seg button[aria-checked="true"] { background: var(--fg); color: var(--bg); }
+.tl .tl-seg button:focus-visible, .tl .tl-btn:focus-visible, .tl .tl-link:focus-visible, .tl .tl-cell:focus-visible, .tl .tl-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tl .tl-btn { height: 30px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 500; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); color: var(--fg); cursor: pointer; max-width: 100%; }
+.tl .tl-btn.sm { height: 26px; font-size: 12px; padding: 0 10px; }
+.tl .tl-btn.pri { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.tl .tl-hide { margin-left: auto; }
+.tl .tl-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 18px; font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.tl .tl-filter { display: inline-flex; align-items: center; height: 22px; padding: 0 2px 0 10px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; max-width: 100%; }
+.tl .tl-filter button { border: 0; background: transparent; font: inherit; cursor: pointer; color: inherit; width: 20px; height: 20px; border-radius: 50%; }
+.tl .tl-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--accent-strong); text-decoration: underline; cursor: pointer; }
+.tl .tl-err { margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.tl .tl-details { margin: 0; font-size: 12px; color: var(--fg-2); background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
+.tl .tl-cal { position: absolute; right: 0; top: 36px; z-index: 30; width: 300px; max-width: 100%; box-sizing: border-box; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 28px var(--scrim); padding: 12px; display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.tl .tl-fields { display: flex; gap: 8px; }
+.tl .tl-field { flex: 1 1 0; min-width: 0; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+.tl .tl-field .meta { display: block; font-size: 11px; }
+.tl .tl-field strong { font-weight: 600; }
+.tl .tl-month { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.tl .tl-month strong { font-size: 13px; font-weight: 600; }
+.tl .tl-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; font-size: 11px; color: var(--muted); }
+.tl .tl-cell { height: 32px; min-width: 0; border: 0; border-radius: 6px; font: inherit; font-size: 12px; background: transparent; color: var(--fg); cursor: pointer; padding: 0; }
+.tl .tl-cell[data-edge="true"] { background: var(--accent); color: var(--on-accent); }
+.tl .tl-cell[data-mid="true"] { background: var(--accent-soft); }
+.tl .tl-cell:disabled { opacity: 0.45; cursor: default; }
+.tl .tl-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl .tl-quick .meta { width: 100%; font-size: 11px; }
+.tl .tl-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
+.tl .tl-foot .meta { font-size: 11px; margin-right: auto; }
+.tl .tl-chip-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; width: 100%; }

@@ -22,6 +22,10 @@ import {
 } from "../../lib/state";
 import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type CloseScope } from "../../lib/recent";
 import { PrivateTab } from "./PrivateTab";
+import { TimeStrip } from "../../components/timeline/TimeStrip";
+import { useRememberedSpan } from "../../lib/timeline-span";
+import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
+import { axisOf, dayOfInstant, inRange, todayNum, type Range } from "../../lib/timeline";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
 import {
@@ -41,6 +45,16 @@ const TABS: { id: TabId; path: string; label: string; phase: number; will: strin
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
   { id: "private", path: "/library/private", label: "Only me", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them." },
 ];
+
+// What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover and For my document wire
+// to the strip as they land (their join dates are another item's read): until then the strip says it has no dates for them.
+const TIME_MEANING: Record<TabId, { meaning: string; verb: string }> = {
+  discover: { meaning: "When it joined", verb: "Joined" },
+  fordoc: { meaning: "When it joined", verb: "Joined" },
+  saved: { meaning: "When you saved it", verb: "Saved" },
+  insights: { meaning: "Attention in this period", verb: "Attention" },
+  private: { meaning: "", verb: "" },
+};
 
 // `section` / `quote` are what a cite from the source screen carries (the part cited); `from` says where the cite was gathered
 type Item = { kind: "source" | "claim"; id: string; section?: string; quote?: string; from?: string };
@@ -108,6 +122,10 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const checked = useSourceStates(sourceIds, loaded);
   const stateFor = (x: { kind: string; id: string }): ChipState => stateOf(x, checked.map, checked.failed);
 
+  // the time strip (rwr-lib-timeline): one remembered span for every tab, the selected range, and each tab's feed of per-day counts
+  const spanStore = useRememberedSpan(subject !== null);
+  const [range, setRange] = useState<Range | null>(null);
+  const [savedDates, setSavedDates] = useState<string[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -154,6 +172,16 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemKey, loaded, itemSettled]);
+
+  const showStrip = !openItem && item !== "bad" && tab.id !== "private";
+  const stripAxis = axisOf(spanStore.remembered.span, todayNum());
+  const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights");
+  const feed: FeedView = useMemo(() => (
+    tab.id === "saved" ? (savedDates ? feedOfInstants(savedDates, ITEMS) : loadingFeed())
+      : tab.id === "insights" ? insightsFeed
+        : noFeed(`${tab.label} does not report when things joined yet, so there is nothing to draw. It will use this strip when it does.`)
+  ), [tab.id, tab.label, savedDates, insightsFeed]);
+  const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : 0;
 
   const lockedCount = recent.filter((r) => r.locked).length;
   const unlockedCount = recent.length - lockedCount;
@@ -276,6 +304,11 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
           )}
         </ul>
       </nav>
+
+      {/* ── the time strip: above every list of the four tabs (R1), under the tabs ── */}
+      {showStrip && (
+        <TimeStrip meaning={TIME_MEANING[tab.id].meaning} verb={TIME_MEANING[tab.id].verb} feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime} />
+      )}
 
       {/* ── Recently viewed: on every tab ── */}
       <section className="strip card" aria-labelledby="h-strip" data-testid="strip" data-ready={loaded ? "true" : "false"}>
@@ -405,7 +438,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
           })()}
         </section>
       )}
-      {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} />}
+      {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} range={range} onDates={setSavedDates} />}
       {!openItem && item !== "bad" && tab.id === "private" && (subject
         ? <PrivateTab key={subject} />
         : whoAnswered

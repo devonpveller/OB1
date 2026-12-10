@@ -3,6 +3,8 @@ import type { createFake } from "./docs-fake.mjs";
 export const KINDS: string[];
 export const UI_KEYS: string[];
 export const START_SCREENS: string[];
+export const SPAN_KEY: string;
+export function spanProblem(value: unknown): string | null;
 export const MAX_PER_DOCUMENT: number;
 export const SRC: (n: number) => string;
 export const SRC_HIDDEN: string;
@@ -37,6 +39,7 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   setUrl(id: string, url: string): void;
   placedRecords(): { id: string; source_id: string; pinned_revision: number; scope: string; holder: string; selectors: { quote?: { exact: string; prefix: string; suffix: string }; position?: { start: number; end: number } } }[];
   pendingRows(): PendingRow[];
+  setNoSpanKey(v: boolean): void;
   account(person: string): Record<string, { value: unknown; version: number }>;
   plantAccount(person: string, key: string, value: unknown): void;
   privateClaimOwner(id: string): string | null;
