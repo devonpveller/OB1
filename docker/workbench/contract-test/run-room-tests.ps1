@@ -258,6 +258,13 @@ try {
   Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the group role the workbench login is a member of'
   . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbr = Use-ObWorkbenchRole $appPw
   Check ($wbr.role -eq 'ob_workbench') "the workbench logs in as $($wbr.role) (the production shape, slot 480)"
+  # rw-v8-chores fix round 1: the grant slots that give EXECUTE to ob_app_memory only if it exists ran at initdb, before the role - re-run each
+  # one the chain mounted (idempotent, as production does after the role), as run-sessions-tests.ps1 does; otherwise the ideas hand-back door answers 42501
+  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas|run-owner|handback-result|data-export)\.sql$' })) {
+    $null = Dk cp (Join-Path $stage $m[1]) "${db}:/tmp/$($m[1])"
+    $null = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f "/tmp/$($m[1])"
+    Check ($script:rc -eq 0) "$($m[1]) re-run after ob_app_memory exists (its grants)"
+  }
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${db}:/tmp/fixtures.sql"
   # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the LAB switches 470's guards off
   # around this load only and on again right after (the migration has no escape hatch)
