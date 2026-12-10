@@ -2,7 +2,7 @@
 // and public.sources hold no per-user rows (a user's own report is filed in research_private_reports, a held source
 // in held_sources, and neither is read here). No caller identity is used or needed.
 import type { Db } from "../db.ts";
-import { claimNotPrivate } from "./private_claims.ts";
+import { claimIdVisibleTo, claimNotPrivate, claimVisibleTo } from "./private_claims.ts";
 
 // D1: a claim filed from a hidden (suppressed / cut-loose) synthesis goes with it - the library never shows it, so no total counts it
 export const notHiddenSynthesis = (alias: string) =>
@@ -82,35 +82,53 @@ export async function activeSourceIds(db: Db, ids: string[]): Promise<Set<string
   return new Set(r.map((x) => x.id));
 }
 
-export interface NewSince { new_sources: number | null; new_claims: number | null; contested_claims: number | null }
+export interface NewSince {
+  new_sources: number | null; new_claims: number | null; contested_claims: number | null; merged_claims: number | null; updated_sources: number | null;
+}
+const ACTIVE = (a: string) => `public.source_lifecycle_state(${a}.retraction_committed_at, ${a}.unlinked_at) = 'active'`;
 
-// rwr-ins-api-a: what is new in the shared library around ONE thing since the caller last touched it (counts only, no text, no id).
-// Only called for a source the caller may open (activeSourceIds) or a claim visible to everyone; anything else answers null.
-// source: the claims grounded on it that arrived after `since`, how many of those or older ones gained a contradicting edge after,
-//         and how many OTHER sources gained an edge to its claims after.
-export async function newSinceSource(db: Db, sourceId: string, since: string): Promise<NewSince | null> {
-  const r = await db.query<{ nc: number; cc: number; ns: number; n: number }>(
-    `SELECT count(DISTINCT c.id) FILTER (WHERE own.created_at > $2::timestamptz)::int AS nc,
-            count(DISTINCT c.id) FILTER (WHERE EXISTS (SELECT 1 FROM public.claim_sources x WHERE x.claim_id = c.id AND x.edge_type = 'contradicts' AND x.created_at > $2::timestamptz))::int AS cc,
-            count(DISTINCT o.source_id) FILTER (WHERE o.source_id <> $1::uuid AND o.created_at > $2::timestamptz)::int AS ns,
-            count(DISTINCT c.id)::int AS n
-       FROM public.claim_sources own JOIN public.claims c ON c.id = own.claim_id
-       LEFT JOIN public.claim_sources o ON o.claim_id = c.id
-      WHERE own.source_id = $1::uuid AND ${claimNotPrivate("c")}`,
-    [sourceId, since],
+// rwr-ins-api-a: is this claim the library's to show THIS caller (shared, or the caller's own private one; not a hidden synthesis's)?
+export async function claimShownTo(db: Db, claimId: string, owner: string): Promise<boolean> {
+  const r = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM public.claims c WHERE c.id = $1::uuid AND ${claimVisibleTo("c", "$2")} AND ${notHiddenSynthesis("c")}) AS ok`, [claimId, owner],
   );
-  return r[0] ? { new_claims: r[0].nc, contested_claims: r[0].cc, new_sources: r[0].ns } : null;
+  return r[0]?.ok === true;
 }
 
-// claim: new sources that grounded it after `since`, and contradicting edges after; null when the claim is not the library's to show.
-export async function newSinceClaim(db: Db, claimId: string, since: string): Promise<NewSince | null> {
-  const r = await db.query<{ ns: number; cc: number }>(
-    `SELECT count(DISTINCT e.source_id) FILTER (WHERE e.edge_type IN ('states', 'corroborates') AND e.created_at > $2::timestamptz)::int AS ns,
-            count(*) FILTER (WHERE e.edge_type = 'contradicts' AND e.created_at > $2::timestamptz)::int AS cc
-       FROM public.claims c LEFT JOIN public.claim_sources e ON e.claim_id = c.id
-      WHERE c.id = $1::uuid AND ${claimNotPrivate("c")} AND ${notHiddenSynthesis("c")}
-      GROUP BY c.id`,
-    [claimId, since],
+// rwr-ins-api-a: what is new in the library around a SCOPE (some sources and some claims) since `since`, as counts. The scope is whatever the
+// caller's own topic resolves to: a source, a claim, a document's links, a run's synthesis and claims. EVERY row counted is one the caller may
+// see (the claims ledger's rule): a claim through claimVisibleTo(caller) and not a hidden synthesis's; a contradicting or grounding edge only when
+// the claim it comes from is visible too (claimIdVisibleTo) and its source is an active shared one. Another person's private claim, held or
+// hidden source never moves a count. No text and no id leaves this function.
+//   new_sources      other sources that were appended to the scope's claims (states / corroborates edges) after `since`
+//   new_claims       claims created after `since` that rest on the scope's sources (null when the scope has no source)
+//   contested_claims scope claims that gained a contradicting edge after `since`
+//   merged_claims    scope claims that already existed at `since` and had sources appended after: the same claim, grown, not changed
+//   updated_sources  sources of the scope (or grounding its claims) that the library holds a newer version of since (source_revisions)
+export async function newSinceScope(db: Db, owner: string, scope: { sourceIds: string[]; claimIds: string[] }, since: string): Promise<NewSince> {
+  const r = await db.query<{ ns: number; nc: number; cc: number; mc: number; us: number }>(
+    `WITH sc AS (
+       SELECT c.id, c.created_at, c.synthesis_id FROM public.claims c
+        WHERE (c.id = ANY($2::uuid[]) OR c.synthesis_id = ANY($1::uuid[])
+               OR EXISTS (SELECT 1 FROM public.claim_sources g WHERE g.claim_id = c.id AND g.source_id = ANY($1::uuid[]) AND g.edge_type IN ('states', 'corroborates')))
+          AND ${claimVisibleTo("c", "$4")}
+     ), ed AS (
+       SELECT e.claim_id, e.source_id, e.edge_type, sc.created_at AS claim_at
+         FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id
+        WHERE e.created_at > $3::timestamptz
+          AND (e.parent_claim_id IS NULL OR ${claimIdVisibleTo("e.parent_claim_id", "$4")})
+          AND (e.source_id IS NULL OR EXISTS (SELECT 1 FROM public.sources s WHERE s.id = e.source_id AND ${ACTIVE("s")}))
+     )
+     SELECT (SELECT count(DISTINCT ed.source_id) FROM ed WHERE ed.edge_type IN ('states', 'corroborates') AND ed.source_id IS NOT NULL AND ed.source_id <> ALL($1::uuid[]))::int AS ns,
+            (SELECT count(*) FROM sc WHERE sc.created_at > $3::timestamptz AND (sc.synthesis_id = ANY($1::uuid[])
+                OR EXISTS (SELECT 1 FROM public.claim_sources g WHERE g.claim_id = sc.id AND g.source_id = ANY($1::uuid[]) AND g.edge_type IN ('states', 'corroborates'))))::int AS nc,
+            (SELECT count(DISTINCT ed.claim_id) FROM ed WHERE ed.edge_type = 'contradicts')::int AS cc,
+            (SELECT count(DISTINCT ed.claim_id) FROM ed WHERE ed.edge_type IN ('states', 'corroborates') AND ed.source_id IS NOT NULL AND ed.claim_at <= $3::timestamptz)::int AS mc,
+            (SELECT count(DISTINCT rv.source_id) FROM public.source_revisions rv JOIN public.sources s ON s.id = rv.source_id
+              WHERE rv.revision > 1 AND rv.edited_at > $3::timestamptz AND ${ACTIVE("s")}
+                AND (rv.source_id = ANY($1::uuid[]) OR rv.source_id IN (SELECT g.source_id FROM public.claim_sources g JOIN sc ON sc.id = g.claim_id WHERE g.source_id IS NOT NULL AND g.edge_type IN ('states', 'corroborates'))))::int AS us`,
+    [scope.sourceIds, scope.claimIds, since, owner],
   );
-  return r[0] ? { new_sources: r[0].ns, new_claims: null, contested_claims: r[0].cc } : null;
+  const x = r[0];
+  return { new_sources: x?.ns ?? 0, new_claims: scope.sourceIds.length ? (x?.nc ?? 0) : null, contested_claims: x?.cc ?? 0, merged_claims: x?.mc ?? 0, updated_sources: x?.us ?? 0 };
 }

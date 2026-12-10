@@ -13,7 +13,7 @@ import type { Identity } from "../../middleware/identity.ts";
 import { aggregate, type BucketCounts, driftingTopics, DAY_MS, gridPoints, isoDay, kindOfTopic, parseDay, pointsOf, rankTopics, type TopicAgg, type Trend, trendOf, weekStarts, windowsFor } from "../logic/insights.ts";
 import * as at from "./attention.ts";
 import { ownRun, listRuns } from "./research_runs.ts";
-import { activeSourceIds, libraryTotals, type NewSince, newSinceClaim, newSinceSource } from "./library.ts";
+import { activeSourceIds, claimShownTo, libraryTotals, type NewSince, newSinceScope } from "./library.ts";
 import { BadRequest } from "../logic/scope.ts";
 
 export const MAX_INTERESTS = 50;
@@ -98,31 +98,54 @@ export async function resolvePlaces(db: Db, who: Identity, topics: string[]): Pr
   return out;
 }
 
-// "What is new since" the caller last touched a topic: opaque counts only, from the shared library, for the kinds that map to it.
-//   source:  claims grounded on it since, contested ones, other sources that joined its claims   (only a source the caller may open)
-//   claim:   sources that grounded it since, contradicting edges since                           (only a claim the library shows)
-//   idea:    sources the caller added to their own idea since                                    (only the caller's own idea)
-//   others:  doc, run, scope and unknown references have no library mapping: available false, reason named.
-export interface NewSinceAnswer { available: boolean; reason: string | null; new_sources: number | null; new_claims: number | null; contested_claims: number | null }
-const NA = (reason: string): NewSinceAnswer => ({ available: false, reason, new_sources: null, new_claims: null, contested_claims: null });
-const OK = (n: NewSince): NewSinceAnswer => ({ available: true, reason: null, ...n });
+// "What is new since" the caller last touched a topic: opaque counts only, from the shared library (repo/library.ts newSinceScope).
+//   source:  the source itself                          (only a source the caller may open)
+//   claim:   the claim itself                           (only a claim the library shows this caller)
+//   doc:     the sources and claims the document links  (only the caller's own document; its outbound_links)
+//   run:     the run's filed synthesis and its claims   (only the caller's own run)
+//   idea:    sources the caller added to their own idea since (updated_sources: not recorded for held sources)
+//   scope:   a search scope is a filter, not a library row (SearchOverlay.tsx tracks it): no link, so no_library_mapping
+// A thing the caller cannot open, and an id that does not exist, answer the same: not_openable (no oracle).
+export interface NewSinceAnswer {
+  available: boolean; reason: string | null; new_sources: number | null; new_claims: number | null; contested_claims: number | null;
+  merged_claims: number | null; updated_sources: number | null; updated_sources_reason: string | null;
+}
+const NONE = { new_sources: null, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null, updated_sources_reason: null };
+const NA = (reason: string): NewSinceAnswer => ({ available: false, reason, ...NONE });
+const OK = (n: NewSince, updatedReason: string | null = null): NewSinceAnswer => ({ available: true, reason: null, ...n, updated_sources_reason: updatedReason });
+
+async function docLinks(db: Db, who: Identity, docId: string) {
+  const r = await db.query<{ kind: string; id: string }>(
+    `SELECT lk ->> 'kind' AS kind, lk ->> 'id' AS id FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk WHERE l.id = $1::uuid AND l.owner_sub = $2`, [docId, who.sub],
+  );
+  const pick = (k: string) => [...new Set(r.filter((x) => x.kind === k && UUID.test(x.id ?? "")).map((x) => x.id.toLowerCase()))];
+  return { sourceIds: pick("source"), claimIds: pick("claim") };
+}
+async function runSyntheses(db: Db, runId: string) {
+  const r = await db.query<{ id: string }>(
+    `SELECT DISTINCT e.payload ->> 'synthesis_id' AS id FROM public.research_job_events e WHERE e.type = 'filed' AND e.root_job_id = $1::uuid`, [runId],
+  );
+  return { sourceIds: r.map((x) => x.id).filter((x) => UUID.test(x ?? "")), claimIds: [] as string[] };
+}
 
 export async function newSince(db: Db, who: Identity, topic: string, place: Place | null, since: string | null): Promise<NewSinceAnswer> {
   const k = kindOfTopic(topic);
   const id = topic.slice(k.length + 1);
   if (since === null) return NA("no_last_action");
-  if (k === "source" || k === "idea") {
-    if (!place) return NA("not_openable"); // a thing the caller may not open has nothing said about it
-    if (k === "source") { const r = await newSinceSource(db, place.id, since); return r ? OK(r) : NA("not_openable"); }
+  if (k === "scope") return NA("no_library_mapping");
+  if (k === "claim") {
+    if (!UUID.test(id) || !(await claimShownTo(db, id, who.sub))) return NA("not_openable");
+    return OK(await newSinceScope(db, who.sub, { sourceIds: [], claimIds: [id] }, since));
+  }
+  if (k === "source" || k === "idea" || k === "doc" || k === "run") {
+    if (!place) return NA("not_openable"); // a thing the caller may not open, or that is not there: nothing said, the same words
+    if (k === "source") return OK(await newSinceScope(db, who.sub, { sourceIds: [place.id], claimIds: [] }, since));
+    if (k === "doc") return OK(await newSinceScope(db, who.sub, await docLinks(db, who, place.id), since));
+    if (k === "run") return OK(await newSinceScope(db, who.sub, await runSyntheses(db, place.id), since));
     const n = Number((await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM public.refinery_user_sources rus JOIN public.ideas i ON i.id = rus.refinery_id
         WHERE rus.refinery_id = $1::uuid AND i.owner_sub = $2 AND rus.added_at > $3::timestamptz`, [place.id, who.sub, since]))[0]?.n ?? 0);
-    return OK({ new_sources: n, new_claims: null, contested_claims: null });
-  }
-  if (k === "claim") {
-    if (!UUID.test(id)) return NA("not_openable");
-    const r = await newSinceClaim(db, id, since);
-    return r ? OK(r) : NA("not_openable");
+    return OK({ new_sources: n, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null }, "not_recorded");
   }
   return NA("no_library_mapping");
 }

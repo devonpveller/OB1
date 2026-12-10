@@ -207,20 +207,38 @@ Deno.test("I12: a day outside 2000-01-01..2099-12-31 is a 400 before any SQL, on
   assertEquals(windowsFor("2099-12-31", "2099-12-31").range, { from: "2099-12-31", to: "2099-12-31" });
 });
 
-Deno.test("I13: new_since: source/claim/idea map to the library, doc/run/scope/unknown say not available with a reason; nothing for what the caller cannot open", async () => {
+Deno.test("I13: new_since: source/claim/idea/doc/run map to the library; scope and unknown say no mapping; anything the caller cannot open, or that is not there, says the same not_openable", async () => {
   const id = D(1);
   const { db, log } = recorder();
   const since = "2026-11-02T00:00:00.000Z";
-  for (const t of [`doc:${id}`, `run:${id}`, `scope:x`, "weird"]) assertEquals(await newSince(db, A, t, null, since), { available: false, reason: "no_library_mapping", new_sources: null, new_claims: null, contested_claims: null }, t);
-  assertEquals((await newSince(db, A, `source:${id}`, null, since)).reason, "not_openable");
-  assertEquals((await newSince(db, A, `idea:${id}`, null, since)).reason, "not_openable");
+  const none = { new_sources: null, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null, updated_sources_reason: null };
+  for (const t of ["scope:x", "weird"]) assertEquals(await newSince(db, A, t, null, since), { available: false, reason: "no_library_mapping", ...none }, t);
+  for (const t of [`source:${id}`, `idea:${id}`, `doc:${id}`, `run:${id}`, `source:${D(7)}`, `doc:nope`, `claim:nope`]) assertEquals(await newSince(db, A, t, null, since), { available: false, reason: "not_openable", ...none }, t);
   assertEquals((await newSince(db, A, `idea:${id}`, { kind: "idea", id }, null)).reason, "no_last_action");
   assertEquals(log.length, 0, "no SQL ran for any of those");
   const idea = await newSince(db, A, `idea:${id}`, { kind: "idea", id }, since);
-  assertEquals([idea.available, idea.new_sources, idea.new_claims], [true, 0, null]);
+  assertEquals([idea.available, idea.new_sources, idea.new_claims, idea.updated_sources, idea.updated_sources_reason], [true, 0, null, null, "not_recorded"]);
   const q = log.find((l) => /refinery_user_sources/.test(l.sql))!;
   assert(/i\.owner_sub = \$2/.test(q.sql) && q.args[1] === "user-a", q.sql);
-  const c = await newSince(db, A, `claim:${id}`, null, since);
-  assertEquals(c.available, false, "a claim the library does not show");
-  assert(log.some((l) => /claimNotPrivate|research_private_report_claims/.test(l.sql)), "the private-report marker test is in the claim read");
+  assertEquals((await newSince(db, A, `claim:${id}`, null, since)).reason, "not_openable", "a claim the library does not show this caller");
+  const doc = await newSince(db, A, `doc:${id}`, { kind: "doc", id }, since);
+  assertEquals(doc.available, true);
+  const dq = log.find((l) => /outbound_links/.test(l.sql))!;
+  assert(/l\.owner_sub = \$2/.test(dq.sql) && dq.args[1] === "user-a", "the document's links are read for its owner only");
+  const run = await newSince(db, A, `run:${id}`, { kind: "run", id }, since);
+  assertEquals(run.available, true);
+});
+
+Deno.test("I14: every new-since count goes through the claims ledger's visibility rule for the caller: claimVisibleTo on the claims, claimIdVisibleTo on contradicting and grounding edges, active sources, hidden synthesis out", async () => {
+  const src = await Deno.readTextFile(new URL("./repo/library.ts", import.meta.url));
+  const fn = src.slice(src.indexOf("export async function newSinceScope"));
+  assert(/claimVisibleTo\("c", "\$4"\)/.test(fn), "the scope's claims are visible to the caller");
+  assert(/claimIdVisibleTo\("e\.parent_claim_id", "\$4"\)/.test(fn), "an edge from another claim counts only when that claim is visible to the caller");
+  assert(/notHiddenSynthesis\("c"\)/.test(fn), "a hidden synthesis's claims are out");
+  assert(/source_lifecycle_state/.test(fn.replace(/\$\{ACTIVE\("s"\)\}/g, "source_lifecycle_state")) || /ACTIVE\("s"\)/.test(fn), "grounding sources are active ones");
+  const { db, log } = recorder();
+  await newSince(db, B, `doc:${D(1)}`, { kind: "doc", id: D(1) }, "2026-11-02T00:00:00.000Z");
+  const q = log.find((l) => /WITH sc AS/.test(l.sql));
+  assert(q, "the scope count ran");
+  assertEquals(q!.args[3], "user-b", "for the caller");
 });

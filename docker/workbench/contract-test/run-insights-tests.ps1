@@ -188,7 +188,7 @@ try {
   Write-Host '[5a] the item''s integration test (N1-N12: two identities, pause, range, owner filters), one run'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_integration_test.ts') 'integration-N1-N12'
   $s = Sum $c
-  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 15) "insights_integration_test.ts ($($s.Value))"
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 16) "insights_integration_test.ts ($($s.Value))"
 
   Write-Host '[5b] the attention suites are still green (T1-T10 and the probes P1-P9)'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/attention_integration_test.ts', 'src/contracts/attention_isolation_test.ts') 'attention-suites'

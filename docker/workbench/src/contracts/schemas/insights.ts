@@ -52,10 +52,13 @@ export const Place = z.object({
 }).openapi("Place");
 export const NewSince = z.object({
   available: z.boolean().openapi({ description: "false = there is no library mapping for this kind of topic, or nothing the caller may open; nothing below is a zero" }),
-  reason: z.string().nullable().openapi({ example: "no_library_mapping", description: "why it is not available: no_library_mapping (doc, run, scope or unknown), not_openable, no_last_action" }),
+  reason: z.string().nullable().openapi({ example: "no_library_mapping", description: "why it is not available: no_library_mapping (scope or unknown kinds), not_openable (not the caller's to open, or not there: the same words), no_last_action" }),
   new_sources: z.number().int().nullable().openapi({ description: "sources that joined since the caller's last action; null = not applicable to this kind" }),
   new_claims: z.number().int().nullable().openapi({ description: "claims grounded on a source since; null = not applicable to this kind" }),
   contested_claims: z.number().int().nullable().openapi({ description: "claims that gained a contradicting edge since; null = not applicable to this kind" }),
+  merged_claims: z.number().int().nullable().openapi({ description: "claims that already existed and had sources appended since (the same claim, grown, not changed); null = not applicable" }),
+  updated_sources: z.number().int().nullable().openapi({ description: "sources the library holds a newer version of since; null = not recorded for this kind (see updated_sources_reason)" }),
+  updated_sources_reason: z.string().nullable().openapi({ example: "not_recorded", description: "why updated_sources is null: not_recorded (held sources keep no versions)" }),
 }).openapi("NewSince");
 export const DriftingRow = z.object({
   topic: topic("idea:3f2a6c1e-0000-4000-8000-000000000001"), kind: z.string(), points: z.number(), prior_points: z.number(), trend: InsightTrend,
@@ -94,7 +97,7 @@ export const INX = {
     state: "on", learning: true, range: null, compared_with: { from: "2026-10-14", to: "2026-11-10" },
     drifting: [{ topic: "idea:3f2a6c1e-0000-4000-8000-000000000001", kind: "idea", points: 1, prior_points: 6, trend: { direction: "down", prior_points: 6 },
       last: { action: "open", at: "2026-11-02T09:00:00.000Z", days_ago: 37 }, place: { kind: "idea", id: "3f2a6c1e-0000-4000-8000-000000000001" },
-      new_since: { available: true, reason: null, new_sources: 2, new_claims: null, contested_claims: null } }],
+      new_since: { available: true, reason: null, new_sources: 2, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null, updated_sources_reason: "not_recorded" } }],
   },
   days: { state: "on", learning: true, range: { from: "2026-12-03", to: "2026-12-09" }, days: [{ day: "2026-12-08", points: 5.5, events: 6 }] },
   library: { mine: { documents: 3, ideas: 2, runs: 5, reading_unread: 4, favourites: 3 }, shared: { sources: 120, claims: 640, claims_on_one_source: 18 } },

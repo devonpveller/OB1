@@ -11230,7 +11230,7 @@
             "type": "string",
             "nullable": true,
             "example": "no_library_mapping",
-            "description": "why it is not available: no_library_mapping (doc, run, scope or unknown), not_openable, no_last_action"
+            "description": "why it is not available: no_library_mapping (scope or unknown kinds), not_openable (not the caller's to open, or not there: the same words), no_last_action"
           },
           "new_sources": {
             "type": "integer",
@@ -11246,6 +11246,22 @@
             "type": "integer",
             "nullable": true,
             "description": "claims that gained a contradicting edge since; null = not applicable to this kind"
+          },
+          "merged_claims": {
+            "type": "integer",
+            "nullable": true,
+            "description": "claims that already existed and had sources appended since (the same claim, grown, not changed); null = not applicable"
+          },
+          "updated_sources": {
+            "type": "integer",
+            "nullable": true,
+            "description": "sources the library holds a newer version of since; null = not recorded for this kind (see updated_sources_reason)"
+          },
+          "updated_sources_reason": {
+            "type": "string",
+            "nullable": true,
+            "example": "not_recorded",
+            "description": "why updated_sources is null: not_recorded (held sources keep no versions)"
           }
         },
         "required": [
@@ -11253,7 +11269,10 @@
           "reason",
           "new_sources",
           "new_claims",
-          "contested_claims"
+          "contested_claims",
+          "merged_claims",
+          "updated_sources",
+          "updated_sources_reason"
         ],
         "description": "what is new in the library around this topic since the last action: counts only"
       },
@@ -30547,7 +30566,10 @@
                         "reason": null,
                         "new_sources": 2,
                         "new_claims": null,
-                        "contested_claims": null
+                        "contested_claims": null,
+                        "merged_claims": null,
+                        "updated_sources": null,
+                        "updated_sources_reason": "not_recorded"
                       }
                     }
                   ]

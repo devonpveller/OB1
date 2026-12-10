@@ -1233,6 +1233,9 @@ export type NewSince = {
   new_sources: number | null;
   new_claims: number | null;
   contested_claims: number | null;
+  merged_claims: number | null;
+  updated_sources: number | null;
+  updated_sources_reason: string | null;
 };
 
 export type NotImplemented = {

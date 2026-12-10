@@ -348,36 +348,84 @@ t("N13: far-future, reversed, huge and malformed ranges are clean 400s on every 
   for (const q of ["limit=0", "limit=-3", "limit=abc", "limit=99999", "weeks=0", "weeks=abc", "weeks=-1"]) for (const route of ["interests", "heatmap", "drifting"]) assert([200, 400].includes((await get(A, route, q)).status), `${route}?${q}: never a 500`);
 });
 
-t("N14: what is new since: counts for source, claim and idea topics; an explicit 'not available' for doc, run and scope; nothing for what the caller cannot open", async () => {
+t("N14: what is new since: counts for source, claim, idea, doc and run topics; scope says no mapping; nothing for what the caller cannot open", async () => {
   await once();
-  // the shared library: S (active) with claim C0 (an old edge); then, AFTER A's last action: C1 grounded on S, S2 corroborates C0, S3 contradicts C0,
-  // and a claim filed from a hidden (retracted) synthesis H that is also grounded on S
+  // the shared library: S (active) with claim C0 (an old claim, an old edge); then, AFTER A's last action: C1 grounded on S (new claim), S2 corroborates C0
+  // (appended to an existing claim: a merge), S3 contradicts C0, S2 gets a new version, and a claim from a hidden (retracted) synthesis H is also grounded on S
   for (const id of [srcS, srcS2, srcS3, srcH]) await plantSource(id);
   await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [srcH]);
-  await sql(`INSERT INTO public.claims (id, text, epistemic_tag) VALUES ($1, $3, 'sourced'), ($2, $4, 'sourced')`, [claimC0, claimC1, `c0 insfx`, `c1 insfx`]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, created_at) VALUES ($1, $3, 'sourced', now() - interval '50 days'), ($2, $4, 'sourced', now())`, [claimC0, claimC1, `c0 insfx`, `c1 insfx`]);
   await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id) VALUES ($1, $2, 'sourced', $3)`, [claimH, `ch insfx`, srcH]);
-  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type, created_at) VALUES ($1, $2, 'states', now() - interval '30 days')`, [claimC0, srcS]);
-  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, 'states'), ($3, $2, 'states'), ($4, $5, 'corroborates'), ($4, $6, 'contradicts')`, [claimC1, srcS, claimH, claimC0, srcS2, srcS3]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type, created_at) VALUES ($1, $2, 'states', now() - interval '50 days')`, [claimC0, srcS]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, 'states'), ($3, $2, 'states'), ($4, $5, 'corroborates'), ($4, $6, 'contradicts'), ($4, $7, 'corroborates')`, [claimC1, srcS, claimH, claimC0, srcS2, srcS3, srcH]);
+  await sql(`INSERT INTO public.source_revisions (source_id, revision, content, title) VALUES ($1, 1, 'v1', 't'), ($1, 2, 'v2', 't')`, [srcS2]);
   await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by, added_at) VALUES ($1, $2, 'held', $5, now()), ($1, $3, 'held', $5, now()), ($1, $4, 'held', $5, now() - interval '30 days')`, [ideaA, uuid(), uuid(), uuid(), A]);
+  await sql(`UPDATE public.user_document_listings SET outbound_links = $2::jsonb WHERE id = $1`, [docA, JSON.stringify([{ kind: "source", id: srcS, pin: null }, { kind: "claim", id: claimC0, pin: null }])]);
+  // A's run: a filed synthesis (S3 stands in for it: an active shared source) and its claim
+  const job = uuid();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, progress, result, caller, started_at, finished_at) VALUES ($1, 'done', 'owui', 'q', '{"phase":"done"}', '{}', 'owui-tool', now() - interval '2 hours', now() - interval '1 hour')`, [job]);
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'q')`, [job, A]);
+  await sql(`INSERT INTO public.research_job_events (job_id, root_job_id, type, kind, payload) VALUES ($1, $1, 'filed', 'due_process', $2::jsonb)`, [job, JSON.stringify({ synthesis_id: srcS3, research_key: `ins-${job}`, sources_written: 1, thread_id: null, session_id: null })]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, synthesis_id, created_at) VALUES ($1, 'cr insfx', 'sourced', $2, now())`, [uuid(), srcS3]);
   for (const who of [A, B]) for (const tp of [`source:${srcS}`, `claim:${claimC0}`]) { await plant(who, tp, "open", 8, 40); await plant(who, tp, "open", 1, 1); }
+  await plant(A, `run:${job}`, "open", 5, 40); await plant(A, `run:${job}`, "open", 1, 1);
   await plant(A, topicRun, "open", 2, 40);
-  const d = await get(A, "drifting");
+  await plant(A, `scope:${MK}s`, "search", 9, 40);
+  await plant(B, `doc:${uuid()}`, "open", 4, 40); await plant(B, `run:${uuid()}`, "open", 4, 40);
+  const d = await get(A, "drifting", "limit=20");
   const row = (t: string) => d.json.drifting.find((r: any) => r.topic === t);
-  assertEquals(row(`source:${srcS}`).new_since, { available: true, reason: null, new_sources: 2, new_claims: 1, contested_claims: 1 }, "S: C1 is new (the hidden synthesis's claim is not), C0 gained a contradiction, S2 and S3 joined");
-  assertEquals(row(`claim:${claimC0}`).new_since, { available: true, reason: null, new_sources: 1, new_claims: null, contested_claims: 1 });
-  assertEquals(row(topicIdeaA).new_since, { available: true, reason: null, new_sources: 2, new_claims: null, contested_claims: null }, "two held sources added since, the old one is not counted");
-  assertEquals(row(topicDocA).new_since, { available: false, reason: "no_library_mapping", new_sources: null, new_claims: null, contested_claims: null });
-  assertEquals(row(topicRun).new_since.reason, "no_library_mapping");
-  // B: the same shared source and claim (anyone may open them) but B's own last action; A's idea is not B's to open: nothing said about it
-  const b = await get(B, "drifting");
+  const ns = (o: any) => ({ available: true, reason: null, updated_sources_reason: null, ...o });
+  assertEquals(row(`source:${srcS}`).new_since, ns({ new_sources: 1, new_claims: 1, contested_claims: 1, merged_claims: 1, updated_sources: 1 }), "S: C1 is new, C0 merged S2 and gained a contradiction, S2 has a new version; the hidden synthesis's claim is not counted");
+  assertEquals(row(`claim:${claimC0}`).new_since, ns({ new_sources: 1, new_claims: null, contested_claims: 1, merged_claims: 1, updated_sources: 1 }));
+  assertEquals(row(topicIdeaA).new_since, { available: true, reason: null, new_sources: 2, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null, updated_sources_reason: "not_recorded" }, "two held sources added since, the old one is not counted");
+  assertEquals(row(topicDocA).new_since, ns({ new_sources: 1, new_claims: 1, contested_claims: 1, merged_claims: 1, updated_sources: 1 }), "the document's links: S and C0");
+  const runNs = row(`run:${job}`).new_since;
+  assertEquals([runNs.available, runNs.new_claims], [true, 1], "the run's synthesis and its claim");
+  assertEquals(row(topicRun).new_since, { available: false, reason: "not_openable", new_sources: null, new_claims: null, contested_claims: null, merged_claims: null, updated_sources: null, updated_sources_reason: null }, "a run nobody owns: the same words as any other not-the-caller's");
+  assertEquals(row(`scope:${MK}s`).new_since.reason, "no_library_mapping");
+  // B: the shared source and claim (anyone may open them) with B's own last action; A's idea, A's document-like ids and runs: not_openable, the same words as missing ones
+  const b = await get(B, "drifting", "limit=20");
   const brow = (t: string) => b.json.drifting.find((r: any) => r.topic === t);
   assertEquals(brow(`source:${srcS}`).new_since.available, true);
-  const maskedRow = b.json.drifting.find((r: any) => r.topic === MASKED);
-  assertEquals(maskedRow.new_since, { available: false, reason: "not_openable", new_sources: null, new_claims: null, contested_claims: null });
-  assert(!b.text.includes(ideaA));
-  // counts only: no text, no id beyond the topic
-  assertEquals(Object.keys(row(`source:${srcS}`).new_since).sort(), ["available", "contested_claims", "new_claims", "new_sources", "reason"]);
-  assert(!d.text.includes(`c1 insfx`) && !d.text.includes(`c0 insfx`));
+  assertEquals(b.json.drifting.find((r: any) => r.topic === MASKED).new_since.reason, "not_openable");
+  assertEquals(b.json.drifting.filter((r: any) => r.kind === "doc" || r.kind === "run").map((r: any) => r.new_since.reason), b.json.drifting.filter((r: any) => r.kind === "doc" || r.kind === "run").map(() => "not_openable"), "A's document and run and missing ones answer alike");
+  assert(!b.text.includes(ideaA) && !b.text.includes(job));
+  assertEquals(Object.keys(row(`source:${srcS}`).new_since).sort(), ["available", "contested_claims", "merged_claims", "new_claims", "new_sources", "reason", "updated_sources", "updated_sources_reason"]);
+  assert(!d.text.includes("c1 insfx") && !d.text.includes("c0 insfx"));
+});
+
+t("N16: a private claim of A's that contradicts and merges with shared claims never moves B's new-since counts (and does move A's own)", async () => {
+  await once();
+  const [s4, s5, k1, k2, p1, p2, p3, rep] = [uuid(), uuid(), uuid(), uuid(), uuid(), uuid(), uuid(), uuid()];
+  await plantSource(s4); await plantSource(s5);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, created_at) VALUES ($1, 'k1 insfx', 'sourced', now() - interval '50 days'), ($2, 'k2 insfx', 'sourced', now() - interval '50 days')`, [k1, k2]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type, created_at) VALUES ($1, $3, 'states', now() - interval '50 days'), ($2, $3, 'states', now() - interval '50 days')`, [k1, k2, s4]);
+  for (const who of [A, B]) for (const tp of [`source:${s4}`, `claim:${k1}`, `claim:${k2}`]) { await plant(who, tp, "open", 8, 40); await plant(who, tp, "open", 1, 1); }
+  await plant(B, `claim:${p1}`, "open", 8, 40); await plant(B, `claim:${p1}`, "open", 1, 1); // B names A's private claim by its id
+  const counts = async (who: string) => {
+    const j = (await get(who, "drifting", "limit=20")).json.drifting;
+    const f = (t: string) => { const x = j.find((r: any) => r.topic === t); return x ? { ...x.new_since } : undefined; };
+    return { s4: f(`source:${s4}`), k1: f(`claim:${k1}`), k2: f(`claim:${k2}`), p1: f(`claim:${p1}`) };
+  };
+  const bBefore = await counts(B);
+  assertEquals(bBefore.s4.new_sources, 0); assertEquals(bBefore.k1.contested_claims, 0);
+  // A's private report holds P1 (contradicts K1), P2 (grounded on S4, new) and P3 (older, grounded on S4, S5 appended now: a merge). None is shared.
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, 'A private', 'A private text')`, [rep, `ins-${rep}`, A]);
+  await sql(`INSERT INTO public.claims (id, text, epistemic_tag, created_at) VALUES ($1, 'p1 insfx', 'sourced', now()), ($2, 'p2 insfx', 'sourced', now()), ($3, 'p3 insfx', 'sourced', now() - interval '50 days')`, [p1, p2, p3]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2), ($1, $3), ($1, $4)`, [rep, p1, p2, p3]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, parent_claim_id, edge_type) VALUES ($1, $2, 'contradicts')`, [k1, p1]);
+  await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type, created_at) VALUES ($1, $3, 'states', now()), ($2, $3, 'states', now() - interval '50 days'), ($2, $4, 'states', now())`, [p2, p3, s4, s5]);
+  // P3 also contradicts K2
+  await sql(`INSERT INTO public.claim_sources (claim_id, parent_claim_id, edge_type) VALUES ($1, $2, 'contradicts')`, [k2, p3]);
+  const bAfter = await counts(B);
+  assertEquals(bAfter.s4, bBefore.s4, "B: source S4 counts do not move for A's private claims");
+  assertEquals(bAfter.k1, bBefore.k1, "B: K1 is not contested by a private claim");
+  assertEquals(bAfter.k2.contested_claims, 0, "B: K2 is not contested by a private claim");
+  assertEquals(bAfter.k2, bBefore.k2, "B: K2 unchanged");
+  assertEquals(bAfter.p1.reason, "not_openable", "B names A's private claim: not_openable, like a missing claim");
+  const a = await counts(A);
+  assertEquals(a.k1.contested_claims, 1, "A sees their own private contradiction");
+  assertEquals([a.s4.new_claims, a.s4.merged_claims, a.s4.contested_claims, a.s4.new_sources], [1, 1, 2, 1], "A: P2 is new; P3 grew (S5); K1 and K2 are contested by A's private claims");
 });
 
 t("N15: the library totals drop what the library drops: a claim from a hidden synthesis is not counted; a visible one is", async () => {
