@@ -1254,6 +1254,12 @@ export type PodcastRenderRequest = {
   episode_id: string | null;
   error: string | null;
   turns: number;
+  stage: string | null;
+  stage_step: number | null;
+  stage_of: number | null;
+  progress: number | null;
+  ready_in_min: number | null;
+  kind_line: string | null;
   created_at: string;
   updated_at: string;
 };

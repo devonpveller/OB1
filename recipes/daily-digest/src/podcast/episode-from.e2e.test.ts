@@ -104,6 +104,10 @@ Deno.test({
         }
         assertEquals(row.state, "done", `${kind} rendered: ${row.error}`);
         episodes[kind] = row.episode_id;
+        // rwr-pod-progress-api: the render reported its stages into the request's own row: it ended on the mixing stage and every stage has a time
+        const st = (await rest(`podcast_render_requests?id=eq.${id}&select=stage,stage_progress,stage_durations`))[0];
+        assertEquals(st.stage, "mixing", `${kind}: the last stage reported is mixing`);
+        for (const k of ["script", "voices", "mixing"]) assert(typeof st.stage_durations?.[k] === "number" && st.stage_durations[k] >= 0, `${kind}: a time for the ${k} stage`);
         const ep = (await rest(`podcast_episodes?id=eq.${row.episode_id}&select=owner_sub,shared,title,origin,archive_dir,request_id`))[0];
         assertEquals(ep.owner_sub, w.A, `${kind}: A's episode`);
         assertEquals(ep.shared, false, `${kind}: starts private (shared = false)`);

@@ -18,6 +18,7 @@ import type { ChatFn } from "./script-renderer.ts";
 import { type Ffmpeg, TARGET_MENU } from "./ffmpeg.ts";
 import type { PresenterStore } from "./presenter-store.ts";
 import type { SegmentCache } from "./segment-cache.ts";
+import { RequestStageReport } from "./stage-report.ts";
 
 export interface RenderServiceDeps {
   store: PresenterStore;
@@ -70,6 +71,9 @@ export class RenderService {
     const log = this.#d.log ?? ((m: string) => console.log(m));
     let personal = false;
     let kindId = "unknown";
+    // rwr-pod-progress-api: the stage, its fraction and the stage times go to this request's own row (best-effort; numbers and names only)
+    const report = new RequestStageReport(this.#d.store, id, { log });
+    report.start();
     try {
       const owner = String(row.requester_sub);
       const team = await this.#d.store.team(owner, String(row.team_id));
@@ -89,7 +93,8 @@ export class RenderService {
         ownerSub: owner, requesterSub: owner, shared: false, requestId: id,
         slug: personal ? "episode" : String(row.title ?? transcript.title), private: personal, notes: kind.notes,
         meta: { input_kind: kind.id },
-      }, { cache: this.#d.cache, concurrency: this.#d.concurrency, ffmpeg: this.#d.ffmpeg, archive: this.#d.archive, store: this.#d.store, log });
+      }, { cache: this.#d.cache, concurrency: this.#d.concurrency, ffmpeg: this.#d.ffmpeg, archive: this.#d.archive, store: this.#d.store, log, report });
+      await report.finish(); // the stage times first (while the request is still rendering), then done
       await this.#d.store.updateRequest(id, { state: "done", episode_id: v.episodeRowId });
     } catch (e) {
       // a personal input's failure is recorded as a class: an error can carry the text it was working on
