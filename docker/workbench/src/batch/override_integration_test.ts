@@ -506,11 +506,13 @@ Deno.test({ name: "O13: every refused accept (flagged, another person's text, em
   const imp = await call("C", "POST", "/workbench/auth/impersonate", { body: { sub: A, reason: "lab: acting as the uploader must not answer for them" } });
   assertEquals(imp.status, 200, imp.text);
   try { assertEquals((await answer("C", p.batch, "accept")).status, 403); } finally { await call("C", "POST", "/workbench/auth/impersonate/end"); }
-  assertEquals((await auditRows(p.batch)).length, 0, "404 and 403 leave no row");
+  // the 404s leave no row; the 403 leaves only the identity layer's own row for a request made while acting as someone (its reason is the
+  // impersonation reason, not a refusal text): the answer route itself writes nothing for a 403
+  assertEquals((await auditRows(p.batch)).map((e) => e.reason), ["lab: acting as the uploader must not answer for them"], "404 and 403 leave no refusal row (only the impersonation layer's own row)");
   assertEquals((await answer("A", none.batch, "decline")).status, 409, "a decline with nothing pending is refused");
   assertEquals((await auditRows(none.batch)).length, 1, "and it is not audited (only the earlier refused accept is)");
   assertEquals((await answer("A", p.batch, "decline")).status, 200);
-  assertEquals((await auditRows(p.batch)).map((e) => e.reason), [`import override: the uploader declined a request on batch ${p.batch} item 1`], "a decline: exactly one row");
+  assertEquals((await auditRows(p.batch)).map((e) => e.reason).filter((r) => r.startsWith("import override:")), [`import override: the uploader declined a request on batch ${p.batch} item 1`], "a decline: exactly one row");
 }});
 
 Deno.test({ name: "O14: a burst of 16 accepts at once (the pool is 8) is answered in full: 14 shared, 2 refused; the workbench answers while it runs and after, and the 14 are shared once each", ...opts, fn: async () => {
