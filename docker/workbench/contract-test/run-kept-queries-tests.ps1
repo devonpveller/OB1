@@ -253,6 +253,7 @@ try {
   $marker = 'KQMARK' + (-join ((48..57 + 97..102) | Get-Random -Count 12 | ForEach-Object { [char]$_ }))
   $o = Lab-Docker 1200 @('run', '--rm', '--label', $label, '--network', $net,
     '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key", '-e', "KQ_MARKER=$marker",
+    '-v', "$(Join-Path $wb 'src\settings\kept_queries_integration_test.ts'):/app/src/settings/kept_queries_integration_test.ts:ro",   # this tree's test file, whatever the image was built from
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/kept_queries_integration_test.ts')
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
@@ -269,7 +270,7 @@ try {
     $dump = (Dk exec $db pg_dump -U postgres -d openbrain --data-only --no-owner) -split "`n"
     $hits = @($dump | Where-Object { $_ -match [regex]::Escape($marker) })
     $outside = @($hits | Where-Object { $_ -notmatch 'ui\.kept_query\.' })
-    Check ($hits.Count -ge 7) "the planted query text is in the data dump as the kept rows ($($hits.Count) lines)"
+    Check ($hits.Count -ge 6) "the planted query text is in the data dump as the kept rows ($($hits.Count) lines)"
     Check ($outside.Count -eq 0) "every dump line holding the planted text is a ui.kept_query.* row of user_settings (no log table, shared table or ops corpus: $($outside.Count) elsewhere)"
     Save 'marker-scan.log' "marker lines: $($hits.Count); elsewhere: $($outside.Count)"
   }

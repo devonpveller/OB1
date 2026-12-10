@@ -249,6 +249,6 @@ t("K8: the queries are in user_settings and nowhere else in the database (plante
      UNION ALL SELECT 'contract_settings', count(*)::int FROM public.contract_settings WHERE value::text LIKE '%' || $1 || '%'
      UNION ALL SELECT 'thoughts', count(*)::int FROM public.thoughts WHERE content LIKE '%' || $1 || '%'`, [MARKER]);
   const by = Object.fromEntries(found.map((r) => [r.t, r.n]));
-  assert(by.user_settings >= 7, `the marker is stored for its owner: ${JSON.stringify(by)}`);
+  assert(by.user_settings >= 6, `the marker is stored for its owner (six keys: A deleted the seventh in K7): ${JSON.stringify(by)}`);
   assertEquals([by.settings_admin_audit, by.contract_settings, by.thoughts], [0, 0, 0], JSON.stringify(by));
 });
