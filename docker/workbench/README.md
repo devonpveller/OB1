@@ -827,6 +827,22 @@ key is a 409 until 490 runs). Rollback = the previous workbench image FIRST (the
 `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j2]` (the integration test over the real workbench and database: two identities, stale
 version, validation, the database guard, a trashed document) and `[5m2]` (the slot's init / revert cycle); both run under `-SettingsOnly`.
 
+### The kept search queries (rwr-r3-memory, slot 808)
+
+`init-kept-queries.sql` (slot 808; revert `revert-kept-queries.sql`, read-only check `check-kept-queries.sql`) keeps the last query and the recent
+queries of every search or filter box with the account, never in the browser: seven user-tier keys in section `ui`, tag `only_you`, one per box
+(`ui.kept_query.ctrl_k`, `.library`, `.documents`, `.podcasts`, `.imports`, `.shifting`, `.runs`), of the new `kept_query` type. A value is
+`{"slots": {"general": {"q": "<last>", "recent": ["<older>", ...]}, "documents/<path>": {...}}}`: a slot is the LOCKED document's path, else
+`general`; at most 4 slots, 5 recent queries a slot, 80 characters a query (the largest valid value is far under slot 400's 4096). Typed text, so
+owner-only like every user key (a read of anyone else's row is a missing row), never in a log or the admin audit, a credential-shaped or invisible
+query refused (400, the message never repeats the text), an empty `q` allowed (the x keeps the recent chips). RESULTS ARE NEVER STORED (no
+text, id or count): the app fetches them again and keeps them in memory only. `setting_problem()` gains one branch (slot 700's text otherwise) and
+there is one new function, `kept_query_problem()`; re-run the slot after any re-run of 400, 490 or 700. Rollback = the previous workbench-app
+image FIRST, then `revert-kept-queries.sql` BEFORE `revert-appearance.sql`. Lab: `contract-test/run-kept-queries-tests.ps1` (the integration test
+`src/settings/kept_queries_integration_test.ts` K1-K8 over the real workbench and database with three identities, the planted-marker scan of the
+logs and a data dump, and the slot's init x2 / revert x2 / init cycle compared with the chain without it; `-Red`, `-WbMount`, `-InitOverride` for
+the mutants in `contract-test/kept-queries-mutants.json`).
+
 ### The tag on every settings key (rwr-settings-shell, slot 550)
 
 `init-settings-tags.sql` (slot 550; revert `revert-settings-tags.sql`) adds `settings_keys.tag`: who can see a key's value - `only_you`, `on_server`

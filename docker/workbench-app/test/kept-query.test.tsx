@@ -1,0 +1,336 @@
+// useKeptQuery (rwr-r3-memory, R3): the last query and the recent queries of every search box, kept for the person ON THE SERVER and nowhere in
+// the browser. A fake of the workbench's settings routes (one store per identity, versioned PUT, the registry's own caps as 400s), a harness box
+// for each of the seven boxes, and the cases the anchor names: a reload and a second browser show the same query, the locked document's slot
+// and the general slot do not mix, the x keeps the chips and a chip brings the query back, a change of person without a reload and a sign-out
+// clear the copy in memory, invalid and oversized values never go out (and the server refuses them the same way), and a storage dump holds
+// only workbench.theme.
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
+import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
+import { resetState, setLockedDocumentSaved, getLockedDocument } from "../src/lib/state";
+import {
+  KEPT_BOXES, MAX_LEN, MAX_RECENT, MAX_SLOTS, clearQuery, keepQuery, keepable, keptKey, keptOf, keptSettled, loadKept, resetKept, useKeptQuery, currentSlot,
+  type KeptBox,
+} from "../src/lib/kept-query";
+import { KeptBox as KeptBoxView } from "../src/components/kept/KeptBox";
+import { fakeServer, problem } from "./kept-fake";
+
+let server = fakeServer();
+const settle = async () => { await act(async () => { await Promise.all(KEPT_BOXES.map((b) => keptSettled(b))); await new Promise((r) => setTimeout(r, 0)); }); };
+
+// a box for the hook: an input, the x, the line and the chips (the shared KeptBox), plus the results when a fetcher is given
+function Harness({ box, fetcher }: { box: KeptBox; fetcher?: (q: string) => Promise<string[]> }) {
+  const kept = useKeptQuery<string[]>(box, { debounceMs: 5, fetcher });
+  return (
+    <div>
+      <KeptBoxView kept={kept} label="Search" testid="k" />
+      <span data-testid="slot">{kept.slot}</span>
+      <span data-testid="ready">{String(kept.ready)}</span>
+      <span data-testid="stale">{String(kept.stale)}</span>
+      <ul data-testid="results">{(kept.results ?? []).map((r) => <li key={r}>{r}</li>)}</ul>
+    </div>
+  );
+}
+const input = () => screen.getByTestId("k-input") as HTMLInputElement;
+const type = async (text: string) => { fireEvent.change(input(), { target: { value: text } }); await settle(); await act(async () => { await new Promise((r) => setTimeout(r, 25)); }); await settle(); };
+// a reload: the page's memory is gone, the server is not
+const reload = () => { cleanup(); resetKept(); };
+
+beforeEach(() => {
+  server = fakeServer();
+  setFetcher(server.fetcher);
+  resetState();
+  clearRequestLog();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+afterEach(() => { cleanup(); });
+
+describe("what can be kept", () => {
+  it("keeps a plain query, trims it, and cuts one over 80 characters", () => {
+    expect(keepable("  x299 vrm thermals ")).toBe("x299 vrm thermals");
+    expect(keepable("a".repeat(120))).toBe("a".repeat(MAX_LEN));
+    expect(keepable("monkey key ghp tokens")).toBe("monkey key ghp tokens");
+  });
+  it("does not keep an empty query, a credential shape, a control character or an invisible one", () => {
+    for (const bad of ["", "   ", "sk-live-abc123", "see ghp_abcdef", "Bearer abcdef", "eyJhbGciOi", "bell\u0007", "two\nlines", "zero​width", "‮evil", "c1\u0085"]) {
+      expect(keepable(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+});
+
+describe("a box keeps its last query on the server", () => {
+  it("typing keeps the query after it rests; a reload shows it at once, and so does a second browser", async () => {
+    render(<Harness box="ctrl_k" />);
+    await settle();
+    expect(screen.getByTestId("ready").textContent).toBe("true");
+    await type("x299 vrm thermals");
+    expect(server.stored("ctrl_k")).toEqual({ slots: { general: { q: "x299 vrm thermals", recent: ["x299 vrm thermals"] } } });
+    reload();
+    render(<Harness box="ctrl_k" />);
+    await waitFor(() => expect(input().value).toBe("x299 vrm thermals"));
+    // a second browser: a page with no memory at all, the same account
+    cleanup(); resetKept();
+    render(<Harness box="ctrl_k" />);
+    await waitFor(() => expect(input().value).toBe("x299 vrm thermals"));
+    expect(screen.getByTestId("k-line").textContent).toMatch(/^Kept from last time for no locked document/);
+  });
+
+  it("each of the seven boxes keeps its own query across a reload, and none shows another's", async () => {
+    for (const [i, box] of KEPT_BOXES.entries()) {
+      render(<Harness box={box} />);
+      await settle();
+      await type(`query for ${box} ${i}`);
+      cleanup();
+    }
+    for (const box of KEPT_BOXES) expect(server.stored(box)!.slots.general.q).toBe(`query for ${box} ${KEPT_BOXES.indexOf(box)}`);
+    reload();
+    for (const [i, box] of KEPT_BOXES.entries()) {
+      render(<Harness box={box} />);
+      await waitFor(() => expect(input().value).toBe(`query for ${box} ${i}`));
+      cleanup();
+    }
+  });
+
+  it("the locked document's slot and the general slot do not mix, and each comes back with its own recent searches", async () => {
+    server.mine().set(keptKey("ctrl_k"), { version: 1, value: { slots: { general: { q: "general query", recent: ["general query"] }, "documents/a/Plan.md": { q: "plan query", recent: ["plan query", "older plan"] } } } });
+    render(<Harness box="ctrl_k" />);
+    await waitFor(() => expect(input().value).toBe("general query"));
+    expect(screen.getByTestId("slot").textContent).toBe("general");
+    await act(async () => { await setLockedDocumentSaved({ id: "documents/a/Plan.md", title: "Plan" }); });
+    await waitFor(() => expect(input().value).toBe("plan query"));
+    expect(screen.getByTestId("slot").textContent).toBe("documents/a/Plan.md");
+    expect(screen.getByTestId("k-line").textContent).toContain("Plan");
+    // typing in the document's slot does not touch the general one
+    await type("plan two");
+    expect(server.stored("ctrl_k")!.slots["documents/a/Plan.md"].q).toBe("plan two");
+    expect(server.stored("ctrl_k")!.slots.general).toEqual({ q: "general query", recent: ["general query"] });
+    // unlock: the general slot is back
+    await act(async () => { await setLockedDocumentSaved(null); });
+    await waitFor(() => expect(input().value).toBe("general query"));
+  });
+
+  it("the x clears the box and keeps the recent chips; a chip brings the query back", async () => {
+    server.mine().set(keptKey("library"), { version: 1, value: { slots: { general: { q: "x299 vrm thermals", recent: ["x299 vrm thermals", "10980xe power draw", "cooler clearance"] } } } });
+    render(<Harness box="library" />);
+    await waitFor(() => expect(input().value).toBe("x299 vrm thermals"));
+    expect(screen.queryAllByTestId("k-chip").length).toBe(0); // the chips are offered once the box is cleared (Search.dc.html, Cleared state)
+    fireEvent.click(screen.getByTestId("k-x"));
+    await settle();
+    expect(input().value).toBe("");
+    expect(screen.getByTestId("k-line").textContent).toMatch(/^Cleared\./);
+    expect(server.stored("library")).toEqual({ slots: { general: { q: "", recent: ["x299 vrm thermals", "10980xe power draw", "cooler clearance"] } } });
+    expect(screen.getAllByTestId("k-chip").map((c) => c.textContent)).toEqual(["x299 vrm thermals", "10980xe power draw", "cooler clearance"]);
+    // a reload keeps the cleared box AND its chips
+    reload();
+    render(<Harness box="library" />);
+    await waitFor(() => expect(screen.getAllByTestId("k-chip").length).toBe(3));
+    expect(input().value).toBe("");
+    fireEvent.click(screen.getAllByTestId("k-chip")[1]);
+    await settle();
+    expect(input().value).toBe("10980xe power draw");
+    expect(server.stored("library")!.slots.general.q).toBe("10980xe power draw");
+    expect(server.stored("library")!.slots.general.recent[0]).toBe("10980xe power draw");
+  });
+
+  it("at most five recent queries, newest first, each once however it is cased", async () => {
+    render(<Harness box="documents" />);
+    await settle();
+    for (const q of ["one", "two", "three", "four", "five", "six", "THREE"]) await type(q);
+    expect(server.stored("documents")!.slots.general.recent).toEqual(["THREE", "six", "five", "four", "two"]);
+    expect(server.stored("documents")!.slots.general.recent.length).toBeLessThanOrEqual(MAX_RECENT);
+  });
+
+  it("more than four slots are never sent: the one in use stays and the whole value is accepted", async () => {
+    for (const p of ["a", "b", "c", "d", "e"]) {
+      await act(async () => { await setLockedDocumentSaved({ id: `documents/x/${p}.md`, title: p }); });
+      await act(async () => { await keepQuery("podcasts", currentSlot(), `query ${p}`); });
+    }
+    await settle();
+    const slots = Object.keys(server.stored("podcasts")!.slots);
+    expect(slots.length).toBeLessThanOrEqual(MAX_SLOTS);
+    expect(slots).toContain("documents/x/e.md");
+    expect(server.puts("podcasts").every((r) => problem(r.body.value) === null)).toBe(true);
+  });
+});
+
+describe("invalid and oversized values", () => {
+  it("a credential-shaped or invisible query is used by the box but never sent", async () => {
+    render(<Harness box="imports" />);
+    await settle();
+    await type("sk-live-abcdef123456");
+    expect(input().value).toBe("sk-live-abcdef123456");
+    await type("zero​width");
+    expect(server.puts("imports").length).toBe(0);
+    expect(JSON.stringify(server.seen)).not.toContain("sk-live");
+  });
+  it("a typed query over 80 characters is stored cut to 80 (the input stops at 80 too)", async () => {
+    render(<Harness box="imports" />);
+    await settle();
+    expect(input().maxLength).toBe(MAX_LEN);
+    await type("z".repeat(200));
+    expect(server.stored("imports")!.slots.general.q).toBe("z".repeat(MAX_LEN));
+  });
+  it("the server refuses what the app mirror would never send (the same caps), and a refusal does not break the box", async () => {
+    // a write the mirror lets through but the server refuses: the box keeps working in memory
+    const orig = server.fetcher;
+    setFetcher(async (url, init) => (init?.method === "PUT" ? new Response(JSON.stringify({ error: "ui.kept_query.runs: a query is at most 80 characters" }), { status: 400 }) : orig(url, init)));
+    render(<Harness box="runs" />);
+    await settle();
+    await type("still shown");
+    expect(input().value).toBe("still shown");
+    expect(screen.getByTestId("k-line").textContent).toMatch(/^Kept from last time/);
+  });
+  it("a value another build wrote that the caps refuse is read safely, never thrown", async () => {
+    server.mine().set(keptKey("runs"), { version: 3, value: { slots: { general: { q: "x".repeat(300), recent: Array.from({ length: 9 }, (_, i) => `r${i}`) }, "bad slot": { q: "q", recent: [] }, "documents/a.md": 5 } } });
+    render(<Harness box="runs" />);
+    await waitFor(() => expect(screen.getByTestId("ready").textContent).toBe("true"));
+    expect(input().value.length).toBeLessThanOrEqual(MAX_LEN);
+    expect(keptOf("runs", "general").recent.length).toBeLessThanOrEqual(MAX_RECENT);
+    expect(Object.keys(keptOf("runs", "bad slot")).length).toBe(2); // an unknown slot reads as empty
+  });
+  it("the account being down leaves the box working in memory and saying nothing", async () => {
+    server.down = 503;
+    render(<Harness box="shifting" />);
+    await settle();
+    await type("offline query");
+    expect(input().value).toBe("offline query");
+  });
+});
+
+describe("a change of person, sign-out and the browser's storage", () => {
+  it("a change of signed-in person WITHOUT a reload drops the copy: the new person sees nothing, and the old person's queued write never goes out", async () => {
+    render(<Harness box="ctrl_k" />);
+    await settle();
+    await type("alice private words");
+    expect(input().value).toBe("alice private words");
+    // alice types again, then the person changes before the write goes out
+    fireEvent.change(input(), { target: { value: "alice second thought" } });
+    server.as("bob");
+    act(() => { resetState(); });
+    await settle();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    await settle();
+    await waitFor(() => expect(input().value).toBe(""));
+    expect(JSON.stringify(server.mine("bob").get(keptKey("ctrl_k")) ?? null)).not.toContain("alice");
+    expect(server.seen.filter((r) => r.who === "bob" && r.method === "PUT").length).toBe(0);
+    expect(document.body.textContent).not.toContain("alice");
+    // bob types: only bob's store changes
+    await type("bob words");
+    expect(server.stored("ctrl_k", "bob")!.slots.general.q).toBe("bob words");
+    expect(server.stored("ctrl_k", "alice")!.slots.general.q).toBe("alice private words");
+  });
+  it("a write queued behind another when the person changes never goes out - not as the old person, not as the new one", async () => {
+    await loadKept();
+    const orig = server.fetcher;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let blocked = 0;
+    setFetcher(async (url, init) => {
+      const r = await orig(url, init); // the server has it, as alice
+      if (init?.method === "PUT" && blocked++ === 0) await gate; // ... but the answer is held: the write is in flight
+      return r;
+    });
+    const first = keepQuery("library", "general", "alice one");
+    const second = keepQuery("library", "general", "alice two"); // queued behind the first
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    server.as("bob");
+    act(() => { resetState(); });
+    await act(async () => { release(); await first; await second; });
+    await settle();
+    const puts = server.seen.filter((r) => r.method === "PUT");
+    expect(puts.map((r) => r.who)).toEqual(["alice"]); // only the one already on the wire, as alice; the one queued behind it never went
+    expect(server.stored("library", "alice")!.slots.general.q).toMatch(/^alice /);
+    expect(server.stored("library", "bob")).toBeUndefined();
+    expect(keptOf("library", "general")).toEqual({ q: "", recent: [] });
+  });
+  it("sign-out (the page's copy reset, nothing written) empties the box and the cached results", async () => {
+    const fetcher = async (q: string) => [`result for ${q}`];
+    render(<Harness box="shifting" fetcher={fetcher} />);
+    await settle();
+    await type("results please");
+    await waitFor(() => expect(screen.getByTestId("results").textContent).toContain("result for results please"));
+    const before = server.seen.filter((r) => r.method !== "GET").length;
+    act(() => { resetState(); });
+    await settle();
+    expect(input().value).toBe("");
+    expect(screen.getByTestId("results").textContent).toBe("");
+    expect(keptOf("shifting", "general")).toEqual({ q: "", recent: [] });
+    expect(server.seen.filter((r) => r.method !== "GET").length).toBe(before); // resetting writes nothing (not even a null)
+  });
+  it("a screen that knows its person drops a copy read for someone else", async () => {
+    server.mine().set(keptKey("runs"), { version: 1, value: { slots: { general: { q: "alice", recent: ["alice"] } } } });
+    const { syncKeptSubject } = await import("../src/lib/kept-query");
+    syncKeptSubject("u-alice");
+    await act(async () => { await loadKept(); });
+    expect(keptOf("runs", "general").q).toBe("alice");
+    syncKeptSubject("u-bob");
+    expect(keptOf("runs", "general").q).toBe("");
+  });
+  it("nothing is written to localStorage, sessionStorage or a cookie: a storage dump after use holds only workbench.theme", async () => {
+    window.localStorage.setItem("workbench.theme", "dark");
+    for (const box of KEPT_BOXES) {
+      render(<Harness box={box} fetcher={async (q) => [q]} />);
+      await settle();
+      await type(`private words in ${box}`);
+      fireEvent.click(screen.getByTestId("k-x"));
+      await settle();
+      cleanup();
+    }
+    const dump = { local: Object.keys(window.localStorage), session: Object.keys(window.sessionStorage), cookie: document.cookie };
+    expect(dump).toEqual({ local: ["workbench.theme"], session: [], cookie: "" });
+    expect(JSON.stringify([...Array(window.localStorage.length).keys()].map((i) => window.localStorage.getItem(window.localStorage.key(i)!)))).not.toContain("private words");
+  });
+});
+
+describe("results: shown from memory at once, refreshed in the background, never stored", () => {
+  it("reopening a box shows the cached results of the kept query immediately (stale), then the fresh ones", async () => {
+    let n = 0;
+    const gate: { release?: () => void } = {};
+    const fetcher = (q: string) => {
+      n++;
+      if (n === 1) return Promise.resolve([`first ${q}`]);
+      return new Promise<string[]>((res) => { gate.release = () => res([`fresh ${q}`]); });
+    };
+    const first = render(<Harness box="library" fetcher={fetcher} />);
+    await settle();
+    await type("vrm");
+    await waitFor(() => expect(screen.getByTestId("results").textContent).toBe("first vrm"));
+    first.unmount();
+    render(<Harness box="library" fetcher={fetcher} />);
+    // the second open: the kept query and the old results are on screen before the refresh has answered
+    expect(input().value).toBe("vrm");
+    expect(screen.getByTestId("results").textContent).toBe("first vrm");
+    await waitFor(() => expect(screen.getByTestId("stale").textContent).toBe("true"));
+    await act(async () => { gate.release?.(); });
+    await waitFor(() => expect(screen.getByTestId("results").textContent).toBe("fresh vrm"));
+    expect(screen.getByTestId("stale").textContent).toBe("false");
+    // results never reached the server: nothing but queries in any request
+    expect(JSON.stringify(server.seen)).not.toMatch(/first vrm|fresh vrm/);
+  });
+  it("after a reload the kept query is searched again (the results are not stored anywhere)", async () => {
+    let calls = 0;
+    const fetcher = async (q: string) => { calls++; return [`found ${q}`]; };
+    render(<Harness box="documents" fetcher={fetcher} />);
+    await settle();
+    await type("again");
+    await waitFor(() => expect(screen.getByTestId("results").textContent).toBe("found again"));
+    reload();
+    calls = 0;
+    render(<Harness box="documents" fetcher={fetcher} />);
+    await waitFor(() => expect(screen.getByTestId("results").textContent).toBe("found again"));
+    expect(calls).toBe(1);
+  });
+});
+
+describe("the hook can be driven without React", () => {
+  it("keepQuery / clearQuery write the same values the box does", async () => {
+    await loadKept();
+    await keepQuery("shifting", "general", "a query");
+    await clearQuery("shifting", "general");
+    expect(server.stored("shifting")).toEqual({ slots: { general: { q: "", recent: ["a query"] } } });
+    expect(getLockedDocument()).toBeNull();
+    expect(requestLog().every((r) => !/localStorage/.test(String(r)))).toBe(true);
+    clearRequestLog();
+  });
+});

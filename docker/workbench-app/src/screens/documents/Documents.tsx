@@ -15,6 +15,8 @@ import { TypedConfirm } from "../../shell/TypedConfirm";
 import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
 import { getLastDocument, getLockedDocument, setLastDocument, setLockedDocument, stateEpoch } from "../../lib/state";
+import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptBox } from "../../components/kept/KeptBox";
 import {
   ago, archive, createDocument, createFolder, deleteForever, docHref, emptyTrash, foldersFor, goesText, hrefOfPath, linkedText, LIST_LIMIT,
   problem, readListing, restore, trash, unarchive, type DocRow, type Listing, type Tab,
@@ -56,6 +58,7 @@ export function Documents({ subject, whoAnswered }: ScreenProps) {
       </section>
     );
   }
+  syncKeptSubject(subject);
   return <DocumentsFor key={subject} />;
 }
 
@@ -148,6 +151,7 @@ function DocumentsFor() {
     }, "Nothing was deleted: the request did not go through.");
   };
 
+  const kept = useKeptQuery("documents"); // the filter box: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const data = load.state === "ok" ? load.data : null;
   // a one-document confirmation whose document is no longer in the trash (moved or removed meanwhile) closes
   useEffect(() => {
@@ -156,7 +160,9 @@ function DocumentsFor() {
   }, [data, closeAsk]);
   const off = busy || ask !== null; // one action at a time; nothing else while a destructive confirmation is open
   const inTab = data ? data.docs.filter((d) => d.tab === tab) : [];
-  const shown = folder === null ? inTab : inTab.filter((d) => d.folder === folder);
+  const inFolder = folder === null ? inTab : inTab.filter((d) => d.folder === folder);
+  const needle = kept.text.trim().toLowerCase();
+  const shown = needle === "" ? inFolder : inFolder.filter((d) => d.title.toLowerCase().includes(needle));
   const fols = data ? foldersFor(data, tab) : [];
   const trashCount = data ? data.docs.filter((d) => d.tab === "trash").length : 0;
 
@@ -193,6 +199,7 @@ function DocumentsFor() {
           }, "The document could not be made.", true)} />
       )}
       {err && <p className="docs-err" role="alert" data-testid="docs-error">{err}</p>}
+      <KeptBox kept={kept} label="Filter by title" placeholder="Filter by title" testid="docs-kept" inputTestid="docs-filter" />
 
       {load.state === "loading" && <p className="meta" role="status" data-testid="docs-loading">Loading...</p>}
       {load.state === "failed" && <p className="meta" data-testid="docs-failed">Could not load your documents. <button type="button" onClick={reload}>Try again</button></p>}
@@ -220,7 +227,7 @@ function DocumentsFor() {
             {/* keyed per confirmation: a word typed for one never carries over to another (review R1) */}
             {ask && <KeyedDeleteAsk ask={ask} onConfirm={confirmDelete} onCancel={closeAsk} />}
             {shown.length === 0
-              ? <p className="empty docs-empty" data-testid="docs-empty">{emptyText(tab, folder, data.docs.length === 0)}</p>
+              ? <p className="empty docs-empty" data-testid="docs-empty">{needle !== "" && inFolder.length > 0 ? "No document has that in its title." : emptyText(tab, folder, data.docs.length === 0)}</p>
               : (
                 // focusable so a keyboard user can scroll it sideways even when every button in it is disabled (a confirmation is open)
                 <div className="docs-scroll" tabIndex={0} role="region" aria-label="Documents table" data-testid="docs-scroll">

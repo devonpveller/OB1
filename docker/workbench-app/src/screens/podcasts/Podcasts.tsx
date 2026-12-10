@@ -9,6 +9,8 @@
 // for anyone else's row, and a refusal never says whose it was. No model is called from here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
+import { MAX_LEN, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import {
   audioUrl, beingMade, failed, fromSearch, inTab, KINDS, lengthText, makeBody, makeEpisode, matches, readEpisodes, readRequests, readSources, readTeams,
@@ -33,6 +35,7 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
       </div>
     );
   }
+  syncKeptSubject(known);
   const search = window.location.search;
   return <PodcastsScreen key={known + "|" + search} search={search} />;
 }
@@ -55,7 +58,8 @@ function PodcastsScreen({ search }: { search: string }) {
   const [eps, reloadEps] = useList(readEpisodes);
   const [reqs, reloadReqs] = useList(readRequests);
   const [tab, setTab] = useState<Tab>("all");
-  const [q, setQ] = useState("");
+  const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)
+  const q = kept.text;
   const [playing, setPlaying] = useState<string | null>(null);
   const [making, setMaking] = useState(() => fromSearch(search) !== null);
   const [note, setNote] = useState<string | null>(null);
@@ -154,7 +158,12 @@ function PodcastsScreen({ search }: { search: string }) {
         </div>
         <div className="pc-search">
           <label htmlFor="pc-q" className="pc-label">Search the titles</label>
-          <input id="pc-q" type="text" data-testid="search" value={q} maxLength={200} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
+          <div className="kq-row">
+            <input id="pc-q" type="text" data-testid="search" value={q} maxLength={MAX_LEN} autoComplete="off" onChange={(e) => kept.setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); kept.submit(); } }} onBlur={kept.submit} />
+            <KeptClear kept={kept} testid="pc-kept" />
+          </div>
+          <KeptLine kept={kept} testid="pc-kept" />
         </div>
         <div id="pc-panel" role="tabpanel" aria-labelledby={"tab-" + tab}>
           {eps.state === "loading" && <p className="meta" role="status">Loading the episodes...</p>}

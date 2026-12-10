@@ -1,0 +1,401 @@
+// useKeptQuery (rwr-r3-memory, R3): every search or filter box keeps the person's LAST QUERY and RECENT QUERIES with the ACCOUNT, on the
+// server, and nowhere in the browser. One hook for every box (Ctrl K, Library, Documents, Podcasts, Imports, What's shifting, Find a run).
+//
+//   * A SLOT is the locked document (its path) when one is locked, else the one "general" slot: the two never mix.
+//   * The server holds, per box, one user-tier settings key (slot 808: ui.kept_query.<box>) = {"slots": {<slot>: {"q": last, "recent": [...]}}}:
+//     at most 4 slots, 5 recent queries a slot, 80 characters a query. RESULTS ARE NEVER STORED, not even a count or an id: they are fetched
+//     again, and held in MEMORY (below) so reopening a box is instant, then refreshed in the background (stale-while-revalidate).
+//   * Nothing here touches localStorage, sessionStorage, a cookie or the console (the structure test and the storage-dump test say so).
+//   * The in-memory copy (queries, versions, cached results, queued writes) is dropped by resetState() - a different person on the page, and
+//     sign-out - through onStateReset: it can never show the previous person's text. A write of a previous epoch never runs.
+//   * x clears the box and KEEPS the recent chips; a chip brings its query (and so its results) back.
+//   * A query that cannot be kept (credential-shaped, an invisible or control character) is used for the search and not stored; a typed
+//     query longer than 80 characters is stored cut to 80.
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api, ApiError } from "./api";
+import { forgetSettingsRead, readSettings } from "./settings-read";
+import { getLockedDocument, onStateReset, stateEpoch, subscribeState } from "./state";
+
+export const KEPT_BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"] as const;
+export type KeptBox = (typeof KEPT_BOXES)[number];
+export const keptKey = (box: KeptBox) => `ui.kept_query.${box}`;
+
+// the registry's limits (init-kept-queries.sql)
+export const MAX_SLOTS = 4;
+export const MAX_RECENT = 5;
+export const MAX_LEN = 80;
+export const MAX_SLOT_LEN = 200;
+export const GENERAL = "general";
+export const COMMIT_MS = 700; // how long a typed query rests before it is kept
+
+export interface KeptSlot {
+  q: string;
+  recent: string[];
+}
+interface BoxData {
+  slots: Record<string, KeptSlot>;
+  version: number;
+  loaded: boolean;
+  touched: number; // bumped by every local change: a read never overwrites a touched box
+  pending: number; // writes queued or running
+  chain: Promise<unknown>;
+  used: string[]; // slots in the order this page used them, newest last (what is dropped first when there are more than MAX_SLOTS)
+}
+
+// ── what may be kept (mirrors the registry so a bad value fails before a request) ──
+const BAD_CHAR = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
+const CREDENTIAL = /(^|[^A-Za-z0-9])(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.|eyJ)|(^|[^a-z0-9])bearer\s/i;
+const cut = (s: string) => Array.from(s).slice(0, MAX_LEN).join("");
+// the form a query is kept in: trimmed, cut to the limit; null = it cannot be kept (empty, credential-shaped, an invisible character)
+export function keepable(text: string): string | null {
+  const t = cut(text.trim());
+  if (t === "" || BAD_CHAR.test(t) || CREDENTIAL.test(t)) return null;
+  return t;
+}
+const slotOk = (id: string) =>
+  id === GENERAL ||
+  (id.length <= MAX_SLOT_LEN && id.startsWith("documents/") && id.length > "documents/".length && !BAD_CHAR.test(id) && !id.includes("\\") &&
+    !id.split("/").some((x) => x === "." || x === "..") && !CREDENTIAL.test(id));
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// What was read, made safe: well-formed slots only, at most the caps (a value another build wrote never breaks the box).
+function normalize(v: unknown): Record<string, KeptSlot> {
+  const out: Record<string, KeptSlot> = {};
+  const slots = v && typeof v === "object" ? (v as { slots?: unknown }).slots : null;
+  if (!slots || typeof slots !== "object" || Array.isArray(slots)) return out;
+  for (const [id, raw] of Object.entries(slots as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_SLOTS) break;
+    if (!slotOk(id) || !raw || typeof raw !== "object") continue;
+    const o = raw as { q?: unknown; recent?: unknown };
+    const recent: string[] = [];
+    for (const r of Array.isArray(o.recent) ? o.recent : []) {
+      const k = typeof r === "string" ? keepable(r) : null;
+      if (k && !recent.some((x) => same(x, k)) && recent.length < MAX_RECENT) recent.push(k);
+    }
+    out[id] = { q: typeof o.q === "string" ? (o.q === "" ? "" : keepable(o.q) ?? "") : "", recent };
+  }
+  return out;
+}
+
+// ── the in-memory copy of this person's boxes ──
+let boxes = new Map<KeptBox, BoxData>();
+let myEpoch = stateEpoch();
+// bumped by EVERY reset (a person changed, sign-out, a screen's own subject guard): a read, a write, a timer or a draft made under an earlier
+// generation never touches the copy of the next one, whatever else is the same
+let gen = 0;
+let loading: Promise<void> | null = null;
+let snap = 0;
+const subs = new Set<() => void>();
+const emit = () => { snap++; subs.forEach((f) => f()); };
+const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+
+// Cached results (stale-while-revalidate): MEMORY ONLY, per box + slot + query, dropped with the person. Never sent anywhere.
+const RESULT_CAP = 40;
+let resultCache = new Map<string, unknown>();
+const resultKey = (box: KeptBox, slot: string, q: string) => `${box}\u0001${slot}\u0001${q.trim().toLowerCase()}`;
+function cacheResult(key: string, v: unknown) {
+  resultCache.delete(key);
+  resultCache.set(key, v);
+  while (resultCache.size > RESULT_CAP) resultCache.delete(resultCache.keys().next().value as string);
+}
+
+// Forget everything held for the person on this page (nothing is written): the person changed, or signed out.
+export function resetKept(announce = true) {
+  gen++;
+  boxes = new Map();
+  resultCache = new Map();
+  loading = null;
+  myEpoch = stateEpoch();
+  if (announce) emit();
+}
+onStateReset(() => { knownSubject = null; resetKept(); });
+
+// A screen that is drawn for ONE known person says who (its own subject): if it is not the person the copy was read for, the copy is dropped
+// before this screen reads it. The shell does the same through resetState(); this is the screen's own guard (it runs while rendering, so it
+// announces nothing: the screen reads the fresh copy in the same pass).
+let knownSubject: string | null = null;
+export function syncKeptSubject(next: string | null | undefined): void {
+  if (!next) return;
+  if (knownSubject !== null && knownSubject !== next) resetKept(false);
+  knownSubject = next;
+}
+// the epoch moved without a reset reaching us (a test, a late import): never serve a copy of a previous epoch
+function fresh() {
+  if (myEpoch !== stateEpoch()) resetKept();
+}
+
+const empty = (): BoxData => ({ slots: {}, version: 0, loaded: false, touched: 0, pending: 0, chain: Promise.resolve(), used: [] });
+const dataOf = (box: KeptBox): BoxData => {
+  let d = boxes.get(box);
+  if (!d) { d = empty(); boxes.set(box, d); }
+  return d;
+};
+
+export const currentSlot = (): string => {
+  const d = getLockedDocument();
+  return d && slotOk(d.id) ? d.id : GENERAL;
+};
+
+// One read of the account (the one shared GET /workbench/settings) fills all seven boxes.
+interface SettingOut { key: string; value: unknown; version: number }
+export function loadKept(): Promise<void> {
+  fresh();
+  if (loading) return loading;
+  const my = gen;
+  const p = (async () => {
+    try {
+      const data = (await readSettings()) as { settings?: SettingOut[] };
+      if (my !== gen) return;
+      const list = Array.isArray(data.settings) ? data.settings : [];
+      for (const box of KEPT_BOXES) {
+        const d = dataOf(box);
+        const s = list.find((x) => x.key === keptKey(box));
+        d.version = typeof s?.version === "number" ? s.version : 0;
+        if (d.touched === 0) d.slots = normalize(s?.value);
+        d.loaded = true;
+      }
+    } catch {
+      // the account could not be read (down, signed out): the boxes work in memory and say nothing; the next open tries again
+    } finally {
+      if (my === gen) emit();
+    }
+  })();
+  loading = p;
+  void p.then(() => { if (loading === p) loading = null; });
+  return p;
+}
+
+// What the server should hold for a box: only slots that can be kept, at most MAX_SLOTS (the least recently used here go first; the slot in
+// use never goes), only queries that can be kept.
+function wire(d: BoxData, keep: string): { slots: Record<string, KeptSlot> } {
+  const ids = Object.keys(d.slots).filter(slotOk);
+  const order = [...ids].sort((a, b) => {
+    const ia = a === keep ? Infinity : d.used.indexOf(a), ib = b === keep ? Infinity : d.used.indexOf(b);
+    return ib - ia; // newest used first; never used here: -1 (last)
+  });
+  const slots: Record<string, KeptSlot> = {};
+  for (const id of order.slice(0, MAX_SLOTS)) {
+    const s = d.slots[id];
+    const recent = s.recent.map(keepable).filter((x): x is string => x !== null).slice(0, MAX_RECENT);
+    slots[id] = { q: s.q === "" ? "" : keepable(s.q) ?? "", recent };
+  }
+  return { slots };
+}
+
+// One queued, versioned write per box. A write of a previous epoch never runs. A refused-as-stale write reads the server's copy, lays this
+// page's slot over it and writes once more.
+function push(box: KeptBox, slot: string): Promise<boolean> {
+  const my = gen;
+  const d = dataOf(box);
+  d.pending++;
+  const run = async (): Promise<boolean> => {
+    let saved = false;
+    try {
+      if (my !== gen) return false;
+      const url = `/workbench/settings/${encodeURIComponent(keptKey(box))}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data } = await api<{ version?: number }>("PUT", url, { value: wire(d, slot), version: d.version });
+          if (my !== gen) return false;
+          d.version = typeof data.version === "number" ? data.version : d.version + 1;
+          saved = true;
+          return true;
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 409 || attempt > 0) throw e;
+          forgetSettingsRead();
+          const list = ((await readSettings()) as { settings?: SettingOut[] }).settings ?? [];
+          if (my !== gen) return false;
+          const s = list.find((x) => x.key === keptKey(box));
+          const theirs = normalize(s?.value);
+          const mine = d.slots[slot];
+          d.slots = { ...theirs, ...(mine ? { [slot]: mine } : {}) };
+          d.version = typeof s?.version === "number" ? s.version : 0;
+        }
+      }
+      return false;
+    } catch {
+      return false; // not saved: the page still shows it, the next change writes again
+    } finally {
+      d.pending--;
+      // everything this page changed is on the account: the next read of the account is trusted again (another browser's change shows)
+      if (saved && d.pending === 0 && my === gen) d.touched = 0;
+    }
+  };
+  const next = d.chain.then(run, run);
+  d.chain = next;
+  return next as Promise<boolean>;
+}
+
+function touch(box: KeptBox, slot: string) {
+  const d = dataOf(box);
+  d.touched++;
+  d.used = [...d.used.filter((x) => x !== slot), slot];
+  return d;
+}
+
+// ── the actions (also usable without React: tests, the shell) ──
+// Keep a query as the slot's last one and put it first among the recent ones.
+export function keepQuery(box: KeptBox, slot: string, text: string): Promise<boolean> {
+  fresh();
+  const k = keepable(text);
+  if (!slotOk(slot)) return Promise.resolve(false);
+  if (k === null) return Promise.resolve(false);
+  const was = boxes.get(box)?.slots[slot];
+  if (was && was.q === k && was.recent[0] !== undefined && same(was.recent[0], k)) { touch(box, slot); return Promise.resolve(true); } // already kept: nothing to write
+  const d = touch(box, slot);
+  const cur = d.slots[slot] ?? { q: "", recent: [] };
+  d.slots[slot] = { q: k, recent: [k, ...cur.recent.filter((r) => !same(r, k))].slice(0, MAX_RECENT) };
+  // more than MAX_SLOTS: the ones used least recently here go (wire() decides again at write time)
+  emit();
+  return push(box, slot);
+}
+// The x: the box is empty, the recent queries stay.
+export function clearQuery(box: KeptBox, slot: string): Promise<boolean> {
+  fresh();
+  if (!slotOk(slot)) return Promise.resolve(false);
+  const d = touch(box, slot);
+  const cur = d.slots[slot];
+  if (!cur || cur.q === "") { emit(); return Promise.resolve(true); }
+  d.slots[slot] = { q: "", recent: cur.recent };
+  emit();
+  return push(box, slot);
+}
+export const keptOf = (box: KeptBox, slot: string): KeptSlot => {
+  fresh();
+  return boxes.get(box)?.slots[slot] ?? { q: "", recent: [] };
+};
+export const isKeptLoaded = (box: KeptBox): boolean => !!boxes.get(box)?.loaded;
+// resolves when every queued write of the box has finished (tests; leaving the page)
+export const keptSettled = (box: KeptBox): Promise<unknown> => boxes.get(box)?.chain ?? Promise.resolve();
+
+// ── the hook ──
+export interface KeptOptions<T> {
+  // fetches the results of a query; the hook shows the cached ones at once and refreshes in the background
+  fetcher?: (query: string) => Promise<T>;
+  debounceMs?: number;
+}
+export interface Kept<T> {
+  slot: string; // "general" or the locked document's path (an identifier; never shown as text)
+  ready: boolean; // the kept query has been read from the account
+  text: string; // what the box shows now
+  setText: (t: string) => void; // typing: shown at once, kept after it rests
+  submit: () => void; // Enter: keep it now
+  clear: () => void; // the x: empty the box, keep the chips
+  pickRecent: (q: string) => void; // a chip
+  recent: string[];
+  query: string; // the query being searched (the kept one)
+  cleared: boolean; // the box is empty (the cleared state: the chips are offered)
+  results: T | undefined;
+  stale: boolean; // the results shown are the cached ones, a refresh is on its way
+  error: boolean; // the last refresh failed (the cached results, if any, stay)
+}
+
+export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {}): Kept<T> {
+  useSyncExternalStore(subscribe, () => snap);
+  useSyncExternalStore(subscribeState, getLockedDocument); // locking or unlocking a document changes the slot
+  fresh();
+  const epoch = gen;
+  const slot = currentSlot();
+  const wait = opts.debounceMs ?? COMMIT_MS;
+  const kept = keptOf(box, slot);
+  const ready = isKeptLoaded(box);
+
+  useEffect(() => { void loadKept(); }, []);
+
+  // a draft is what was typed since the box last followed the account; null = show the kept query
+  const [draft, setDraft] = useState<{ slot: string; epoch: number; text: string } | null>(null);
+  const mine = draft && draft.slot === slot && draft.epoch === epoch ? draft : null;
+  const text = mine ? mine.text : kept.q;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ box, slot, epoch, text });
+  latest.current = { box, slot, epoch, text };
+  const stop = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+
+  // a write is for the box, slot and person the text was typed in: a person or a slot that changed meanwhile never receives it
+  type Target = { box: KeptBox; slot: string; epoch: number };
+  const commit = useCallback((target: Target, t: string) => {
+    stop();
+    if (target.epoch !== gen) return;
+    if (t.trim() === "") void clearQuery(target.box, target.slot);
+    else void keepQuery(target.box, target.slot, t);
+  }, []);
+  const setText = useCallback((t: string) => {
+    const l = latest.current;
+    const target: Target = { box: l.box, slot: l.slot, epoch: l.epoch };
+    setDraft({ slot: l.slot, epoch: l.epoch, text: t });
+    latest.current = { ...l, text: t };
+    stop();
+    timer.current = setTimeout(() => { timer.current = null; commit(target, t); }, wait);
+  }, [commit, wait]);
+  const submit = useCallback(() => {
+    const l = latest.current;
+    commit({ box: l.box, slot: l.slot, epoch: l.epoch }, l.text);
+  }, [commit]);
+  const clear = useCallback(() => {
+    stop();
+    const l = latest.current;
+    setDraft({ slot: l.slot, epoch: l.epoch, text: "" });
+    latest.current = { ...l, text: "" };
+    void clearQuery(l.box, l.slot);
+  }, []);
+  const pickRecent = useCallback((q: string) => {
+    stop();
+    const l = latest.current;
+    setDraft({ slot: l.slot, epoch: l.epoch, text: q });
+    latest.current = { ...l, text: q };
+    void keepQuery(l.box, l.slot, q);
+  }, []);
+  // leaving the box with a query that has not rested yet keeps it (the timer would otherwise be lost)
+  useEffect(() => () => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+      const l = latest.current;
+      if (l.epoch === gen && l.text.trim() !== "") void keepQuery(l.box, l.slot, l.text);
+    }
+  }, []);
+
+  // the results of the KEPT query (the one that rested): cached ones at once, a refresh in the background
+  const fetcher = useRef(opts.fetcher);
+  fetcher.current = opts.fetcher;
+  const query = kept.q;
+  const rkey = resultKey(box, slot, query);
+  const cached = resultCache.get(rkey) as T | undefined;
+  const [fetched, setFetched] = useState<{ key: string; v: T } | null>(null);
+  const [state, setState] = useState<{ key: string; busy: boolean; failed: boolean }>({ key: "", busy: false, failed: false });
+  useEffect(() => {
+    const f = fetcher.current;
+    if (!f || query.trim() === "") return;
+    const my = gen;
+    let live = true;
+    setState({ key: rkey, busy: true, failed: false });
+    f(query).then(
+      (v) => {
+        if (!live || my !== gen) return;
+        cacheResult(rkey, v);
+        setFetched({ key: rkey, v });
+        setState({ key: rkey, busy: false, failed: false });
+      },
+      () => { if (live && my === gen) setState({ key: rkey, busy: false, failed: true }); },
+    );
+    return () => { live = false; };
+  }, [rkey, query, epoch]);
+  const shown = fetched && fetched.key === rkey ? fetched.v : cached;
+  const busy = state.key === rkey ? state.busy : !!opts.fetcher && query.trim() !== "";
+
+  return {
+    slot, ready, text, setText, submit, clear, pickRecent, recent: kept.recent, query,
+    cleared: text === "" && kept.q === "",
+    results: query.trim() === "" ? undefined : shown,
+    stale: busy && shown !== undefined,
+    error: state.key === rkey && state.failed,
+  };
+}
+
+// the line under the box (the canvas's words, Search.dc.html "keptLine")
+export function keptLine(k: { cleared: boolean; query: string }, docTitle: string | null): string {
+  if (k.cleared || k.query === "") return "Cleared. Searches are kept per locked document, and one set for when no document is locked.";
+  return docTitle
+    ? `Kept from last time for your locked document, ${docTitle}: the same search and results, refreshed in the background. With no document locked you get your general search instead.`
+    : "Kept from last time for no locked document: the same search and results, refreshed in the background. Lock a document and it keeps its own search.";
+}

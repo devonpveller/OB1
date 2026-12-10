@@ -3,6 +3,7 @@ import { type ThemeChoice } from "./lib/theme";
 import { chooseLook, syncAppearanceSubject, useAppearance } from "./lib/appearance";
 import { useRoute } from "./lib/router";
 import { bindSubject, readAttention } from "./lib/attention";
+import { loadKept, resetKept, syncKeptSubject } from "./lib/kept-query";
 import { getLastDocument, getLockedDocument, loadAccountState, setLockedDocument, stateEpoch, subscribeState } from "./lib/state";
 import { loadShellData, useShellData, type Load } from "./lib/shell-data";
 import { matchRoute, routeParams } from "./routes";
@@ -43,7 +44,9 @@ function Shell({ load }: { load: Load }) {
   // is known, and again when a different person is on the page (shell-data has just reset the local copy).
   const subject = d.who?.subject ?? null;
   useEffect(() => {
-    if (subject !== null) void loadAccountState();
+    syncKeptSubject(subject);
+    if (subject === null) resetKept(); // nobody is known (signed out, or not answered yet): no person's kept queries stay in memory
+    if (subject !== null) { void loadAccountState(); void loadKept(); } // the kept search queries (rwr-r3-memory) come with the account
   }, [subject]);
   // The person's look (theme, accent, density, text size) is kept with the account too: read when the person is known, and
   // forgotten at once (then read for the new person) when a different person is on the page.

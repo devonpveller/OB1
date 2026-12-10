@@ -274,9 +274,18 @@ export function subscribeState(f: () => void): () => void {
   return () => { subs.delete(f); };
 }
 
+// Other per-person copies held in memory (the kept queries, rwr-r3-memory) forget themselves when the person changes: they register here
+// and resetState() calls them. A different person on the page, and sign-out, end up here.
+const resetHooks = new Set<() => void>();
+export function onStateReset(f: () => void): () => void {
+  resetHooks.add(f);
+  return () => { resetHooks.delete(f); };
+}
+
 // Forget everything held for the person on this page. LOCAL ONLY: nothing is written to the account.
 export function resetState() {
   epoch++;
+  resetHooks.forEach((f) => f());
   forgetSettingsRead();
   locked = null; last = null; startScreen = null; recent = [];
   ver = { [UI_KEYS.lockedDocument]: 0, [UI_KEYS.lastDocument]: 0, [UI_KEYS.startScreen]: 0, [UI_KEYS.recent]: 0 };

@@ -563,10 +563,12 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
       expect(src, f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|localStorage|sessionStorage|indexedDB|document\.cookie|console\./);
     }
   });
-  it("adds no search or list-search component (the one picker is components/picker)", () => {
+  it("adds no search or list-search component (the one picker is components/picker); the one text box is the kept filter (R3, rwr-r3-memory)", () => {
     for (const f of readdirSync("src/screens/documents")) {
       const src = readFileSync("src/screens/documents/" + f, "utf8");
-      expect(src, f).not.toMatch(/type="search"|role="search"|placeholder="(Filter|Search)|<select|<datalist/i);
+      expect(src, f).not.toMatch(/type="search"|role="search"|<select|<datalist/i);
+      // R3 (the canvas's "Filter by title"): the box is the shared KeptBox over useKeptQuery - a placeholder is never typed into a plain <input> here
+      expect(src, f).not.toMatch(/<input[^>]*placeholder="(Filter|Search)/i);
     }
   });
 });

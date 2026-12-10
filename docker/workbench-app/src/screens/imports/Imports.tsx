@@ -7,6 +7,8 @@ import { Link } from "../../shell/Link";
 import { ApiError } from "../../lib/api";
 import { setLeaveGuard } from "../../lib/router";
 import { getLockedDocument } from "../../lib/state";
+import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptBox } from "../../components/kept/KeptBox";
 import type { ScreenProps } from "../../routes";
 import { ago } from "../home/home-data";
 import {
@@ -41,12 +43,14 @@ export function Imports({ subject, whoAnswered, onRetry = () => window.location.
       </div>
     );
   }
+  syncKeptSubject(known);
   return <ImportsBody key={known} subject={known} />;
 }
 
 function ImportsBody({ subject }: { subject: string }) {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [filter, setFilter] = useState<Filter>("all");
+  const kept = useKeptQuery("imports"); // Find an import: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const [pick, setPick] = useState<string | null>(null);
   const [panel, setPanel] = useState<"details" | "origins">("details");
   const [adding, setAdding] = useState(false);
@@ -158,7 +162,8 @@ function ImportsBody({ subject }: { subject: string }) {
     return () => clearInterval(h);
   }, [busy, quietOnly, load]);
 
-  const shown = jobs.filter((j) => passes(filter, j));
+  const needle = kept.text.trim().toLowerCase();
+  const shown = jobs.filter((j) => passes(filter, j) && (needle === "" || [titleOf(j), j.origin, j.url, j.filename].some((x) => x.toLowerCase().includes(needle))));
   const picked = jobs.find((j) => j.id === pick) ?? null;
   const week = weekOf(jobs);
   const count = (f: Filter) => jobs.filter((j) => passes(f, j)).length;
@@ -241,6 +246,7 @@ function ImportsBody({ subject }: { subject: string }) {
       {!adding && (
         <section className="card imp-list-card" aria-labelledby="imp-list-h">
           <h2 id="imp-list-h" className="sr-only">What came in</h2>
+          <KeptBox kept={kept} label="Find an import" placeholder="Find an import" testid="imp-kept" inputTestid="imp-find" />
           <div className="imp-filters" role="group" aria-label="Show">
             {FILTERS.map(([f, label]) => (
               <button key={f} type="button" className={"imp-tab" + (filter === f ? " on" : "")} aria-pressed={filter === f} onClick={() => setFilter(f)} data-testid={"filter-" + f}>
@@ -251,7 +257,7 @@ function ImportsBody({ subject }: { subject: string }) {
           {read.state === "loading" && <p className="meta" role="status" data-testid="imp-loading">Loading...</p>}
           {read.state === "failed" && <p className="meta" data-testid="imp-failed">Could not load your imports. <button type="button" onClick={() => load()}>Try again</button></p>}
           {read.state === "ok" && jobs.length === 0 && <p className="empty" data-testid="imp-empty">Nothing has been brought in yet. Use "Add a link or file" to start.</p>}
-          {read.state === "ok" && jobs.length > 0 && shown.length === 0 && <p className="empty" data-testid="imp-none">Nothing here: no item matches this filter.</p>}
+          {read.state === "ok" && jobs.length > 0 && shown.length === 0 && <p className="empty" data-testid="imp-none">{needle !== "" ? "Nothing here: no item has that in its name." : "Nothing here: no item matches this filter."}</p>}
           {shown.length > 0 && (
             <>
               <div className="imp-cols" aria-hidden="true"><span>What came in</span><span>Status</span><span>From</span><span>Who sees it</span><span>When</span></div>
