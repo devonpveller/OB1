@@ -262,7 +262,7 @@ t("topics: a topic whose sources are all hidden, cut loose or erased is not retu
   try {
     const base = await get("/topics?limit=300");
     const hid = await source("hid", { suppressed: true });
-    const cut = await source("cut");
+    const cut = await source("cut", { suppressed: true }); // cut loose = a committed retraction AND unlinked_at (public.source_lifecycle_state)
     await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [cut]);
     const erasedId = crypto.randomUUID(); // no sources row, only its tombstone: the erased state
     tombs.push(erasedId);
@@ -281,9 +281,8 @@ t("topics: a topic whose sources are all hidden, cut loose or erased is not retu
     assertEquals(r.status, 200);
     assert(LibraryTopics.safeParse(r.json).success);
     const by = Object.fromEntries(mineTopics(r.json).map((x) => [x.title.slice(MARK.length + 1), x]));
-    assertEquals(by.onlyhidden, undefined);
-    assertEquals(by.onlycut, undefined);
-    assertEquals(by.onlyerased, undefined);
+    // the topics returned although they have no active source (empty = none; a failure names each one that came back)
+    assertEquals(["onlyhidden", "onlycut", "onlyerased"].filter((k) => by[k] !== undefined), []);
     assertEquals(by.mixed.sources, 1);
     assertEquals(by.mixed.not_active, 2);
     assertEquals(r.json.total, base.json.total + 1); // the total does not count the topics left out

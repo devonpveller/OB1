@@ -4,8 +4,7 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
-",
+        "find": "          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0\n",
         "replace": ""
       }
     ]
@@ -17,6 +16,16 @@
         "file": "contracts/repo/library.ts",
         "find": "HAVING count(*) FILTER (WHERE p.lc = 'active') > 0",
         "replace": "HAVING count(*) > 0"
+      }
+    ]
+  },
+  {
+    "name": "M3 the HAVING counts an erased source as active (an erased-only topic stays)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "HAVING count(*) FILTER (WHERE p.lc = 'active') > 0",
+        "replace": "HAVING count(*) FILTER (WHERE p.lc IN ('active', 'erased')) > 0"
       }
     ]
   }

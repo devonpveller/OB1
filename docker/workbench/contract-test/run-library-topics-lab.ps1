@@ -5,7 +5,7 @@
 #
 #   powershell -NoProfile -File run-library-topics-lab.ps1 -Subnet <x.y.z.0/24> [-Id wt-rwr-lib-discover] [-Evidence <dir>] [-Mutants] [-Base]
 #
-# -Base mounts library.ts as it is at HEAD (git show HEAD:...), i.e. WITHOUT this round's fix, to show the new case red.
+# -Base [-BaseRef <ref>] mounts library.ts as it is at <ref> (default HEAD; pass the commit before the fix), i.e. WITHOUT this round's fix, to show the new case red.
 # Same lab rules as run-contract-tests.ps1: one --internal labelled network (-Subnet, /24, harness-subnet.ps1), :wt tags only, nothing
 # of ai-stack_* / open-brain_*, no published ports, no :local image. Exit 0 = every check passed.
 param(
@@ -14,7 +14,8 @@ param(
   [string]$Subnet = '',
   [string]$Evidence = '',
   [switch]$Mutants,
-  [switch]$Base
+  [switch]$Base,
+  [string]$BaseRef = 'HEAD'
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -111,17 +112,17 @@ try {
   $tree = Join-Path $env:TEMP "rwlt-tree-$rand"; $mdirs += $tree
   Copy-Item -Recurse -Force (Join-Path $wb 'src') $tree
   if ($Base) {
-    $old = (& git -C $ob1 show 'HEAD:docker/workbench/src/contracts/repo/library.ts') -join "`n"
+    $old = (& git -C $ob1 show "${BaseRef}:docker/workbench/src/contracts/repo/library.ts") -join "`n"
     [System.IO.File]::WriteAllText((Join-Path $tree 'contracts\repo\library.ts'), $old + "`n", (New-Object System.Text.UTF8Encoding $false))
-    Note '-Base: library.ts is the HEAD text (no F2 fix)'
+    Note "-Base: library.ts is the text at $BaseRef (no F2 fix)"
   }
   $r = Run-Test $tree
   $s = Sum $r.out
   Note ("library integration tests as ob_app_memory: " + $s.Value + " (exit $($r.rc))")
   Note ("  FAILED cases: " + ((Failed-Names $r.out) -join ' | '))
+  if ($r.rc -ne 0) { $r.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|\[Diff\]|^\s+[-+] |onlyhidden|onlycut|onlyerased|library_integration_test.ts:\d+' } | Select-Object -First 20 | ForEach-Object { Note "    $_" } }
   if ($Base) {
     Check (($r.rc -ne 0) -and (Failed-Names $r.out).Count -gt 0) 'RED on the pre-fix library.ts: the new case fails'
-    $r.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|\[Diff\]|^\s+[-+] ' } | Select-Object -First 12 | ForEach-Object { Note "    $_" }
   } else {
     Check (($r.rc -eq 0) -and $s.Success -and $s.Groups[3].Value -eq '0') "library integration tests green on the tree: $($s.Value)"
     if ($Mutants) {
