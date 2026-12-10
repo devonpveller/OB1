@@ -339,6 +339,12 @@ try {
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (the nightly job off)"
   Check (Wait-Http "http://$P-wb-night:8000/health" 90) "$P-wb-night is up (the nightly job on, window $winNow UTC)"
   Check (Wait-Http "http://$P-wb-day:8000/health" 90) "$P-wb-day is up (the nightly job on, window $winAway UTC, not now)"
+  # rwr-cleanup-scan-r2 (K20): three more workbenches that differ ONLY in NEAR_DUP_DISTANCE (0.3, 0.15, and a rejected value), the nightly job off
+  $badNd = 'nd-bad-value-zz9'
+  $null = Run-Detached "$P-wb-nd3" (@('--network-alias', 'wb-nd3', '-e', 'NEAR_DUP_DISTANCE=0.3') + $wbArgs + @($wbTag))
+  $null = Run-Detached "$P-wb-nd15" (@('--network-alias', 'wb-nd15', '-e', 'NEAR_DUP_DISTANCE=0.15') + $wbArgs + @($wbTag))
+  $null = Run-Detached "$P-wb-ndbad" (@('--network-alias', 'wb-ndbad', '-e', "NEAR_DUP_DISTANCE=$badNd") + $wbArgs + @($wbTag))
+  foreach ($n in @('nd3', 'nd15', 'ndbad')) { Check (Wait-Http "http://$P-wb-${n}:8000/health" 90) "$P-wb-$n is up (NEAR_DUP_DISTANCE set)" }
   # attempt 2 (K19, acting as another person): a SIGN-IN workbench (forward-auth, a lab HS256 signer); the same database, the same stubs, the nightly job off
   $faDoor = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
   $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
@@ -352,11 +358,12 @@ try {
   $gateIp = (Dk inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$P-gate").Trim()
   Write-Host "  workbench addresses $($ips -join ', '), gate $gateIp"
 
-  Write-Host '[5a] the integration test (K1-K19)'
+  Write-Host '[5a] the integration test (K1-K20)'
   # the working tree's test file is mounted over the image's copy, so a test-only change needs no rebuild (a landing builds the committed tree)
   $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/contracts/suggestions_integration_test.ts'):/app/src/contracts/suggestions_integration_test.ts:ro",
     '-e', "SCAN_TEST_BASE=http://$P-wb:8000", '-e', "SCAN_TEST_KEY=$key", '-e', "SCAN_TEST_SERVICE_KEY=$svcKey",
     '-e', 'SCAN_TEST_GATE=http://stub-gate:8080', '-e', 'SCAN_TEST_TARGET=http://stub-target:8080', '-e', 'SCAN_TEST_EMBED=http://stub-embed:8080',
+    '-e', "SCAN_TEST_ND3_BASE=http://$P-wb-nd3:8000", '-e', "SCAN_TEST_ND15_BASE=http://$P-wb-nd15:8000", '-e', "SCAN_TEST_NDBAD_BASE=http://$P-wb-ndbad:8000",
     '-e', "SCAN_TEST_FA_BASE=http://$P-wb-fa:8000", '-e', "SCAN_TEST_FA_DOOR=$faDoor", '-e', "SCAN_TEST_FA_ISSUER=$faIssuer", '-e', "SCAN_TEST_FA_CLIENT=$faClient", '-e', "SCAN_TEST_FA_SECRET=$faSecret",
     '-e', "SCAN_TEST_WB_IPS=$($ips -join ',')", '-e', "SCAN_TEST_GATE_IP=$gateIp", '-e', "SCAN_TEST_NIGHT_SUB=$nightSub", '-e', "SCAN_TEST_DAY_SUB=$daySub",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
@@ -383,6 +390,10 @@ try {
     $wlog = (Dk logs --tail 3000 "$P-wb") + "`n" + (Dk logs --tail 3000 "$P-wb-night") + "`n" + (Dk logs --tail 3000 "$P-wb-day") + "`n" + (Dk logs --tail 3000 "$P-wb-fa")
     Save 'workbench.log' $wlog
     foreach ($mk in @('AMARKER', 'BMARKER', 'NMARKER', 'HIDDENCLAIM', 'shared.example.org', 'Hidden twin', 'orphan.example.org')) { Check ($wlog -notmatch $mk) "the workbench logs hold no $mk" }
+    $ndlog = (Dk logs --tail 3000 "$P-wb-ndbad")
+    Save 'workbench-ndbad.log' $ndlog
+    Check ((@(($ndlog -split "`n") | Where-Object { $_ -match 'NEAR_DUP_DISTANCE is not a decimal' }).Count) -eq 1) 'a rejected NEAR_DUP_DISTANCE logs ONE line at boot, naming the variable and the fallback'
+    Check ((($wlog + $ndlog) -notmatch [regex]::Escape($badNd))) 'no workbench log carries the rejected NEAR_DUP_DISTANCE value'
     Check ($wlog -match 'nightly: 1/1 scanned') 'the in-window workbench logged its nightly run (1 of 1 people)'
     Check ($wlog -notmatch 'nightly: [0-9]+/[0-9]+ scanned, [1-9][0-9]* failed') 'no nightly scan failed'
   }

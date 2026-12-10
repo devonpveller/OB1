@@ -41,7 +41,7 @@ export function contractDeps(): ContractDeps {
     privateEmbed: privateEmbedder(),
     // rwr-cleanup-scan: the cleanup scan checks a link through the search gate only (an unconfigured client sends nothing)
     gateFetch: gateClient(),
-    scanLimits: limitsFromEnv((k) => Deno.env.get(k)),
+    scanLimits: limitsFromEnv((k) => Deno.env.get(k), (l) => console.warn(l)),
     privateView: privateViewConfig(),
   };
 }

@@ -7,7 +7,7 @@ import { ActingAsAnother, actsAsSelf, getSuggestion, listSuggestions, runScan, t
 import { GateRefusal, GateUnavailable } from "../fetch-gate/client.ts";
 import { scanOnce } from "./repo/suggestions.ts";
 import { jobConfig, nightOf, shouldRun } from "./scan_job.ts";
-import { parseWindow } from "./logic/suggestions.ts";
+import { DEAD_LINK_FAILS, parseWindow } from "./logic/suggestions.ts";
 import type { Identity } from "../middleware/identity.ts";
 
 const A: Identity = { sub: "user-a", actor: "user-a", name: "A", key: "user-a", kind: "user" };
@@ -307,4 +307,35 @@ Deno.test("T13 a dismissed suggestion is not served by id either (the list leave
   const { db, log } = fake();
   await getSuggestion(db, A, "user-a", S1);
   assert(/cleanup_dismissals d WHERE d\.owner_sub = \$1 AND d\.kind = 'suggestion'/.test(log[0].sql), "the by-id read leaves out the caller's dismissed suggestion");
+});
+
+// rwr-cleanup-scan-r2: the near-duplicate distance is the configured one in BOTH neighbour searches and in the evidence; the dead-link evidence takes DEAD_LINK_FAILS
+const NC1 = "c1000000-0000-4000-8000-000000000001", NC2 = "c2000000-0000-4000-8000-000000000002";
+async function nearDupRun(limits?: { nearDupDistance?: number }) {
+  const { db, log } = fake({
+    pairs: [{ a_id: NC1, b_id: NC2, dist: 0.06, shared: 1 }],
+    unembedded: [{ id: NC1, text: "no vector" }], neighbours: [{ a_id: NC1, b_id: NC2, dist: 0.06, shared: 1 }],
+    claimRows: [{ id: NC1, text: "one", is_private: false, edges: 1 }, { id: NC2, text: "two", is_private: false, edges: 1 }],
+  });
+  await runScan(mk(db, { privateEmbed: () => Promise.resolve([0.5, 0.5]), limits }), A, "user-a");
+  const stored = log.find((l) => /^WITH base AS \(/.test(l.sql))!;
+  const mem = log.find((l) => /FROM \(SELECT c2\.id, c2\.embedding FROM public\.claims c2 WHERE c2\.id <> \$1::uuid/.test(l.sql))!;
+  const ins = log.find((l) => /^INSERT/.test(l.sql) && l.args[1] === "near_duplicate_claim")!;
+  return { stored: stored.args[2], mem: mem.args[3], threshold: (JSON.parse(ins.args[8] as string) as { threshold: number }).threshold };
+}
+Deno.test("T13 NEAR_DUP_DISTANCE: both neighbour searches bind the configured distance and the evidence prints it; unset is 0.08", async () => {
+  assertEquals(await nearDupRun(), { stored: 0.08, mem: 0.08, threshold: 0.08 });
+  assertEquals(await nearDupRun({}), { stored: 0.08, mem: 0.08, threshold: 0.08 });
+  assertEquals(await nearDupRun({ nearDupDistance: 0.3 }), { stored: 0.3, mem: 0.3, threshold: 0.3 });
+  assertEquals(await nearDupRun({ nearDupDistance: 0.02 }), { stored: 0.02, mem: 0.02, threshold: 0.02 });
+});
+Deno.test("T14 the dead-link evidence says needed = DEAD_LINK_FAILS (one place), and no bare 3 is left in the evidence code", async () => {
+  const day = 24 * 3600 * 1000, t = Date.parse("2026-03-10T03:00:00Z");
+  const open = [{ key: `dead:${S3}`, state: "watching", evidence: { checks: [{ at: new Date(t - 2 * day).toISOString(), reason: "x" }, { at: new Date(t - day).toISOString(), reason: "x" }] } }];
+  const { db, log } = fake({ open, urls: { [S3]: "https://dead.example/p" } });
+  await runScan(mk(db, { gateFetch: () => Promise.reject(new GateRefusal("error", "error: the site answered with an HTTP error status", 500)) }), A, null);
+  const ins = log.find((l) => /^INSERT/.test(l.sql) && l.args[1] === "dead_link")!;
+  assertEquals((JSON.parse(ins.args[8] as string) as { needed: number }).needed, DEAD_LINK_FAILS);
+  const src = await Deno.readTextFile(new URL("./repo/suggestions.ts", import.meta.url));
+  assert(/needed: DEAD_LINK_FAILS/.test(src) && !/needed: \d/.test(src), "the evidence takes the number from DEAD_LINK_FAILS");
 });

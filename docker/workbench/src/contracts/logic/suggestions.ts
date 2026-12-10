@@ -3,20 +3,37 @@
 
 // PROPOSED values for the operator to confirm (findings: "Thresholds"). Nothing here applies a suggestion.
 export const NEAR_DUP_DISTANCE = 0.08;       // cosine distance under which two claims are near-duplicates (bge-m3: 0 = same direction)
+export const NEAR_DUP_MAX = 0.5;             // the largest NEAR_DUP_DISTANCE the setting accepts (cosine distance runs 0..2; past 0.5 the claims are not "the same thing" any more)
 export const DEAD_LINK_FAILS = 3;            // failed checks ...
 export const DEAD_LINK_WINDOW_DAYS = 7;      // ... inside this many days
 export const GRACE_DAYS = 3;                 // an orphan source / empty topic younger than this is not proposed (a run may still be using it)
 export const DEFAULT_WINDOW = "02-05";       // local hours, from-to (to exclusive)
 
+// NEAR_DUP_DISTANCE: a plain decimal in (0, NEAR_DUP_MAX] ("0.08", ".1", "0.3"); anything else (not "1e-1", not "+0.1", not "0.08x", not NaN, 0, negative or
+// above the cap) is undefined = keep the default.
+export function parseNearDup(raw: string): number | undefined {
+  const t = raw.trim();
+  if (!/^[0-9]{0,2}\.?[0-9]{1,6}$/.test(t)) return undefined;
+  const v = Number(t);
+  return Number.isFinite(v) && v > 0 && v <= NEAR_DUP_MAX ? v : undefined;
+}
+
 // The load knobs an operator may tune (WORKBENCH_CLEANUP_SCAN_LINK_CHECKS = gate calls per scan, _RESCORES = scorer calls per scan);
-// anything that is not a positive integer up to 1000 keeps the default.
-export function limitsFromEnv(env: (k: string) => string | undefined): { linkChecks?: number; rescores?: number } {
+// anything that is not a positive integer up to 1000 keeps the default. NEAR_DUP_DISTANCE (a decimal, see parseNearDup) is the near-duplicate threshold;
+// unset, empty or blank keeps 0.08 silently, a bad value keeps 0.08 and logs ONE fixed line (the variable and the fallback, never the value).
+export function limitsFromEnv(env: (k: string) => string | undefined, log: (line: string) => void = () => {}): { linkChecks?: number; rescores?: number; nearDupDistance?: number } {
   const n = (k: string) => {
     const raw = (env(k) ?? "").trim();
     const v = /^[0-9]{1,4}$/.test(raw) ? parseInt(raw, 10) : NaN;
     return Number.isSafeInteger(v) && v > 0 && v <= 1000 ? v : undefined;
   };
-  const out: { linkChecks?: number; rescores?: number } = {};
+  const out: { linkChecks?: number; rescores?: number; nearDupDistance?: number } = {};
+  const nd = (env("NEAR_DUP_DISTANCE") ?? "").trim();
+  if (nd) {
+    const v = parseNearDup(nd);
+    if (v !== undefined) out.nearDupDistance = v;
+    else log(`NEAR_DUP_DISTANCE is not a decimal in (0, ${NEAR_DUP_MAX}]: using the default ${NEAR_DUP_DISTANCE}`);
+  }
   const l = n("WORKBENCH_CLEANUP_SCAN_LINK_CHECKS"), r = n("WORKBENCH_CLEANUP_SCAN_RESCORES");
   if (l) out.linkChecks = l;
   if (r) out.rescores = r;

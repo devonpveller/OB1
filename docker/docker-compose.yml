@@ -1653,6 +1653,8 @@ services:
       # (never directly), the near-duplicate threshold and the weekly dead-link rule are the operator's to confirm (findings).
       WORKBENCH_CLEANUP_SCAN: ${WORKBENCH_CLEANUP_SCAN:-off}
       WORKBENCH_CLEANUP_SCAN_WINDOW: ${WORKBENCH_CLEANUP_SCAN_WINDOW:-02-05}
+      # rwr-cleanup-scan-r2: the near-duplicate claim distance (a decimal in (0, 0.5]; anything else = 0.08 with one boot log line)
+      NEAR_DUP_DISTANCE: ${NEAR_DUP_DISTANCE:-0.08}
       # research-workbench P6b: the export gate's VISION pass (src/export/vision.ts) - the PDF's pages,
       # rasterised by pdftoppm, looked at by a vision model for layout faults. Through LiteLLM ONLY
       # (the llama-cpp alias on llm-net; any other host, an *-upstream name included, is refused) and

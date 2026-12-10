@@ -32,6 +32,9 @@ const FA_DOOR = Deno.env.get("SCAN_TEST_FA_DOOR") ?? "";
 const FA_ISSUER = Deno.env.get("SCAN_TEST_FA_ISSUER") ?? "";
 const FA_CLIENT = Deno.env.get("SCAN_TEST_FA_CLIENT") ?? "";
 const FA_SECRET = Deno.env.get("SCAN_TEST_FA_SECRET") ?? "";
+const ND3 = (Deno.env.get("SCAN_TEST_ND3_BASE") ?? "").replace(/\/+$/, "");
+const ND15 = (Deno.env.get("SCAN_TEST_ND15_BASE") ?? "").replace(/\/+$/, "");
+const NDBAD = (Deno.env.get("SCAN_TEST_NDBAD_BASE") ?? "").replace(/\/+$/, "");
 const ignore = !BASE || !HOST;
 const pool = !ignore
   ? new Pool({
@@ -605,4 +608,30 @@ t("K19: acting as another person: an admin impersonating A is served none of A's
   const back = await fa(A, [], "GET", `${P}/suggestions?limit=500`);
   assertEquals(back.status, 200);
   assert(back.text.includes("AMARKER"), "A's own list is untouched");
+});
+
+// ── rwr-cleanup-scan-r2 (K20): NEAR_DUP_DISTANCE is a setting. Four workbenches over one database that differ only in it: the default (0.08, the main one), 0.3, 0.15
+// and a rejected value (= 0.08). The fixture pair 21/23 shares source 13 and is 0.2 apart: proposed at 0.3 only. Each setting is scanned for its own person, so no
+// other case's counts move (a scan writes only that person's suggestions).
+t("K20: the near-duplicate distance is the configured one: a pair 0.2 apart is proposed at 0.3 and at no lower setting, and the evidence prints the value used", async () => {
+  assert(ND3 && ND15 && NDBAD, "the three NEAR_DUP_DISTANCE workbenches are part of the lab");
+  const C = "lab-scan-c-0001", D = "lab-scan-d15-0001", E = "lab-scan-e-0001";
+  const pair = `claimdup:${U(21)}:${U(23)}`, near = `claimdup:${U(21)}:${U(22)}`;
+  const evidence = async (who: string, key: string) => (await liveRows(who, key))[0]?.evidence as { threshold: number; distance: number } | undefined;
+  // default: what the base proposed, threshold 0.08 in the evidence
+  assertEquals((await evidence(A, near))?.threshold, 0.08);
+  assertEquals((await liveRows(A, pair)).length, 0, "at the default the pair 0.2 apart is not proposed");
+  for (const [who, base, want] of [[C, ND3, 0.3], [D, ND15, 0.15], [E, NDBAD, 0.08]] as [string, string, number][]) {
+    const r = await call(who, "POST", `${P}/scan`, undefined, KEY, base);
+    assertEquals(r.status, 200, r.text);
+    const close = await evidence(who, near);
+    assert(close, `${who}: the close pair is proposed at ${want}`);
+    assertEquals(close.threshold, want, `${who}: the evidence prints the value used`);
+    const far = await evidence(who, pair);
+    if (want === 0.3) {
+      assert(far, "at 0.3 the pair 0.2 apart IS proposed");
+      assertEquals(far.threshold, 0.3);
+      assert(far.distance > 0.19 && far.distance < 0.21, `its distance is the real one (${far.distance})`);
+    } else assertEquals(far, undefined, `at ${want} the pair 0.2 apart is not proposed`);
+  }
 });
