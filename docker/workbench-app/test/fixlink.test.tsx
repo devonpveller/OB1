@@ -1,11 +1,12 @@
 // rwr-fix-link: the shared R4 FailureCard (what happened / can you fix it / fix link / Retry / Show details, or What happens next)
 // and the Settings deep-link arrival (pane + row, scrolled to, highlighted, the banner "Opened from <screen>", Clear highlight).
-import { describe, it, expect, beforeEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, within, waitFor, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { Settings } from "../src/screens/settings/Settings";
-import { FailureCard } from "../src/components/failure";
+import type { FailureCardProps } from "../src/components/failure";
+import { FailureCard, words, wordsTable } from "../src/components/failure";
 import { safeDetails } from "../src/components/failure/failure-data";
 import { settingsHref, parseFixLink } from "../src/lib/fixlink";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -20,8 +21,8 @@ describe("FailureCard: the two R4 branches", () => {
   it("user-fixable: names what happened, says yes, links to the setting, offers Retry and Show details", () => {
     let retried = 0;
     render(
-      <FailureCard what="The team that voices it has no voice set for Quinn." fixable fixes={[{ label: "Open Cast and voices", to: settingsHref({ pane: "user-digest", row: "podcast.team", from: "podcasts" }) }]}
-        next="After the fix, Retry makes the episode." onRetry={() => { retried++; }} details={DETAILS} />,
+      <FailureCard what={words("The team that voices it has no voice set for Quinn.")} fixable fixes={[{ label: words("Open Cast and voices"), to: settingsHref({ pane: "user-digest", row: "podcast.team", from: "podcasts" }) }]}
+        next={words("After the fix, Retry makes the episode.")} onRetry={async () => { retried++; }} details={DETAILS} />,
     );
     const card = screen.getByTestId("failure-card");
     expect(card.getAttribute("data-fixable")).toBe("yes");
@@ -38,8 +39,8 @@ describe("FailureCard: the two R4 branches", () => {
 
   it("not fixable: What happens next, no fix link even if one is passed, still Retry and Show details", () => {
     render(
-      <FailureCard what="The script model did not answer." fixable={false} next="It retries by itself at 06:00 and has been reported to the admin."
-        fixes={[{ label: "SHOULD NOT SHOW", to: "/settings?pane=user-digest" }] as never} onRetry={() => {}} details={DETAILS} />,
+      <FailureCard what={words("The script model did not answer.")} fixable={false} next={words("It retries by itself at 06:00 and has been reported to the admin.")}
+        fixes={[{ label: words("SHOULD NOT SHOW"), to: "/settings?pane=user-digest" }] as never} onRetry={async () => {}} details={DETAILS} />,
     );
     const card = screen.getByTestId("failure-card");
     expect(card.getAttribute("data-fixable")).toBe("no");
@@ -54,7 +55,7 @@ describe("FailureCard: the two R4 branches", () => {
   it("a fix link that is not an in-app path is not drawn as a link", () => {
     for (const to of ["https://evil.example/x", "//evil.example/x", "javascript:alert(1)", "/a\\b"]) {
       cleanup();
-      render(<FailureCard what="x" fixable fixes={[{ label: "Go", to }]} />);
+      render(<FailureCard what={words("x")} fixable fixes={[{ label: words("Go"), to }]} next={words("y")} />);
       expect(screen.queryByRole("link"), to).toBeNull();
     }
   });
@@ -62,7 +63,7 @@ describe("FailureCard: the two R4 branches", () => {
   it("Retry fires once on a double click, and says Retrying until the parent moves on; a refused retry unlocks it", async () => {
     let n = 0;
     let fail: (() => void) | null = null;
-    render(<FailureCard what="x" fixable={false} next="y" onRetry={() => { n++; return new Promise<void>((_, rej) => { fail = () => rej(new Error("no")); }); }} />);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} onRetry={() => { n++; return new Promise<void>((_, rej) => { fail = () => rej(new Error("no")); }); }} />);
     const b = screen.getByRole("button", { name: "Retry" });
     fireEvent.click(b); fireEvent.click(b); fireEvent.doubleClick(b);
     expect(n).toBe(1);
@@ -71,16 +72,55 @@ describe("FailureCard: the two R4 branches", () => {
     expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("a synchronous retry handler also fires once on a double click", () => {
+  it("a retry that resolves unlocks the button even when the same card stays mounted (a repeat failure)", async () => {
     let n = 0;
-    render(<FailureCard what="x" fixable={false} next="y" onRetry={() => { n++; }} />);
-    const b = screen.getByRole("button", { name: "Retry" });
-    fireEvent.click(b); fireEvent.click(b);
-    expect(n).toBe(1);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} onRetry={async () => { n++; }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(n).toBe(2);
+  });
+
+  it("a retry that never settles unlocks after the bounded wait and shows the failure again", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      render(<FailureCard what={words("x")} fixable={false} next={words("y")} retryTimeoutMs={30000} onRetry={() => { n++; return new Promise<void>(() => {}); }} />);
+      const b = screen.getByRole("button", { name: "Retry" });
+      fireEvent.click(b); fireEvent.click(b); fireEvent.doubleClick(b);
+      expect(n).toBe(1);
+      await act(async () => { vi.advanceTimersByTime(29000); });
+      expect(screen.getByRole("button", { name: /Retrying/ }).hasAttribute("disabled")).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
+      expect(screen.getByTestId("fc-retry-note").textContent).toMatch(/did not finish/);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(n).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a late settle after the timeout does not unlock a newer attempt", async () => {
+    vi.useFakeTimers();
+    try {
+      const done: Array<() => void> = [];
+      render(<FailureCard what={words("x")} fixable={false} next={words("y")} retryTimeoutMs={1000} onRetry={() => new Promise<void>((r) => { done.push(r); })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await act(async () => { vi.advanceTimersByTime(1100); });
+      fireEvent.click(screen.getByRole("button", { name: "Retry" })); // attempt 2
+      await act(async () => { done[0](); await Promise.resolve(); });
+      expect(screen.getByRole("button", { name: /Retrying/ }).hasAttribute("disabled")).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("an onRetry that throws synchronously unlocks too", () => {
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} onRetry={(() => { throw new Error("x"); }) as never} />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("has no native select or datalist", () => {
-    const { container } = render(<FailureCard what="x" fixable fixes={[{ label: "Go", to: "/settings" }]} onRetry={() => {}} details={DETAILS} />);
+    const { container } = render(<FailureCard what={words("x")} fixable fixes={[{ label: words("Go"), to: "/settings" }]} next={words("y")} onRetry={async () => {}} details={DETAILS} />);
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(container.querySelector("select, datalist, [role=listbox], [role=option]")).toBeNull();
   });
@@ -88,7 +128,7 @@ describe("FailureCard: the two R4 branches", () => {
 
 describe("FailureCard: Show details goes through the allow-list", () => {
   it("is closed until asked, then shows the allow-listed lines whole", () => {
-    render(<FailureCard what="x" fixable={false} next="y" details={DETAILS} />);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} details={DETAILS} />);
     expect(screen.queryByTestId("fc-details")).toBeNull();
     const b = screen.getByRole("button", { name: "Show details" });
     expect(b.getAttribute("aria-expanded")).toBe("false");
@@ -115,19 +155,19 @@ describe("FailureCard: Show details goes through the allow-list", () => {
       expect(s.omitted).toBeGreaterThan(3);
     }
     cleanup();
-    render(<FailureCard what="x" fixable={false} next="y" details={raw.join("\n")} />);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} details={raw.join("\n")} />);
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(document.body.textContent).not.toContain(MARK);
     expect(screen.getByTestId("fc-details").textContent).toMatch(/left out/); // the count of what was not shown, never the text
   });
 
   it("nothing allowed: says so, shows no raw text; absent details: no Show details button", () => {
-    render(<FailureCard what="x" fixable={false} next="y" details={`${MARK} at /srv/app.py:12`} />);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} details={`${MARK} at /srv/app.py:12`} />);
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(screen.getByTestId("fc-details").textContent).not.toContain(MARK);
     expect(screen.getByTestId("fc-details").textContent).toMatch(/left out/);
     cleanup();
-    render(<FailureCard what="x" fixable={false} next="y" />);
+    render(<FailureCard what={words("x")} fixable={false} next={words("y")} />);
     expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
   });
 
@@ -296,5 +336,75 @@ describe("styles", () => {
     const css = readFileSync("src/screens/settings/settings.css", "utf8");
     expect(css).toMatch(/\.settings \.srow\[data-arrive="true"\]\s*\{[^}]*var\(--amber/);
     expect(css).toMatch(/\.settings \.arrival[^{]*\{/);
+  });
+});
+
+describe("F2: fixability follows the links that survive", () => {
+  it("fixable with no surviving link shows the not-fixable branch and What happens next", () => {
+    render(<FailureCard what={words("x")} fixable fixes={[{ label: words("Go"), to: "https://evil.example/" }]} next={words("It retries at 06:00.")} />);
+    const c = screen.getByTestId("failure-card");
+    expect(c.getAttribute("data-fixable")).toBe("no");
+    expect(screen.getByTestId("fc-fixable").textContent).toMatch(/No/);
+    expect(screen.getByTestId("fc-fixable").textContent).not.toMatch(/Yes/);
+    expect(screen.getByTestId("fc-next").textContent).toMatch(/What happens next:.*06:00/);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+  it("an empty fixes list (a JS caller) is the same", () => {
+    render(<FailureCard {...({ what: words("x"), fixable: true, fixes: [], next: words("y") } as unknown as FailureCardProps)} />);
+    expect(screen.getByTestId("failure-card").getAttribute("data-fixable")).toBe("no");
+  });
+  it("a surviving link keeps Yes", () => {
+    render(<FailureCard what={words("x")} fixable fixes={[{ label: words("Go"), to: "/settings" }, { label: words("Bad"), to: "//x" }]} next={words("y")} />);
+    expect(screen.getByTestId("failure-card").getAttribute("data-fixable")).toBe("yes");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+});
+
+describe("F7: each card is named by what happened", () => {
+  it("two cards have different accessible names", () => {
+    render(<><FailureCard what={words("The first thing broke.")} fixable={false} next={words("y")} /><FailureCard testid="c2" what={words("The second thing broke.")} fixable={false} next={words("y")} /></>);
+    expect(screen.getByRole("group", { name: /first thing broke/ })).toBeTruthy();
+    expect(screen.getByRole("group", { name: /second thing broke/ })).toBeTruthy();
+  });
+});
+
+describe("F1: server text cannot reach the card's own words", () => {
+  const fromServer = (): string => `boom ${MARK}`;
+  it("words() takes literals only (type test; tsc fails the build if these stop erroring)", () => {
+    // @ts-expect-error a string from a server response is not a literal
+    expect(() => words(fromServer())).not.toThrow();
+    // @ts-expect-error a template with a runtime part is a plain string
+    words(`x ${fromServer()}`);
+    // @ts-expect-error a concatenation is a plain string
+    words("a" + fromServer());
+    expect(words("fixed sentence")).toBe("fixed sentence");
+  });
+  it("every text prop refuses a plain string (type test)", () => {
+    const s = fromServer();
+    const bad = [
+      // @ts-expect-error what
+      <FailureCard what={s} fixable={false} next={words("y")} />,
+      // @ts-expect-error next
+      <FailureCard what={words("x")} fixable={false} next={s} />,
+      // @ts-expect-error fixableNote
+      <FailureCard what={words("x")} fixable={false} next={words("y")} fixableNote={s} />,
+      // @ts-expect-error retryLabel
+      <FailureCard what={words("x")} fixable={false} next={words("y")} retryLabel={s} />,
+      // @ts-expect-error fix label
+      <FailureCard what={words("x")} fixable fixes={[{ label: s, to: "/settings" }]} next={words("y")} />,
+    ];
+    expect(bad.length).toBe(5);
+  });
+  it("a code-to-sentence table gives literals only: a code the table lacks gets the fallback, never the code", () => {
+    const T = wordsTable({ no_voice: words("A voice is missing."), too_long: words("The source is too long.") }, words("Something went wrong."));
+    expect(T("no_voice")).toBe("A voice is missing.");
+    expect(T(`weird ${MARK}`)).toBe("Something went wrong.");
+    expect(T("__proto__")).toBe("Something went wrong.");
+  });
+  it("no source file under src/ passes a variable as what= or next= (scan)", () => {
+    const bad: string[] = [];
+    const walk = (d: string) => { for (const n of readdirSync(d, { withFileTypes: true })) { const p = d + "/" + n.name; if (n.isDirectory()) walk(p); else if (/\.tsx$/.test(n.name)) { const s = readFileSync(p, "utf8"); for (const m of s.matchAll(/<FailureCard[^>]*?\b(what|next|fixableNote|retryLabel)=\{([^}]*)\}/gs)) if (!/^\s*words\(/.test(m[2])) bad.push(p + ": " + m[1]); } } };
+    walk("src");
+    expect(bad).toEqual([]);
   });
 });

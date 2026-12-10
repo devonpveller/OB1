@@ -11,7 +11,7 @@ import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
 import { syncAppearanceSubject } from "../../lib/appearance";
-import { FailureCard } from "../../components/failure";
+import { FailureCard, words } from "../../components/failure";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
@@ -429,8 +429,8 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
       {mode.state === "loading" && <p className="meta" role="status" data-testid="settings-loading">Loading your settings...</p>}
       {mode.state === "failed" && (
         <div data-testid="settings-failed">
-          <FailureCard what="Your settings could not be read." fixable={false} next="Nothing was changed. Try again; if it keeps failing, the server is not answering and an admin can see why."
-            retryLabel="Try again" details={mode.why} onRetry={() => { setMode({ state: "loading" }); load(); }} />
+          <FailureCard what={words("Your settings could not be read.")} fixable={false} next={words("Nothing was changed. Try again; if it keeps failing, the server is not answering and an admin can see why.")}
+            retryLabel={words("Try again")} details={mode.why} onRetry={async () => { setMode({ state: "loading" }); load(); }} />
         </div>
       )}
 
