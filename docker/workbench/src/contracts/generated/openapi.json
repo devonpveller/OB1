@@ -10804,6 +10804,558 @@
           "share_digest"
         ]
       },
+      "Interests": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "range": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "from": {
+                "type": "string",
+                "example": "2026-12-03",
+                "description": "first day, inclusive (UTC)"
+              },
+              "to": {
+                "type": "string",
+                "example": "2026-12-09",
+                "description": "last day, inclusive (UTC)"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "the date range asked for; null = everything held"
+          },
+          "compared_with": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "from": {
+                "type": "string",
+                "example": "2026-11-26",
+                "description": "first day"
+              },
+              "to": {
+                "type": "string",
+                "example": "2026-12-02",
+                "description": "last day"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "the equal span right before the range, which a trend is compared with"
+          },
+          "total": {
+            "type": "integer",
+            "description": "how many interests there are before the limit"
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InterestRow"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "range",
+          "compared_with",
+          "total",
+          "interests"
+        ]
+      },
+      "InterestRow": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "kind": {
+            "type": "string",
+            "description": "what the reference points at: source, claim, doc, idea, run, scope or other"
+          },
+          "tracked": {
+            "type": "boolean",
+            "description": "false = on the caller's don't-track list (no points are offered for it)"
+          },
+          "points": {
+            "type": "number",
+            "description": "weighted points inside the range (opens 1, minutes 0.1 each, cites 3, searches 1, research 3, discussion 2, saves 2)"
+          },
+          "by_kind": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "counts per attention kind in the range (opens, minutes, cites ...); keys are the attention_kinds registry's"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/InsightTrend"
+          },
+          "last_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "when the caller last did something with it"
+          }
+        },
+        "required": [
+          "rank",
+          "topic",
+          "kind",
+          "tracked",
+          "points",
+          "by_kind",
+          "trend",
+          "last_at"
+        ]
+      },
+      "InsightTrend": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "example": "up",
+            "description": "this range against the span before it: new, up, down, steady or quiet"
+          },
+          "prior_points": {
+            "type": "number",
+            "description": "points in the span before"
+          }
+        },
+        "required": [
+          "direction",
+          "prior_points"
+        ]
+      },
+      "Heatmap": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "range": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "from": {
+                "type": "string",
+                "example": "2026-12-03",
+                "description": "first day, inclusive (UTC)"
+              },
+              "to": {
+                "type": "string",
+                "example": "2026-12-09",
+                "description": "last day, inclusive (UTC)"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "the date range asked for; null = everything held"
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "example": "2026-12-07",
+              "description": "the Monday that starts the week (UTC)"
+            }
+          },
+          "max": {
+            "type": "number",
+            "description": "the largest cell, so a client can scale the colours"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeatRow"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "range",
+          "weeks",
+          "max",
+          "rows"
+        ]
+      },
+      "HeatRow": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "tracked": {
+            "type": "boolean"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "nullable": true
+            },
+            "description": "points per week, oldest first, one per entry of weeks; null = not tracked"
+          }
+        },
+        "required": [
+          "rank",
+          "topic",
+          "tracked",
+          "cells"
+        ]
+      },
+      "TrackedState": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "asked": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "how many events of the caller's are held"
+          },
+          "oldest_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "when the oldest held event happened"
+          },
+          "untracked": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+              "example": "gossip",
+              "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "asked",
+          "rows",
+          "oldest_at",
+          "untracked"
+        ]
+      },
+      "Drifting": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "range": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "from": {
+                "type": "string",
+                "example": "2026-12-03",
+                "description": "first day, inclusive (UTC)"
+              },
+              "to": {
+                "type": "string",
+                "example": "2026-12-09",
+                "description": "last day, inclusive (UTC)"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "the date range asked for; null = everything held"
+          },
+          "compared_with": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "from": {
+                "type": "string",
+                "example": "2026-11-26",
+                "description": "first day"
+              },
+              "to": {
+                "type": "string",
+                "example": "2026-12-02",
+                "description": "last day"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "the equal span right before the range, which a trend is compared with"
+          },
+          "drifting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DriftingRow"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "range",
+          "compared_with",
+          "drifting"
+        ]
+      },
+      "DriftingRow": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "points": {
+            "type": "number"
+          },
+          "prior_points": {
+            "type": "number"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/InsightTrend"
+          },
+          "last": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "action": {
+                "type": "string",
+                "description": "the attention kind of the last thing they did"
+              },
+              "at": {
+                "type": "string"
+              },
+              "days_ago": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "action",
+              "at",
+              "days_ago"
+            ]
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          }
+        },
+        "required": [
+          "topic",
+          "kind",
+          "points",
+          "prior_points",
+          "trend",
+          "last",
+          "place"
+        ]
+      },
+      "Place": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "example": "idea",
+            "description": "the screen that opens it: idea, doc, run or source"
+          },
+          "id": {
+            "type": "string",
+            "description": "the opaque id, which the caller may open"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "description": "where they left off, only when the caller may open it; null otherwise (never an error)"
+      },
+      "AttentionDays": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "range": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayRow"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "range",
+          "days"
+        ]
+      },
+      "DayRow": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "example": "2026-12-08",
+            "description": "UTC day"
+          },
+          "points": {
+            "type": "number"
+          },
+          "events": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "points",
+          "events"
+        ]
+      },
+      "LibraryNumbers": {
+        "type": "object",
+        "properties": {
+          "mine": {
+            "type": "object",
+            "properties": {
+              "documents": {
+                "type": "integer"
+              },
+              "ideas": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              },
+              "reading_unread": {
+                "type": "integer"
+              },
+              "favourites": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "documents",
+              "ideas",
+              "runs",
+              "reading_unread",
+              "favourites"
+            ],
+            "description": "the caller's own counts"
+          },
+          "shared": {
+            "type": "object",
+            "properties": {
+              "sources": {
+                "type": "integer"
+              },
+              "claims": {
+                "type": "integer"
+              },
+              "claims_on_one_source": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "sources",
+              "claims",
+              "claims_on_one_source"
+            ],
+            "description": "shared totals, the same for every person"
+          }
+        },
+        "required": [
+          "mine",
+          "shared"
+        ]
+      },
       "Attention": {
         "type": "object",
         "properties": {
@@ -29459,6 +30011,702 @@
           },
           "403": {
             "description": "a shared row of another user's: read-only (copy it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/interests": {
+      "get": {
+        "operationId": "insightsInterests",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the caller's interests, ranked by what they did in a date range, with each one's in-range points and trend",
+        "description": "Weighted points over the caller's own events. A range re-ranks the list; the trend compares the range with the equal span before it. Paused or off: the state and an empty list.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held"
+            },
+            "required": false,
+            "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held",
+            "name": "from",
+            "in": "query",
+            "example": "2026-12-03"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "last day of the range, inclusive"
+            },
+            "required": false,
+            "description": "last day of the range, inclusive",
+            "name": "to",
+            "in": "query",
+            "example": "2026-12-09"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-50, default 20"
+            },
+            "required": false,
+            "description": "1-50, default 20",
+            "name": "limit",
+            "in": "query",
+            "example": "20"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the caller's own ranked interests",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "range": {
+                    "from": "2026-12-03",
+                    "to": "2026-12-09"
+                  },
+                  "compared_with": {
+                    "from": "2026-11-26",
+                    "to": "2026-12-02"
+                  },
+                  "total": 1,
+                  "interests": [
+                    {
+                      "rank": 1,
+                      "topic": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+                      "kind": "idea",
+                      "tracked": true,
+                      "points": 9.5,
+                      "by_kind": {
+                        "open": 4,
+                        "minutes": 55
+                      },
+                      "trend": {
+                        "direction": "up",
+                        "prior_points": 4
+                      },
+                      "last_at": "2026-12-08T10:00:00.000Z"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Interests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/heatmap": {
+      "get": {
+        "operationId": "insightsHeatmap",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "attention by week per topic: the same topics, names and order as the interests list",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held"
+            },
+            "required": false,
+            "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held",
+            "name": "from",
+            "in": "query",
+            "example": "2026-12-03"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "last day of the range, inclusive"
+            },
+            "required": false,
+            "description": "last day of the range, inclusive",
+            "name": "to",
+            "in": "query",
+            "example": "2026-12-09"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-50, default 20"
+            },
+            "required": false,
+            "description": "1-50, default 20",
+            "name": "limit",
+            "in": "query",
+            "example": "20"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "1-12, default 8"
+            },
+            "required": false,
+            "description": "1-12, default 8",
+            "name": "weeks",
+            "in": "query",
+            "example": "8"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "one row per interest, one cell per week",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "range": null,
+                  "weeks": [
+                    "2026-11-23",
+                    "2026-11-30",
+                    "2026-12-07"
+                  ],
+                  "max": 9.5,
+                  "rows": [
+                    {
+                      "rank": 1,
+                      "topic": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+                      "tracked": true,
+                      "cells": [
+                        0,
+                        4,
+                        9.5
+                      ]
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Heatmap"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/tracked": {
+      "get": {
+        "operationId": "insightsTracked",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "what is tracked and what is not: the caller's switch, how much is held, and their don't-track topics",
+        "description": "The words about what is counted and what is never kept are the attention notice (GET /attention).",
+        "responses": {
+          "200": {
+            "description": "the caller's own tracking state",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "asked": true,
+                  "rows": 12,
+                  "oldest_at": "2026-10-20T08:00:00.000Z",
+                  "untracked": [
+                    "gossip"
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/TrackedState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/drifting": {
+      "get": {
+        "operationId": "insightsDrifting",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the caller's topics whose attention is falling, with where they left off",
+        "description": "Compares the range with the equal span before it. `place` is an id the caller may open (their own idea, document or run, or an active shared source); otherwise null.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held"
+            },
+            "required": false,
+            "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held",
+            "name": "from",
+            "in": "query",
+            "example": "2026-12-03"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "last day of the range, inclusive"
+            },
+            "required": false,
+            "description": "last day of the range, inclusive",
+            "name": "to",
+            "in": "query",
+            "example": "2026-12-09"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-20, default 10"
+            },
+            "required": false,
+            "description": "1-20, default 10",
+            "name": "limit",
+            "in": "query",
+            "example": "10"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "topics drifting away, biggest fall first",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "range": null,
+                  "compared_with": {
+                    "from": "2026-10-14",
+                    "to": "2026-11-10"
+                  },
+                  "drifting": [
+                    {
+                      "topic": "idea:3f2a6c1e-0000-4000-8000-000000000001",
+                      "kind": "idea",
+                      "points": 1,
+                      "prior_points": 6,
+                      "trend": {
+                        "direction": "down",
+                        "prior_points": 6
+                      },
+                      "last": {
+                        "action": "open",
+                        "at": "2026-11-02T09:00:00.000Z",
+                        "days_ago": 37
+                      },
+                      "place": {
+                        "kind": "idea",
+                        "id": "3f2a6c1e-0000-4000-8000-000000000001"
+                      }
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Drifting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/days": {
+      "get": {
+        "operationId": "insightsDays",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the caller's attention per day (points and events), for the timeline strip",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held"
+            },
+            "required": false,
+            "description": "first day of the range, YYYY-MM-DD (UTC), with `to`; both absent = everything held",
+            "name": "from",
+            "in": "query",
+            "example": "2026-12-03"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "last day of the range, inclusive"
+            },
+            "required": false,
+            "description": "last day of the range, inclusive",
+            "name": "to",
+            "in": "query",
+            "example": "2026-12-09"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "one entry per day with attention; days with none are absent",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "range": {
+                    "from": "2026-12-03",
+                    "to": "2026-12-09"
+                  },
+                  "days": [
+                    {
+                      "day": "2026-12-08",
+                      "points": 5.5,
+                      "events": 6
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionDays"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/library": {
+      "get": {
+        "operationId": "insightsLibrary",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the library in numbers: the caller's own counts and the shared totals",
+        "description": "Not derived from attention, so it answers whatever the switch says.",
+        "responses": {
+          "200": {
+            "description": "counts only",
+            "content": {
+              "application/json": {
+                "example": {
+                  "mine": {
+                    "documents": 3,
+                    "ideas": 2,
+                    "runs": 5,
+                    "reading_unread": 4,
+                    "favourites": 3
+                  },
+                  "shared": {
+                    "sources": 120,
+                    "claims": 640,
+                    "claims_on_one_source": 18
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryNumbers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
             "content": {
               "application/json": {
                 "schema": {

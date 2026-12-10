@@ -31,6 +31,7 @@ import { registerPrivate } from "./routes/private.ts";
 import { registerCast } from "./routes/cast.ts";
 import { registerResearchRuns } from "./routes/research_runs.ts";
 import { registerAttention } from "./routes/attention.ts";
+import { registerInsights } from "./routes/insights.ts";
 
 export const CONTRACT_VERSION = "0.4.0"; // 0.2.0: P2a reference records; 0.3.0: P4b running sessions + P7a podcasts; 0.4.0: P8a core panels (source-states, the lift rule) + the cleanup view (additive)
 
@@ -65,6 +66,7 @@ export function createContractApp(deps: ContractDeps) {
   registerIdeaArchive(app, deps); // rwr-idea-archive-api: POST /workbench/ideas/{id}/archive and /reopen
   registerResearchRuns(app, deps); // rwr-research-runs (slot 640): the caller's own runs, archive / unarchive, the report as a document
   registerCast(app, deps); // rwr-cast-edit-api (slot 560): write presenters, voice links, teams and formats (per user; Q12 shared pool)
+  registerInsights(app, deps); // rwr-ins-api-a: Library > Insights reads over the caller's own attention (per user; no MCP tool; no model)
   registerAttention(app, deps); // rwr-attention-api (slot 792): the caller's own opt-in, text-free attention tracking (per user; no MCP tool)
   registerSourceReader(app, deps); // rwr-source-reader-api: the source reader's read
   app.openAPIRegistry.registerComponent("securitySchemes", "brainKey", {

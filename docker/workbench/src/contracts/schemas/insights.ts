@@ -1,0 +1,92 @@
+// Library > Insights (rwr-ins-api-a): the caller's own interests, read from their own attention rows. No model, no text: a topic
+// is the opaque reference the person's own screens emitted, a place is an id the caller may open, everything else is a count.
+import { z } from "../deps.ts";
+import { REGISTRY, registryValue } from "../registry.ts";
+import { topic } from "./attention.ts";
+
+const day = (example: string, description: string) => z.string().openapi({ example, description });
+const Head = {
+  state: registryValue(REGISTRY.attentionStates, "on", "the caller's attention switch: on, paused or off"),
+  learning: z.boolean().openapi({ description: "true only while the switch is on; false = nothing below is offered as current learning (paused or off)" }),
+};
+const Range = z.object({ from: day("2026-12-03", "first day, inclusive (UTC)"), to: day("2026-12-09", "last day, inclusive (UTC)") }).nullable()
+  .openapi({ description: "the date range asked for; null = everything held" });
+const Compared = z.object({ from: day("2026-11-26", "first day"), to: day("2026-12-02", "last day") }).nullable()
+  .openapi({ description: "the equal span right before the range, which a trend is compared with" });
+const ByKind = z.record(z.string(), z.number()).openapi({ description: "counts per attention kind in the range (opens, minutes, cites ...); keys are the attention_kinds registry's" });
+export const InsightTrend = z.object({
+  direction: z.string().openapi({ example: "up", description: "this range against the span before it: new, up, down, steady or quiet" }),
+  prior_points: z.number().openapi({ description: "points in the span before" }),
+}).openapi("InsightTrend");
+
+export const InterestRow = z.object({
+  rank: z.number().int(), topic: topic("idea:3f2a6c1e-0000-4000-8000-000000000001"),
+  kind: z.string().openapi({ description: "what the reference points at: source, claim, doc, idea, run, scope or other" }),
+  tracked: z.boolean().openapi({ description: "false = on the caller's don't-track list (no points are offered for it)" }),
+  points: z.number().openapi({ description: "weighted points inside the range (opens 1, minutes 0.1 each, cites 3, searches 1, research 3, discussion 2, saves 2)" }),
+  by_kind: ByKind, trend: InsightTrend,
+  last_at: z.string().nullable().openapi({ description: "when the caller last did something with it" }),
+}).openapi("InterestRow");
+export const Interests = z.object({
+  ...Head, range: Range, compared_with: Compared,
+  total: z.number().int().openapi({ description: "how many interests there are before the limit" }), interests: z.array(InterestRow),
+}).openapi("Interests");
+
+export const HeatRow = z.object({
+  rank: z.number().int(), topic: topic("idea:3f2a6c1e-0000-4000-8000-000000000001"), tracked: z.boolean(),
+  cells: z.array(z.number().nullable()).openapi({ description: "points per week, oldest first, one per entry of weeks; null = not tracked" }),
+}).openapi("HeatRow");
+export const Heatmap = z.object({
+  ...Head, range: Range, weeks: z.array(day("2026-12-07", "the Monday that starts the week (UTC)")),
+  max: z.number().openapi({ description: "the largest cell, so a client can scale the colours" }), rows: z.array(HeatRow),
+}).openapi("Heatmap");
+
+export const TrackedState = z.object({
+  ...Head, asked: z.boolean(), rows: z.number().int().openapi({ description: "how many events of the caller's are held" }),
+  oldest_at: z.string().nullable().openapi({ description: "when the oldest held event happened" }), untracked: z.array(topic("gossip")),
+}).openapi("TrackedState");
+
+export const Place = z.object({
+  kind: z.string().openapi({ example: "idea", description: "the screen that opens it: idea, doc, run or source" }),
+  id: z.string().openapi({ description: "the opaque id, which the caller may open" }),
+}).openapi("Place");
+export const DriftingRow = z.object({
+  topic: topic("idea:3f2a6c1e-0000-4000-8000-000000000001"), kind: z.string(), points: z.number(), prior_points: z.number(), trend: InsightTrend,
+  last: z.object({ action: z.string().openapi({ description: "the attention kind of the last thing they did" }), at: z.string(), days_ago: z.number().int() }).nullable(),
+  place: Place.nullable().openapi({ description: "where they left off, only when the caller may open it; null otherwise (never an error)" }),
+}).openapi("DriftingRow");
+export const Drifting = z.object({ ...Head, range: Range, compared_with: Compared, drifting: z.array(DriftingRow) }).openapi("Drifting");
+
+export const DayRow = z.object({ day: day("2026-12-08", "UTC day"), points: z.number(), events: z.number().int() }).openapi("DayRow");
+export const AttentionDays = z.object({
+  ...Head, range: z.object({ from: z.string(), to: z.string() }), days: z.array(DayRow),
+}).openapi("AttentionDays");
+
+export const LibraryNumbers = z.object({
+  mine: z.object({
+    documents: z.number().int(), ideas: z.number().int(), runs: z.number().int(), reading_unread: z.number().int(), favourites: z.number().int(),
+  }).openapi({ description: "the caller's own counts" }),
+  shared: z.object({
+    sources: z.number().int(), claims: z.number().int(), claims_on_one_source: z.number().int(),
+  }).openapi({ description: "shared totals, the same for every person" }),
+}).openapi("LibraryNumbers");
+
+const trend = { direction: "up", prior_points: 4 };
+export const INX = {
+  interests: {
+    state: "on", learning: true, range: { from: "2026-12-03", to: "2026-12-09" }, compared_with: { from: "2026-11-26", to: "2026-12-02" }, total: 1,
+    interests: [{ rank: 1, topic: "idea:3f2a6c1e-0000-4000-8000-000000000001", kind: "idea", tracked: true, points: 9.5, by_kind: { open: 4, minutes: 55 }, trend, last_at: "2026-12-08T10:00:00.000Z" }],
+  },
+  heatmap: {
+    state: "on", learning: true, range: null, weeks: ["2026-11-23", "2026-11-30", "2026-12-07"], max: 9.5,
+    rows: [{ rank: 1, topic: "idea:3f2a6c1e-0000-4000-8000-000000000001", tracked: true, cells: [0, 4, 9.5] }],
+  },
+  tracked: { state: "on", learning: true, asked: true, rows: 12, oldest_at: "2026-10-20T08:00:00.000Z", untracked: ["gossip"] },
+  drifting: {
+    state: "on", learning: true, range: null, compared_with: { from: "2026-10-14", to: "2026-11-10" },
+    drifting: [{ topic: "idea:3f2a6c1e-0000-4000-8000-000000000001", kind: "idea", points: 1, prior_points: 6, trend: { direction: "down", prior_points: 6 },
+      last: { action: "open", at: "2026-11-02T09:00:00.000Z", days_ago: 37 }, place: { kind: "idea", id: "3f2a6c1e-0000-4000-8000-000000000001" } }],
+  },
+  days: { state: "on", learning: true, range: { from: "2026-12-03", to: "2026-12-09" }, days: [{ day: "2026-12-08", points: 5.5, events: 6 }] },
+  library: { mine: { documents: 3, ideas: 2, runs: 5, reading_unread: 4, favourites: 3 }, shared: { sources: 120, claims: 640, claims_on_one_source: 18 } },
+};

@@ -58,6 +58,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "filtered", "waitingClaims: claimNotPrivate (shared library, no caller; a mixed claim stays shared)"],
     ["n", "filtered", "waitingClaims: the newer-claim join of a claim already filtered; a boolean"],
     ["c", "filtered", "recentSources count: claimNotPrivate"],
+    ["c", "filtered", "libraryTotals (rwr-ins-api-a): the count of active claims, claimNotPrivate; a number only"],
   ],
   "contracts/repo/lifecycle.ts": [
     ["c", "not shared", "scoped dependence: an existence test inside a metadata filter; returns the source's own rows"],

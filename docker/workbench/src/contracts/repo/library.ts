@@ -56,3 +56,24 @@ export async function recentSources(db: Db, days: number, limit: number) {
     sources: src.map((r) => ({ id: r.id, title: r.title ?? "", url: r.url, content_type: r.content_type, created_at: r.created_at })),
   };
 }
+
+// rwr-ins-api-a (Library > Insights): the shared totals behind "the library in numbers", counts only (the same for every person):
+// active sources, active claims that are not a private idea report's, and the claims resting on one source.
+export async function libraryTotals(db: Db) {
+  const n = async (sql: string) => Number((await db.query<{ n: number | bigint }>(sql, []))[0]?.n ?? 0);
+  const [sources, claims, waiting] = await Promise.all([
+    n(`SELECT count(*) AS n FROM public.sources s WHERE public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`),
+    n(`SELECT count(*) AS n FROM public.claims c WHERE c.status = 'active' AND ${claimNotPrivate("c")}`),
+    waitingClaims(db, 1),
+  ]);
+  return { sources, claims, claims_on_one_source: waiting.total };
+}
+
+// rwr-ins-api-a: which of these shared source ids are active (a hidden or retracted one is not): the ids alone, no row is read out
+export async function activeSourceIds(db: Db, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const r = await db.query<{ id: string }>(
+    `SELECT s.id::text AS id FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`, [ids],
+  );
+  return new Set(r.map((x) => x.id));
+}
