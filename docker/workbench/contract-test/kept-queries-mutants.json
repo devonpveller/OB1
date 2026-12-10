@@ -4,57 +4,117 @@
     "The three the anchor's brief asked for by name: the owner filters (M1-M3), the clear-on-switch (M4-M6), the size cap (M7-M9). M10-M13 are the other places this item's own logic can be wrong."
   ],
   "mutants": [
-    { "id": "M1-owner-list", "layer": "db", "file": "OB1/docker/workbench/src/settings/store.ts",
+    {
+      "id": "M1-owner-list",
+      "layer": "db",
+      "file": "OB1/docker/workbench/src/settings/store.ts",
       "find": "`SELECT key, value, version, updated_at::text AS updated_at, updated_by FROM public.user_settings WHERE owner_sub = $1`, [owner],",
       "replace": "`SELECT key, value, version, updated_at::text AS updated_at, updated_by FROM public.user_settings WHERE $1::text IS NOT NULL`, [owner],",
-      "kills": "kept_queries_integration_test.ts K7 (B's list holds A's rows), K8 not reached" },
-    { "id": "M2-owner-one", "layer": "db", "file": "OB1/docker/workbench/src/settings/store.ts",
+      "kills": "kept_queries_integration_test.ts K7 (B's list holds A's rows), K8 not reached"
+    },
+    {
+      "id": "M2-owner-one",
+      "layer": "db",
+      "file": "OB1/docker/workbench/src/settings/store.ts",
       "find": "`SELECT value, version, updated_at::text AS updated_at, updated_by FROM public.user_settings WHERE owner_sub = $1 AND key = $2`, [owner, k.key],",
       "replace": "`SELECT value, version, updated_at::text AS updated_at, updated_by FROM public.user_settings WHERE $1::text IS NOT NULL AND key = $2`, [owner, k.key],",
-      "kills": "K7: GET /workbench/settings/ui.kept_query.* as B returns A's value; the stale-version refusal names A's version" },
-    { "id": "M3-owner-tombstone", "layer": "db", "file": "OB1/docker/workbench/src/settings/store.ts",
+      "kills": "K7: the answer to B's own PUT is A's row (value and version) instead of B's; B's single read shows A's value"
+    },
+    {
+      "id": "M3a-owner-tombstone-list",
+      "layer": "db",
+      "file": "OB1/docker/workbench/src/settings/store.ts",
       "find": "`SELECT key, version FROM public.user_setting_tombstones WHERE owner_sub = $1`, [owner],",
       "replace": "`SELECT key, version FROM public.user_setting_tombstones WHERE $1::text IS NOT NULL`, [owner],",
-      "kills": "K6/K7 versions: after A deletes a kept key, B's list shows A's version number instead of 0" },
-    { "id": "M4-clear-on-switch-hook", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "kept_queries_integration_test.ts K7: after A deletes a kept key, B's list shows A's tombstone version (not 0)"
+    },
+    {
+      "id": "M3b-owner-tombstone-one",
+      "layer": "db",
+      "file": "OB1/docker/workbench/src/settings/store.ts",
+      "find": "`SELECT version FROM public.user_setting_tombstones WHERE owner_sub = $1 AND key = $2`, [owner, k.key],",
+      "replace": "`SELECT version FROM public.user_setting_tombstones WHERE $1::text IS NOT NULL AND key = $2`, [owner, k.key],",
+      "kills": "K7: C's DELETE (and B's read) of the key A deleted answers A's tombstone version instead of 0"
+    },
+    {
+      "id": "M4-clear-on-switch-hook",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "onStateReset(() => { knownSubject = null; resetKept(); });",
       "replace": "",
-      "kills": "kept-query.test.tsx 'a change of signed-in person WITHOUT a reload drops the copy' and 'sign-out ... empties the box'" },
-    { "id": "M5-clear-on-switch-screen", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "kept-query.test.tsx 'a change of signed-in person WITHOUT a reload drops the copy' and 'sign-out ... empties the box'"
+    },
+    {
+      "id": "M5-clear-on-switch-screen",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "  if (knownSubject !== null && knownSubject !== next) resetKept(false);",
       "replace": "",
-      "kills": "podcasts.test.tsx 'a different person on the page drops the lists ... and its draft'; kept-query.test.tsx 'a screen that knows its person drops a copy read for someone else'" },
-    { "id": "M6-queued-write-after-switch", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "podcasts.test.tsx 'a different person on the page drops the lists ... and its draft'; kept-query.test.tsx 'a screen that knows its person drops a copy read for someone else'"
+    },
+    {
+      "id": "M6-queued-write-after-switch",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "      if (my !== gen) return false;\n      const url =",
       "replace": "      const url =",
-      "kills": "kept-query.test.tsx 'a change of signed-in person WITHOUT a reload' (a write of the previous person goes out as the new one)" },
-    { "id": "M7-cap-slots-sql", "layer": "db", "file": "OB1/docker/init-kept-queries.sql",
+      "kills": "kept-query.test.tsx 'a change of signed-in person WITHOUT a reload' (a write of the previous person goes out as the new one)"
+    },
+    {
+      "id": "M7-cap-slots-sql",
+      "layer": "db",
+      "file": "OB1/docker/init-kept-queries.sql",
       "find": "    IF (SELECT count(*) FROM jsonb_object_keys(p_value->'slots')) > mx_slots THEN",
       "replace": "    IF (SELECT count(*) FROM jsonb_object_keys(p_value->'slots')) > 99 THEN",
-      "kills": "K3 'a fifth slot' (expects 400) and check-kept-queries.sql row 6; K5 in the app mirror stays green, so only the DB layer catches it" },
-    { "id": "M8-cap-recent-sql", "layer": "db", "file": "OB1/docker/init-kept-queries.sql",
+      "kills": "K3 'a fifth slot' (expects 400) and check-kept-queries.sql row 6; K5 in the app mirror stays green, so only the DB layer catches it"
+    },
+    {
+      "id": "M8-cap-recent-sql",
+      "layer": "db",
+      "file": "OB1/docker/init-kept-queries.sql",
       "find": "        IF jsonb_array_length(s.value->'recent') > mx_recent THEN",
       "replace": "        IF jsonb_array_length(s.value->'recent') > 99 THEN",
-      "kills": "K3 'a sixth recent query'; check-kept-queries.sql row 7" },
-    { "id": "M9-cap-length-app", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "K3 'a sixth recent query'; check-kept-queries.sql row 7"
+    },
+    {
+      "id": "M9-cap-length-app",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "const cut = (s: string) => Array.from(s).slice(0, MAX_LEN).join(\"\");",
       "replace": "const cut = (s: string) => s;",
-      "kills": "kept-query.test.tsx 'a typed query over 80 characters is stored cut to 80' and 'keeps a plain query, trims it, and cuts one over 80 characters'" },
-    { "id": "M10-x-drops-chips", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "kept-query.test.tsx 'a typed query over 80 characters is stored cut to 80' and 'keeps a plain query, trims it, and cuts one over 80 characters'"
+    },
+    {
+      "id": "M10-x-drops-chips",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "  d.slots[slot] = { q: \"\", recent: cur.recent };",
       "replace": "  d.slots[slot] = { q: \"\", recent: [] };",
-      "kills": "kept-query.test.tsx 'the x clears the box and keeps the recent chips'; kept-boxes.test.tsx every screen's x case" },
-    { "id": "M11-slots-mix", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "kept-query.test.tsx 'the x clears the box and keeps the recent chips'; kept-boxes.test.tsx every screen's x case"
+    },
+    {
+      "id": "M11-slots-mix",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "  return d && slotOk(d.id) ? d.id : GENERAL;",
       "replace": "  return GENERAL;",
-      "kills": "kept-query.test.tsx 'the locked document's slot and the general slot do not mix'" },
-    { "id": "M12-results-stored", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "kept-query.test.tsx 'the locked document's slot and the general slot do not mix'"
+    },
+    {
+      "id": "M12-results-stored",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent };",
       "replace": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent, results: [...resultCache.keys()] } as unknown as KeptSlot;",
-      "kills": "the server refuses the extra field (400, K4 'an extra field in a slot') so nothing is kept; kept-query.test.tsx 'results ... never stored' sees the wire body" },
-    { "id": "M13-credential-kept", "layer": "app", "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "kills": "the server refuses the extra field (400, K4 'an extra field in a slot') so nothing is kept; kept-query.test.tsx 'results ... never stored' sees the wire body"
+    },
+    {
+      "id": "M13-credential-kept",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
       "find": "  if (t === \"\" || BAD_CHAR.test(t) || CREDENTIAL.test(t)) return null;",
       "replace": "  if (t === \"\") return null;",
-      "kills": "kept-query.test.tsx 'does not keep ... a credential shape' and 'a credential-shaped or invisible query is used by the box but never sent'" }
+      "kills": "kept-query.test.tsx 'does not keep ... a credential shape' and 'a credential-shaped or invisible query is used by the box but never sent'"
+    }
   ]
 }

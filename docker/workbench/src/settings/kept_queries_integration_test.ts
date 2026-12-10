@@ -195,6 +195,10 @@ t("K7: two identities - B never sees A's kept queries: values, versions, counts,
   for (const [i, k] of KEYS.entries()) {
     assertEquals((await put(A, k, val({ general: slot(`${MARKER}-a-${i}`, [`${MARKER}-recent-${i}`]), [DOC]: slot(`${MARKER}-doc-${i}`) }))).status, 200);
   }
+  // A also DELETES one (a tombstone keeps its version number): B must not see that number either
+  const gone = await call("DELETE", `${S}/${KEYS[6]}`, undefined, A);
+  assertEquals(gone.status, 200, gone.text);
+  assert(gone.json.version >= 2, "A's delete is a version of A's");
   const a = await call("GET", S, undefined, A);
   const b = await call("GET", S, undefined, B);
   const c = await call("GET", S, undefined, C);
@@ -203,8 +207,9 @@ t("K7: two identities - B never sees A's kept queries: values, versions, counts,
   for (const k of KEYS) {
     const s = row(b.json.settings, k);
     assert(s.is_default && s.value === null && s.updated_at === null && s.version === 0, `${k} shows A's data to B`);
-    assertEquals(row(a.json.settings, k).is_default, false);
+    assertEquals(row(a.json.settings, k).is_default, k === KEYS[6], k);
   }
+  assertEquals(row(a.json.settings, KEYS[6]).version, gone.json.version, "A sees the tombstone's version of A's own key");
   assert(!b.text.includes(MARKER) && !b.text.includes("kq-a-"), "nothing of A is in B's read");
   // B reads the one key: the same as a missing row; a refusal for A's version looks like one for a row that never existed
   const one = await call("GET", `${S}/${KEYS[0]}`, undefined, B);
@@ -216,7 +221,17 @@ t("K7: two identities - B never sees A's kept queries: values, versions, counts,
   const badC = await put(C, KEYS[1], val({ general: slot("x".repeat(81)) }));
   assertEquals(badB.text, badC.text);
   // B writes and deletes the same keys: A's rows stay as they were
-  assertEquals((await put(B, KEYS[0], val({ general: slot("from B") }))).status, 200);
+  const wb = await put(B, KEYS[0], val({ general: slot("from B") }));
+  assertEquals(wb.status, 200);
+  // the answer to B's write is B's own row: B's value, B's first version - never A's row
+  assertEquals([wb.json.value, wb.json.version], [val({ general: slot("from B") }), 1]);
+  const wc = await put(C, KEYS[5], val({ general: slot("from C") }));
+  assertEquals([wc.json.value, wc.json.version], [val({ general: slot("from C") }), 1]);
+  const dc = await call("DELETE", `${S}/${KEYS[6]}`, undefined, C); // A deleted this key (a tombstone of A's); C never stored it: a delete of nothing, C's own answer
+  const one6 = await call("GET", `${S}/${KEYS[6]}`, undefined, B);
+  assert(one6.status === 200 || one6.status === 404, one6.text);
+  if (one6.status === 200) assertEquals([one6.json.value, one6.json.version], [null, 0], "B's single read of the key A deleted: nothing, version 0");
+  assertEquals([dc.status, dc.json.value, dc.json.is_default, dc.json.version], [200, null, true, 0]);
   await call("DELETE", `${S}/${KEYS[1]}`, undefined, B);
   const a2 = await call("GET", S, undefined, A);
   assertEquals(row(a2.json.settings, KEYS[0]).value.slots.general.q, `${MARKER}-a-0`);
