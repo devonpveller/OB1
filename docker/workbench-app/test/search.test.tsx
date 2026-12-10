@@ -88,7 +88,7 @@ const idle = () => waitFor(() => expect(screen.getByTestId("picker-count").textC
 const chipOn = (name: RegExp) => within(screen.getByRole("group", { name: "Start from" })).getByRole("button", { name });
 const scopeChip = (name: RegExp) => fireEvent.click(chipOn(name));
 const urls = (needle: string) => seen.filter((r) => r.url.includes(needle));
-const MENU = ["/", "/research", "/chat", "/documents", "/ideas", "/podcasts", "/cast", "/library", "/imports", "/removals", "/cleanup", "/settings", "/library/saved", "/what-moved-where"];
+const MENU = ["/", "/research", "/chat", "/documents", "/ideas", "/podcasts", "/cast", "/library", "/imports", "/removals", "/cleanup", "/settings", "/your-data", "/library/saved", "/what-moved-where"];
 
 beforeEach(() => { who = "alice"; seen = []; });
 afterEach(() => { cleanup(); });
@@ -99,7 +99,7 @@ describe("acceptance 1: opens from every screen and closes back to the same plac
       await boot(path);
       const main = screen.getByTestId("main");
       main.scrollTop = 137;
-      const theme = screen.getByTestId("theme");
+      const theme = screen.getByTestId("nav-library");
       theme.focus();
       ctrlK();
       expect(dialog().getAttribute("aria-modal")).toBe("true");

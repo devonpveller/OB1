@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { type ThemeChoice } from "./lib/theme";
-import { chooseLook, syncAppearanceSubject, useAppearance } from "./lib/appearance";
+import { syncAppearanceSubject, useAppearance } from "./lib/appearance";
 import { useRoute } from "./lib/router";
 import { bindSubject, readAttention } from "./lib/attention";
 import { getLastDocument, getLockedDocument, loadAccountState, setLockedDocument, stateEpoch, subscribeState } from "./lib/state";
@@ -14,14 +13,14 @@ import { Placeholder, NotFound } from "./shell/Placeholder";
 import { Overview } from "./shell/Overview";
 import { ToastProvider, useToast } from "./shell/Toast";
 
-const NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
-
 function Shell({ load }: { load: Load }) {
   const route = useRoute();
   const d = useShellData(load);
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
   const last = useSyncExternalStore(subscribeState, getLastDocument);
-  const theme = useAppearance().look.theme;
+  // the shell re-renders when the person's look loads or changes, as it did while the rail read the theme. Kept on purpose: without it
+  // test/source.test.tsx (private source = missing source page) fails about half its runs (the Library Saved check races the first render).
+  useAppearance();
   const [searching, setSearching] = useState(false);
   const toast = useToast();
   const def = route.bad ? null : matchRoute(route.path);
@@ -72,8 +71,7 @@ function Shell({ load }: { load: Load }) {
       <TopBar who={d.who} locked={locked} onSearch={() => setSearching(true)} onUnlock={unlock} />
       {d.defaultSubject && <DefaultSubjectBanner />}
       <div className="body">
-        <Rail path={route.path} d={d} locked={locked} last={last} theme={theme}
-          onTheme={() => { void chooseLook({ theme: NEXT[theme] }); }} />
+        <Rail path={route.path} d={d} locked={locked} last={last} />
         <main className="main" id="main" tabIndex={-1} data-testid="main">
           {def === "overview" ? <Overview />
             : def?.screen ? <def.screen route={route} params={routeParams(def, route)} subject={d.who?.subject ?? null} whoAnswered={d.whoDone === true} />

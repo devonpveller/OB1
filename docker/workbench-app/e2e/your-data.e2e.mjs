@@ -73,7 +73,7 @@ const download = async (id) => { const r = await fetch(`${origin}/workbench/cont
 await go("/your-data"); await ydReady();
 ok((await text("h1")) === "Your data", "the Your data screen opens (not a placeholder)");
 ok((await count(T2("coming"))) === 0, "no 'coming in phase' state");
-ok((await read("nav[aria-label=Main] a")).includes("Your data"), "Your data is in the menu");
+ok(!(await read("nav[aria-label=Main] a")).includes("Your data"), "Your data is not in the menu (it is reached from Settings)");
 ok((await count("select, datalist")) === 0, "no native select or datalist: the scope and format choices are radio groups");
 ok(JSON.stringify(await attr("[data-testid=yourdata-scope] input", "value")) === '["all","private","shared"]', "the three scopes are offered: all mine, only what is private, only what I added that is shared");
 ok(JSON.stringify(await attr("[data-testid=yourdata-format] input", "value")) === '["markdown_json","csl_json"]', "and the two formats");

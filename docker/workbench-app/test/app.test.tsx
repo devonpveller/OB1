@@ -1,7 +1,7 @@
 // The frame, the router, the colour tokens and the one fetch door.
 import { describe, it, expect, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, cleanup, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { parseRoute, navigate } from "../src/lib/router";
 import { api, raw, setFetcher, requestLog, clearRequestLog, isWorkbenchUrl, ApiError } from "../src/lib/api";
@@ -158,14 +158,6 @@ describe("light and dark tokens", () => {
     applyTheme("system");
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(readTheme()).toBe("system");
-  });
-  it("the button cycles system -> light -> dark -> system", () => {
-    render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);
-    const b = screen.getByTestId("theme");
-    expect(b.textContent).toContain("system");
-    fireEvent.click(b); expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    fireEvent.click(b); expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    fireEvent.click(b); expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
   });
 });
 

@@ -33,6 +33,7 @@ export type RouteDef = {
   phase: number;
   will: string; // one plain sentence: what the screen will do
   inMenu: boolean;
+  under?: string; // a screen with no menu entry of its own: the menu entry it is reached from (that entry shows as current)
   screen?: ComponentType<ScreenProps>; // the built screen; absent = the "coming in phase N" placeholder
 };
 
@@ -43,12 +44,12 @@ export const ROUTES: RouteDef[] = [
   { path: "/documents", label: "Documents", group: "everywhere", phase: 1, will: "Your documents in folders: open, archive, restore.", inMenu: true, screen: Documents },
   { path: "/ideas", label: "Ideas", group: "everywhere", phase: 4, will: "Capture an idea and refine it with its sources.", inMenu: true, screen: Ideas },
   { path: "/podcasts", label: "Podcasts", group: "everywhere", phase: 3, will: "Your episodes and the live discussions.", inMenu: true, screen: Podcasts },
-  { path: "/cast", label: "Cast and voices", group: "everywhere", phase: 7, will: "Your presenters, teams and formats, and how each one sounds.", inMenu: true, screen: Voices },
+  { path: "/cast", label: "Cast and voices", phase: 7, will: "Your presenters, teams and formats, and how each one sounds.", inMenu: false, under: "/settings", screen: Voices },
   { path: "/library", label: "Library", group: "everywhere", phase: 2, will: "Sources and claims: browse, check quality, add to a document.", inMenu: true, screen: Library },
   { path: "/imports", label: "Imports", group: "housekeeping", phase: 5, will: "Bring links and files in, and see what happened to each.", inMenu: true, screen: Imports },
-  { path: "/removals", label: "Removals and trail", group: "housekeeping", phase: 5, will: "What was removed, when, and why.", inMenu: true, screen: RemovalsScreen },
-  { path: "/cleanup", label: "Cleanup", group: "housekeeping", phase: 5, will: "Sources waiting to be cleaned up.", inMenu: true, screen: CleanupScreen },
-  { path: "/your-data", label: "Your data", group: "housekeeping", phase: 6, will: "Export everything that is yours as a zip and download it.", inMenu: true, screen: YourDataScreen },
+  { path: "/removals", label: "What's shifting", group: "housekeeping", phase: 5, will: "What was removed, when, and why.", inMenu: true, screen: RemovalsScreen },
+  { path: "/cleanup", label: "Cleanup", phase: 5, will: "Sources waiting to be cleaned up.", inMenu: false, under: "/removals", screen: CleanupScreen },
+  { path: "/your-data", label: "Your data", phase: 6, will: "Export everything that is yours as a zip and download it.", inMenu: false, under: "/settings", screen: YourDataScreen },
   { path: "/settings", label: "Settings", group: "housekeeping", phase: 6, will: "Your account, privacy and preferences.", inMenu: true, screen: Settings },
   // not in the menu
   { path: "/library/for-document", label: "Library", phase: 2, will: "Sources and claims chosen for the document you have locked.", inMenu: false, screen: Library },
@@ -84,6 +85,7 @@ export function routeParams(def: RouteDef, route: Route): Record<string, string>
 // Which menu entry is current: the entry whose path is the route, or a parent of it.
 export function activeMenuPath(path: string): string | null {
   if (path === OVERVIEW_PATH) return OVERVIEW_PATH;
+  for (const r of ROUTES) if (r.under && (path === r.path || path.startsWith(r.path + "/"))) return r.under;
   let best: string | null = null;
   for (const r of ROUTES) {
     if (!r.inMenu) continue;

@@ -386,6 +386,9 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
               <li>
                 <button type="button" data-testid="sec-attention" aria-current={onAttention ? "page" : undefined} onClick={() => setSel(ATTENTION_ID)}>Attention</button>
               </li>
+              {/* the canvas keeps these two under Settings (operator 2026-12-08): their screens keep their own routes */}
+              <li><Link to="/cast" data-testid="sec-cast">Cast and voices</Link></li>
+              <li><Link to="/your-data" data-testid="sec-your-data">Your data</Link></li>
             </ul>
             {admins.length > 0 && (
               <>

@@ -50,7 +50,7 @@ const posts = async () => (await stub("/__log")).filter((x) => x.method === "POS
 // ---- 1. alice: the Removed tab
 await stub("/__reset", "POST"); await setMode("alice");
 await scheme("light"); await go();
-ok((await ev(`document.querySelector('h1')?.textContent`)) === "Removals and trail", "the heading is Removals and trail");
+ok((await ev(`document.querySelector('h1')?.textContent`)) === "What's shifting", "the heading is What's shifting");
 ok(JSON.stringify(await rowTitles("sources")) === JSON.stringify(["Hidden source one", "Cut loose source two", "Held by private work"]), "sources by stage: hidden, cut loose, held by private work");
 ok(JSON.stringify(await rowTitles("trashed")) === JSON.stringify(["ALPHA trashed memo"]) && JSON.stringify(await rowTitles("archived")) === JSON.stringify(["ALPHA archived notes"]) && JSON.stringify(await rowTitles("ideas")) === JSON.stringify(["ALPHA parked idea"]), "alice's trashed document, archived document and archived idea are listed");
 ok(JSON.stringify(await rowTitles("erased")) === JSON.stringify(["Erased shared source"]) && /2 connections|1 connection/.test((await rowTitles("cut"))[0]), "an erased source with its marker, and the cut connections, are listed");

@@ -97,14 +97,14 @@ await stub("/__reset", "POST"); await setMode("alice"); await scheme("light");
 // ---- 1. opens over every screen; closes back to the same scroll position and focus
 for (const path of ["/", "/documents", "/library", "/settings", "/imports"]) {
   await go(path); await sleep(1000); // the screen's own reads land first (content arriving above the view shifts a scroll position by itself)
-  await ev(`(()=>{const m=document.querySelector('[data-testid=main]');if(!document.getElementById('pad')){const d=document.createElement('div');d.id='pad';d.style.height='3000px';m.appendChild(d);}m.scrollTop=420;document.querySelector('[data-testid=theme]').focus();})()`);
+  await ev(`(()=>{const m=document.querySelector('[data-testid=main]');if(!document.getElementById('pad')){const d=document.createElement('div');d.id='pad';d.style.height='3000px';m.appendChild(d);}m.scrollTop=420;document.querySelector('[data-testid=nav-library]').focus();})()`);
   const before = await ev(`document.querySelector('[data-testid=main]').scrollTop`);
   await open();
   const inBox = await ev(`document.activeElement?.dataset?.testid`);
   await ev(`document.querySelector('[data-testid=main]').scrollTop = 0`); // something moved it while the overlay was open
   await esc();
   const after = await ev(`JSON.stringify({top:document.querySelector('[data-testid=main]').scrollTop, f:document.activeElement?.dataset?.testid, d:!!document.querySelector('[role=dialog]')})`).then(JSON.parse);
-  ok(before > 0 && inBox === "picker-q" && after.top === before && after.f === "theme" && !after.d, `${path}: opens with focus in the search box; Esc gives back scroll ${before} and the focus on the theme button (${JSON.stringify(after)})`);
+  ok(before > 0 && inBox === "picker-q" && after.top === before && after.f === "nav-library" && !after.d, `${path}: opens with focus in the search box; Esc gives back scroll ${before} and the focus on the Library entry (${JSON.stringify(after)})`);
 }
 await go("/library"); await ev(`document.querySelector('[data-testid=search-box]').click()`); await sleep(150);
 ok(await ev(`!!document.querySelector('[role=dialog][aria-label=Search]')`), "the top-bar search box opens it too");
