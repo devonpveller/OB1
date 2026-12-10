@@ -91,6 +91,8 @@ const stor = () => ev(`JSON.stringify({ls:{...localStorage},ss:{...sessionStorag
 
 const savedReady = () => waitFor(`document.querySelector('[data-testid=saved][data-ready=true]') !== null`);
 
+const shot = async (name) => { try { const { writeFileSync, existsSync } = await import("node:fs"); if (!existsSync("/shots")) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); } catch { /* screenshots are for the artboard comparison only */ } };
+
 // ---- 1. one strip above the lists of the four tabs, meaning per tab (R1: a real layout check, not only DOM order)
 const tabs = [["/library", "When it joined"], ["/library/for-document", "When it joined"], ["/library/saved", "When you saved it"], ["/library/insights", "Attention in this period"]];
 for (const [path, meaning] of tabs) {
@@ -102,6 +104,7 @@ for (const [path, meaning] of tabs) {
   ok((await count(T2("timeline"))) === 1, `${path}: exactly one strip`);
   ok(s.h < 140, `${path}: the strip is slim (${Math.round(s.h)} px with its notes)`);
 }
+await go("/library"); await stripReady(); await sleep(400); await shot("discover");
 await go("/library/private"); await sleep(500);
 ok((await count(T2("timeline"))) === 0, "Only me has no strip");
 
@@ -124,6 +127,7 @@ ok((await savedShown()) === 13, "13 saved rows before any range");
 await drag(await barX(4, 7), await barX(6, 7), y);
 ok(await ev(`document.querySelector('[data-testid=tl-band]') !== null`), "dragging across the bars shows the band");
 ok((await filterText()).startsWith(`Saved ${rng(2, 0)}`), `the chip names the days: ${await filterText()}`);
+await shot("saved");
 ok((await savedShown()) === 6, "the list is filtered to the days selected (6 rows)");
 ok((await text(T2("tl-hidden"))).startsWith("7 hidden by the time filter"), `hidden items are counted: ${await text(T2("tl-hidden"))}`);
 ok(await ev(`!!document.querySelector('[data-testid=tl-handle-left]') && !!document.querySelector('[data-testid=tl-handle-right]')`), "the band has two handles");
@@ -176,6 +180,7 @@ await click(T("tl-custom")); await waitFor(`document.querySelector('[data-testid
 await click(cell(0)); await click(T("tl-cal-cancel")); await sleep(300);
 ok((await text(T2("tl-custom"))) === `Custom: ${rng(aAgo, bAgo)}` && (await spanOf("alice")) === `custom:${isoOf(aAgo)}..${isoOf(bAgo)}`, "Cancel keeps the old span");
 await click(T("tl-custom")); await waitFor(`document.querySelector('[data-testid=tl-cal]') !== null`);
+await shot("custom-range-picker");
 await axe("calendar open (light)"); await scheme("dark"); await axe("calendar open (dark)"); await scheme("light");
 await view(400); await inner("calendar open, 400 px"); await view(1440);
 await click(T("tl-cal-cancel"));

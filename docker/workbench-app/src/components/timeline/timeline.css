@@ -12,7 +12,8 @@
 .tl .tl-col { flex: 1 1 0; min-width: 0; background: var(--accent); border-radius: 1px 1px 0 0; }
 .tl .tl-col[data-in="false"] { background: var(--line-strong); }
 .tl .tl-col[data-empty="true"] { opacity: 0.5; }
-.tl .tl-band { position: absolute; top: -2px; bottom: -2px; background: var(--accent-soft); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); box-sizing: border-box; opacity: 0.85; pointer-events: none; }
+.tl .tl-bandbg { position: absolute; top: -2px; bottom: -2px; background: var(--accent-soft); opacity: 0.85; pointer-events: none; }
+.tl .tl-band { position: absolute; top: -2px; bottom: -2px; border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); box-sizing: border-box; pointer-events: none; }
 .tl .tl-handle { position: absolute; top: 8px; width: 8px; height: 14px; background: var(--accent); border-radius: 3px; pointer-events: auto; cursor: ew-resize; }
 .tl .tl-handle[data-handle="left"] { left: -6px; }
 .tl .tl-handle[data-handle="right"] { right: -6px; }

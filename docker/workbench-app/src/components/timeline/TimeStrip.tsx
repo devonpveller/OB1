@@ -138,6 +138,7 @@ export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCo
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { setHover(-1); }}
           onDoubleClick={() => onRange(null)} onKeyDown={key}
         >
+          {bandOn && <div className="tl-bandbg" aria-hidden="true" style={{ left: `${(bandLo / axis.n) * 100}%`, width: `${((bandHi - bandLo + 1) / axis.n) * 100}%` }} />}
           <div className="tl-cols" aria-hidden="true">
             {counts.map((n, k) => (
               <span key={k} className="tl-col" data-testid="tl-col" data-n={n} data-in={String(!bandOn || (k >= bandLo && k <= bandHi))} data-empty={String(n === 0)} style={{ height: `${feed.state === "ready" ? heights[k] : 2}px` }} />
