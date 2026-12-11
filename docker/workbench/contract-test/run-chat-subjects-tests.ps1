@@ -319,7 +319,7 @@ try {
     # rwr-chat-actas-refuse: the base (-BaseSha 4c0b452c) already has the subjects; every act-as case (AL1-AL7) must FAIL there and every other case pass
     $failedCases = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -split ' ')[0] })
     Write-Host "  failed on the base: $($failedCases -join ' ')"
-    Check ($sum.Success -and $failedCases.Count -ge 7 -and @($failedCases | Where-Object { $_ -notmatch '^AL\d' }).Count -eq 0) "RED: the act-as cases AL1-AL7 fail on the base $BaseSha and nothing else does ($($sum.Value))"
+    Check ($sum.Success -and (($failedCases | Sort-Object) -join ' ') -eq 'AL1 AL2 AL3 AL4 AL5') "RED: the act-as cases AL1-AL5 fail on the base $BaseSha and nothing else does (AL6 and AL7 are guards that hold on both: nothing private on a shared surface, the library room unchanged) ($($sum.Value))"
   } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 17) "the chat subjects integration test, AL1-AL7 included ($($sum.Value))" }
   if (-not $sum.Success -or $sum.Groups[1].Value -ne 'ok') { Save 'subjects-integration-tail.log' (($clean -split "`n" | Select-Object -Last 60) -join "`n") }
 
