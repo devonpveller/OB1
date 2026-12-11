@@ -218,7 +218,8 @@ t("W4: what shifted (A): counts per top interest from contradictions, versions, 
   const d1 = await get(A, "shifted", "days=1&limit=20");
   const d1a = row(d1.json, `source:${sA}`);
   assertEquals([d1a.overturned_claims, d1a.updated_sources, d1a.flagged_by_you, d1a.below_the_bar], [0, 0, 1, 1], "one day: only what happened in the last day");
-  assertEquals(row(d1.json, `source:${sB}`), undefined, "nothing shifted for sB in a day");
+  const d1b = row(d1.json, `source:${sB}`);
+  assertEquals([d1b.overturned_claims, d1b.updated_sources, d1b.removed_sources, d1b.flagged_by_you, d1b.below_the_bar, d1b.total], [0, 0, 0, 0, 1, 1], "for sB only A's proposal on sA (behind the claim they share) is a day old");
   for (const bad of ["days=0", "days=91", "days=q"]) assertEquals((await get(A, "shifted", bad)).status, 400, bad);
   // B: cA2's contradiction comes from a claim only A may see; A's flags and proposal are A's
   const b = await get(B, "shifted", "limit=20");
