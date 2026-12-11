@@ -7,7 +7,8 @@
 // private views - identity/private_view.ts), B = a header identity (X-Test-Sub), which never may.
 // Environment: SUBJ_TEST_BASE (chat ON), SUBJ_TEST_MIS_BASE (chat URL = the upstream host: a bypass), SUBJ_TEST_STUB (the gateway's /_log),
 // SUBJ_TEST_KEY, SUBJ_TEST_A_SUB, CONTRACT_TEST_DB_HOST/_USER/_PASSWORD (superuser).
-// S1..S12 name the cases of test-plans/rwr-chat-subjects-api.md.
+// S1..S12 name the cases of test-plans/rwr-chat-subjects-api.md. AL1..AL7 (rwr-chat-actas-refuse, V8) run against a SIGN-IN workbench (forward-auth,
+// a lab HS256 signer): SUBJ_TEST_FA_BASE/_DOOR/_ISSUER/_CLIENT/_SECRET; an admin starts a REAL audited impersonation of A (POST /workbench/auth/impersonate).
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
 
@@ -17,6 +18,11 @@ const STUB = (Deno.env.get("SUBJ_TEST_STUB") ?? "").replace(/\/+$/, "");
 const KEY = Deno.env.get("SUBJ_TEST_KEY") ?? "";
 const A_SUB = Deno.env.get("SUBJ_TEST_A_SUB") ?? "";
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
+const FA_BASE = (Deno.env.get("SUBJ_TEST_FA_BASE") ?? "").replace(/\/+$/, "");
+const FA_DOOR = Deno.env.get("SUBJ_TEST_FA_DOOR") ?? "";
+const FA_ISSUER = Deno.env.get("SUBJ_TEST_FA_ISSUER") ?? "";
+const FA_CLIENT = Deno.env.get("SUBJ_TEST_FA_CLIENT") ?? "";
+const FA_SECRET = Deno.env.get("SUBJ_TEST_FA_SECRET") ?? "";
 const ignore = !BASE || !MIS || !STUB || !HOST || !A_SUB;
 const pool = !ignore
   ? new Pool({
@@ -386,4 +392,220 @@ t("S9 (acc 4) idea and session rooms are as before: the new fields are absent fr
   assert((a.json.entries[1].context as Record<string, unknown>[]).every((c) => c.kind === undefined && c.private === undefined));
   assertEquals((await call(BASE, A, "GET", `/workbench/rooms/${r.json.room.id}`)).status, 404);
   assert(!String((await stubLog())[0].system).includes("This chat is about"), "an idea room's prompt is unchanged");
+});
+
+// ── rwr-chat-actas-refuse (V8): acting as another person, document and choice chats are refused by the server ─────────────────────────────
+// The sign-in workbench: A is a signed-in user (sub = A_SUB, so A's documents and A's choice run are the ones the cases above made); C is an
+// admin (group research-admins) who starts a real, audited impersonation of A; B is another signed-in user. Every call carries the lab's HS256
+// token. The case ids are AL1..AL7 (test-plans/rwr-chat-actas-refuse.md).
+const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const encJ = (o: unknown) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+async function faToken(sub: string, groups: string[] = []): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const data = `${encJ({ alg: "HS256", typ: "JWT" })}.${encJ({ iss: FA_ISSUER, aud: FA_CLIENT, sub, iat: now, exp: now + 3600, name: sub, preferred_username: sub, groups })}`;
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(FA_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `${data}.${b64u(new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data))))}`;
+}
+const fa = async (who: string, groups: string[], method: string, path: string, body?: unknown) => {
+  const headers: Record<string, string> = { "x-brain-key": FA_DOOR, "x-authentik-jwt": await faToken(who, groups), origin: FA_BASE };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const r = await fetch(FA_BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let json: Record<string, any> = {};
+  try { json = JSON.parse(text); } catch { /* not json */ }
+  return { status: r.status, json, text };
+};
+const C_SUB = `subj-carol-admin-${run}`, B_FA = `subj-bob-fa-${run}`, ADMIN_GROUPS = ["research-admins"];
+const asA = (m: string, p: string, b?: unknown) => fa(A_SUB, [], m, p, b);
+const asB = (m: string, p: string, b?: unknown) => fa(B_FA, [], m, p, b);
+const asC = (m: string, p: string, b?: unknown) => fa(C_SUB, ADMIN_GROUPS, m, p, b); // the admin: impersonating A while a session is open
+const QM = `SUBJMARK-ASQ-${run}`; // planted in A's question (the transcript of A's document chat and of A's choice chat)
+const R = "/workbench/rooms";
+const countSql = async (query: string, a: unknown[]) => Number((await sql<{ n: number }>(query, a))[0].n);
+const entriesOf = (ids: string[]) => countSql(`SELECT count(*) AS n FROM public.workspace_room_entries WHERE room_id = ANY($1::uuid[])`, [ids]);
+
+// opens the rooms A will be refused: A's document room and A's choice room, each with one planted exchange; returns their ids
+async function actasFixture() {
+  assert(FA_BASE && FA_DOOR && FA_SECRET, "the sign-in workbench is part of the lab (SUBJ_TEST_FA_*)");
+  await fixture();
+  await docFixture();
+  assertEquals((await asA("GET", "/workbench/auth/me")).json.signed_in, true);
+  await asB("GET", "/workbench/auth/me");
+  assertEquals((await asC("GET", "/workbench/auth/me")).json.admin, true);
+  const doc = await asA("POST", R, { subject_kind: "document", subject_id: docs.a.id });
+  assert(doc.status === 200 || doc.status === 201, `A opens her own document room: ${doc.text}`);
+  const choice = await asA("POST", R, { subject_kind: "choice", subject_id: fx.runA });
+  assert(choice.status === 200 || choice.status === 201, `A opens her own choice room: ${choice.text}`);
+  const lib = await asA("POST", R, { subject_kind: "library" });
+  assert(lib.status === 200 || lib.status === 201, lib.text);
+  const have = async (room: string) => (await asA("GET", `${R}/${room}`)).json.entries?.length ?? 0;
+  for (const room of [doc.json.room.id, choice.json.room.id]) {
+    if (await have(room) === 0) assertEquals((await asA("POST", `${R}/${room}/chat`, { text: `what does this say? ${QM}` })).status, 201);
+  }
+  return { doc: doc.json.room.id as string, choice: choice.json.room.id as string, lib: lib.json.room.id as string };
+}
+// C acts as A for the duration of fn; ALWAYS ended (a left-open session would colour the next case)
+async function actingAsA<T>(fn: () => Promise<T>): Promise<T> {
+  const start = await asC("POST", "/workbench/auth/impersonate", { sub: A_SUB, reason: "rwr-chat-actas-refuse lab: act-as probe" });
+  assertEquals(start.status, 200, start.text);
+  try {
+    const me = await asC("GET", "/workbench/auth/me");
+    assert(me.json.impersonating, `C is impersonating: ${me.text}`);
+    return await fn();
+  } finally {
+    await asC("POST", "/workbench/auth/impersonate/end", {});
+  }
+}
+
+t("AL1 (acc 1, 5) open and read: C acting as A cannot open A's document or choice room nor read them by id; the refusal is B's and a missing room's, byte for byte; the transcript is nowhere in what C is given", async () => {
+  const rm = await actasFixture();
+  const own = await asA("GET", `${R}/${rm.doc}`);
+  assertEquals(own.status, 200, "A, unchanged");
+  assert(own.text.includes(QM) && own.json.entries.length >= 2, "A reads her transcript, entries present");
+  const missing = await asB("GET", `${R}/${uuid()}`);
+  assertEquals(missing.status, 404);
+  const bDoc = await asB("POST", R, { subject_kind: "document", subject_id: docs.a.id });
+  const bChoice = await asB("POST", R, { subject_kind: "choice", subject_id: fx.runA });
+  const bRead = [await asB("GET", `${R}/${rm.doc}`), await asB("GET", `${R}/${rm.choice}`)];
+  const seen: string[] = [];
+  await actingAsA(async () => {
+    const cDoc = await asC("POST", R, { subject_kind: "document", subject_id: docs.a.id });
+    const cChoice = await asC("POST", R, { subject_kind: "choice", subject_id: fx.runA });
+    assertEquals([cDoc.status, cDoc.text], [bDoc.status, bDoc.text], "open document: B's refusal");
+    assertEquals([cChoice.status, cChoice.text], [bChoice.status, bChoice.text], "open choice: B's refusal");
+    const cRead = [await asC("GET", `${R}/${rm.doc}`), await asC("GET", `${R}/${rm.choice}`)];
+    for (const r of cRead) assertEquals([r.status, r.text], [missing.status, missing.text], "read by id: a missing room's answer");
+    for (const r of bRead) assertEquals([r.status, r.text], [missing.status, missing.text], "B reads as before");
+    seen.push(cDoc.text, cChoice.text, ...cRead.map((r) => r.text));
+    // a malformed id stays what it was
+    const badC = await asC("GET", `${R}/not-a-uuid`), badB = await asB("GET", `${R}/not-a-uuid`);
+    assertEquals([badC.status, badC.text], [badB.status, badB.text]);
+    assertEquals((await asC("POST", R, { subject_kind: "document", subject_id: "nope" })).status, 400);
+  });
+  const all = seen.join("\n");
+  assert(!all.includes(QM) && !all.includes(M.aDoc) && !all.includes(M.choice), "no marker in anything C was given");
+  assertEquals((await asA("GET", `${R}/${rm.doc}`)).status, 200, "A still reads after the impersonation ended");
+});
+
+t("AL2 (acc 2) ask, propose and scope: refused with a missing room's 404; no model call, nothing written, the document text and A's changes unchanged; A can still ask and propose", async () => {
+  const rm = await actasFixture();
+  const textBefore = await textOf(A, docs.a.path);
+  const changesBefore = (await asA("GET", `${D}/changes?path=${q(docs.a.path)}`)).json.changes?.length ?? 0;
+  const entriesBefore = await entriesOf([rm.doc, rm.choice]);
+  const missingChat = await asB("POST", `${R}/${uuid()}/chat`, { text: "x" });
+  const missingProp = await asB("POST", `${R}/${uuid()}/propose`, { title: "t", proposed_text: "x" });
+  const missingScope = await asB("PUT", `${R}/${uuid()}/scope`, { enabled: false, sources: [] });
+  assertEquals([missingChat.status, missingProp.status, missingScope.status], [404, 404, 404]);
+  await reset();
+  await actingAsA(async () => {
+    for (const room of [rm.doc, rm.choice]) {
+      const c = await asC("POST", `${R}/${room}/chat`, { text: `ask more ${QM}` });
+      assertEquals([c.status, c.text], [missingChat.status, missingChat.text], `chat ${room}`);
+      const p = await asC("POST", `${R}/${room}/propose`, { title: "Rewrite", proposed_text: "REWRITTEN BY C" });
+      assertEquals([p.status, p.text], [missingProp.status, missingProp.text], `propose ${room}`);
+      const s = await asC("PUT", `${R}/${room}/scope`, { enabled: false, sources: [] });
+      assertEquals([s.status, s.text], [missingScope.status, missingScope.text], `scope ${room}`);
+    }
+  });
+  assertEquals((await stubLog()).length, 0, "the stub gateway's log shows no model call");
+  assertEquals(await entriesOf([rm.doc, rm.choice]), entriesBefore, "nothing written to workspace_room_entries");
+  assertEquals(await textOf(A, docs.a.path), textBefore, "the document text is unchanged");
+  assertEquals((await asA("GET", `${D}/changes?path=${q(docs.a.path)}`)).json.changes?.length ?? 0, changesBefore, "no proposed change was created for A");
+  // A, unchanged: asks in both rooms, and proposes
+  await reset();
+  assertEquals((await asA("POST", `${R}/${rm.doc}/chat`, { text: "and again?" })).status, 201);
+  assertEquals((await asA("POST", `${R}/${rm.choice}/chat`, { text: "and again?" })).status, 201);
+  assertEquals((await stubLog()).length, 2);
+  const proposed = textBefore.replace(M.aDoc, "REWRITTEN-BY-A");
+  assertEquals((await asA("POST", `${R}/${rm.doc}/propose`, { title: "A's rewrite", proposed_text: proposed })).status, 201);
+  assertEquals(await textOf(A, docs.a.path), textBefore, "a proposal does not move the text");
+});
+
+t("AL3 (acc 3) the choice kind: with the lab-only choice fixture, C acting as A is refused the choice room exactly as for a document and A is not (A: its question and options are the context)", async () => {
+  const rm = await actasFixture();
+  await reset();
+  const a = await asA("POST", `${R}/${rm.choice}/chat`, { text: "what are the options?" });
+  assertEquals(a.status, 201, a.text);
+  assert(String((await stubLog())[0].system).includes(M.choice), "A's choice chat reads A's choice");
+  await reset();
+  await actingAsA(async () => {
+    const r = await asC("POST", `${R}/${rm.choice}/chat`, { text: "what are the options?" });
+    assertEquals(r.status, 404);
+    assert(!r.text.includes(M.choice));
+    const open = await asC("POST", R, { subject_kind: "choice", subject_id: fx.runA });
+    assertEquals([open.status, open.json.error], [404, "no such choice"]);
+  });
+  assertEquals((await stubLog()).length, 0);
+});
+
+t("AL4 (acc 4) list: acting as A the list holds no document and no choice room; the filter is in SQL before the limit; A's list holds them; library, idea, session and source rooms are listed to both", async () => {
+  const rm = await actasFixture();
+  const extra: string[] = [];
+  try {
+    // 105 NEWER document rooms of A's, and one idea, session and source room: a filter after the 100-row limit would hide everything else
+    for (let i = 0; i < 105; i++) {
+      extra.push((await sql<{ id: string }>(`INSERT INTO public.workspace_rooms (owner_sub, subject_kind, subject_id, updated_at) VALUES ($1, 'document', $2::uuid, now() + interval '1 day') RETURNING id::text`, [A_SUB, uuid()]))[0].id);
+    }
+    for (const kind of ["idea", "session", "source"]) {
+      extra.push((await sql<{ id: string }>(`INSERT INTO public.workspace_rooms (owner_sub, subject_kind, subject_id) VALUES ($1, $2, $3::uuid) RETURNING id::text`, [A_SUB, kind, uuid()]))[0].id);
+    }
+    const mine = (await asA("GET", R)).json.rooms as { id: string; subject: { kind: string } }[];
+    assertEquals(mine.length, 100);
+    assert(mine.some((r) => r.subject.kind === "document"), "A's own list holds document rooms, as before");
+    const want = (await sql<{ id: string }>(`SELECT id::text FROM public.workspace_rooms WHERE owner_sub = $1 AND subject_kind NOT IN ('document', 'choice') ORDER BY updated_at DESC LIMIT 100`, [A_SUB])).map((r) => r.id);
+    assert(want.length >= 4 && want.includes(rm.lib));
+    await actingAsA(async () => {
+      const got = (await asC("GET", R)).json.rooms as { id: string; subject: { kind: string } }[];
+      assert(got.every((r) => r.subject.kind !== "document" && r.subject.kind !== "choice"), "no document and no choice room");
+      assertEquals(got.map((r) => r.id), want, "the rest, count and order unchanged, the limit applied after the filter");
+      assert(got.some((r) => r.id === rm.lib), "the library room is listed");
+    });
+    await sql(`DELETE FROM public.workspace_rooms WHERE id = ANY($1::uuid[]) AND subject_kind = 'document'`, [extra]);
+    const mine2 = (await asA("GET", R)).json.rooms as { id: string }[];
+    assert(mine2.some((r) => r.id === rm.doc) && mine2.some((r) => r.id === rm.choice), "A lists her document and choice rooms");
+  } finally {
+    await sql(`DELETE FROM public.workspace_rooms WHERE id = ANY($1::uuid[])`, [extra]);
+  }
+});
+
+t("AL5 (acc 5) two identities, no tell: B opening, reading, asking in and proposing on A's rooms gets the refusal it got before; C's is byte-identical; a header and the default identity acting as themselves are not refused", async () => {
+  const rm = await actasFixture();
+  const routes: [string, string, unknown][] = [["GET", `${R}/${rm.doc}`, undefined], ["POST", `${R}/${rm.doc}/chat`, { text: "q" }], ["POST", `${R}/${rm.doc}/propose`, { title: "t", proposed_text: "x" }], ["PUT", `${R}/${rm.doc}/scope`, { enabled: false, sources: [] }]];
+  const b = await Promise.all(routes.map(([m, p, body]) => asB(m, p, body)));
+  for (const r of b) assertEquals(r.status, 404);
+  await actingAsA(async () => {
+    for (let i = 0; i < routes.length; i++) {
+      const c = await asC(routes[i][0], routes[i][1], routes[i][2]);
+      assertEquals([c.status, c.text], [b[i].status, b[i].text], `${routes[i][0]} ${routes[i][1]}`);
+    }
+  });
+  // not acting as another person: the header identity and the default identity read their own document room as before
+  const own = await rooms(B, "document", docs.b.id);
+  assert(own.status === 200 || own.status === 201, `a header identity's own document room: ${own.text}`);
+  assertEquals((await call(BASE, B, "GET", `/workbench/rooms/${own.json.room.id}`)).status, 200);
+  assertEquals((await call(BASE, A, "GET", `/workbench/rooms/${(await rooms(A, "document", docs.a.id)).json.room.id}`)).status, 200);
+});
+
+t("AL6 (acc 6) the refusal and the impersonation leave nothing private on a shared surface: the marker is in no shared row, no audit row, no stored context; the impersonation is audited", async () => {
+  const rm = await actasFixture();
+  await actingAsA(async () => {
+    await asC("GET", `${R}/${rm.doc}`);
+  });
+  const n = await countSql(
+    `SELECT (SELECT count(*) FROM public.sources WHERE title LIKE '%SUBJMARK-ASQ-%' OR content LIKE '%SUBJMARK-ASQ-%')
+          + (SELECT count(*) FROM public.source_chunks WHERE content LIKE '%SUBJMARK-ASQ-%')
+          + (SELECT count(*) FROM public.admin_audit WHERE route LIKE '%SUBJMARK-%' OR reason LIKE '%SUBJMARK-%')
+          + (SELECT count(*) FROM public.workspace_room_entries WHERE (context::text LIKE '%SUBJMARK-ASQ-%' OR meta::text LIKE '%SUBJMARK-ASQ-%')) AS n`, []);
+  assertEquals(n, 0);
+  const aud = await countSql(`SELECT count(*) AS n FROM public.admin_audit WHERE actor_sub = $1 AND subject_sub = $2 AND action = 'impersonate.start'`, [C_SUB, A_SUB]);
+  assert(aud >= 1, "the impersonation is audited");
+});
+
+t("AL7 library chat under act-as is unchanged by this item (the room opens as before)", async () => {
+  const rm = await actasFixture();
+  await actingAsA(async () => {
+    const lib = await asC("POST", R, { subject_kind: "library" });
+    assert(lib.status === 200 || lib.status === 201, lib.text);
+    assertEquals(lib.json.room.id, rm.lib);
+  });
 });

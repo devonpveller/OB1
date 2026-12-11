@@ -120,6 +120,13 @@ export function pickWindows(windows: string[], question: string, max = MAX_PASSA
   return chosen.sort((a, b) => a.idx - b.idx).map(({ idx, text }) => ({ idx, text }));
 }
 
+// Acting as another person (operator 2026-12-06: an administrator acting as someone is refused that person's document and choice chats):
+// the identity seam's two facts, nothing else - impersonating is set, OR the caller who really acts (actor) is not the person acted for (sub).
+// Never keyed on who.kind: a header identity and the default identity acting as themselves are not acting as another person.
+export function actingAsAnother(who: Identity): boolean {
+  return !!who.impersonating || who.actor !== who.sub;
+}
+
 // ── the subject check (openRoom) ───────────────────────────────────────────────────────────────────────────────
 async function ownDocument(db: Db, id: string, who: Identity) {
   if (!UUID_RE.test(id)) throw new SubjectRefused("document");

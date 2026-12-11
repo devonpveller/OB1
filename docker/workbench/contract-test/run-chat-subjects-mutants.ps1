@@ -12,7 +12,7 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 $lines = @(); $survived = 0
 function Run-Tests([string]$root) {
   Push-Location $root
-  try { $o = & deno test --allow-env --allow-read --allow-net src/rooms/subjects_test.ts src/rooms/chat_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
+  try { $o = & deno test --allow-env --allow-read --allow-net src/rooms/subjects_test.ts src/rooms/chat_test.ts src/rooms/actas_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
 }
 function Copy-Tree([string]$dst) {
   New-Item -ItemType Directory -Force $dst | Out-Null
