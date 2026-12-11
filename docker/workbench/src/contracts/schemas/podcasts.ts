@@ -109,3 +109,51 @@ export const PodcastPatchResult = z.object({
   cloud_tagged: z.number().int().openapi({ description: "inputs this share tagged cloud (0 when unsharing)" }),
   cloud_untagged: z.number().int().openapi({ description: "cloud tags this episode's share had added and the unshare took back (never one set before, or one another shared episode also added)" }),
 }).openapi("PodcastPatchResult");
+
+// rwr-pod-script-api: an episode's timed script. Every drawn_from entry has the same four keys whether it is readable or not, so
+// the SHAPE of an entry says nothing about the thing behind it; an entry the caller cannot read has null type and id.
+export const PodScriptDrawnFrom = z.object({
+  readable: z.boolean().openapi({ description: "false = a thing the caller cannot read: one generic line, never named" }),
+  type: z.string().nullable().openapi({ description: "idea | run | report | document | topic | claim ...; null when not readable" }),
+  id: z.string().nullable().openapi({ description: "the id to link to; null when not readable" }),
+  label: z.string().openapi({ description: "the thing's title AS THE CALLER READS IT (never the label stored on the request); the fixed generic line when not readable" }),
+}).openapi("PodcastScriptDrawnFrom");
+
+export const PodScriptLine = z.object({
+  index: z.number().int(),
+  speaker: z.string(),
+  text: z.string(),
+  start: z.number().nullable().openapi({ description: "seconds from the start of the audio; null when the episode has no timed script" }),
+  end: z.number().nullable(),
+  segment: z.number().int().openapi({ description: "index into segments" }),
+}).openapi("PodcastScriptLine");
+
+export const PodScriptSegment = z.object({
+  index: z.number().int(),
+  title: z.string(),
+  first_line: z.number().int(),
+  last_line: z.number().int(),
+  start: z.number().nullable(),
+  end: z.number().nullable(),
+  drawn_from: z.array(PodScriptDrawnFrom).openapi({
+    description: "what this part was drawn from, resolved for the CALLER: the things the caller may read, named, in order; then, when anything was left out, ONE generic line (no count, no kind, no position)",
+  }),
+}).openapi("PodcastScriptSegment");
+
+export const PodScriptChapter = z.object({
+  index: z.number().int(),
+  title: z.string(),
+  start: z.number().nullable(),
+  end: z.number().nullable(),
+}).openapi("PodcastScriptChapter");
+
+export const PodScript = z.object({
+  episode_id: uuid("e7000000-0000-4000-8000-000000000001"),
+  title: z.string(),
+  seconds: z.number().nullable(),
+  line_seeking: z.boolean().openapi({ description: "true when every line has a start time; false = an untimed transcript (read it, but a line cannot be jumped to)" }),
+  note: z.string().nullable().openapi({ description: "why line-seeking is unavailable (null when it is available)" }),
+  lines: z.array(PodScriptLine),
+  segments: z.array(PodScriptSegment),
+  chapters: z.array(PodScriptChapter).openapi({ description: "the chapter strip: the segments' own cut, with the same times" }),
+}).openapi("PodcastScript");

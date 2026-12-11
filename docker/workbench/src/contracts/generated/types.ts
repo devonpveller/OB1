@@ -1279,6 +1279,50 @@ export type PodcastRenderRequests = {
   requests: Array<PodcastRenderRequest>;
 };
 
+export type PodcastScript = {
+  episode_id: string;
+  title: string;
+  seconds: number | null;
+  line_seeking: boolean;
+  note: string | null;
+  lines: Array<PodcastScriptLine>;
+  segments: Array<PodcastScriptSegment>;
+  chapters: Array<PodcastScriptChapter>;
+};
+
+export type PodcastScriptChapter = {
+  index: number;
+  title: string;
+  start: number | null;
+  end: number | null;
+};
+
+export type PodcastScriptDrawnFrom = {
+  readable: boolean;
+  type: string | null;
+  id: string | null;
+  label: string;
+};
+
+export type PodcastScriptLine = {
+  index: number;
+  speaker: string;
+  text: string;
+  start: number | null;
+  end: number | null;
+  segment: number;
+};
+
+export type PodcastScriptSegment = {
+  index: number;
+  title: string;
+  first_line: number;
+  last_line: number;
+  start: number | null;
+  end: number | null;
+  drawn_from: Array<PodcastScriptDrawnFrom>;
+};
+
 export type PodcastShareDisclosure = {
   episode_id: string;
   already_shared: boolean;
