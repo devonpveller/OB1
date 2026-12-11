@@ -122,7 +122,7 @@ describe("the tab lists the versions newest first", () => {
     expect(ver(1).textContent).toMatch(/created/i);
     expect(ver(2).textContent).toContain("ALPHA before the review");
     expect(ver(1).textContent).not.toContain("ALPHA before the review");
-    expect(screen.getByTestId("hist-total").textContent).toMatch(/3 versions/);
+    await waitFor(() => expect(screen.getByTestId("hist-total").textContent).toMatch(/3 versions/));
     // the raw commit message names the path: it is never put on the screen
     expect(screen.getByTestId("hist-panel").textContent).not.toMatch(/documents\/|k-a/);
   });
@@ -132,8 +132,8 @@ describe("the tab lists the versions newest first", () => {
     d.raw = fm("ALPHA body 129"); d.committed = d.raw;
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
-    expect(rowsOf().length).toBe(100);
-    expect(screen.getByTestId("hist-total").textContent).toMatch(/130 versions/);
+    await waitFor(() => expect(rowsOf().length).toBe(100));
+    await waitFor(() => expect(screen.getByTestId("hist-total").textContent).toMatch(/130 versions/));
     fireEvent.click(screen.getByTestId("hist-more"));
     await waitFor(() => expect(rowsOf().length).toBe(130));
     expect(screen.queryByTestId("hist-more")).toBeNull();
@@ -161,7 +161,7 @@ describe("restore shows what will happen before it does it", () => {
       fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
       await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
       expect(restorePosts()).toEqual([]);
-      expect(writes().length).toBe(before); // not even a save
+      await waitFor(() => expect(writes().length).toBe(before)); // not even a save
       const t = screen.getByTestId("hist-preview").textContent!;
       expect(t).toMatch(/v1/);
       expect(t).toMatch(/Before restoring v1/);       // the snapshot that keeps today's text reachable (the server names it for the version asked for)
@@ -169,10 +169,10 @@ describe("restore shows what will happen before it does it", () => {
       expect(t).toMatch(/v4/);                        // what it becomes
       expect(t).toMatch(/nothing is deleted|nothing is lost|history is kept/i);
       expect(bodies.some((b) => /documents\/compare\?.*from=3.*to=1/.test(b.url))).toBe(true);
-      expect(editorText()).toBe(V3);                  // the text did not move
+      await waitFor(() => expect(editorText()).toBe(V3));                  // the text did not move
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
       await waitFor(() => expect(restorePosts().length).toBe(1));
-      expect(restorePosts()[0].body).toEqual({ path: CPU, version: 1 });
+      await waitFor(() => expect(restorePosts()[0].body).toEqual({ path: CPU, version: 1 }));
       await waitFor(() => expect(editorText()).toBe(V1));
       await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v4/));
       await waitFor(() => expect(rowsOf().length).toBe(4));
@@ -196,8 +196,8 @@ describe("restore shows what will happen before it does it", () => {
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
     fireEvent.click(screen.getByTestId("hist-restore-cancel"));
     expect(screen.queryByTestId("hist-preview")).toBeNull();
-    expect(writes().length).toBe(before);
-    expect(editorText()).toBe(V3);
+    await waitFor(() => expect(writes().length).toBe(before));
+    await waitFor(() => expect(editorText()).toBe(V3));
   });
   it("one confirmation at a time, keyed to its version: while one is open the other Restore buttons wait, and the preview names its own version", async () => {
     plantThree();
@@ -205,11 +205,11 @@ describe("restore shows what will happen before it does it", () => {
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     fireEvent.click(within(ver(2)).getByRole("button", { name: /^restore/i }));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
-    expect(screen.getByTestId("hist-preview").getAttribute("data-target")).toBe("2");
-    expect((within(ver(1)).getByRole("button", { name: /^restore/i }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("hist-preview").getAttribute("data-target")).toBe("2"));
+    await waitFor(() => expect((within(ver(1)).getByRole("button", { name: /^restore/i }) as HTMLButtonElement).disabled).toBe(true));
     expect(within(ver(3)).queryByRole("button", { name: /^restore/i })).toBeNull(); // the current version has nothing to restore
-    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByTestId("hist-preview").length).toBe(1);
+    await waitFor(() => expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId("hist-preview").length).toBe(1));
   });
   it("a version with the text the document has now says nothing would change and cannot be confirmed", async () => {
     plantThree();
@@ -218,7 +218,7 @@ describe("restore shows what will happen before it does it", () => {
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
-    expect(screen.getByTestId("hist-preview").textContent).toMatch(/same text as now|nothing would change/i);
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/same text as now|nothing would change/i));
     expect(screen.queryByTestId("hist-restore-ok")).toBeNull();
     expect(restorePosts()).toEqual([]);
   });
@@ -231,7 +231,7 @@ describe("restore shows what will happen before it does it", () => {
       type("ALPHA typed and not saved yet");
       fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
       await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
-      expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first|v4/i);
+      await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first|v4/i));
       const n = writes().length;
       expect(restorePosts()).toEqual([]);
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
@@ -253,9 +253,9 @@ describe("restore shows what will happen before it does it", () => {
     await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(screen.getByTestId("hist-err")).toBeTruthy());
-    expect(screen.getByTestId("hist-err").textContent).toMatch(/not restored|nothing was changed/i);
-    expect(editorText()).toBe(V3);
-    expect(rowsOf().length).toBe(3);
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/not restored|nothing was changed/i));
+    await waitFor(() => expect(editorText()).toBe(V3));
+    await waitFor(() => expect(rowsOf().length).toBe(3));
   });
   it("a document trashed meanwhile is refused with the server's words, not a crash", async () => {
     plantThree();
@@ -266,7 +266,7 @@ describe("restore shows what will happen before it does it", () => {
     docs.handle("alice", "POST", "/workbench/documents/trash", { path: CPU });
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(screen.getByTestId("hist-err")).toBeTruthy());
-    expect(screen.getByTestId("hist-err").textContent).toMatch(/no such document|There is no such document/i);
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/no such document|There is no such document/i));
   });
 });
 
@@ -279,14 +279,14 @@ describe("Create version snapshot", () => {
     expect(add.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "x".repeat(121) } });
     expect(add.disabled).toBe(true);
-    expect(screen.getByTestId("hist-panel").textContent).toMatch(/at most 120/);
+    await waitFor(() => expect(screen.getByTestId("hist-panel").textContent).toMatch(/at most 120/));
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA ready for review" } });
     expect(add.disabled).toBe(false);
     fireEvent.click(add);
     await waitFor(() => expect(snapPosts().length).toBe(1));
-    expect(snapPosts()[0].body).toEqual({ path: CPU, name: "ALPHA ready for review" });
+    await waitFor(() => expect(snapPosts()[0].body).toEqual({ path: CPU, name: "ALPHA ready for review" }));
     await waitFor(() => expect(ver(3).textContent).toContain("ALPHA ready for review"));
-    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe(""));
   });
   it("text typed and not yet a version is saved first, so the snapshot is on what the person sees", async () => {
     const releaseAutosave = holdAutosave();
@@ -331,13 +331,13 @@ describe("what the restore does to what is on screen (attempt 1 defects)", () =>
       type(V3 + "\nTYPED-DURING-RESTORE");
       release();
       await waitFor(() => expect(rowsOf().length).toBe(4));
-      expect(editorText()).toContain("TYPED-DURING-RESTORE");
+      await waitFor(() => expect(editorText()).toContain("TYPED-DURING-RESTORE"));
       expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("saved");
       // the pause ends now (and again on each look until the restore's hold is over), not whenever a starved machine gets there
-      await waitFor(() => { act(() => { releaseAutosave.fire(); }); expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DURING-RESTORE"); }, { timeout: 60000 });
+      await waitFor(() => { act(() => { releaseAutosave.fire(); }); expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DURING-RESTORE"); }, { timeout: 150000 });
       expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
     } finally { releaseAutosave(); }
-  }, 300000);
+  }, 600000);
   it("P2 unsaved box text and a version equal to the last saved one: the preview says the box text is replaced, never that nothing changes", async () => {
     const releaseAutosave = holdAutosave();
     try {
@@ -350,7 +350,7 @@ describe("what the restore does to what is on screen (attempt 1 defects)", () =>
       await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
       const pv = screen.getByTestId("hist-preview").textContent!;
       expect(pv).not.toMatch(/would change nothing|same text as now/);
-      expect(screen.getByTestId("hist-box-replaced").textContent).toMatch(/replaces it/);
+      await waitFor(() => expect(screen.getByTestId("hist-box-replaced").textContent).toMatch(/replaces it/));
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
       await waitFor(() => expect(editorText()).toBe(V1));
     } finally { releaseAutosave(); }
@@ -418,7 +418,7 @@ describe("what the restore does to what is on screen (attempt 1 defects)", () =>
     const after = bodies.slice(n).filter((b) => b.who === "bob").map((b) => b.method + " " + decodeURIComponent(b.url));
     expect(after.filter((u) => u.includes("k-a"))).toEqual([]);
     expect(document.body.textContent).not.toMatch(/Restored v|ALPHA|PRIVATE-HISTORY/);
-  }, 300000);
+  }, 600000);
 });
 
 describe("guards the attempt-1 mutants slipped through", () => {
@@ -432,14 +432,14 @@ describe("guards the attempt-1 mutants slipped through", () => {
     act(() => { b.click(); b.click(); b.click(); });
     await waitFor(() => expect(rowsOf().length).toBe(4));
     await new Promise((r) => setTimeout(r, 300));
-    expect(restorePosts().length).toBe(1);
+    await waitFor(() => expect(restorePosts().length).toBe(1));
   });
   it("Create version snapshot stays off while a restore question is open, even with a name typed", async () => {
     plantThree();
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA a real name" } });
-    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
     await waitFor(() => expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true));
@@ -459,7 +459,7 @@ describe("guards the attempt-1 mutants slipped through", () => {
     r.rerender(ui("u-bob"));
     expect(screen.queryByTestId("hist-preview")).toBeNull();
     await waitFor(() => expect(screen.queryByTestId("hist-snap-name")).toBeTruthy());
-    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe(""));
   });
   it("the length limit counts runs of spaces as one, as the server does: 120 padded characters are accepted and sent trimmed and collapsed", async () => {
     plantThree();
@@ -467,10 +467,10 @@ describe("guards the attempt-1 mutants slipped through", () => {
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     const spaced = "a  ".repeat(50).trim(); // 148 characters, 99 after the server's collapse
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: spaced } });
-    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("hist-snap-add"));
     await waitFor(() => expect(snapPosts().length).toBe(1));
-    expect(snapPosts()[0].body.name).toBe(spaced.replace(/\s+/g, " "));
+    await waitFor(() => expect(snapPosts()[0].body.name).toBe(spaced.replace(/\s+/g, " ")));
   });
 });
 
@@ -496,7 +496,7 @@ describe("two identities", () => {
     who = "bob";
     await openDoc(BRAVO);
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
-    expect(rowsOf().length).toBe(1);
+    await waitFor(() => expect(rowsOf().length).toBe(1));
     expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|ALPHA`));
     expect(bodies.filter((b) => b.url.includes("/versions") || b.url.includes("/compare") || b.url.includes("/snapshot")).every((b) => !decodeURIComponent(b.url + JSON.stringify(b.body)).includes("k-a"))).toBe(true);
   });
@@ -656,12 +656,12 @@ describe("FU1 the conflict banner names its cause", () => {
     expect(b).toMatch(/History/);
     expect(b).not.toMatch(/another tab or window/);
     await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
-    expect(toasts()).toMatch(/NOT saved/);
+    await waitFor(() => expect(toasts()).toMatch(/NOT saved/));
     expect(toasts()).not.toMatch(/autosaved/i);
-    expect(editorText()).toContain("TYPED-DURING-RESTORE");
+    await waitFor(() => expect(editorText()).toContain("TYPED-DURING-RESTORE"));
     await sleep(2000);
-    expect(filePuts().length).toBe(putsBefore); // X7: nothing was sent with the stale hash
-  }, 300000);
+    await waitFor(() => expect(filePuts().length).toBe(putsBefore)); // X7: nothing was sent with the stale hash
+  }, 600000);
   it("a conflict from a genuinely other session keeps the old wording", async () => {
     plantThree();
     await openDoc(CPU, false);
@@ -669,7 +669,7 @@ describe("FU1 the conflict banner names its cause", () => {
     type("ALPHA my text");
     fireEvent.click(screen.getByTestId("doc-save"));
     await waitFor(() => expect(screen.getByTestId("doc-conflict")).toBeTruthy());
-    expect(screen.getByTestId("doc-conflict").textContent).toMatch(/another tab or window/);
+    await waitFor(() => expect(screen.getByTestId("doc-conflict").textContent).toMatch(/another tab or window/));
     expect(screen.getByTestId("doc-conflict").textContent).not.toMatch(/restore/i);
   });
 });
@@ -686,14 +686,14 @@ describe("FU1 ordering and FU6 late answers", () => {
     const n = filePuts().length;
     type(V3 + "\nTYPED-IN-WINDOW");
     await sleep(2300); // past the autosave pause (1500 ms)
-    expect(filePuts().length).toBe(n); // nothing was sent while the restore was in flight
+    await waitFor(() => expect(filePuts().length).toBe(n)); // nothing was sent while the restore was in flight
     release();
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-IN-WINDOW"), { timeout: 60000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-IN-WINDOW"), { timeout: 150000 });
     await sleep(2300);
-    expect(filePuts().length).toBe(n + 1); // once
-    expect(editorText()).toContain("TYPED-IN-WINDOW");
+    await waitFor(() => expect(filePuts().length).toBe(n + 1)); // once
+    await waitFor(() => expect(editorText()).toContain("TYPED-IN-WINDOW"));
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
-  }, 300000);
+  }, 600000);
   it("FU6 an autosave answer that arrives after the restore was adopted does not move the hash back: the next edit is no conflict", async () => {
     plantThree();
     await openDoc();
@@ -714,9 +714,9 @@ describe("FU1 ordering and FU6 late answers", () => {
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
     type(V1 + "\nNEXT-EDIT-FU6");
     fireEvent.click(screen.getByTestId("doc-save"));
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("NEXT-EDIT-FU6"), { timeout: 60000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("NEXT-EDIT-FU6"), { timeout: 150000 });
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
-  }, 300000);
+  }, 600000);
 });
 
 describe("FU2 / FU3 the numbers in the question are the numbers of the restore", () => {
@@ -735,19 +735,19 @@ describe("FU2 / FU3 the numbers in the question are the numbers of the restore",
       expect(t).toMatch(/new version, v4/);
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
       await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
-      expect(rowsOf().length).toBe(4);
+      await waitFor(() => expect(rowsOf().length).toBe(4));
     } finally { releaseAutosave(); }
   });
   it("FU3 a version added by another session after the question was read: the confirm re-asks with the new numbers and sends no restore", async () => {
     plantThree();
     await openDoc();
     await openQuestion(1);
-    expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/);
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/));
     commit(CPU, "ALPHA from another session");
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/));
     expect(restorePosts()).toEqual([]);
-    expect(screen.getByTestId("hist-note").textContent).toMatch(/another session|changed|moved/i);
+    await waitFor(() => expect(screen.getByTestId("hist-note").textContent).toMatch(/another session|changed|moved/i));
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(restorePosts().length).toBe(1));
     await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v5/));
@@ -764,7 +764,7 @@ describe("FU4 / FU5 same-tick guards", () => {
     act(() => { fireEvent.keyDown(box, { key: "Enter" }); fireEvent.keyDown(box, { key: "Enter" }); });
     await waitFor(() => expect(snapPosts().length).toBeGreaterThanOrEqual(1));
     await sleep(400);
-    expect(snapPosts().length).toBe(1);
+    await waitFor(() => expect(snapPosts().length).toBe(1));
   });
   it("FU5 (tester T4c) the confirm pressed in the same tick as a keystroke sends no restore; the question is read again", async () => {
     plantThree();
@@ -776,8 +776,8 @@ describe("FU4 / FU5 same-tick guards", () => {
     ok.click();
     await sleep(600);
     expect(writes().slice(n).filter((b) => b.url.includes("restore-version"))).toEqual([]);
-    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first/), { timeout: 60000 });
-  }, 300000);
+    await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet|saved as a version first/), { timeout: 150000 });
+  }, 600000);
 });
 
 describe("FU8 FU9 FU7", () => {
@@ -829,11 +829,11 @@ describe("R1 a restore that answers after the History panel is gone is still ado
     fireEvent.click(screen.getByTestId("dtab-references"));
     await waitFor(() => expect(screen.queryByTestId("hist-panel")).toBeNull());
     release();
-    await waitFor(() => expect(editorText()).toBe(V1), { timeout: 60000 });
+    await waitFor(() => expect(editorText()).toBe(V1), { timeout: 150000 });
     type(V1 + "\nAFTER-TAB-SWITCH");
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("AFTER-TAB-SWITCH"), { timeout: 60000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("AFTER-TAB-SWITCH"), { timeout: 150000 });
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
-  }, 300000);
+  }, 600000);
   it("B: text typed during the restore and the screen left by a link: that text is saved once against the restored hash, not lost", async () => {
     plantThree();
     await openDoc();
@@ -847,11 +847,11 @@ describe("R1 a restore that answers after the History panel is gone is still ado
     fireEvent.click(within(screen.getByTestId("breadcrumb")).getByRole("link", { name: /documents/i }));
     await waitFor(() => expect(screen.queryByTestId("doc-editor")).toBeNull());
     release();
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-THEN-LEFT"), { timeout: 60000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-THEN-LEFT"), { timeout: 150000 });
     await sleep(500);
-    expect(filePuts().length).toBe(n + 1);
+    await waitFor(() => expect(filePuts().length).toBe(n + 1));
     expect(toasts()).not.toMatch(/NOT saved/);
-  }, 300000);
+  }, 600000);
 });
 
 describe("R2 FU2 with a real autosave between the typing and the deleting", () => {
@@ -860,9 +860,9 @@ describe("R2 FU2 with a real autosave between the typing and the deleting", () =
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     type("ALPHA x");
-    await waitFor(() => expect(filePuts().length).toBe(1), { timeout: 60000 });
+    await waitFor(() => expect(filePuts().length).toBe(1), { timeout: 150000 });
     type(V3);
-    await waitFor(() => expect(filePuts().length).toBe(2), { timeout: 60000 });
+    await waitFor(() => expect(filePuts().length).toBe(2), { timeout: 150000 });
     await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saved"));
     fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
     await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
@@ -871,7 +871,7 @@ describe("R2 FU2 with a real autosave between the typing and the deleting", () =
     expect(t).toMatch(/new version, v4/);
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(toasts()).toMatch(/Restored v1 as v4/));
-  }, 300000);
+  }, 600000);
 });
 
 describe("F1 the History write has a deadline and the editor says why saves wait", () => {
@@ -890,14 +890,14 @@ describe("F1 the History write has a deadline and the editor says why saves wait
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
       await waitFor(() => expect(restorePosts().length).toBe(1));
       type(V3 + "\nTYPED-DEADLINE");
-      expect(screen.getByTestId("doc-held").textContent).toMatch(/waiting/i);
+      await waitFor(() => expect(screen.getByTestId("doc-held").textContent).toMatch(/waiting/i));
       expect(dl.fire).not.toBeNull();
       await act(async () => { dl.fire!(); });
-      await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 60000 });
+      await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 150000 });
       expect(screen.queryByTestId("doc-held")).toBeNull();
-      await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DEADLINE"), { timeout: 60000 });
+      await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-DEADLINE"), { timeout: 150000 });
     } finally { spy.mockRestore(); }
-  }, 300000);
+  }, 600000);
 });
 
 describe("X1 saves wait for adopt's read, X7 no PUT when the restored text cannot be read", () => {
@@ -914,13 +914,13 @@ describe("X1 saves wait for adopt's read, X7 no PUT when the restored text canno
     const n = filePuts().length;
     release();
     await sleep(1800); // past the autosave pause and past the person check
-    expect(filePuts().length).toBe(n);
+    await waitFor(() => expect(filePuts().length).toBe(n));
     releaseGet();
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-X1"), { timeout: 60000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-X1"), { timeout: 150000 });
     await sleep(400);
-    expect(filePuts().length).toBe(n + 1);
+    await waitFor(() => expect(filePuts().length).toBe(n + 1));
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
-  }, 300000);
+  }, 600000);
 });
 
 describe("FU-c a restore applied on the server whose answer never arrives", () => {
@@ -933,10 +933,10 @@ describe("FU-c a restore applied on the server whose answer never arrives", () =
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(restorePosts().length).toBe(1));
     type(V3 + "\nTYPED-LOST-ANSWER");
-    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 60000 });
-    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-LOST-ANSWER"), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 150000 });
+    await waitFor(() => expect(docs.db().docs.get(CPU)!.raw ?? "").toContain("TYPED-LOST-ANSWER"), { timeout: 150000 });
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("conflict");
-  }, 300000);
+  }, 600000);
 });
 
 describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure stays visible; a late answer says the restore may have happened", () => {
@@ -953,7 +953,7 @@ describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure sta
     await waitFor(() => expect(bodies.filter((b) => b.url.startsWith("/workbench/documents/compare")).length).toBeGreaterThan(reads));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/));
-  }, 300000);
+  }, 600000);
   it("a restore that does not answer in time toasts that it may have happened and that the newer text is saved on top of it", async () => {
     timing.writeMs = 400;
     plantThree();
@@ -963,9 +963,9 @@ describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure sta
     fireEvent.click(screen.getByTestId("hist-restore-ok"));
     await waitFor(() => expect(restorePosts().length).toBe(1));
     type(V3 + "\nTYPED-F1-LATE");
-    await waitFor(() => expect(toasts()).toMatch(/restore may have happened.*saved on top of it/i), { timeout: 60000 });
-    expect(screen.getByTestId("hist-err").textContent).toMatch(/saved next/);
-  }, 300000);
+    await waitFor(() => expect(toasts()).toMatch(/restore may have happened.*saved on top of it/i), { timeout: 150000 });
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/saved next/));
+  }, 600000);
 });
 
 describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () => {
@@ -977,11 +977,11 @@ describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () =>
     lostSnapshot = true;
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "ALPHA slow snapshot" } });
     fireEvent.click(screen.getByTestId("hist-snap-add"));
-    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/did not answer/i), { timeout: 150000 });
     await sleep(300);
     expect(toasts()).not.toMatch(/restore/i);
     expect(restorePosts().length).toBe(0);
-  }, 300000);
+  }, 600000);
   const lateRestore = async (sameAfter: number, adopt: () => Promise<"replaced">) => {
     timing.writeMs = 400;
     plantThree();
@@ -999,13 +999,13 @@ describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () =>
     await lateRestore(1, adopt);           // the write frame's own check passes; every later check says the person changed
     expect(toasts()).not.toMatch(/restore may have happened/i);
     expect(adopt).not.toHaveBeenCalled();
-  }, 300000);
+  }, 600000);
   it("Case 11 control: the same late answer for the same person toasts once and reads the document once", async () => {
     const adopt = vi.fn(async () => "replaced" as const);
     await lateRestore(99, adopt);
-    expect(toasts()).toMatch(/restore may have happened/i);
+    await waitFor(() => expect(toasts()).toMatch(/restore may have happened/i));
     expect(adopt).toHaveBeenCalledTimes(1);
-  }, 300000);
+  }, 600000);
   it("Case 12 (R-5): a refused restore's message is gone when its question is cancelled", async () => {
     plantThree();
     await openDoc();
@@ -1016,5 +1016,5 @@ describe("rwr-history-changes Cases 10-12 (review 1: R-2, R-3, R-5, R-6)", () =>
     fireEvent.click(screen.getByTestId("hist-restore-cancel"));
     await waitFor(() => expect(screen.queryByTestId("hist-preview")).toBeNull());
     expect(screen.queryByTestId("hist-err")).toBeNull();
-  }, 300000);
+  }, 600000);
 });

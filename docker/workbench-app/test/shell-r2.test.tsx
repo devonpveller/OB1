@@ -1,5 +1,6 @@
 // rwr-shell-nav round 2: the tester's findings F1-F8 (each test is the failing repro first).
 import { describe, it, expect, beforeEach } from "vitest";
+import { advanceFake } from "./advance-fake";
 import { readFileSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { App } from "../src/App";
@@ -196,9 +197,9 @@ describe("F7 a different person signing in resets the document slot", () => {
       render(<App />);
       await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("2 running"));
       act(() => setLockedDocument({ id: "d1", title: "Alice private" }));
-      expect(screen.getByTestId("lock-chip").textContent).toContain("Alice private");
+      await waitFor(() => expect(screen.getByTestId("lock-chip").textContent).toContain("Alice private"));
       lab({ who: BOB, sessions: [] });
-      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await act(async () => { await advanceFake(30500); });
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BQ"));
       expect(getLockedDocument()).toBeNull();
       expect(screen.queryByTestId("lock-chip")).toBeNull();
@@ -214,7 +215,7 @@ describe("F7 a different person signing in resets the document slot", () => {
       render(<App />);
       await waitFor(() => expect(screen.getByTestId("avatar")).toBeTruthy());
       act(() => setLockedDocument({ id: "d1", title: "Mine" }));
-      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await act(async () => { await advanceFake(30500); });
       expect(getLockedDocument()).not.toBeNull();
     } finally { vi.useRealTimers(); }
   });

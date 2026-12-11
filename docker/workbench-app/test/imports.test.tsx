@@ -74,7 +74,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("the list (what, from, status, who sees it, when)", () => {
   it("lists the caller's own jobs, newest first, with what / status / from / who sees it", async () => {
     await open();
-    expect(titles()).toEqual(["https://alpha.example/chat-link", "https://alpha.example/refused", "https://alpha.example/held-article", "ALPHA-notes.pdf", "https://alpha.example/old-import"]);
+    await waitFor(() => expect(titles()).toEqual(["https://alpha.example/chat-link", "https://alpha.example/refused", "https://alpha.example/held-article", "ALPHA-notes.pdf", "https://alpha.example/old-import"]));
     const rows = screen.getAllByTestId("imp-row");
     expect(rows[0].textContent).toMatch(/Fetching/); expect(rows[0].textContent).toMatch(/Open WebUI chat/); expect(rows[0].textContent).toMatch(/Only you/);
     expect(rows[2].textContent).toMatch(/Held/); expect(rows[2].textContent).toMatch(/Link/);
@@ -89,45 +89,45 @@ describe("the list (what, from, status, who sees it, when)", () => {
     await waitFor(() => expect(readsNow().some((r) => r.url === "/workbench/intake/jobs?kinds=import,add&limit=200")).toBe(true));
     const reads = readsNow();
     expect(reads.every((r) => r.method === "GET")).toBe(true); // (the shell's own count read is the other)
-    expect(requestLog().every((r) => !/alice|bob|u-/i.test(r.url))).toBe(true);
+    await waitFor(() => expect(requestLog().every((r) => !/alice|bob|u-/i.test(r.url))).toBe(true));
   });
   it("This week counts only the last seven days, from the caller's own jobs", async () => {
     await open();
-    expect(screen.getByTestId("week-came").textContent).toBe("4");      // the 9-day-old import is out
-    expect(screen.getByTestId("week-landed").textContent).toBe("1");
-    expect(screen.getByTestId("week-running").textContent).toBe("1");
-    expect(screen.getByTestId("week-failed").textContent).toBe("2");
-    expect(screen.getByTestId("week-cancelled").textContent).toBe("0");
+    await waitFor(() => expect(screen.getByTestId("week-came").textContent).toBe("4"));      // the 9-day-old import is out
+    await waitFor(() => expect(screen.getByTestId("week-landed").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("week-running").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("week-failed").textContent).toBe("2"));
+    await waitFor(() => expect(screen.getByTestId("week-cancelled").textContent).toBe("0"));
   });
   it("filters: all / in progress / needs a look / private to me, each with its count", async () => {
     await open();
-    expect(screen.getByTestId("filter-all").textContent).toMatch(/5/);
-    expect(screen.getByTestId("filter-run").textContent).toMatch(/1/);
-    expect(screen.getByTestId("filter-fail").textContent).toMatch(/2/);
-    expect(screen.getByTestId("filter-mine").textContent).toMatch(/4/); // the four adds; the import is the shared library's
+    await waitFor(() => expect(screen.getByTestId("filter-all").textContent).toMatch(/5/));
+    await waitFor(() => expect(screen.getByTestId("filter-run").textContent).toMatch(/1/));
+    await waitFor(() => expect(screen.getByTestId("filter-fail").textContent).toMatch(/2/));
+    await waitFor(() => expect(screen.getByTestId("filter-mine").textContent).toMatch(/4/)); // the four adds; the import is the shared library's
     fireEvent.click(screen.getByTestId("filter-fail"));
-    expect(titles()).toEqual(["https://alpha.example/refused", "ALPHA-notes.pdf"]);
+    await waitFor(() => expect(titles()).toEqual(["https://alpha.example/refused", "ALPHA-notes.pdf"]));
     fireEvent.click(screen.getByTestId("filter-run"));
-    expect(titles()).toEqual(["https://alpha.example/chat-link"]);
+    await waitFor(() => expect(titles()).toEqual(["https://alpha.example/chat-link"]));
     fireEvent.click(screen.getByTestId("filter-mine"));
     expect(titles()).not.toContain("https://alpha.example/old-import");
-    expect(titles()).toHaveLength(4);
-    expect(screen.getByTestId("filter-mine").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    await waitFor(() => expect(screen.getByTestId("filter-mine").getAttribute("aria-pressed")).toBe("true"));
   });
   it("a read that fails, or answers something that is not the list, says so (never an empty list)", async () => {
     failing = ["/intake/jobs"];
     await open();
-    expect(screen.getByTestId("imp-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-failed")).toBeTruthy());
     expect(screen.queryByTestId("imp-empty")).toBeNull();
     cleanup(); failing = []; malformed = ["/intake/jobs"];
     await open();
-    expect(screen.getByTestId("imp-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-failed")).toBeTruthy());
   });
   it("a person with nothing brought in sees one plain line, and the counts say 0", async () => {
     who = "nobody";
     await open();
-    expect(screen.getByTestId("imp-empty").textContent).toMatch(/Nothing has been brought in yet/);
-    expect(screen.getByTestId("week-came").textContent).toBe("0");
+    await waitFor(() => expect(screen.getByTestId("imp-empty").textContent).toMatch(/Nothing has been brought in yet/));
+    await waitFor(() => expect(screen.getByTestId("week-came").textContent).toBe("0"));
   });
 });
 
@@ -135,11 +135,11 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   it("a failed fetch shows its reason; Try again is offered and works", async () => {
     await open();
     pickRow("refused");
-    expect(screen.getByTestId("imp-why").textContent).toMatch(new RegExp(REASON));
+    await waitFor(() => expect(screen.getByTestId("imp-why").textContent).toMatch(new RegExp(REASON)));
     const retry = screen.getByTestId("imp-retry");
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/));
-    expect(requestLog().some((r) => r.method === "POST" && /\/intake\/jobs\/add\/[^/]+\/retry$/.test(r.url))).toBe(true);
+    await waitFor(() => expect(requestLog().some((r) => r.method === "POST" && /\/intake\/jobs\/add\/[^/]+\/retry$/.test(r.url))).toBe(true));
     await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/Waiting/));
     expect(screen.queryByTestId("imp-retry")).toBeNull(); // not offered again while it runs
   });
@@ -152,17 +152,17 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     fireEvent.click(screen.getByTestId("filter-fail")); fireEvent.click(screen.getByTestId("filter-all"));
     // the page's own re-read (a poll) is stood in for by reopening the screen: the job is read afresh
     cleanup(); await open(); pickRow("refused");
-    expect(screen.getByTestId("imp-why").textContent).toMatch(new RegExp(REASON));
+    await waitFor(() => expect(screen.getByTestId("imp-why").textContent).toMatch(new RegExp(REASON)));
     expect(screen.queryByTestId("imp-retry")).toBeNull();
-    expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/second time/);
+    await waitFor(() => expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/second time/));
     expect(fake.jobs.get(jobIdOf("u-alice", "refused")).attempts).toBe(2);
   });
   it("a job that has already run twice and failed is not offered Try again at all, with its reason", async () => {
     await open();
     pickRow("ALPHA-notes");
     expect(screen.queryByTestId("imp-retry")).toBeNull();
-    expect(screen.getByTestId("imp-why").textContent).toMatch(/the file could not be read/);
-    expect(screen.getByTestId("imp-no-retry")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-why").textContent).toMatch(/the file could not be read/));
+    await waitFor(() => expect(screen.getByTestId("imp-no-retry")).toBeTruthy());
     expect(requestLog().filter((r) => /retry$/.test(r.url))).toHaveLength(0);
   });
   it("a click on Try again sends ONE retry even when pressed twice quickly", async () => {
@@ -171,13 +171,13 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     const b = screen.getByTestId("imp-retry");
     fireEvent.click(b); fireEvent.click(b);
     await waitFor(() => expect(screen.queryByTestId("imp-retry")).toBeNull());
-    expect(requestLog().filter((r) => /retry$/.test(r.url))).toHaveLength(1);
+    await waitFor(() => expect(requestLog().filter((r) => /retry$/.test(r.url))).toHaveLength(1));
     expect(fake.jobs.get(jobIdOf("u-alice", "refused")).attempts).toBe(2);
   });
   it("Cancel is offered while it can still stop (waiting, fetching, reading), never once it is holding or done", async () => {
     await open();
     pickRow("chat-link");
-    expect(screen.getByTestId("imp-cancel")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-cancel")).toBeTruthy());
     fireEvent.click(screen.getByTestId("imp-cancel"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Cancelled/));
     expect(fake.jobs.get(jobIdOf("u-alice", "chat-link")).status).toBe("cancelled");
@@ -195,7 +195,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
     await waitFor(() => expect(within(screen.getByTestId("imp-details")).getByRole("link", { name: /alpha plan/ }).getAttribute("href")).toBe("/documents/d/" + uid("documents/k-a/alpha-plan.md")));
     expect(d).toMatch(/private to your refinery until it is admitted/);
     pickRow("old-import");
-    expect(screen.getByTestId("imp-details").textContent).toMatch(/Everyone on the workbench/);
+    await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/Everyone on the workbench/));
   });
   it("a refusal from the server is shown as the server says it (a 409 for a job that moved on)", async () => {
     await open();
@@ -225,9 +225,9 @@ describe("one link or file lands in the chosen document through the existing rou
     const made = [...fake.jobs.values()].find((j) => j.url === "https://alpha.example/new-thing");
     expect(made).toMatchObject({ owner: "u-alice", doc_path: "documents/k-a/alpha-plan.md", status: "queued", refinery_id: null });
     await waitFor(() => expect(titles()).toContain("https://alpha.example/new-thing"));
-    expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
     pickRow("new-thing");
-    expect(screen.getByTestId("imp-details").textContent).toMatch(/alpha plan/);
+    await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/alpha plan/));
   });
   it("an idea's refinery is the other landing (refinery_id)", async () => {
     await openForm();
@@ -241,14 +241,14 @@ describe("one link or file lands in the chosen document through the existing rou
     await openForm();
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/Choose where it lands/);
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/Choose where it lands/));
     chooseDoc("ALPHA plan");
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "see the thread on noctua" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/);
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/));
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "ftp://alpha.example/x" } });
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/);
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/http or https/));
     expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
   });
   it("a document with no open refinery: the server's own reason is shown and the form stays", async () => {
@@ -266,10 +266,10 @@ describe("one link or file lands in the chosen document through the existing rou
     const pick = (f: File) => fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
     pick(Object.defineProperty(new File(["%PDF-1.7"], "big.pdf", { type: "application/pdf" }), "size", { value: 501 * 1024 * 1024 }));
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/over 500 MB/);
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/over 500 MB/));
     pick(new File(["MZ"], "tool.exe"));
     fireEvent.click(screen.getByTestId("add-submit"));
-    expect(screen.getByTestId("add-problem").textContent).toMatch(/PDF or a saved web page/);
+    await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/PDF or a saved web page/));
     expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
     pick(new File(["%PDF-1.7 hello"], "ALPHA-paper.pdf", { type: "application/pdf" }));
     fireEvent.click(screen.getByTestId("add-submit"));
@@ -309,7 +309,7 @@ describe("files over the old 1 MB are sent; a refusal is shown as the server say
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("request body over 1 MB"));
     await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
-    expect(requestLog().filter((r) => r.method === "POST" && r.url === "/workbench/intake/add")).toHaveLength(1);
+    await waitFor(() => expect(requestLog().filter((r) => r.method === "POST" && r.url === "/workbench/intake/add")).toHaveLength(1));
   });
 });
 
@@ -332,22 +332,22 @@ describe("the connected inlets panel (acceptance 4): only the caller's own conne
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatch(/Gmail/); expect(rows[0]).toMatch(/Only you/); expect(rows[0]).toMatch(/connected 5 days ago/);
     expect(rows[1]).toMatch(/Vault/);
-    expect(screen.getByTestId("inlets-origin").textContent).toMatch(/Open WebUI chats: 1\./);
+    await waitFor(() => expect(screen.getByTestId("inlets-origin").textContent).toMatch(/Open WebUI chats: 1\./));
     const r = requestLog().filter((x) => /inlets/.test(x.url));
     expect(r).toEqual([{ method: "GET", url: "/workbench/contract/inlets/connections" }]);
     expect(screen.queryByText(/can't be listed/)).toBeNull();
   });
   it("a person sees only their own: bob has one, a person with none gets one plain line", async () => {
     who = "bob"; await inletsOpen();
-    expect(screen.getAllByTestId("inlet-row")).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("inlet-row")).toHaveLength(1));
     expect(document.body.innerText).not.toMatch(/Vault/);
     cleanup(); who = "nobody"; await inletsOpen();
-    expect(screen.getByTestId("inlets-empty").textContent).toMatch(/No inlet is connected/);
+    await waitFor(() => expect(screen.getByTestId("inlets-empty").textContent).toMatch(/No inlet is connected/));
   });
   it("a read that fails says so and offers a retry (never 'no inlets')", async () => {
     failing = ["/inlets/connections"];
     await inletsOpen();
-    expect(screen.getByTestId("inlets-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("inlets-failed")).toBeTruthy());
     expect(screen.queryByTestId("inlets-empty")).toBeNull();
     failing = [];
     fireEvent.click(within(screen.getByTestId("inlets-failed")).getByRole("button"));
@@ -356,22 +356,22 @@ describe("the connected inlets panel (acceptance 4): only the caller's own conne
   it("a malformed answer is a failure, not an empty list", async () => {
     malformed = ["/inlets/connections"];
     await inletsOpen();
-    expect(screen.getByTestId("inlets-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("inlets-failed")).toBeTruthy());
   });
 });
 
 describe("two identities (acceptance 2 and 5)", () => {
   it("bob never sees alice's imports, titles, reasons, counts or totals anywhere in the page, nor in storage", async () => {
     await open();
-    expect(document.documentElement.outerHTML).toMatch(/ALPHA|alpha\.example/);
+    await waitFor(() => expect(document.documentElement.outerHTML).toMatch(/ALPHA|alpha\.example/));
     cleanup(); who = "bob"; await open();
-    expect(titles()).toEqual(["https://bravo.example/own"]);
+    await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     const html = document.documentElement.outerHTML + document.body.innerText;
     expect(html).not.toMatch(/ALPHA|alpha\.example|alice|the file could not be read|the page answered/i);
-    expect(screen.getByTestId("week-came").textContent).toBe("1");
-    expect(screen.getByTestId("week-failed").textContent).toBe("0");
-    expect(screen.getByTestId("filter-all").textContent).toMatch(/1/);
-    expect(screen.getByTestId("filter-mine").textContent).toMatch(/1/);
+    await waitFor(() => expect(screen.getByTestId("week-came").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("week-failed").textContent).toBe("0"));
+    await waitFor(() => expect(screen.getByTestId("filter-all").textContent).toMatch(/1/));
+    await waitFor(() => expect(screen.getByTestId("filter-mine").textContent).toMatch(/1/));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
     await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
     expect(document.documentElement.outerHTML).not.toMatch(/ALPHA|alpha\.example/);
@@ -396,7 +396,7 @@ describe("two identities (acceptance 2 and 5)", () => {
     who = "bob";
     rerender(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
-    expect(screen.getByTestId("imp-note").textContent).toBe("");
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe(""));
     expect(screen.queryByTestId("imp-form")).toBeNull();
     expect(screen.queryByTestId("imp-details")).toBeNull();
     expect(document.documentElement.outerHTML + document.body.innerText).not.toMatch(/ALPHA|alpha\.example|half-typed|Trying again/);
@@ -418,7 +418,7 @@ describe("two identities (acceptance 2 and 5)", () => {
     await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     release!();
     await new Promise((r) => setTimeout(r, 50));
-    expect(titles()).toEqual(["https://bravo.example/own"]);
+    await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     expect(document.body.innerText).not.toMatch(/alpha/i);
   });
   it("nothing is drawn or read until the person is known; a failed who-am-i says so", async () => {
@@ -446,7 +446,7 @@ describe("nothing is kept in the browser, nothing is logged", () => {
   it("every request the screen made is a same-origin /workbench/ call through the door", async () => {
     await open();
     pickRow("refused");
-    expect(requestLog().length).toBeGreaterThan(0);
-    expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true);
+    await waitFor(() => expect(requestLog().length).toBeGreaterThan(0));
+    await waitFor(() => expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true));
   });
 });

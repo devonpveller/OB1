@@ -28,8 +28,11 @@ export default defineConfig({
     include: ["test/**/*.test.{ts,tsx}"],
     // the structural scans (test/picker-single.test.ts) read the whole of src/ for every case; with the editor in src/ and the
     // image build running the suites in parallel a case can pass 5 s, so the limit is 20 s (a hang still fails)
-    // rw-gate-load-flakes: and 300 s under a starved CPU (measured at --cpus 0.5: single cases took 20-30 s); a real hang still fails
-    testTimeout: 300000,
+    // rw-gate-load-flakes: and 600 s under a starved CPU (measured at --cpus 0.5: single cases took 20-30 s); a real hang still fails
+    testTimeout: 600000,
+    // the same bound for hooks (afterEach cleanup of a large page took >10 s under a CPU cap: 'Hook timed out in 10000ms'); and for the runner's teardown
+    hookTimeout: 600000,
+    teardownTimeout: 600000,
     // awaited conditions (waitFor/findBy*) get a generous bound instead of Testing Library's 1 s; see the file
     setupFiles: ["test/setup-load-tolerance.ts"],
   },

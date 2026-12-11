@@ -60,7 +60,7 @@ async function boot(path: string, as: Person = "alice") {
 }
 const T = (id: string) => screen.getByTestId(id);
 const Q = (id: string) => screen.queryByTestId(id);
-const claimsDone = () => waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+const claimsDone = () => waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
 const claimIds = () => screen.queryAllByTestId("priv-claim").map((e) => e.getAttribute("data-id")!);
 const pageText = () => document.body.textContent ?? "";
 const privReads = () => seen.filter((r) => r.url.startsWith("/workbench/contract/private/"));
@@ -79,12 +79,12 @@ describe("the tab", () => {
     expect(T("tab-private").getAttribute("aria-current")).toBe("page");
     expect(T("priv-title").textContent).toBe("Who can see it: only me");
     expect(Q("panel-coming")).toBeNull();
-    expect(document.title).toBe("Library - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Library - Research workbench"));
   });
   it("uses a radio group and a search box, never a <select> or <datalist> (that is the picker's alone)", async () => {
     await bootTab();
     expect(document.querySelector("select, datalist")).toBeNull();
-    expect(screen.getAllByRole("radiogroup").length).toBe(2);
+    await waitFor(() => expect(screen.getAllByRole("radiogroup").length).toBe(2));
   });
 });
 
@@ -110,8 +110,8 @@ describe("paging: every private claim, across pages, each once", () => {
     priv.dropAll("alice"); priv.plantClaims("alice", 2 * PAGE);
     cleanup(); await boot("/library/private"); priv.dropAll("alice"); priv.plantClaims("alice", 2 * PAGE);
     cleanup(); clearRequestLog(); seen = []; render(<App />); await claimsDone();
-    expect(claimIds().length).toBe(2 * PAGE);
-    expect(claimPages().length).toBe(3);
+    await waitFor(() => expect(claimIds().length).toBe(2 * PAGE));
+    await waitFor(() => expect(claimPages().length).toBe(3));
   });
   it("rows that share one timestamp across a page boundary are neither lost nor doubled", async () => {
     await bootTab(); // the fake plants seven rows per timestamp; 100 is not a multiple of 7
@@ -128,9 +128,9 @@ describe("paging: every private claim, across pages, each once", () => {
       return j(r.status, r.body);
     };
     cleanup(); clearRequestLog(); seen = []; render(<App />);
-    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
     expect(n).toBeLessThanOrEqual(3);
-    expect(claimIds().length).toBe(PAGE); // the one page, each once
+    await waitFor(() => expect(claimIds().length).toBe(PAGE)); // the one page, each once
     expect(T("priv-claims-partial").textContent).toMatch(/not read to the end/);
   });
   it("a page that fails keeps the rows read so far, says so, and offers a retry; it is never shown as empty", async () => {
@@ -138,19 +138,19 @@ describe("paging: every private claim, across pages, each once", () => {
     let calls = 0;
     override = (url) => (/\/private\/claims\?/.test(url) && ++calls === 2 ? j(500, { error: "down" }) : null);
     cleanup(); clearRequestLog(); seen = []; render(<App />);
-    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("failed"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("failed"), { timeout: 150000 });
     expect(T("priv-claims-failed").textContent).toMatch(/could not be read/);
     expect(Q("priv-claims-empty")).toBeNull();
     override = null;
     fireEvent.click(within(T("priv-claims-failed")).getByRole("button", { name: "Try again" }));
     await claimsDone();
-    expect(claimIds().length).toBe(priv.ownerRows("alice").claims.length);
+    await waitFor(() => expect(claimIds().length).toBe(priv.ownerRows("alice").claims.length));
   });
   it("a 200 that is not the route's shape is a failed read, not an empty list", async () => {
     await boot("/library/private");
     override = (url) => (/\/private\/claims\?/.test(url) ? j(200, { claims: [] }) : null);
     cleanup(); clearRequestLog(); seen = []; render(<App />);
-    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("failed"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("failed"), { timeout: 150000 });
     expect(Q("priv-claims-empty")).toBeNull();
   });
   it("a FULL page whose `next` is missing, or is not a string, is not the end: the screen says it did not read to the end (claims and jobs)", async () => {
@@ -162,10 +162,10 @@ describe("paging: every private claim, across pages, each once", () => {
         return j(r.status, r.body);
       };
       cleanup(); clearRequestLog(); seen = []; render(<App />);
-      await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
-      expect(claimIds().length, what).toBe(PAGE);
+      await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
+      await waitFor(() => expect(claimIds().length, what).toBe(PAGE));
       expect(T("priv-claims-partial").textContent, what).toMatch(/not read to the end/);
-      expect(claimPages().length, what).toBe(1);
+      await waitFor(() => expect(claimPages().length, what).toBe(1));
     }
     await boot("/research");
     override = (url) => {
@@ -174,8 +174,8 @@ describe("paging: every private claim, across pages, each once", () => {
       return j(r.status, r.body);
     };
     cleanup(); clearRequestLog(); seen = []; render(<App />);
-    await waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
-    expect(screen.getAllByTestId("pj-job").length).toBe(PAGE);
+    await waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
+    await waitFor(() => expect(screen.getAllByTestId("pj-job").length).toBe(PAGE));
     expect(T("pj-partial").textContent).toMatch(/not read to the end/);
   });
   it("readAll itself: each id once, stops on null, stops on a repeated cursor", async () => {
@@ -201,13 +201,13 @@ describe("the filters", () => {
     fireEvent.click(T("priv-kind-mixed"));
     await waitFor(() => expect(T("priv-claims").getAttribute("data-state")).toBe("ok"));
     await waitFor(() => expect(claimIds().length).toBe(PRIV_CLAIM_MIXED));
-    expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "mixed")).toBe(true);
-    expect(screen.getAllByTestId("priv-marker")[0].textContent).toMatch(/Mixed/);
-    expect(screen.getAllByTestId("priv-shared")[0].textContent).toContain(SHARED_GROUNDING);
+    await waitFor(() => expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "mixed")).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId("priv-marker")[0].textContent).toMatch(/Mixed/));
+    await waitFor(() => expect(screen.getAllByTestId("priv-shared")[0].textContent).toContain(SHARED_GROUNDING));
     fireEvent.click(T("priv-kind-private"));
     await waitFor(() => expect(claimIds().length).toBe(PRIV_CLAIM_PRIVATE + 1));
-    expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "private")).toBe(true);
-    expect(screen.getAllByTestId("priv-marker")[0].textContent).toMatch(/Private: only me/);
+    await waitFor(() => expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "private")).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId("priv-marker")[0].textContent).toMatch(/Private: only me/));
   });
   it("a word filter is searched on the server and the rows of the old filter are gone at once", async () => {
     await bootTab();
@@ -215,7 +215,7 @@ describe("the filters", () => {
     fireEvent.click(T("priv-claim-go"));
     await waitFor(() => expect(claimIds().length).toBeGreaterThan(0));
     await claimsDone();
-    expect(screen.getAllByTestId("priv-claim-text").every((e) => /claim 7:/.test(e.textContent!))).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId("priv-claim-text").every((e) => /claim 7:/.test(e.textContent!))).toBe(true));
     fireEvent.change(T("priv-claim-q"), { target: { value: "no such words anywhere" } });
     fireEvent.click(T("priv-claim-go"));
     await waitFor(() => expect(Q("priv-claims-empty")).not.toBeNull());
@@ -239,15 +239,15 @@ describe("the filters", () => {
     release();
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     await claimsDone();
-    expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "mixed")).toBe(true);
-    expect(claimIds().length).toBe(PRIV_CLAIM_MIXED);
+    await waitFor(() => expect(screen.getAllByTestId("priv-claim").every((e) => e.getAttribute("data-kind") === "mixed")).toBe(true));
+    await waitFor(() => expect(claimIds().length).toBe(PRIV_CLAIM_MIXED));
   });
 });
 
 describe("what a private row offers", () => {
   it("shows its marker, its private sources (opened in the one-source screen) and nothing to cite, add, save or share", async () => {
     await bootTab();
-    expect(within(T("priv-claims")).getAllByTestId("priv-marker").length).toBe(claimIds().length); // the claims section (the sources section has its own markers)
+    await waitFor(() => expect(within(T("priv-claims")).getAllByTestId("priv-marker").length).toBe(claimIds().length)); // the claims section (the sources section has its own markers)
     const first = screen.getAllByTestId("priv-claim")[0];
     const names = [...first.querySelectorAll("button, a")].map((e) => e.textContent!.toLowerCase());
     expect(names.filter((n) => /cite|add|save|share|publish|send|copy/.test(n))).toEqual([]);
@@ -261,7 +261,7 @@ describe("what a private row offers", () => {
     await bootTab();
     const row = screen.getAllByTestId("priv-claim").find((e) => e.textContent!.includes(PRIVATE_MARKER))!;
     expect(row.getAttribute("data-kind")).toBe("private");
-    expect(within(row).getByTestId("priv-marker").textContent).toBe("Private: only me");
+    await waitFor(() => expect(within(row).getByTestId("priv-marker").textContent).toBe("Private: only me"));
   });
   it("opening a private source from here shows the marker on the one-source screen, opened from 'Only me', with no cite", async () => {
     await bootTab();
@@ -269,13 +269,13 @@ describe("what a private row offers", () => {
     const href = (within(row).getByTestId("priv-open-source") as HTMLAnchorElement).getAttribute("href")!;
     expect(href).toContain(SRC_PRIVATE_A);
     act(() => navigate(href));
-    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 60000 });
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 150000 });
     expect(T("source-private-marker").textContent).toBe("Private: only me");
     expect(T("head-opened").textContent).toBe("Only me");
     expect(T("head-kind").textContent).toMatch(/private/);
     expect(Q("cite-section")).toBeNull();
     expect((T("item-add") as HTMLButtonElement).disabled).toBe(true);
-    expect(document.title).toBe("Library - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Library - Research workbench"));
     expect(document.title).not.toMatch(/PRIVATE|inbox/);
   });
 });
@@ -306,7 +306,7 @@ describe("nothing private is offered to save (V6 landing fix 2, integration revi
     expect(Q("save-buttons"), "no Save buttons while the reader is still loading").toBeNull();
     expect(savedAsked()).toEqual([]);
     await act(async () => { release(); await gate; });
-    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 60000 });
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 150000 });
     expect(T("source-private-marker").textContent).toBe("Private: only me");
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(Q("save-buttons"), "no Save buttons on the owner's private source").toBeNull();
@@ -314,7 +314,7 @@ describe("nothing private is offered to save (V6 landing fix 2, integration revi
   });
   it("a shared source (the control): the Save buttons appear once the reader has answered", async () => {
     await boot(`/library?source=${SRC(1)}`);
-    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 60000 });
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 150000 });
     await waitFor(() => expect(Q("save-buttons")).not.toBeNull());
   });
 });
@@ -363,12 +363,12 @@ describe("the fake follows the real routes (the tester's drift list)", () => {
 });
 
 describe("moved email and podcast sources: searched inside the private view", () => {
-  const listDone = () => waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+  const listDone = () => waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
   const search = async (words: string, kind?: string) => {
     fireEvent.change(T("priv-src-q"), { target: { value: words } });
     if (kind) fireEvent.click(T("priv-src-kind-" + kind));
     fireEvent.click(T("priv-src-go"));
-    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
   };
   it("a one-character query cannot be sent (no search request is made; the list is not a search)", async () => {
     await bootTab();
@@ -386,7 +386,7 @@ describe("moved email and podcast sources: searched inside the private view", ()
     const ids = rows.map((r) => r.getAttribute("data-id")!);
     expect(new Set(ids).size).toBe(ids.length); // each source once
     expect(T("priv-src-cap").textContent).toMatch(/best matches/);
-    expect(rows.every((r) => within(r).getByTestId("priv-marker").textContent === "Private: only me")).toBe(true);
+    await waitFor(() => expect(rows.every((r) => within(r).getByTestId("priv-marker").textContent === "Private: only me")).toBe(true));
     await search("invoice total", "email");
     const two = screen.getAllByTestId("priv-src");
     expect(two.length).toBe(5);
@@ -395,9 +395,9 @@ describe("moved email and podcast sources: searched inside the private view", ()
     await search("mail 3 quarterly", "email");
     const mail = screen.getAllByTestId("priv-src");
     expect(mail.length).toBe(1);
-    expect(within(mail[0]).getAllByTestId("priv-snippet").length).toBe(2);
+    await waitFor(() => expect(within(mail[0]).getAllByTestId("priv-snippet").length).toBe(2));
     await search("talks about", "podcast");
-    expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "podcast")).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "podcast")).toBe(true));
     const asked = privReads().filter((r) => /private\/sources\?/.test(r.url)).map((r) => r.url);
     expect(asked.every((u) => /mode=text/.test(u) && /limit=50/.test(u))).toBe(true); // text search only: no embedding, no model
     expect(asked.some((u) => /semantic/.test(u))).toBe(false);
@@ -410,9 +410,9 @@ describe("moved email and podcast sources: searched inside the private view", ()
     await bootTab();
     await search("courier");
     const row = screen.getAllByTestId("priv-src").find((r) => r.getAttribute("data-id") === SRC_PRIVATE_A)!;
-    expect(within(row).getByTestId("priv-snippet").querySelector("mark")!.textContent!.toLowerCase()).toBe("courier");
+    await waitFor(() => expect(within(row).getByTestId("priv-snippet").querySelector("mark")!.textContent!.toLowerCase()).toBe("courier"));
     act(() => navigate((within(row).getByTestId("priv-open-source") as HTMLAnchorElement).getAttribute("href")!));
-    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 60000 });
+    await waitFor(() => expect(T("source").getAttribute("data-ready")).toBe("true"), { timeout: 150000 });
     expect(T("reader").textContent).toContain("PRIVATE-NOTE-BODY");
   });
   it("a failed or unavailable search says so and is never shown as 'nothing matches'", async () => {
@@ -428,7 +428,7 @@ describe("moved email and podcast sources: searched inside the private view", ()
 });
 
 describe("moved sources: the list (rw-private-sources-list), page by page, newest first, no search needed", () => {
-  const listDone = () => waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+  const listDone = () => waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
   const rowIds = () => screen.queryAllByTestId("priv-src").map((e) => e.getAttribute("data-id")!);
   const listReads = () => privReads().filter((r) => /private\/sources\/list/.test(r.url));
   const more = () => Q("priv-src-more") as HTMLButtonElement | null;
@@ -438,45 +438,45 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
   };
   it("alice's 120 sources: the first page shows with the tab, with no search typed; Load more walks the cursor to its end; each source once, newest first", async () => {
     await plant("alice", 120, { tie: 7 }); // seven rows per created_at: a page boundary falls inside a tie
-    expect(rowIds().length).toBe(LIST_PAGE);
-    expect(listReads().length).toBe(1);
-    expect(listReads()[0].url).toMatch(/limit=50/);
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
+    await waitFor(() => expect(listReads().length).toBe(1));
+    await waitFor(() => expect(listReads()[0].url).toMatch(/limit=50/));
     expect(listReads()[0].url).not.toMatch(/before=/);
     expect(privReads().filter((r) => /private\/sources\?/.test(r.url)).length).toBe(0); // no search was needed
     expect(more()!.disabled).toBe(false);
     fireEvent.click(more()!);
-    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 60000 });
-    expect(listReads().length).toBe(2);
-    expect(listReads()[1].url).toMatch(/before=[A-Za-z0-9_-]{20,}/);
+    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 150000 });
+    await waitFor(() => expect(listReads().length).toBe(2));
+    await waitFor(() => expect(listReads()[1].url).toMatch(/before=[A-Za-z0-9_-]{20,}/));
     fireEvent.click(more()!);
-    await waitFor(() => expect(rowIds().length).toBe(120), { timeout: 60000 });
+    await waitFor(() => expect(rowIds().length).toBe(120), { timeout: 150000 });
     await waitFor(() => expect(more()).toBeNull()); // a short last page: next is null, so there is nothing more to ask for
     const ids = rowIds();
     expect(new Set(ids).size).toBe(120);
     expect([...ids].sort()).toEqual([...priv.ownerRows("alice").sources].sort());
     const created = screen.getAllByTestId("priv-src").map((r) => r.textContent!.match(/\d{4}-\d\d-\d\d/)?.[0] ?? "");
     expect([...created].sort().reverse()).toEqual(created); // newest first (by day; the server's order is the exact one)
-    expect(listReads().length).toBe(3);
+    await waitFor(() => expect(listReads().length).toBe(3));
     expect(Q("priv-src-partial")).toBeNull();
   });
   it("a list that is an exact multiple of the page ends on an empty last page: Load more is gone, nothing is repeated", async () => {
     await plant("alice", 2 * LIST_PAGE); // the fake's own sources are dropped first: exactly 100
-    expect(rowIds().length).toBe(LIST_PAGE);
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
     fireEvent.click(more()!);
-    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 60000 });
+    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 150000 });
     expect(more()).not.toBeNull(); // the server cannot know yet: a full page carries a cursor
     fireEvent.click(more()!);
-    await waitFor(() => expect(more()).toBeNull(), { timeout: 60000 });
-    expect(rowIds().length).toBe(2 * LIST_PAGE);
+    await waitFor(() => expect(more()).toBeNull(), { timeout: 150000 });
+    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE));
     expect(new Set(rowIds()).size).toBe(2 * LIST_PAGE);
   });
   it("shows a row with its marker, kind, day, title (opened in the one-source screen) and a snippet; offers nothing to cite or share", async () => {
     await bootTab();
     await listDone();
     const row = screen.getAllByTestId("priv-src")[0];
-    expect(within(row).getByTestId("priv-marker").textContent).toBe("Private: only me");
-    expect((within(row).getByTestId("priv-open-source") as HTMLAnchorElement).getAttribute("href")).toMatch(/^\/library\?source=[^&]+&from=private$/);
-    expect(within(row).getByTestId("priv-snippet").textContent!.length).toBeGreaterThan(3);
+    await waitFor(() => expect(within(row).getByTestId("priv-marker").textContent).toBe("Private: only me"));
+    await waitFor(() => expect((within(row).getByTestId("priv-open-source") as HTMLAnchorElement).getAttribute("href")).toMatch(/^\/library\?source=[^&]+&from=private$/));
+    await waitFor(() => expect(within(row).getByTestId("priv-snippet").textContent!.length).toBeGreaterThan(3));
     expect(within(row).queryByRole("button")).toBeNull();
   });
   it("the page shows no count of the sources it has not loaded (no number of sources, no total, no 'more')", async () => {
@@ -489,12 +489,12 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
   it("the kind filter reloads the list from its first page, asks the server for that kind and shows only it", async () => {
     await plant("alice", 120);
     fireEvent.click(T("priv-src-kind-email"));
-    await waitFor(() => expect(listReads().some((r) => /kind=email/.test(r.url) && !/before=/.test(r.url))).toBe(true), { timeout: 60000 });
+    await waitFor(() => expect(listReads().some((r) => /kind=email/.test(r.url) && !/before=/.test(r.url))).toBe(true), { timeout: 150000 });
     await listDone();
-    expect(rowIds().length).toBe(LIST_PAGE);
-    expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "email")).toBe(true);
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
+    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "email")).toBe(true));
     fireEvent.click(T("priv-src-kind-podcast"));
-    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "podcast")).toBe(true), { timeout: 60000 });
+    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((r) => r.getAttribute("data-kind") === "podcast")).toBe(true), { timeout: 150000 });
   });
   it("the search box still works: it replaces the list with the matches, and Back to my list returns to the list", async () => {
     await bootTab();
@@ -503,10 +503,10 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
     fireEvent.change(T("priv-src-q"), { target: { value: "courier" } });
     fireEvent.click(T("priv-src-go"));
     await waitFor(() => expect(Q("priv-src-clear")).not.toBeNull());
-    await waitFor(() => expect(rowIds()).toEqual([SRC_PRIVATE_A]), { timeout: 60000 });
+    await waitFor(() => expect(rowIds()).toEqual([SRC_PRIVATE_A]), { timeout: 150000 });
     expect(Q("priv-src-more")).toBeNull();
     fireEvent.click(T("priv-src-clear"));
-    await waitFor(() => expect(rowIds()).toEqual(listIds), { timeout: 60000 });
+    await waitFor(() => expect(rowIds()).toEqual(listIds), { timeout: 150000 });
   });
   it("a person with none, and a non-owner, read the same plain 'Nothing here.' with nothing else (no count, no error, no load-more)", async () => {
     await bootTab("admin");
@@ -525,7 +525,7 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
   it("bob sees his own one source and none of alice's", async () => {
     await bootTab("bob");
     await listDone();
-    expect(rowIds()).toEqual(priv.ownerRows("bob").sources);
+    await waitFor(() => expect(rowIds()).toEqual(priv.ownerRows("bob").sources));
     expect(pageText()).not.toContain(PRIV_MARK);
   });
   it("a failed first read says so and offers a retry (never 'Nothing here.'); a failed Load more keeps the rows and offers its own retry", async () => {
@@ -535,27 +535,27 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
     cleanup(); clearRequestLog(); seen = [];
     override = (url) => (fail && /private\/sources\/list/.test(url) ? j(500, { error: "x" }) : null);
     render(<App />);
-    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("failed"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("failed"), { timeout: 150000 });
     expect(T("priv-src-failed").textContent).toMatch(/could not be read/);
     expect(Q("priv-src-empty")).toBeNull();
     fail = false;
     fireEvent.click(within(T("priv-src-failed")).getByRole("button"));
     await listDone();
-    expect(rowIds().length).toBe(LIST_PAGE);
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
     fail = true;
     fireEvent.click(more()!);
-    await waitFor(() => expect(Q("priv-src-more-failed")).not.toBeNull(), { timeout: 60000 });
-    expect(rowIds().length).toBe(LIST_PAGE);
+    await waitFor(() => expect(Q("priv-src-more-failed")).not.toBeNull(), { timeout: 150000 });
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
     fail = false;
     fireEvent.click(within(T("priv-src-more-failed")).getByRole("button"));
-    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 60000 });
+    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 150000 });
   });
   it("a 200 that is not the route's shape is a failed read, not an empty list; a missing cursor is said, not taken for the end", async () => {
     await boot("/library/private");
     cleanup(); clearRequestLog(); seen = [];
     override = (url) => (/private\/sources\/list/.test(url) ? j(200, { private: true, nope: [] }) : null);
     render(<App />);
-    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("failed"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("failed"), { timeout: 150000 });
     override = (url) => (/private\/sources\/list/.test(url) ? j(200, { private: true, sources: [{ id: MSRC_ID(1), title: "t", kind: "email", created_at: "2026-01-01T00:00:00.000Z", snippet: "s" }] }) : null);
     fireEvent.click(within(T("priv-src-failed")).getByRole("button"));
     await listDone();
@@ -572,44 +572,44 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
       return j(200, { private: true, sources: [], next: b });
     };
     fireEvent.click(more()!);
-    await waitFor(() => expect(Q("priv-src-partial")).not.toBeNull(), { timeout: 60000 });
+    await waitFor(() => expect(Q("priv-src-partial")).not.toBeNull(), { timeout: 150000 });
     expect(more()).toBeNull();
   });
   it("when another person arrives with no reload, the first person's list is gone and a late answer is dropped", async () => {
     await bootTab("alice");
     await listDone();
-    expect(pageText()).toContain(PRIV_MARK);
+    await waitFor(() => expect(pageText()).toContain(PRIV_MARK));
     who = "bob";
     act(() => resetState());
-    await waitFor(() => expect(pageText()).not.toContain(PRIV_MARK), { timeout: 60000 });
-    await waitFor(() => expect(rowIds().every((id) => priv.ownerRows("bob").sources.includes(id))).toBe(true), { timeout: 60000 });
+    await waitFor(() => expect(pageText()).not.toContain(PRIV_MARK), { timeout: 150000 });
+    await waitFor(() => expect(rowIds().every((id) => priv.ownerRows("bob").sources.includes(id))).toBe(true), { timeout: 150000 });
     expect(pageText()).not.toContain(PRIV_MARK);
   });
   it("nothing of the list is kept in the browser, put in the title or the address; every list read asks for no-store; no request names a person", async () => {
     await plant("alice", 120);
     fireEvent.click(more()!);
-    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 60000 });
-    expect(listReads().every((r) => r.cache === "no-store" && r.method === "GET")).toBe(true);
-    expect(listReads().every((r) => !/[?&](sub|owner|user|subject|actor|as)=/i.test(r.url))).toBe(true);
+    await waitFor(() => expect(rowIds().length).toBe(2 * LIST_PAGE), { timeout: 150000 });
+    await waitFor(() => expect(listReads().every((r) => r.cache === "no-store" && r.method === "GET")).toBe(true));
+    await waitFor(() => expect(listReads().every((r) => !/[?&](sub|owner|user|subject|actor|as)=/i.test(r.url))).toBe(true));
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
-    expect(document.title).toBe("Library - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Library - Research workbench"));
     expect(window.location.search).toBe("");
     expect(document.querySelector("main select, main datalist")).toBeNull();
   });
   it("B1: while another kind loads, the rows of the old kind are gone at once (never shown under the new kind)", async () => {
     await plant("alice", 120);
-    expect(rowIds().length).toBe(LIST_PAGE);
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
     let release: (r: Response) => void = () => {};
     let held = "";
     override = (url) => (/private\/sources\/list\?.*kind=email/.test(url) ? new Promise<Response>((res) => { release = res; held = url; }) : null);
     fireEvent.click(T("priv-src-kind-email"));
-    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("loading"), { timeout: 60000 });
+    await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("loading"), { timeout: 150000 });
     expect(rowIds().length).toBe(0);
     override = null;
     const r = priv.handle("alice", "GET", held)!;
     release(j(r.status, r.body, r.headers));
     await listDone();
-    expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true));
   });
   it("B3: when sign-in is on and the caller is not signed in, the list says to sign in (and not 'Nothing here.')", async () => {
     await boot("/library/private");
@@ -626,15 +626,15 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
     let held = "";
     override = (url) => (/private\/sources\/list\?.*before=/.test(url) && !/kind=/.test(url) ? new Promise<Response>((res) => { release = res; held = url; }) : null);
     fireEvent.click(more()!);
-    await waitFor(() => expect(held).not.toBe(""), { timeout: 60000 });
+    await waitFor(() => expect(held).not.toBe(""), { timeout: 150000 });
     fireEvent.click(T("priv-src-kind-email"));
-    await waitFor(() => expect(listReads().some((r) => /kind=email/.test(r.url))).toBe(true), { timeout: 60000 });
+    await waitFor(() => expect(listReads().some((r) => /kind=email/.test(r.url))).toBe(true), { timeout: 150000 });
     await listDone();
     const r = priv.handle("alice", "GET", held)!; // the older answer, of the old kind (every kind), now arrives
     release(j(r.status, r.body, r.headers));
     await new Promise((res) => setTimeout(res, 300));
-    expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true);
-    expect(rowIds().length).toBe(LIST_PAGE);
+    await waitFor(() => expect(screen.getAllByTestId("priv-src").every((x) => x.getAttribute("data-kind") === "email")).toBe(true));
+    await waitFor(() => expect(rowIds().length).toBe(LIST_PAGE));
   });
   it("the fake keeps the real route's rules: kind=all includes other, limit 1-4 digits else 400, a limit above 200 is clamped, a bad cursor is the first page, a non-owner is the empty page", () => {
     priv.reset();
@@ -658,11 +658,11 @@ describe("moved sources: the list (rw-private-sources-list), page by page, newes
 describe("two identities, and a non-owner admin: nothing of the owner's, no count, no clue", () => {
   it("bob sees his own three claims and none of alice's, in the list, in the page text and in the answers he got", async () => {
     await bootTab("bob");
-    expect(claimIds().length).toBe(3);
-    expect(pageText()).toContain(BOB_MARK);
+    await waitFor(() => expect(claimIds().length).toBe(3));
+    await waitFor(() => expect(pageText()).toContain(BOB_MARK));
     expect(pageText()).not.toContain(PRIV_MARK);
     expect(pageText()).not.toContain(PRIVATE_MARKER);
-    expect(claimIds().every((id) => priv.ownerRows("bob").claims.includes(id))).toBe(true);
+    await waitFor(() => expect(claimIds().every((id) => priv.ownerRows("bob").claims.includes(id))).toBe(true));
   });
   it("a non-owner admin sees the one plain 'Nothing here.' an owner with nothing sees: no count, no total, no badge, no error", async () => {
     await bootTab("admin");
@@ -696,7 +696,7 @@ describe("two identities, and a non-owner admin: nothing of the owner's, no coun
   });
   it("no request names a person: no sub, owner or user parameter, no body, only GETs of /private/", async () => {
     await bootTab();
-    expect(privReads().length).toBeGreaterThan(0);
+    await waitFor(() => expect(privReads().length).toBeGreaterThan(0));
     for (const r of privReads()) {
       expect(r.method).toBe("GET");
       expect(r.url).not.toMatch(/[?&](sub|owner|user|subject|actor|as)=/i);
@@ -706,11 +706,11 @@ describe("two identities, and a non-owner admin: nothing of the owner's, no coun
   });
   it("when another person arrives with no reload, nothing of the first person's rows is left and a late answer is dropped", async () => {
     await bootTab("alice");
-    expect(pageText()).toContain(PRIV_MARK);
+    await waitFor(() => expect(pageText()).toContain(PRIV_MARK));
     who = "bob";
     act(() => resetState()); // the shell does exactly this when another person is signed in
-    await waitFor(() => expect(pageText()).not.toContain(PRIV_MARK), { timeout: 60000 });
-    await waitFor(() => expect(Q("priv-claims") === null || T("priv-claims").getAttribute("data-state") === "ok").toBe(true), { timeout: 60000 });
+    await waitFor(() => expect(pageText()).not.toContain(PRIV_MARK), { timeout: 150000 });
+    await waitFor(() => expect(Q("priv-claims") === null || T("priv-claims").getAttribute("data-state") === "ok").toBe(true), { timeout: 150000 });
     await waitFor(() => expect(claimIds().every((id) => priv.ownerRows("bob").claims.includes(id))).toBe(true));
     expect(pageText()).not.toContain(PRIV_MARK);
   });
@@ -731,13 +731,13 @@ describe("nothing private is kept in the browser", () => {
     fireEvent.change(T("priv-src-q"), { target: { value: "courier" } });
     fireEvent.click(T("priv-src-go"));
     await waitFor(() => expect(T("priv-sources").getAttribute("data-state")).toBe("ok"));
-    expect(privReads().every((r) => r.cache === "no-store")).toBe(true);
+    await waitFor(() => expect(privReads().every((r) => r.cache === "no-store")).toBe(true));
     const probe = priv.handle("alice", "GET", "/workbench/contract/private/claims?limit=1")!;
     expect(probe.headers!["cache-control"]).toBe("no-store, private");
     const stored = [...Array(localStorage.length).keys()].map((i) => localStorage.key(i)! + "=" + localStorage.getItem(localStorage.key(i)!)).concat(
       [...Array(sessionStorage.length).keys()].map((i) => sessionStorage.key(i)! + "=" + sessionStorage.getItem(sessionStorage.key(i)!)));
     expect(stored.join("\n")).not.toMatch(/PRIV-|PRIVATE-|courier/);
-    expect(document.title).toBe("Library - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Library - Research workbench"));
     expect(window.location.search).toBe("");
   });
   it("the tab's own code stores nothing and puts nothing in the title (a source guard)", async () => {
@@ -750,7 +750,7 @@ describe("nothing private is kept in the browser", () => {
 });
 
 describe("Research: my private research jobs", () => {
-  const jobsDone = () => waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("ok"), { timeout: 60000 });
+  const jobsDone = () => waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("ok"), { timeout: 150000 });
   const jobIds = () => screen.queryAllByTestId("pj-job").map((e) => e.getAttribute("data-id")!);
   const bootResearch = async (as: Person = "alice") => { await boot("/research", as); await jobsDone(); };
   it("alice sees every seeded job across pages, each once, with the question she asked", async () => {
@@ -762,8 +762,8 @@ describe("Research: my private research jobs", () => {
     expect(new Set(got).size).toBe(got.length);
     expect([...got].sort()).toEqual([...want].sort());
     expect(seen.filter((r) => /private\/jobs\?/.test(r.url)).length).toBe(Math.ceil(want.length / PAGE));
-    expect(screen.getAllByTestId("pj-query")[0].textContent).toMatch(/PRIV-ALICE job/);
-    expect(screen.getAllByTestId("pj-marker").length).toBe(want.length);
+    await waitFor(() => expect(screen.getAllByTestId("pj-query")[0].textContent).toMatch(/PRIV-ALICE job/));
+    await waitFor(() => expect(screen.getAllByTestId("pj-marker").length).toBe(want.length));
     for (const r of privReads()) { // no request names a person: only GETs, no subject, owner or user parameter
       expect(r.method).toBe("GET");
       expect(r.url).not.toMatch(/[?&](sub|owner|user|subject|actor|as)=/i);
@@ -777,15 +777,15 @@ describe("Research: my private research jobs", () => {
     fireEvent.click(within(row).getByTestId("pj-toggle"));
     await waitFor(() => expect(within(row).getByTestId("pj-text")).toBeTruthy());
     await waitFor(() => expect(within(row).getByTestId("pj-error").textContent).toMatch(/PRIV-ALICE error text 9/));
-    expect(within(row).getByTestId("pj-result").textContent).toMatch(/PRIV-ALICE result text 9/);
-    expect(within(row).getByTestId("pj-progress").textContent).toMatch(/synthesis/);
+    await waitFor(() => expect(within(row).getByTestId("pj-result").textContent).toMatch(/PRIV-ALICE result text 9/));
+    await waitFor(() => expect(within(row).getByTestId("pj-progress").textContent).toMatch(/synthesis/));
     fireEvent.click(within(row).getByTestId("pj-toggle"));
     expect(within(row).queryByTestId("pj-text")).toBeNull();
-    expect(privReads().every((r) => r.cache === "no-store")).toBe(true);
+    await waitFor(() => expect(privReads().every((r) => r.cache === "no-store")).toBe(true));
   });
   it("bob sees his own three jobs only; a non-owner admin sees the plain 'Nothing here.' with no count", async () => {
     await bootResearch("bob");
-    expect(jobIds().length).toBe(3);
+    await waitFor(() => expect(jobIds().length).toBe(3));
     expect(pageText()).not.toContain(PRIV_MARK);
     await bootResearch("admin");
     expect(jobIds().length).toBe(0);
@@ -814,7 +814,7 @@ describe("Research: my private research jobs", () => {
     await boot("/research");
     override = (url) => (/private\/jobs\?/.test(url) ? j(500, { error: "down" }) : null);
     cleanup(); clearRequestLog(); seen = []; render(<App />);
-    await waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("failed"), { timeout: 60000 });
+    await waitFor(() => expect(T("private-jobs").getAttribute("data-state")).toBe("failed"), { timeout: 150000 });
     expect(T("pj-failed").textContent).toMatch(/could not be read/);
     expect(Q("pj-empty")).toBeNull();
   });

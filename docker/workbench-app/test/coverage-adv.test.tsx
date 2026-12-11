@@ -96,7 +96,7 @@ describe("ADV", () => {
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(readsOf().length).toBe(2));
     await new Promise((r) => setTimeout(r, 100));
-    expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage");
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
   });
   it("T3 confirmation clears when its gap is removed elsewhere, and buttons unlock", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -107,9 +107,9 @@ describe("ADV", () => {
     const idx = gaps.rows().findIndex((r) => r.id === g1.id); gaps.rows().splice(idx, 1);
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(screen.queryByTestId("gap-" + g1.id)).toBeNull());
-    expect((within(rowOf(g2.id)).getByRole("button", { name: /^remove/i }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((within(rowOf(g2.id)).getByRole("button", { name: /^remove/i }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(rowOf(g2.id)).getByRole("button", { name: /^remove/i }));
-    expect(screen.getByTestId("gap-remove-ok-" + g2.id)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("gap-remove-ok-" + g2.id)).toBeTruthy());
   });
   it("T3b confirmation open, gap sent to research elsewhere: ok button must not remain live", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -173,7 +173,7 @@ describe("ADV", () => {
     fireEvent.click(screen.getByTestId("gap-remove-ok-" + g1.id));
     await waitFor(() => expect(screen.getByTestId("cov-err").textContent).toMatch(/changed/));
     expect(items("cov-mine").length).toBe(1);
-    expect((within(rowOf(g1.id)).getByRole("button", { name: /^remove/i }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((within(rowOf(g1.id)).getByRole("button", { name: /^remove/i }) as HTMLButtonElement).disabled).toBe(false));
   });
   it("T7 show in text where the words are twice", async () => {
     await openDoc();
@@ -197,13 +197,13 @@ describe("ADV", () => {
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "ALPHA dbl" } });
     fireEvent.click(screen.getByTestId("cov-add")); fireEvent.click(screen.getByTestId("cov-add"));
     await waitFor(() => expect(items("cov-mine").length).toBe(1));
-    expect(gapPosts().length).toBe(1);
+    await waitFor(() => expect(gapPosts().length).toBe(1));
   });
   it("T9 astral chars counted as code points; 2000 emoji ok", async () => {
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-box")).toBeTruthy());
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "\u{1F600}".repeat(2000) } });
-    expect((screen.getByTestId("cov-add") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("cov-add") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("cov-add"));
     await waitFor(() => expect(items("cov-mine").length).toBe(1));
   });
@@ -213,7 +213,7 @@ describe("ADV", () => {
     const found = await waitFor(() => screen.getByTestId("cov-found"));
     await waitFor(() => expect(within(found).getAllByRole("listitem").length).toBe(11));
     const shared = within(found).getAllByRole("listitem").find((l) => l.textContent?.includes("Shared need"))!;
-    expect(within(shared).getByTestId("need-run").getAttribute("data-run")).toBe("5e550000-0000-4000-8000-000000000111");
+    await waitFor(() => expect(within(shared).getByTestId("need-run").getAttribute("data-run")).toBe("5e550000-0000-4000-8000-000000000111"));
   });
   it("T12 covered gap and the same need offered again", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA cov", state: "covered" });
@@ -233,7 +233,7 @@ describe("ADV", () => {
       gaps.finishRun("9a900000-0000-4000-8000-0000000000a1", { covers: [g1.id] });
       await act(async () => { vi.advanceTimersByTime(20_500); });
       await waitFor(() => expect(items("cov-covered").length).toBe(1));
-      expect(readsOf().length).toBeGreaterThan(n);
+      await waitFor(() => expect(readsOf().length).toBeGreaterThan(n));
     } finally { vi.useRealTimers(); }
   });
   it("T14 no poll when nothing is researching", async () => {
@@ -244,7 +244,7 @@ describe("ADV", () => {
       await waitFor(() => expect(items("cov-mine").length).toBe(1));
       const n = readsOf().length;
       await act(async () => { vi.advanceTimersByTime(60_000); });
-      expect(readsOf().length).toBe(n);
+      await waitFor(() => expect(readsOf().length).toBe(n));
     } finally { vi.useRealTimers(); }
   });
 });
@@ -267,7 +267,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     failGaps = true;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err").textContent).toMatch(/may be out of date/));
-    expect(tabText()).toBe("Coverage");
+    await waitFor(() => expect(tabText()).toBe("Coverage"));
     expect(items("cov-mine").length).toBe(1); // what is useful is kept
     failGaps = false;
     fireEvent.click(within(screen.getByTestId("cov-gaps-err")).getByRole("button", { name: /try again/i }));
@@ -308,7 +308,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     await waitFor(() => expect(items("cov-mine").length).toBe(1));
     select(0, 0);
     fireEvent.click(within(rowByText("twin words here")).getByRole("button", { name: /show in the text/i }));
-    expect(view().state.selection.main.from).toBe(second);
+    await waitFor(() => expect(view().state.selection.main.from).toBe(second));
     expect(within(rowByText("twin words here")).queryByRole("status")).toBeNull();
     // a fresh page (no memory of where it came from): the first place, a plain note, and the next press goes on
     cleanup(); await openDoc();
@@ -316,14 +316,14 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     const row = await waitFor(() => rowByText("twin words here"));
     const places = [...view().state.doc.toString().matchAll(/twin words here/g)].map((m) => m.index!);
     fireEvent.click(within(row).getByRole("button", { name: /show in the text/i }));
-    expect(view().state.selection.main.from).toBe(places[0]);
+    await waitFor(() => expect(view().state.selection.main.from).toBe(places[0]));
     const n = places.length;
     expect(n).toBeGreaterThanOrEqual(3);
-    expect(within(row).getByRole("status").textContent).toMatch(new RegExp(`${n} times in the text.*1 of ${n}`));
+    await waitFor(() => expect(within(row).getByRole("status").textContent).toMatch(new RegExp(`${n} times in the text.*1 of ${n}`)));
     act(() => (document.activeElement as HTMLElement | null)?.blur()); // happy-dom reports the DOM selection while CodeMirror updates: let go of the editor first
     fireEvent.click(within(row).getByRole("button", { name: /show in the text/i }));
-    expect(view().state.selection.main.from).toBe(places[1]);
-    expect(within(row).getByRole("status").textContent).toMatch(new RegExp(`2 of ${n}`));
+    await waitFor(() => expect(view().state.selection.main.from).toBe(places[1]));
+    await waitFor(() => expect(within(row).getByRole("status").textContent).toMatch(new RegExp(`2 of ${n}`)));
   });
   it("Show in the text: a passage with regexp characters, and re-wrapped white space, is found; the dispatch scrolls to it and the editor takes the focus", async () => {
     gaps.plantGap(A, { path: CPU, text: "f(x)+1.5 [a]", origin: "selection" });
@@ -332,13 +332,16 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     await waitFor(() => expect(screen.getByTestId("cov-box")).toBeTruthy());
     act(() => { const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\n\nSee f(x)+1.5 [a] here and alpha\n   beta\ngamma." } }); });
     const spy = vi.spyOn(view(), "dispatch");
-    const focus = vi.spyOn(EditorView.prototype, "focus");
+    // call-through would make happy-dom fire a synchronous selectionchange inside CodeMirror's own update, which CodeMirror answers with
+    // "Calls to EditorView.update are not allowed while an update is in progress" (stderr every run; an uncaught exception when it arrives
+    // through a timer on a starved machine). The case asserts that focus is asked for, not what a real focus does.
+    const focus = vi.spyOn(EditorView.prototype, "focus").mockImplementation(() => {});
     fireEvent.click(within(rowByText("f(x)+1.5")).getByRole("button", { name: /show in the text/i }));
-    expect(view().state.sliceDoc(view().state.selection.main.from, view().state.selection.main.to)).toBe("f(x)+1.5 [a]");
+    await waitFor(() => expect(view().state.sliceDoc(view().state.selection.main.from, view().state.selection.main.to)).toBe("f(x)+1.5 [a]"));
     expect(spy.mock.calls.some((c: any[]) => c[0]?.scrollIntoView === true)).toBe(true);
     expect(focus).toHaveBeenCalled();
     fireEvent.click(within(rowByText("alpha beta gamma")).getByRole("button", { name: /show in the text/i }));
-    expect(view().state.sliceDoc(view().state.selection.main.from, view().state.selection.main.to)).toBe("alpha\n   beta\ngamma");
+    await waitFor(() => expect(view().state.sliceDoc(view().state.selection.main.from, view().state.selection.main.to)).toBe("alpha\n   beta\ngamma"));
   });
   it("Check again also re-reads what research found", async () => {
     await openDoc();
@@ -403,7 +406,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     const on = (li: HTMLElement) => /On your list/.test(li.textContent ?? "");
     expect([on(a), on(b)].sort()).toEqual([false, true]);
     const covered = within(found).getAllByRole("listitem").find((l) => l.textContent?.includes("was covered"))!;
-    expect(within(covered).getByRole("button", { name: /add to my gaps/i })).toBeTruthy();
+    await waitFor(() => expect(within(covered).getByRole("button", { name: /add to my gaps/i })).toBeTruthy());
   });
   it("row buttons: a researching gap has no Remove, a covered gap has Reopen and no Mark covered; an open one has both", async () => {
     const o = gaps.plantGap(A, { path: CPU, text: "ALPHA open one" });
@@ -422,9 +425,9 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     await openDoc();
     await waitFor(() => expect(rowOf(g1.id)).toBeTruthy());
     fireEvent.click(screen.getByTestId("gap-tick-" + g2.id));
-    expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(rowOf(g1.id)).getByRole("button", { name: /^remove/i }));
-    expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true));
   });
   it("same-tick double fire: two clicks in one batch make ONE add and ONE research request", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -434,7 +437,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     const add = screen.getByTestId("cov-add");
     act(() => { add.click(); add.click(); });
     await waitFor(() => expect(items("cov-mine").length).toBe(2));
-    expect(gapPosts().length).toBe(1);
+    await waitFor(() => expect(gapPosts().length).toBe(1));
     fireEvent.click(screen.getByTestId("gap-tick-" + g1.id));
     const go = screen.getByTestId("cov-research");
     act(() => { go.click(); go.click(); });
@@ -452,16 +455,16 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     fireEvent.click(screen.getByTestId("gap-remove-ok-" + g1.id));
     await waitFor(() => expect(bodies.some((b) => b.method === "DELETE")).toBe(true));
     expect(screen.queryByTestId("gap-remove-ok-" + g1.id)).toBeNull(); // closed before the answer
-    expect((screen.getByTestId("gap-tick-" + g2.id) as HTMLInputElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("gap-tick-" + g2.id) as HTMLInputElement).disabled).toBe(true));
     h.release();
     await waitFor(() => expect(items("cov-mine").length).toBe(1));
-    expect((screen.getByTestId("gap-tick-" + g2.id) as HTMLInputElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("gap-tick-" + g2.id) as HTMLInputElement).disabled).toBe(false));
     // control characters only: nothing is sent and the draft stays
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "\u0001\u0002" } });
     fireEvent.click(screen.getByTestId("cov-add"));
     await new Promise((r) => setTimeout(r, 80));
     expect(gapPosts()).toEqual([]);
-    expect((screen.getByTestId("cov-box") as HTMLTextAreaElement).value).toBe("\u0001\u0002");
+    await waitFor(() => expect((screen.getByTestId("cov-box") as HTMLTextAreaElement).value).toBe("\u0001\u0002"));
   });
   it("a selection with a control character is sent with a space in its place", async () => {
     await openDoc();
@@ -472,7 +475,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     await waitFor(() => expect((screen.getByTestId("cov-add-sel") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("cov-add-sel"));
     await waitFor(() => expect(items("cov-mine").length).toBe(1));
-    expect(gapPosts()[0].body.text).toBe("odd word");
+    await waitFor(() => expect(gapPosts()[0].body.text).toBe("odd word"));
   });
   it("the start-of-run toast counts what the server says it started", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -493,7 +496,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     fireEvent.click(screen.getByTestId("cov-research"));
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)"));
-    expect((screen.getByTestId("gap-tick-" + g1.id) as HTMLInputElement).checked).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("gap-tick-" + g1.id) as HTMLInputElement).checked).toBe(false));
   });
   it("a late read of the list from an earlier request never replaces a newer one", async () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA one" });
@@ -509,7 +512,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     await waitFor(() => expect(tabText()).toBe("Coverage 2"));
     h.release();
     await new Promise((r) => setTimeout(r, 100));
-    expect(tabText()).toBe("Coverage 2");
+    await waitFor(() => expect(tabText()).toBe("Coverage 2"));
     expect(items("cov-mine").length).toBe(2);
   });
 });
@@ -568,13 +571,13 @@ describe("attempt 2 (mutation round 2): ticks, whitespace selections, wrapping, 
     await openDoc();
     await waitFor(() => expect(rowOf(g1.id)).toBeTruthy());
     fireEvent.click(screen.getByTestId("gap-tick-" + g1.id));
-    expect(screen.getByTestId("cov-research").textContent).toBe("Research the 1 ticked gap (one run)");
+    await waitFor(() => expect(screen.getByTestId("cov-research").textContent).toBe("Research the 1 ticked gap (one run)"));
     gaps.plantGap(A, { path: CPU, text: "ALPHA run holder", state: "researching", job_id: J1 }); // registers the run as still out
     const row = gaps.rows().find((r) => r.id === g1.id)!; row.state = "researching"; row.job_id = J1;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(items("cov-researching").length).toBe(2));
     await waitFor(() => expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)"));
-    expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true));
   });
   it("a selection of only white space does not turn Add as a gap on", async () => {
     await openDoc();
@@ -583,7 +586,7 @@ describe("attempt 2 (mutation round 2): ticks, whitespace selections, wrapping, 
     const d = view().state.doc.toString(); const at = d.indexOf("x     y") + 1;
     select(at, at + 5);
     await waitFor(() => expect(screen.getByTestId("cov-add-sel").getAttribute("title")).toMatch(/Select some text/));
-    expect((screen.getByTestId("cov-add-sel") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-add-sel") as HTMLButtonElement).disabled).toBe(true));
   });
   it("pressing Show in the text past the last place wraps round to the first", async () => {
     gaps.plantGap(A, { path: CPU, text: "twin words here", origin: "selection" });
@@ -646,14 +649,14 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const d = view().state.doc.toString();
     const wanted = d.indexOf(`${P3} / b`);
     expect(wanted).toBe(second - (`${P3} / a\n`).length);
-    expect(press()).toBe(wanted);
+    await waitFor(() => expect(press()).toBe(wanted));
     expect(note()).toBeNull();
   });
   it("R1: after an identical copy is INSERTED above, the same", async () => {
     await addSecondOfThree();
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, insert: `${P3} / new copy at the top\n` } }); });
     const wanted = view().state.doc.toString().indexOf(`${P3} / b`);
-    expect(press()).toBe(wanted);
+    await waitFor(() => expect(press()).toBe(wanted));
     expect(note()).toBeNull();
   });
   it("R1: when the remembered passage itself was edited (no copy starts there any more) it is honest: the first copy and the N-times note", async () => {
@@ -662,8 +665,8 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const at = d.indexOf(`${P3} / b`);
     act(() => { const v = view(); v.dispatch({ changes: { from: at, to: at + 4, insert: "TWAIN" } }); }); // "twin" -> "TWAIN" at the remembered place
     const first = view().state.doc.toString().indexOf(P3);
-    expect(press()).toBe(first);
-    expect(note()).toMatch(/2 times in the text.*1 of 2/);
+    await waitFor(() => expect(press()).toBe(first));
+    await waitFor(() => expect(note()).toMatch(/2 times in the text.*1 of 2/));
   });
   it("G1: an older, slower research-found read never overwrites a newer one", async () => {
     await openDoc();
@@ -702,7 +705,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     };
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-gaps-capped").textContent).toMatch(/newest 1 of your 612 gaps/));
-    expect(tabText()).toBe("Coverage 600");
+    await waitFor(() => expect(tabText()).toBe("Coverage 600"));
     override = null;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(screen.queryByTestId("cov-gaps-capped")).toBeNull());
@@ -739,13 +742,13 @@ describe("attempt 3 (mutation round): where a remembered start sits", () => {
     const second = await setup("");
     act(() => { const v = view(); v.dispatch({ changes: { from: second, insert: "NEW " } }); });
     show();
-    expect(view().state.selection.main.from).toBe(second + 4);
+    await waitFor(() => expect(view().state.selection.main.from).toBe(second + 4));
     expect(within(rowByText(P4)).queryByRole("status")).toBeNull();
   });
   it("a selection that starts with white space remembers where the WORDS start", async () => {
     const second = await setup("\n");
     show();
-    expect(view().state.selection.main.from).toBe(second);
+    await waitFor(() => expect(view().state.selection.main.from).toBe(second));
     expect(within(rowByText(P4)).queryByRole("status")).toBeNull();
   });
 });

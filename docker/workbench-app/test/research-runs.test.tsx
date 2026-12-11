@@ -86,7 +86,7 @@ const rows = () => screen.queryAllByTestId("run-row").map((r) => r.textContent!)
 const openAt = async (href = "/research") => {
   window.history.pushState({}, "", href);
   render(<App />);
-  await screen.findByTestId("runs-list", undefined, { timeout: 60000 });
+  await screen.findByTestId("runs-list", undefined, { timeout: 150000 });
 };
 const posts = () => requestLog().filter((r) => r.method === "POST");
 
@@ -102,38 +102,38 @@ afterEach(() => cleanup());
 describe("the list: state counts and the three groupings", () => {
   it("lists the person's own runs with the server's counts; the failed one is under Stopped; archived are apart", async () => {
     await openAt();
-    expect(rows().length).toBe(4);
-    expect(screen.getByTestId("count-n-running").textContent).toBe("1");
-    expect(screen.getByTestId("count-n-queued").textContent).toBe("1");
-    expect(screen.getByTestId("count-n-done").textContent).toBe("1");
-    expect(screen.getByTestId("count-n-stopped").textContent).toBe("1");
-    expect(screen.getByTestId("count-n-archived").textContent).toBe("0");
+    await waitFor(() => expect(rows().length).toBe(4));
+    await waitFor(() => expect(screen.getByTestId("count-n-running").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("count-n-queued").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("count-n-done").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("count-n-stopped").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("0"));
     fireEvent.click(screen.getByTestId("count-running"));
-    expect(rows().length).toBe(1);
+    await waitFor(() => expect(rows().length).toBe(1));
     expect(rows()[0]).toMatch(/ALPHA live question/);
-    expect(screen.getByTestId("count-running").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("count-running").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByTestId("count-running"));
-    expect(rows().length).toBe(4);
+    await waitFor(() => expect(rows().length).toBe(4));
   });
   it("group by date, by document and by topic put the same runs under their own headers", async () => {
     await openAt();
     const heads = () => screen.queryAllByTestId("group-header").map((h) => h.textContent!.replace(/\d+$/, "").trim());
-    expect(heads()).toEqual(["Today", "Earlier"]);
+    await waitFor(() => expect(heads()).toEqual(["Today", "Earlier"]));
     fireEvent.click(screen.getByTestId("by-document"));
-    expect(heads()).toEqual(["alpha sensors note", "Not attached to a document"]);
+    await waitFor(() => expect(heads()).toEqual(["alpha sensors note", "Not attached to a document"]));
     fireEvent.click(screen.getByTestId("by-topic"));
-    expect(heads()).toEqual(["power", "sensors", "No topic"]);
-    expect(rows().length).toBe(4);
+    await waitFor(() => expect(heads()).toEqual(["power", "sensors", "No topic"]));
+    await waitFor(() => expect(rows().length).toBe(4));
   });
   it("an empty list says so and offers Start research; a failed read says so and offers a retry", async () => {
     who = "bob"; fake.state.runs = [];
     await openAt();
-    expect(screen.getByTestId("runs-empty").textContent).toMatch(/no research yet/);
+    await waitFor(() => expect(screen.getByTestId("runs-empty").textContent).toMatch(/no research yet/));
     cleanup();
     setFetcher(async (u) => (u.startsWith("/workbench/contract/research/runs") ? new Response("<html>sign in</html>", { status: 200 }) : j({ subject_sub: "u-alice", actor_sub: "u-alice", name: "a" })));
     window.history.pushState({}, "", "/research");
     render(<App />);
-    expect(await screen.findByTestId("runs-failed", undefined, { timeout: 60000 })).toBeTruthy();
+    expect(await screen.findByTestId("runs-failed", undefined, { timeout: 150000 })).toBeTruthy();
   });
   it("fix round 3: Today is the calendar day, whatever the time of day (00:30 and 23:30)", () => {
     const at = (day: number, h: number, m: number) => new Date(2026, 10, day, h, m, 0).getTime();
@@ -178,43 +178,43 @@ describe("the tree and the node details (acceptance 1, live)", () => {
     expect(window.location.search).toBe("?run=" + RUN);
     const nodes = screen.getAllByTestId("tree-node");
     expect(nodes.map((n) => n.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Question.*ALPHA how do the sensors compare/), expect.stringMatching(/Steer or follow-up.*focus on noise/), expect.stringMatching(/Gap pass.*calibration/)]));
-    expect(screen.getByTestId("sources").textContent).toMatch(/Page A/);
-    expect(screen.getByTestId("claims").textContent).toMatch(/A shared claim about sensors/);
-    expect(screen.getByTestId("claim-count").textContent).toBe("1");
+    await waitFor(() => expect(screen.getByTestId("sources").textContent).toMatch(/Page A/));
+    await waitFor(() => expect(screen.getByTestId("claims").textContent).toMatch(/A shared claim about sensors/));
+    await waitFor(() => expect(screen.getByTestId("claim-count").textContent).toBe("1"));
     expect(document.body.textContent).not.toMatch(new RegExp(PRIV + "|k-private"));
     fireEvent.click(nodes.find((n) => /focus on noise/.test(n.textContent!))!);
-    expect(screen.getByTestId("sources").textContent).toMatch(/example\.org\/b/);
-    expect(screen.getByTestId("no-claims")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("sources").textContent).toMatch(/example\.org\/b/));
+    await waitFor(() => expect(screen.getByTestId("no-claims")).toBeTruthy());
   });
   it("a running tree updates by itself: a node added on the server appears with no reload and no navigation", async () => {
     await openAt("/research?run=" + LIVE);
     await screen.findByTestId("run");
     await waitFor(() => expect(streams).toBe(1));
-    expect(screen.getAllByTestId("tree-node").length).toBe(1);
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(1));
     const before = requestLog().filter((r) => r.url.includes("/research/runs/" + LIVE)).length;
     act(() => { fake.grow(LIVE, { kind: "gap", status: "running", query: "ALPHA a new gap pass" }); });
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 60000 });
-    expect(screen.getAllByTestId("tree-node")[1].textContent).toMatch(/Gap pass.*a new gap pass/);
-    expect(requestLog().filter((r) => r.url.includes("/research/runs/" + LIVE)).length).toBeGreaterThan(before);
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 150000 });
+    await waitFor(() => expect(screen.getAllByTestId("tree-node")[1].textContent).toMatch(/Gap pass.*a new gap pass/));
+    await waitFor(() => expect(requestLog().filter((r) => r.url.includes("/research/runs/" + LIVE)).length).toBeGreaterThan(before));
     expect(window.location.search).toBe("?run=" + LIVE);
     act(() => fake.finish(LIVE));
-    await waitFor(() => expect(screen.getByTestId("run-live").textContent).toBe("Finished."), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("run-live").textContent).toBe("Finished."), { timeout: 150000 });
   });
   it("a stream that drops while the run still runs is opened again", async () => {
     dropFirst = true;
     await openAt("/research?run=" + LIVE);
     await waitFor(() => expect(streams).toBe(1));
-    await waitFor(() => expect(streams).toBe(2), { timeout: 60000 });
+    await waitFor(() => expect(streams).toBe(2), { timeout: 150000 });
     act(() => { fake.grow(LIVE, { kind: "gap", status: "running", query: "ALPHA after the reconnect" }); });
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 60000 });
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 150000 });
   });
   it("the Discussion tab is empty and says so", async () => {
     await openAt("/research?run=" + RUN);
     await screen.findByTestId("run");
     fireEvent.click(screen.getByTestId("tab-discussion"));
-    expect(screen.getByTestId("discussion-empty").textContent).toMatch(/Nothing here yet/);
+    await waitFor(() => expect(screen.getByTestId("discussion-empty").textContent).toMatch(/Nothing here yet/));
     fireEvent.click(screen.getByTestId("tab-tree"));
-    expect(screen.getByTestId("tree")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("tree")).toBeTruthy());
   });
 });
 
@@ -225,23 +225,23 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     fireEvent.click(screen.getByTestId("act-steer"));
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA look at idle power" } });
     fireEvent.click(screen.getByTestId("steer-send"));
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 60000 });
-    expect(posts().filter((r) => r.url.endsWith("/steer")).length).toBe(1);
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 150000 });
+    await waitFor(() => expect(posts().filter((r) => r.url.endsWith("/steer")).length).toBe(1));
     const run = fake.find(LIVE);
     expect(run.nodes[1]).toMatchObject({ kind: "steer", status: "queued", query: "ALPHA look at idle power", rooted: "step-7" });
-    expect(screen.getAllByTestId("tree-node")[1].textContent).toMatch(/queued/);
+    await waitFor(() => expect(screen.getAllByTestId("tree-node")[1].textContent).toMatch(/queued/));
     expect(screen.queryByTestId("steer-form")).toBeNull();
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Steered/);
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Steered/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA/);
   });
   it("Add a follow-up is the same route with its own words", async () => {
     await openAt("/research?run=" + LIVE);
     await screen.findByTestId("run");
     fireEvent.click(screen.getByTestId("act-followup"));
-    expect(screen.getByTestId("steer-form").textContent).toMatch(/What else should it look into/);
+    await waitFor(() => expect(screen.getByTestId("steer-form").textContent).toMatch(/What else should it look into/));
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA and what about heat?" } });
     fireEvent.click(screen.getByTestId("steer-send"));
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 60000 });
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 150000 });
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Follow-up added/));
   });
   it("a finished run offers neither Steer nor Stop; Send stays off until there are words", async () => {
@@ -252,7 +252,7 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     await openAt("/research?run=" + LIVE);
     await screen.findByTestId("run");
     fireEvent.click(screen.getByTestId("act-steer"));
-    expect((screen.getByTestId("steer-send") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("steer-send") as HTMLButtonElement).disabled).toBe(true));
   });
   it("a steer the server refuses says so in one sentence and creates no node", async () => {
     await openAt("/research?run=" + LIVE);
@@ -273,7 +273,7 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     fireEvent.click(screen.getByTestId("act-stop"));
     fireEvent.click(screen.getByTestId("stop-ok"));
     await waitFor(() => expect(fake.find(LIVE).status).toBe("cancelled"));
-    await waitFor(() => expect(screen.getByTestId("run-state").textContent).toBe("stopped"), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("run-state").textContent).toBe("stopped"), { timeout: 150000 });
     expect(screen.queryByTestId("act-stop")).toBeNull();
   });
 });
@@ -284,20 +284,20 @@ describe("archive is the person's own view (acceptance 3)", () => {
     const open = await screen.findByTestId("run");
     listDelay = 80;
     fireEvent.click(screen.getByTestId("act-archive"));
-    await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("1"), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("1"), { timeout: 150000 });
     expect(screen.getByTestId("run")).toBe(open); // the list was read again WITHOUT dropping the open run (no flash, no lost draft)
-    expect(rows().some((r) => /compare/.test(r))).toBe(false);
-    expect(screen.getByTestId("count-n-done").textContent).toBe("0");
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Archived/);
+    await waitFor(() => expect(rows().some((r) => /compare/.test(r))).toBe(false));
+    await waitFor(() => expect(screen.getByTestId("count-n-done").textContent).toBe("0"));
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Archived/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|sensors/);
     fireEvent.click(screen.getByTestId("count-archived"));
-    expect(rows().length).toBe(1);
+    await waitFor(() => expect(rows().length).toBe(1));
     // another person's view of the same run is untouched, and so are the run's sources and claims
     expect(fake.find(RUN).archivedBy.has(SUB.bob)).toBe(false);
     expect(fake.handle("GET", "/workbench/contract/research/runs?view=all", undefined, SUB.bob)!.body.runs.length).toBe(1);
     expect(fake.find(RUN).nodes[0].claims.length).toBe(2);
     fireEvent.click(screen.getByTestId("toast-undo"));
-    await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("0"), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("0"), { timeout: 150000 });
     expect(fake.find(RUN).archivedBy.size).toBe(0);
   });
   it("an archived run offers Unarchive", async () => {
@@ -317,9 +317,9 @@ describe("open the report as a document (acceptance 5)", () => {
     fireEvent.click(screen.getByTestId("act-report"));
     await waitFor(() => expect(fake.state.docs.length).toBe(1));
     expect(fake.state.docs[0]).toMatchObject({ owner: SUB.alice, body: REPORT });
-    await waitFor(() => expect(window.location.pathname).toMatch(/^\/documents\//), { timeout: 60000 });
+    await waitFor(() => expect(window.location.pathname).toMatch(/^\/documents\//), { timeout: 150000 });
     expect(window.location.pathname).toBe("/documents/d/" + fake.state.docs[0].id);
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Opened the report/);
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Opened the report/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|sensors/);
   });
   it("a run with no report yet has the button off", async () => {
@@ -333,9 +333,9 @@ describe("two identities (acceptance 4)", () => {
   it("bob sees only his own run: no ALPHA anywhere in the page, the address or any request, and the counts are his", async () => {
     who = "bob";
     await openAt();
-    expect(rows().length).toBe(1);
-    expect(screen.getByTestId("count-n-done").textContent).toBe("1");
-    expect(screen.getByTestId("count-n-running").textContent).toBe("0");
+    await waitFor(() => expect(rows().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("count-n-done").textContent).toBe("1"));
+    await waitFor(() => expect(screen.getByTestId("count-n-running").textContent).toBe("0"));
     for (const g of ["document", "topic", "date"]) { fireEvent.click(screen.getByTestId("by-" + g)); expect(screen.getByTestId("research").textContent).not.toMatch(/ALPHA|sensors|u-alice/); }
     expect(document.body.textContent).not.toMatch(/ALPHA|alpha sensors/);
     expect(requestLog().filter((r) => r.url.includes(RUN) || r.url.includes(LIVE)).map((r) => r.method + " " + r.url)).toEqual([]); // same assertion (no request names either run); a failure now says which
@@ -365,17 +365,17 @@ describe("two identities (acceptance 4)", () => {
     fireEvent.click(screen.getByTestId("act-steer"));
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA draft for the first run" } });
     fireEvent.click(screen.getByTestId("act-stop"));
-    expect(screen.getByTestId("stop-confirm")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("stop-confirm")).toBeTruthy());
     const other = screen.getAllByTestId("run-row").find((r) => /second live question/.test(r.textContent ?? ""))!;
     expect(other).toBeTruthy();
     fireEvent.click(other);
-    await waitFor(() => expect(window.location.search).toContain(OTHER), { timeout: 60000 });
-    await waitFor(() => expect(screen.getByTestId("run").textContent).toMatch(/second live question/), { timeout: 60000 });
+    await waitFor(() => expect(window.location.search).toContain(OTHER), { timeout: 150000 });
+    await waitFor(() => expect(screen.getByTestId("run").textContent).toMatch(/second live question/), { timeout: 150000 });
     expect(screen.queryByTestId("stop-confirm"), "the confirmation did not carry to the next run").toBeNull();
     expect(screen.queryByTestId("steer-form"), "the steer form did not carry").toBeNull();
     expect(document.body.textContent).not.toMatch(/draft for the first run/);
     fireEvent.click(screen.getByTestId("act-steer"));
-    expect((screen.getByTestId("steer-text") as HTMLTextAreaElement).value, "the draft did not carry").toBe("");
+    await waitFor(() => expect((screen.getByTestId("steer-text") as HTMLTextAreaElement).value, "the draft did not carry").toBe(""));
     expect(posts().filter((r) => /cancel/.test(r.url)).length, "nothing was cancelled").toBe(0);
   });
   it("a different person on the page (no reload) drops the list, the open run, the draft, the confirm and the toasts", async () => {
@@ -386,16 +386,16 @@ describe("two identities (acceptance 4)", () => {
     fireEvent.click(screen.getByTestId("act-steer"));
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA my half-written steer" } });
     fireEvent.click(screen.getByTestId("act-stop"));
-    expect(screen.getByTestId("stop-confirm")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("stop-confirm")).toBeTruthy());
     who = "bob";
     act(() => { resetState(); });
     rerender(tree(SUB.bob));
-    await waitFor(() => expect(screen.getByTestId("run-gone")).toBeTruthy(), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("run-gone")).toBeTruthy(), { timeout: 150000 });
     expect(screen.queryByTestId("steer-form")).toBeNull();
     expect(screen.queryByTestId("stop-confirm")).toBeNull();
     expect(document.body.textContent).not.toMatch(/ALPHA|half-written/);
-    expect(rows().length).toBe(1);
-    expect(screen.getByTestId("toasts") ? true : true).toBe(true);
+    await waitFor(() => expect(rows().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("toasts") ? true : true).toBe(true));
   });
   it("a late answer for the previous person does nothing: no toast, no navigation", async () => {
     let release: () => void = () => {};
@@ -421,7 +421,7 @@ describe("two identities (acceptance 4)", () => {
     act(() => { resetState(); });
     rerender(tree(SUB.bob));
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 150)); });
-    expect(screen.getByTestId("toasts").textContent).toBe("");
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toBe(""));
     expect(window.location.pathname).toBe("/research");
   });
 });

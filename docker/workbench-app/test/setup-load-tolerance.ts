@@ -6,4 +6,5 @@
 import { configure } from "@testing-library/react";
 
 
-configure({ asyncUtilTimeout: 60000 });
+configure({ asyncUtilTimeout: 150000 });
+

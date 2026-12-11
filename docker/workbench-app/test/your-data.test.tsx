@@ -44,8 +44,8 @@ describe("what the export includes is said plainly", () => {
     render(ui(alice.sub)); await ready();
     const inc = screen.getByTestId("yourdata-includes").textContent ?? "";
     for (const w of ["documents", "ideas", "private claims", "references", "settings", "saved items", "notification history"]) expect(inc).toContain(w);
-    expect(screen.getByTestId("yourdata-more").textContent).toMatch(/not everything of yours yet/);
-    expect(screen.getByTestId("yourdata-more").textContent).toMatch(/later update/);
+    await waitFor(() => expect(screen.getByTestId("yourdata-more").textContent).toMatch(/not everything of yours yet/));
+    await waitFor(() => expect(screen.getByTestId("yourdata-more").textContent).toMatch(/later update/));
     expect(document.body.textContent).not.toMatch(/Everything that is yours/);
   });
 });
@@ -53,17 +53,17 @@ describe("what the export includes is said plainly", () => {
 describe("making an export: choose what to include and what it is made of", () => {
   it("offers the three scopes and the two formats, asks for the chosen pair, and shows the queued export", async () => {
     render(ui(alice.sub)); await ready();
-    expect(screen.getByTestId("yourdata-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("yourdata-empty")).toBeTruthy());
     const scopes = within(screen.getByTestId("yourdata-scope")).getAllByRole("radio").map((r) => (r as HTMLInputElement).value);
     expect(scopes).toEqual(["all", "private", "shared"]);
-    expect(within(screen.getByTestId("yourdata-format")).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["markdown_json", "csl_json"]);
+    await waitFor(() => expect(within(screen.getByTestId("yourdata-format")).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["markdown_json", "csl_json"]));
     fireEvent.click(within(screen.getByTestId("yourdata-scope")).getByLabelText(/Only what is private/));
     fireEvent.click(within(screen.getByTestId("yourdata-format")).getByLabelText(/References only/));
     fireEvent.click(screen.getByTestId("yourdata-make-btn"));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(seen.filter((r) => r.method === "POST").map((r) => r.body)).toEqual([{ scope: "private", format: "csl_json" }]);
     expect(rows()[0].getAttribute("data-state")).toBe("queued");
-    expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("waiting to start");
+    await waitFor(() => expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("waiting to start"));
     expect(within(rows()[0]).queryByTestId("export-download")).toBeNull(); // nothing to download until it is ready
   });
   it("the body has no user field: whose export it is comes from the server", async () => {
@@ -81,8 +81,8 @@ describe("a notification and a download when it is ready; only the owner's", () 
     render(ui(alice.sub)); await ready();
     fireEvent.click(screen.getByTestId("yourdata-make-btn"));
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(screen.getByTestId("yourdata-waiting")).toBeTruthy();
-    expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(true); // one at a time
+    await waitFor(() => expect(screen.getByTestId("yourdata-waiting")).toBeTruthy());
+    await waitFor(() => expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(true)); // one at a time
     // the poll's setInterval is installed by a passive effect that can lag the row's render on a starved machine: flush it, or the 2.1 s below
     // is advanced over a clock that has no timer yet and the page never asks again
     await act(async () => {});
@@ -98,7 +98,7 @@ describe("a notification and a download when it is ready; only the owner's", () 
     expect(dl.textContent).toMatch(/Download \(\d+ bytes\)/);
     expect(rows()[0].textContent).toMatch(/Kept until .+, then deleted/);
     expect(screen.queryByTestId("yourdata-waiting")).toBeNull();
-    expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(false));
     const polls = seen.length;
     await act(async () => { vi.advanceTimersByTime(10000); });
     expect(seen.length).toBe(polls); // nothing is waiting: the page stops asking
@@ -108,7 +108,7 @@ describe("a notification and a download when it is ready; only the owner's", () 
     fake.advance(); fake.advance(j, { fail: true });
     render(ui(alice.sub)); await ready();
     expect(rows()[0].getAttribute("data-state")).toBe("failed");
-    expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("could not be made");
+    await waitFor(() => expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("could not be made"));
     expect(within(rows()[0]).queryByTestId("export-download")).toBeNull();
   });
   it("the download link is the app's own same-origin /workbench route, the file route of the export, and nothing about the export leaves the page's storage or title", async () => {
@@ -127,7 +127,7 @@ describe("the file expires and is then gone", () => {
     fake.expire(j);
     render(ui(alice.sub)); await ready();
     expect(rows()[0].getAttribute("data-state")).toBe("expired");
-    expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("expired: the file was deleted");
+    await waitFor(() => expect(within(rows()[0]).getByTestId("export-state").textContent).toBe("expired: the file was deleted"));
     expect(within(rows()[0]).queryByTestId("export-download")).toBeNull();
   });
   it("a download of an expired export is the same 404 as a missing one (the fake copies the server)", () => {
@@ -148,7 +148,7 @@ describe("two identities: another person's export is invisible", () => {
     who = "bob";
     render(ui(bob.sub)); await ready();
     expect(rows()).toEqual([]);
-    expect(screen.getByTestId("yourdata-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("yourdata-empty")).toBeTruthy());
     expect(document.body.textContent).not.toContain(j);
     expect(seen.every((r) => r.who === "bob")).toBe(true);
   });
@@ -167,14 +167,14 @@ describe("two identities: another person's export is invisible", () => {
   it("the person changes on the page (no reload): the old person's list, choices and notes are gone with the old tree, and the new person's is read afresh", async () => {
     ask(alice); fake.advance(); fake.advance();
     const view = render(ui(alice.sub)); await ready();
-    expect(rows()).toHaveLength(1);
+    await waitFor(() => expect(rows()).toHaveLength(1));
     fireEvent.click(within(screen.getByTestId("yourdata-scope")).getByLabelText(/Only what is private/));
-    expect((within(screen.getByTestId("yourdata-scope")).getByLabelText(/Only what is private/) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect((within(screen.getByTestId("yourdata-scope")).getByLabelText(/Only what is private/) as HTMLInputElement).checked).toBe(true));
     who = "bob";
     view.rerender(ui(bob.sub));
     await waitFor(() => expect(screen.getByTestId("yourdata-empty")).toBeTruthy());
     expect(rows()).toEqual([]);
-    expect((within(screen.getByTestId("yourdata-scope")).getByLabelText(/All of mine/) as HTMLInputElement).checked).toBe(true); // back to the default
+    await waitFor(() => expect((within(screen.getByTestId("yourdata-scope")).getByLabelText(/All of mine/) as HTMLInputElement).checked).toBe(true)); // back to the default
   });
 });
 
@@ -182,14 +182,14 @@ describe("what goes wrong", () => {
   it("one export at a time: a second ask says so in the app's words and the list shows the one being made", async () => {
     ask(alice);
     render(ui(alice.sub)); await ready();
-    expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(true));
     // another browser asked while this page was open and has not seen it: the server's 409 is a fixed sentence here
     cleanup(); fake.reset(); wire();
     render(ui(alice.sub)); await ready();
     ask(alice); // now the server has one waiting that this page does not know of
     fireEvent.click(screen.getByTestId("yourdata-make-btn"));
     await screen.findByTestId("yourdata-note");
-    expect(screen.getByTestId("yourdata-note").textContent).toMatch(/already being made/);
+    await waitFor(() => expect(screen.getByTestId("yourdata-note").textContent).toMatch(/already being made/));
     expect(document.body.textContent).not.toMatch(/relation|database says/);
   });
   it("a list that cannot be read says so (a fixed sentence) and offers a retry", async () => {
@@ -206,7 +206,7 @@ describe("what goes wrong", () => {
     setFetcher(async (_url, init) => (init?.method === "POST" ? new Response(JSON.stringify({ error: "internal" }), { status: 500 }) : new Response(JSON.stringify({ exports: [], total: 0 }), { status: 200 })));
     fireEvent.click(screen.getByTestId("yourdata-make-btn"));
     await screen.findByTestId("yourdata-note");
-    expect(screen.getByTestId("yourdata-note").textContent).toMatch(/could not be started/);
+    await waitFor(() => expect(screen.getByTestId("yourdata-note").textContent).toMatch(/could not be started/));
     expect(rows()).toEqual([]);
   });
 });

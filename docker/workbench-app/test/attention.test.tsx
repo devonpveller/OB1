@@ -87,7 +87,7 @@ describe("Settings > Attention", () => {
     await open("u-alice");
     const t = screen.getByTestId("attention-notice").textContent ?? "";
     for (const w of ["opens", "minutes", "cites", "searches", "research", "discussion", "saves", "Never kept", "any text", "your own Insights", "no other person", "no model", "12 weeks"]) expect(t).toContain(w);
-    expect(screen.getByTestId("attention-ask")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("attention-ask")).toBeTruthy());
     expect(screen.queryByTestId("attention-controls")).toBeNull();
     // before the yes: the emitter queues nothing and sends nothing, even if a screen reports attention
     expect(track("rust", "open")).toBe(false);
@@ -170,7 +170,7 @@ describe("Settings > Attention", () => {
     SRV.prefs.set("u-alice", "on");
     SRV.events.set("u-alice", [{ topic: "rust", kind: "open", count: 1 }, { topic: "rust", kind: "cite", count: 1 }]);
     await open("u-alice");
-    expect(screen.getByTestId("attention-controls").parentElement!.textContent).toContain("2 events are held");
+    await waitFor(() => expect(screen.getByTestId("attention-controls").parentElement!.textContent).toContain("2 events are held"));
     const btn = screen.getByTestId("attention-clear") as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     fireEvent.change(screen.getByTestId("attention-clear-typed"), { target: { value: "clear" } });
@@ -180,7 +180,7 @@ describe("Settings > Attention", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(screen.getByTestId("attention-msg").textContent).toBe("Deleted 2 events."));
     expect(SRV.events.get("u-alice")).toEqual([]);
-    expect(screen.getByTestId("attention").textContent).toContain("No events are held for you.");
+    await waitFor(() => expect(screen.getByTestId("attention").textContent).toContain("No events are held for you."));
   });
 
   it("two identities: Bob's panel and Clear history never show or touch Alice's counts", async () => {
@@ -188,7 +188,7 @@ describe("Settings > Attention", () => {
     SRV.untracked.set("u-alice", new Set(["secret-topic"]));
     SRV.events.set("u-alice", [{ topic: "secret-topic", kind: "open", count: 1 }, { topic: "rust", kind: "open", count: 3 }]);
     await open("u-bob");
-    expect(screen.getByTestId("attention-ask")).toBeTruthy(); // Bob was never asked, whatever Alice answered
+    await waitFor(() => expect(screen.getByTestId("attention-ask")).toBeTruthy()); // Bob was never asked, whatever Alice answered
     const all = screen.getByTestId("attention").textContent ?? "";
     expect(all).not.toMatch(/secret-topic|rust|held for you/);
     fireEvent.click(screen.getByTestId("attention-yes"));

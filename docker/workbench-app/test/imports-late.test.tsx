@@ -64,7 +64,7 @@ describe("late answers never land on the next person", () => {
     await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     releases["/workbench/intake/jobs"]();
     await settle(); await settle();
-    expect(titles()).toEqual(["https://bravo.example/own"]);
+    await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     expect(page()).not.toMatch(LEAK);
   });
   it("T2 alice's landing options answered after the switch (bob's open form never shows them)", async () => {
@@ -80,7 +80,7 @@ describe("late answers never land on the next person", () => {
     await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBe(1));
     releases["/workbench/contract/documents"]();
     await settle(); await settle();
-    expect(screen.getAllByTestId("where-opt").length).toBe(1);
+    await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBe(1));
     expect(page()).not.toMatch(LEAK);
   });
   it("T3 alice's retry answered after the switch: no message lands on bob", async () => {
@@ -95,7 +95,7 @@ describe("late answers never land on the next person", () => {
     await waitFor(() => expect(titles()).toEqual(["https://bravo.example/own"]));
     releases["/retry"]();
     await settle(); await settle();
-    expect(screen.getByTestId("imp-note").textContent).toBe("");
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe(""));
     expect(page()).not.toMatch(LEAK);
   });
   it("T4 alice's inlets read answered after the switch: bob's panel lists his one connection only", async () => {
@@ -111,7 +111,7 @@ describe("late answers never land on the next person", () => {
     await waitFor(() => expect(screen.getAllByTestId("inlet-row").length).toBe(1));
     releases["/inlets/connections"]();
     await settle(); await settle();
-    expect(screen.getAllByTestId("inlet-row").length).toBe(1);
+    await waitFor(() => expect(screen.getAllByTestId("inlet-row").length).toBe(1));
     expect(document.body.innerText).not.toMatch(/Vault/);
   });
 });

@@ -90,12 +90,12 @@ describe("the lists", () => {
     const gets = requestLog().filter((r) => r.method === "GET").map((r) => r.url);
     for (const k of ["voices", "presenters", "teams", "formats"]) expect(gets.some((u) => u.startsWith(`/workbench/contract/cast/${k}?scope=mine`)), k).toBe(true);
     expect(gets.every((u) => !/scope=shared/.test(u))).toBe(true);
-    expect(rowNames()).toEqual(["Alex", "Morgan", "Sam"]);
-    expect(screen.getByTestId("tab-presenters").textContent).toMatch(/Presenters.*3/);
+    await waitFor(() => expect(rowNames()).toEqual(["Alex", "Morgan", "Sam"]));
+    await waitFor(() => expect(screen.getByTestId("tab-presenters").textContent).toMatch(/Presenters.*3/));
     await tab("teams");
-    expect(rowNames()).toEqual(["Morning team"]);
+    await waitFor(() => expect(rowNames()).toEqual(["Morning team"]));
     await tab("formats");
-    expect(rowNames()).toEqual(["Daily brief"]);
+    await waitFor(() => expect(rowNames()).toEqual(["Daily brief"]));
   });
   it("never shows another person's rows, notes or counts (two identities, planted markers)", async () => {
     await open();
@@ -104,9 +104,9 @@ describe("the lists", () => {
     resetState();
     cleanup();
     await open();
-    expect(rowNames()).toEqual(["Bobbie"]);
+    await waitFor(() => expect(rowNames()).toEqual(["Bobbie"]));
     expect(document.body.textContent).not.toMatch(/Morgan|ALPHA|Morning team|Daily brief/);
-    expect(document.body.textContent).toMatch(/BRAVO-PLANTED-71d2 notes/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/BRAVO-PLANTED-71d2 notes/));
   });
   it("a person with nothing sees empty states, not errors", async () => {
     who = "nobody";
@@ -114,9 +114,9 @@ describe("the lists", () => {
     render(<App />);
     await screen.findByTestId("voices-empty-presenters");
     await tab("teams");
-    expect(screen.getByTestId("voices-empty-teams")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("voices-empty-teams")).toBeTruthy());
     await tab("formats");
-    expect(screen.getByTestId("voices-empty-formats")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("voices-empty-formats")).toBeTruthy());
   });
   it("a list that cannot be read says so and offers Try again; it is never an empty list", async () => {
     fake.state.failList = true;
@@ -143,7 +143,7 @@ describe("when the voices list did not load", () => {
     failingVoices = true; failVoices();
     await open();
     await pick("Morgan");
-    expect(screen.getByTestId("voices-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("voices-failed")).toBeTruthy());
     fireEvent.click(screen.getByLabelText("bf_emma"));
     fireEvent.click(screen.getByTestId("save"));
     await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/voices could not be loaded/));
@@ -163,20 +163,20 @@ describe("when the voices list did not load", () => {
     await waitFor(() => expect(screen.queryByTestId("voices-failed")).toBeNull());
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes()).toEqual([`PATCH /voices/${ids.vMorgan}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /voices/${ids.vMorgan}`]));
   });
   it("Try again drops a delete confirmation whose row went away: nothing is asked about a row nobody chose, and the buttons are live", async () => {
     failingVoices = true; failVoices();
     await open();
-    expect(screen.getByTestId("editor-name").textContent).toBe("Alex"); // the first row is open
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Alex")); // the first row is open
     fireEvent.click(screen.getByTestId("delete"));
-    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(ids.alex);
+    await waitFor(() => expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(ids.alex));
     fake.t.presenters.delete(ids.alex); // removed elsewhere
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Morgan"));
     expect(screen.queryByTestId("typed-confirm")).toBeNull();
-    expect((screen.getByTestId("new") as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByTestId("delete") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("new") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByTestId("delete") as HTMLButtonElement).disabled).toBe(false));
     expect(writes()).toEqual([]);
   });
   // a fetcher that holds the next GET of the presenters list until released (the re-read in flight)
@@ -202,7 +202,7 @@ describe("when the voices list did not load", () => {
     failingVoices = false;
     const h = holdPresenters();
     await open();
-    expect(screen.getByTestId("editor-name").textContent).toBe("Alex");
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Alex"));
     fireEvent.click(screen.getByTestId("delete"));
     fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "delete" } });
     h.hold();
@@ -219,7 +219,7 @@ describe("when the voices list did not load", () => {
     failingVoices = true;
     const h = holdPresenters();
     await open();
-    expect(screen.getByTestId("editor-name").textContent).toBe("Alex");
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Alex"));
     h.hold();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     fireEvent.click(screen.getByTestId("delete")); // confirming = Alex
@@ -235,7 +235,7 @@ describe("when the voices list did not load", () => {
     type("Name", "Morgan B");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
   });
 });
 
@@ -244,8 +244,8 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await open();
     await pick("Morgan");
     for (const l of ["Name", "Role", "Personality", "Backstory", "Language", "Focus", "Stance", "Tone", "Speaking style", "Notes (only you see these)"]) expect(screen.getByLabelText(l), l).toBeTruthy();
-    expect(screen.getByTestId("pitch-note").textContent).toBe("Pitch is not available on this voice engine.");
-    expect(screen.getByTestId("untested").textContent).toMatch(/Untested/);
+    await waitFor(() => expect(screen.getByTestId("pitch-note").textContent).toBe("Pitch is not available on this voice engine."));
+    await waitFor(() => expect(screen.getByTestId("untested").textContent).toMatch(/Untested/));
     const ed = screen.getByTestId("editor");
     expect(ed.textContent).not.toMatch(/model/i);
     expect(ed.querySelectorAll("input[type=range]").length).toBe(0);
@@ -268,30 +268,30 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     type("Tone", "warm and unhurried");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
     expect(JSON.parse(JSON.stringify(fake.handle("GET", `/workbench/contract/cast/presenters/${ids.morgan}`, undefined, "alice").body.tone))).toBe("warm and unhurried");
-    expect(requestLog().filter((r) => r.method === "PATCH").length).toBe(1);
-    expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("warm and unhurried");
+    await waitFor(() => expect(requestLog().filter((r) => r.method === "PATCH").length).toBe(1));
+    await waitFor(() => expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("warm and unhurried"));
     expect(fake.t.presenters.get(ids.morgan).personality).toBe("Calm and precise");
   });
   it("Save is off until something changed; a refused name says why and keeps the draft", async () => {
     await open();
     await pick("Morgan");
-    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true));
     type("Name", "Sam");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("form-error");
-    expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/);
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Sam");
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/already taken/));
+    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Sam"));
     expect(fake.t.presenters.get(ids.morgan).name).toBe("Morgan");
   });
   it("with an own prompt the other profile fields are not offered, and the screen says only the prompt is used", async () => {
     await open();
     await pick("Morgan");
     fireEvent.click(screen.getByLabelText("My own prompt"));
-    expect(screen.getByLabelText("System prompt")).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("System prompt")).toBeTruthy());
     expect(screen.queryByLabelText("Backstory")).toBeNull();
-    expect(screen.getByTestId("own-note").textContent).toMatch(/only this text/);
+    await waitFor(() => expect(screen.getByTestId("own-note").textContent).toMatch(/only this text/));
     type("System prompt", "You are Morgan. Be brief.");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
@@ -302,8 +302,8 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await open();
     await pick("Morgan");
     fireEvent.click(screen.getByTestId("notes-to-profile"));
-    expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toMatch(/a researcher[\s\S]*too formal last time/);
-    expect((screen.getByLabelText("Notes (only you see these)") as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect((screen.getByLabelText("Backstory") as HTMLTextAreaElement).value).toMatch(/a researcher[\s\S]*too formal last time/));
+    await waitFor(() => expect((screen.getByLabelText("Notes (only you see these)") as HTMLTextAreaElement).value).toBe(""));
     expect(writes()).toEqual([]);
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
@@ -315,12 +315,12 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await pick("Morgan");
     const box = screen.getByTestId("last-episode");
     expect(box.textContent).toMatch(/Notes from last episode/);
-    expect(within(box).getByTestId("last-episode-text").textContent).toBe(`In "Rates" you said: ${LAST_A} rates held`);
+    await waitFor(() => expect(within(box).getByTestId("last-episode-text").textContent).toBe(`In "Rates" you said: ${LAST_A} rates held`));
     expect(box.textContent).toMatch(/27 Nov 2026|Nov 27, 2026|2026/);
     expect(box.textContent).toMatch(/next episode/i);
-    expect(within(box).getByTestId("last-episode-clear")).toBeTruthy();
+    await waitFor(() => expect(within(box).getByTestId("last-episode-clear")).toBeTruthy());
     await pick("Sam");
-    expect(screen.getByTestId("last-episode-empty").textContent).toMatch(/none yet/i);
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty").textContent).toMatch(/none yet/i));
     expect(screen.queryByTestId("last-episode-clear")).toBeNull();
     expect(writes()).toEqual([]);
   });
@@ -331,12 +331,12 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await waitFor(() => expect(screen.queryByTestId("last-episode-text")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
-    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
     expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
-    expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("unsent tone");
+    await waitFor(() => expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("unsent tone"));
     expect(fake.t.presenters.get(ids.morgan).tone).not.toBe("unsent tone");
     await pick("Sam"); await pick("Morgan");
-    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
     expect(document.body.textContent).not.toContain(LAST_A);
   });
   it("shows the notes from the last daily digest under their own label, with their date, owner-only wording and the same Clear", async () => {
@@ -344,12 +344,12 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     await pick("Morgan");
     const box = screen.getByTestId("last-episode");
     expect(box.textContent).toMatch(/From the last daily digest/);
-    expect(within(box).getByTestId("last-digest-text").textContent).toBe(`Digest: ${DIG_A} said hello. Still open from that episode: ${GAP_A}.`);
-    expect(within(box).getByTestId("last-episode-text").textContent).toContain(LAST_A);
-    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/28 Nov 2026|Nov 28, 2026|2026/);
-    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/only you see this/i);
-    expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/daily digest/i);
-    expect(within(box).getAllByTestId("last-episode-clear").length).toBe(1);
+    await waitFor(() => expect(within(box).getByTestId("last-digest-text").textContent).toBe(`Digest: ${DIG_A} said hello. Still open from that episode: ${GAP_A}.`));
+    await waitFor(() => expect(within(box).getByTestId("last-episode-text").textContent).toContain(LAST_A));
+    await waitFor(() => expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/28 Nov 2026|Nov 28, 2026|2026/));
+    await waitFor(() => expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/only you see this/i));
+    await waitFor(() => expect(within(box).getByTestId("last-digest-meta").textContent).toMatch(/daily digest/i));
+    await waitFor(() => expect(within(box).getAllByTestId("last-episode-clear").length).toBe(1));
     await pick("Sam");
     expect(screen.queryByTestId("last-digest-text")).toBeNull();
     expect(writes()).toEqual([]);
@@ -360,8 +360,8 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await waitFor(() => expect(screen.queryByTestId("last-digest-text")).toBeNull());
     expect(screen.queryByTestId("last-episode-text")).toBeNull();
-    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
-    expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
+    await waitFor(() => expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]));
     expect(fake.t.presenters.get(ids.morgan).last_digest_notes).toBeNull();
     expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
     await pick("Sam"); await pick("Morgan");
@@ -373,7 +373,7 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     fake.t.presenters.get(ids.sam).last_digest_notes_at = "2026-11-28T06:00:00.000Z";
     await open();
     await pick("Alex"); await pick("Sam");
-    expect(screen.getByTestId("last-digest-text").textContent).toContain("Digest only");
+    await waitFor(() => expect(screen.getByTestId("last-digest-text").textContent).toContain("Digest only"));
     expect(screen.queryByTestId("last-episode-text")).toBeNull();
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await waitFor(() => expect(screen.queryByTestId("last-digest-text")).toBeNull());
@@ -385,25 +385,25 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     fake.t.presenters.delete(ids.morgan);
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await screen.findByTestId("last-episode-error");
-    expect(screen.getByTestId("last-episode-error").textContent).toMatch(/not available/i);
+    await waitFor(() => expect(screen.getByTestId("last-episode-error").textContent).toMatch(/not available/i));
   });
   it("the notes are the owner's alone: another person's screen never carries them, and a person switch drops them", async () => {
     const view = render(<ToastProvider><Voices subject="u-alice" whoAnswered /></ToastProvider>);
     await waitFor(() => expect(rowNames().length).toBe(3));
     await pick("Morgan");
-    expect(document.body.textContent).toContain(LAST_A);
+    await waitFor(() => expect(document.body.textContent).toContain(LAST_A));
     expect(document.body.textContent).not.toContain(LAST_B);
-    expect(document.body.textContent).toContain(DIG_A);
+    await waitFor(() => expect(document.body.textContent).toContain(DIG_A));
     expect(document.body.textContent).not.toContain(DIG_B);
     who = "bob";
     resetState();
     view.rerender(<ToastProvider><Voices subject="u-bob" whoAnswered /></ToastProvider>);
     await waitFor(() => expect(rowNames()).toEqual(["Bobbie"]));
     expect(document.body.textContent).not.toContain(LAST_A);
-    expect(document.body.textContent).toContain(LAST_B);
+    await waitFor(() => expect(document.body.textContent).toContain(LAST_B));
     expect(document.body.textContent).not.toContain(DIG_A);
     expect(document.body.textContent).not.toContain(GAP_A);
-    expect(document.body.textContent).toContain(DIG_B);
+    await waitFor(() => expect(document.body.textContent).toContain(DIG_B));
   });
   it("a new presenter gets its own voice link first, then the presenter; a failed presenter leaves no voice behind", async () => {
     await open();
@@ -412,7 +412,7 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     fireEvent.click(screen.getByLabelText("af_heart"));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "POST /presenters"]);
+    await waitFor(() => expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "POST /presenters"]));
     const riley = [...fake.t.presenters.values()].find((p) => p.name === "Riley")!;
     expect(fake.t.voices.get(riley.voice_id).voice).toBe("af_heart");
     expect(fake.t.voices.get(riley.voice_id).route).toBe("local-tts");
@@ -433,7 +433,7 @@ describe("the voice: picker, speed, and the sample", () => {
     await pick("Morgan");
     const v = screen.getByTestId("voice-picker");
     expect(v.querySelectorAll("input[type=radio]").length).toBeGreaterThanOrEqual(24);
-    expect((within(v).getByLabelText("zz_custom") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect((within(v).getByLabelText("zz_custom") as HTMLInputElement).checked).toBe(true));
     expect(document.querySelectorAll("select, datalist").length).toBe(0);
   });
   it("changing the voice of a presenter whose voice link only it uses edits that link; a speed outside the range is refused before sending", async () => {
@@ -443,12 +443,12 @@ describe("the voice: picker, speed, and the sample", () => {
     type("Speed", "1.25");
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes()).toEqual([`PATCH /voices/${ids.vMorgan}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /voices/${ids.vMorgan}`]));
     expect(fake.t.voices.get(ids.vMorgan)).toMatchObject({ voice: "bf_emma", speed: 1.25 });
     clearRequestLog();
     type("Speed", "9");
-    expect(screen.getByTestId("speed-error").textContent).toMatch(/between 0.5 and 2/);
-    expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("speed-error").textContent).toMatch(/between 0.5 and 2/));
+    await waitFor(() => expect((screen.getByTestId("save") as HTMLButtonElement).disabled).toBe(true));
     expect(writes()).toEqual([]);
   });
   it("changing the voice of a presenter that shares its voice link makes it a link of its own: the other presenters keep theirs", async () => {
@@ -457,7 +457,7 @@ describe("the voice: picker, speed, and the sample", () => {
     fireEvent.click(screen.getByLabelText("am_michael"));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "PATCH /presenters"]);
+    await waitFor(() => expect(writes().map((w) => w.replace(/^(\w+ \/\w+).*/, "$1"))).toEqual(["POST /voices", "PATCH /presenters"]));
     expect(fake.t.voices.get(ids.vShared).voice).toBe("af_bella");
     expect(fake.t.voices.get(fake.t.presenters.get(ids.sam).voice_id).voice).toBe("am_michael");
     expect(fake.t.presenters.get(ids.alex).voice_id).toBe(ids.vShared);
@@ -480,7 +480,7 @@ describe("the voice: picker, speed, and the sample", () => {
     fireEvent.click(screen.getByLabelText("bf_emma"));
     const b = screen.getByTestId("sample-play") as HTMLButtonElement;
     expect(b.disabled).toBe(true);
-    expect(screen.getByTestId("sample-hint").textContent).toMatch(/Save to hear/);
+    await waitFor(() => expect(screen.getByTestId("sample-hint").textContent).toMatch(/Save to hear/));
     fireEvent.click(b);
     expect(requestLog().filter((r) => /sample/.test(r.url))).toEqual([]);
   });
@@ -513,16 +513,16 @@ describe("teams", () => {
     await tab("teams");
     await pick("Morning team");
     const order = () => within(screen.getByTestId("team-order")).getAllByRole("listitem").map((li) => li.querySelector(".seat-name")!.textContent);
-    expect(order()).toEqual(["Morgan", "You", "Sam"]);
+    await waitFor(() => expect(order()).toEqual(["Morgan", "You", "Sam"]));
     fireEvent.click(screen.getByRole("button", { name: "Move You up" }));
-    expect(order()).toEqual(["You", "Morgan", "Sam"]);
+    await waitFor(() => expect(order()).toEqual(["You", "Morgan", "Sam"]));
     fireEvent.click(screen.getByRole("button", { name: "Take Sam out" }));
     fireEvent.click(screen.getByRole("button", { name: "Add Alex" }));
-    expect(order()).toEqual(["You", "Morgan", "Alex"]);
-    expect(screen.getByTestId("seat-count").textContent).toMatch(/3 of 26 seats/);
+    await waitFor(() => expect(order()).toEqual(["You", "Morgan", "Alex"]));
+    await waitFor(() => expect(screen.getByTestId("seat-count").textContent).toMatch(/3 of 26 seats/));
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(writes()).toEqual([`PATCH /teams/${ids.team}`]);
+    await waitFor(() => expect(writes()).toEqual([`PATCH /teams/${ids.team}`]));
     expect(fake.t.teams.get(ids.team)).toMatchObject({ members: [ids.morgan, ids.alex], user_seat: 0 });
   });
   it("offers only the caller's own presenters to add, and stops at 26 seats with the reason", async () => {
@@ -534,9 +534,9 @@ describe("teams", () => {
     await pick("Morning team");
     expect(screen.queryByRole("button", { name: /Add Bobbie/ })).toBeNull();
     for (let i = 0; i < 23; i++) fireEvent.click(screen.getByRole("button", { name: "Add Extra " + String(i).padStart(2, "0") }));
-    expect(screen.getByTestId("seat-count").textContent).toMatch(/26 of 26 seats/);
-    expect(screen.getAllByRole("button", { name: /^Add / }).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
-    expect(screen.getByTestId("seat-full").textContent).toMatch(/at most 26 seats, yours included/);
+    await waitFor(() => expect(screen.getByTestId("seat-count").textContent).toMatch(/26 of 26 seats/));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Add / }).every((b) => (b as HTMLButtonElement).disabled)).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("seat-full").textContent).toMatch(/at most 26 seats, yours included/));
   });
   it("a team with a format cannot be deleted: the refusal names the format", async () => {
     await open();
@@ -547,7 +547,7 @@ describe("teams", () => {
     fireEvent.change(within(c).getByTestId("typed-input"), { target: { value: "delete" } });
     fireEvent.click(within(c).getByTestId("typed-ok"));
     await screen.findByTestId("form-error");
-    expect(screen.getByTestId("form-error").textContent).toMatch(/"Daily brief"/);
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/"Daily brief"/));
     expect(fake.t.teams.has(ids.team)).toBe(true);
   });
   it("creates a team from chosen presenters", async () => {
@@ -569,8 +569,8 @@ describe("formats", () => {
     await open();
     await tab("formats");
     await pick("Daily brief");
-    expect((screen.getByLabelText("Debate") as HTMLInputElement).type).toBe("radio");
-    expect((screen.getByLabelText("a research run") as HTMLInputElement).type).toBe("checkbox");
+    await waitFor(() => expect((screen.getByLabelText("Debate") as HTMLInputElement).type).toBe("radio"));
+    await waitFor(() => expect((screen.getByLabelText("a research run") as HTMLInputElement).type).toBe("checkbox"));
     fireEvent.click(screen.getByLabelText("Debate"));
     fireEvent.click(screen.getByLabelText("a research run"));
     type("Briefing", "Take sides.");
@@ -601,8 +601,8 @@ describe("deleting", () => {
     await open();
     await pick("Alex");
     fireEvent.click(screen.getByTestId("delete"));
-    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(ids.alex);
-    expect((screen.getByTestId("new") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(ids.alex));
+    await waitFor(() => expect((screen.getByTestId("new") as HTMLButtonElement).disabled).toBe(true));
     await pick("Sam");
     expect(screen.queryByTestId("typed-confirm")).toBeNull();
     expect(writes()).toEqual([]);
@@ -614,7 +614,7 @@ describe("deleting", () => {
     fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "delete" } });
     fireEvent.click(screen.getByTestId("typed-ok"));
     await screen.findByTestId("form-error");
-    expect(screen.getByTestId("form-error").textContent).toMatch(/"Morning team"/);
+    await waitFor(() => expect(screen.getByTestId("form-error").textContent).toMatch(/"Morning team"/));
     clearRequestLog();
     await pick("Alex");
     fireEvent.click(screen.getByTestId("delete"));
@@ -648,7 +648,7 @@ describe("a person switch, and nothing private is kept", () => {
     type("Tone", `${MARK_A} tone`);
     fireEvent.click(screen.getByTestId("save"));
     await screen.findByTestId("saved");
-    expect(document.title).toBe("Cast and voices - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Cast and voices - Research workbench"));
     expect(window.location.href).not.toMatch(/Morgan|ALPHA/);
     expect(JSON.stringify({ ...window.localStorage })).toBe("{}");
     expect(JSON.stringify({ ...window.sessionStorage })).toBe("{}");

@@ -109,21 +109,21 @@ describe("the counts match the reads (acceptance 2)", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("2 running"));
     await waitFor(() => expect(screen.getByTestId("count-imports").textContent).toBe("1 failed"));
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("4 to review");
+    await waitFor(() => expect(screen.getByTestId("count-cleanup").textContent).toBe("4 to review"));
     // exactly these reads, GET only, all through the one door (rwr-attention-emitters: the shell also reads the person's own attention switch)
     // the counts appear when the three data reads settle; the settings / whoami / me reads are made by other
     // parts of the shell and can land later on a loaded host, so wait for the whole list rather than race it
     await waitFor(() => expect(seen.map((u) => u.split("?")[0]).sort()).toEqual([
       "/workbench/auth/me", "/workbench/contract/attention", "/workbench/contract/cleanup/reopen-candidates", "/workbench/contract/cleanup/sources",
-      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/workspace/whoami"]), { timeout: 60000 });
-    expect(requestLog().every((r) => r.method === "GET" && r.url.startsWith("/workbench/"))).toBe(true);
+      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/workspace/whoami"]), { timeout: 150000 });
+    await waitFor(() => expect(requestLog().every((r) => r.method === "GET" && r.url.startsWith("/workbench/"))).toBe(true));
   });
   it("zero is shown as zero; a read that fails shows no count (never an invented one)", async () => {
     fixture({ fail: ["/intake/jobs"] });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("0 running"));
     expect(screen.queryByTestId("count-imports")).toBeNull();
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("0 to review");
+    await waitFor(() => expect(screen.getByTestId("count-cleanup").textContent).toBe("0 to review"));
   });
   it("cleanup needs both of its reads", async () => {
     fixture({ sources: { total: 5 }, fail: ["/reopen-candidates"] });
@@ -219,7 +219,7 @@ describe("own data only, nothing kept on a shared surface (acceptance 7)", () =>
     fixture({ whoami: { subject_sub: "u-bob", name: "Bob Builder" } });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
-    expect(screen.getByTestId("avatar").getAttribute("aria-label")).toBe("Signed in as Bob Builder");
+    await waitFor(() => expect(screen.getByTestId("avatar").getAttribute("aria-label")).toBe("Signed in as Bob Builder"));
   });
   it("no avatar and no counts before the reads answer; a subject that cannot be read shows none", async () => {
     fixture({ fail: ["/workspace/whoami"] });

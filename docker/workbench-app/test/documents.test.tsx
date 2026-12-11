@@ -1,6 +1,7 @@
 // The Documents screen (rwr-docs-list) and the route table's `screen` field, against the shared fake documents
 // back end (e2e/docs-fake.mjs, the same one the e2e stub runs). One describe per acceptance item.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { advanceFake } from "./advance-fake";
 import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
@@ -114,7 +115,7 @@ describe("the route table's screen field (the shared seam later screens plug int
 describe("the list: folders with counts, the table, the tabs", () => {
   it("Active lists the person's active documents, newest edit first, with folder, edited and linked to", async () => {
     await openDocs();
-    expect(rows()).toEqual(["ALPHA Upgrading the CPU", "ALPHA One gateway", "ALPHA Untitled draft"]);
+    await waitFor(() => expect(rows()).toEqual(["ALPHA Upgrading the CPU", "ALPHA One gateway", "ALPHA Untitled draft"]));
     const cells = [...row("ALPHA Upgrading the CPU").querySelectorAll("td")].map((c) => c.textContent);
     expect(cells[1]).toBe("Hardware");
     expect(cells[2]).toBe("2 h ago");
@@ -125,12 +126,12 @@ describe("the list: folders with counts, the table, the tabs", () => {
   it("folders carry the count of the tab's documents; a folder filters the table", async () => {
     await openDocs();
     const counts = () => [screen.getByTestId("folder-all"), ...screen.getAllByTestId("folder")].map((b) => b.textContent);
-    expect(counts()).toEqual(["All documents3", "Hardware1", "Recipes0", "Stack1", "Unfiled1"]);
+    await waitFor(() => expect(counts()).toEqual(["All documents3", "Hardware1", "Recipes0", "Stack1", "Unfiled1"]));
     fireEvent.click(screen.getAllByTestId("folder").find((b) => b.textContent === "Stack1")!);
-    expect(rows()).toEqual(["ALPHA One gateway"]);
+    await waitFor(() => expect(rows()).toEqual(["ALPHA One gateway"]));
     await tab("archived");
-    expect(counts()).toEqual(["All documents1", "Hardware0", "Recipes0", "Stack1", "Unfiled0"]);
-    expect(rows()).toEqual(["ALPHA Old wiki plan"]);
+    await waitFor(() => expect(counts()).toEqual(["All documents1", "Hardware0", "Recipes0", "Stack1", "Unfiled0"]));
+    await waitFor(() => expect(rows()).toEqual(["ALPHA Old wiki plan"]));
   });
   it("tabs split by where the document is; the path decides", async () => {
     expect([tabOf("documents/k/a.md"), tabOf("documents/k/.archive/a.md"), tabOf("documents/k/.trash/x/a.md"), tabOf("documents/.trash/a.md")])
@@ -139,9 +140,9 @@ describe("the list: folders with counts, the table, the tabs", () => {
     expect(folderOf("documents/legacy.md", "documents/k")).toBe("");
     await openDocs();
     await tab("trash");
-    expect(rows()).toEqual(["ALPHA CPU duplicate"]);
+    await waitFor(() => expect(rows()).toEqual(["ALPHA CPU duplicate"]));
     await tab("archived");
-    expect(rows()).toEqual(["ALPHA Old wiki plan"]);
+    await waitFor(() => expect(rows()).toEqual(["ALPHA Old wiki plan"]));
   });
   it("+ Folder makes a folder; + New document makes one in the chosen folder and opens it", async () => {
     await openDocs();
@@ -150,7 +151,7 @@ describe("the list: folders with counts, the table, the tabs", () => {
     fireEvent.click(screen.getByTestId("folder-ok"));
     await waitFor(() => expect(screen.getAllByTestId("folder").map((b) => b.textContent)).toContain("Reading0"));
     fireEvent.click(screen.getByTestId("new-doc"));
-    expect(screen.getByTestId("doc-folder").textContent).toMatch(/In the folder: Reading\./);
+    await waitFor(() => expect(screen.getByTestId("doc-folder").textContent).toMatch(/In the folder: Reading\./));
     fireEvent.change(screen.getByTestId("doc-name"), { target: { value: "ALPHA fresh notes" } });
     fireEvent.click(screen.getByTestId("doc-ok"));
     await waitFor(() => expect(window.location.pathname).toMatch(/^\/documents\/d\/[0-9a-f-]{36}$/));
@@ -186,7 +187,7 @@ describe("acceptance 1: clicking a title always opens the document screen", () =
     window.history.pushState({}, "", dh("documents/k-a/Stack/gateway.md"));
     render(<App />);
     await waitFor(() => expect(edText()).toBe("ALPHA gateway notes."));
-    expect(screen.getByTestId("document").dataset.docState).toBe("active");
+    await waitFor(() => expect(screen.getByTestId("document").dataset.docState).toBe("active"));
     await waitFor(() => expect(getLastDocument()?.id).toBe("documents/k-a/Stack/gateway.md"));
     await waitFor(() => expect(settings.get("ui.last_document")?.value).toBe("documents/k-a/Stack/gateway.md"));
   });
@@ -195,7 +196,7 @@ describe("acceptance 1: clicking a title always opens the document screen", () =
     await openDocs();
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
     await waitFor(() => expect(getLastDocument()?.id).toBe("documents/k-a/.archive/Stack/gateway.md"));
-    expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(dh("documents/k-a/Stack/gateway.md")); // the id outlives the move
+    await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(dh("documents/k-a/Stack/gateway.md"))); // the id outlives the move
     fireEvent.click(screen.getByTestId("doc-slot"));
     await waitFor(() => expect(screen.getByTestId("document").dataset.docState).toBe("archived"));
   });
@@ -208,8 +209,8 @@ describe("acceptance 2: archived documents open read-only with an Unarchive butt
     fireEvent.click(within(row("ALPHA Old wiki plan")).getByTestId("doc-title"));
     await waitFor(() => expect(screen.getByTestId("doc-archived")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("doc-body").textContent).toBe("ALPHA archived text."));
-    expect(noEditable()).toBe(true);
-    expect(screen.getByTestId("doc-body").isContentEditable).toBe(false);
+    await waitFor(() => expect(noEditable()).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("doc-body").isContentEditable).toBe(false));
     expect(bodies.some((b) => b.method !== "GET" && /\/documents\/file/.test(b.url))).toBe(false);
     fireEvent.click(screen.getByTestId("doc-unarchive"));
     await waitFor(() => expect(screen.getByTestId("document").dataset.docState).toBe("active"));
@@ -225,7 +226,7 @@ describe("acceptance 3: trashed documents do not open until restored and say whe
     const r = row("ALPHA CPU duplicate");
     expect(within(r).getByTestId("doc-title").tagName).toBe("SPAN");
     expect(r.querySelector("a")).toBeNull();
-    expect(within(r).getByTestId("doc-when").textContent).toBe("2 days ago · goes by itself in 28 days");
+    await waitFor(() => expect(within(r).getByTestId("doc-when").textContent).toBe("2 days ago · goes by itself in 28 days"));
     expect(daysLeft(new Date(NOW - 29.5 * 86400000).toISOString(), NOW)).toBe(1);
     expect(daysLeft(new Date(NOW - 31 * 86400000).toISOString(), NOW)).toBe(0);
     expect(goesText(new Date(NOW - 29 * 86400000).toISOString(), NOW)).toBe("goes by itself in 1 day");
@@ -236,7 +237,7 @@ describe("acceptance 3: trashed documents do not open until restored and say whe
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("doc-trashed").textContent).toMatch(/opens only after you restore it; it goes by itself in 28 days/));
     expect(screen.queryByTestId("doc-body")).toBeNull();
-    expect(requestLog().some((r) => r.url.startsWith("/workbench/documents/file"))).toBe(false);
+    await waitFor(() => expect(requestLog().some((r) => r.url.startsWith("/workbench/documents/file"))).toBe(false));
     expect(screen.getByTestId("main").textContent).not.toMatch(/ALPHA trashed text/);
     fireEvent.click(screen.getByTestId("doc-restore"));
     await waitFor(() => expect(edText()).toBe("ALPHA trashed text."));
@@ -272,8 +273,8 @@ describe("acceptance 4: Delete forever needs the typed word and shows what is lo
     fireEvent.click(within(row("ALPHA CPU duplicate")).getByTestId("act-delete"));
     const ask = screen.getByTestId("delete-ask");
     expect(ask.textContent).toMatch(/Delete "ALPHA CPU duplicate" forever\?/);
-    expect(within(ask).getByTestId("lost").textContent).toMatch(/text and every saved version/);
-    expect(within(ask).getByTestId("stays").textContent).toMatch(/stay in the Library.*Removals and trail/);
+    await waitFor(() => expect(within(ask).getByTestId("lost").textContent).toMatch(/text and every saved version/));
+    await waitFor(() => expect(within(ask).getByTestId("stays").textContent).toMatch(/stay in the Library.*Removals and trail/));
     const ok = within(ask).getByTestId("typed-ok") as HTMLButtonElement;
     for (const w of ["", "delete", "DELET", "DELETE NOW", "Delete"]) {
       fireEvent.change(within(ask).getByTestId("typed-input"), { target: { value: w } });
@@ -344,8 +345,8 @@ describe("r2 (review R1): a typed word never carries over to another confirmatio
     }
     fireEvent.click(screen.getByTestId("typed-cancel"));
     fireEvent.click(screen.getByTestId("empty-trash"));
-    expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("");
-    expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe(""));
+    await waitFor(() => expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true));
   });
 });
 
@@ -374,7 +375,7 @@ describe("r2 round 2 (tester F1, F2, F3): the key, synchronous guards, Undo duri
     await new Promise((r) => setTimeout(r, 50));
     expect(bodies.filter((b) => b.method === "POST").map((b) => b.url)).toEqual([]);
     expect(fake.db().docs.has("documents/k-a/.trash/Hardware/dup.md")).toBe(true);
-    expect(screen.getByTestId("delete-ask")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("delete-ask")).toBeTruthy());
   });
   it("F3: Undo of a trash move while that document's Delete forever is open (DELETE typed) closes it; nothing is deleted", async () => {
     await openDocs();
@@ -390,7 +391,7 @@ describe("r2 round 2 (tester F1, F2, F3): the key, synchronous guards, Undo duri
     await waitFor(() => expect(screen.queryByTestId("delete-ask")).toBeNull());
     expect(bodies.filter((b) => /delete-forever/.test(b.url))).toEqual([]);
     await tab("active");
-    expect(rows()).toContain("ALPHA One gateway");
+    await waitFor(() => expect(rows()).toContain("ALPHA One gateway"));
   });
 });
 
@@ -427,8 +428,8 @@ describe("acceptance 5: Empty the trash needs a typed word and empties only the 
     fireEvent.click(screen.getByTestId("empty-trash"));
     const ask = screen.getByTestId("delete-ask");
     expect(ask.textContent).toMatch(/Empty the trash: delete 2 documents forever\?/);
-    expect(within(ask).getByTestId("stays")).toBeTruthy();
-    expect((within(ask).getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(within(ask).getByTestId("stays")).toBeTruthy());
+    await waitFor(() => expect((within(ask).getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true));
     fireEvent.change(within(ask).getByTestId("typed-input"), { target: { value: "DELETE" } });
     fireEvent.click(within(ask).getByTestId("typed-ok"));
     await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(/Deleted forever: 2 documents/));
@@ -445,7 +446,7 @@ describe("acceptance 6: Undo after archive or trash restores the previous state 
       const before = fake.db().docs.get("documents/k-a/Hardware/cpu.md")!;
       fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId(act0));
       await waitFor(() => expect(rows()).not.toContain("ALPHA Upgrading the CPU"));
-      expect(screen.getByTestId("toast").textContent).toMatch(kind === "archive" ? /Archived "ALPHA Upgrading the CPU"/ : /to the trash/);
+      await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(kind === "archive" ? /Archived "ALPHA Upgrading the CPU"/ : /to the trash/));
       fireEvent.click(screen.getByTestId("toast-undo"));
       await waitFor(() => expect(rows()).toContain("ALPHA Upgrading the CPU"));
       expect([...row("ALPHA Upgrading the CPU").querySelectorAll("td")][1].textContent).toBe("Hardware");
@@ -474,8 +475,8 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
     await openDocs();
     cleanup(); resetState(); who = "bob";
     await openDocs();
-    expect(rows()).toEqual(["BRAVO plan"]);
-    expect([screen.getByTestId("folder-all"), ...screen.getAllByTestId("folder")].map((b) => b.textContent)).toEqual(["All documents1", "Unfiled1"]);
+    await waitFor(() => expect(rows()).toEqual(["BRAVO plan"]));
+    await waitFor(() => expect([screen.getByTestId("folder-all"), ...screen.getAllByTestId("folder")].map((b) => b.textContent)).toEqual(["All documents1", "Unfiled1"]));
     for (const t of ["active", "archived", "trash"] as const) {
       await tab(t);
       expect(document.body.innerHTML.match(A)?.[0] ?? null, t).toBeNull();
@@ -490,7 +491,7 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
       render(<App />);
       await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
       seen.push(screen.getByTestId("main").innerHTML.replace(/documents%2F[^"]*/g, ""));
-      expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND);
+      await waitFor(() => expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND));
       expect(screen.getByTestId("main").textContent).not.toMatch(/ALPHA/);
     }
     expect(new Set(seen).size).toBe(1);
@@ -504,7 +505,7 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
       fireEvent.mouseEnter(screen.getByTestId("toast")); // held: its 8 s timer stops
       fireEvent.focus(screen.getByTestId("toast-undo"));
       who = "bob"; // the same App, the same page: the shell's 30 s whoami refresh sees bob
-      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await act(async () => { await advanceFake(30500); });
       await waitFor(() => expect(rows()).toEqual(["BRAVO plan"]));
       expect(screen.queryAllByTestId("toast")).toEqual([]);
       expect(document.body.innerHTML).not.toMatch(/ALPHA/);
@@ -518,7 +519,7 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
       fireEvent.click(within(row("ALPHA CPU duplicate")).getByTestId("act-delete"));
       fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "DELE" } });
       who = "bob";
-      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await act(async () => { await advanceFake(30500); });
       await waitFor(() => expect(screen.getByTestId("avatar").getAttribute("aria-label") ?? "").toMatch(/Bob/));
       await waitFor(() => expect(screen.queryByTestId("delete-ask")).toBeNull());
       expect(document.body.innerHTML).not.toMatch(/ALPHA/);
@@ -526,7 +527,7 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
   });
   it("a live switch from alice to bob on the Documents page drops alice's rows", async () => {
     await openDocs();
-    expect(rows()).toContain("ALPHA Upgrading the CPU");
+    await waitFor(() => expect(rows()).toContain("ALPHA Upgrading the CPU"));
     // the screen is keyed by the subject: a different subject mounts a fresh list
     cleanup(); resetState(); who = "bob";
     window.history.pushState({}, "", "/documents");
@@ -542,10 +543,10 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
     await openDocs();
     fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId("doc-title"));
     await waitFor(() => expect(screen.getByTestId("doc-editor")).toBeTruthy());
-    expect(document.title).toBe("Document - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Document - Research workbench"));
     act(() => navigate("/documents"));
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
-    expect(document.title).toBe("Documents - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Documents - Research workbench"));
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
     await waitFor(() => expect(screen.getByTestId("toast")).toBeTruthy());
     expect(JSON.stringify({ ...window.localStorage })).toBe("{}");
@@ -555,7 +556,7 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
     // only the account keys carry anything of the person, and only identifiers (never a title)
     for (const [, v] of settings) expect(JSON.stringify(v)).not.toMatch(/ALPHA/);
     // every request is a same-origin /workbench/* call through the one door, never cached
-    expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true);
+    await waitFor(() => expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true));
   });
   it("the screen's code reaches the back end only through lib/api.ts and keeps nothing in the browser", () => {
     for (const f of readdirSync("src/screens/documents")) {

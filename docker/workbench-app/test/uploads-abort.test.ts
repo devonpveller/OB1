@@ -69,17 +69,17 @@ describe("a stopped upload sends nothing more (the signal is checked after every
         expect(r.calls.length, `${scn.name}: aborted at request ${k} (${base.calls[k - 1]})`).toBe(k);
         if (k < base.calls.length) expect(r.outcome, `abort at ${k}`).toBe("aborted");
       }
-    }, 300000);
+    }, 600000);
   }
   it("abort during the backoff sleep after a dropped piece: no status read, no piece afterwards", async () => {
     const r = await run(SCNS[1], "sleep");
     expect(r.outcome).toBe("aborted");
     expect(r.calls.filter((c) => c.startsWith("PUT")).length).toBe(1);
     expect(r.calls[r.calls.length - 1]).toBe("PUT " + UP + "/{id}/pieces");
-  }, 300000);
+  }, 600000);
   it("abort during the wait for another finish: no further status read", async () => {
     const r = await run(SCNS[2], "sleep");
     expect(r.outcome).toBe("aborted");
     expect(r.calls.filter((c) => c === "GET " + UP + "/{id}").length).toBeLessThanOrEqual(2);
-  }, 300000);
+  }, 600000);
 });

@@ -90,7 +90,7 @@ describe("tester probes", () => {
     gaps.plantCard({ owner_sub: A.sub, id: S9, tree: [{ id: "7a000000-0000-4000-8000-000000000009", branch_kind: "interhub", open: true, query: "OTHERDOC pair" }] });
     await openDoc();
     await settled();
-    expect(panel().textContent).toContain(PAIR);
+    await waitFor(() => expect(panel().textContent).toContain(PAIR));
     expect(panel().textContent).not.toContain("OTHERDOC pair");
   });
   it("P2 a non-mine card whose id IS one of this document's runs and whose text is NOT blank is not listed (the mine filter on its own)", async () => {
@@ -105,7 +105,7 @@ describe("tester probes", () => {
     extraCards = [{ id: S1.toUpperCase(), mine: true, can_act: true, tree: [{ id: "x", branch_kind: "interhub", open: true, query: PAIR }] }];
     await openDoc();
     await settled();
-    expect(panel().textContent).toContain(PAIR);
+    await waitFor(() => expect(panel().textContent).toContain(PAIR));
   });
   it("P4 a double press on Add as a gap sends ONE write", async () => {
     plant();
@@ -119,7 +119,7 @@ describe("tester probes", () => {
     fireEvent.click(within(panel()).getByTestId("tpc-add"));
     release();
     await waitFor(() => expect(screen.getByTestId("tpc-on-list")).toBeTruthy());
-    expect(gapPosts().length).toBe(1);
+    await waitFor(() => expect(gapPosts().length).toBe(1));
     expect(gaps.rows().length).toBe(1);
   });
   it("P5 a person change while an add is in flight leaves no note or row of alice under bob", async () => {
@@ -151,7 +151,7 @@ describe("tester probes", () => {
     gaps.plantGap(A, { path: CPU, text: PAIR.toUpperCase(), origin: "user", state: "researching" });
     fireEvent.click(within(panel()).getByTestId("tpc-add"));
     await waitFor(() => expect(screen.getByTestId("tpc-note").textContent).toMatch(/already a gap/i));
-    expect(screen.getByTestId("tpc-note").textContent).toContain(PAIR.toUpperCase());
+    await waitFor(() => expect(screen.getByTestId("tpc-note").textContent).toContain(PAIR.toUpperCase()));
     expect(gaps.rows().length).toBe(1);
   });
   it("P7 a server error on add shows the app's words, never the server's", async () => {
@@ -180,7 +180,7 @@ describe("tester probes", () => {
     await openDoc();
     await settled();
     console.log("P9TEXT " + panel().textContent);
-    expect(panel().textContent).toContain("Lone Source Title");
+    await waitFor(() => expect(panel().textContent).toContain("Lone Source Title"));
     expect(document.body.innerHTML).not.toMatch(/c0de0000-0000/);
   });
   it("P10 a page link to a source leaf page (content/source/<uuid>) is not named by its bare id", async () => {
@@ -204,7 +204,7 @@ describe("tester probes", () => {
     gaps.plantPage({ id: "content/source/" + SRC2, title: SRC2, links: ["pages/cooling"] });
     await openDoc();
     await settled();
-    expect(within(panel()).getAllByTestId("tpc-near").map((x) => x.textContent).join("|")).toMatch(/a source page/); // the page is there, named neutrally
+    await waitFor(() => expect(within(panel()).getAllByTestId("tpc-near").map((x) => x.textContent).join("|")).toMatch(/a source page/)); // the page is there, named neutrally
     expect(document.body.innerHTML).not.toMatch(/c0de0000-0000/);
   });
   it("A2 (attempt 2) a page link to a source leaf page of a source the reader cannot open says so", async () => {
@@ -212,7 +212,7 @@ describe("tester probes", () => {
     gaps.plantHubs(A, CPU, [hub("pages/cooling", "ZETA Cooling", [{ kind: "page", id: "content/source/" + SRC1 }])]);
     await openDoc();
     await settled();
-    expect(within(panel()).getByTestId("tpc-via").textContent).toMatch(/a source you cannot open/);
+    await waitFor(() => expect(within(panel()).getByTestId("tpc-via").textContent).toMatch(/a source you cannot open/));
     expect(document.body.innerHTML).not.toMatch(/c0de0000-0000/);
   });
   it("A3 (attempt 2) a lone seed hub is titled by the reference title it was read through, and a report likewise", async () => {
@@ -232,7 +232,7 @@ describe("tester probes", () => {
     gaps.plantHubs(A, CPU, [{ centre: { slug: "content/source/" + SRC1, title: SRC1, page_class: null, in_degree: 0, lifecycle: null }, seeds: ["content/source/" + SRC1], links: [{ kind: "source", id: SRC1 }], sources: 1, thin: true, contested: false, contested_claims: [], why: [] }]);
     await openDoc();
     await settled();
-    expect(within(panel()).getAllByTestId("tpc-hub")[0].querySelector(".tpc-title")!.textContent).toMatch(/a source you cannot open/);
+    await waitFor(() => expect(within(panel()).getAllByTestId("tpc-hub")[0].querySelector(".tpc-title")!.textContent).toMatch(/a source you cannot open/));
     expect(document.body.innerHTML).not.toMatch(/c0de0000-0000/);
   });
   it("A5 (attempt 2) a gap already covered is named as covered, not offered again, and nothing is sent", async () => {
@@ -241,7 +241,7 @@ describe("tester probes", () => {
     await openDoc();
     await settled();
     expect(screen.queryByTestId("tpc-add")).toBeNull();
-    expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already covered/i);
+    await waitFor(() => expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already covered/i));
     expect(gapPosts()).toEqual([]);
   });
 });

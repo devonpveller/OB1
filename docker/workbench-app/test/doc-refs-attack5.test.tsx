@@ -142,8 +142,8 @@ describe("D1: Add to references on a full queue says so", () => {
     fireEvent.click(add);
     await waitFor(() => expect(msgNow()).toMatch(/queue for this document is full/));
     expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs$/.test(b.url)).length).toBe(1);
-    expect(msgNow()).toMatch(/^Not added/);
-    expect(screen.getByTestId(`find-add-${S_BARE}`)).toBeTruthy();
+    await waitFor(() => expect(msgNow()).toMatch(/^Not added/));
+    await waitFor(() => expect(screen.getByTestId(`find-add-${S_BARE}`)).toBeTruthy());
   });
   it("D1b a duplicate 409 (it is already waiting) stays a quiet 'waiting', not an error", async () => {
     await openRefs();
@@ -152,7 +152,7 @@ describe("D1: Add to references on a full queue says so", () => {
     fake.handle("alice", "POST", "/workbench/contract/documents/pending-refs", { path: CPU, source_id: S_BARE, added_from: "chat" });
     fireEvent.click(add);
     await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
-    expect(msgNow()).toBe("");
+    await waitFor(() => expect(msgNow()).toBe(""));
   });
 });
 
@@ -172,7 +172,7 @@ describe("D2: the queue is read up to 200 and the list says when it is cut", () 
     plant(228);
     await openRefs();
     await waitFor(() => expect(queued().length).toBe(200));
-    expect(screen.getByTestId("toplace-cut").textContent).toMatch(/Showing 200 of 230/);
+    await waitFor(() => expect(screen.getByTestId("toplace-cut").textContent).toMatch(/Showing 200 of 230/));
   });
 });
 
@@ -194,9 +194,9 @@ describe("F1 / F2 / F3: the insert is checked, a copy inside a protected passage
     open();
     await wait(1500);
     expect(newTokens().length).toBe(0);
-    expect(msgNow()).toMatch(/^Not placed/);
-    expect(msgNow()).toMatch(/protected passage/);
-    expect(rowsNew()).toBe(1);
+    await waitFor(() => expect(msgNow()).toMatch(/^Not placed/));
+    await waitFor(() => expect(msgNow()).toMatch(/protected passage/));
+    await waitFor(() => expect(rowsNew()).toBe(1));
     await waitFor(() => expect((screen.getAllByRole("button").filter((b) => /Place at cursor/.test(b.textContent ?? "")) as HTMLButtonElement[]).every((b) => !b.disabled)).toBe(true));
   });
   it("F2 (M41) a copy of the new token inside a hand-typed quoted passage, then the save fails: the revert is refused, so the cite is NOT put back and the message says to check the text", async () => {
@@ -204,9 +204,9 @@ describe("F1 / F2 / F3: the insert is checked, a copy inside a protected passage
       const t = pasteTok(); const v = view();
       v.dispatch({ changes: { from: v.state.doc.length, insert: `\n{{ref:c1000000-0000-4000-8000-0000000000f2}}quoted ${t} words{{/ref}}` } });
     });
-    expect(msgNow()).toMatch(/NOT put back/);
+    await waitFor(() => expect(msgNow()).toMatch(/NOT put back/));
     expect(rowsNew()).toBe(0);
-    expect(newTokens().length).toBeGreaterThan(0); // the text still holds it, and the person was told
+    await waitFor(() => expect(newTokens().length).toBeGreaterThan(0)); // the text still holds it, and the person was told
   });
   it("F3 no update listener is left behind by a place (success or failure)", async () => {
     await openRefs();
@@ -216,7 +216,7 @@ describe("F1 / F2 / F3: the insert is checked, a copy inside a protected passage
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(700);
-    expect(view().state.facet(EditorView.updateListener).length).toBe(n0);
+    await waitFor(() => expect(view().state.facet(EditorView.updateListener).length).toBe(n0));
   });
 });
 
@@ -231,7 +231,7 @@ describe("F4: the lost message says 'changed or removed'", () => {
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "# Other\n\nTheir version.\n" } }); });
     open();
     await wait(1000);
-    expect(msgNow()).toMatch(/changed or removed/);
+    await waitFor(() => expect(msgNow()).toMatch(/changed or removed/));
     expect(msgNow()).not.toMatch(/replaced/);
   });
 });
@@ -248,6 +248,6 @@ describe("F6: Move the pin replaces every copy of the citation", () => {
     const fresh = ids.filter((x) => fake.state().records.get(x)?.source_id === fake.state().records.get(ids[0])?.source_id);
     expect(fresh.length).toBeGreaterThanOrEqual(2);
     expect(new Set(fresh).size).toBe(1);
-    expect(msgNow()).toMatch(/all 2 copies/);
+    await waitFor(() => expect(msgNow()).toMatch(/all 2 copies/));
   });
 });

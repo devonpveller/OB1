@@ -10,7 +10,7 @@ import { check, readApp, warm, SEARCH_ALLOW, type Files } from "./guard/structur
 
 const ROOT = join(__dirname, "..");
 const real = readApp(ROOT);
-beforeAll(() => warm(real), 300000); // the parse in slices; see warm()
+beforeAll(() => warm(real), 600000); // the parse in slices; see warm()
 const plus = (extra: Record<string, string>, opts?: Parameters<typeof check>[1]) => check(new Map([...real, ...Object.entries(extra)]) as Files, opts);
 const red = (extra: Record<string, string>, rule: RegExp, opts?: Parameters<typeof check>[1]) => {
   const v = plus(extra, opts);

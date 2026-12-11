@@ -101,7 +101,7 @@ describe("acceptance 1: opens from every screen and closes back to the same plac
       const theme = screen.getByTestId("theme");
       theme.focus();
       ctrlK();
-      expect(dialog().getAttribute("aria-modal")).toBe("true");
+      await waitFor(() => expect(dialog().getAttribute("aria-modal")).toBe("true"));
       await waitFor(() => expect(document.activeElement).toBe(input()));
       main.scrollTop = 0; // whatever happened behind it while it was open
       fireEvent.keyDown(document.body, { key: "Escape" });
@@ -116,7 +116,7 @@ describe("acceptance 1: opens from every screen and closes back to the same plac
     main.scrollTop = 55;
     screen.getByTestId("search-box").focus();
     fireEvent.click(screen.getByTestId("search-box"));
-    expect(dialog()).toBeTruthy();
+    await waitFor(() => expect(dialog()).toBeTruthy());
     fireEvent.click(screen.getByTestId("search-close"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(main.scrollTop).toBe(55);
@@ -143,7 +143,7 @@ describe("acceptance 2: the default scope", () => {
     expect(chipOn(/^From ALPHA Upgrading the CPU/).getAttribute("aria-pressed")).toBe("true");
     expect(chipOn(/^Whole library/).getAttribute("aria-pressed")).toBe("false");
     expect(chipOn(/^Library and my thoughts/).getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getByTestId("search-for").textContent).toMatch(/ALPHA Upgrading the CPU/);
+    await waitFor(() => expect(screen.getByTestId("search-for").textContent).toMatch(/ALPHA Upgrading the CPU/));
     cleanup();
     await boot("/");
     ctrlK();
@@ -182,9 +182,9 @@ describe("acceptance 3: a thought appears only in 'library and my thoughts', mar
     await waitFor(() => expect(keys().some((k) => k.startsWith("thought:"))).toBe(true));
     expect(urls("own-thoughts").length).toBeGreaterThan(0);
     const r = row(keys().find((k) => k.startsWith("thought:"))!);
-    expect(within(r).getByTestId("private-tag").textContent).toBe("private to you");
+    await waitFor(() => expect(within(r).getByTestId("private-tag").textContent).toBe("private to you"));
     expect(r.textContent).toMatch(/THOUGHT-ALICE/);
-    expect(screen.getByTestId("picker-count").textContent).toBe("1 match");
+    await waitFor(() => expect(screen.getByTestId("picker-count").textContent).toBe("1 match"));
   });
   it("switching away drops the thought AT ONCE, while the next answer is still on its way (no stale thought in another scope)", async () => {
     await boot("/");
@@ -220,7 +220,7 @@ describe("acceptance 3: a thought appears only in 'library and my thoughts', mar
     scopeChip(/^Library and my thoughts/);
     type("Source 1");
     await waitFor(() => expect(keys().length).toBeGreaterThan(0));
-    expect(screen.getByTestId("picker-mine-note")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("picker-mine-note")).toBeTruthy());
     expect(document.body.textContent).not.toMatch(/relation thoughts/);
   });
 });
@@ -232,28 +232,28 @@ describe("acceptance 4: the keyboard alone", () => {
     const all = keys();
     expect(all.length).toBeGreaterThan(2);
     const opt = () => document.querySelector("[role=option].act") as HTMLElement;
-    expect(opt().getAttribute("data-key")).toBe(all[0]);
+    await waitFor(() => expect(opt().getAttribute("data-key")).toBe(all[0]));
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     fireEvent.keyDown(input(), { key: "ArrowDown" });
-    expect(opt().getAttribute("data-key")).toBe(all[2]);
-    expect(input().getAttribute("aria-activedescendant")).toBe(opt().id);
+    await waitFor(() => expect(opt().getAttribute("data-key")).toBe(all[2]));
+    await waitFor(() => expect(input().getAttribute("aria-activedescendant")).toBe(opt().id));
     fireEvent.keyDown(input(), { key: "ArrowUp" });
-    expect(opt().getAttribute("data-key")).toBe(all[1]);
+    await waitFor(() => expect(opt().getAttribute("data-key")).toBe(all[1]));
     fireEvent.keyDown(input(), { key: " " });
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)"));
     expect(row(all[1]).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(input(), { key: " " }); // again: unticks
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)"));
     fireEvent.keyDown(input(), { key: " " });
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     fireEvent.keyDown(input(), { key: " " });
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)"));
     fireEvent.keyDown(input(), { key: "Enter" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(window.location.search).toContain("source=");
     // Esc on a fresh overlay
     ctrlK();
-    expect(dialog()).toBeTruthy();
+    await waitFor(() => expect(dialog()).toBeTruthy());
     fireEvent.keyDown(input(), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -262,7 +262,7 @@ describe("acceptance 4: the keyboard alone", () => {
     await search("SRC-SHARED Source 1");
     const before = screen.getByTestId("picker-nsel").textContent;
     expect(fireEvent.keyDown(input(), { key: " " })).toBe(true); // not prevented: the browser types the space
-    expect(screen.getByTestId("picker-nsel").textContent).toBe(before);
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe(before));
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     expect(fireEvent.keyDown(input(), { key: " " })).toBe(false); // prevented: ticked
     type("SRC-SHARED Source 1 "); // typing again hands Space back to the query
@@ -277,7 +277,7 @@ describe("acceptance 4: the keyboard alone", () => {
     await waitFor(() => expect(screen.getByTestId("add-said").textContent).toMatch(/Added 1 to ALPHA Upgrading the CPU/));
     (document.activeElement as HTMLElement).blur();
     fireEvent.keyDown(document.body, { key: "Tab" });
-    expect(dialog().contains(document.activeElement)).toBe(true);
+    await waitFor(() => expect(dialog().contains(document.activeElement)).toBe(true));
     for (const e of within(dialog()).queryAllByRole("button")) expect(e.getAttribute("tabindex")).toBeNull();
   });
 });
@@ -291,18 +291,18 @@ describe("acceptance 5: what the locked document already holds is hidden, with a
     type("SRC-SHARED Source 1");
     await waitFor(() => expect(keys().length).toBeGreaterThan(0));
     expect(keys()).not.toContain("source:" + SRC(1));
-    expect(screen.getByTestId("linked-state").textContent).toBe("already in your document: hidden (1)");
+    await waitFor(() => expect(screen.getByTestId("linked-state").textContent).toBe("already in your document: hidden (1)"));
     fireEvent.click(screen.getByTestId("linked-toggle"));
-    expect(screen.getByTestId("linked-toggle").textContent).toBe("hide");
-    expect(keys()).toContain("source:" + SRC(1));
-    expect(within(row("source:" + SRC(1))).getByText("already in your document")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("linked-toggle").textContent).toBe("hide"));
+    await waitFor(() => expect(keys()).toContain("source:" + SRC(1)));
+    await waitFor(() => expect(within(row("source:" + SRC(1))).getByText("already in your document")).toBeTruthy());
     fireEvent.click(screen.getByTestId("linked-toggle"));
     expect(keys()).not.toContain("source:" + SRC(1));
     // a claim waiting in the to-place list is held too
     type("socket takes");
     await waitFor(() => expect(screen.getByTestId("picker-empty")).toBeTruthy());
     fireEvent.click(screen.getByTestId("linked-toggle"));
-    expect(keys()).toContain("claim:" + CLAIM_SHARED);
+    await waitFor(() => expect(keys()).toContain("claim:" + CLAIM_SHARED));
     cleanup();
     await boot("/");
     ctrlK();
@@ -325,8 +325,8 @@ describe("tick several: Add all to references, Save for reading", () => {
     await search("Source ");
     const want = keys().filter((k) => k.startsWith("source:")).slice(0, 3);
     for (const k of want) fireEvent.click(row(k));
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (3)");
-    expect(screen.getByTestId("picker-ok").textContent).toBe("Add all 3 to references");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (3)"));
+    await waitFor(() => expect(screen.getByTestId("picker-ok").textContent).toBe("Add all 3 to references"));
     fireEvent.click(screen.getByTestId("picker-ok"));
     await waitFor(() => expect(screen.getByTestId("add-said").textContent).toMatch(/Added 3 to ALPHA Upgrading the CPU's to-place list/));
     const posts = seen.filter((r) => r.method === "POST" && r.url.includes("pending-refs"));
@@ -335,8 +335,8 @@ describe("tick several: Add all to references, Save for reading", () => {
     expect(lib.pendingRows().filter((r) => r.owner === PEOPLE.alice.sub)).toHaveLength(3);
     await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)"));
     await waitFor(() => expect(keys().length).toBeGreaterThan(0)); // the same query again, after the remount
-    expect(keys().some((k) => want.includes(k))).toBe(false);
-    expect(screen.getByTestId("linked-state").textContent).toMatch(/hidden \(3\)/);
+    await waitFor(() => expect(keys().some((k) => want.includes(k))).toBe(false));
+    await waitFor(() => expect(screen.getByTestId("linked-state").textContent).toMatch(/hidden \(3\)/));
   });
   it("a document in the tray is named as not added and nothing is sent for it; no lock: a plain note and nothing sent", async () => {
     await boot("/", { lock: true });
@@ -360,7 +360,7 @@ describe("tick several: Add all to references, Save for reading", () => {
     await search("SRC-SHARED Source 1");
     const src = keys().filter((k) => k.startsWith("source:")).slice(0, 2);
     for (const k of src) fireEvent.click(row(k));
-    expect(screen.getByTestId("search-save").textContent).toBe("Save 2 for reading");
+    await waitFor(() => expect(screen.getByTestId("search-save").textContent).toBe("Save 2 for reading"));
     fireEvent.click(screen.getByTestId("search-save"));
     await waitFor(() => expect(screen.getByTestId("search-said").textContent).toMatch(/Saved 2 for reading/));
     const mine = saved.rows().filter((r) => r.owner_sub === PEOPLE.alice.sub);
@@ -381,7 +381,7 @@ describe("tick several: Add all to references, Save for reading", () => {
     type("SRC-SHARED Source 1");
     await waitFor(() => expect(keys().some((k) => k.startsWith("source:"))).toBe(true));
     fireEvent.click(row(keys().find((k) => k.startsWith("source:"))!));
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (3)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (3)"));
     fireEvent.click(screen.getByTestId("search-save"));
     await waitFor(() => expect(screen.getByTestId("search-said").textContent).toMatch(/Saved 1 for reading\. 2 are not a source or a claim, so was left out/));
     expect(seen.filter((r) => r.method === "POST" && r.url.includes("contract/saved"))).toHaveLength(1);
@@ -394,12 +394,12 @@ describe("tick several: Add all to references, Save for reading", () => {
     type("THOUGHT-ALICE");
     await waitFor(() => expect(keys().length).toBe(1));
     fireEvent.click(row(keys()[0]));
-    expect((screen.getByTestId("search-save") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("search-save") as HTMLButtonElement).disabled).toBe(true));
   });
   it("results span the person's documents and the shared sources, all through the one picker (kinds listed with counts)", async () => {
     await boot("/");
     await search("ALPHA");
-    expect(keys().some((k) => k.startsWith("document:"))).toBe(true);
+    await waitFor(() => expect(keys().some((k) => k.startsWith("document:"))).toBe(true));
     type("SRC-SHARED");
     await waitFor(() => expect(keys().some((k) => k.startsWith("source:"))).toBe(true));
     const kinds = within(screen.getByRole("group", { name: "Kind" })).getAllByRole("button").map((b) => b.textContent ?? "");
@@ -427,7 +427,7 @@ describe("acceptance 6: two identities - B never gets, sees or counts A's docume
       await waitFor(() => expect(urls("own-thoughts").length).toBeGreaterThan(0));
       await idle();
       expect(keys(), words).toEqual([]);
-      expect(screen.getByTestId("picker-count").textContent, words).toBe("0 matches"); // the count of nothing, not "of N found"
+      await waitFor(() => expect(screen.getByTestId("picker-count").textContent, words).toBe("0 matches")); // the count of nothing, not "of N found"
       expect(document.body.textContent).not.toMatch(/THOUGHT-ALICE|ALPHA|compost|CLAIM-PRIVATE/);
       expect(document.querySelector("[data-testid=picker-empty]")).toBeTruthy();
       fireEvent.keyDown(document.body, { key: "Escape" });
@@ -463,8 +463,8 @@ describe("acceptance 6: two identities - B never gets, sees or counts A's docume
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.body.textContent).not.toMatch(/THOUGHT-ALICE/);
     ctrlK();
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)");
-    expect(input().value).toBe("");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)"));
+    await waitFor(() => expect(input().value).toBe(""));
   });
   it("the fake this suite drives matches the real search (a private-report claim is the owner's alone): it fails if the fake returns it to anyone", () => {
     const r = (p: Person) => lib.handle(p, "GET", `/workbench/contract/search?q=${encodeURIComponent(PRIVATE_MARKER)}`)!.body.results.map((x: any) => x.id);
@@ -506,7 +506,7 @@ describe("acceptance 7: retrieval only - no model is called, nothing is stored",
     scopeChip(/^Library and my thoughts/);
     type("THOUGHT-ALICE");
     await waitFor(() => expect(keys().length).toBe(1));
-    expect(document.title).toBe(title);
+    await waitFor(() => expect(document.title).toBe(title));
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
@@ -557,10 +557,10 @@ describe("the page behind", () => {
   it("one dialog however many times Ctrl+K is pressed; the page is inert while it is open", async () => {
     await boot("/documents");
     ctrlK(); ctrlK();
-    expect(screen.getAllByRole("dialog", { name: "Search" })).toHaveLength(1);
-    expect(screen.getByTestId("page").hasAttribute("inert")).toBe(true);
+    await waitFor(() => expect(screen.getAllByRole("dialog", { name: "Search" })).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("page").hasAttribute("inert")).toBe(true));
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.getByTestId("page").hasAttribute("inert")).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("page").hasAttribute("inert")).toBe(false));
     act(() => navigate("/library"));
   });
 });

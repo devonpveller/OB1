@@ -72,24 +72,24 @@ describe("the tabs", () => {
   it("Mine lists only the caller's episodes; Shared lists every shared one, anyone's; All lists what the server sent; none lists another person's unshared one", async () => {
     await open();
     await tab("mine");
-    expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`].sort());
+    await waitFor(() => expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`].sort()));
     await tab("shared");
-    expect(titles().sort()).toEqual([`${MARK_A} shared two`, `${MARK_B} shared`].sort());
+    await waitFor(() => expect(titles().sort()).toEqual([`${MARK_A} shared two`, `${MARK_B} shared`].sort()));
     await tab("all");
-    expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`, `${MARK_B} shared`].sort());
+    await waitFor(() => expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`, `${MARK_B} shared`].sort()));
     expect(page()).not.toContain(`${MARK_B} private`); // bob's unshared one: in no tab, no count, no search
   });
   it("the tab counts and the search count only what the server sent the caller", async () => {
     await open();
-    expect(screen.getByTestId("tab-all").textContent).toBe("All 3");
-    expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2");
-    expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2");
+    await waitFor(() => expect(screen.getByTestId("tab-all").textContent).toBe("All 3"));
+    await waitFor(() => expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2"));
+    await waitFor(() => expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2"));
     fireEvent.change(screen.getByTestId("search"), { target: { value: "private" } });
-    expect(titles()).toEqual([`${MARK_A} private one`]); // bob's "private" episode is not in the list to be found
+    await waitFor(() => expect(titles()).toEqual([`${MARK_A} private one`])); // bob's "private" episode is not in the list to be found
     fireEvent.change(screen.getByTestId("search"), { target: { value: MARK_B } });
-    expect(titles()).toEqual([`${MARK_B} shared`]);
+    await waitFor(() => expect(titles()).toEqual([`${MARK_B} shared`]));
     fireEvent.change(screen.getByTestId("search"), { target: { value: "nothing like this" } });
-    expect(screen.getByTestId("eps-empty").textContent).toMatch(/No episode has that/);
+    await waitFor(() => expect(screen.getByTestId("eps-empty").textContent).toMatch(/No episode has that/));
   });
   it("a row says whose it is and whether it is private, without naming anyone", async () => {
     await open();
@@ -114,13 +114,13 @@ describe("the tabs", () => {
 describe("live now, being made, failed", () => {
   it("Live now is empty and says so", async () => {
     await open();
-    expect(screen.getByTestId("live-empty").textContent).toMatch(/No live discussions/);
+    await waitFor(() => expect(screen.getByTestId("live-empty").textContent).toMatch(/No live discussions/));
   });
   it("Being made lists the caller's queued and rendering requests, not a finished or failed one, not anyone else's", async () => {
     await open();
     const rows = screen.getAllByTestId("making-row");
     expect(rows.map((r) => r.querySelector(".pc-title")!.textContent).sort()).toEqual([`${MARK_A} rendering`, `${MARK_A} waiting`].sort());
-    expect(within(screen.getByTestId("being-made")).getByRole("heading").textContent).toBe("Being made (2)");
+    await waitFor(() => expect(within(screen.getByTestId("being-made")).getByRole("heading").textContent).toBe("Being made (2)"));
     expect(page()).not.toContain(`${MARK_B} broke`);
     expect(beingMade([{ id: "1", title: "", state: "done", episodeId: null, createdAt: "" }])).toEqual([]);
     expect(failedOf([{ id: "1", title: "", state: "failed", episodeId: null, createdAt: "" }])).toHaveLength(1);
@@ -138,7 +138,7 @@ describe("live now, being made, failed", () => {
       fake.hook("render", { id: ids.reqQ, to: "done" });
       await act(async () => { vi.advanceTimersByTime(POLL_MS + 50); });
       await waitFor(() => expect(titles()).toContain(`${MARK_A} waiting`));
-      expect(screen.getAllByTestId("making-row")).toHaveLength(1);
+      await waitFor(() => expect(screen.getAllByTestId("making-row")).toHaveLength(1));
       // and the episode a render makes starts private
       const made = [...fake.t.episodes.values()].find((e) => e.title === `${MARK_A} waiting`)!;
       expect(made.shared).toBe(false);
@@ -147,7 +147,7 @@ describe("live now, being made, failed", () => {
   it("a failed read says so and offers Try again; it is never an empty list", async () => {
     fake.hook("fail-list", { on: true });
     await open();
-    expect(screen.getByTestId("eps-failed").textContent).toMatch(/Could not load the episodes/);
+    await waitFor(() => expect(screen.getByTestId("eps-failed").textContent).toMatch(/Could not load the episodes/));
     expect(screen.queryByTestId("eps-empty")).toBeNull();
     fake.hook("fail-list", { on: false });
     fireEvent.click(within(screen.getByTestId("eps-failed")).getByText("Try again"));
@@ -156,8 +156,8 @@ describe("live now, being made, failed", () => {
   it("a 200 that is not the route's JSON is a failed read, not an empty list", async () => {
     setFetcher(async (u) => new Response(u.includes("whoami") ? "{}" : "<html>sign in</html>", { status: 200 }));
     await open();
-    expect(screen.getByTestId("eps-failed")).toBeTruthy();
-    expect(screen.getByTestId("reqs-failed")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("eps-failed")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("reqs-failed")).toBeTruthy());
     await expect(readEpisodes()).rejects.toThrow();
     await expect(readRequests()).rejects.toThrow();
   });
@@ -166,16 +166,16 @@ describe("live now, being made, failed", () => {
 describe("Try again", () => {
   it("calls retry once on the failed request; it goes failed -> queued and is listed as being made", async () => {
     await open();
-    expect(screen.getAllByTestId("failed-row")).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("failed-row")).toHaveLength(1));
     expect(fake.t.requests.get(ids.reqF).state).toBe("failed");
     const btn = screen.getByTestId("try-again");
     fireEvent.click(btn);
     fireEvent.click(btn); // a second tap while the first is in flight
     await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
-    expect(writes()).toEqual([`POST /requests/${ids.reqF}/retry`]);
+    await waitFor(() => expect(writes()).toEqual([`POST /requests/${ids.reqF}/retry`]));
     expect(fake.t.requests.get(ids.reqF).state).toBe("queued");
     expect(fake.state.handedOff.filter((x) => x === ids.reqF)).toHaveLength(1);
-    expect(screen.getAllByTestId("making-row").map((r) => r.querySelector(".pc-title")!.textContent)).toContain(`${MARK_A} broke`);
+    await waitFor(() => expect(screen.getAllByTestId("making-row").map((r) => r.querySelector(".pc-title")!.textContent)).toContain(`${MARK_A} broke`));
   });
   it("a request that has already moved on (409) says so, without the server's words, and the screen looks again", async () => {
     await open();
@@ -205,7 +205,7 @@ describe("Try again", () => {
     await open();
     fireEvent.click(screen.getByTestId("try-again"));
     await waitFor(() => expect(screen.getByTestId("retry-msg").textContent).toMatch(/Could not try again/));
-    expect(screen.getAllByTestId("failed-row")).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("failed-row")).toHaveLength(1));
   });
 });
 
@@ -216,7 +216,7 @@ describe("the player", () => {
     const a = (await screen.findByTestId("audio")) as HTMLAudioElement;
     expect(a.getAttribute("src")).toMatch(/^\/workbench\/contract\/podcasts\/[^/]+\/audio$/);
     expect(a.hasAttribute("controls")).toBe(true);
-    expect(screen.getByTestId("player-title").textContent).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("player-title").textContent).toBeTruthy());
   });
   it("the server's 206 for a range, 416 past the end, and one 404 for another person's unshared episode, a missing one and a bad id", () => {
     const get = (id: string, mode: Who, range?: string) => fake.handle("GET", `/workbench/contract/podcasts/${id}/audio`, undefined, mode, range ? { range } : {});
@@ -240,7 +240,7 @@ describe("the player", () => {
     fireEvent.click(screen.getAllByTestId("play")[0]);
     const a = await screen.findByTestId("audio");
     fireEvent.error(a);
-    expect(screen.getByTestId("player-gone").textContent).toMatch(/This episode is not available/);
+    await waitFor(() => expect(screen.getByTestId("player-gone").textContent).toMatch(/This episode is not available/));
     expect(screen.queryByTestId("audio")).toBeNull();
     fireEvent.click(screen.getByTestId("player-close"));
     expect(screen.queryByTestId("player")).toBeNull();
@@ -259,27 +259,27 @@ describe("Make an episode", () => {
 
   it("from a run: a render request of kind run, queued, for the caller's team; the episode it makes is private and nothing offers to share it", async () => {
     await openDialog();
-    expect(screen.getByTestId("make-private").textContent).toMatch(/starts private to you/);
+    await waitFor(() => expect(screen.getByTestId("make-private").textContent).toMatch(/starts private to you/));
     await waitFor(() => expect(screen.queryAllByTestId("make-source").length).toBe(1)); // only alice's run
     fireEvent.click(screen.getByTestId("make-source"));
     expect(shareControls()).toEqual([]); // with the dialog open, too
-    expect(screen.getAllByTestId("make-team").map((x) => x.parentElement!.textContent)).toEqual(["Evening team", "Morning team"]); // alice's own, by name; not bob's
+    await waitFor(() => expect(screen.getAllByTestId("make-team").map((x) => x.parentElement!.textContent)).toEqual(["Evening team", "Morning team"])); // alice's own, by name; not bob's
     fireEvent.click(screen.getByLabelText("Morning team"));
-    expect((screen.getByTestId("make-title") as HTMLInputElement).value).toBe(`${MARK_A} run question`);
+    await waitFor(() => expect((screen.getByTestId("make-title") as HTMLInputElement).value).toBe(`${MARK_A} run question`));
     fireEvent.click(screen.getByTestId("make-go"));
     await waitFor(() => expect(screen.queryByTestId("make-dialog")).toBeNull());
-    expect(writes()).toEqual(["POST /requests"]);
+    await waitFor(() => expect(writes()).toEqual(["POST /requests"]));
     const r = lastRequest();
     expect(r.from).toEqual({ kind: "run", id: ids.runA });
     expect(r.state).toBe("queued");
     expect(r.team_id).toBe(ids.teamA);
-    expect(screen.getByTestId("make-note").textContent).toMatch(/Asked for/);
-    expect(screen.getAllByTestId("making-row").map((x) => x.textContent).join("|")).toContain(`${MARK_A} run question`);
+    await waitFor(() => expect(screen.getByTestId("make-note").textContent).toMatch(/Asked for/));
+    await waitFor(() => expect(screen.getAllByTestId("making-row").map((x) => x.textContent).join("|")).toContain(`${MARK_A} run question`));
     // the renderer finishes: the episode is private (shared = false), and no control on the screen offers to share it
     fake.hook("render", { id: r.id, to: "done" });
     expect([...fake.t.episodes.values()].find((e) => e.title === `${MARK_A} run question`)!.shared).toBe(false);
     expect(shareControls()).toEqual([]);
-    expect(requestLog().some((x) => /share-preview/.test(x.url) || (x.method === "PATCH"))).toBe(false);
+    await waitFor(() => expect(requestLog().some((x) => /share-preview/.test(x.url) || (x.method === "PATCH"))).toBe(false));
   });
   it.each([
     ["document", () => ({ path: "documents/k-a/Plan.md", label: `${MARK_A} plan` })],
@@ -301,25 +301,25 @@ describe("Make an episode", () => {
     fireEvent.click(screen.getByLabelText("A topic"));
     const q = await screen.findByTestId("picker-q");
     fireEvent.change(q, { target: { value: "retr" } });
-    const row = await screen.findByText("Retrieval", {}, { timeout: 60000 });
+    const row = await screen.findByText("Retrieval", {}, { timeout: 150000 });
     fireEvent.click(row.closest("[role=option]") ?? row);
     fireEvent.click(screen.getByText("Use this topic"));
     await screen.findByTestId("make-topic-chosen");
     fireEvent.click(screen.getByTestId("make-go"));
     await waitFor(() => expect(screen.queryByTestId("make-dialog")).toBeNull());
-    expect(lastRequest().from).toEqual({ kind: "topic", id: "retrieval" });
+    await waitFor(() => expect(lastRequest().from).toEqual({ kind: "topic", id: "retrieval" }));
   });
   it("from a report: offered only when the address names one of the caller's own (?from=report:<id>)", async () => {
     window.history.pushState({}, "", `/podcasts?from=report:${ids.reportA}`);
     render(<Podcasts subject="u-alice" whoAnswered />);
     await screen.findByTestId("make-dialog");
     await waitFor(() => expect(screen.queryAllByTestId("make-team").length).toBeGreaterThan(0));
-    expect(screen.getByLabelText("A report")).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("A report")).toBeTruthy());
     fireEvent.change(screen.getByTestId("make-title"), { target: { value: "My report episode" } });
     fireEvent.click(screen.getByTestId("make-go"));
     await waitFor(() => expect(screen.queryByTestId("make-dialog")).toBeNull());
-    expect(lastRequest().from).toEqual({ kind: "report", id: ids.reportA });
-    expect(lastRequest().title).toBe("My report episode");
+    await waitFor(() => expect(lastRequest().from).toEqual({ kind: "report", id: ids.reportA }));
+    await waitFor(() => expect(lastRequest().title).toBe("My report episode"));
     cleanup();
     window.history.pushState({}, "", "/podcasts");
     await open();
@@ -361,22 +361,22 @@ describe("Make an episode", () => {
   });
   it("the button stays off until a source, a team and a title are chosen, and one tap makes one request", async () => {
     await openDialog();
-    expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true));
     await waitFor(() => expect(screen.queryAllByTestId("make-source").length).toBe(1));
     fireEvent.click(screen.getByTestId("make-source"));
     const go = screen.getByTestId("make-go") as HTMLButtonElement;
     expect(go.disabled).toBe(false);
     fireEvent.click(go); fireEvent.click(go);
     await waitFor(() => expect(screen.queryByTestId("make-dialog")).toBeNull());
-    expect(writes()).toEqual(["POST /requests"]);
+    await waitFor(() => expect(writes()).toEqual(["POST /requests"]));
   });
   it("with no team it says to set one up in Cast and voices, and cannot ask", async () => {
     for (const k of [...fake.t.teams.keys()]) if (fake.t.teams.get(k).owner_sub === A()) fake.t.teams.delete(k);
     await open();
     fireEvent.click(screen.getByTestId("make-open"));
     await screen.findByTestId("make-no-team");
-    expect(screen.getByTestId("make-no-team").querySelector("a")!.getAttribute("href")).toBe("/cast");
-    expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("make-no-team").querySelector("a")!.getAttribute("href")).toBe("/cast"));
+    await waitFor(() => expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true));
   });
   it("an address that arrives while the screen is open opens the dialog on it (a different address is a different screen)", async () => {
     const r = render(<Podcasts subject="u-alice" whoAnswered />);
@@ -385,15 +385,15 @@ describe("Make an episode", () => {
     window.history.pushState({}, "", `/podcasts?from=idea:${ids.ideaA}`);
     r.rerender(<Podcasts subject="u-alice" whoAnswered />);
     expect(await screen.findByTestId("make-dialog")).toBeTruthy();
-    expect((screen.getByLabelText("An idea") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect((screen.getByLabelText("An idea") as HTMLInputElement).checked).toBe(true));
   });
   it("the button is off again when the title is cleared, with a source and a team chosen", async () => {
     await openDialog();
     await waitFor(() => expect(screen.queryAllByTestId("make-source").length).toBe(1));
     fireEvent.click(screen.getByTestId("make-source"));
-    expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(screen.getByTestId("make-title"), { target: { value: "   " } });
-    expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true));
   });
   it("fromSearch reads only a UUID of a run, idea or report", () => {
     expect(fromSearch(`?from=topic:${ids.runA}`)).toBeNull();
@@ -411,13 +411,13 @@ describe("two identities, and a switch of person", () => {
   it("bob sees alice's SHARED episode and nothing else of hers", async () => {
     who = "bob";
     await open("u-bob");
-    expect(titles().sort()).toEqual([`${MARK_A} shared two`, `${MARK_B} private`, `${MARK_B} shared`].sort());
+    await waitFor(() => expect(titles().sort()).toEqual([`${MARK_A} shared two`, `${MARK_B} private`, `${MARK_B} shared`].sort()));
     expect(page()).not.toContain(`${MARK_A} private one`);
     expect(page()).not.toContain(`${MARK_A} waiting`);
     expect(page()).not.toContain(`${MARK_A} broke`);
-    expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2");
-    expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2");
-    expect(screen.getAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).toEqual([`${MARK_B} broke`]);
+    await waitFor(() => expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2"));
+    await waitFor(() => expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2"));
+    await waitFor(() => expect(screen.getAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).toEqual([`${MARK_B} broke`]));
   });
   it("the shared row of someone else's carries no team id and the screen shows none", async () => {
     who = "bob";
@@ -440,7 +440,7 @@ describe("two identities, and a switch of person", () => {
     await waitFor(() => expect(screen.getByTestId("tab-all").textContent).toBe("All 3"));
     expect(screen.queryByTestId("make-dialog")).toBeNull();
     expect(screen.queryByTestId("player")).toBeNull();
-    expect((screen.getByTestId("search") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("search") as HTMLInputElement).value).toBe(""));
     expect(page()).not.toContain(MARK_A + " my draft");
     expect(page()).not.toContain(`${MARK_A} private one`);
     expect(page()).not.toContain(`${MARK_A} waiting`);
@@ -476,7 +476,7 @@ describe("what it asks for and keeps", () => {
     fireEvent.change(await screen.findByTestId("make-title"), { target: { value: `${MARK_A} typed` } });
     fireEvent.change(screen.getByTestId("search"), { target: { value: `${MARK_A} searched` } });
     fireEvent.change(screen.getByTestId("make-filter"), { target: { value: `${MARK_A} filtered` } });
-    expect(document.title).toBe("Podcasts - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Podcasts - Research workbench"));
     for (const s of [window.localStorage, window.sessionStorage]) {
       for (let i = 0; i < s.length; i++) expect(s.key(i)).toBe("workbench.theme");
     }

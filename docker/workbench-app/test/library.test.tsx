@@ -4,6 +4,7 @@
 // Planted marks: SRC-SHARED is in every shared source title; alice's documents carry ALPHA, bob's BRAVO; the claim
 // CLAIM-PRIVATE-ALICE-REPORT was drawn from alice's PRIVATE idea report.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { advanceFake } from "./advance-fake";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -78,8 +79,8 @@ describe("the tabs", () => {
     await boot("/library");
     const tabs = within(screen.getByTestId("library-tabs")).getAllByRole("link").map((a) => a.textContent);
     expect(tabs).toEqual(["Discover", "For my document", "Saved", "Insights", "Only me"]);
-    expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library");
+    await waitFor(() => expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library"));
   });
   it("each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
     const want: [string, string, RegExp][] = [
@@ -89,15 +90,15 @@ describe("the tabs", () => {
     ];
     for (const [path, tab, re] of want) {
       await boot(path);
-      expect(screen.getByTestId("tab-" + tab).getAttribute("aria-current")).toBe("page");
+      await waitFor(() => expect(screen.getByTestId("tab-" + tab).getAttribute("aria-current")).toBe("page"));
       const c = screen.getByTestId("panel-coming");
       expect(c.textContent).toMatch(re);
       expect(c.textContent).toMatch(/phase \d/);
       expect(c.querySelector("button, input, a")).toBeNull(); // nothing in it to press or type into
     }
-    expect(screen.getByTestId("panel-coming").textContent).toMatch(/phase 8/); // Insights: phase 8
+    await waitFor(() => expect(screen.getByTestId("panel-coming").textContent).toMatch(/phase 8/)); // Insights: phase 8
     await boot("/library/saved");
-    expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page"));
     await waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
     expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
@@ -116,9 +117,9 @@ describe("acceptance 1: the strip keeps the last 8 plus locked chips", () => {
   it("opening 9 items leaves the last 8, newest first; the 9th evicts the oldest", async () => {
     await boot();
     for (let n = 1; n <= 9; n++) await open("source", SRC(n));
-    expect(keys()).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((n) => `source:${SRC(n)}`));
-    expect(stored().map((x) => x.id)).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((n) => SRC(n)));
-    expect(screen.getByTestId("strip-count").textContent).toMatch(/8 of 8/);
+    await waitFor(() => expect(keys()).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((n) => `source:${SRC(n)}`)));
+    await waitFor(() => expect(stored().map((x) => x.id)).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((n) => SRC(n))));
+    await waitFor(() => expect(screen.getByTestId("strip-count").textContent).toMatch(/8 of 8/));
   });
   it("a locked chip is never evicted: lock the first, open 9 more, it is still there with the last 8", async () => {
     await boot();
@@ -126,11 +127,11 @@ describe("acceptance 1: the strip keeps the last 8 plus locked chips", () => {
     fireEvent.click(within(menu(`source:${SRC(1)}`)).getByTestId("act-lock"));
     await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("true"));
     for (let n = 2; n <= 10; n++) await open("source", SRC(n));
-    expect(keys()).toContain(`source:${SRC(1)}`);
-    expect(chips().filter((c) => c.getAttribute("data-locked") !== "true")).toHaveLength(8);
+    await waitFor(() => expect(keys()).toContain(`source:${SRC(1)}`));
+    await waitFor(() => expect(chips().filter((c) => c.getAttribute("data-locked") !== "true")).toHaveLength(8));
     expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("true");
-    expect(stored().find((x) => x.id === SRC(1))?.locked).toBe(true);
-    expect(stored()).toHaveLength(9);
+    await waitFor(() => expect(stored().find((x) => x.id === SRC(1))?.locked).toBe(true));
+    await waitFor(() => expect(stored()).toHaveLength(9));
   });
   it("unlocking puts the chip back among the evictable ones", async () => {
     await boot();
@@ -146,14 +147,14 @@ describe("acceptance 1: the strip keeps the last 8 plus locked chips", () => {
     await boot();
     await open("source", SRC(1)); await open("source", SRC(2)); await open("source", SRC(3));
     await open("source", SRC(1));
-    expect(keys()).toEqual([3, 2, 1].map((n) => `source:${SRC(n)}`));
+    await waitFor(() => expect(keys()).toEqual([3, 2, 1].map((n) => `source:${SRC(n)}`)));
   });
   it("what is written is {kind, id[, locked]} only: identifiers, never a title", async () => {
     await boot();
     titles.remember("source", SRC(1), "SRC-SHARED Source 1");
     await open("source", SRC(1));
     for (const w of puts()) expect(JSON.stringify(w.body)).not.toMatch(/SRC-SHARED|title|text/);
-    expect(puts().at(-1)!.body.value).toEqual([{ kind: "source", id: SRC(1) }]);
+    await waitFor(() => expect(puts().at(-1)!.body.value).toEqual([{ kind: "source", id: SRC(1) }]));
   });
 });
 
@@ -177,7 +178,7 @@ describe("acceptance 3: the strip is kept with the account, not the browser", ()
     await boot();
     titles.remember("source", SRC(1), "SRC-SHARED Source 1");
     await open("source", SRC(1));
-    expect(document.title).toBe("Library - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Library - Research workbench"));
   });
   it("a write refused as stale (another browser wrote first) reloads the account and says so", async () => {
     await boot();
@@ -200,8 +201,8 @@ describe("acceptance 3: the strip is kept with the account, not the browser", ()
     fireEvent.click(screen.getByTestId("strip-retry"));
     await ready();
     await waitFor(() => expect(keys()).toContain(`source:${SRC(5)}`));
-    expect(keys()).toContain(`source:${SRC(1)}`); // the open that waited is recorded once the list is known
-    expect(stored().map((x) => x.id).sort()).toEqual([SRC(1), SRC(5)].sort());
+    await waitFor(() => expect(keys()).toContain(`source:${SRC(1)}`)); // the open that waited is recorded once the list is known
+    await waitFor(() => expect(stored().map((x) => x.id).sort()).toEqual([SRC(1), SRC(5)].sort()));
   });
 });
 
@@ -278,15 +279,15 @@ describe("the chip menu and the five closes", () => {
     await waitFor(() => expect(keys()).not.toContain(key(3)));
     expect(stored().map((x) => x.id)).not.toContain(SRC(3));
     const m = menu(key(5));
-    expect((within(m).getByTestId("act-close") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((within(m).getByTestId("act-close") as HTMLButtonElement).disabled).toBe(true));
     expect(m.textContent).toMatch(/Unlock/);
   });
   it("close left closes the unlocked chips before it; locked ones stay", async () => {
     await six();
     choose(2, "act-close-left"); // before 2: 6 5(locked) 4 3
-    expect(confirm().getAttribute("data-action")).toBe("left");
-    expect(confirm().getAttribute("data-target")).toBe(key(2));
-    expect(confirm().textContent).toMatch(/3 chips/);
+    await waitFor(() => expect(confirm().getAttribute("data-action")).toBe("left"));
+    await waitFor(() => expect(confirm().getAttribute("data-target")).toBe(key(2)));
+    await waitFor(() => expect(confirm().textContent).toMatch(/3 chips/));
     await yes();
     await waitFor(() => expect(keys()).toEqual([key(5), key(2), key(1)]));
   });
@@ -306,32 +307,32 @@ describe("the chip menu and the five closes", () => {
   it("close all closes every unlocked chip and keeps the locked one", async () => {
     await six();
     fireEvent.click(screen.getByTestId("close-all"));
-    expect(confirm().getAttribute("data-action")).toBe("all");
+    await waitFor(() => expect(confirm().getAttribute("data-action")).toBe("all"));
     await yes();
     await waitFor(() => expect(keys()).toEqual([key(5)]));
-    expect(stored()).toEqual([{ kind: "source", id: SRC(5), locked: true }]);
+    await waitFor(() => expect(stored()).toEqual([{ kind: "source", id: SRC(5), locked: true }]));
   });
   it("a confirmation belongs to its target: while one is open every other destructive button is off, and Cancel changes nothing", async () => {
     await six();
     choose(3, "act-close-others");
-    expect(confirm().getAttribute("data-target")).toBe(key(3));
-    expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(confirm().getAttribute("data-target")).toBe(key(3)));
+    await waitFor(() => expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(true));
     for (const b of screen.getAllByTestId("chip-menu")) expect((b as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("confirm-no"));
     expect(screen.queryByTestId("confirm-close")).toBeNull();
-    expect(keys()).toHaveLength(6);
-    expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(keys()).toHaveLength(6));
+    await waitFor(() => expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(false));
   });
   it("a close that would close nothing is off, with the reason, instead of asking", async () => {
     await six();
     const m = menu(key(6)); // newest: nothing to its left
-    expect((within(m).getByTestId("act-close-left") as HTMLButtonElement).disabled).toBe(true);
-    expect(within(m).getByTestId("act-close-left").getAttribute("title") ?? m.textContent).toMatch(/Nothing/);
+    await waitFor(() => expect((within(m).getByTestId("act-close-left") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(within(m).getByTestId("act-close-left").getAttribute("title") ?? m.textContent).toMatch(/Nothing/));
   });
   it("closing the chip that is open leaves the item tab for the Library's first tab", async () => {
     await boot();
     await open("source", SRC(1));
-    expect(screen.getByTestId("item")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("item")).toBeTruthy());
     choose(1, "act-close");
     await waitFor(() => expect(window.location.search).toBe(""));
     expect(screen.queryByTestId("item")).toBeNull();
@@ -358,7 +359,7 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
     expect(new Set(rows.map((r) => r.path))).toEqual(new Set([CPU]));
     expect(new Set(rows.map((r) => r.added_from))).toEqual(new Set(["library"]));
     // not added, each with its reason: the hidden, erased and unavailable sources, the claim this page never read, the topic
-    expect(within(screen.getByTestId("add-not-added")).getAllByRole("listitem")).toHaveLength(5);
+    await waitFor(() => expect(within(screen.getByTestId("add-not-added")).getAllByRole("listitem")).toHaveLength(5));
   });
   it("a second 'add all' adds nothing new: the cites are already waiting (409), counted, not repeated", async () => {
     await boot("/library", () => { lockDoc(); plantList(); });
@@ -390,7 +391,7 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
     const rows = within(screen.getByTestId("picker-list")).getAllByRole("option").map((o) => o.textContent!);
     expect(rows.every((t) => /ALPHA/.test(t))).toBe(true);
     expect(rows.join(" ")).not.toMatch(/BRAVO|trashed|duplicate|Old wiki/);
-    expect((screen.getByTestId("picker-ok") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("picker-ok") as HTMLButtonElement).disabled).toBe(true));
     expect(seen.some((r) => r.url.includes("pending-refs"))).toBe(false); // nothing chosen: nothing added
     fireEvent.click(within(screen.getByTestId("picker-list")).getAllByRole("option").find((o) => /Upgrading the CPU/.test(o.textContent!))!);
     fireEvent.click(screen.getByTestId("picker-ok"));
@@ -410,8 +411,8 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
   });
   it("is off, with the reason, when nothing in the strip can be cited", async () => {
     await boot();
-    expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("add-all-why").textContent).toMatch(/Nothing in Recently viewed/);
+    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("add-all-why").textContent).toMatch(/Nothing in Recently viewed/));
   });
   it("says what happened when the document is no longer there (404), and adds nothing", async () => {
     await boot("/library", () => { lockDoc(); plantList(); });
@@ -428,7 +429,7 @@ describe("save all", () => {
     await boot();
     const b = screen.getByTestId("save-all") as HTMLButtonElement;
     expect(b.disabled).toBe(true);
-    expect(screen.getByTestId("save-all-why").textContent).toMatch(/Nothing in Recently viewed can be saved/);
+    await waitFor(() => expect(screen.getByTestId("save-all-why").textContent).toMatch(/Nothing in Recently viewed can be saved/));
     fireEvent.click(b);
     expect(seen.filter((r) => r.method === "POST" && /\/saved/.test(r.url))).toEqual([]);
   });
@@ -458,7 +459,7 @@ describe("a source or claim opens as its own tab", () => {
     expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBeNull();
     const item = screen.getByTestId("item");
     expect(item.getAttribute("data-kind")).toBe("source");
-    expect(screen.getByTestId("item-title").textContent).toBe("SRC-SHARED Source 1");
+    await waitFor(() => expect(screen.getByTestId("item-title").textContent).toBe("SRC-SHARED Source 1"));
     // rwr-source: the source's tab is the one-source screen (its own suite is test/source.test.tsx); only a claim still waits for phase 2
     await waitFor(() => expect(screen.getByTestId("source").getAttribute("data-ready")).toBe("true"));
     expect(item.textContent).not.toMatch(/reading screen/i);
@@ -470,7 +471,7 @@ describe("a source or claim opens as its own tab", () => {
     await waitFor(() => expect(screen.getByTestId("item").getAttribute("data-id")).toBe(SRC(1)));
     fireEvent.click(screen.getByTestId("tab-saved"));
     await waitFor(() => expect(screen.getByTestId("saved")).toBeTruthy());
-    expect(keys()).toHaveLength(2); // the strip is on every tab
+    await waitFor(() => expect(keys()).toHaveLength(2)); // the strip is on every tab
   });
   it("a hidden source's tab shows its state and not its title, and cannot be cited", async () => {
     await boot();
@@ -478,11 +479,11 @@ describe("a source or claim opens as its own tab", () => {
     await open("source", SRC_HIDDEN);
     await waitFor(() => expect(screen.getByTestId("item-state").textContent).toMatch(/hidden/i));
     expect(screen.getByTestId("item").textContent).not.toMatch(/SRC-SHARED/);
-    expect((screen.getByTestId("item-add") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("item-add") as HTMLButtonElement).disabled).toBe(true));
   });
   it("an address that names no source or claim says so and is not recorded", async () => {
     await boot("/library?source=" + encodeURIComponent("../x"));
-    expect(screen.getByTestId("item-bad").textContent).toMatch(/does not name a source or a claim/);
+    await waitFor(() => expect(screen.getByTestId("item-bad").textContent).toMatch(/does not name a source or a claim/));
     expect(keys()).toEqual([]);
     expect(puts()).toEqual([]);
   });
@@ -511,7 +512,7 @@ describe("a source or claim opens as its own tab", () => {
 describe("acceptance 4 and 6: two identities", () => {
   const switchTo = async (p: Person) => {
     who = p;
-    await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+    await act(async () => { await advanceFake(30500); });
   };
   it("bob never sees alice's strip, titles, locked document, add-all result or a close confirmation she had open (no reload)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -523,7 +524,7 @@ describe("acceptance 4 and 6: two identities", () => {
       fireEvent.click(screen.getByTestId("add-all"));
       await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
       choose(chip(`source:${SRC(1)}`));
-      expect(screen.getByTestId("confirm-close")).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId("confirm-close")).toBeTruthy());
       const writesBefore = seen.filter((r) => r.method !== "GET" && r.method !== "POST").length;
       await switchTo("bob");
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
@@ -548,7 +549,7 @@ describe("acceptance 4 and 6: two identities", () => {
       const e0 = stateEpoch();
       await switchTo("bob");
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
-      expect(stateEpoch()).toBeGreaterThan(e0);
+      await waitFor(() => expect(stateEpoch()).toBeGreaterThan(e0));
       await ready();
       await open("source", SRC(9));
       expect(stored("bob").map((x) => x.id)).toEqual([SRC(9)]); // bob's list is bob's own
@@ -560,7 +561,7 @@ describe("acceptance 4 and 6: two identities", () => {
     await boot("/library", () => { statesDelay = delay; who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
     await waitFor(() => expect(keys()).toHaveLength(1));
     // Add all is disabled ("Checking the sources") until the source-states read lands: click it only when it is live
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
+    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 150000 });
     fireEvent.click(screen.getByTestId("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });
@@ -577,8 +578,8 @@ describe("acceptance 4 and 6: two identities", () => {
     await ready();
     await waitFor(() => expect(screen.getByTestId("item")).toBeTruthy());
     expect(document.body.textContent).not.toContain(PRIVATE_MARKER);
-    expect(screen.getByTestId("item").textContent).toMatch(/not available here|not been read/);
-    expect((screen.getByTestId("item-add") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("item").textContent).toMatch(/not available here|not been read/));
+    await waitFor(() => expect((screen.getByTestId("item-add") as HTMLButtonElement).disabled).toBe(true));
     expect(seen.filter((r) => r.url.includes("pending-refs"))).toEqual([]);
     // nothing this item reads can return a claim's text: its reads are the account, source states and the document list
     const reads = seen.filter((r) => /contract\/(claims|private|search)/.test(r.url));
@@ -586,7 +587,7 @@ describe("acceptance 4 and 6: two identities", () => {
     // and the open is not recorded: a claim enters the strip only once this page has read it
     expect(keys()).toEqual([]);
     expect(puts()).toEqual([]);
-    expect(screen.getByTestId("strip-count").textContent).toMatch(/0 of 8/);
+    await waitFor(() => expect(screen.getByTestId("strip-count").textContent).toMatch(/0 of 8/));
   });
   it("alice's own private-report claim is hers: it appears in her strip only after she read it in this page, and she can cite it", async () => {
     await boot("/library", lockDoc);

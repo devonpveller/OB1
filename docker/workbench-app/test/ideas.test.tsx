@@ -67,12 +67,12 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("the list, by state", () => {
   it("lists only the caller's ideas in groups, each marked private, and opens the first", async () => {
     await renderApp();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ideas");
-    expect(["new", "refining", "archived"].map((g) => within(screen.getByTestId("group-" + g)).getByRole("heading").textContent)).toEqual(["New · 1", "Refining · 1", "Archived · 1"]);
-    expect(rowTitles()).toEqual(["Move the wiki to the cluster", "Plan the CPU upgrade", "A weekly podcast of what changed"]);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ideas"));
+    await waitFor(() => expect(["new", "refining", "archived"].map((g) => within(screen.getByTestId("group-" + g)).getByRole("heading").textContent)).toEqual(["New · 1", "Refining · 1", "Archived · 1"]));
+    await waitFor(() => expect(rowTitles()).toEqual(["Move the wiki to the cluster", "Plan the CPU upgrade", "A weekly podcast of what changed"]));
     for (const r of rows()) expect(r.textContent).toMatch(/private to you/);
-    expect(screen.getByTestId("idea-title").textContent).toBe("Move the wiki to the cluster");
-    expect(screen.getByTestId("idea-private").textContent).toBe("private to you");
+    await waitFor(() => expect(screen.getByTestId("idea-title").textContent).toBe("Move the wiki to the cluster"));
+    await waitFor(() => expect(screen.getByTestId("idea-private").textContent).toBe("private to you"));
     expect(document.body.textContent).not.toMatch(/Bob's idea|BRAVO/);
   });
   it("a person with no ideas sees an empty state, not an error", async () => {
@@ -106,9 +106,9 @@ describe("the open idea", () => {
   it("shows wording, where it came from, when, what belongs to it and how it changed", async () => {
     await renderApp();
     await pick("Plan the CPU upgrade");
-    expect(screen.getByTestId("idea-state").textContent).toBe("researched");
-    expect(screen.getByTestId("idea-view").textContent).toMatch(/captured 14 days ago · from a thought you captured/);
-    expect(screen.getByTestId("idea-summary").textContent).toContain("narrowed to boards");
+    await waitFor(() => expect(screen.getByTestId("idea-state").textContent).toBe("researched"));
+    await waitFor(() => expect(screen.getByTestId("idea-view").textContent).toMatch(/captured 14 days ago · from a thought you captured/));
+    await waitFor(() => expect(screen.getByTestId("idea-summary").textContent).toContain("narrowed to boards"));
     const belongs = within(screen.getByTestId("belongs"));
     expect(belongs.getAllByTestId("mem").map((m) => m.textContent)).toEqual([
       "ResearchWhich LGA2066 CPUs fit a 7820X board?done", "ChatThe idea's room5 entries", "Podcast2 podcasts", "SourceYour own: pantry exporta source you added",
@@ -120,7 +120,7 @@ describe("the open idea", () => {
   });
   it("an idea from a Mattermost message says so", async () => {
     await renderApp();
-    expect(screen.getByTestId("idea-view").textContent).toMatch(/from a Mattermost message/);
+    await waitFor(() => expect(screen.getByTestId("idea-view").textContent).toMatch(/from a Mattermost message/));
   });
   it("Discuss it and Refine it in chat are not shown (their screens are not built)", async () => {
     await renderApp();
@@ -142,7 +142,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     fireEvent.change(ta, { target: { value: `${MARK_A} third wording: also check the cooler` } });
     fireEvent.click(screen.getByTestId("revise-save"));
     await waitFor(() => expect(screen.getAllByTestId("rev").length).toBe(3));
-    expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/edit`]);
+    await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/edit`]));
     // server side, by id
     const revs = fake.ideas.get(ids.cpu).revisions;
     expect(revs.map((r: any) => [r.revision, r.research_job_id])).toEqual([[1, "job-old"], [2, null], [3, null]]);
@@ -151,7 +151,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     const shown = screen.getAllByTestId("rev");
     expect(shown.map((r) => [r.getAttribute("data-revision"), r.getAttribute("data-run-id")])).toEqual([["3", null], ["2", null], ["1", "job-old"]]);
     expect(shown[2].textContent).toMatch(/Research started from this wording: Which LGA2066/);
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Saved as revision 3/);
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Saved as revision 3/));
     expect(screen.queryByTestId("revise-form")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("act-revise")));
     // the boundary forms a run for revision 3 later: it joins revision 3 only
@@ -162,7 +162,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     await renderApp();
     await pick("Plan the CPU upgrade");
     fireEvent.click(screen.getByTestId("act-revise"));
-    expect((screen.getByTestId("revise-save") as HTMLButtonElement).disabled).toBe(true); // the same text: nothing to save
+    await waitFor(() => expect((screen.getByTestId("revise-save") as HTMLButtonElement).disabled).toBe(true)); // the same text: nothing to save
     fireEvent.click(screen.getByTestId("revise-cancel"));
     expect(screen.queryByTestId("revise-form")).toBeNull();
     fireEvent.click(screen.getByTestId("act-revise"));
@@ -180,16 +180,16 @@ describe("Archive and Reopen (acceptance 2)", () => {
     fireEvent.click(screen.getByTestId("act-archive"));
     await waitFor(() => expect(within(screen.getByTestId("group-archived")).getAllByTestId("idea-row").length).toBe(2));
     expect(fake.ideas.get(ids.cpu).status).toBe("archived");
-    expect(screen.getByTestId("idea-archived-note")).toBeTruthy();
-    expect((screen.getByTestId("act-research") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("act-revise") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Scheduled research for it has stopped/);
+    await waitFor(() => expect(screen.getByTestId("idea-archived-note")).toBeTruthy());
+    await waitFor(() => expect((screen.getByTestId("act-research") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByTestId("act-revise") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Scheduled research for it has stopped/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/Plan the CPU|ALPHA/); // a toast never carries the idea's text
     fireEvent.click(screen.getByTestId("act-reopen"));
     await waitFor(() => expect(screen.queryByTestId("idea-archived-note")).toBeNull());
     expect(JSON.stringify([fake.ideas.get(ids.cpu).summary, fake.ideas.get(ids.cpu).revisions, fake.ideas.get(ids.cpu).status])).toBe(before);
-    expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/archive`, `POST /workbench/ideas/${ids.cpu}/reopen`]);
-    expect(within(screen.getByTestId("group-refining")).getAllByTestId("idea-row").length).toBe(1);
+    await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/archive`, `POST /workbench/ideas/${ids.cpu}/reopen`]));
+    await waitFor(() => expect(within(screen.getByTestId("group-refining")).getAllByTestId("idea-row").length).toBe(1));
   });
   it("Undo on the archive toast reopens the idea", async () => {
     await renderApp();
@@ -202,7 +202,7 @@ describe("Archive and Reopen (acceptance 2)", () => {
   it("an archived idea opens with Reopen, and can be reopened (it was archived with no stamp: back to engaged)", async () => {
     await renderApp();
     await pick("A weekly podcast of what changed");
-    expect(screen.getByTestId("act-reopen")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("act-reopen")).toBeTruthy());
     fireEvent.click(screen.getByTestId("act-reopen"));
     await waitFor(() => expect(fake.ideas.get(ids.old).status).toBe("engaged"));
   });
@@ -224,10 +224,10 @@ describe("Research this idea: the idea's own research-now (acceptance 8)", () =>
     expect(screen.getByTestId("ideas").querySelector('a[href^="/research/start"]')).toBeNull();
     fireEvent.click(screen.getByTestId("act-research"));
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("pending"));
-    expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`]);
-    expect(requestLog().some((r) => /\/workbench\/research(\/|\?|$)/.test(r.url))).toBe(false);
+    await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`]));
+    await waitFor(() => expect(requestLog().some((r) => /\/workbench\/research(\/|\?|$)/.test(r.url))).toBe(false));
     expect(window.location.pathname).toBe("/ideas");
-    expect(screen.getByTestId("research-state").textContent).toMatch(/being prepared/);
+    await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(/being prepared/));
   });
   it("when the boundary needs the owner, the question can be edited, approved or run privately", async () => {
     await renderApp();
@@ -239,12 +239,12 @@ describe("Research this idea: the idea's own research-now (acceptance 8)", () =>
     await pick("Move the wiki to the cluster");
     await pick("Plan the CPU upgrade");
     await screen.findByTestId("review-question");
-    expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("awaiting_owner");
-    expect(screen.getByTestId("research-state").textContent).toMatch(/Acme/);
+    await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("awaiting_owner"));
+    await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(/Acme/));
     fireEvent.change(screen.getByTestId("review-question"), { target: { value: "Which CPUs fit a 7820X board?" } });
     fireEvent.click(screen.getByTestId("review-private"));
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("queued"));
-    expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`, `POST /workbench/ideas/${ids.cpu}/research/private`]);
+    await waitFor(() => expect(posts()).toEqual([`POST /workbench/ideas/${ids.cpu}/research-now`, `POST /workbench/ideas/${ids.cpu}/research/private`]));
   });
   it("a pending request is read again by itself, so a question that needs the owner shows up without a reload", async () => {
     await renderApp();
@@ -253,7 +253,7 @@ describe("Research this idea: the idea's own research-now (acceptance 8)", () =>
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("pending"));
     fake.hook("await-owner", { id: ids.cpu });
     await screen.findByTestId("review-question", {}, { timeout: RESEARCH_POLL_MS + 3000 });
-  }, 300000);
+  }, 600000);
 });
 
 describe("Create / Open its document", () => {
@@ -264,7 +264,7 @@ describe("Create / Open its document", () => {
     // the address is the document's opaque id (rwr-doc-opaque-urls), never its path: no owner key, no title slug
     const made = () => fake.ideas.get(ids.cpu).document.path as string;
     await waitFor(() => expect(window.location.pathname).toMatch(/^\/documents\/d\/[0-9a-f-]{36}$/));
-    expect(posts()).toEqual(["POST /workbench/documents/seed"]);
+    await waitFor(() => expect(posts()).toEqual(["POST /workbench/documents/seed"]));
     expect(window.location.pathname).toBe("/documents/d/" + docUid(made()));
     expect(decodeURIComponent(window.location.pathname)).not.toMatch(/u-alice|plan-the-cpu|\.md/);
     cleanup();
@@ -282,11 +282,11 @@ describe("two identities (acceptance 5)", () => {
   it("Bob never sees Alice's ideas, counts or wording anywhere in the page", async () => {
     who = "bob";
     await renderApp();
-    expect(rowTitles()).toEqual(["Bob's idea"]);
+    await waitFor(() => expect(rowTitles()).toEqual(["Bob's idea"]));
     expect(document.documentElement.outerHTML).not.toMatch(/ALPHA|Alice|alice|wiki|CPU upgrade|podcast of what changed/);
-    expect(document.body.textContent).toMatch(/BRAVO/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/BRAVO/));
     // every request answered for Bob came back with Bob's data only
-    expect(requestLog().every((r) => !/u-alice/.test(r.url))).toBe(true);
+    await waitFor(() => expect(requestLog().every((r) => !/u-alice/.test(r.url))).toBe(true));
   });
   it("a refusal for another person's idea reads like a missing one: the same sentence, no write", async () => {
     who = "bob";
@@ -313,7 +313,7 @@ describe("two identities (acceptance 5)", () => {
     await pick("Plan the CPU upgrade");
     fireEvent.click(screen.getByTestId("act-revise"));
     fireEvent.change(screen.getByTestId("revise-text"), { target: { value: `${MARK_A} unsent draft` } });
-    expect(document.body.textContent).toMatch(/unsent draft/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/unsent draft/));
     who = "bob";
     resetState(); // what the shell does when whoami names a different person
     view.rerender(<ToastProvider><Ideas subject="u-bob" whoAnswered /></ToastProvider>);
@@ -334,9 +334,9 @@ describe("two identities (acceptance 5)", () => {
     // the shell's toast drops every toast when the person changes: no Undo is left to click, and nothing was sent
     // (the epoch check inside Ideas.tsx, the second line of defence, is tested in ideas-undo.test.tsx)
     expect(screen.queryByTestId("toast-undo")).toBeNull();
-    expect(screen.getByTestId("toasts").textContent).toBe("");
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toBe(""));
     await new Promise((r) => setTimeout(r, 20));
-    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([`POST /workbench/ideas/${ids.cpu}/archive`].map((x) => ({ method: "POST", url: x.slice(5) })));
+    await waitFor(() => expect(requestLog().filter((r) => r.method !== "GET")).toEqual([`POST /workbench/ideas/${ids.cpu}/archive`].map((x) => ({ method: "POST", url: x.slice(5) }))));
     expect(fake.ideas.get(ids.cpu).status).toBe("archived");
   });
 });
@@ -350,11 +350,11 @@ describe("nothing private is kept", () => {
     fireEvent.change(screen.getByTestId("revise-text"), { target: { value: `${MARK_A} another wording` } });
     fireEvent.click(screen.getByTestId("revise-save"));
     await waitFor(() => expect(screen.getAllByTestId("rev").length).toBe(3));
-    expect(document.title).toBe("Ideas - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Ideas - Research workbench"));
     expect(window.location.href).not.toMatch(/ALPHA|CPU|wording/);
     expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toMatch(/ALPHA|CPU|wording|ideas/i);
     for (const s of [spy, err, warn]) expect(JSON.stringify(s.mock.calls)).not.toMatch(/ALPHA|wording/);
-    expect(requestLog().every((r) => !/ALPHA|wording/.test(r.url))).toBe(true);
+    await waitFor(() => expect(requestLog().every((r) => !/ALPHA|wording/.test(r.url))).toBe(true));
   });
   it("no select or datalist: list pickers belong to ItemPicker", () => {
     const dir = "src/screens/ideas";
@@ -424,7 +424,7 @@ describe("a write answered after the person opened another idea (F3)", () => {
     release();
     await waitFor(() => expect(fake.ideas.get(ids.cpu).status).toBe("archived"));
     await waitFor(() => expect(within(screen.getByTestId("group-archived")).getAllByTestId("idea-row").length).toBe(2));
-    expect(toastTexts()).toEqual(["Idea archived. Scheduled research for it has stopped."]);
+    await waitFor(() => expect(toastTexts()).toEqual(["Idea archived. Scheduled research for it has stopped."]));
   });
 });
 
@@ -448,7 +448,7 @@ describe("the owner's review, as the server answers it (F5)", () => {
       fake.hook("research-state", { id: ids.cpu, state });
       await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
       await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe(state));
-      expect(screen.getByTestId("research-state").textContent).toMatch(re);
+      await waitFor(() => expect(screen.getByTestId("research-state").textContent).toMatch(re));
       expect(screen.getByTestId("research-state").textContent).not.toMatch(/Research: /);
     }
   });

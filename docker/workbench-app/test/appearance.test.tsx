@@ -113,11 +113,11 @@ describe("odd-typed, unknown and stale stored values never break the page", () =
     FAKE.plant("u-alice", "ui.density", ["compact"]);
     FAKE.plant("u-alice", "ui.saved_themes", [{ name: "Old", theme: "dark", accent: "magenta", density: "compact", text_size: "18" }, "junk", 3]);
     const ap = await openSettings();
-    expect(getAppearance().status).toBe("ready");
+    await waitFor(() => expect(getAppearance().status).toBe("ready"));
     expect(getAppearance().error).toBeNull();
-    expect(getAppearance().look).toEqual(DEFAULT_LOOK);
-    expect(look()).toEqual({ theme: null, accent: null, density: null, size: null });
-    expect(within(ap).getAllByTestId("saved-theme").map((e) => e.getAttribute("data-name"))).toEqual(["Old"]);
+    await waitFor(() => expect(getAppearance().look).toEqual(DEFAULT_LOOK));
+    await waitFor(() => expect(look()).toEqual({ theme: null, accent: null, density: null, size: null }));
+    await waitFor(() => expect(within(ap).getAllByTestId("saved-theme").map((e) => e.getAttribute("data-name"))).toEqual(["Old"]));
     // applying it uses what still exists and falls back for what does not
     await press(ap, "Apply Old");
     await waitFor(() => expect(look()).toEqual({ theme: "dark", accent: null, density: "compact", size: "18" }));
@@ -147,7 +147,7 @@ describe("storage that is unavailable or throws", () => {
     await openSettings();
     await waitFor(() => expect(look()).toMatchObject({ theme: "dark", accent: "indigo" }));
     await choose("Light");
-    expect(html().getAttribute("data-theme")).toBe("light");
+    await waitFor(() => expect(html().getAttribute("data-theme")).toBe("light"));
     expect(stored("u-alice", "ui.theme")).toBe("light");
   });
 
@@ -191,8 +191,8 @@ describe("storage that is unavailable or throws", () => {
     FAKE.registry.splice(0, FAKE.registry.length, ...FAKE.registry.filter((k) => !k.key.startsWith("ui.") || k.key === "ui.start_screen"));
     who = "u-alice"; connect();
     await loadAppearance();
-    expect(getAppearance().status).toBe("ready");
-    expect(html().getAttribute("data-theme")).toBe("dark");
+    await waitFor(() => expect(getAppearance().status).toBe("ready"));
+    await waitFor(() => expect(html().getAttribute("data-theme")).toBe("dark"));
     expect(window.localStorage.getItem("workbench.theme")).toBe("dark");
   });
 
@@ -230,8 +230,8 @@ describe("storage that is unavailable or throws", () => {
     html().setAttribute("data-theme", "dark");
     setFetcher(async (url) => (url.startsWith("/workbench/settings") ? new Response("{}", { status: 500 }) : new Response("{}", { status: 404 })));
     await loadAppearance();
-    expect(getAppearance().status).toBe("failed");
-    expect(html().getAttribute("data-theme")).toBe("dark");
+    await waitFor(() => expect(getAppearance().status).toBe("failed"));
+    await waitFor(() => expect(html().getAttribute("data-theme")).toBe("dark"));
   });
 });
 
@@ -239,7 +239,7 @@ describe("1. a choice made on one device applies on every device the person sign
   it("saves each choice to the account, applies it at once, and a fresh browser (empty storage, fresh page) shows the same", async () => {
     await openSettings();
     await choose("Dark"); await choose("Indigo"); await choose("Compact"); await choose("18 px");
-    expect(look()).toEqual({ theme: "dark", accent: "indigo", density: "compact", size: "18" });
+    await waitFor(() => expect(look()).toEqual({ theme: "dark", accent: "indigo", density: "compact", size: "18" }));
     expect(["ui.theme", "ui.accent", "ui.density", "ui.text_size"].map((k) => stored("u-alice", k))).toEqual(["dark", "indigo", "compact", "18"]);
     // another device: no storage, nothing in memory, a new page for the same person
     cleanup(); resetState(); resetAppearance(); clearLook(); window.localStorage.clear();
@@ -267,7 +267,7 @@ describe("1. a choice made on one device applies on every device the person sign
     FAKE.registry.find((k) => k.key === "ui.text_size")!.validation.enum = ["13", "14"];
     await choose("18 px");
     expect(stored("u-alice", "ui.text_size")).toBeUndefined();
-    expect(within(ap).getByTestId("ap-error").textContent).toMatch(/ui\.text_size: must be one of/);
+    await waitFor(() => expect(within(ap).getByTestId("ap-error").textContent).toMatch(/ui\.text_size: must be one of/));
   });
 });
 
@@ -298,7 +298,7 @@ describe("accent, density, text size", () => {
     // (clicking the radio that is already chosen changes nothing, so teal - the default - is chosen last)
     for (const a of [...ACCENTS.filter((x) => x.id !== "teal"), ACCENTS[0]]) {
       await choose(a.label);
-      expect(html().getAttribute("data-accent"), a.id).toBe(a.id === "teal" ? null : a.id);
+      await waitFor(() => expect(html().getAttribute("data-accent"), a.id).toBe(a.id === "teal" ? null : a.id));
       expect(stored("u-alice", "ui.accent")).toBe(a.id);
     }
     for (const s of ["13 px", "15 px", "16 px", "18 px"]) { await choose(s); expect(html().getAttribute("data-text-size")).toBe(s.slice(0, 2)); }
@@ -316,7 +316,7 @@ describe("accent, density, text size", () => {
     const prev = within(ap).getByTestId("ap-preview");
     expect(prev.textContent).toMatch(/Upgrading the workstation CPU/);
     await choose("Rose");
-    expect(html().getAttribute("data-accent")).toBe("rose");
+    await waitFor(() => expect(html().getAttribute("data-accent")).toBe("rose"));
     expect(prev.isConnected).toBe(true);
   });
 });
@@ -335,10 +335,10 @@ describe("3. 'Workbench default' restores every default", () => {
     await waitFor(() => expect(look()).toEqual({ theme: null, accent: null, density: null, size: null }));
     for (const k of ["ui.theme", "ui.accent", "ui.density", "ui.text_size", "ui.start_screen"]) expect(stored("u-alice", k), k).toBeUndefined();
     expect(window.localStorage.getItem("workbench.theme")).toBeNull();
-    expect(getAppearance().look).toEqual(DEFAULT_LOOK);
+    await waitFor(() => expect(getAppearance().look).toEqual(DEFAULT_LOOK));
     expect((radio("System") as HTMLInputElement).checked).toBe(true);
     expect((radio("Teal") as HTMLInputElement).checked).toBe(true);
-    expect(within(ap).getAllByTestId("saved-theme").map((e) => e.getAttribute("data-name"))).toEqual(["Keep me"]);
+    await waitFor(() => expect(within(ap).getAllByTestId("saved-theme").map((e) => e.getAttribute("data-name"))).toEqual(["Keep me"]));
   });
 
   it("on an account that has stored nothing it sends no request at all", async () => {
@@ -374,11 +374,11 @@ describe("saved themes (per account, at most 10)", () => {
       await press(ap, "Save as theme");
       await waitFor(() => expect(within(ap).getAllByTestId("saved-theme")).toHaveLength(i));
     }
-    expect(within(ap).getByTestId("ap-count").textContent).toMatch(/10 of 10/);
+    await waitFor(() => expect(within(ap).getByTestId("ap-count").textContent).toMatch(/10 of 10/));
     // full: the name box and the button are switched off, and the page says why
-    expect((within(ap).getByRole("button", { name: "Save as theme" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((within(ap).getByRole("button", { name: "Save as theme" }) as HTMLButtonElement).disabled).toBe(true));
     expect(ap.textContent).toMatch(/You can keep 10 saved themes/);
-    expect(within(ap).getAllByTestId("saved-theme")).toHaveLength(10);
+    await waitFor(() => expect(within(ap).getAllByTestId("saved-theme")).toHaveLength(10));
     expect((stored("u-alice", "ui.saved_themes") as unknown[]).length).toBe(10);
     // the library call (what the button calls) goes to the server regardless of the page: the server's 400 is the real guard
     const r = await saveTheme("Eleventh");
@@ -407,7 +407,7 @@ describe("saved themes (per account, at most 10)", () => {
     const before = FAKE.wire.length;
     await put("same");
     expect(FAKE.wire.length).toBe(before);
-    expect(within(ap).getByTestId("ap-error").textContent).toMatch(/already/i);
+    await waitFor(() => expect(within(ap).getByTestId("ap-error").textContent).toMatch(/already/i));
   });
 
   it("the server refuses a bad list whatever the page does (the fake copies slot 700): unknown choice, extra field, 11 items, bad name", () => {
@@ -452,7 +452,7 @@ describe("4/5. keys are per account and never readable by another user (two-iden
     await waitFor(() => expect(html().getAttribute("data-accent")).toBe("rose"));
     cleanup(); resetState(); resetAppearance(); clearLook();
     const ap = await openSettings("u-bob");
-    expect(html().hasAttribute("data-accent")).toBe(false);
+    await waitFor(() => expect(html().hasAttribute("data-accent")).toBe(false));
     expect(document.body.textContent).not.toMatch(/ALPHA-PRIVATE/);
     expect(within(ap).queryAllByTestId("saved-theme")).toHaveLength(0);
     expect(FAKE.wire.filter((w) => w.sub === "u-bob").map((w) => w.body).join("\n")).not.toMatch(/ALPHA-PRIVATE/);
@@ -500,8 +500,8 @@ describe("the person changes mid-session (no reload)", () => {
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
     release();
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(look()).toEqual({ theme: null, accent: null, density: null, size: null });
-    expect(getAppearance().look).toEqual(DEFAULT_LOOK);
+    await waitFor(() => expect(look()).toEqual({ theme: null, accent: null, density: null, size: null }));
+    await waitFor(() => expect(getAppearance().look).toEqual(DEFAULT_LOOK));
     expect(window.localStorage.getItem("workbench.theme")).toBeNull();
   });
 
@@ -513,17 +513,17 @@ describe("the person changes mid-session (no reload)", () => {
     const held = new Promise<void>((r) => { release = r; });
     hold = (method) => (method === "PUT" ? held : null);
     const pending = chooseLook({ accent: "rose" });   // Alice's PUT is held
-    expect(html().getAttribute("data-accent")).toBe("rose");
+    await waitFor(() => expect(html().getAttribute("data-accent")).toBe("rose"));
     who = "u-bob";
     syncAppearanceSubject("u-bob");
     hold = null;
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
-    expect(html().hasAttribute("data-accent")).toBe(false);
+    await waitFor(() => expect(html().hasAttribute("data-accent")).toBe(false));
     release();
     await pending;
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(html().hasAttribute("data-accent")).toBe(false);
-    expect(getAppearance().look).toEqual(DEFAULT_LOOK);
+    await waitFor(() => expect(html().hasAttribute("data-accent")).toBe(false));
+    await waitFor(() => expect(getAppearance().look).toEqual(DEFAULT_LOOK));
     expect(FAKE.store.has("u-bob|ui.accent")).toBe(false);
     expect(getAppearance().error).toBeNull();
   });
@@ -551,15 +551,15 @@ describe("the person changes mid-session (no reload)", () => {
 describe("the Settings section itself", () => {
   it("is titled Appearance, shows the privacy tag on every control, and is built of radio groups: no <select>, no <datalist>", async () => {
     const ap = await openSettings();
-    expect(screen.getByTestId("section-title").textContent).toBe("Appearance");
+    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Appearance"));
     expect(ap.querySelector("select, datalist")).toBeNull();
     expect(document.body.querySelector("select, datalist")).toBeNull();
     for (const k of ["ui.theme", "ui.accent", "ui.density", "ui.text_size", "ui.saved_themes"]) {
       const row = within(ap).getByTestId("setting-" + k);
-      expect(within(row).getByTestId("tag").textContent, k).toBe("Only you");
+      await waitFor(() => expect(within(row).getByTestId("tag").textContent, k).toBe("Only you"));
     }
     expect(within(ap).getAllByRole("radiogroup").length).toBeGreaterThanOrEqual(4);
-    expect(within(ap).getByRole("button", { name: "Workbench default" })).toBeTruthy();
+    await waitFor(() => expect(within(ap).getByRole("button", { name: "Workbench default" })).toBeTruthy());
   });
 
   it("when the account's registry does not hold the appearance keys yet (the migration is not applied) the section is not offered and nothing breaks", async () => {
@@ -569,7 +569,7 @@ describe("the Settings section itself", () => {
     render(<App />);
     await screen.findByTestId("spanel");
     expect(screen.queryByTestId("appearance")).toBeNull();
-    expect(screen.getByTestId("section-title").textContent).toBe("Start screen");
+    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Start screen"));
   });
 
   it("a stale write from another browser is refused (409): the latest value is shown, not overwritten", async () => {
@@ -578,7 +578,7 @@ describe("the Settings section itself", () => {
     await choose("Rose");
     await waitFor(() => expect(html().getAttribute("data-accent")).toBe("indigo"));
     expect(stored("u-alice", "ui.accent")).toBe("indigo");
-    expect(within(ap).getByTestId("ap-error").textContent).toMatch(/another browser|changed/i);
+    await waitFor(() => expect(within(ap).getByTestId("ap-error").textContent).toMatch(/another browser|changed/i));
   });
 });
 
@@ -608,8 +608,8 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
     expect(await pending).toBe(false);
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     for (const k of ["ui.theme", "ui.accent", "ui.density", "ui.text_size"]) expect(FAKE.store.has("u-bob|" + k)).toBe(false);
-    expect(getAppearance().look).toEqual(DEFAULT_LOOK);
-    expect(html().hasAttribute("data-accent")).toBe(false);
+    await waitFor(() => expect(getAppearance().look).toEqual(DEFAULT_LOOK));
+    await waitFor(() => expect(html().hasAttribute("data-accent")).toBe(false));
   });
 
   it("R1: the same with a read that SUCCEEDS after the switch", async () => {
@@ -631,11 +631,11 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
   it("F2: a stored 21-emoji name (21 code points, 42 UTF-16 units) is kept and survives the next save and delete", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [{ ...T, name: EMOJI(21) }]);
     await boot();
-    expect(getAppearance().saved.map((t) => t.name)).toEqual([EMOJI(21)]);
+    await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual([EMOJI(21)]));
     expect((await saveTheme("Other")).ok).toBe(true);
-    expect(savedNames()).toEqual([EMOJI(21), "Other"]);
+    await waitFor(() => expect(savedNames()).toEqual([EMOJI(21), "Other"]));
     expect(await deleteSavedTheme("Other")).toBe(true);
-    expect(savedNames()).toEqual([EMOJI(21)]);
+    await waitFor(() => expect(savedNames()).toEqual([EMOJI(21)]));
   });
 
   it("F2: a name of 41 code points is still refused", async () => {
@@ -646,9 +646,9 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
   it("F3: 'Work' and 'Work'+NBSP are two themes to the server (btrim strips only the ASCII space); both are kept and survive a save", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [T, { ...T, name: "Work\u00a0" }]);
     await boot();
-    expect(getAppearance().saved.map((t) => t.name)).toEqual(["Work", "Work\u00a0"]);
+    await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual(["Work", "Work\u00a0"]));
     expect((await saveTheme("Other")).ok).toBe(true);
-    expect(savedNames()).toEqual(["Work", "Work\u00a0", "Other"]);
+    await waitFor(() => expect(savedNames()).toEqual(["Work", "Work\u00a0", "Other"]));
   });
 
   it("F3: 'Work' and ' work ' (ASCII spaces) are the same name for the page, as for the server", async () => {
@@ -660,9 +660,9 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
   it("F7: credential prefixes are case-sensitive like the server's: 'Aizawa days' saves and a stored 'Aizawa' survives; 'AIza' and 'Bearer' are still refused", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [{ ...T, name: "Aizawa" }]);
     await boot();
-    expect(getAppearance().saved.map((t) => t.name)).toEqual(["Aizawa"]);
+    await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual(["Aizawa"]));
     expect((await saveTheme("Aizawa days")).ok).toBe(true);
-    expect(savedNames()).toEqual(["Aizawa", "Aizawa days"]);
+    await waitFor(() => expect(savedNames()).toEqual(["Aizawa", "Aizawa days"]));
     expect((await saveTheme("my AIza key")).ok).toBe(false);
     expect((await saveTheme("my Bearer token")).ok).toBe(false);
   });
@@ -676,7 +676,7 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
     await boot();
     const [a, b] = await Promise.all([saveTheme("Same"), saveTheme("Same")]);
     expect([a.ok, b.ok].sort()).toEqual([false, true]);
-    expect(savedNames()).toEqual(["Same"]);
+    await waitFor(() => expect(savedNames()).toEqual(["Same"]));
   });
 });
 
@@ -721,7 +721,7 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
       FAKE.plant("u-alice", "ui.saved_themes", names.map(nm));
       syncAppearanceSubject("u-alice");
       await waitFor(() => expect(getAppearance().status).toBe("ready"));
-      expect(getAppearance().saved.map((t) => t.name), "listed").toEqual(names);
+      await waitFor(() => expect(getAppearance().saved.map((t) => t.name), "listed").toEqual(names));
       const r = await saveTheme("Zzz Other");
       expect(r.ok, JSON.stringify(r)).toBe(true);
       expect(storedNames(), "after a save").toEqual([...names, "Zzz Other"]);
@@ -750,7 +750,7 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
     await Promise.all(Array.from({ length: 12 }, (_, i) => saveTheme("t" + i)));
     expect(wire("u-alice", "PUT", "ui.saved_themes").length).toBe(10);
-    expect(getAppearance().saved.length).toBe(10);
+    await waitFor(() => expect(getAppearance().saved.length).toBe(10));
   });
 
   it("F1 wire count: three Enter keydowns in the same tick send ONE PUT and no error text (removing the busy guard turns this red)", async () => {

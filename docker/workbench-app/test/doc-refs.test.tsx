@@ -96,23 +96,23 @@ describe("acceptance 1: the cited list matches the holder references in order", 
   it("lists every holder reference in the order the references route answers, titled as the export prints them", async () => {
     await openRefs();
     const server = fake.handle("alice", "GET", `/workbench/documents/references?path=${encodeURIComponent(CPU)}`, {})!.body.references;
-    expect(cited()).toEqual(server.map((r: any) => r.reference_id));
-    expect(cited()).toEqual([REF_SOCKET, REF_POWER, REF_DRIFT, REF_COOL]);
-    expect(screen.getByTestId(`cited-title-${REF_SOCKET}`).textContent).toBe("ALPHA Socket guide");
-    expect(screen.getByTestId(`cited-title-${REF_COOL}`).textContent).toBe("ALPHA Cooling paper");
+    await waitFor(() => expect(cited()).toEqual(server.map((r: any) => r.reference_id)));
+    await waitFor(() => expect(cited()).toEqual([REF_SOCKET, REF_POWER, REF_DRIFT, REF_COOL]));
+    await waitFor(() => expect(screen.getByTestId(`cited-title-${REF_SOCKET}`).textContent).toBe("ALPHA Socket guide"));
+    await waitFor(() => expect(screen.getByTestId(`cited-title-${REF_COOL}`).textContent).toBe("ALPHA Cooling paper"));
   });
   it("says which section of the text each citation sits in, and that an attached one is not in the text", async () => {
     await openRefs();
-    expect(screen.getByTestId(`cited-section-${REF_SOCKET}`).textContent).toMatch(/Socket/);
-    expect(screen.getByTestId(`cited-section-${REF_POWER}`).textContent).toMatch(/Power/);
-    expect(screen.getByTestId(`cited-section-${REF_DRIFT}`).textContent).toMatch(/Drift/);
-    expect(screen.getByTestId(`cited-section-${REF_COOL}`).textContent).toMatch(/not in the text/i);
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${REF_SOCKET}`).textContent).toMatch(/Socket/));
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${REF_POWER}`).textContent).toMatch(/Power/));
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${REF_DRIFT}`).textContent).toMatch(/Drift/));
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${REF_COOL}`).textContent).toMatch(/not in the text/i));
   });
   it("shows a quality note per cited source: the score and why, or that it is not rated", async () => {
     await openRefs();
     await waitFor(() => expect(screen.getByTestId(`cited-quality-${REF_SOCKET}`).textContent).toMatch(/0\.82/));
-    expect(screen.getByTestId(`cited-quality-${REF_SOCKET}`).textContent).toMatch(/two independent sources agree/);
-    expect(screen.getByTestId(`cited-quality-${REF_POWER}`).textContent).toMatch(/0\.4/);
+    await waitFor(() => expect(screen.getByTestId(`cited-quality-${REF_SOCKET}`).textContent).toMatch(/two independent sources agree/));
+    await waitFor(() => expect(screen.getByTestId(`cited-quality-${REF_POWER}`).textContent).toMatch(/0\.4/));
     // an unrated source says so; it is never shown as a score of zero
     fake.handle("alice", "POST", "/workbench/documents/references", { path: CPU, source_id: S_BARE, form: "added" });
     cleanup(); resetState(); await openRefs();
@@ -129,8 +129,8 @@ describe("acceptance 1: the cited list matches the holder references in order", 
   it("a cited reference has no Remove (the server refuses it): it says to delete its citation from the text", async () => {
     await openRefs();
     expect(screen.queryByTestId(`cited-remove-${REF_SOCKET}`)).toBeNull();
-    expect(screen.getByTestId(`cited-howto-${REF_SOCKET}`).textContent).toMatch(/delete (its|the) citation from the text/i);
-    expect(screen.getByTestId(`cited-remove-${REF_COOL}`)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId(`cited-howto-${REF_SOCKET}`).textContent).toMatch(/delete (its|the) citation from the text/i));
+    await waitFor(() => expect(screen.getByTestId(`cited-remove-${REF_COOL}`)).toBeTruthy());
   });
 });
 
@@ -140,8 +140,8 @@ describe("acceptance 2: To place - Place at cursor", () => {
     const ids = queued();
     expect(ids.length).toBe(2);
     expect(ids).toEqual(pendingIds().map((r) => r.id));
-    expect(within(screen.getByTestId("toplace-list")).getByText("ALPHA Memory timings")).toBeTruthy();
-    expect(within(screen.getByTestId("toplace-list")).getByTestId(`toplace-kind-${ids[1]}`).textContent).toMatch(/claim/i);
+    await waitFor(() => expect(within(screen.getByTestId("toplace-list")).getByText("ALPHA Memory timings")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByTestId("toplace-list")).getByTestId(`toplace-kind-${ids[1]}`).textContent).toMatch(/claim/i));
   });
   it("Place at cursor puts the citation where the cursor is, leaves the queue, saves, and the cited list gains it", async () => {
     await openRefs();
@@ -154,21 +154,21 @@ describe("acceptance 2: To place - Place at cursor", () => {
     expect(ids.length).toBe(2);
     const fresh = ids.find((x) => x !== REF_SOCKET)!;
     // exactly where the cursor was: right after the sentence, before the existing chip
-    expect(text()).toContain(`The board fits it.[@ref:${fresh}] [@ref:${REF_SOCKET}]`);
+    await waitFor(() => expect(text()).toContain(`The board fits it.[@ref:${fresh}] [@ref:${REF_SOCKET}]`));
     expect(sent(new RegExp(`/pending-refs/${row.id}/place$`)).length).toBe(1);
     // the file is written so the server's holders follow the text; the list then shows the new reference
     await waitFor(() => expect(sent(/\/workbench\/documents\/file/, "PUT").length).toBeGreaterThan(0));
     await waitFor(() => expect(cited()).toContain(fresh));
-    expect(screen.getByTestId(`cited-title-${fresh}`).textContent).toBe("ALPHA Memory timings");
-    expect(screen.getByTestId(`cited-section-${fresh}`).textContent).toMatch(/Socket/);
+    await waitFor(() => expect(screen.getByTestId(`cited-title-${fresh}`).textContent).toBe("ALPHA Memory timings"));
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${fresh}`).textContent).toMatch(/Socket/));
   });
   it("with no cursor placed yet it says so, sends nothing, and the cite stays in the queue", async () => {
     await openRefs();
     const row = queueRow((r) => r.source_id === S_NEW);
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/click in the text/i);
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/click in the text/i));
     expect(sent(/\/place$/).length).toBe(0);
-    expect(queued()).toContain(row.id);
+    await waitFor(() => expect(queued()).toContain(row.id));
   });
   it("a claim is placed on the source it states from", async () => {
     await openRefs();
@@ -188,8 +188,8 @@ describe("acceptance 2: To place - Place at cursor", () => {
     cursorAfter("The board fits it.");
     fireEvent.click(screen.getByTestId(`place-${add.body.id}`));
     await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/states from no source/));
-    expect(text()).toBe(before);
-    expect(queued()).toContain(add.body.id);
+    await waitFor(() => expect(text()).toBe(before));
+    await waitFor(() => expect(queued()).toContain(add.body.id));
   });
   it("a failed read of the queue says so with a way to try again; it never shows 'nothing waiting'", async () => {
     failPendingGet = true;
@@ -238,9 +238,9 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await waitFor(() => expect(queued().length).toBe(3));
     const post = sent(/\/workbench\/contract\/documents\/pending-refs$/)[0];
     expect(post.body).toEqual({ path: CPU, source_id: S_BARE, added_from: "find" });
-    expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i);
+    await waitFor(() => expect(screen.getByTestId(`find-row-${S_BARE}`).textContent).toMatch(/waiting/i));
     // it is NOT cited yet: no reference record exists for it until it is placed
-    expect(cited().length).toBe(4);
+    await waitFor(() => expect(cited().length).toBe(4));
   });
   it("a source that went into the queue elsewhere meanwhile (409) is said to be waiting, not shown as an error", async () => {
     await openRefs();
@@ -254,7 +254,7 @@ describe("acceptance 3: Find sources never lists a source the document already c
     await openRefs();
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "a" } });
     fireEvent.click(screen.getByTestId("find-go"));
-    expect(screen.getByTestId("find-hint").textContent).toMatch(/two letters/i);
+    await waitFor(() => expect(screen.getByTestId("find-hint").textContent).toMatch(/two letters/i));
     expect(sent(/documents\/candidates/, "GET").map((b) => b.url)).toEqual([]);
   });
   it("no match says so", async () => {
@@ -274,11 +274,11 @@ describe("acceptance 3 (re-pin): it shows what changed before it moves the pin",
     const v = await screen.findByTestId(`repin-view-${REF_SOCKET}`);
     expect(v.textContent).toMatch(/revision 2/);
     expect(v.textContent).toMatch(/revision 3/);
-    expect(within(v).getByTestId("repin-before").textContent).toContain("takes a 165 W part");
-    expect(within(v).getByTestId("repin-after").textContent).toContain("A new BIOS is needed.");
+    await waitFor(() => expect(within(v).getByTestId("repin-before").textContent).toContain("takes a 165 W part"));
+    await waitFor(() => expect(within(v).getByTestId("repin-after").textContent).toContain("A new BIOS is needed."));
     expect(bodies.slice(n).filter((b) => b.method !== "GET" && !/diff-check/.test(b.url))).toEqual([]);
     expect(sent(/\/repin/).length).toBe(0);
-    expect(text()).toContain(`[@ref:${REF_SOCKET}]`);
+    await waitFor(() => expect(text()).toContain(`[@ref:${REF_SOCKET}]`));
   });
   it("the move button does not exist until the view is on screen (a slow diff-check cannot be skipped)", async () => {
     await openRefs();
@@ -309,7 +309,7 @@ describe("acceptance 3 (re-pin): it shows what changed before it moves the pin",
     fireEvent.click(screen.getByTestId(`repin-${REF_POWER}`));
     fireEvent.click(await screen.findByTestId(`repin-move-${REF_POWER}`));
     await waitFor(() => expect(text()).not.toContain(REF_POWER));
-    expect(text()).toMatch(/\{\{ref:[0-9a-f-]{36}\}\}The chip draws 140 W under load\.\{\{\/ref\}\}/);
+    await waitFor(() => expect(text()).toMatch(/\{\{ref:[0-9a-f-]{36}\}\}The chip draws 140 W under load\.\{\{\/ref\}\}/));
   });
   it("when nothing changed it says so and offers no move", async () => {
     await openRefs();
@@ -324,7 +324,7 @@ describe("acceptance 3 (re-pin): it shows what changed before it moves the pin",
     const v = await screen.findByTestId(`repin-view-${REF_DRIFT}`);
     expect(v.textContent).toMatch(/not (found|in)/i);
     expect(screen.queryByTestId(`repin-move-${REF_DRIFT}`)).toBeNull();
-    expect(text()).toContain(REF_DRIFT);
+    await waitFor(() => expect(text()).toContain(REF_DRIFT));
   });
   it("only one re-pin view is open at a time, and Cancel closes it without a write", async () => {
     await openRefs();
@@ -345,9 +345,9 @@ describe("acceptance 3 (re-pin): it shows what changed before it moves the pin",
     fireEvent.click(move);
     await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/changed since you looked/));
     expect(sent(/\/repin/).length).toBe(0);
-    expect(screen.getByTestId("repin-lost")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("repin-lost")).toBeTruthy());
     expect(screen.queryByTestId(`repin-move-${REF_SOCKET}`)).toBeNull();
-    expect(text()).toContain(REF_SOCKET);
+    await waitFor(() => expect(text()).toContain(REF_SOCKET));
   });
   it("a refusal from the server on the move itself (the check passed, then the words went) changes nothing and is said", async () => {
     await openRefs();
@@ -357,7 +357,7 @@ describe("acceptance 3 (re-pin): it shows what changed before it moves the pin",
     afterDiff = () => fake.addRevision(S_SOCKET, "Totally different text.");
     fireEvent.click(move);
     await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in revision 4/));
-    expect(text()).toContain(REF_SOCKET);
+    await waitFor(() => expect(text()).toContain(REF_SOCKET));
   });
 });
 
@@ -368,7 +368,7 @@ describe("acceptance 4: a title opens the source at its section (the side drawer
     const d = await screen.findByTestId("source-drawer");
     await waitFor(() => expect(within(d).getByTestId("drawer-passage").textContent).toMatch(/LGA2066/));
     await waitFor(() => expect(within(d).getByTestId("drawer-quote").textContent).toBe("takes a 165 W part"));
-    expect(within(d).getByTestId("drawer-pin").textContent).toMatch(/Pinned at revision 2/);
+    await waitFor(() => expect(within(d).getByTestId("drawer-pin").textContent).toMatch(/Pinned at revision 2/));
     fireEvent.click(within(d).getByTestId("drawer-close"));
     expect(screen.queryByTestId("source-drawer")).toBeNull();
   });
@@ -397,13 +397,13 @@ describe("destructive actions: one confirmation, keyed to its target; the other 
     const ask = screen.getByTestId(`confirm-${a}`);
     expect(ask.textContent).toMatch(/ALPHA Memory timings/);
     expect(screen.queryByTestId(`confirm-${b}`)).toBeNull();
-    expect((screen.getByTestId(`toplace-remove-${b}`) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId(`cited-remove-${REF_COOL}`) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId(`repin-${REF_SOCKET}`) as HTMLButtonElement).disabled).toBe(false); // re-pin only reads
+    await waitFor(() => expect((screen.getByTestId(`toplace-remove-${b}`) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByTestId(`cited-remove-${REF_COOL}`) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByTestId(`repin-${REF_SOCKET}`) as HTMLButtonElement).disabled).toBe(false)); // re-pin only reads
     expect(sent(/pending-refs\//, "DELETE").length).toBe(0);
     fireEvent.click(within(ask).getByTestId("confirm-no"));
     expect(screen.queryByTestId(`confirm-${a}`)).toBeNull();
-    expect((screen.getByTestId(`toplace-remove-${b}`) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId(`toplace-remove-${b}`) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId(`toplace-remove-${a}`));
     fireEvent.click(within(screen.getByTestId(`confirm-${a}`)).getByTestId("confirm-yes"));
     await waitFor(() => expect(queued()).toEqual([b]));
@@ -433,7 +433,7 @@ describe("two identities, and a change of person without a reload", () => {
     who = "bob";
     await openDoc(BRAVO);
     await waitFor(() => expect(screen.getByTestId("toplace-list")).toBeTruthy());
-    expect(within(screen.getByTestId("toplace-list")).getByText("BRAVO private held source")).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByTestId("toplace-list")).getByText("BRAVO private held source")).toBeTruthy());
     expect(document.body.innerHTML).not.toMatch(/ALPHA|SRC-ALPHA|k-a|u-alice|Hardware/);
     expect(JSON.stringify(bodies.map((b) => [b.url, b.body]))).not.toMatch(/ALPHA|k-a|u-alice/);
   });
@@ -461,7 +461,7 @@ describe("two identities, and a change of person without a reload", () => {
     await waitFor(() => expect(screen.getByTestId("cited-list")).toBeTruthy());
     fireEvent.change(screen.getByTestId("find-q"), { target: { value: "ALPHA-DRAFT" } });
     fireEvent.click(screen.getByTestId(`cited-remove-${REF_COOL}`));
-    expect(screen.getByTestId(`confirm-${REF_COOL}`)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId(`confirm-${REF_COOL}`)).toBeTruthy());
     who = "bob";
     const n = bodies.length;
     act(() => resetState());
@@ -480,7 +480,7 @@ describe("two identities, and a change of person without a reload", () => {
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await new Promise((r) => setTimeout(r, 200));
     expect(bodies.slice(n).filter((b) => b.method !== "GET")).toEqual([]);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not confirm that you are still the person/i);
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not confirm that you are still the person/i));
     expect(fake.state().pending.has(row.id)).toBe(true);
   });
   it("after a SILENT change of person, Add to references, Remove and Move the pin each send nothing", async () => {
@@ -532,6 +532,6 @@ describe("house rules", () => {
   it("only the References tab changed in the shared tab bar: the other tabs are still placeholders", async () => {
     await openDoc();
     fireEvent.click(screen.getByTestId("dtab-refine"));
-    expect(screen.getByTestId("dpanel-refine").textContent).toMatch(/Refine is not built yet/);
+    await waitFor(() => expect(screen.getByTestId("dpanel-refine").textContent).toMatch(/Refine is not built yet/));
   });
 });

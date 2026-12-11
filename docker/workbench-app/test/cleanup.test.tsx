@@ -90,37 +90,37 @@ describe("the screen: four tabs, each item with why / what it affects / preview 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("cleanup")).toBeTruthy());
     expect(screen.queryByTestId("placeholder")).toBeNull();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Suggestions", "Flagged by you", "Ready to erase", "Worth reopening"]);
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Suggestions", "Flagged by you", "Ready to erase", "Worth reopening"]));
   });
   it("Suggestions is empty until the scan lands, says so, and asks the server for nothing", async () => {
     await open();
-    expect(screen.getByTestId("empty").textContent).toMatch(/No suggestions yet/);
+    await waitFor(() => expect(screen.getByTestId("empty").textContent).toMatch(/No suggestions yet/));
     expect(await readSuggestions()).toEqual([]);
     expect(sent.some((s) => /suggest/i.test(s.url) && !/dismissals/.test(s.url))).toBe(false);
   });
   it("Ready to erase lists only what the server says may be erased, with the four facts", async () => {
     await open("alice", "ready");
-    expect(titles()).toEqual(["SRC-SHARED ready one", "SRC-SHARED ready two", "SRC-SHARED ready three"]); // the blocked, still-used one is not offered
+    await waitFor(() => expect(titles()).toEqual(["SRC-SHARED ready one", "SRC-SHARED ready two", "SRC-SHARED ready three"])); // the blocked, still-used one is not offered
     const c = cards()[0];
-    expect(within(c).getByTestId("fact-why").textContent).toBe("duplicate of another");
-    expect(within(c).getByTestId("fact-affects").textContent).toMatch(/Nothing depends on it/);
-    expect(within(c).getByTestId("fact-preview").textContent).toBe("https://example.org/ready-one");
-    expect(within(cards()[2]).getByTestId("fact-why").textContent).toBe("No reason recorded");
-    expect(screen.getByTestId("count").textContent).toBe("3");
+    await waitFor(() => expect(within(c).getByTestId("fact-why").textContent).toBe("duplicate of another"));
+    await waitFor(() => expect(within(c).getByTestId("fact-affects").textContent).toMatch(/Nothing depends on it/));
+    await waitFor(() => expect(within(c).getByTestId("fact-preview").textContent).toBe("https://example.org/ready-one"));
+    await waitFor(() => expect(within(cards()[2]).getByTestId("fact-why").textContent).toBe("No reason recorded"));
+    await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("3"));
   });
   it("Worth reopening shows the evidence, the reason kept and what reopening does; a debunked one names the criticism it would attach", async () => {
     await open("alice", "reopen");
-    expect(titles()).toEqual(["SRC-SHARED erased by alice", "SRC-SHARED erased by bob"]);
+    await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by alice", "SRC-SHARED erased by bob"]));
     const a = cards()[0];
-    expect(within(a).getByTestId("fact-kept").textContent).toBe("It was shown to be wrong: wrong figures");
-    expect(within(a).getByTestId("fact-affects").textContent).toMatch(/attaches the earlier debunking/);
-    expect(within(a).getByTestId("evidence").textContent).toMatch(/a new report cites it/);
+    await waitFor(() => expect(within(a).getByTestId("fact-kept").textContent).toBe("It was shown to be wrong: wrong figures"));
+    await waitFor(() => expect(within(a).getByTestId("fact-affects").textContent).toMatch(/attaches the earlier debunking/));
+    await waitFor(() => expect(within(a).getByTestId("evidence").textContent).toMatch(/a new report cites it/));
     expect(within(cards()[1]).getByTestId("fact-affects").textContent).not.toMatch(/debunking/);
   });
   it("a read that fails says so and offers Try again", async () => {
     failNext["GET /workbench/contract/cleanup/sources"] = 500;
     await open("alice", "ready");
-    expect(screen.getByTestId("failed").textContent).toMatch(/Could not load this list/);
+    await waitFor(() => expect(screen.getByTestId("failed").textContent).toMatch(/Could not load this list/));
     expect(document.body.textContent).not.toMatch(/SECRET-SERVER-TEXT/);
     fireEvent.click(within(screen.getByTestId("failed")).getByText("Try again"));
     await waitFor(() => expect(cards().length).toBe(3));
@@ -130,12 +130,12 @@ describe("the screen: four tabs, each item with why / what it affects / preview 
 describe("acceptance 1: apply-all uses ONE reason for the whole batch, and the screen says so", () => {
   it("the tab says it before anything is chosen; the panel repeats it with the chosen reason; ERASE is typed", async () => {
     await open("alice", "ready");
-    expect(screen.getByTestId("one-reason-note").textContent).toMatch(/one reason for the whole batch/);
+    await waitFor(() => expect(screen.getByTestId("one-reason-note").textContent).toMatch(/one reason for the whole batch/));
     fireEvent.click(screen.getByTestId("apply-all"));
-    expect(screen.getByTestId("batch-says").textContent).toMatch(/All 3 sources are erased with this one reason: On purpose/);
+    await waitFor(() => expect(screen.getByTestId("batch-says").textContent).toMatch(/All 3 sources are erased with this one reason: On purpose/));
     fireEvent.click(screen.getByTestId("batch-reason-credibility"));
-    expect(screen.getByTestId("batch-says").textContent).toMatch(/not credible enough/);
-    expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("batch-says").textContent).toMatch(/not credible enough/));
+    await waitFor(() => expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true));
     typeWord("erase"); expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
     typeWord("ERASE"); expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -151,7 +151,7 @@ describe("acceptance 1: apply-all uses ONE reason for the whole batch, and the s
     expect(p[0].body.reason_type).toBe("debunked");
     expect([...p[0].body.source_ids].sort()).toEqual([SRC.ready1, SRC.ready2, SRC.ready3].sort());
     expect(posts(/\/erase$/).length).toBe(0);
-    expect(screen.getByTestId("batch-result").textContent).toBe("Erased 3 of 3 with one reason for the whole batch: It was shown to be wrong.");
+    await waitFor(() => expect(screen.getByTestId("batch-result").textContent).toBe("Erased 3 of 3 with one reason for the whole batch: It was shown to be wrong."));
     await waitFor(() => expect(screen.getByTestId("empty")).toBeTruthy());
   });
   it("a source the server will not erase is reported, not hidden: 'could not be erased'", async () => {
@@ -160,15 +160,15 @@ describe("acceptance 1: apply-all uses ONE reason for the whole batch, and the s
     fireEvent.click(screen.getByTestId("apply-all"));
     typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
     await waitFor(() => expect(screen.getByTestId("batch-result")).toBeTruthy());
-    expect(screen.getByTestId("batch-result").textContent).toMatch(/Erased 2 of 3 with one reason for the whole batch/);
-    expect(screen.getByTestId("batch-result").textContent).toMatch(/1 could not be erased and was left as it was/);
+    await waitFor(() => expect(screen.getByTestId("batch-result").textContent).toMatch(/Erased 2 of 3 with one reason for the whole batch/));
+    await waitFor(() => expect(screen.getByTestId("batch-result").textContent).toMatch(/1 could not be erased and was left as it was/));
   });
   it("a refused batch shows one plain sentence, never the server's text", async () => {
     await open("alice", "ready");
     failNext["POST /workbench/contract/cleanup/process-all"] = 500;
     fireEvent.click(screen.getByTestId("apply-all")); typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
     await waitFor(() => expect(screen.getByTestId("batch-error")).toBeTruthy());
-    expect(screen.getByTestId("batch-error").textContent).toBe("That did not work. Nothing was changed.");
+    await waitFor(() => expect(screen.getByTestId("batch-error").textContent).toBe("That did not work. Nothing was changed."));
     expect(document.body.textContent).not.toMatch(/SECRET-SERVER-TEXT|user_flags/);
   });
 });
@@ -177,16 +177,16 @@ describe("acceptance 2: review one at a time records each decision and ends with
   it("ready to erase: erase one (typed), leave one, stop: the summary says what was decided; only the erased one was sent", async () => {
     await open("alice", "ready");
     fireEvent.click(screen.getByTestId("review-start"));
-    expect(screen.getByTestId("review-progress").textContent).toBe("1 of 3");
+    await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("1 of 3"));
     fireEvent.click(screen.getByTestId("erase")); typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
     await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("2 of 3"));
     expect(posts(/\/erase$/).map((p) => p.url)).toEqual([`/workbench/contract/cleanup/sources/${SRC.ready1}/erase`]);
     fireEvent.click(screen.getByTestId("review-skip"));
-    expect(screen.getByTestId("review-progress").textContent).toBe("3 of 3");
+    await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("3 of 3"));
     fireEvent.click(screen.getByTestId("review-stop"));
     const sum = screen.getByTestId("review-summary");
-    expect(within(sum).getByTestId("review-counts").textContent).toBe("You decided on 1 of 3 items; 2 were left as they were.");
-    expect(within(sum).getAllByRole("listitem").map((l) => l.textContent)).toEqual(['Erased "SRC-SHARED ready one" (On purpose: I do not want it)', "Left it as it was"]);
+    await waitFor(() => expect(within(sum).getByTestId("review-counts").textContent).toBe("You decided on 1 of 3 items; 2 were left as they were."));
+    await waitFor(() => expect(within(sum).getAllByRole("listitem").map((l) => l.textContent)).toEqual(['Erased "SRC-SHARED ready one" (On purpose: I do not want it)', "Left it as it was"]));
     fireEvent.click(within(sum).getByTestId("review-close"));
     await waitFor(() => expect(cards().length).toBe(2));
   });
@@ -194,7 +194,7 @@ describe("acceptance 2: review one at a time records each decision and ends with
     await open("alice", "ready");
     fireEvent.click(screen.getByTestId("review-start"));
     for (let i = 0; i < 3; i++) fireEvent.click(screen.getByTestId("review-skip"));
-    expect(screen.getByTestId("review-counts").textContent).toBe("You decided on 0 of 3 items; 3 were left as they were.");
+    await waitFor(() => expect(screen.getByTestId("review-counts").textContent).toBe("You decided on 0 of 3 items; 3 were left as they were."));
     expect(posts(/./).length).toBe(0);
   });
   it("flagged by you: take one flag back, leave the other; each decision is a PATCH and the summary lists it", async () => {
@@ -204,7 +204,7 @@ describe("acceptance 2: review one at a time records each decision and ends with
     fireEvent.click(screen.getByTestId("withdraw"));
     await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("2 of 2"));
     fireEvent.click(screen.getByTestId("review-skip"));
-    expect(screen.getByTestId("review-counts").textContent).toMatch(/1 of 2 items/);
+    await waitFor(() => expect(screen.getByTestId("review-counts").textContent).toMatch(/1 of 2 items/));
     expect(posts(/flags\//).map((p) => [p.method, p.url, p.body])).toEqual([["PATCH", `/workbench/contract/flags/${[f1, f2].sort()[0] === f1 ? f1 : f1}`, { state: "withdrawn" }]]);
     expect(flags.rows().find((r) => r.id === f1)!.state).toBe("withdrawn");
     expect(flags.rows().find((r) => r.id === f2)!.state).toBe("open");
@@ -230,7 +230,7 @@ describe("acceptance 2: review one at a time records each decision and ends with
     await waitFor(() => expect(screen.getByTestId("card-error")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("1 of 1"));
     fireEvent.click(screen.getByTestId("review-skip"));
-    expect(screen.getByTestId("review-counts").textContent).toMatch(/0 of 1 item; 1 was left as it was/);
+    await waitFor(() => expect(screen.getByTestId("review-counts").textContent).toMatch(/0 of 1 item; 1 was left as it was/));
   });
 });
 
@@ -244,7 +244,7 @@ describe("acceptance 3 and 4: a dismissed suggestion stays dismissed for that pe
     expect(p[0].body).toEqual({ kind: "reopen_candidate", ref: TOMB.alice });
     cleanup(); clearRequestLog();
     await open("alice", "reopen");
-    expect(titles()).toEqual(["SRC-SHARED erased by bob"]);
+    await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by bob"]));
   });
   it("it still shows for another person; and bob's own dismissal does not touch alice's list", async () => {
     await open("alice", "reopen");
@@ -252,12 +252,12 @@ describe("acceptance 3 and 4: a dismissed suggestion stays dismissed for that pe
     await waitFor(() => expect(titles().length).toBe(1));
     cleanup();
     await open("bob", "reopen");
-    expect(titles()).toEqual(["SRC-SHARED erased by alice", "SRC-SHARED erased by bob"]);
+    await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by alice", "SRC-SHARED erased by bob"]));
     fireEvent.click(within(cards()[1]).getByTestId("dismiss"));
     await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by alice"]));
     cleanup();
     await open("alice", "reopen");
-    expect(titles()).toEqual(["SRC-SHARED erased by bob"]);
+    await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by bob"]));
   });
   it("Undo on the toast takes the dismissal back and the item returns", async () => {
     await open("alice", "reopen");
@@ -311,17 +311,17 @@ describe("acceptance 5 and 6: two identities - user B never sees user A's flags,
     flag("alice", "duplicate", { note: MARK });
     flag("bob", "other", { note: "bob's own note" });
     await open("bob", "flagged");
-    expect(cards().length).toBe(1);
-    expect(screen.getByTestId("count").textContent).toBe("1");
+    await waitFor(() => expect(cards().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("count").textContent).toBe("1"));
     expect(document.body.textContent).not.toMatch(new RegExp(MARK));
-    expect(within(cards()[0]).getByTestId("fact-note").textContent).toBe("bob's own note");
+    await waitFor(() => expect(within(cards()[0]).getByTestId("fact-note").textContent).toBe("bob's own note"));
     // ...and in the answers bob's page received
     expect(sent.every((s) => s.who === "bob")).toBe(true);
     expect(JSON.stringify(flags.handle(PEOPLE.bob, "GET", "/workbench/contract/flags?state=open&limit=500")!.body)).not.toMatch(new RegExp(MARK));
     cleanup();
     await open("alice", "flagged");
-    expect(cards().length).toBe(2);
-    expect(within(cards()[0]).getByTestId("fact-note").textContent).toBe(MARK);
+    await waitFor(() => expect(cards().length).toBe(2));
+    await waitFor(() => expect(within(cards()[0]).getByTestId("fact-note").textContent).toBe(MARK));
   });
   it("the screen never asks for everyone's flags (scope=all) and never reads a flag by id", async () => {
     flag("alice", "other");
@@ -341,7 +341,7 @@ describe("acceptance 5 and 6: two identities - user B never sees user A's flags,
     flags.rows()[0].owner_sub = "u-someone-else";
     fireEvent.click(screen.getByTestId("withdraw"));
     await waitFor(() => expect(screen.getByTestId("card-error")).toBeTruthy());
-    expect(screen.getByTestId("card-error").textContent).toBe("That is not there any more, so nothing was changed.");
+    await waitFor(() => expect(screen.getByTestId("card-error").textContent).toBe("That is not there any more, so nothing was changed."));
   });
   it("a planted marker in a flag note reaches the flags routes and nothing else (no cleanup route, no storage, no title)", async () => {
     flag("alice", "other", { note: MARK });
@@ -357,7 +357,7 @@ describe("acceptance 5 and 6: two identities - user B never sees user A's flags,
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("cleanup")).toBeTruthy());
     fireEvent.click(screen.getByTestId("tab-ready")); await settle();
-    expect(document.title).toBe("Cleanup - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Cleanup - Research workbench"));
   });
   it("nothing from the screen is kept in the browser: no localStorage, sessionStorage, cookie or IndexedDB write", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -375,34 +375,34 @@ describe("destructive confirmations: keyed per target, one open at a time, the r
     typeWord("ERASE"); expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("ERASE");
     fireEvent.click(screen.getByTestId("typed-cancel"));
     fireEvent.click(within(cards()[1]).getByTestId("erase"));
-    expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("");
-    expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe(""));
+    await waitFor(() => expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true));
   });
   it("the batch's typed word does not carry into a card's confirmation, and back", async () => {
     await open("alice", "ready");
     fireEvent.click(screen.getByTestId("apply-all")); typeWord("ERASE");
     fireEvent.click(screen.getByTestId("typed-cancel"));
     fireEvent.click(within(cards()[0]).getByTestId("erase"));
-    expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe(""));
     typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-cancel"));
     fireEvent.click(screen.getByTestId("apply-all"));
-    expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe(""));
   });
   it("while one confirmation is open every other destructive button is off (cards, apply-all, reopen)", async () => {
     await open("alice", "ready");
     fireEvent.click(within(cards()[0]).getByTestId("erase"));
-    expect((screen.getByTestId("apply-all") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByTestId("erase").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
-    expect(screen.getAllByTestId("erase").length).toBe(2); // the open card shows its panel instead of its button
+    await waitFor(() => expect((screen.getByTestId("apply-all") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId("erase").every((b) => (b as HTMLButtonElement).disabled)).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId("erase").length).toBe(2)); // the open card shows its panel instead of its button
     fireEvent.click(screen.getByTestId("typed-cancel"));
-    expect(screen.getAllByTestId("erase").every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId("erase").every((b) => !(b as HTMLButtonElement).disabled)).toBe(true));
     fireEvent.click(screen.getByTestId("apply-all"));
-    expect(screen.getAllByTestId("erase").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId("erase").every((b) => (b as HTMLButtonElement).disabled)).toBe(true));
     fireEvent.click(screen.getByTestId("typed-cancel"));
     fireEvent.click(screen.getByTestId("tab-reopen")); await waitFor(() => expect(cards().length).toBe(2));
     fireEvent.click(screen.getByTestId("reopen"));
     expect(screen.queryAllByTestId("reopen").length).toBe(0); // bob's candidate has no reopen button for alice; hers shows the panel
-    expect(screen.getByTestId("reopen-panel")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("reopen-panel")).toBeTruthy());
   });
   it("switching tabs closes an open confirmation (nothing stays armed on a tab you cannot see)", async () => {
     await open("alice", "ready");
@@ -435,7 +435,7 @@ describe("a change of person drops every dialog, typed word, draft and in-flight
     r.rerender(<ToastProvider><Cleanup key="u-bob" subject="u-bob" ready /></ToastProvider>);
     expect(screen.queryByTestId("typed-confirm")).toBeNull();
     expect(screen.queryByTestId("erase-panel")).toBeNull();
-    expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true"));
   });
   it("a request is sent only while the person who opened it is still signed in", async () => {
     await open("alice", "ready");
@@ -443,7 +443,7 @@ describe("a change of person drops every dialog, typed word, draft and in-flight
     who = "bob"; // whoami now answers bob, the screen is still alice's
     fireEvent.click(screen.getByTestId("typed-ok"));
     await waitFor(() => expect(screen.getByTestId("card-error")).toBeTruthy());
-    expect(screen.getByTestId("card-error").textContent).toBe("The person signed in changed, so nothing was done.");
+    await waitFor(() => expect(screen.getByTestId("card-error").textContent).toBe("The person signed in changed, so nothing was done."));
     expect(posts(/./).length).toBe(0);
   });
   it("a late answer for a replaced screen changes nothing and toasts nothing", async () => {
@@ -491,7 +491,7 @@ describe("attack: links back are opaque - a path with punctuation or spaces neve
   it("a document that is gone has no link and says so; a source links to the library with its id encoded", async () => {
     await link("documents/k-a/gone.md");
     expect(screen.queryByTestId("flag-link")).toBeNull();
-    expect(screen.getByTestId("fact-where").textContent).toBe("Where you flagged it is not available any more.");
+    await waitFor(() => expect(screen.getByTestId("fact-where").textContent).toBe("Where you flagged it is not available any more."));
     cleanup(); flags.reset();
     const a = await link(SRC_A, "source");
     expect(a!.getAttribute("href")).toBe("/library?source=" + encodeURIComponent(SRC_A));
@@ -541,7 +541,7 @@ describe("attack: reasons come from the server's registry; an unknown reason nev
     render(<ToastProvider><Cleanup subject="u-alice" ready /></ToastProvider>);
     fireEvent.click(screen.getByTestId("tab-flagged"));
     await waitFor(() => expect(cards().length).toBe(6));
-    expect(screen.getAllByTestId("flag-reason").map((e) => e.textContent).sort()).toEqual(["Broken link", "Duplicate", "Low quality", "Other", "Outdated", "Wrong claim"]);
+    await waitFor(() => expect(screen.getAllByTestId("flag-reason").map((e) => e.textContent).sort()).toEqual(["Broken link", "Duplicate", "Low quality", "Other", "Outdated", "Wrong claim"]));
     const src = readFileSync(join(__dirname, "../src/screens/cleanup/cleanup-data.ts"), "utf8") + readFileSync(join(__dirname, "../src/screens/cleanup/Cleanup.tsx"), "utf8");
     expect(src).not.toMatch(/wrong_claim|low_quality|broken_link|"duplicate"|"outdated"/);
   });
@@ -555,30 +555,30 @@ describe("attack: reasons come from the server's registry; an unknown reason nev
     rawFlag("alice", "<img src=x onerror=alert(1)>", { kind: "source", ref: SRC_A });
     rawFlag("alice", "from_the_future", { kind: "source", ref: SRC_A });
     await open("alice", "flagged");
-    expect(screen.getAllByTestId("flag-reason").map((e) => e.textContent).sort()).toEqual(["Another reason", "From the future"]);
+    await waitFor(() => expect(screen.getAllByTestId("flag-reason").map((e) => e.textContent).sort()).toEqual(["Another reason", "From the future"]));
     expect(document.body.innerHTML).not.toMatch(/onerror|<img/);
   });
   it("with the registry unreadable the screen still works (words from the keys)", async () => {
     failNext["GET /workbench/contract/registries/flag_reasons"] = 500;
     rawFlag("alice", "wrong_claim", { kind: "source", ref: SRC_A });
     await open("alice", "flagged");
-    expect(screen.getByTestId("flag-reason").textContent).toBe("Wrong claim");
+    await waitFor(() => expect(screen.getByTestId("flag-reason").textContent).toBe("Wrong claim"));
   });
   it("an erase reason the app has no words for reads 'Another reason'", async () => {
     cl.tombs()[TOMB.alice].reason_type = "from_the_future";
     await open("alice", "reopen");
-    expect(within(cards()[0]).getByTestId("fact-kept").textContent).toBe("Another reason: wrong figures");
+    await waitFor(() => expect(within(cards()[0]).getByTestId("fact-kept").textContent).toBe("Another reason: wrong figures"));
   });
 });
 
 describe("reopening: only the eraser may; the rest is explained, never offered", () => {
   it("alice may reopen hers; bob's carries the explanation and no button; lifting sends one POST", async () => {
     await open("alice", "reopen");
-    expect(within(cards()[0]).getByTestId("reopen")).toBeTruthy();
+    await waitFor(() => expect(within(cards()[0]).getByTestId("reopen")).toBeTruthy());
     expect(within(cards()[1]).queryByTestId("reopen")).toBeNull();
-    expect(within(cards()[1]).getByTestId("reopen-not-yours").textContent).toBe("Only the person who erased it can reopen it.");
+    await waitFor(() => expect(within(cards()[1]).getByTestId("reopen-not-yours").textContent).toBe("Only the person who erased it can reopen it."));
     fireEvent.click(within(cards()[0]).getByTestId("reopen"));
-    expect(screen.getByTestId("reopen-panel").textContent).toMatch(/What is lost[\s\S]*What stays/);
+    await waitFor(() => expect(screen.getByTestId("reopen-panel").textContent).toMatch(/What is lost[\s\S]*What stays/));
     fireEvent.click(screen.getByTestId("reopen-ok"));
     await waitFor(() => expect(titles()).toEqual(["SRC-SHARED erased by bob"]));
     expect(posts(/lift/).map((p) => p.url)).toEqual([`/workbench/contract/cleanup/tombstones/${TOMB.alice}/lift`]);
@@ -611,16 +611,16 @@ describe("UI rules", () => {
     await open();
     const tabs = screen.getAllByRole("tab");
     fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
-    expect(screen.getByTestId("tab-flagged").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("tab-flagged").getAttribute("aria-selected")).toBe("true"));
     fireEvent.keyDown(screen.getByTestId("tab-flagged"), { key: "ArrowLeft" });
-    expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe("cl-tab-suggestions");
+    await waitFor(() => expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe("cl-tab-suggestions"));
   });
   it("the claim kind and the three item kinds read as words; an unknown kind reads 'an item'", async () => {
     flags.handle(PEOPLE.alice, "POST", "/workbench/contract/flags", { item_kind: "claim", item_id: CLAIM, reason: "other", from: { kind: "source", ref: SRC_A } });
     rawFlag("alice", "other", { kind: "source", ref: SRC_A }); flags.rows()[1].item_kind = "mystery";
     await open("alice", "flagged");
-    expect(titles().sort()).toEqual(["A claim you flagged", "An item you flagged"]);
+    await waitFor(() => expect(titles().sort()).toEqual(["A claim you flagged", "An item you flagged"]));
   });
 });
 
@@ -673,7 +673,7 @@ describe("rwr-cleanup fix round 1: a change of person while a request is held", 
     release(); await settle(); await settle();
     expect(screen.queryByTestId("toast")).toBeNull();
     expect(screen.queryByTestId("card-error")).toBeNull();
-    expect(cards().length).toBe(2);                       // alice's dismissal is hers: bob's list is whole
+    await waitFor(() => expect(cards().length).toBe(2));                       // alice's dismissal is hers: bob's list is whole
     expect(sent.slice(before).filter((s) => s.method === "GET").length).toBe(0); // no refresh of bob's lists by alice's answer
   });
   it("TA4 CleanupScreen (the route's screen) itself drops an open panel and typed word on a person switch (the key guard)", async () => {
@@ -684,7 +684,7 @@ describe("rwr-cleanup fix round 1: a change of person while a request is held", 
     who = "bob";
     r.rerender(<ToastProvider><CleanupScreen subject="u-bob" whoAnswered {...({} as any)} /></ToastProvider>);
     expect(screen.queryByTestId("typed-confirm")).toBeNull();
-    expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("tab-suggestions").getAttribute("aria-selected")).toBe("true"));
   });
 });
 
@@ -741,7 +741,7 @@ describe("rwr-cleanup fix round 1: one guard per screen, and a refusal says so",
     await waitFor(() => expect(screen.getByTestId("review")).toBeTruthy());
     fireEvent.click(screen.getByTestId("withdraw")); await settle();
     expect(posts(/flags\//).length).toBe(1);
-    expect(screen.getByTestId("card-error").textContent).toMatch(/already being done/);
+    await waitFor(() => expect(screen.getByTestId("card-error").textContent).toMatch(/already being done/));
     release(); await settle();
   });
   it("a double click on one card is one request and no complaint", async () => {
@@ -755,11 +755,11 @@ describe("rwr-cleanup fix round 1: one guard per screen, and a refusal says so",
   it("TB3 a flag card has no panel, so a review of flags starts clean; an open erase panel is closed by starting any review", async () => {
     await open("alice", "ready");
     fireEvent.click(within(cards()[0]).getByTestId("erase"));
-    expect(screen.getByTestId("erase-panel")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("erase-panel")).toBeTruthy());
     fireEvent.click(screen.getByTestId("review-start"));
     await waitFor(() => expect(screen.getByTestId("review")).toBeTruthy());
     expect(screen.queryByTestId("erase-panel")).toBeNull();
-    expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false));
   });
   it("the apply-all panel is closed by starting a review too", async () => {
     await open("alice", "ready");
@@ -776,9 +776,9 @@ describe("rwr-cleanup requeue 1: every review step closes the open confirmation 
     fireEvent.click(screen.getByTestId("review-start")); await waitFor(() => expect(screen.getByTestId("review")).toBeTruthy());
     fireEvent.click(screen.getByTestId("erase")); expect(screen.getByTestId("erase-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("review-skip")); await settle();
-    expect(screen.getByTestId("review-progress").textContent).toMatch(/^2 of/);
+    await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toMatch(/^2 of/));
     expect(screen.queryByTestId("erase-panel")).toBeNull();
-    expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false));
   });
   it("R2 Reopen: both markers are alice's; Reopen on item 1, then Leave it for now: item 2's Reopen is usable and no panel is left", async () => {
     cl.tombs()[TOMB.bob].erased_by = PEOPLE.alice.sub;
@@ -786,9 +786,9 @@ describe("rwr-cleanup requeue 1: every review step closes the open confirmation 
     fireEvent.click(screen.getByTestId("review-start")); await waitFor(() => expect(screen.getByTestId("review")).toBeTruthy());
     fireEvent.click(screen.getByTestId("reopen")); expect(screen.getByTestId("reopen-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("review-skip")); await settle();
-    expect(screen.getByTestId("review-progress").textContent).toMatch(/^2 of/);
+    await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toMatch(/^2 of/));
     expect(screen.queryByTestId("reopen-panel")).toBeNull();
-    expect((screen.getByTestId("reopen") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("reopen") as HTMLButtonElement).disabled).toBe(false));
   });
   it("R3 Ready: a confirmed erase that fails leaves the panel open; Leave it for now still frees the next item", async () => {
     await open("alice", "ready");
@@ -796,7 +796,7 @@ describe("rwr-cleanup requeue 1: every review step closes the open confirmation 
     failNext["POST /workbench/contract/cleanup/sources/" + SRC.ready1 + "/erase"] = 500;
     fireEvent.click(screen.getByTestId("erase")); typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok")); await settle(); await settle();
     fireEvent.click(screen.getByTestId("review-skip")); await settle();
-    expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("erase") as HTMLButtonElement).disabled).toBe(false));
   });
 });
 

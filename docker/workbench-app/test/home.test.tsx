@@ -1,6 +1,7 @@
 // The Home screen (rwr-home): each card against its source read, empty states, every card title, the two-identity
 // planted-data test, a failing read, nothing kept in the browser, and the ask box.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { advanceFake } from "./advance-fake";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -117,8 +118,8 @@ describe("each card lists the same items as its source read (acceptance 1)", () 
   it("Continue writing: the document listing, newest edit first, with reference counts", async () => {
     await renderHome();
     expect(rowTitles("docs")).toEqual(["ALPHA newest draft", "ALPHA middle", "ALPHA older note"]);
-    expect(within(card("docs")).getAllByTestId("row-doc")[0].textContent).toMatch(/edited 2 h ago · 2 references/);
-    expect(within(card("docs")).getAllByTestId("row-doc")[0].getAttribute("href")).toBe("/documents/d/" + NEW_ID);
+    await waitFor(() => expect(within(card("docs")).getAllByTestId("row-doc")[0].textContent).toMatch(/edited 2 h ago · 2 references/));
+    await waitFor(() => expect(within(card("docs")).getAllByTestId("row-doc")[0].getAttribute("href")).toBe("/documents/d/" + NEW_ID));
   });
   it("Continue writing: a trashed or archived document is never listed, only the active one", async () => {
     const keep = DB.alice.documents;
@@ -241,13 +242,13 @@ describe("two identities, planted data (acceptance 3)", () => {
     // Alice's running session came back from the read (blank question, can_act false): it is neither listed nor counted
     expect(rowTitles("research")).toEqual(["BRAVO own question"]);
     expect(card("research").textContent).not.toMatch(/3 branches|2 open branches|2 running/);
-    expect(screen.getByTestId("empty-ideas")).toBeTruthy();
-    expect(screen.getByTestId("empty-podcasts")).toBeTruthy();
-    expect(within(card("research")).getAllByTestId("row-session")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByTestId("empty-ideas")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("empty-podcasts")).toBeTruthy());
+    await waitFor(() => expect(within(card("research")).getAllByTestId("row-session")).toHaveLength(1));
   });
   it("Bob after Alice in the same browser: Alice's text is gone and nothing of hers is kept", async () => {
     await renderHome();
-    expect(document.body.textContent).toMatch(/ALPHA/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/ALPHA/));
     cleanup(); who = "bob";
     await renderHome();
     expect(document.body.textContent).not.toMatch(A);
@@ -256,7 +257,7 @@ describe("two identities, planted data (acceptance 3)", () => {
     who = "admin";
     await renderHome();
     expect(document.body.textContent).not.toMatch(/ALPHA|SERVICE/);
-    expect(screen.getByTestId("empty-research")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("empty-research")).toBeTruthy());
     expect(card("research").textContent).not.toMatch(/[0-9]/);
   });
   it("a card without the owner flag is not shown (no guess)", async () => {
@@ -270,7 +271,7 @@ describe("two identities, planted data (acceptance 3)", () => {
   it("a subject with nothing sees Alice's session neither as a row nor as a count", async () => {
     who = "nobody";
     await renderHome();
-    expect(screen.getByTestId("empty-research")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("empty-research")).toBeTruthy());
     expect(card("research").textContent).not.toMatch(/[0-9]/);
   });
 });
@@ -279,7 +280,7 @@ describe("a failing read blanks one card, never the screen", () => {
   it("podcasts fail: the card says so and retries; the others still load", async () => {
     failing = ["/contract/podcasts/requests"];
     await renderHome();
-    expect(screen.getByTestId("failed-podcasts").textContent).toMatch(/Could not load this card/);
+    await waitFor(() => expect(screen.getByTestId("failed-podcasts").textContent).toMatch(/Could not load this card/));
     expect(rowTitles("docs")).toHaveLength(3);
     expect(rowTitles("ideas")).toHaveLength(1);
     failing = [];
@@ -289,9 +290,9 @@ describe("a failing read blanks one card, never the screen", () => {
   it("the claims read fails: no invented number", async () => {
     failing = ["/library/waiting-claims"];
     await renderHome();
-    expect(screen.getByTestId("failed-claims")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("failed-claims")).toBeTruthy());
     expect(screen.queryByTestId("claims-waiting")).toBeNull();
-    expect(screen.getByTestId("new-counts")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("new-counts")).toBeTruthy());
   });
 });
 
@@ -336,7 +337,7 @@ describe("the ask box runs a search (phase 0)", () => {
     expect(hit.textContent).toMatch(/Shared source about cpu/);
     expect(hit.textContent).toMatch(/text with cpu in it/);
     expect(hit.textContent).not.toMatch(/<<|HL/);
-    expect(requestLog().some((r) => r.url === "/workbench/contract/search?q=cpu&limit=10")).toBe(true);
+    await waitFor(() => expect(requestLog().some((r) => r.url === "/workbench/contract/search?q=cpu&limit=10")).toBe(true));
     fireEvent.click(hit);
     expect(window.location.pathname).toBe("/library");
   });
@@ -352,8 +353,8 @@ describe("the ask box runs a search (phase 0)", () => {
   });
   it("is labelled, and the page has one h1", async () => {
     await renderHome();
-    expect(screen.getByLabelText(/Search the library/)).toBe(screen.getByTestId("ask-input"));
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    await waitFor(() => expect(screen.getByLabelText(/Search the library/)).toBe(screen.getByTestId("ask-input")));
+    await waitFor(() => expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1));
   });
 });
 
@@ -373,9 +374,9 @@ describe("round 3 (tester attempt 1)", () => {
   it("F1: the shell's refresh shows another person: Home drops the previous person's cards and reads again for the new one", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await renderHome();
-    expect(document.body.textContent).toMatch(/ALPHA newest draft/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/ALPHA newest draft/));
     who = "bob";
-    await vi.advanceTimersByTimeAsync(31000);
+    await advanceFake(31000);
     await waitFor(() => expect(screen.getByTestId("avatar").getAttribute("aria-label")).toMatch(/bob/i));
     await waitFor(() => expect(screen.queryAllByText("Loading...").length).toBe(0));
     expect(document.body.textContent).not.toMatch(/ALPHA|alice/i);
@@ -386,13 +387,13 @@ describe("round 3 (tester attempt 1)", () => {
     render(<App />);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId("card-docs")).toBeNull();
-    expect(requestLog().some((r) => r.url.startsWith("/workbench/contract/documents"))).toBe(false);
+    await waitFor(() => expect(requestLog().some((r) => r.url.startsWith("/workbench/contract/documents"))).toBe(false));
   });
   it("F2: a document row (its path holds a slash) lands on the document screen, not No such screen", async () => {
     await renderHome();
     fireEvent.click(within(card("docs")).getAllByTestId("row-doc")[0]);
     expect(screen.queryByTestId("not-found")).toBeNull();
-    expect(screen.getByTestId("document")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("document")).toBeTruthy());
     // and on a reload of that URL
     cleanup(); await renderHome();
     expect(screen.queryByTestId("not-found")).toBeNull();
@@ -411,7 +412,7 @@ describe("round 3 (tester attempt 1)", () => {
     malformed = ["/contract/documents", "/contract/sessions", "/contract/podcasts", "/contract/ideas", "/library/recent", "/library/waiting-claims"];
     await renderHome();
     for (const id of ["docs", "research", "podcasts", "ideas", "library", "claims"]) {
-      expect(screen.getByTestId("failed-" + id), id).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId("failed-" + id), id).toBeTruthy());
       expect(screen.queryByTestId("empty-" + id), id).toBeNull();
     }
   });
@@ -429,7 +430,7 @@ describe("round 3 (tester attempt 1)", () => {
     hanging = ["/contract/ideas"];
     render(<App />);
     await waitFor(() => expect(rowTitles("docs")).toHaveLength(3));
-    await vi.advanceTimersByTimeAsync(21000);
+    await advanceFake(21000);
     await waitFor(() => expect(screen.getByTestId("failed-ideas")).toBeTruthy());
     expect(rowTitles("docs")).toHaveLength(3);
     hanging = [];
@@ -490,7 +491,7 @@ describe("round 4 (review)", () => {
     LIB = { ...LIB0, recent: { days: 7, sources_total: 0, claims_total: 3, sources: [] } };
     await renderHome();
     expect(screen.queryByTestId("empty-library")).toBeNull();
-    expect(screen.getByTestId("new-counts").textContent).toMatch(/0 new sources, 3 new claims/);
+    await waitFor(() => expect(screen.getByTestId("new-counts").textContent).toMatch(/0 new sources, 3 new claims/));
   });
   it("1: a server answer without the totals is a failed card, never the empty line", async () => {
     setFetcher(async (u) => {
@@ -521,14 +522,14 @@ describe("round 4 (review)", () => {
     const keep = rowTitles("docs");
     failing = ["/workspace/whoami"];
     const before = requestLog().filter((r) => r.url.includes("whoami")).length;
-    await vi.advanceTimersByTimeAsync(31000);
+    await advanceFake(31000);
     await waitFor(() => expect(requestLog().filter((r) => r.url.includes("whoami")).length).toBeGreaterThan(before));
     await act(async () => { await Promise.resolve(); });
     expect(rowTitles("docs")).toEqual(keep);
-    expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe("typed words");
+    await waitFor(() => expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe("typed words"));
     expect(screen.queryByTestId("home-waiting")).toBeNull();
     failing = []; who = "bob";
-    await vi.advanceTimersByTimeAsync(31000);
+    await advanceFake(31000);
     await waitFor(() => expect(rowTitles("docs")).toEqual(["BRAVO plan"]));
     await waitFor(() => expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe(""));
   });
@@ -536,7 +537,7 @@ describe("round 4 (review)", () => {
     failing = ["/workspace/whoami"];
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("home-failed")).toBeTruthy());
-    expect(screen.getByTestId("home-failed").textContent).toMatch(/Try again/);
+    await waitFor(() => expect(screen.getByTestId("home-failed").textContent).toMatch(/Try again/));
     expect(screen.queryByTestId("card-docs")).toBeNull();
   });
   it("4: the Research card asks for 200 sessions like the shell; capped with none of mine is not the empty line", async () => {
@@ -546,9 +547,9 @@ describe("round 4 (review)", () => {
     mine.length = 0; mine.push(...others);
     try {
       await renderHome();
-      expect(requestLog().some((r) => r.url === "/workbench/contract/sessions?state=recent&limit=200")).toBe(true);
+      await waitFor(() => expect(requestLog().some((r) => r.url === "/workbench/contract/sessions?state=recent&limit=200")).toBe(true));
       expect(screen.queryByTestId("empty-research")).toBeNull();
-      expect(screen.getByTestId("capped-research").textContent).toMatch(/200/);
+      await waitFor(() => expect(screen.getByTestId("capped-research").textContent).toMatch(/200/));
     } finally { mine.length = 0; mine.push(...saved); }
   });
   it("5: a listing row with no id (or an odd path) still draws; its link is /documents, never the path", async () => {
@@ -556,7 +557,7 @@ describe("round 4 (review)", () => {
     try {
       await renderHome();
       expect(screen.queryByTestId("failed-docs")).toBeNull();
-      expect(screen.getByTestId("card-research")).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId("card-research")).toBeTruthy());
       const hrefs = within(card("docs")).getAllByTestId("row-doc").map((a) => a.getAttribute("href"));
       expect(hrefs).toContain("/documents");
       expect(hrefs.some((h) => /ud800|%2F|alpha/i.test(h ?? ""))).toBe(false);

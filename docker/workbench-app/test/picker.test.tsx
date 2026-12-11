@@ -104,13 +104,13 @@ describe("the picker", () => {
     expect(requestLog()).toEqual([]);
     type("vrm");
     await waitFor(() => expect(keys().length).toBe(5));
-    expect(requestLog().map((r) => r.url)).toEqual(["/workbench/contract/search?q=vrm&limit=50"]);
+    await waitFor(() => expect(requestLog().map((r) => r.url)).toEqual(["/workbench/contract/search?q=vrm&limit=50"]));
     const direct = (await searchLibrary({ q: "vrm", scope: { kind: "library" } })).map(keyOf);
-    expect(keys()).toEqual(direct); // no filter: identical to the search, in its order
+    await waitFor(() => expect(keys()).toEqual(direct)); // no filter: identical to the search, in its order
     clearRequestLog();
     fireEvent.click(screen.getByRole("button", { name: /^claim/ }));
-    expect(keys()).toEqual(["claim:c1"]);
-    expect(keys().every((k) => direct.includes(k!))).toBe(true);
+    await waitFor(() => expect(keys()).toEqual(["claim:c1"]));
+    await waitFor(() => expect(keys().every((k) => direct.includes(k!))).toBe(true));
     expect(requestLog()).toEqual([]);
   });
   it("shows live counts per option and says which filters the search does not serve yet", async () => {
@@ -120,9 +120,9 @@ describe("the picker", () => {
     await waitFor(() => expect(keys().length).toBe(5));
     const kind = within(screen.getByRole("group", { name: "Kind" }));
     expect(kind.getByRole("button", { name: /^source/ }).textContent).toMatch(/3$/);
-    expect(screen.getByTestId("picker-missing").textContent).toBe("Filters by topic, date, quality appear when the search returns them.");
+    await waitFor(() => expect(screen.getByTestId("picker-missing").textContent).toBe("Filters by topic, date, quality appear when the search returns them."));
     expect(screen.queryByRole("group", { name: "Topics (any of)" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Newest" }).hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Newest" }).hasAttribute("disabled")).toBe(true));
   });
   it("renders optional fields and their filters when the search returns them", async () => {
     libFetcher([
@@ -136,14 +136,14 @@ describe("the picker", () => {
     expect(row("source:r1").textContent).toMatch(/Gamers Nexus/);
     expect(row("source:r1").textContent).toMatch(/in 4 of your documents/);
     fireEvent.click(screen.getByRole("button", { name: /^Firmware/ }));
-    expect(keys()).toEqual(["source:r2"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r2"]));
     fireEvent.click(screen.getByRole("button", { name: /Clear all filters/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Last 30 days/ }));
-    expect(keys()).toEqual(["source:r1"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1"]));
     fireEvent.click(screen.getByRole("button", { name: "Most cited" }));
     fireEvent.click(screen.getByRole("button", { name: /Clear all filters/ }));
     fireEvent.click(screen.getByRole("button", { name: "Most cited" }));
-    expect(keys()).toEqual(["source:r1", "source:r2"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1", "source:r2"]));
   });
   it("the selected tray survives changes to the filters and to the search", async () => {
     libFetcher();
@@ -154,15 +154,15 @@ describe("the picker", () => {
     fireEvent.click(row("source:s1"));
     fireEvent.click(row("claim:c1"));
     fireEvent.click(screen.getByRole("button", { name: /^topic page/ })); // a filter that hides both
-    expect(keys()).toEqual(["page:p1"]);
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)");
+    await waitFor(() => expect(keys()).toEqual(["page:p1"]));
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)"));
     expect([...document.querySelectorAll("[data-testid=picker-tray] li")].map((e) => e.getAttribute("data-key"))).toEqual(["source:s1", "claim:c1"]);
     libFetcher([hit("source", "zz", "unrelated")]);
     type("another");
     await waitFor(() => expect(keys()).toEqual([]));
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (2)"));
     fireEvent.click(screen.getByRole("button", { name: "Remove X299 VRM thermals" }));
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)"));
     expect(changes.at(-1)).toEqual(["claim:c1"]);
   });
   it("single mode holds one: picking another replaces it", async () => {
@@ -173,7 +173,7 @@ describe("the picker", () => {
     await waitFor(() => expect(keys().length).toBe(5));
     fireEvent.click(row("source:s1"));
     fireEvent.click(row("source:s2"));
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (1)"));
     fireEvent.click(screen.getByTestId("picker-ok"));
     expect(done).toEqual([["source:s2"]]);
   });
@@ -214,7 +214,7 @@ describe("the picker", () => {
     render(<ItemPicker {...props} scope={{ kind: "document", label: "My doc", topics: ["Cooling"] }} />);
     type("vrm");
     await waitFor(() => expect(keys().length).toBe(5));
-    expect(screen.getByTestId("picker-scope-note").textContent).toMatch(/whole library/);
+    await waitFor(() => expect(screen.getByTestId("picker-scope-note").textContent).toMatch(/whole library/));
   });
   it("quick scope chips switch the scope", async () => {
     const seen = libFetcher();
@@ -229,7 +229,7 @@ describe("the picker", () => {
     render(<ItemPicker {...props} scope={{ kind: "library+mine" }} />);
     type("vrm");
     await waitFor(() => expect(keys().length).toBe(5));
-    expect(screen.getByTestId("picker-mine-note")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("picker-mine-note")).toBeTruthy());
   });
   it("a failed search shows an alert, not a crash", async () => {
     setFetcher(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
@@ -263,31 +263,31 @@ describe("the contract's new hit fields light the filters and sorts up (no picke
     const topics = within(screen.getByRole("group", { name: "Topics (any of)" }));
     expect(topics.getByRole("button", { name: /^cooling/ }).textContent).toMatch(/2$/);
     fireEvent.click(topics.getByRole("button", { name: /^firmware/ }));
-    expect(keys()).toEqual(["source:r2"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r2"]));
     fireEvent.click(screen.getByRole("button", { name: /Clear all filters/ }));
     // date
     fireEvent.click(screen.getByRole("button", { name: /^Last 30 days/ }));
-    expect(keys()).toEqual(["source:r1"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1"]));
     fireEvent.click(screen.getByRole("button", { name: /Clear all filters/ }));
     // quality bands from the 0..1 number: 0.8 High, 0.6 Medium, 0.3 Low
     fireEvent.click(screen.getByRole("button", { name: /^Medium or better/ }));
-    expect(keys()).toEqual(["source:r1", "claim:r3"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1", "claim:r3"]));
     fireEvent.click(screen.getByRole("button", { name: /^High only/ }));
-    expect(keys()).toEqual(["source:r1"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1"]));
     fireEvent.click(screen.getByRole("button", { name: /Clear all filters/ }));
     // sorts
-    expect(screen.getByRole("button", { name: "Newest" }).hasAttribute("disabled")).toBe(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Newest" }).hasAttribute("disabled")).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Newest" }));
-    expect(keys()).toEqual(["source:r1", "claim:r3", "source:r2", "page:r4"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1", "claim:r3", "source:r2", "page:r4"]));
     fireEvent.click(screen.getByRole("button", { name: "Most cited" }));
-    expect(keys()).toEqual(["source:r1", "source:r2", "claim:r3", "page:r4"]);
+    await waitFor(() => expect(keys()).toEqual(["source:r1", "source:r2", "claim:r3", "page:r4"]));
   });
   it("a document scope narrows by the returned topics (case-insensitive)", async () => {
     libFetcher(rich);
     render(<ItemPicker {...props} scope={{ kind: "document", label: "My doc", topics: ["Cooling"] }} />);
     type("vrm");
     await waitFor(() => expect(keys().length).toBe(3));
-    expect(keys()).toEqual(["source:r1", "claim:r3", "page:r4"]); // r2 (firmware) out; r4 has no topics: kept (degrades)
+    await waitFor(() => expect(keys()).toEqual(["source:r1", "claim:r3", "page:r4"])); // r2 (firmware) out; r4 has no topics: kept (degrades)
     expect(screen.getByTestId("picker-scope-note").textContent).not.toMatch(/whole library/);
   });
 });
@@ -337,7 +337,7 @@ describe("keyboard focus after removing a tray item (round 3)", () => {
     removeBtns()[0].focus();
     fireEvent.click(removeBtns()[0]); // remove s1 -> focus the item now first (s2)
     await waitFor(() => expect(document.activeElement).toBe(removeBtns()[0]));
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Board vendor power stage");
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Board vendor power stage"));
     removeBtns()[1].focus();
     fireEvent.click(removeBtns()[1]); // remove the LAST (c1) -> focus the previous item
     await waitFor(() => expect(document.activeElement).toBe(removeBtns()[0]));
@@ -377,7 +377,7 @@ describe("two identities (privacy)", () => {
     await waitFor(() => expect(keys()).toContain("thought:tb1"));
     expect(b.container.textContent).not.toMatch(/A-SECRET/);
     expect(keys()).not.toContain("thought:ta1");
-    expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)");
+    await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)"));
     // counts hold only B's own (1) and the library's held source (1), never A's
     const vis = within(screen.getByRole("group", { name: "Who can see it" }));
     expect(vis.getByRole("button", { name: /Private to me/ }).textContent).toMatch(/2$/);
@@ -430,7 +430,7 @@ describe("the private marker on every view the picker exports", () => {
     render(<PickerResults query="note" scope={DOC} label="r" open={(_i, c) => <a href="/x">{c}</a>} />);
     await waitFor(() => expect(screen.getByText("HELD-A note")).toBeTruthy());
     expect(seen).toEqual(["/workbench/contract/search?q=note&limit=50&refinery_id=r-9"]);
-    expect([marker(screen.getByText("HELD-A note").closest("li")), marker(screen.getByText("Shared note").closest("li"))]).toEqual(["private", null]);
+    await waitFor(() => expect([marker(screen.getByText("HELD-A note").closest("li")), marker(screen.getByText("Shared note").closest("li"))]).toEqual(["private", null]));
   });
 });
 

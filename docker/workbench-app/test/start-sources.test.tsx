@@ -62,7 +62,7 @@ describe("the Sources choice", () => {
     await openStart();
     await waitFor(() => expect(pressed("sources-credible")).toBe("true"));
     type("heat pump noise?");
-    await waitFor(() => expect(previews.length).toBeGreaterThan(0), { timeout: 60000 });
+    await waitFor(() => expect(previews.length).toBeGreaterThan(0), { timeout: 150000 });
     expect(previews.at(-1).sources).toBe("credible");
     expect((await screen.findByTestId("leaves-sources")).textContent).toBe(sourcesText("credible"));
     await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false));
@@ -85,7 +85,7 @@ describe("the Sources choice", () => {
     await waitFor(() => expect((screen.getByTestId("sources-community") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("sources-community"));
     type("heat pump noise?");
-    await waitFor(() => expect(previews.at(-1)?.sources).toBe("community"), { timeout: 60000 });
+    await waitFor(() => expect(previews.at(-1)?.sources).toBe("community"), { timeout: 150000 });
     expect((await screen.findByTestId("leaves-sources")).textContent).toMatch(/labelled/);
   });
 
@@ -94,10 +94,10 @@ describe("the Sources choice", () => {
     await openStart();
     const c = await screen.findByTestId("sources-community");
     await waitFor(() => expect((c as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByTestId("sources-off-reason").textContent).toBe(REASON);
+    await waitFor(() => expect(screen.getByTestId("sources-off-reason").textContent).toBe(REASON));
     expect(pressed("sources-credible")).toBe("true");
     type("heat pump noise?");
-    await waitFor(() => expect(previews.length).toBeGreaterThan(0), { timeout: 60000 });
+    await waitFor(() => expect(previews.length).toBeGreaterThan(0), { timeout: 150000 });
     expect(previews.every((p) => p.sources === "credible")).toBe(true);
   });
 

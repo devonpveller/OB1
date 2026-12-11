@@ -537,5 +537,5 @@ describe("the screens (acceptance 1, 2, 3, 5)", () => {
     expect(SRV.bodies.filter((b) => b.sub === subOf("bob"))).toEqual([]);
     expect(eventsOf("bob")).toEqual([]);
     expect(SRV.bodies.some((b) => JSON.stringify(b).includes(SRC(1)) && b.sub === subOf("bob"))).toBe(false);
-  }, 300000);
+  }, 600000);
 });

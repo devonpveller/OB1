@@ -108,10 +108,10 @@ describe("the frame: sections, legend, stance", () => {
   it("opens the Settings screen from the menu route (not a 'coming in phase' placeholder) with Yours sections only for a non-admin", async () => {
     await open("u-alice", false);
     expect(screen.queryByTestId("placeholder")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy());
     const nav = screen.getByTestId("snav");
-    expect(within(nav).getByText("Yours")).toBeTruthy();
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "My ideas", "Daily digest and podcast", "Attention"]);
+    await waitFor(() => expect(within(nav).getByText("Yours")).toBeTruthy());
+    await waitFor(() => expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "My ideas", "Daily digest and podcast", "Attention"]));
     expect(screen.queryByTestId("admin-heading")).toBeNull();
     expect(screen.queryByText("Admin only")).toBeNull();
   });
@@ -119,11 +119,11 @@ describe("the frame: sections, legend, stance", () => {
   it("an admin (the server says so) also gets 'Admin only' with the shared sections", async () => {
     await open("u-root", true);
     const nav = screen.getByTestId("snav");
-    expect(within(nav).getByText("Admin only")).toBeTruthy();
+    await waitFor(() => expect(within(nav).getByText("Admin only")).toBeTruthy());
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Start screen", "My ideas", "Daily digest and podcast", "Attention", "Podcast archive", "Research and curator limits"]);
     await pick("Research and curator limits");
-    expect(screen.getByTestId("section-title").textContent).toBe("Research and curator limits");
+    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Research and curator limits"));
     // the research limits are one preset group with its own tag (no per-key number rows: rwr-settings-defaults)
     expect(await screen.findByTestId("limits")).toBeTruthy();
     await waitFor(() => expect(within(screen.getByTestId("spanel")).getAllByTestId("tag").map((t) => t.textContent)).toEqual(["Admin changes it for everyone"]));
@@ -133,7 +133,7 @@ describe("the frame: sections, legend, stance", () => {
     await open("u-alice", false);
     expect(within(screen.getByTestId("legend")).getAllByRole("listitem").map((l) => l.querySelector(".tag")!.textContent)).toEqual([
       "Only you", "Stays on this server", "Sent to a cloud provider", "Admin changes it for everyone"]);
-    expect(screen.getByTestId("legend-cloud").textContent).toMatch(/No setting carries this tag yet/);
+    await waitFor(() => expect(screen.getByTestId("legend-cloud").textContent).toMatch(/No setting carries this tag yet/));
   });
 
   it("the privacy stance block says nothing about cloud (its wording waits for the cloud items)", async () => {
@@ -151,15 +151,15 @@ describe("the frame: sections, legend, stance", () => {
     await screen.findByTestId("spanel");
     await waitFor(() => expect(within(screen.getByTestId("setting-ui.start_screen")).getByTestId("tag").textContent).toBe("Only you"));
     await pick("My ideas");
-    expect(within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("tag").textContent).toBe("Stays on this server");
-    expect(within(screen.getByTestId("setting-refinery.brainstorm")).getByTestId("tag").textContent).toBe("No tag");
+    await waitFor(() => expect(within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("tag").textContent).toBe("Stays on this server"));
+    await waitFor(() => expect(within(screen.getByTestId("setting-refinery.brainstorm")).getByTestId("tag").textContent).toBe("No tag"));
   });
 
   it("the app's own state keys (locked document, Recently viewed) are not offered as a form", async () => {
     await open("u-alice", false);
     expect(screen.queryByTestId("setting-ui.locked_document")).toBeNull();
     expect(screen.queryByTestId("setting-library.recent")).toBeNull();
-    expect(screen.getByTestId("setting-ui.start_screen")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("setting-ui.start_screen")).toBeTruthy());
   });
 });
 
@@ -221,14 +221,14 @@ describe("save as you go", () => {
     const grp = within(screen.getByTestId("setting-ui.start_screen")).getByTestId("control");
     expect(grp.getAttribute("role")).toBe("radiogroup");
     expect(grp.querySelector("select")).toBeNull(); // the one-picker rule: no native <select> outside ItemPicker
-    expect(within(grp).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["", "home", "library", "chat"]);
-    expect((within(grp).getByRole("radio", { name: /Default/ }) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(within(grp).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["", "home", "library", "chat"]));
+    await waitFor(() => expect((within(grp).getByRole("radio", { name: /Default/ }) as HTMLInputElement).checked).toBe(true));
     fireEvent.click(within(grp).getByRole("radio", { name: "library" }));
     await waitFor(() => expect(SRV.store.get("u-alice|ui.start_screen")?.value).toBe("library"));
     await waitFor(() => expect((within(grp).getByRole("radio", { name: "library" }) as HTMLInputElement).checked).toBe(true));
     fireEvent.click(within(grp).getByRole("radio", { name: /Default/ }));
     await waitFor(() => expect(SRV.store.has("u-alice|ui.start_screen")).toBe(false));
-    expect(requestLog().some((r) => r.method === "DELETE" && /ui\.start_screen\?version=1$/.test(r.url))).toBe(true);
+    await waitFor(() => expect(requestLog().some((r) => r.method === "DELETE" && /ui\.start_screen\?version=1$/.test(r.url))).toBe(true));
   });
 
   it("'Back to default' clears a value", async () => {
@@ -250,7 +250,7 @@ describe("save as you go", () => {
     expect(err.textContent).toMatch(/Not saved: .*must be at most 365/);
     expect(input.value).toBe("14");
     expect(SRV.store.has("u-alice|refinery.dormancy_days")).toBe(false);
-    expect(screen.getByTestId("saved-refinery.dormancy_days").textContent).toBe("");
+    await waitFor(() => expect(screen.getByTestId("saved-refinery.dormancy_days").textContent).toBe(""));
   });
 
   it("a change made on another browser meanwhile is not overwritten: the stale save is refused and the latest value shown", async () => {
@@ -269,7 +269,7 @@ describe("save as you go", () => {
     await open("u-alice", false);
     await pick(/Daily digest/);
     const row = screen.getByTestId("setting-digest.send_time");
-    expect(within(row).getByTestId("readonly").textContent).toBe("05:00 (default)");
+    await waitFor(() => expect(within(row).getByTestId("readonly").textContent).toBe("05:00 (default)"));
     expect(within(row).queryByTestId("control")).toBeNull();
   });
 
@@ -278,8 +278,8 @@ describe("save as you go", () => {
     await open("u-root", true);
     await pick("Podcast archive");
     const row = screen.getByTestId("setting-podcast.archive_destination");
-    expect(within(row).getByTestId("tag").textContent).toBe("Admin changes it for everyone");
-    expect(within(row).getByTestId("readonly").textContent).toMatch(/mount: podcast-archive/); // a destination has its own editor, later
+    await waitFor(() => expect(within(row).getByTestId("tag").textContent).toBe("Admin changes it for everyone"));
+    await waitFor(() => expect(within(row).getByTestId("readonly").textContent).toMatch(/mount: podcast-archive/)); // a destination has its own editor, later
   });
 });
 
@@ -294,7 +294,7 @@ describe("one account, any browser, and two people", () => {
     cleanup(); clearRequestLog(); resetState(); window.localStorage.clear(); window.sessionStorage.clear();
     await open("u-alice", false); // the second browser: nothing carried over but the account
     await pick("My ideas");
-    expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("45");
+    await waitFor(() => expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("45"));
   });
 
   it("user B never sees user A's values, versions or 'Set by you' marks", async () => {
@@ -303,7 +303,7 @@ describe("one account, any browser, and two people", () => {
     await open("u-bob", false);
     await pick("My ideas");
     const row = screen.getByTestId("setting-refinery.dormancy_days");
-    expect((within(row).getByTestId("control") as HTMLInputElement).value).toBe("14");
+    await waitFor(() => expect((within(row).getByTestId("control") as HTMLInputElement).value).toBe("14"));
     expect(row.textContent).toMatch(/Using the default/);
     await pick(/Daily digest/);
     expect(document.body.textContent).not.toMatch(/ALPHA-TEAM|123/);
@@ -314,11 +314,11 @@ describe("one account, any browser, and two people", () => {
     SRV.store.set("u-alice|refinery.dormancy_days", { value: 123, version: 4 });
     await open("u-alice", false);
     await pick("My ideas");
-    expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("123");
+    await waitFor(() => expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("123"));
     cleanup(); resetState();
     await open("u-bob", false);
     await pick("My ideas");
-    expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("14");
+    await waitFor(() => expect((within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("control") as HTMLInputElement).value).toBe("14"));
   });
 });
 
@@ -353,7 +353,7 @@ describe("a save answer that lands after the person changed (tester attempt 1, c
     release(); // alice's answer lands now
     await new Promise((r) => setTimeout(r, 50));
     const r2 = screen.getByTestId("setting-refinery.dormancy_days");
-    expect((within(r2).getByTestId("control") as HTMLInputElement).value).toBe("14");
+    await waitFor(() => expect((within(r2).getByTestId("control") as HTMLInputElement).value).toBe("14"));
     expect(r2.textContent).toMatch(/Using the default/);
     expect(r2.textContent).not.toMatch(/Set by you/);
   });

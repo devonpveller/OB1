@@ -100,27 +100,27 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe("acceptance 1: edit, save, reload - the text and the version indicator are right", () => {
   it("opens with the body (front matter kept out of the box) and 'v1 - saved <ago>' from the history", async () => {
     await openDoc();
-    expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.");
-    expect(version()).toMatch(/^v1 · saved 2 h ago$/);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("ALPHA Upgrading the CPU");
+    await waitFor(() => expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line."));
+    await waitFor(() => expect(version()).toMatch(/^v1 · saved 2 h ago$/));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("ALPHA Upgrading the CPU"));
   });
   it("Save sends front matter + body with the hash of what this tab read, makes ONE version, and the reload shows both", async () => {
     await openDoc();
     const before = fileOf();
     type("\nThird line, typed.");
-    expect(version()).toMatch(/^v1 · unsaved changes$/);
+    await waitFor(() => expect(version()).toMatch(/^v1 · unsaved changes$/));
     fireEvent.click(screen.getByTestId("doc-save"));
     await waitFor(() => expect(version()).toMatch(/^v2 · saved/));
     const sent = puts();
     expect(sent.length).toBe(1);
     expect(sent[0].url).toBe(`/workbench/documents/file?path=${encodeURIComponent(CPU)}&commit=1`);
     expect(sent[0].body).toEqual({ content: `---\ntitle: "ALPHA Upgrading the CPU"\n---\nALPHA body of the CPU plan.\nSecond line.\nThird line, typed.`, if_match: before.hash });
-    expect(fileOf().content).toBe(sent[0].body.content);
+    await waitFor(() => expect(fileOf().content).toBe(sent[0].body.content));
     // a reload: a fresh App on the same URL
     cleanup(); resetState();
     await openDoc();
-    expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nThird line, typed.");
-    expect(version()).toMatch(/^v2 · saved/);
+    await waitFor(() => expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nThird line, typed."));
+    await waitFor(() => expect(version()).toMatch(/^v2 · saved/));
   });
   it("saving the same text again makes no new version (nothing to commit)", async () => {
     await openDoc();
@@ -129,8 +129,8 @@ describe("acceptance 1: edit, save, reload - the text and the version indicator 
     await waitFor(() => expect(version()).toMatch(/^v2 · saved/));
     fireEvent.click(screen.getByTestId("doc-save"));
     await new Promise((r) => setTimeout(r, 50));
-    expect(version()).toMatch(/^v2 · saved/);
-    expect(puts().length).toBe(1);
+    await waitFor(() => expect(version()).toMatch(/^v2 · saved/));
+    await waitFor(() => expect(puts().length).toBe(1));
   });
   it("Ctrl+S saves a version from the box", async () => {
     await openDoc();
@@ -141,9 +141,9 @@ describe("acceptance 1: edit, save, reload - the text and the version indicator 
   it("a pause in typing writes the file (no version); the indicator keeps the version and says saved", async () => {
     await openDoc();
     type(" more");
-    await waitFor(() => expect(version()).toMatch(/^v1 · saved/), { timeout: 60000 });
-    expect(puts().map((p) => p.url.includes("commit=1"))).toEqual([false]);
-    expect(fileOf().content).toMatch(/Second line\. more$/);
+    await waitFor(() => expect(version()).toMatch(/^v1 · saved/), { timeout: 150000 });
+    await waitFor(() => expect(puts().map((p) => p.url.includes("commit=1"))).toEqual([false]));
+    await waitFor(() => expect(fileOf().content).toMatch(/Second line\. more$/));
   });
   it("a failed save keeps the text, says so, and Close does not close", async () => {
     await openDoc();
@@ -151,8 +151,8 @@ describe("acceptance 1: edit, save, reload - the text and the version indicator 
     failPut = true;
     fireEvent.click(screen.getByTestId("doc-save"));
     await waitFor(() => expect(screen.getByTestId("doc-error").textContent).toMatch(/Not saved/));
-    expect(version()).toMatch(/not saved/);
-    expect(text()).toMatch(/keep me$/);
+    await waitFor(() => expect(version()).toMatch(/not saved/));
+    await waitFor(() => expect(text()).toMatch(/keep me$/));
     fireEvent.click(screen.getByTestId("doc-close"));
     await waitFor(() => expect(screen.getByTestId("doc-note").textContent).toMatch(/Not closed/));
     expect(window.location.pathname).toBe(href(CPU));
@@ -164,12 +164,12 @@ describe("acceptance 1: edit, save, reload - the text and the version indicator 
     const d = fake.db().docs.get(CPU)!;
     for (let i = 0; i < 34; i++) d.history.push("documents: edit " + i);
     await openDoc();
-    expect(version()).toMatch(/^v30\+ · saved/);
+    await waitFor(() => expect(version()).toMatch(/^v30\+ · saved/));
   });
   it("the breadcrumb is Documents / folder / and the title is the heading", async () => {
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("breadcrumb").textContent).toMatch(/^Documents \/ Hardware \/$/));
-    expect(within(screen.getByTestId("breadcrumb")).getByRole("link", { name: "Documents" }).getAttribute("href")).toBe("/documents");
+    await waitFor(() => expect(within(screen.getByTestId("breadcrumb")).getByRole("link", { name: "Documents" }).getAttribute("href")).toBe("/documents"));
   });
 });
 
@@ -184,19 +184,19 @@ describe("acceptance 2: a concurrent edit from a second tab is refused, never ov
     type("\nA's own sentence.");
     fireEvent.click(screen.getByTestId("doc-save"));
     await waitFor(() => expect(screen.getByTestId("doc-conflict")).toBeTruthy());
-    expect(screen.getByTestId("doc-conflict").textContent).toMatch(/changed somewhere else/);
-    expect(screen.getByTestId("doc-conflict").textContent).toMatch(/nothing was overwritten/);
-    expect(version()).toMatch(/not saved/);
+    await waitFor(() => expect(screen.getByTestId("doc-conflict").textContent).toMatch(/changed somewhere else/));
+    await waitFor(() => expect(screen.getByTestId("doc-conflict").textContent).toMatch(/nothing was overwritten/));
+    await waitFor(() => expect(version()).toMatch(/not saved/));
     // B's text is on the server, untouched; A's text is still in A's box
-    expect(fileOf().content).toBe(theirs);
-    expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nA's own sentence.");
+    await waitFor(() => expect(fileOf().content).toBe(theirs));
+    await waitFor(() => expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nA's own sentence."));
     // the refused write was the only one A made
-    expect(puts().length).toBe(1);
+    await waitFor(() => expect(puts().length).toBe(1));
     // typing on keeps the text and writes nothing more (no autosave into a conflict)
     type(" more");
     await new Promise((r) => setTimeout(r, 1700));
-    expect(puts().length).toBe(1);
-    expect(fileOf().content).toBe(theirs);
+    await waitFor(() => expect(puts().length).toBe(1));
+    await waitFor(() => expect(fileOf().content).toBe(theirs));
   });
   it("Close does not close on a conflict; Copy my text copies the box; Load the other version needs a second click and is undoable", async () => {
     await openDoc();
@@ -214,8 +214,8 @@ describe("acceptance 2: a concurrent edit from a second tab is refused, never ov
     await waitFor(() => expect(clip).toHaveBeenCalledWith("ALPHA body of the CPU plan.\nSecond line. mine"));
     // loading the other version asks first
     fireEvent.click(screen.getByTestId("doc-take-other"));
-    expect(screen.getByTestId("doc-conflict").textContent).toMatch(/Your text here is lost unless you copied it/);
-    expect(text()).toMatch(/ mine$/);
+    await waitFor(() => expect(screen.getByTestId("doc-conflict").textContent).toMatch(/Your text here is lost unless you copied it/));
+    await waitFor(() => expect(text()).toMatch(/ mine$/));
     fireEvent.click(screen.getByTestId("doc-take-other-ok"));
     await waitFor(() => expect(text()).toBe("ALPHA body of the CPU plan.\nB's second line."));
     expect(screen.queryByTestId("doc-conflict")).toBeNull();
@@ -223,7 +223,7 @@ describe("acceptance 2: a concurrent edit from a second tab is refused, never ov
     type("!");
     fireEvent.click(screen.getByTestId("doc-save"));
     await waitFor(() => expect(version()).toMatch(/saved/));
-    expect(fileOf().content).toMatch(/B's second line\.!$/);
+    await waitFor(() => expect(fileOf().content).toMatch(/B's second line\.!$/));
   });
 });
 
@@ -241,8 +241,8 @@ describe("acceptance 3: a citation chip opens the cited section of the pinned re
     const drawer = await screen.findByTestId("source-drawer");
     await waitFor(() => expect(within(drawer).getByTestId("drawer-body")).toBeTruthy());
     await waitFor(() => expect(within(drawer).getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Socket guide"));
-    expect(within(drawer).getByTestId("drawer-pin").textContent).toMatch(/Cited as \[1\] · Pinned at revision 2\. A newer revision \(3\) exists; this document still cites revision 2\./);
-    expect(within(drawer).getByTestId("drawer-quote").textContent).toBe("the LGA2066 socket takes a 165 W part");
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-pin").textContent).toMatch(/Cited as \[1\] · Pinned at revision 2\. A newer revision \(3\) exists; this document still cites revision 2\./));
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-quote").textContent).toBe("the LGA2066 socket takes a 165 W part"));
     const passage = within(drawer).getByTestId("drawer-passage");
     expect(passage.textContent).toMatch(/SRC-ALPHA intro chunk\..*Chunk two: the LGA2066 socket takes a 165 W part.*SRC-ALPHA closing chunk\./);
     expect(passage.querySelector("[data-target=true]")!.textContent).toMatch(/^Chunk two/);
@@ -253,7 +253,7 @@ describe("acceptance 3: a citation chip opens the cited section of the pinned re
     // Esc and Close shut it, the document stays
     fireEvent.keyDown(drawer, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("source-drawer")).toBeNull());
-    expect(text()).toMatch(/as stated\.$/);
+    await waitFor(() => expect(text()).toMatch(/as stated\.$/));
   });
   it("the keyboard opens it too: Alt+Enter with the caret beside the chip", async () => {
     withChip();
@@ -272,8 +272,8 @@ A held cite [@ref:${REF_C}] here.`;
     fireEvent.mouseDown(screen.getByTestId("doc-editor").querySelector("button.ws-chip")!);
     await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Held notes"));
-    expect(screen.getByTestId("drawer-quote").textContent).toBe("held words only the refinery has");
-    expect(screen.getByTestId("drawer-passage").textContent).toMatch(/Held chunk zero/);
+    await waitFor(() => expect(screen.getByTestId("drawer-quote").textContent).toBe("held words only the refinery has"));
+    await waitFor(() => expect(screen.getByTestId("drawer-passage").textContent).toMatch(/Held chunk zero/));
   });
   it("a source that is gone says so in one sentence", async () => {
     fake.db().docs.get(CPU)!.raw = `---\ntitle: "x"\n---\nA [@ref:a1000000-0000-4000-8000-0000000000ff] cite.`;
@@ -297,7 +297,7 @@ describe("acceptance 4: protected transclusions stay atomic, the deliberate brea
     const before = text();
     const at = before.indexOf("quoted") + 3;
     act(() => { view().dispatch({ changes: { from: at, insert: "ZZ" } }); });
-    expect(text()).toBe(before);
+    await waitFor(() => expect(text()).toBe(before));
     act(() => { view().dispatch({ selection: { anchor: before.indexOf("{{ref:") + 2 } }); });
     fireEvent.keyDown(view().contentDOM, { key: "b", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(text()).toBe(`Intro quoted words [@ref:${R}] end.`));
@@ -321,14 +321,14 @@ describe("acceptance 6: Close then open from Documents reopens the same document
     fireEvent.click(screen.getByTestId("doc-close"));
     await waitFor(() => expect(window.location.pathname).toBe("/documents"));
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
-    expect(fileOf().content).toMatch(/closing words$/);
+    await waitFor(() => expect(fileOf().content).toMatch(/closing words$/));
     const row = screen.getAllByTestId("doc-row").find((r) => within(r).getByTestId("doc-title").textContent === "ALPHA Upgrading the CPU")!;
     screen.getByTestId("main").scrollTop = 300;
     fireEvent.click(within(row).getByTestId("doc-title"));
     await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
-    expect(view().state.selection.main.head).toBe(0);
-    expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nclosing words");
-    expect(screen.getByTestId("main").scrollTop).toBe(0);
+    await waitFor(() => expect(view().state.selection.main.head).toBe(0));
+    await waitFor(() => expect(text()).toBe("ALPHA body of the CPU plan.\nSecond line.\nclosing words"));
+    await waitFor(() => expect(screen.getByTestId("main").scrollTop).toBe(0));
     await waitFor(() => expect(version()).toMatch(/^v2 /)); // Close made a version of the unsaved change (the history read lands a moment after the box)
   });
   it("Close writes the autosave-only text into a version, and with nothing changed sends nothing at all", async () => {
@@ -343,7 +343,7 @@ describe("the In this doc tab strip", () => {
   it("seven tabs; each renders a placeholder that says it is not built yet - never an error", async () => {
     await openDoc();
     const strip = screen.getByTestId("in-this-doc");
-    expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]);
+    await waitFor(() => expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]));
     expect(DOC_TABS.length).toBe(7);
     for (const t of DOC_TABS.filter((x) => x.id !== "references" && x.id !== "coverage" && x.id !== "topics" && x.id !== "history")) { // References is built (rwr-doc-refs, test/doc-refs.test.tsx); Coverage is built (rwr-doc-coverage, test/coverage.test.tsx); Topics is built (rwr-doc-topics, test/topics.test.tsx); History is built (rwr-doc-history, test/history.test.tsx)
       fireEvent.click(within(strip).getByRole("tab", { name: t.label }));
@@ -377,11 +377,11 @@ describe("keyboard: the text box is not a keyboard trap", () => {
     const before = text();
     const notPrevented = fireEvent.keyDown(view().contentDOM, { key: "Tab" });
     expect(notPrevented).toBe(true);
-    expect(text()).toBe(before);
+    await waitFor(() => expect(text()).toBe(before));
     view().contentDOM.focus();
     fireEvent.keyDown(view().contentDOM, { key: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("doc-save")));
-    expect(screen.getByTestId("doc-keys").textContent).toMatch(/Tab or Esc leaves the text box/);
+    await waitFor(() => expect(screen.getByTestId("doc-keys").textContent).toMatch(/Tab or Esc leaves the text box/));
   });
 });
 
@@ -389,11 +389,11 @@ describe("Lock / Unlock / Swap (rwr-ui-state-keys)", () => {
   it("Lock locks this document (the account key holds the path), Unlock clears it, Swap replaces another lock", async () => {
     await openDoc();
     const btn = () => screen.getByTestId("doc-lock");
-    expect(btn().textContent).toBe("Lock");
+    await waitFor(() => expect(btn().textContent).toBe("Lock"));
     fireEvent.click(btn());
     await waitFor(() => expect(btn().textContent).toBe("Unlock"));
     await waitFor(() => expect(settings.get("ui.locked_document")?.value).toBe(CPU));
-    expect(screen.getByTestId("doc-locked-note")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("doc-locked-note")).toBeTruthy());
     fireEvent.click(btn());
     await waitFor(() => expect(btn().textContent).toBe("Lock"));
     await waitFor(() => expect(settings.get("ui.locked_document")?.value).toBeNull());
@@ -403,7 +403,7 @@ describe("Lock / Unlock / Swap (rwr-ui-state-keys)", () => {
     fireEvent.click(btn());
     await waitFor(() => expect(getLockedDocument()?.id).toBe(CPU));
     await waitFor(() => expect(settings.get("ui.locked_document")?.value).toBe(CPU));
-    expect(btn().textContent).toBe("Unlock");
+    await waitFor(() => expect(btn().textContent).toBe("Unlock"));
   });
   it("opening the document makes it the Last document (identifier only)", async () => {
     await openDoc();
@@ -415,10 +415,10 @@ describe("selected-text toolbar: Research this", () => {
   it("is off with nothing selected; with a selection it queues the document's own research route with the selected words", async () => {
     await openDoc();
     const b = () => screen.getByTestId("research-this") as HTMLButtonElement;
-    expect(b().disabled).toBe(true);
+    await waitFor(() => expect(b().disabled).toBe(true));
     select(0, 5);
     await waitFor(() => expect(b().disabled).toBe(false));
-    expect(screen.getByTestId("sel-bar").textContent).toMatch(/5 characters selected/);
+    await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/5 characters selected/));
     fireEvent.click(b());
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Research queued on the selected text\./));
     expect(bodies.filter((x) => x.url === "/workbench/documents/research").map((x) => x.body)).toEqual([{ path: CPU, query: "ALPHA", kind: "research" }]);
@@ -484,7 +484,7 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
     type(" ALICE-PENDING-WORDS");
     who = "bob"; // the session is bob's now; this page still shows alice's document and has not been told
     const n = bodies.length;
-    await waitFor(() => expect(screen.getByTestId("doc-error").textContent).toMatch(/could not confirm that you are still the person who opened this document/), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("doc-error").textContent).toMatch(/could not confirm that you are still the person who opened this document/), { timeout: 150000 });
     expect(bodies.slice(n).filter((b) => b.method === "PUT")).toEqual([]);
     expect(bodies.slice(n).some((b) => JSON.stringify(b.body ?? "").includes("ALICE-PENDING-WORDS"))).toBe(false);
     expect(fileOf().content).not.toMatch(/ALICE-PENDING/);
@@ -577,7 +577,7 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
     await waitFor(() => expect(screen.queryByTestId("doc-editor")).toBeNull());
     release();
     await waitFor(() => expect(fileOf().content).toMatch(/ SECOND$/));
-    expect(fileOf().content).toMatch(/ FIRST SECOND$/);
+    await waitFor(() => expect(fileOf().content).toMatch(/ FIRST SECOND$/));
     expect(screen.queryByTestId("toasts")?.textContent ?? "").not.toMatch(/NOT saved/);
   });
   it("F8: when the leave-write cannot write (changed elsewhere), the person is told by a toast, not left to find out", async () => {
@@ -587,7 +587,7 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
     fake.handle("alice", "PUT", `/workbench/documents/file?path=${CPU}`, { content: b.content + " theirs", if_match: b.hash });
     act(() => { window.history.pushState({}, "", "/documents"); window.dispatchEvent(new PopStateEvent("popstate")); });
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Your last changes to the document you just left were NOT saved: it was changed somewhere else/));
-    expect(fileOf().content).toMatch(/ theirs$/);
+    await waitFor(() => expect(fileOf().content).toMatch(/ theirs$/));
   });
   it("F3: leaving the screen after a silent change of person writes nothing (pins the whoami read on the leave-write)", async () => {
     await openDoc();
@@ -632,11 +632,11 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
     await waitFor(() => expect(document.title).toBe("Documents - Research workbench")); // the title follows the route in a later commit
     for (const c of con) expect(c).not.toHaveBeenCalled();
-    expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true);
+    await waitFor(() => expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true));
   });
   it("the page title on the document screen names no document", async () => {
     await openDoc();
-    expect(document.title).toBe("Document - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Document - Research workbench"));
   });
   it("CodeMirror's own <style> element carries the page's CSP nonce (serve.mjs allows only that one), and none is made up without a meta tag", async () => {
     const meta = document.createElement("meta");

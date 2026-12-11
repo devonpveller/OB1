@@ -115,7 +115,7 @@ describe("every document link builder, walked as alice", () => {
     expect(window.location.pathname).toBe(H(CPU));
     await waitFor(() => expect(edText()).toMatch(/ALPHA body of the CPU plan/));
     await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU)));
-    expect(screen.getByTestId("doc-slot").textContent).toBe("ALPHA Upgrading the CPU"); // the title is shown, never addressed
+    await waitFor(() => expect(screen.getByTestId("doc-slot").textContent).toBe("ALPHA Upgrading the CPU")); // the title is shown, never addressed
     none();
     // Lock: the Locked slot is the id too
     fireEvent.click(screen.getByTestId("doc-lock"));
@@ -193,14 +193,14 @@ describe("every document link builder, walked as alice", () => {
     render(<App />);
     const bar = await screen.findByTestId("for-document");
     await waitFor(() => expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA Upgrading the CPU"));
-    expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe(H(CPU)));
     none();
     // choosing a document in the dialog: the way back is that document's id as well
     fireEvent.click(screen.getByTestId("attach-none"));
     fireEvent.click(screen.getByTestId("attach-doc"));
     const picks = await screen.findAllByTestId("doc-choice");
     fireEvent.click(picks.find((p) => p.textContent === "ALPHA One gateway")!);
-    expect(screen.getByTestId("for-document-back").getAttribute("href")).toBe(H(GATEWAY));
+    await waitFor(() => expect(screen.getByTestId("for-document-back").getAttribute("href")).toBe(H(GATEWAY)));
     none();
     fireEvent.keyDown(screen.getByTestId("start-question"), { key: "Escape" }); // Esc goes back to the document the dialog was opened for
     expect(window.location.pathname).toBe(H(CPU));
@@ -263,7 +263,7 @@ describe("two identities", () => {
     watchHistory();
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
-    expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND);
+    await waitFor(() => expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND));
     expect(screen.getByTestId("main").textContent).not.toMatch(/ALPHA/);
     return screen.getByTestId("main").innerHTML;
   };
@@ -312,7 +312,7 @@ describe("the page title and storage", () => {
     window.history.pushState({}, "", H(CPU));
     render(<App />);
     await waitFor(() => expect(edText()).toMatch(/ALPHA body/));
-    expect(document.title).toBe("Document - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Document - Research workbench"));
     for (const s of [window.localStorage, window.sessionStorage]) for (let i = 0; i < s.length; i++) expect(String(s.getItem(s.key(i)!))).not.toMatch(/ALPHA|k-a/);
     // the account keys keep the PATH (account-side, never an address): that is allowed; nothing else is stored
     expect(JSON.stringify([...settings])).not.toMatch(/ALPHA/);
@@ -342,7 +342,7 @@ describe("the Ideas screen's document links (rwr-ideas)", () => {
     await pickIdea("ALPHA Plan the CPU upgrade");
     const link = await screen.findByTestId("act-document");
     await waitFor(() => expect(screen.getByTestId("act-document").tagName).toBe("A"));
-    expect(screen.getByTestId("act-document").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(screen.getByTestId("act-document").getAttribute("href")).toBe(H(CPU)));
     const mem = screen.getAllByTestId("mem").find((m) => m.textContent?.includes("Document"))!;
     await waitFor(() => expect(mem.tagName).toBe("A"));
     expect(mem.getAttribute("href")).toBe(H(CPU));

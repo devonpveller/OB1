@@ -189,7 +189,7 @@ describe("the admin research limits are presets, never numbers", () => {
     await openSettings(false);
     expect(screen.queryByTestId("limits")).toBeNull();
     expect(screen.queryByText(/How big a research run is/)).toBeNull();
-    expect(requestLog().some((r) => /admin/.test(r.url))).toBe(false);
+    await waitFor(() => expect(requestLog().some((r) => /admin/.test(r.url))).toBe(false));
   });
 
   it("an admin sees each group as radio presets and no number or text input; a preset sends only its name and shows what is in force", async () => {
@@ -198,13 +198,13 @@ describe("the admin research limits are presets, never numbers", () => {
     const panel = await screen.findByTestId("limits");
     expect(panel.querySelectorAll("input[type=number], input[type=text], input:not([type])").length).toBe(0);
     expect(panel.querySelectorAll("select, datalist").length).toBe(0);
-    expect(within(panel).getAllByRole("radiogroup").length).toBe(2);
-    expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Standard\..*Pages retrieved per run: 24 \(deployed default\)/);
+    await waitFor(() => expect(within(panel).getAllByRole("radiogroup").length).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Standard\..*Pages retrieved per run: 24 \(deployed default\)/));
     fireEvent.click(screen.getByTestId("preset-run_size-small"));
     await waitFor(() => expect(screen.getByTestId("limits-saved-run_size").textContent).toBe("Saved"));
     expect(srv.puts.find((p) => p.path === "PUT /workbench/settings/admin/limits/run_size")!.body).toEqual({ preset: "small" });
-    expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Small\..*Pages retrieved per run: 12$/);
-    expect((screen.getByTestId("preset-run_size-small") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Small\..*Pages retrieved per run: 12$/));
+    await waitFor(() => expect((screen.getByTestId("preset-run_size-small") as HTMLInputElement).checked).toBe(true));
   });
 
   it("a refusal is shown in the server's words and nothing changes; 'Back to the deployed defaults' asks first, then resets", async () => {
@@ -215,12 +215,12 @@ describe("the admin research limits are presets, never numbers", () => {
     fireEvent.click(screen.getByTestId("preset-run_size-large"));
     const err = await screen.findByTestId("limits-error-run_size");
     expect(err.textContent).toBe("Not saved: there is no such preset");
-    expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Standard/);
+    await waitFor(() => expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Standard/));
     fireEvent.click(screen.getByTestId("preset-run_size-small"));
     await waitFor(() => expect(screen.getByTestId("limits-now-run_size").textContent).toMatch(/In force: Small/));
     const putsBefore = srv.puts.length;
     fireEvent.click(screen.getByTestId("limits-reset-run_size"));
-    expect(screen.getByTestId("limits-confirm-run_size").textContent).toMatch(/How big a research run is.*back to the deployed defaults for everyone/);
+    await waitFor(() => expect(screen.getByTestId("limits-confirm-run_size").textContent).toMatch(/How big a research run is.*back to the deployed defaults for everyone/));
     expect(srv.puts.length).toBe(putsBefore); // nothing is sent until the yes
     fireEvent.click(screen.getByTestId("limits-confirm-no-run_size"));
     expect(screen.queryByTestId("limits-confirm-run_size")).toBeNull();
@@ -276,7 +276,7 @@ describe("a key nothing reads yet says so", () => {
     await pick("Research defaults");
     for (const k of ["research.default_depth", "research.ask_over_fetch"]) expect(screen.queryByTestId("notapplied-" + k)).toBeNull();
     // the registry fixture marks exactly these keys; none can be drawn without the note
-    expect(USER_KEYS().filter((k) => /kept now/i.test(k.read_by ?? "")).map((k) => k.key).sort()).toEqual([...NOT_APPLIED].sort());
+    await waitFor(() => expect(USER_KEYS().filter((k) => /kept now/i.test(k.read_by ?? "")).map((k) => k.key).sort()).toEqual([...NOT_APPLIED].sort()));
   });
 });
 
@@ -285,13 +285,13 @@ describe("hidden suggestions", () => {
     srv.stored.set("u-alice|library.hidden_suggestions", { value: [{ kind: "topic", id: "SECRET-TOPIC" }, { kind: "gap", id: "g1" }], version: 3 });
     await openSettings(false);
     await pick("Library");
-    expect(screen.getByTestId("hidden-count").textContent).toBe("2 hidden.");
+    await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("2 hidden."));
     expect(screen.getByTestId("spanel").textContent).not.toMatch(/SECRET-TOPIC/);
     fireEvent.click(screen.getByTestId("hidden-show-again"));
     await screen.findByText("Saved");
     expect(srv.puts.at(-1)!.path).toBe("DELETE /workbench/settings/library.hidden_suggestions?version=3");
-    expect(screen.getByTestId("hidden-count").textContent).toBe("None hidden.");
-    expect((screen.getByTestId("hidden-show-again") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("None hidden."));
+    await waitFor(() => expect((screen.getByTestId("hidden-show-again") as HTMLButtonElement).disabled).toBe(true));
   });
 });
 
@@ -330,32 +330,32 @@ describe("the Start research dialog uses your defaults", () => {
     await openStart({ "research.default_depth": "deep" });
     await waitFor(() => expect(screen.getByTestId("depth-deep").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByTestId("depth-quick"));
-    expect(screen.getByTestId("depth-quick").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("depth-quick").getAttribute("aria-pressed")).toBe("true"));
   });
 
   it("a value that is not a depth is no default (the dialog stays on Standard)", async () => {
     await openStart({ "research.default_depth": "extreme" });
     await new Promise((r) => setTimeout(r, 30));
-    expect(screen.getByTestId("depth-standard").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("depth-standard").getAttribute("aria-pressed")).toBe("true"));
   });
 
   it("asks first when the depth may read more pages than your limit: the note names both numbers and Start becomes Start anyway", async () => {
     await openStart({ "research.ask_over_fetch": 20 });
     fireEvent.change(screen.getByTestId("start-question"), { target: { value: "what is x" } });
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 150000 });
     const ask = await screen.findByTestId("ask-first");
     expect(ask.textContent).toMatch(/up to 40 pages, more than the 20 you asked to be asked about/);
-    expect(screen.getByTestId("start-go").textContent).toBe("Start anyway");
+    await waitFor(() => expect(screen.getByTestId("start-go").textContent).toBe("Start anyway"));
     fireEvent.click(screen.getByTestId("depth-quick")); // 12 pages: under the limit
-    await waitFor(() => expect(screen.queryByTestId("ask-first")).toBeNull(), { timeout: 60000 });
+    await waitFor(() => expect(screen.queryByTestId("ask-first")).toBeNull(), { timeout: 150000 });
     await waitFor(() => expect(screen.getByTestId("start-go").textContent).toBe("Start"));
   });
 
   it("does not ask with no limit set", async () => {
     await openStart({});
     fireEvent.change(screen.getByTestId("start-question"), { target: { value: "what is x" } });
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 150000 });
     expect(screen.queryByTestId("ask-first")).toBeNull();
-    expect(screen.getByTestId("start-go").textContent).toBe("Start");
+    await waitFor(() => expect(screen.getByTestId("start-go").textContent).toBe("Start"));
   });
 });

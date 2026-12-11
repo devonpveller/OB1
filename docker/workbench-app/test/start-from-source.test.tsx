@@ -61,7 +61,7 @@ describe("Find a second source", () => {
     await waitFor(() => expect(screen.getByTestId("start-from-source").textContent).toMatch(/source you were reading/i));
     await waitFor(() => expect(previews.length).toBeGreaterThan(0));
     expect(previews[0].attach).toEqual({ kind: "none" });
-    expect(requestLog().some((r) => r.url.includes("/reader"))).toBe(false); // the title, not the text
+    await waitFor(() => expect(requestLog().some((r) => r.url.includes("/reader"))).toBe(false)); // the title, not the text
   });
   it("a question the person has begun is never replaced by the late answer", async () => {
     cleanup(); clearRequestLog(); resetState(); titles.clear(); lib.reset(); docs.reset(); who = "alice";
@@ -90,7 +90,7 @@ describe("Find a second source", () => {
     await waitFor(() => expect(screen.getByTestId("start-from-source").textContent).toMatch(/not available/i));
     await waitFor(() => expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe(""));
     expect(document.body.textContent).not.toContain(PRIVATE_SRC_MARKER);
-    expect(requestLog().some((r) => r.url.includes(SRC_PRIVATE_A) && !r.url.includes("/references/"))).toBe(false);
+    await waitFor(() => expect(requestLog().some((r) => r.url.includes(SRC_PRIVATE_A) && !r.url.includes("/references/"))).toBe(false));
   });
   it("only a source id is read from the address", () => {
     expect(sourceFromSearch(`?source=${SRC(1)}`)).toBe(SRC(1));

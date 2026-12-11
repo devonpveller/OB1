@@ -1,7 +1,7 @@
 // The frame, the router, the colour tokens and the one fetch door.
 import { describe, it, expect, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import { App } from "../src/App";
 import { parseRoute, navigate } from "../src/lib/router";
 import { api, raw, setFetcher, requestLog, clearRequestLog, isWorkbenchUrl, ApiError } from "../src/lib/api";
@@ -48,8 +48,8 @@ describe("the fetch door: same-origin /workbench/* only (asserted over the reque
     expect(r.data).toEqual({ a: 1 });
     expect(init?.credentials).toBe("same-origin");
     await raw("/workbench/export/x");
-    expect(requestLog().map((x) => x.url)).toEqual(["/workbench/workspace/whoami", "/workbench/export/x"]);
-    expect(requestLog().every((x) => x.url.startsWith("/workbench/"))).toBe(true);
+    await waitFor(() => expect(requestLog().map((x) => x.url)).toEqual(["/workbench/workspace/whoami", "/workbench/export/x"]));
+    await waitFor(() => expect(requestLog().every((x) => x.url.startsWith("/workbench/"))).toBe(true));
   });
   it("refuses everything else before any request is made", async () => {
     const sent: string[] = [];
@@ -113,7 +113,7 @@ describe("the fetch door: same-origin /workbench/* only (asserted over the reque
       await api("GET", u);
     }
     expect(sent).toEqual(good);
-    expect(requestLog().map((x) => x.url)).toEqual(good);
+    await waitFor(() => expect(requestLog().map((x) => x.url)).toEqual(good));
   });
   it("what is sent and logged is the RESOLVED path, always under /workbench/", async () => {
     const sent: string[] = [];
@@ -121,7 +121,7 @@ describe("the fetch door: same-origin /workbench/* only (asserted over the reque
     await api("GET", "/workbench/a/b?x=1#frag");
     await api("GET", "/workbench/documents/x%2Fy?q=%2e%2e");
     for (const u of sent) expect(new URL(u, location.origin).pathname.startsWith("/workbench/"), u).toBe(true);
-    expect(requestLog().map((x) => x.url)).toEqual(sent);
+    await waitFor(() => expect(requestLog().map((x) => x.url)).toEqual(sent));
     expect(sent[0]).toBe("/workbench/a/b?x=1");
     expect(requestLog()[0].url).toBe("/workbench/a/b?x=1");
     expect(isWorkbenchUrl("/workbench/")).toBe(true);

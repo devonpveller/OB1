@@ -128,29 +128,29 @@ describe("ATTEMPT4 ATTACKS: N9 (every copy)", () => {
   it("A1 token pasted THREE times (4 copies) then the save fails", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); for (let k = 0; k < 3; k++) v.dispatch({ changes: { from: v.state.doc.length, insert: "\nPASTE" + k + " " + m } }); });
     expect(newTokens().length).toBe(0);
-    expect(rowsNew()).toBe(1);
+    await waitFor(() => expect(rowsNew()).toBe(1));
   });
   it("A1b three adjacent pastes (token token token)", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\n" + m + m + m } }); });
     expect(newTokens().length).toBe(0);
-    expect(rowsNew()).toBe(1);
+    await waitFor(() => expect(rowsNew()).toBe(1));
   });
   it("A2 token pasted, then the PASTED copy edited (an id char changed)", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); const at = t.lastIndexOf("[@ref:"); v.dispatch({ changes: { from: at + 10, to: at + 11, insert: "Z" } }); });
-    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false);
+    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
     expect(newTokens().length).toBe(0);
   });
   it("A2b token pasted, then the ORIGINAL copy edited (id char changed)", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); const at = t.indexOf("[@ref:", t.indexOf(BOARD)); v.dispatch({ changes: { from: at + 10, to: at + 11, insert: "Z" } }); });
-    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false);
+    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
     expect(newTokens().length).toBe(0);
   });
   it("A2c token pasted, the pasted copy has its closing bracket removed", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); v.dispatch({ changes: { from: t.length - 1, to: t.length } }); });
-    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false);
+    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
   });
 });
 describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
@@ -171,8 +171,8 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     open();
     await wait(1200);
     expect(newTokens().length).toBe(0);
-    expect(rowsNew()).toBe(1);
-    expect(msgNow()).toMatch(/^Not placed/);
+    await waitFor(() => expect(rowsNew()).toBe(1));
+    await waitFor(() => expect(msgNow()).toMatch(/^Not placed/));
     expect(msgNow()).not.toMatch(/at the cursor/);
   });
   it("R1b same, but the file then fails to save", async () => {
@@ -181,8 +181,8 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     breakSave();
     open();
     await wait(1200);
-    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false);
-    expect(newTokens().length + rowsNew()).toBe(1);
+    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
+    await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
   });
   it("R2 replace of a range that ENDS EXACTLY at the cursor", async () => {
     const { open } = await flight(inMid);
@@ -191,15 +191,15 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     await wait(1200);
     // decided: the sentence the person pointed after was rewritten, so nothing is placed and the cite is back in To place
     expect(newTokens().length).toBe(0);
-    expect(rowsNew()).toBe(1);
-    expect(msgNow()).toMatch(/^Not placed/);
+    await waitFor(() => expect(rowsNew()).toBe(1));
+    await waitFor(() => expect(msgNow()).toMatch(/^Not placed/));
   });
   it("R3 whole-text replace with IDENTICAL text, cursor mid-document", async () => {
     const { open } = await flight(inMid);
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: v.state.doc.toString() } }); });
     open();
     await wait(1200);
-    expect(newTokens().length + rowsNew()).toBe(1);
+    await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
     if (newTokens().length === 1) expect(msgNow()).toMatch(/Placed/); else expect(msgNow()).toMatch(/changed or removed/);
   });
   it("R3b identical replace of only the sentence around the cursor (with 3 chars each side)", async () => {
@@ -207,7 +207,7 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     act(() => { const v = view(); const at = text().indexOf(BOARD); v.dispatch({ changes: { from: at - 3, to: at + BOARD.length + 3, insert: text().slice(at - 3, at + BOARD.length + 3) } }); });
     open();
     await wait(1200);
-    expect(newTokens().length + rowsNew()).toBe(1);
+    await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
     if (newTokens().length === 1) expect(msgNow()).toMatch(/Placed/); else expect(msgNow()).toMatch(/changed or removed/);
   });
   it("R4 replace spanning the cursor, then the file fails to save", async () => {
@@ -216,14 +216,14 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     breakSave();
     open();
     await wait(1200);
-    expect(newTokens().length + rowsNew()).toBe(1);
+    await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
   });
   it("R5 two transactions: one above, one spanning the cursor", async () => {
     const { open } = await flight(inMid);
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, insert: "AAA " } }); const at = text().indexOf(BOARD); v.dispatch({ changes: { from: at, to: at + BOARD.length + 1, insert: "X" } }); });
     open();
     await wait(1200);
-    expect(newTokens().length + rowsNew()).toBe(1);
+    await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
   });
 });
 
@@ -239,8 +239,8 @@ describe("a plain deletion ending at the cursor still places (only a replacement
     open();
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(500);
-    expect(newTokens().length).toBe(1);
-    expect(msgNow()).toMatch(/^Placed/);
+    await waitFor(() => expect(newTokens().length).toBe(1));
+    await waitFor(() => expect(msgNow()).toMatch(/^Placed/));
   });
   it("S2 a whole-text replace with the cursor mid-text (the other version has no such sentence) places nothing", async () => {
     await openRefs();
@@ -253,6 +253,6 @@ describe("a plain deletion ending at the cursor still places (only a replacement
     open();
     await wait(1000);
     expect(newTokens().length).toBe(0);
-    expect(rowsNew()).toBe(1);
+    await waitFor(() => expect(rowsNew()).toBe(1));
   });
 });

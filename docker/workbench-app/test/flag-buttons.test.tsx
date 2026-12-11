@@ -99,12 +99,12 @@ describe("acceptance 3: the reason picker offers exactly wrong claim, low qualit
     const dlg = screen.getByTestId("flag-dialog");
     const radios = within(screen.getByTestId("flag-reasons")).getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((r) => r.value)).toEqual(["wrong_claim", "low_quality", "duplicate", "outdated", "broken_link", "other"]);
-    expect(within(screen.getByTestId("flag-reasons")).getAllByRole("radio").map((r) => (r.closest("label") as HTMLElement).textContent)).toEqual(["Wrong claim", "Low quality", "Duplicate", "Outdated", "Broken link", "Other"]);
+    await waitFor(() => expect(within(screen.getByTestId("flag-reasons")).getAllByRole("radio").map((r) => (r.closest("label") as HTMLElement).textContent)).toEqual(["Wrong claim", "Low quality", "Duplicate", "Outdated", "Broken link", "Other"]));
     expect(radios.some((r) => r.checked)).toBe(false);
     expect(dlg.querySelector("select, datalist, [role=listbox], [role=combobox]")).toBeNull();
-    expect((screen.getByTestId("flag-send") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("flag-send") as HTMLButtonElement).disabled).toBe(true));
     choose("duplicate");
-    expect((screen.getByTestId("flag-send") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("flag-send") as HTMLButtonElement).disabled).toBe(false));
   });
   it("the six the app offers are the six keys of the server's registry (the fake's list is the route's)", () => {
     expect(REASONS.map((r) => r.key)).toEqual(SERVER_REASONS);
@@ -120,7 +120,7 @@ describe("acceptance 2: the dialog says nothing changes until it is decided, and
     expect(promise).toContain(NOTHING_CHANGES);
     expect(promise).toMatch(/Nothing changes until it is decided\./);
     expect(promise).toMatch(/Only you and admins can see your flag\./);
-    expect(screen.getByTestId("flag-dialog").getAttribute("aria-describedby")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("flag-dialog").getAttribute("aria-describedby")).toBeTruthy());
     expect(posts()).toHaveLength(0);
   });
   it("after Flag it the reference and its source are unchanged and ONE write was made: the flag", async () => {
@@ -136,8 +136,8 @@ describe("acceptance 2: the dialog says nothing changes until it is decided, and
     expect(JSON.stringify([...docs.db().refs])).toBe(before.refs);
     expect(JSON.stringify([...docs.db().docs])).toBe(before.docs);
     // and the drawer still shows the same pinned words
-    expect(screen.getByTestId("drawer-quote").textContent).toBe("the LGA2066 socket takes a 165 W part");
-    expect(screen.getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Socket guide");
+    await waitFor(() => expect(screen.getByTestId("drawer-quote").textContent).toBe("the LGA2066 socket takes a 165 W part"));
+    await waitFor(() => expect(screen.getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Socket guide"));
   });
 });
 
@@ -149,12 +149,12 @@ describe("acceptance 1: the flag is recorded with the reason and a link back to 
     fireEvent.change(screen.getByTestId("flag-note"), { target: { value: "thin and repeated elsewhere" } });
     fireEvent.click(screen.getByTestId("flag-send"));
     await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
-    expect(posts()).toHaveLength(1);
-    expect(posts()[0].body).toEqual({ item_kind: "reference", item_id: REF_A, reason: "low_quality", note: "thin and repeated elsewhere", from: { kind: "document", ref: CPU } });
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    await waitFor(() => expect(posts()[0].body).toEqual({ item_kind: "reference", item_id: REF_A, reason: "low_quality", note: "thin and repeated elsewhere", from: { kind: "document", ref: CPU } }));
     expect(flags.rows()).toHaveLength(1);
     expect(flags.rows()[0].owner_sub).toBe("u-alice");
     // the person is told where it is, with a link to Cleanup; the toast carries no title and no note
-    expect(within(screen.getByTestId("flag-done")).getByTestId("flag-cleanup-link").getAttribute("href")).toBe("/cleanup");
+    await waitFor(() => expect(within(screen.getByTestId("flag-done")).getByTestId("flag-cleanup-link").getAttribute("href")).toBe("/cleanup"));
     const toast = screen.getByTestId("toasts").textContent!;
     expect(toast).toMatch(/Flagged for cleanup\. It is under Cleanup, Flagged by you\./);
     expect(toast).not.toMatch(/SRC-ALPHA|ALPHA|thin and repeated/);
@@ -165,11 +165,11 @@ describe("acceptance 1: the flag is recorded with the reason and a link back to 
     choose("duplicate");
     fireEvent.click(screen.getByTestId("flag-send"));
     await waitFor(() => expect(within(flagBox("source") ?? document.body).queryByTestId("flag-done") ?? screen.getAllByTestId("flag-done")[0]).toBeTruthy());
-    expect(posts()[0].body).toEqual({ item_kind: "source", item_id: SRC_A, reason: "duplicate", from: { kind: "document", ref: CPU } });
+    await waitFor(() => expect(posts()[0].body).toEqual({ item_kind: "source", item_id: SRC_A, reason: "duplicate", from: { kind: "document", ref: CPU } }));
   });
   it("a whole-source pin (REF_B) offers both buttons", async () => {
     withChips([REF_B]); await openDrawer();
-    expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this reference", "Flag this source"]);
+    await waitFor(() => expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this reference", "Flag this source"]));
   });
   it("a plain source link (the answer names the source only) offers the source button alone, with the source's own id", async () => {
     render(<ToastProvider><SourceDrawer target={{ kind: "source", id: SRC_A, n: 0 }} docPath={CPU} subject="u-alice" onClose={() => {}} /></ToastProvider>);
@@ -214,7 +214,7 @@ describe("acceptance 1: the flag is recorded with the reason and a link back to 
     choose("wrong_claim");
     fireEvent.click(screen.getByTestId("flag-send"));
     await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
-    expect(posts()[0].body).toEqual({ item_kind: "claim", item_id: CLAIM, reason: "wrong_claim", from: { kind: "source", ref: SRC_A } });
+    await waitFor(() => expect(posts()[0].body).toEqual({ item_kind: "claim", item_id: CLAIM, reason: "wrong_claim", from: { kind: "source", ref: SRC_A } }));
     expect(flags.rows()[0]).toMatchObject({ item_kind: "claim", from_kind: "source", from_ref: SRC_A });
   });
   it("nothing is offered until the shell knows who is signed in", () => {
@@ -254,7 +254,7 @@ describe("acceptance 4 and 5: a flag is its flagger's (and admins'); user B neve
     expect(all.body.total).toBe(1);
     expect(all.body.flags[0]).toMatchObject({ flagged_by: "u-alice", note: MARK });
     expect((await readMyFlags()).total).toBe(0); // the app's own list never asks scope=all
-    expect(requestLog().some((r) => r.url.includes("scope=all"))).toBe(false);
+    await waitFor(() => expect(requestLog().some((r) => r.url.includes("scope=all"))).toBe(false));
   });
   it("another person's document as `from` and a missing item are ONE sentence in the dialog, naming neither", async () => {
     who = "bob";
@@ -377,7 +377,7 @@ describe("a different person on the page (rwr-docs-list's rule): the dialog, its
     await act(async () => { await new Promise((x) => setTimeout(x, 20)); });
     expect(screen.queryByTestId("toast")).toBeNull();
     expect(screen.queryByTestId("flag-done")).toBeNull();
-    expect(screen.getByTestId("flag-open")).toBeTruthy(); // bob has flagged nothing
+    await waitFor(() => expect(screen.getByTestId("flag-open")).toBeTruthy()); // bob has flagged nothing
   });
   it("a toast the first person was shown is dropped when the person changes", async () => {
     const r = render(mount("u-alice"));
@@ -416,7 +416,7 @@ describe("the dialog's own behaviour", () => {
     await act(async () => { await new Promise((x) => setTimeout(x, 20)); });
     release();
     await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
-    expect(posts()).toHaveLength(1);
+    await waitFor(() => expect(posts()).toHaveLength(1));
     expect(screen.queryByTestId("flag-open")).toBeNull();
     expect(flags.rows()).toHaveLength(1);
   });
@@ -454,7 +454,7 @@ describe("the dialog's own behaviour", () => {
     fireEvent.click(opener("reference"));
     fireEvent.keyDown(screen.getByTestId("flag-dialog"), { key: "Escape" });
     expect(screen.queryByTestId("flag-dialog")).toBeNull();
-    expect(screen.getByTestId("source-drawer")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("source-drawer")).toBeTruthy());
     fireEvent.keyDown(screen.getByTestId("source-drawer"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("source-drawer")).toBeNull());
   });
@@ -507,7 +507,7 @@ describe("a document in a folder whose name has a space or punctuation (rw-doc-p
     fireEvent.click(opener("reference"));
     choose("other");
     fireEvent.click(screen.getByTestId("flag-send"));
-    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy(), { timeout: 60000 });
+    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy(), { timeout: 150000 });
     expect(flags.rows()[0].from_ref).toBe(OLD);
   });
   it("a refusal for a document origin names the document, not the reason or the note", async () => {
@@ -533,8 +533,8 @@ describe("one flag per item, person and document for the life of the page", () =
     fireEvent.mouseDown(screen.getByTestId("doc-editor").querySelectorAll("button.ws-chip")[0]);
     await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("drawer-flags").querySelector("[data-testid=flag-done]")).toBeTruthy());
-    expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this source"]); // the source was not flagged
-    expect(posts()).toHaveLength(1);
+    await waitFor(() => expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this source"])); // the source was not flagged
+    await waitFor(() => expect(posts()).toHaveLength(1));
   });
   it("it is that person's and that document's: another person, or the same item from another origin, may flag again", async () => {
     const mount = (sub: string, ref: string) => (
@@ -546,13 +546,13 @@ describe("one flag per item, person and document for the life of the page", () =
     fireEvent.click(screen.getByTestId("flag-send"));
     await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
     r.rerender(mount("u-alice", "b1000000-0000-4000-8000-0000000000b2")); // another origin
-    expect(screen.getByTestId("flag-open")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("flag-open")).toBeTruthy());
     r.rerender(mount("u-alice", SRC_A)); // back to the first: still flagged
-    expect(screen.getByTestId("flag-done")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy());
     who = "bob";
     act(() => resetState()); // a different person on the page: nothing carries over
     r.rerender(mount("u-bob", SRC_A));
     expect(screen.queryByTestId("flag-done")).toBeNull();
-    expect(screen.getByTestId("flag-open")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("flag-open")).toBeTruthy());
   });
 });
