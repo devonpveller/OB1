@@ -30,7 +30,10 @@ const pool = !ignore
     user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "",
   }, 3, true)
   : null;
-const t = (name: string, fn: () => Promise<void>) => Deno.test({ name, ignore, fn, sanitizeOps: false, sanitizeResources: false });
+// SUBJ_TEST_SKIP: case ids (S3, AL1, ...) the run leaves out - an ablation switch for a lab that is chasing a failure elsewhere (the sweep); never set in a gate run
+const SKIP = (Deno.env.get("SUBJ_TEST_SKIP") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const t = (name: string, fn: () => Promise<void>) =>
+  Deno.test({ name, ignore: ignore || SKIP.includes(name.split(" ")[0]), fn, sanitizeOps: false, sanitizeResources: false });
 async function sql<T = Record<string, any>>(text: string, args: unknown[] = []): Promise<T[]> {
   const c = await pool!.connect();
   try {

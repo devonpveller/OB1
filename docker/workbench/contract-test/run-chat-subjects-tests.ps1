@@ -37,7 +37,9 @@ param(
   [switch]$Red,
   [switch]$Prebuilt,
   [switch]$NoSweep,
-  [switch]$KeepImages
+  [switch]$KeepImages,
+  [string]$SkipCases = '',
+  [switch]$MountTests
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -305,11 +307,13 @@ try {
   if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
   Write-Host '[5a] the chat subjects integration test (S0-S9): library, document, choice, source; two identities; planted markers; the stub gateway; the migration check'
-  $o = Lab-Docker 3600 @('run', '--rm', '--label', $label, '--network', $net,
+  # -MountTests: this working tree's test file over the image's copy (a test-only change then needs no rebuild; a landing builds the committed tree)
+  $mt = @(); if ($MountTests) { $mt = @('-v', "$(Join-Path $wb 'src/rooms/subjects_integration_test.ts'):/app/src/rooms/subjects_integration_test.ts:ro") }
+  $o = Lab-Docker 3600 (@('run', '--rm', '--label', $label, '--network', $net) + $mt + @(
     '-e', "SUBJ_TEST_BASE=http://$P-wb:8000", '-e', "SUBJ_TEST_MIS_BASE=http://$P-wb-mis:8000", '-e', "SUBJ_TEST_STUB=http://$P-llm:8080", '-e', "SUBJ_TEST_KEY=$key", '-e', "SUBJ_TEST_A_SUB=$aSub",
-    '-e', "SUBJ_TEST_FA_BASE=http://$P-wb-fa:8000", '-e', "SUBJ_TEST_FA_DOOR=$faDoor", '-e', "SUBJ_TEST_FA_ISSUER=$faIssuer", '-e', "SUBJ_TEST_FA_CLIENT=$faClient", '-e', "SUBJ_TEST_FA_SECRET=$faSecret",
+    '-e', "SUBJ_TEST_SKIP=$SkipCases", '-e', "SUBJ_TEST_FA_BASE=http://$P-wb-fa:8000", '-e', "SUBJ_TEST_FA_DOOR=$faDoor", '-e', "SUBJ_TEST_FA_ISSUER=$faIssuer", '-e', "SUBJ_TEST_FA_CLIENT=$faClient", '-e', "SUBJ_TEST_FA_SECRET=$faSecret",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/rooms/subjects_integration_test.ts')
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/rooms/subjects_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   foreach ($x in @($faDoor, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
   Save 'subjects-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> ' }) -join "`n")
