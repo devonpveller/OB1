@@ -445,12 +445,12 @@
  },
  {
   "name": "AM20",
-  "what": "the refusal is a different body: a document room under act-as answers 403 instead of the missing room's 404",
+  "what": "roomOf: a refused room answers a different body and status (403 'not available') than a missing room's 404",
   "edits": [
    {
-    "file": "routes/rooms.ts",
-    "find": "if (e instanceof SubjectRefused) return c.json({ error: e.message }, 404);\n  if (e instanceof DocError)",
-    "replace": "if (e instanceof SubjectRefused) return c.json({ error: e.message, code: \"act-as\" }, 403);\n  if (e instanceof DocError)"
+    "file": "rooms/repo.ts",
+    "find": "  if (!rows.length) throw new RoomError(404, \"no such room\");\n  return rows[0];\n}\n\nexport async function listRooms",
+    "replace": "  if (!rows.length) throw new RoomError(actingAsAnother(who) ? 403 : 404, actingAsAnother(who) ? \"not available\" : \"no such room\");\n  return rows[0];\n}\n\nexport async function listRooms"
    }
   ]
  }
