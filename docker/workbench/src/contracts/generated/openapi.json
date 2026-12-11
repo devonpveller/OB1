@@ -16723,6 +16723,30 @@
                       "failure": null,
                       "created_at": "2026-10-17T12:00:00.000Z",
                       "updated_at": "2026-10-17T12:00:00.000Z"
+                    },
+                    {
+                      "id": "e8000000-0000-4000-8000-000000000002",
+                      "team_id": "pod-fx-team",
+                      "title": "Fixture failed request",
+                      "state": "failed",
+                      "episode_id": null,
+                      "error": "fixture: the renderer failed",
+                      "turns": 1,
+                      "stage": null,
+                      "stage_step": null,
+                      "stage_of": null,
+                      "progress": null,
+                      "ready_in_min": null,
+                      "kind_line": null,
+                      "failure": {
+                        "class": "server",
+                        "fixable": false,
+                        "fix": null,
+                        "step": null,
+                        "next": "Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator."
+                      },
+                      "created_at": "2026-10-17T12:00:00.000Z",
+                      "updated_at": "2026-10-17T12:00:00.000Z"
                     }
                   ]
                 },

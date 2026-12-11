@@ -2,10 +2,11 @@
 // step it stopped at, never its own text as an answer: the sentences the card shows are literals in FailedCard.tsx (words("...")). The server's
 // stored error text is handed to the card ONLY as a details line, where the allow-list (components/failure/failure-data.ts) shows it whole or
 // counts it as left out. test/podcasts-drift.test.ts holds the three `next` sentences to logic/pod_failure.ts FAILURE_NEXT.
+import { castHref } from "../../lib/fixlink";
 import type { Failure } from "./podcasts-data";
 
 // where each fix goes: Cast and voices (until Studio lands, the fix falls back there) or the Make dialog of this screen
-export const FIX_TO = { team: "/cast", sections: "/podcasts?make=1" } as const;
+export const FIX_TO = { team: castHref({ pane: "teams", from: "podcasts" }), sections: "/podcasts?make=1" } as const;
 
 const STEP_LINE = ["", "writing the script", "recording", "mixing"] as const;
 const two = (n: number) => String(n).padStart(2, "0");

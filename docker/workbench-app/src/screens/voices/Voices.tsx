@@ -8,8 +8,11 @@
 // Stored or not shown: every field here is one the server stores (schemas/cast.ts). There is no model route (phase J) and no
 // pitch control (the voice engine has none: a plain note says so). Not shown because not built: sharing (rwr-cast-share),
 // generating a presenter (rwr-cast-generate) and the audition that clears Untested (rwr-cast-audition).
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TypedConfirm } from "../../shell/TypedConfirm";
+import { Link } from "../../shell/Link";
+import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
+import { replaceUrl } from "../../lib/router";
 import {
   clearLastEpisodeNotes, createFormat, createPresenter, createTeam, createVoice, DEFAULT_ROUTE, deleteFormat, deletePresenter, deleteTeam, deleteVoice, fetchSample, FORMAT_KINDS,
   FORMAT_USES, KOKORO_VOICES, MAX_SEATS, readFormats, readPresenters, readTeams, readVoices, SPEED_MAX, SPEED_MIN, updateFormat, updatePresenter, updateTeam,
@@ -67,6 +70,24 @@ function VoicesScreen() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const reload = useCallback(() => { reloadV(); reloadP(); reloadT(); reloadF(); }, [reloadV, reloadP, reloadT, reloadF]);
 
+  // rwr-pod-failed: arriving from a failed episode's fix link (/cast?pane=<tab>&from=<slug>), the rwr-fix-link pattern: the tab opens, its
+  // control is marked (data-arrive), a banner says where you came from. A pane that is not a tab opens the first one with a plain note; the
+  // pane asked for is never echoed. `landed` holds the address already acted on, so a later click on another tab is the person's own.
+  const search = useSearch();
+  const arrival = useMemo(() => parseFixLink(search), [search]);
+  const landed = useRef("");
+  const [landing, setLanding] = useState<{ state: "hit"; label: string } | { state: "note"; note: string } | null>(null);
+  useEffect(() => {
+    if (!arrival) { landed.current = ""; setLanding(null); return; }
+    if (landed.current === search) return;
+    landed.current = search;
+    const t = TABS.find((x) => x.key === arrival.pane);
+    if (t) { setTab(t.key); setSel(null); setLanding({ state: "hit", label: t.label }); }
+    else setLanding({ state: "note", note: "That part of Cast and voices is not there, so the first one is open." });
+  }, [arrival, search]);
+  const fromScreen = arrival?.from && Object.prototype.hasOwnProperty.call(FROM_SCREENS, arrival.from) ? FROM_SCREENS[arrival.from] : null;
+  const clearArrival = () => { setLanding(null); replaceUrl("/cast"); };
+
   const all = [vs, ps, ts, fs];
   const loading = ps.state === "loading" && !all.some((x) => x.state === "failed");
   const failed = all.some((x) => x.state === "failed");
@@ -96,6 +117,16 @@ function VoicesScreen() {
         <h1>Cast and voices</h1>
         <span className="meta">Mine: only you see your presenters, teams and formats. What you save here is what the next episode uses.</span>
       </div>
+      {arrival && landing && (
+        <div className="arrival" role="status" data-testid="arrival-banner">
+          <span className="arrival-text">
+            Opened from {fromScreen ? fromScreen.label : "a link"}.{" "}
+            {landing.state === "hit" ? <><b>{landing.label}</b> is highlighted below. Pick or make one that has the presenters, then go back and try again.</> : landing.note}
+          </span>
+          {fromScreen && <Link to={fromScreen.path}>Back to {fromScreen.label}</Link>}
+          <button type="button" onClick={clearArrival}>{landing.state === "hit" ? "Clear highlight" : "Dismiss"}</button>
+        </div>
+      )}
       {loading && <p className="meta" role="status" data-testid="voices-loading">Loading your cast...</p>}
       {failed && (
         <p className="meta" data-testid="voices-failed">Could not load all of your cast. <button type="button" onClick={() => { setConfirming(null); reload(); }}>Try again</button></p>
@@ -107,7 +138,7 @@ function VoicesScreen() {
               const l = t.key === "presenters" ? ps : t.key === "teams" ? ts : fs;
               return (
                 <button key={t.key} type="button" role="tab" id={"tab-" + t.key} aria-selected={tab === t.key} aria-controls="vpanel" data-testid={"tab-" + t.key}
-                  className={"vtab" + (tab === t.key ? " on" : "")} onClick={() => { setTab(t.key); choose(null); }}>
+                  className={"vtab" + (tab === t.key ? " on" : "")} data-arrive={landing?.state === "hit" && arrival?.pane === t.key ? "true" : undefined} onClick={() => { setTab(t.key); choose(null); }}>
                   {t.label}{l.state === "ok" ? ` ${l.data.total}` : ""}
                 </button>
               );

@@ -196,6 +196,23 @@ const gone = !/ALPHA|UNSENT/i.test(await ev(`document.documentElement.outerHTML 
 ok(gone && JSON.stringify(await read("[data-testid=row] .row-name")) === JSON.stringify(["BRAVO Bobbie"]) && !(await ev(`!!document.querySelector('[data-testid=typed-confirm]')`)), "live switch: the lists, the editor, the draft and the delete confirmation are gone; bob's own cast is shown");
 await setMode("alice");
 
+// ---- 8b. rwr-pod-failed: arriving from a failed episode's fix link (/cast?pane=teams&from=podcasts)
+await setMode("alice");
+await go("/cast?pane=teams&from=podcasts");
+const arr = JSON.parse(await ev(`JSON.stringify({tab:document.querySelector('[data-testid=tab-teams]').getAttribute('aria-selected'),marked:[...document.querySelectorAll('[data-arrive]')].map(e=>e.getAttribute('data-testid')),banner:document.querySelector('[data-testid=arrival-banner]')?.textContent,back:document.querySelector('[data-testid=arrival-banner] a')?.getAttribute('href'),btn:document.querySelector('[data-testid=arrival-banner] button')?.textContent})`));
+ok(arr.tab === "true" && JSON.stringify(arr.marked) === '["tab-teams"]' && /^Opened from Podcasts\. Teams is highlighted below\./.test(arr.banner) && arr.back === "/podcasts" && arr.btn === "Clear highlight", `the arrival opens Teams, marks only the Teams tab, names Podcasts, offers Back to Podcasts and Clear highlight: ${JSON.stringify(arr)}`);
+ok(await ev(`getComputedStyle(document.querySelector('[data-arrive]')).outlineStyle==='solid' && parseFloat(getComputedStyle(document.querySelector('[data-arrive]')).outlineWidth)>=2`), "the marked tab has a visible 2 px outline");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Cast and voices on arrival`); }
+await scheme("light");
+await viewport(400, 800); await sleep(300);
+await overflow("the arrival banner");
+await viewport(1440, 900);
+await click("[data-testid=arrival-banner] button");
+await sleep(200);
+ok(!(await ev(`!!document.querySelector('[data-arrive],[data-testid=arrival-banner]')`)) && (await ev(`location.pathname + location.search`)) === "/cast", "Clear highlight removes the banner and the mark and leaves a plain /cast address");
+await go("/cast?pane=ZZ-PLANTED&from=EVIL-PLANTED");
+ok(/not there/.test(await ev(`document.querySelector('[data-testid=arrival-banner]')?.textContent||''`)) && !/ZZ-PLANTED|EVIL-PLANTED/.test(await ev(`document.documentElement.outerHTML`)), "an unknown pane gets a plain note and neither it nor an unknown from is printed");
+
 // ---- 9. nothing kept
 await go("/cast");
 const fin = JSON.parse(await ev(`(async()=>JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme').length,ss:sessionStorage.length,ck:document.cookie,caches:(typeof caches!=='undefined'?await caches.keys():[]).length,idb:(indexedDB.databases?await indexedDB.databases():[]).length}))()`));

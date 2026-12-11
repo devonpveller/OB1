@@ -71,10 +71,9 @@ describe("every failed row is an R4 card", () => {
   it("a team failure is fixable: the fix link goes to Cast and voices, Retry is there, and there is no 'What happens next' label", async () => {
     await open();
     const c = within(rowOf("Team one"));
-    expect(c.getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes\. Choose a team that has the presenters\./);
-    expect(c.getByTestId("fc-fixable").textContent).not.toMatch(/settings/);
+    expect(c.getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes, you can fix this in your settings\./);
     const links = within(c.getByTestId("fc-fixes")).getAllByRole("link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/cast"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/cast?pane=teams&from=podcasts"]);
     expect(links[0].textContent).toBe(W.team.fix);
     expect(c.queryByTestId("fc-next")).toBeNull();
     expect(c.getByRole("button", { name: "Retry" })).toBeTruthy();

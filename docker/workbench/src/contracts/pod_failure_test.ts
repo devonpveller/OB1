@@ -89,3 +89,26 @@ Deno.test("withProgress: a row that is not failed has failure null and no failur
   assertEquals(out[0].failure, null);
   assertEquals(calls.length, 0);
 });
+
+// The three producer lines the renderer really writes (recipes/daily-digest/src/podcast/render-service.ts and presenters.ts), pinned to
+// the class: the source is read (when this checkout has it), the template is filled in the way the code fills it, String(new Error(..))
+// is what render-service stores, and failureView must call it a `team` failure. If the renderer's wording changes, this goes red.
+Deno.test("the three real producer lines are team failures (pinned to the renderer's source)", async () => {
+  const dir = new URL("../../../../recipes/daily-digest/src/podcast/", import.meta.url);
+  let render = "", pres = "";
+  try {
+    render = await Deno.readTextFile(new URL("render-service.ts", dir));
+    pres = await Deno.readTextFile(new URL("presenters.ts", dir));
+  } catch { return; } // the source tree is not in this image: the app drift test and the repo run hold it
+  assert(render.includes("throw new Error(`team ${row.team_id} is not the requester's`)"));
+  assert(pres.includes("throw new Error(`presenter ${id} is not in team \"${team.name}\"`)"));
+  assert(pres.includes("throw new Error(`the script has ${m[1].toUpperCase()} but team \"${team.name}\" has ${team.presenters.length} presenter(s)`)"));
+  const made = [
+    String(new Error(`team ${"pod-fx-team"} is not the requester's`)),
+    String(new Error(`presenter ${"ppg-p1-a-12ab"} is not in team "${"Morning team"}"`)),
+    String(new Error(`the script has ${"guest".toUpperCase()} but team "${"Morning team"}" has ${1} presenter(s)`)),
+  ];
+  for (const line of made) assertEquals(failureView({ state: "failed", error: line.slice(0, 500), stage: "script" })?.class, "team", line);
+  // and render-service stores String(e).slice(0, 500) for a non-personal input
+  assert(render.includes("String(e).slice(0, 500)"));
+});

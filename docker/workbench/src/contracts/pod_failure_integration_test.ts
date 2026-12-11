@@ -32,6 +32,7 @@ const RUN = rnd();
 const A = `lab-pfl-a-${RUN}`;
 const B = `lab-pfl-b-${RUN}`;
 const MARK = `PflErrorSecret${rnd()}`;
+const MARKER_OUT = Deno.env.get("PFL_TEST_MARKER_OUT") ?? "";
 
 // deno-lint-ignore no-explicit-any
 interface Res { status: number; json: any; text: string }
@@ -48,6 +49,7 @@ const W: Record<string, string> = {};
 let once: Promise<void> | undefined;
 const setup = () => (once ??= doSetup());
 async function doSetup() {
+  if (MARKER_OUT) await Deno.writeTextFile(MARKER_OUT, MARK + "\n");
   for (const [who, sub] of [["a", A], ["b", B]] as const) {
     await sql(`INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ($1, $2, $3)`, [`pfl-t-${who}-${RUN}`, sub, `team ${who} ${RUN}`]);
   }
