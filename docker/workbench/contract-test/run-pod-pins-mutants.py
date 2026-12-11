@@ -52,7 +52,7 @@ MUTANTS = [
     ("M8", REPO, "AND (e.owner_sub = $1 OR e.shared)`;\n\nexport type CreateResult", "AND (true)`;\n\nexport type CreateResult",
      "the openable-episode rule is gone from every read and write: an episode unshared later still returns the pins", "U9 / R3, R4", True),
     ("M9", REPO, "AND (e.owner_sub = $1 OR e.shared)\n       RETURNING id, owner_sub", "AND true\n       RETURNING id, owner_sub",
-     "a pin can be written on another person's UNSHARED episode", "U9 / R3", True),
+     "a pin can be written on another person's UNSHARED episode (the insert's own guard; the separate door check before it stays - so only the unit layer, which pins the statement text, kills it)", "U9", False),
     ("M10", REPO, "who.impersonating || who.actor !== who.sub", "who.actor !== who.sub",
      "an admin acting as a person reads and writes that person's pins", "U11 / R5", True),
     ("M11", REPO, 'who.kind === "service" || ', "", "a service identity may pin", "U11 / R5", True),
@@ -74,7 +74,7 @@ MUTANTS = [
     ("M21", LOGIC, 'replace(/\\u0000/g, "")', 'replace(/\\u0001/g, "")', "a NUL in a note reaches the database", "U1", False),
     ("M22", REPO, "FROM public.podcast_pins p JOIN public.podcast_episodes e ON ${OPENABLE}\n      WHERE p.owner_sub = $1 AND p.episode_id = $2::uuid ORDER BY",
      "FROM public.podcast_pins p JOIN public.podcast_episodes e ON e.id = p.episode_id\n      WHERE p.owner_sub = $1 AND p.episode_id = $2::uuid ORDER BY",
-     "the per-episode list ignores whether the episode can still be opened (the episode check before it is the only guard)", "U9 / R4", True),
+     "the per-episode list ignores whether the episode can still be opened in its own join (the door check before it stays - a redundant second guard, killed by the unit layer only)", "U9", False),
 ]
 
 # the SQL mutants: (id, old, new, what)

@@ -336,9 +336,11 @@ rt("R4: an episode unshared later returns nothing to the pinner (list, total, ed
 rt("R5: a caller who is not the person (an admin acting as them, a service, an on-behalf caller) pins and reads nothing", async (db, pins) => {
   const a = await pins.createPin(db, who(A), EP.shared, 80, "x");
   assert("pin" in a);
-  const acting: Identity = { ...who(B), sub: A, impersonating: { reason: "r", since: "2026-12-01" } };
+  // the real shape of an act-as has actor !== sub (the actor check refuses it); this one has actor === sub and ONLY the impersonation marker
+  const acting: Identity = { ...who(A), impersonating: { reason: "r", since: "2026-12-01" } };
+  const actingAsOther: Identity = { ...who(B), sub: A, impersonating: { reason: "r", since: "2026-12-01" } };
   const svc: Identity = { ...who(A), kind: "service" };
-  for (const w of [acting, svc, { ...who(A), actor: B }]) {
+  for (const w of [acting, actingAsOther, svc, { ...who(A), actor: B }]) {
     assertEquals(await pins.allPins(db, w, 10, 0), null);
     assertEquals(await pins.pinsOfEpisode(db, w, EP.shared), null);
     assertEquals(await pins.editNote(db, w, a.pin.id, "x"), null);

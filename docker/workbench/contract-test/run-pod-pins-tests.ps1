@@ -355,7 +355,7 @@ try {
     $names = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", $dreddTag, '/spec/openapi.json', "http://$P-wb:8000", '--names')
     $sNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split '\r?\n') | Where-Object { $_ -match '^info: (/workbench/contract/(podcast-pins|podcasts/\{id\}/pins).*)$' } | ForEach-Object { $Matches[1].Trim() })
     Save 'dredd-pin-names.log' ($sNames -join "`n")
-    Check ($sNames.Count -eq 5) "Dredd names: $($sNames.Count) of 5 transactions of the pin routes selected (--only); an empty selection would run the whole contract"
+    Check ($sNames.Count -ge 5 -and $sNames.Count -lt 60) "Dredd names: $($sNames.Count) transactions of the pin routes selected (--only; the 5 success ones run, the documented error shapes are skipped by the hooks); an empty selection would run the whole contract"
     $onlyArgs = @(); foreach ($n in $sNames) { $onlyArgs += @('--only', $n) }
     $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", '-v', "${ct}:/ct:ro", $dreddTag,
         '/spec/openapi.json', "http://$P-wb:8000", '--header', "X-Brain-Key: $key", '--header', 'X-Test-Sub: lab-podcaster-0001', '--hookfiles=/ct/dredd-hooks.js') + $onlyArgs)
