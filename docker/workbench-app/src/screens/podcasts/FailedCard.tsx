@@ -1,7 +1,7 @@
 // rwr-pod-failed: one failed episode as the shared R4 card (components/failure). Three branches, each with its own literal sentences
 // (words("...")): a class is picked here from the server's class code; no text the server wrote is ever a sentence of the card.
 import { FailureCard, words } from "../../components/failure";
-import { detailLines, FIX_TO } from "./failed-data";
+import { detailLines, FIX_TO, teamFix } from "./failed-data";
 import type { RenderRequest } from "./podcasts-data";
 
 export function FailedCard({ r, onRetry }: { r: RenderRequest; onRetry: () => Promise<unknown> }) {
@@ -10,9 +10,16 @@ export function FailedCard({ r, onRetry }: { r: RenderRequest; onRetry: () => Pr
   if (f.cls === "team") {
     return (
       <FailureCard what={words("The team for this episode is not available to you, or it does not have the presenters the script needs.")}
-        fixable fixableNote={words("Yes, you can fix this in your settings.")} fixes={[{ label: words("Choose the team in Cast and voices"), to: FIX_TO.team }]}
-        next={words("Nothing happens until you choose a team that has the presenters. Then Retry queues it again.")}
+        fixable fixableNote={words("Yes: check the team's presenters in Cast and voices.")} fixes={[{ label: words("Check the team in Cast and voices"), to: teamFix(r.teamId) }]}
+        next={words("Nothing happens until you check that the team has the presenters the script names. Then Retry queues it again.")}
         onRetry={onRetry} details={details} />
+    );
+  }
+  if (f.cls === "team_gone") {
+    // a request keeps the team it was made with and nothing in Cast and voices can change it: no fix link and NO Retry (it would fail the same way)
+    return (
+      <FailureCard what={words("The episode was asked for with a team that is not yours.")} fixable={false}
+        next={words("Retry would fail the same way, because a request keeps its team. Make the episode again with one of your teams.")} details={details} />
     );
   }
   if (f.cls === "sections") {

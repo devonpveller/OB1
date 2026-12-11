@@ -8,10 +8,16 @@ import type { Db } from "./db.ts";
 const MARK = "planted-marker-9c1";
 
 Deno.test("a team the request cannot use is user-fixable, with the Cast and voices fix", () => {
-  const v = failureView({ state: "failed", error: "Error: team pod-fx-team is not the requester's", stage: null });
+  const v = failureView({ state: "failed", error: 'Error: presenter p9 is not in team "Night"', stage: null });
   assertEquals(v, { class: "team", fixable: true, fix: "cast", step: null, next: FAILURE_NEXT.team });
   assertEquals(failureView({ state: "failed", error: 'Error: the script has GUEST but team "Night" has 1 presenter(s)', stage: null })?.class, "team");
   assertEquals(failureView({ state: "failed", error: 'Error: presenter p9 is not in team "Night"', stage: null })?.class, "team");
+});
+
+Deno.test("a request whose team is not the requester's is NOT fixable (a retry keeps the team): no fix, its own class and next line", () => {
+  const v = failureView({ state: "failed", error: "Error: team pod-fx-team is not the requester's", stage: "voices" });
+  assertEquals(v, { class: "team_gone", fixable: false, fix: null, step: 2, next: FAILURE_NEXT.team_gone });
+  assert(/Retry would fail the same way/.test(v!.next));
 });
 
 Deno.test("too many sections is user-fixable, with the fewer-sections fix", () => {
@@ -69,7 +75,7 @@ const WHO = { sub: "user-a", actor: "user-a", name: "A", key: "user-a" };
 
 Deno.test("withProgress: a failed row carries its failure (class and step); the stage read is the caller's own rows only", async () => {
   const { db, calls } = fakeDb([{ id: UUID_F, stage_only: "voices" }]);
-  const out = await withProgress(db, "user-a", [{ id: UUID_F, state: "failed", error: "Error: team t is not the requester's" }], WHO);
+  const out = await withProgress(db, "user-a", [{ id: UUID_F, state: "failed", error: 'Error: presenter p is not in team "T"' }], WHO);
   assertEquals((out[0].failure as { class: string; step: number }).class, "team");
   assertEquals((out[0].failure as { step: number }).step, 2);
   assertEquals(calls.length, 1);
@@ -93,7 +99,7 @@ Deno.test("withProgress: a row that is not failed has failure null and no failur
 // The three producer lines the renderer really writes (recipes/daily-digest/src/podcast/render-service.ts and presenters.ts), pinned to
 // the class: the source is read (when this checkout has it), the template is filled in the way the code fills it, String(new Error(..))
 // is what render-service stores, and failureView must call it a `team` failure. If the renderer's wording changes, this goes red.
-Deno.test("the three real producer lines are team failures (pinned to the renderer's source)", async () => {
+Deno.test("the three real producer lines are team failures: the first is team_gone, the other two team (pinned to the renderer's source)", async () => {
   const dir = new URL("../../../../recipes/daily-digest/src/podcast/", import.meta.url);
   let render = "", pres = "";
   try {
@@ -108,7 +114,58 @@ Deno.test("the three real producer lines are team failures (pinned to the render
     String(new Error(`presenter ${"ppg-p1-a-12ab"} is not in team "${"Morning team"}"`)),
     String(new Error(`the script has ${"guest".toUpperCase()} but team "${"Morning team"}" has ${1} presenter(s)`)),
   ];
-  for (const line of made) assertEquals(failureView({ state: "failed", error: line.slice(0, 500), stage: "script" })?.class, "team", line);
+  made.forEach((line, i) => assertEquals(failureView({ state: "failed", error: line.slice(0, 500), stage: "script" })?.class, i === 0 ? "team_gone" : "team", line));
   // and render-service stores String(e).slice(0, 500) for a non-personal input
   assert(render.includes("String(e).slice(0, 500)"));
+});
+
+// EVERY shape: the real line is its class; a lookalike never is. A lookalike = a prefix, a suffix, the line on a second line, a multi-line
+// error whose FIRST line is the real producer line (the rest is whatever followed it), an 81-character id, a newline in a name.
+const SHAPES: { name: string; cls: string; line: string }[] = [
+  { name: "team_gone", cls: "team_gone", line: "Error: team pod-fx-team is not the requester's" },
+  { name: "presenter", cls: "team", line: 'Error: presenter ppg-p1-a-12ab is not in team "Morning team"' },
+  { name: "script", cls: "team", line: 'Error: the script has GUEST but team "Morning team" has 1 presenter(s)' },
+  { name: "sections", cls: "sections", line: "Error: too many sections (61 of at most 40)" },
+  { name: "sections (bare)", cls: "sections", line: "Error: too many sections" },
+];
+for (const sh of SHAPES) {
+  Deno.test(`shape ${sh.name}: the real line is ${sh.cls}; a prefix, a suffix, a second-line occurrence and a multi-line error starting with it are server`, () => {
+    const cls = (error: string) => failureView({ state: "failed", error, stage: null })?.class;
+    assertEquals(cls(sh.line), sh.cls);
+    for (const [why, error] of [
+      ["a prefix", `upstream said ${sh.line}`],
+      ["a prefix on the same line", `x${sh.line}`],
+      ["a suffix", `${sh.line} and then ${MARK}`],
+      ["a suffix word", `${sh.line}x`],
+      ["a second-line occurrence", `something else
+${sh.line}`],
+      ["a multi-line error whose FIRST line is the real line", `${sh.line}
+at /srv/app.py:12 ${MARK}`],
+      ["the real line then a blank line then text", `${sh.line}
+
+more`],
+      ["a trailing newline", `${sh.line}
+`],
+      ["a CRLF tail", `${sh.line}
+more`],
+      ["a leading space", ` ${sh.line}`],
+      ["a lowercase Error", sh.line.replace("Error:", "error:")],
+    ] as const) assertEquals(cls(error), "server", `${sh.name}: ${why}`);
+  });
+}
+
+Deno.test("shape bounds: an 81-character id, an id with a space or a quote, a 201-character name and a name with a newline are not teams", () => {
+  const cls = (error: string) => failureView({ state: "failed", error, stage: null })?.class;
+  const ok = "x".repeat(80), long = "x".repeat(81);
+  assertEquals(cls(`Error: team ${ok} is not the requester's`), "team_gone");
+  assertEquals(cls(`Error: team ${long} is not the requester's`), "server");
+  assertEquals(cls(`Error: presenter ${ok} is not in team "N"`), "team");
+  assertEquals(cls(`Error: presenter ${long} is not in team "N"`), "server");
+  assertEquals(cls('Error: presenter a b is not in team "N"'), "server");
+  assertEquals(cls(`Error: presenter p is not in team "${"n".repeat(200)}"`), "team");
+  assertEquals(cls(`Error: presenter p is not in team "${"n".repeat(201)}"`), "server");
+  assertEquals(cls('Error: presenter p is not in team "a\nb"'), "server");
+  assertEquals(cls('Error: the script has guest but team "N" has 1 presenter(s)'), "server");
+  assertEquals(cls('Error: the script has GUEST but team "N" has 1234 presenter(s)'), "server");
+  assertEquals(cls("Error: too many sections (1 of at most 1x)"), "server");
 });

@@ -9,15 +9,22 @@ import { resetState } from "../src/lib/state";
 import { createFake } from "../e2e/voices-fake.mjs";
 
 let fake = createFake();
+let who: "alice" | "bob" = "alice";
+const ids: Record<string, string> = {};
 beforeEach(() => {
   fake = createFake();
   const A = fake.people.alice.sub;
   const v = fake.seed.voice(A, { voice: "bm_george", speed: 1 });
   const p = fake.seed.presenter(A, { name: "Morgan", role: "host", voice_id: v });
-  fake.seed.team(A, { name: "Morning team", members: [p], user_seat: 0 });
+  ids.teamA = fake.seed.team(A, { name: "Morning team", members: [p], user_seat: 0 });
+  const B = fake.people.bob.sub;
+  const vb = fake.seed.voice(B, { voice: "am_adam", speed: 1 });
+  const pb = fake.seed.presenter(B, { name: "Bobbie", role: "host", voice_id: vb });
+  ids.teamB = fake.seed.team(B, { name: "Bobs team", members: [pb], user_seat: 0 });
+  who = "alice";
   setFetcher(async (u, init) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, body, "alice");
+    const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, body, who);
     return new Response(JSON.stringify(a.body), { status: a.status });
   });
   resetState(); window.localStorage.clear();
@@ -86,9 +93,42 @@ describe("arriving from Podcasts", () => {
   });
 });
 
-describe("from the failed episode", () => {
-  it("the team fix link on Podcasts is exactly the Cast address", async () => {
-    const { FIX_TO } = await import("../src/screens/podcasts/failed-data");
-    expect(FIX_TO.team).toBe(castHref({ pane: "teams", from: "podcasts" }));
+describe("the exact team row (&row=<team id>)", () => {
+  it("the team's row is marked and opened, the tab is not marked, and the banner names the team", async () => {
+    await openAt(`/cast?pane=teams&row=${ids.teamA}&from=podcasts`);
+    await waitFor(() => expect(document.querySelectorAll("[data-arrive]")).toHaveLength(1));
+    const mark = document.querySelector("[data-arrive]")!;
+    expect(mark.getAttribute("data-testid")).toBe("row");
+    expect(mark.getAttribute("data-id")).toBe(ids.teamA);
+    expect(screen.getByTestId("tab-teams").hasAttribute("data-arrive")).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Morning team"));
+    expect(screen.getByTestId("arrival-banner").textContent).toMatch(/^Opened from Podcasts\. Morning team is highlighted below\./);
+    fireEvent.click(screen.getByRole("button", { name: "Clear highlight" }));
+    expect(document.querySelectorAll("[data-arrive]")).toHaveLength(0);
+    expect(window.location.pathname + window.location.search).toBe("/cast");
+  });
+  it("a row that is not in the person's list falls back to the tab mark and a plain note, and the id asked for is never printed", async () => {
+    await openAt("/cast?pane=teams&row=ZZ-NOT-A-TEAM-1&from=podcasts");
+    await waitFor(() => expect(screen.getByTestId("arrival-banner").textContent).toMatch(/not in your list/));
+    expect(document.querySelectorAll("[data-arrive]")).toHaveLength(1);
+    expect(screen.getByTestId("tab-teams").getAttribute("data-arrive")).toBe("true");
+    expect(document.body.innerHTML).not.toContain("ZZ-NOT-A-TEAM-1");
+  });
+  it("two identities: bob arriving with ALICE's team id marks nothing of hers, prints nothing of hers, and falls back to the tab", async () => {
+    who = "bob";
+    window.history.pushState({}, "", `/cast?pane=teams&row=${ids.teamA}&from=podcasts`);
+    render(<App />);
+    await waitFor(() => expect(screen.queryByTestId("voices-loading")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("row").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByTestId("arrival-banner").textContent).toMatch(/not in your list/));
+    expect(screen.queryAllByTestId("row").map((x) => x.getAttribute("data-id"))).not.toContain(ids.teamA);
+    expect([...document.querySelectorAll("[data-arrive]")].map((e) => e.getAttribute("data-testid"))).toEqual(["tab-teams"]);
+    expect(document.body.innerHTML).not.toContain("Morning team");
+    expect(document.body.innerHTML).not.toContain(ids.teamA);
+  });
+  it("a row id that is not a plain identifier is dropped from the address (castHref) and never reaches the screen", () => {
+    expect(castHref({ pane: "teams", row: "a b", from: "podcasts" })).toBe("/cast?pane=teams&from=podcasts");
+    expect(castHref({ pane: "teams", row: "t1", from: "podcasts" })).toBe("/cast?pane=teams&row=t1&from=podcasts");
+    expect(castHref({ pane: "teams", row: "x".repeat(65) })).toBe("/cast?pane=teams");
   });
 });

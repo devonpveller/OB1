@@ -5,7 +5,7 @@
 // fix it, which fix, the step it stopped at, and one fixed sentence for what happens next; none of it is the stored text.
 import { STAGES } from "./pod_progress.ts";
 
-export type FailureClass = "team" | "sections" | "server";
+export type FailureClass = "team" | "team_gone" | "sections" | "server";
 export type FailureFix = "cast" | "fewer-sections";
 export interface FailureView {
   class: FailureClass;
@@ -17,14 +17,16 @@ export interface FailureView {
 
 /** The sentence for "What happens next", per class: fixed text. The app words the same classes itself (its sentences are literals). */
 export const FAILURE_NEXT: Record<FailureClass, string> = {
-  team: "Nothing happens until you choose a team that has the presenters. Then Retry queues it again.",
+  team: "Nothing happens until you check that the team has the presenters the script names. Then Retry queues it again.",
+  // a request keeps the team it was made with and nothing can change it: Retry would fail the same way
+  team_gone: "Retry would fail the same way, because a request keeps its team. Make the episode again with one of your teams.",
   sections: "Nothing happens until you choose fewer sections. Then make the episode again.",
   server: "Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator.",
 };
 
 const ID = String.raw`[^\s"]{1,80}`;
+const TEAM_GONE = [new RegExp(`^Error: team ${ID} is not the requester's$`)];
 const TEAM = [
-  new RegExp(`^Error: team ${ID} is not the requester's$`),
   new RegExp(String.raw`^Error: presenter ${ID} is not in team "[^"\n]{1,200}"$`),
   new RegExp(String.raw`^Error: the script has [A-Z0-9 ]{1,40} but team "[^"\n]{1,200}" has \d{1,3} presenter\(s\)$`),
 ];
@@ -45,6 +47,7 @@ export function failureView(row: FailureRow): FailureView | null {
   if (row.state !== "failed") return null;
   const line = typeof row.error === "string" ? row.error : "";
   const step = stepOf(row.stage);
+  if (TEAM_GONE.some((re) => re.test(line))) return { class: "team_gone", fixable: false, fix: null, step, next: FAILURE_NEXT.team_gone };
   if (TEAM.some((re) => re.test(line))) return { class: "team", fixable: true, fix: "cast", step, next: FAILURE_NEXT.team };
   if (SECTIONS.some((re) => re.test(line))) return { class: "sections", fixable: true, fix: "fewer-sections", step, next: FAILURE_NEXT.sections };
   return { class: "server", fixable: false, fix: null, step, next: FAILURE_NEXT.server };

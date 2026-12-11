@@ -23,8 +23,8 @@ export const TITLE_MAX = 200; // schemas/podcasts.ts RenderRequestBody.title
 export type Episode = { id: string; title: string; shared: boolean; mine: boolean; seconds: number | null; format: string; createdAt: string };
 export type RequestState = "queued" | "rendering" | "done" | "failed";
 // A failed request's class (rwr-pod-failed): team and sections the person can fix, server they cannot; the step it stopped at (1-3) or null.
-export type Failure = { cls: "team" | "sections" | "server"; step: 1 | 2 | 3 | null };
-export type RenderRequest = { id: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null };
+export type Failure = { cls: "team" | "team_gone" | "sections" | "server"; step: 1 | 2 | 3 | null };
+export type RenderRequest = { id: string; teamId: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null };
 export type Team = { id: string; name: string };
 
 const STATES: RequestState[] = ["queued", "rendering", "done", "failed"];
@@ -42,7 +42,7 @@ export const mapEpisode = (e: any): Episode => ({
   seconds: typeof e?.seconds === "number" && Number.isFinite(e.seconds) ? e.seconds : null, format: str(e?.audio_format), createdAt: str(e?.created_at),
 });
 // Only a failed request has a failure. A class the app does not know, or none, is a server failure: never a fix link the server did not promise.
-const CLASSES = ["team", "sections", "server"] as const;
+const CLASSES = ["team", "team_gone", "sections", "server"] as const;
 export const mapFailure = (state: RequestState, f: any): Failure | null => {
   if (state !== "failed") return null;
   const cls = CLASSES.find((c) => c === f?.class) ?? "server";
@@ -52,7 +52,7 @@ export const mapFailure = (state: RequestState, f: any): Failure | null => {
 export const mapRequest = (r: any): RenderRequest => {
   const state: RequestState = STATES.includes(r?.state) ? r.state : "queued";
   return {
-    id: str(r?.id), title: str(r?.title), state, episodeId: typeof r?.episode_id === "string" ? r.episode_id : null, createdAt: str(r?.created_at), updatedAt: str(r?.updated_at),
+    id: str(r?.id), teamId: str(r?.team_id), title: str(r?.title), state, episodeId: typeof r?.episode_id === "string" ? r.episode_id : null, createdAt: str(r?.created_at), updatedAt: str(r?.updated_at),
     error: typeof r?.error === "string" ? r.error : null, failure: mapFailure(state, r?.failure),
   };
 };

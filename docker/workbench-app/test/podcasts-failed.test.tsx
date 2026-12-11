@@ -17,11 +17,12 @@ let who: Who = "alice";
 const ids: Record<string, string> = {};
 const MARK = "PLANTED-ERR-4d1e", MARK_B = "BRAVO-PLANTED-71d2";
 const W = {
-  team: { fix: "Choose the team in Cast and voices" },
+  team: { fix: "Check the team in Cast and voices" },
   sections: { fix: "Choose fewer sections" },
   server: { next: "Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator." },
 };
-const TEAM_ERR = "Error: team gone-team is not the requester's";
+const TEAM_ERR = 'Error: presenter gone-presenter is not in team "Morning team"'; // a presenter the team lacks: the team row exists
+const GONE_ERR = "Error: team gone-team is not the requester's"; // the request's team is not the requester's
 
 function seed() {
   fake = createFake();
@@ -31,8 +32,10 @@ function seed() {
   ids.teamB = fake.seed.team(B, { name: `${MARK_B} team` });
   ids.server = fake.seed.request(A, { title: "Server one", state: "failed", error: `Error: ${MARK} at /srv/app.py:12 key sk-abc123`, stage: "voices", team_id: ids.teamA });
   ids.team = fake.seed.request(A, { title: "Team one", state: "failed", error: TEAM_ERR, stage: null, team_id: ids.teamA });
+  ids.gone = fake.seed.request(A, { title: "Gone one", state: "failed", error: GONE_ERR, stage: "script", team_id: "foreign-team-id" });
   ids.sections = fake.seed.request(A, { title: "Sections one", state: "failed", error: "Error: too many sections (61 of at most 40)", stage: "script", team_id: ids.teamA });
   ids.bob = fake.seed.request(B, { title: `${MARK_B} broke`, state: "failed", error: `Error: ${MARK_B} secret`, stage: "mixing", team_id: ids.teamB });
+  ids.bobTeam = fake.seed.request(B, { title: `${MARK_B} team broke`, state: "failed", error: 'Error: presenter p is not in team "Bobs"', stage: "voices", team_id: ids.teamB });
   ids.runA = fake.seed.run(A, { question: "A run" });
 }
 function stub() {
@@ -71,9 +74,9 @@ describe("every failed row is an R4 card", () => {
   it("a team failure is fixable: the fix link goes to Cast and voices, Retry is there, and there is no 'What happens next' label", async () => {
     await open();
     const c = within(rowOf("Team one"));
-    expect(c.getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes, you can fix this in your settings\./);
+    expect(c.getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes: check the team's presenters in Cast and voices\./);
     const links = within(c.getByTestId("fc-fixes")).getAllByRole("link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/cast?pane=teams&from=podcasts"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([`/cast?pane=teams&row=${ids.teamA}&from=podcasts`]);
     expect(links[0].textContent).toBe(W.team.fix);
     expect(c.queryByTestId("fc-next")).toBeNull();
     expect(c.getByRole("button", { name: "Retry" })).toBeTruthy();
@@ -141,6 +144,24 @@ describe("Show details: the allow-list, never the server's own words", () => {
   });
 });
 
+describe("a request whose team is not the requester's (team_gone)", () => {
+  it("says it cannot be fixed here: No, What happens next, no fix link, NO Retry (it would fail the same way), Show details", async () => {
+    await open();
+    const c = within(rowOf("Gone one"));
+    expect(c.getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? No/);
+    expect(c.getByTestId("fc-next").textContent).toContain("Retry would fail the same way, because a request keeps its team. Make the episode again with one of your teams.");
+    expect(c.queryByTestId("fc-fixes")).toBeNull();
+    expect(c.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(c.getByRole("button", { name: "Show details" })).toBeTruthy();
+    expect(page()).not.toContain("foreign-team-id");
+  });
+  it("mapRequest keeps the row's own team id and the team_gone class; a team id that is not an identifier gives a link with no row", () => {
+    const m = mapRequest({ id: "x", team_id: "t1", state: "failed", failure: { class: "team_gone", step: 1 } });
+    expect(m.failure).toEqual({ cls: "team_gone", step: 1 });
+    expect(m.teamId).toBe("t1");
+  });
+});
+
 describe("Retry", () => {
   it("two quick taps queue it once: one POST, failed -> queued, handed to the renderer once, and the row leaves Failed", async () => {
     await open();
@@ -177,10 +198,14 @@ describe("two identities, and a switch of person", () => {
   it("bob sees only his own failed row and its class; nothing of alice's, and none of his own error text", async () => {
     who = "bob";
     await open("u-bob");
-    expect(screen.getAllByTestId("failed-row")).toHaveLength(1);
-    expect(page()).not.toMatch(/Server one|Team one|Sections one|PLANTED-ERR|Morning team|gone-team/);
+    expect(screen.getAllByTestId("failed-row")).toHaveLength(2);
+    expect(page()).not.toMatch(/Server one|Team one|Sections one|Gone one|PLANTED-ERR|Morning team|gone-team|foreign-team-id/);
+    // bob's team card carries bob's own team id and never alice's
+    const hrefs = [...document.querySelectorAll("[data-testid=fc-fixes] a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual([`/cast?pane=teams&row=${ids.teamB}&from=podcasts`]);
+    expect(page()).not.toContain(ids.teamA);
     expect(page()).not.toContain(`${MARK_B} secret`);
-    expect(within(screen.getByTestId("failed")).getByRole("heading").textContent).toBe("Failed (1)");
+    expect(within(screen.getByTestId("failed")).getByRole("heading").textContent).toBe("Failed (2)");
   });
   it("a refusal for another person's failed row is the one a missing row gets, and it moves nothing", async () => {
     who = "bob";
@@ -210,11 +235,11 @@ describe("the words", () => {
     walk(resolve(__dirname, "../src/screens/podcasts"));
     expect(bad).toEqual([]);
   });
-  it("the three classes read differently and no sentence carries a service's text", () => {
+  it("the four classes read differently and no sentence carries a service's text", () => {
     const src = readFileSync(resolve(__dirname, "../src/screens/podcasts/FailedCard.tsx"), "utf8");
     const whats = [...src.matchAll(/what=\{words\("([^"]+)"\)\}/g)].map((m) => m[1]);
-    expect(whats).toHaveLength(3);
-    expect(new Set(whats).size).toBe(3);
+    expect(whats).toHaveLength(4);
+    expect(new Set(whats).size).toBe(4);
     expect(whats.join(" ")).not.toMatch(/Error:|PLANTED|\/srv/);
   });
 });

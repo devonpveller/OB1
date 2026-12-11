@@ -213,6 +213,20 @@ ok(!(await ev(`!!document.querySelector('[data-arrive],[data-testid=arrival-bann
 await go("/cast?pane=ZZ-PLANTED&from=EVIL-PLANTED");
 ok(/not there/.test(await ev(`document.querySelector('[data-testid=arrival-banner]')?.textContent||''`)) && !/ZZ-PLANTED|EVIL-PLANTED/.test(await ev(`document.documentElement.outerHTML`)), "an unknown pane gets a plain note and neither it nor an unknown from is printed");
 
+// ---- 8c. the exact team row (&row=<team id>), and bob arriving with alice's team id
+await go(`/cast?pane=teams&row=${ids.team}&from=podcasts`);
+ok(await waitFor(`document.querySelectorAll('[data-arrive]').length===1 && document.querySelector('[data-arrive]').getAttribute('data-testid')==='row'`), "the team's own row is the one marked (not the tab)");
+const rowArr = JSON.parse(await ev(`JSON.stringify({id:document.querySelector('[data-arrive]').getAttribute('data-id'),name:document.querySelector('[data-testid=editor-name]')?.textContent,banner:document.querySelector('[data-testid=arrival-banner]')?.textContent,tabMarked:document.querySelector('[data-testid=tab-teams]').hasAttribute('data-arrive')})`));
+ok(rowArr.id === ids.team && rowArr.name === "ALPHA Morning team" && /^Opened from Podcasts\. ALPHA Morning team is highlighted below\./.test(rowArr.banner) && !rowArr.tabMarked, `the row is marked and opened, the banner names the team: ${JSON.stringify(rowArr)}`);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Cast and voices on a marked team row`); }
+await scheme("light");
+await go("/cast?pane=teams&row=ZZ-NO-SUCH-TEAM&from=podcasts");
+ok(await waitFor(`/not in your list/.test(document.querySelector('[data-testid=arrival-banner]')?.textContent||'')`) && (await ev(`[...document.querySelectorAll('[data-arrive]')].map(e=>e.getAttribute('data-testid')).join()`)) === "tab-teams" && !/ZZ-NO-SUCH-TEAM/.test(await ev(`document.documentElement.outerHTML`)), "a team that is not in the list: the tab mark and a plain note, the id not printed");
+await setMode("bob");
+await go(`/cast?pane=teams&row=${ids.team}&from=podcasts`);
+ok(await waitFor(`/not in your list/.test(document.querySelector('[data-testid=arrival-banner]')?.textContent||'')`) && !/ALPHA/.test(await ev(`document.documentElement.outerHTML`)) && !(await ev(`document.documentElement.outerHTML`)).includes(ids.team), "bob arriving with alice's team id: nothing of hers marked, printed or listed");
+await setMode("alice");
+
 // ---- 9. nothing kept
 await go("/cast");
 const fin = JSON.parse(await ev(`(async()=>JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme').length,ss:sessionStorage.length,ck:document.cookie,caches:(typeof caches!=='undefined'?await caches.keys():[]).length,idb:(indexedDB.databases?await indexedDB.databases():[]).length}))()`));

@@ -34,10 +34,11 @@ export function settingsHref(t: FixLinkTarget): string {
   return "/settings?" + q.toString();
 }
 
-/** The address of Cast and voices opened on one tab (rwr-pod-failed): /cast?pane=<tab id>&from=<screen slug>. Same rules as settingsHref. */
-export function castHref(t: { pane: string; from?: FromSlug }): string {
+/** The address of Cast and voices opened on one tab (rwr-pod-failed): /cast?pane=<tab id>[&row=<a row id>]&from=<screen slug>. Same rules as settingsHref. */
+export function castHref(t: { pane: string; row?: string; from?: FromSlug }): string {
   if (!TOKEN.test(t.pane ?? "")) return "/cast";
   const q = new URLSearchParams({ pane: t.pane });
+  if (t.row !== undefined && TOKEN.test(t.row)) q.set("row", t.row);
   if (t.from !== undefined && hasFrom(t.from)) q.set("from", t.from);
   return "/cast?" + q.toString();
 }

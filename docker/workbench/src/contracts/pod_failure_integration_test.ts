@@ -62,7 +62,8 @@ async function doSetup() {
     );
     W[key] = id;
   };
-  await mk("team", A, "failed", "Error: team gone-team is not the requester's", "voices");
+  await mk("team", A, "failed", 'Error: presenter gone-presenter is not in team "Morning"', "voices");
+  await mk("gone", A, "failed", "Error: team gone-team is not the requester's", "script");
   await mk("server", A, "failed", `Error: ${MARK}`, "mixing");
   await mk("done", A, "done", null, null);
 }
@@ -74,6 +75,9 @@ t("F1: a failed request carries its class, fix, step and next line; no other sta
   assertEquals(a.status, 200);
   const team = rowOf(a, W.team).failure;
   assertEquals([team.class, team.fixable, team.fix, team.step], ["team", true, "cast", 2]);
+  assertEquals(rowOf(a, W.team).team_id, `pfl-t-a-${RUN}`); // the row's own team: the id the card's fix link marks
+  const gone = rowOf(a, W.gone).failure;
+  assertEquals([gone.class, gone.fixable, gone.fix, gone.step], ["team_gone", false, null, 1]);
   const server = rowOf(a, W.server).failure;
   assertEquals([server.class, server.fixable, server.fix, server.step], ["server", false, null, 3]);
   assert(String(server.next).length > 10);

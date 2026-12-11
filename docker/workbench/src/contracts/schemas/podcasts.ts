@@ -79,7 +79,7 @@ export const RenderRequest = z.object({
   kind_line: z.string().nullable().openapi({ description: "what the episode is for: \"New episode for '<title>'\" (the caller's own document, run, report, idea or topic, found now; 'New episode' when it cannot be opened) or \"Radio '<name>', this week's episode\"; null when the request is not in progress" }),
   // rwr-pod-failed: what class of failure a FAILED request was; null for every other state. The stored error text is never in it.
   failure: z.object({
-    class: z.string().openapi({ description: "team | sections | server: team and sections can be fixed by the person; server cannot" }),
+    class: z.string().openapi({ description: "team | team_gone | sections | server: team and sections can be fixed by the person; team_gone (the request's team is not the requester's: a retry fails the same way) and server cannot" }),
     fixable: z.boolean().openapi({ description: "true exactly when fix is set" }),
     fix: z.string().nullable().openapi({ description: "cast | fewer-sections: cast = choose the team in Cast and voices; fewer-sections = choose fewer sections in the Make dialog; null for a server failure" }),
     step: z.number().int().min(1).max(3).nullable().openapi({ description: "the step it stopped at (1-3); null when unknown" }),

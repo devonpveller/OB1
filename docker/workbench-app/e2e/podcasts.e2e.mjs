@@ -91,7 +91,7 @@ await sleep(150);
 ok(JSON.stringify(await titles()) === JSON.stringify(["ALPHA private one"]), "searching 'private' finds alice's, never bob's unshared episode");
 await setText("[data-testid=search]", "");
 ok((await ev(`document.querySelector('[data-testid=live-empty]')?.textContent`)).startsWith("No live discussions"), "Live now is present and empty");
-ok(JSON.stringify(await read("[data-testid=making-row] .pc-title")) === JSON.stringify(["ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA sections broke", "ALPHA team broke"]), "Being made and Failed hold alice's own request each");
+ok(JSON.stringify(await read("[data-testid=making-row] .pc-title")) === JSON.stringify(["ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA gone broke", "ALPHA sections broke", "ALPHA team broke"]), "Being made and Failed hold alice's own request each");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
@@ -101,9 +101,10 @@ await scheme("light");
 
 // ---- 1b. rwr-pod-failed: the R4 card of each failed row
 const card = (id) => ev(`(()=>{const r=document.querySelector('[data-testid=failed-row][data-id="${id}"]');return JSON.stringify({what:r.querySelector('[data-testid=fc-what]')?.textContent,fix:r.querySelector('[data-testid=fc-fixable]')?.textContent,links:[...r.querySelectorAll('[data-testid=fc-fixes] a')].map(a=>[a.textContent,a.getAttribute('href')]),next:r.querySelector('[data-testid=fc-next]')?.textContent??null,after:r.querySelector('[data-testid=fc-after]')?.textContent??null,buttons:[...r.querySelectorAll('button')].map(b=>b.textContent.trim())})})()`).then(JSON.parse);
-const cs = await card(ids.reqF), ct = await card(ids.reqT), cn = await card(ids.reqS);
+const cs = await card(ids.reqF), ct = await card(ids.reqT), cn = await card(ids.reqS), cg = await card(ids.reqG);
+ok(/Can you fix it\? No/.test(cg.fix) && cg.links.length === 0 && /^What happens next: Retry would fail the same way/.test(cg.next) && JSON.stringify(cg.buttons) === JSON.stringify(["Show details"]) && !/foreign-team-id/.test(await ev(`document.documentElement.outerHTML`)), `a request whose team is not the requester's: No, What happens next, no fix link and NO Retry: ${JSON.stringify(cg)}`);
 ok(/^What happened: /.test(cs.what) && /Can you fix it\? No/.test(cs.fix) && cs.links.length === 0 && /^What happens next: Nothing is retried on its own yet/.test(cs.next) && JSON.stringify(cs.buttons) === JSON.stringify(["Retry", "Show details"]), `a server failure: what happened, 'No', What happens next, Retry and Show details, no fix link: ${JSON.stringify(cs)}`);
-ok(/Can you fix it\? Yes/.test(ct.fix) && JSON.stringify(ct.links) === JSON.stringify([["Choose the team in Cast and voices", "/cast?pane=teams&from=podcasts"]]) && ct.next === null && ct.buttons.includes("Retry"), `a team failure: Yes, the fix link to Cast and voices, Retry, no 'What happens next': ${JSON.stringify(ct.links)}`);
+ok(/Can you fix it\? Yes/.test(ct.fix) && JSON.stringify(ct.links) === JSON.stringify([["Check the team in Cast and voices", `/cast?pane=teams&row=${ids.teamA}&from=podcasts`]]) && ct.next === null && ct.buttons.includes("Retry"), `a team failure: Yes, the fix link to Cast and voices, Retry, no 'What happens next': ${JSON.stringify(ct.links)}`);
 ok(/Can you fix it\? Yes/.test(cn.fix) && JSON.stringify(cn.links) === JSON.stringify([["Choose fewer sections", "/podcasts?make=1"]]) && cn.next === null, `a sections failure: Yes, the fix link opens the Make dialog: ${JSON.stringify(cn.links)}`);
 ok(!/ALPHA-ERR-MARK|\/srv\/app\.py|sk-lab-123/.test(await ev(`document.documentElement.outerHTML`)), "the planted error text, a path and a key are nowhere in the page before Show details");
 await click(`${"[data-testid=failed-row]"}[data-id="${ids.reqF}"] .fc-more`);

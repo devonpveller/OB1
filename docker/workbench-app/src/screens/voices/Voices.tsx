@@ -85,6 +85,17 @@ function VoicesScreen() {
     if (t) { setTab(t.key); setSel(null); setLanding({ state: "hit", label: t.label }); }
     else setLanding({ state: "note", note: "That part of Cast and voices is not there, so the first one is open." });
   }, [arrival, search]);
+  // &row=<team id>: the team the failed request was made with, found in THIS person's own list (never the address's word for it). Found = its
+  // row is marked and opened (and the tab is not); not in the list = the tab mark and a plain note; the id asked for is never echoed.
+  const wantRow = landing?.state === "hit" && arrival?.pane === "teams" && arrival.row ? arrival.row : null;
+  const teamRow = wantRow && ts.state === "ok" ? ts.data.rows.find((t) => t.id === wantRow) ?? null : null;
+  const rowMissing = wantRow !== null && ts.state === "ok" && !teamRow;
+  const openedRow = useRef("");
+  useEffect(() => {
+    if (!teamRow || openedRow.current === search) return;
+    openedRow.current = search;
+    setSel(teamRow.id);
+  }, [teamRow, search]);
   const fromScreen = arrival?.from && Object.prototype.hasOwnProperty.call(FROM_SCREENS, arrival.from) ? FROM_SCREENS[arrival.from] : null;
   const clearArrival = () => { setLanding(null); replaceUrl("/cast"); };
 
@@ -121,7 +132,10 @@ function VoicesScreen() {
         <div className="arrival" role="status" data-testid="arrival-banner">
           <span className="arrival-text">
             Opened from {fromScreen ? fromScreen.label : "a link"}.{" "}
-            {landing.state === "hit" ? <><b>{landing.label}</b> is highlighted below. Pick or make one that has the presenters, then go back and try again.</> : landing.note}
+            {landing.state !== "hit" ? landing.note
+              : teamRow ? <><b>{teamRow.name}</b> is highlighted below. Check that it has the presenters the script names, then go back and try again.</>
+              : rowMissing ? <><b>{landing.label}</b> is highlighted below. The team this episode was made with is not in your list, so pick or make one, then go back and try again.</>
+              : <><b>{landing.label}</b> is highlighted below. Pick or make one that has the presenters, then go back and try again.</>}
           </span>
           {fromScreen && <Link to={fromScreen.path}>Back to {fromScreen.label}</Link>}
           <button type="button" onClick={clearArrival}>{landing.state === "hit" ? "Clear highlight" : "Dismiss"}</button>
@@ -138,7 +152,7 @@ function VoicesScreen() {
               const l = t.key === "presenters" ? ps : t.key === "teams" ? ts : fs;
               return (
                 <button key={t.key} type="button" role="tab" id={"tab-" + t.key} aria-selected={tab === t.key} aria-controls="vpanel" data-testid={"tab-" + t.key}
-                  className={"vtab" + (tab === t.key ? " on" : "")} data-arrive={landing?.state === "hit" && arrival?.pane === t.key ? "true" : undefined} onClick={() => { setTab(t.key); choose(null); }}>
+                  className={"vtab" + (tab === t.key ? " on" : "")} data-arrive={landing?.state === "hit" && arrival?.pane === t.key && !teamRow ? "true" : undefined} onClick={() => { setTab(t.key); choose(null); }}>
                   {t.label}{l.state === "ok" ? ` ${l.data.total}` : ""}
                 </button>
               );
@@ -153,7 +167,7 @@ function VoicesScreen() {
               <ul className="plain">
                 {rows.map((r) => (
                   <li key={r.id}>
-                    <button type="button" className={"vrow" + (r.id === openId ? " isel" : "")} aria-current={r.id === openId ? "true" : undefined}
+                    <button type="button" className={"vrow" + (r.id === openId ? " isel" : "")} data-arrive={teamRow && tab === "teams" && r.id === teamRow.id ? "true" : undefined} aria-current={r.id === openId ? "true" : undefined}
                       data-testid="row" data-id={r.id} onClick={() => choose(r.id)}>
                       <span className="row-name">{r.name}</span>
                       <span className="meta">{r.meta.map((m, i) => (m === "Untested" ? <span key={i} className="pill untested-pill">Untested</span> : <span key={i}>{(i ? " · " : "") + m}</span>))}</span>

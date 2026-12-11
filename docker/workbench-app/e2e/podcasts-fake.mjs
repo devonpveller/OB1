@@ -24,13 +24,14 @@ export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 
 // logic/pod_failure.ts, as the server has it: the class is read from the stored error by WHOLE-LINE shapes; the text itself is never in the view
 export const FAILURE_NEXT = {
-  team: "Nothing happens until you choose a team that has the presenters. Then Retry queues it again.",
+  team: "Nothing happens until you check that the team has the presenters the script names. Then Retry queues it again.",
+  team_gone: "Retry would fail the same way, because a request keeps its team. Make the episode again with one of your teams.",
   sections: "Nothing happens until you choose fewer sections. Then make the episode again.",
   server: "Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator.",
 };
 const ID = String.raw`[^\s"]{1,80}`;
+const TEAM_GONE = [new RegExp(`^Error: team ${ID} is not the requester's$`)];
 const TEAM = [
-  new RegExp(`^Error: team ${ID} is not the requester's$`),
   new RegExp(String.raw`^Error: presenter ${ID} is not in team "[^"\n]{1,200}"$`),
   new RegExp(String.raw`^Error: the script has [A-Z0-9 ]{1,40} but team "[^"\n]{1,200}" has \d{1,3} presenter\(s\)$`),
 ];
@@ -40,6 +41,7 @@ export function failureView(row) {
   if (row.state !== "failed") return null;
   const line = typeof row.error === "string" ? row.error : "";
   const step = Object.prototype.hasOwnProperty.call(STAGE_STEP, row.stage) ? STAGE_STEP[row.stage] : null;
+  if (TEAM_GONE.some((re) => re.test(line))) return { class: "team_gone", fixable: false, fix: null, step, next: FAILURE_NEXT.team_gone };
   if (TEAM.some((re) => re.test(line))) return { class: "team", fixable: true, fix: "cast", step, next: FAILURE_NEXT.team };
   if (SECTIONS.some((re) => re.test(line))) return { class: "sections", fixable: true, fix: "fewer-sections", step, next: FAILURE_NEXT.sections };
   return { class: "server", fixable: false, fix: null, step, next: FAILURE_NEXT.server };

@@ -55,3 +55,4 @@
 .voices .arrival .arrival-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .voices .arrival a { color: var(--amber-text); font-weight: 500; overflow-wrap: anywhere; }
 .voices .vtab[data-arrive="true"] { background: var(--amber-soft); color: var(--amber-text); outline: 2px solid var(--amber); outline-offset: 2px; }
+.voices .vrow[data-arrive="true"] { background: var(--amber-soft); outline: 2px solid var(--amber); outline-offset: 2px; }

@@ -6,7 +6,10 @@ import { castHref } from "../../lib/fixlink";
 import type { Failure } from "./podcasts-data";
 
 // where each fix goes: Cast and voices (until Studio lands, the fix falls back there) or the Make dialog of this screen
-export const FIX_TO = { team: castHref({ pane: "teams", from: "podcasts" }), sections: "/podcasts?make=1" } as const;
+// The team fix opens Cast and voices on Teams with THIS request's own team marked. The id is the one on the person's own request row (the
+// server only lists the caller's rows); a value that is not a plain identifier is dropped, leaving the tab mark and a note.
+export const teamFix = (teamId: string) => castHref({ pane: "teams", row: teamId, from: "podcasts" });
+export const FIX_TO = { sections: "/podcasts?make=1" } as const;
 
 const STEP_LINE = ["", "writing the script", "recording", "mixing"] as const;
 const two = (n: number) => String(n).padStart(2, "0");

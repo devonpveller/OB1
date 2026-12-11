@@ -4757,7 +4757,7 @@
             "properties": {
               "class": {
                 "type": "string",
-                "description": "team | sections | server: team and sections can be fixed by the person; server cannot"
+                "description": "team | team_gone | sections | server: team and sections can be fixed by the person; team_gone (the request's team is not the requester's: a retry fails the same way) and server cannot"
               },
               "fixable": {
                 "type": "boolean",
