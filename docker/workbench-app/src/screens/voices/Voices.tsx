@@ -583,7 +583,7 @@ function TeamEditor({ row, ctx, flash, confirming, setConfirming, onSaved, onGon
                 <span className="seat-btns">
                   <button type="button" aria-label={`Move ${nm} up`} disabled={i === 0} onClick={() => move(i, -1)}>Up</button>
                   <button type="button" aria-label={`Move ${nm} down`} disabled={i === d.order.length - 1} onClick={() => move(i, 1)}>Down</button>
-                  {id !== YOU && <button type="button" aria-label={`Take ${nm} out`} onClick={() => edit({ order: d.order.filter((x) => x !== id) })}>Take out</button>}
+                  {id !== YOU && <button type="button" aria-label={`Take out ${nm}`} onClick={() => edit({ order: d.order.filter((x) => x !== id) })}>Take out</button>}
                 </span>
               </li>
             );

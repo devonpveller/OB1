@@ -516,7 +516,7 @@ describe("teams", () => {
     expect(order()).toEqual(["Morgan", "You", "Sam"]);
     fireEvent.click(screen.getByRole("button", { name: "Move You up" }));
     expect(order()).toEqual(["You", "Morgan", "Sam"]);
-    fireEvent.click(screen.getByRole("button", { name: "Take Sam out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Take out Sam" }));
     fireEvent.click(screen.getByRole("button", { name: "Add Alex" }));
     expect(order()).toEqual(["You", "Morgan", "Alex"]);
     expect(screen.getByTestId("seat-count").textContent).toMatch(/3 of 26 seats/);
