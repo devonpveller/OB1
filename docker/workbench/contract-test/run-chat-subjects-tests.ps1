@@ -39,7 +39,9 @@ param(
   [switch]$NoSweep,
   [switch]$KeepImages,
   [string]$SkipCases = '',
-  [switch]$MountTests
+  [switch]$MountTests,
+  [switch]$NoSignIn,
+  [string]$BaseRoomsFrom = ''
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -288,6 +290,17 @@ try {
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_DEFAULT_SUB=$aSub",
       '-e', "WORKBENCH_CHAT_MODEL=$chatModel", '-e', "PRIVATE_EMBEDDING_API_KEY=$privKey",
       '-v', "${vaultVol}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+  # -BaseRoomsFrom <sha> (an ablation, with -Prebuilt): EVERY workbench of the run runs THIS image with src/rooms/{repo,subjects}.ts and routes/rooms.ts of that
+  # commit mounted over it, i.e. the base behaviour without a base build. The integration step then expects exactly AL1-AL5 to fail (the red), and a sweep that
+  # fails here too is not this item's.
+  if ($BaseRoomsFrom) {
+    foreach ($f in @('rooms/repo.ts', 'rooms/subjects.ts', 'routes/rooms.ts')) {
+      $dst = Join-Path $RunDir ('base-' + ($f -replace '/', '-'))
+      $txt = (& git -C $ob1 show "${BaseRoomsFrom}:docker/workbench/src/$f") -join "`n"
+      [System.IO.File]::WriteAllText($dst, $txt + "`n", (New-Object System.Text.UTF8Encoding $false))
+      $wbArgs += @('-v', "${dst}:/app/src/${f}:ro")
+    }
+  }
   $chatEnv = @('-e', "WORKBENCH_CHAT_KEY=$chatKey")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $chatEnv + $wbArgs + @($wbTag))
   $null = Run-Detached "$P-wb-mis" ($chatEnv + $wbArgs + @('-e', 'WORKBENCH_CHAT_URL=http://llama-cpp-upstream:8080/v1', $wbTag))
@@ -299,10 +312,10 @@ try {
   $wbArgsFa = @(); for ($i = 0; $i -lt $wbArgs.Count; $i++) { if ($wbArgs[$i] -eq '-e' -and $wbArgs[$i + 1] -like 'WORKSPACE_DEFAULT_SUB=*') { $i++ } else { $wbArgsFa += $wbArgs[$i] } }
   $faArgs = @('-e', "WORKSPACE_DOOR_KEY=$faDoor", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$faIssuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
       '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', 'WORKSPACE_FORWARD_AUTH_SIGN_OUT_URL=http://lab.invalid/sign_out')
-  $null = Run-Detached "$P-wb-fa" (@('--network-alias', 'wb-fa') + $chatEnv + $wbArgsFa + $faArgs + @($wbTag))
+  if (-not $NoSignIn) { $null = Run-Detached "$P-wb-fa" (@('--network-alias', 'wb-fa') + $chatEnv + $wbArgsFa + $faArgs + @($wbTag)) }
   Check (Wait-Http "http://$P-wb:8000/health" 90) 'the workbench is up'
   Check (Wait-Http "http://$P-wb-mis:8000/health" 90) 'the bypass workbench (chat URL = the upstream host) is up'
-  Check (Wait-Http "http://$P-wb-fa:8000/health" 90) 'the sign-in workbench (forward-auth, admin group research-admins) is up'
+  if (-not $NoSignIn) { Check (Wait-Http "http://$P-wb-fa:8000/health" 90) 'the sign-in workbench (forward-auth, admin group research-admins) is up' }
   Check (Wait-Http "http://$P-llm:8080/_log" 30) 'the stub gateway answers'
   if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
@@ -319,7 +332,7 @@ try {
   Save 'subjects-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-  if ($Red) {
+  if ($Red -or $BaseRoomsFrom) {
     # rwr-chat-actas-refuse: the base (-BaseSha 4c0b452c) already has the subjects; every act-as case (AL1-AL7) must FAIL there and every other case pass
     $failedCases = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -split ' ')[0] })
     Write-Host "  failed on the base: $($failedCases -join ' ')"
