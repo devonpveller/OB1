@@ -349,7 +349,9 @@ t("P10: this item writes nothing and plants nothing: the same tables carry each 
   const after = { snap: await snap(), tables: await Promise.all(Object.values(M).map(tablesWith)) };
   assertEquals(after.snap, before.snap, "no row of the model changed");
   assertEquals(after.tables, before.tables, "no marker reached a table it was not in");
-  // the markers live only in the tables that held A's material before: never in a shared one
-  for (const tbls of after.tables) for (const tb of tbls) assert(!/search|shared_|public_/.test(tb), `a marker is in ${tb}`);
+  // the markers live only in the tables that held A's material before (equal above): never in a shared surface (the shared search index,
+  // the shared knowledge rows, the ops corpus)
+  const shared = new Set(["thoughts", "sources", "source_chunks", "chunks", "claims", "wiki_pages", "wiki_links", "threads", "search_documents", "ops_corpus"]);
+  for (const tbls of after.tables) for (const tb of tbls) assert(!shared.has(tb), `a marker is in the shared table ${tb}`);
   assertNotEquals(Object.keys(W).length, 0);
 });

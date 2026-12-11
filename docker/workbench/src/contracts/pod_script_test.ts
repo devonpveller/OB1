@@ -102,7 +102,7 @@ async function makeLab(): Promise<Lab> {
     segments: [
       { title: "Part one", start_turn: 0, drawn_from: [{ type: "topic", id: TOPIC }] },
       { title: "Part two", start_turn: 2, drawn_from: [{ type: "idea", id: IDEA }, { type: "claim", id: SECRET.claimId }] },
-      { title: "Part three", start_turn: 4, drawn_from: [{ type: "claim", id: "claim-id-2" }] },
+      { title: "Part three", start_turn: 4, drawn_from: [{ type: "claim", id: "claim-id-2" }, { type: "topic", id: TOPIC }] },
     ],
   });
   await put(`${arc}/untimed`, "transcript.json", transcript(4));
@@ -272,6 +272,7 @@ Deno.test("U4: the owner sees every drawn-from link, named from a read AS THE OW
     const mixed: Script = await podScript(d, who(A), EP_MIXED);
     assertEquals(mixed.segments[0].drawn_from.map((x: Script) => [x.type, x.label]), [["topic", TOPIC_TITLE]]);
     assertEquals(mixed.segments[1].drawn_from.map((x: Script) => x.type), ["idea", "claim"]);
+    assertEquals(mixed.segments[2].drawn_from.map((x: Script) => [x.type, x.label]), [["claim", SECRET.claim2], ["topic", TOPIC_TITLE]]); // the owner: both, in the stored order
   });
 });
 
@@ -302,7 +303,8 @@ Deno.test("U5b: a viewer of a topic episode sees the topic by name (B can read i
     const m: Script = await podScript(d, who(B), EP_MIXED);
     assertEquals(m.segments[0].drawn_from, [{ readable: true, type: "topic", id: TOPIC, label: TOPIC_TITLE }]); // part one: only the topic
     assertEquals(m.segments[1].drawn_from, [{ readable: false, type: null, id: null, label: GENERIC_LINE }]); // part two: an idea and a claim, both A's
-    assertEquals(m.segments[2].drawn_from, [{ readable: false, type: null, id: null, label: GENERIC_LINE }]);
+    // part three: a claim of A's (hidden) and the topic (readable): the readable one first, then the one generic line
+    assertEquals(m.segments[2].drawn_from, [{ readable: true, type: "topic", id: TOPIC, label: TOPIC_TITLE }, { readable: false, type: null, id: null, label: GENERIC_LINE }]);
     const all = text(m);
     for (const v of Object.values(SECRET)) assert(!all.includes(v));
   });

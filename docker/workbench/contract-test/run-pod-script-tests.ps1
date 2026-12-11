@@ -206,9 +206,9 @@ try {
     $gate = ([regex]'ok \| (\d+) passed \| (\d+) failed').Matches($clean)
     if ($gate.Count) { Pass "the workbench build test gate: $($gate[$gate.Count - 1].Value)" }
     # the gate marker, not a grep of a log that a cached build leaves empty (rwr-pod-progress-api review, F1)
-    $gm = Dk run --rm --label $label --entrypoint sh $wbTag -c 'cd /app && ls .test-gate-passed .test-gate-skipped 2>&1; deno test --allow-read --allow-env --allow-write src/contracts/pod_script_test.ts 2>&1 | tail -4'
+    $gm = Dk run --rm --label $label --entrypoint sh $wbTag -c 'cd /app && ls .test-gate-passed .test-gate-skipped 2>&1'
     Save 'gate-markers.log' $gm
-    if (-not $Red) { Check (($gm -match '\.test-gate-passed') -and ($gm -match 'ok \| \d+ passed \| 0 failed')) 'the image carries the passed-gate marker and pod_script_test.ts passes inside it' }
+    if (-not $Red) { Check (($gm -match '(?m)^\.test-gate-passed') -and ($gm -match 'cannot access .\.test-gate-skipped')) 'the image carries the passed-gate marker and not the skipped one' }
     $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @redArgs --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
     Check ($script:rc -eq 0) "$wbTestTag (this tree's test stage) built"
     $script:made.images += $wbTestTag
