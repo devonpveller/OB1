@@ -63,6 +63,7 @@ $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]
 $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $key = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 $wsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$svcKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
 $evStage = Join-Path $env:TEMP "$P-evstage"; New-Item -ItemType Directory -Force $evStage | Out-Null
 $stage = Join-Path $env:TEMP "$P-initdb"
@@ -308,18 +309,20 @@ try {
       '-e', "DB_HOST=$db", '-e', "DB_USER=$($wbDb.role)", '-e', "DB_PASSWORD=$($wbDb.pw)", '-e', 'OPEN_BRAIN_URL=http://unreachable.invalid',
       '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki',
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
-      '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub',
+      '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_SERVICE_KEYS=svc=$svcKey",
       '-v', "${vault}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro", '-v', "${archDir}:/mounts/podcast-archive:ro")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up (DB role $($wbDb.role))"
 
   Write-Host '[5] the integration test (P1-P7 over HTTP, R1-R7 over the repository, D1-D2 the database rights)'
-  $testEnv = @('-e', "PPA_TEST_BASE=http://$P-wb:8000", '-e', "PPA_TEST_KEY=$key", '-e', "PPA_WB_DB_USER=$($wbDb.role)", '-e', "PPA_WB_DB_PASSWORD=$($wbDb.pw)",
+  # the test file is mounted from this tree (it is not part of the runtime image; a changed test needs no rebuild)
+  $testMount = @('-v', "$(Join-Path $wb 'src\contracts\pod_pins_integration_test.ts'):/app/src/contracts/pod_pins_integration_test.ts:ro")
+  $testEnv = @('-e', "PPA_TEST_BASE=http://$P-wb:8000", '-e', "PPA_TEST_KEY=$key", '-e', "PPA_SERVICE_KEY=$svcKey", '-e', "PPA_WB_DB_USER=$($wbDb.role)", '-e', "PPA_WB_DB_PASSWORD=$($wbDb.pw)",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw")
-  $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-e', 'PPA_TEST_MARKER_OUT=/out/markers.txt', '-v', "${outDir}:/out",
+  $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + $testMount + @('-e', 'PPA_TEST_MARKER_OUT=/out/markers.txt', '-v', "${outDir}:/out",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write=/out', 'src/contracts/pod_pins_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
-  $clean = $clean -replace [regex]::Escape($key), '<key>' -replace [regex]::Escape($pw), '<pw>' -replace [regex]::Escape($appPw), '<pw>' -replace [regex]::Escape($wbDb.pw), '<pw>'
+  $clean = $clean -replace [regex]::Escape($svcKey), '<svc-key>' -replace [regex]::Escape($key), '<key>' -replace [regex]::Escape($pw), '<pw>' -replace [regex]::Escape($appPw), '<pw>' -replace [regex]::Escape($wbDb.pw), '<pw>'
   Save 'pod-pins-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(ok|FAILED) \||^[PRD]\d+:|error:|Assertion|=> |^\s+at |Error' } | Select-Object -First 300) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed(?: \| (\d+) ignored)?').Match($clean)
@@ -373,7 +376,7 @@ try {
     $mlines = @()
     foreach ($m in @($man | Where-Object { $_.kind -eq 'repo' })) {
       $mf = Join-Path $mutDir $m.file
-      $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${mf}:$($m.target):ro",
+      $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + $testMount + @('-v', "${mf}:$($m.target):ro",
         $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--filter', '/^R[0-9]/', 'src/contracts/pod_pins_integration_test.ts'))
       $c2 = ($o -replace '\x1b\[[0-9;]*m', '')
       $s2 = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($c2)
@@ -388,7 +391,7 @@ try {
       $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/mut.sql
       $applied = ($script:rc -eq 0)
       $cm = (Dk exec $db psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
-      $o = Lab-Docker 300 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--filter', '/^D[0-9]/', 'src/contracts/pod_pins_integration_test.ts'))
+      $o = Lab-Docker 300 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + $testMount + @($wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--filter', '/^D[0-9]/', 'src/contracts/pod_pins_integration_test.ts'))
       $c2 = ($o -replace '\x1b\[[0-9;]*m', '')
       $s2 = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($c2)
       $checkRed = ($cm -match 'podcast pins check: FAIL')

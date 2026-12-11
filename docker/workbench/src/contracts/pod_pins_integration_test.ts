@@ -241,25 +241,33 @@ t("P6: a pin note is private text - a planted marker is in no shared surface, no
   assertEquals(hits, [], "the marker is in no other table");
   // the shared reads: search, the episode list, a page of the workbench's shared surfaces - as B and as A
   for (const sub of [A, B]) {
-    for (const path of ["/search?q=" + M.noteA, "/search?q=" + M.noteC, "/podcasts", "/podcasts/requests", "/notifications?limit=200"]) {
+    // the search echoes its own query, so the query is the markers' COMMON PREFIX: a whole marker in an answer can only be a leaked result
+    for (const path of ["/search?q=PpaNoteSecret", "/search?q=PpaNote", "/podcasts", "/podcasts/requests", "/notifications?limit=200"]) {
       const r = await call("GET", path, undefined, sub);
       for (const mk of sub === B ? [M.noteA, M.noteC] : [M.noteB, M.noteC]) assert(!r.text.includes(mk), `${sub === A ? "A" : "B"} ${path}: no foreign marker`);
     }
   }
-  const bSearch = await asB("GET", "/search?q=" + M.noteA);
-  assert(!bSearch.text.includes(M.noteA));
   // a refused call echoes nothing
   const refused = await asA("PATCH", `/podcast-pins/${crypto.randomUUID()}`, { note: M.noteA });
   assertEquals(refused.status, 404);
   assert(!refused.text.includes(M.noteA));
 });
 
-t("P7: the other three isolation edges - a service key, an act-as admin shape and no identity get no pins", async () => {
+t("P7: a service key (and the seam's refusal) gets no pins; an act-as admin shape is the repository's R5", async () => {
   await setup();
-  const svc = await call("GET", `/podcast-pins`, undefined, null); // WORKBENCH_KEY, no subject header: a service
-  assertEquals(svc.status, 403);
-  assertEquals((await call("POST", `/podcasts/${EP.shared}/pins`, { position: 1 }, null)).status, 403);
-  assert(!svc.text.includes("note"));
+  const SVC = Deno.env.get("PPA_SERVICE_KEY") ?? "";
+  assert(SVC, "the lab workbench has a service key");
+  const asService = async (method: string, path: string, body?: unknown) => {
+    const r = await fetch(`${BASE}/workbench/contract${path}`, {
+      method, headers: { "x-brain-key": SVC, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: r.status, text: await r.text() };
+  };
+  const list = await asService("GET", `/podcast-pins`);
+  assertEquals(list.status, 403);
+  assertEquals((await asService("POST", `/podcasts/${EP.shared}/pins`, { position: 1 })).status, 403);
+  assertEquals((await asService("GET", `/podcasts/${EP.shared}/pins`)).status, 403);
+  assert(!list.text.includes("note"));
 });
 
 // ============ the repository over a Db logged in as ob_workbench (what the mutants run) ============
@@ -279,7 +287,7 @@ rt("R1: the lists, the totals and the by-id reads are the caller's own only (own
   const bAll = await pins.allPins(db, who(B), 500, 0);
   assert(aAll!.pins.every((p: Pn) => p.note !== M.noteB));
   assert(bAll!.pins.every((p: Pn) => p.note !== M.noteA));
-  const count = (await sql<{ n: number; sub: string }>(`SELECT count(*)::int AS n, owner_sub AS sub FROM public.podcast_pins p JOIN public.podcast_episodes e ON e.id = p.episode_id AND e.origin = 'render' AND (e.owner_sub = p.owner_sub OR e.shared) WHERE p.owner_sub IN ($1, $2) GROUP BY owner_sub`, [A, B]));
+  const count = (await sql<{ n: number; sub: string }>(`SELECT count(*)::int AS n, p.owner_sub AS sub FROM public.podcast_pins p JOIN public.podcast_episodes e ON e.id = p.episode_id AND e.origin = 'render' AND (e.owner_sub = p.owner_sub OR e.shared) WHERE p.owner_sub IN ($1, $2) GROUP BY p.owner_sub`, [A, B]));
   assertEquals(aAll!.total, count.find((c) => c.sub === A)!.n, "A's total is A's own count");
   assertEquals(bAll!.total, count.find((c) => c.sub === B)!.n, "B's total is B's own count");
   assertEquals(await pins.editNote(db, who(B), a.pin.id, "stolen"), null);
@@ -308,11 +316,13 @@ rt("R4: an episode unshared later returns nothing to the pinner (list, total, ed
   const b = await pins.createPin(db, who(B), EP.later, 20, M.noteB);
   assert("pin" in b);
   const before = (await pins.allPins(db, who(B), 500, 0))!.total;
+  // every pin of B's on this episode (earlier cases left some) goes out of sight with it
+  const onLater = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.podcast_pins WHERE owner_sub = $1 AND episode_id = $2`, [B, EP.later]))[0].n;
   await sql(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1`, [EP.later]);
   try {
     const all = await pins.allPins(db, who(B), 500, 0);
     assert(all!.pins.every((p: Pn) => p.id !== b.pin.id));
-    assertEquals(all!.total, before - 1);
+    assertEquals(all!.total, before - onLater);
     assertEquals(await pins.pinsOfEpisode(db, who(B), EP.later), null);
     assertEquals(await pins.editNote(db, who(B), b.pin.id, "x"), null);
     assertEquals(await pins.removePin(db, who(B), b.pin.id), false);
