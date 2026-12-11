@@ -11,6 +11,7 @@ import {
 } from "../logic/episode_inputs.ts";
 import { type ResolveDeps, resolveFrom } from "./episode_inputs.ts";
 import { kindLine, type Medians, NO_STAGE, STAGES, stageView } from "../logic/pod_progress.ts";
+import { type FailureView, failureView } from "../logic/pod_failure.ts";
 
 export async function presenters(db: Db, sub: string) {
   const rows = await db.query<Record<string, unknown>>(
@@ -57,7 +58,7 @@ const REQUEST_COLS = `r.id, r.team_id, r.title, r.state, r.episode_id::text AS e
 // Every row of the caller's own list, the row a new request returns and the row a retry returns carry the same six fields; a row not
 // in progress (done, failed) has them null. Nothing here reads another subject's row: every query is filtered by the caller's sub.
 type Row = Record<string, unknown>;
-const NO_PROGRESS = { ...NO_STAGE, kind_line: null as string | null };
+const NO_PROGRESS = { ...NO_STAGE, kind_line: null as string | null, failure: null as FailureView | null };
 
 async function medianDurations(db: Db, sub: string): Promise<Medians> {
   // the caller's OWN done renders, newest 20 per stage; a stage with fewer than MIN_SAMPLES gives no estimate (logic/pod_progress.ts)
@@ -74,11 +75,28 @@ async function medianDurations(db: Db, sub: string): Promise<Medians> {
   return out;
 }
 
+// rwr-pod-failed: a failed row says what class of failure it was (logic/pod_failure.ts) and the step it stopped at. The stage is read
+// from the caller's OWN rows only; a database without slot 809 has no stage column, so the class is still given, with no step.
+async function withFailures(db: Db, sub: string, base: Row[]): Promise<void> {
+  const bad = base.filter((r) => r.state === "failed");
+  if (!bad.length) return;
+  let stages: Row[] = [];
+  try {
+    stages = await db.query<Row>(
+      `SELECT id::text AS id, stage AS stage_only FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`,
+      [sub, bad.map((r) => String(r.id))],
+    );
+  } catch { /* no stage columns: no step */ }
+  const byId = new Map(stages.map((s) => [String(s.id), s.stage_only]));
+  for (const r of bad) r.failure = failureView({ state: r.state, error: r.error, stage: byId.get(String(r.id)) });
+}
+
 export async function withProgress(
   db: Db, sub: string, rows: Row[], who?: Identity, deps?: Omit<ResolveDeps, "db">, nowMs = Date.now(),
 ): Promise<Row[]> {
   const live = rows.filter((r) => r.state === "queued" || r.state === "rendering");
   const base: Row[] = rows.map((r) => ({ ...r, ...NO_PROGRESS }));
+  await withFailures(db, sub, base);
   if (!live.length) return base;
   let extra: Row[] = [];
   let medians: Medians = {};

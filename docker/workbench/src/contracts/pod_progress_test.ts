@@ -121,9 +121,9 @@ const WHO = { sub: "user-a", actor: "user-a", name: "A", key: "user-a" };
 
 Deno.test("withProgress: a row not in progress is untouched but for six nulls, and no extra query runs", async () => {
   const { db, calls } = fakeDb([], []);
-  const out = await withProgress(db, "user-a", [{ id: UUID_A, state: "done" }, { id: UUID_B, state: "failed" }], WHO);
+  const out = await withProgress(db, "user-a", [{ id: UUID_A, state: "done" }], WHO);
   assertEquals(calls.length, 0);
-  assertEquals(out[0], { id: UUID_A, state: "done", ...NO_STAGE, kind_line: null });
+  assertEquals(out[0], { id: UUID_A, state: "done", ...NO_STAGE, kind_line: null, failure: null });
 });
 
 Deno.test("withProgress: reads only the caller's rows (sub is a parameter of both queries) and names the thing the resolver found", async () => {
@@ -152,7 +152,7 @@ Deno.test("withProgress: a source the caller cannot open now reads as the neutra
 Deno.test("withProgress: a database without the stage columns gives plain rows, not an error", async () => {
   const { db } = fakeDb([], [], { failExtra: true });
   const out = await withProgress(db, "user-a", [{ id: UUID_A, state: "rendering" }], WHO, undefined, NOW);
-  assertEquals(out[0], { id: UUID_A, state: "rendering", ...NO_STAGE, kind_line: null });
+  assertEquals(out[0], { id: UUID_A, state: "rendering", ...NO_STAGE, kind_line: null, failure: null });
 });
 
 Deno.test("requests(): the list is the caller's rows only (requester_sub is bound to the caller's sub) and every row carries the six fields", async () => {

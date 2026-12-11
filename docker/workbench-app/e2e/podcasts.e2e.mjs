@@ -91,13 +91,45 @@ await sleep(150);
 ok(JSON.stringify(await titles()) === JSON.stringify(["ALPHA private one"]), "searching 'private' finds alice's, never bob's unshared episode");
 await setText("[data-testid=search]", "");
 ok((await ev(`document.querySelector('[data-testid=live-empty]')?.textContent`)).startsWith("No live discussions"), "Live now is present and empty");
-ok(JSON.stringify(await read("[data-testid=making-row] .pc-title")) === JSON.stringify(["ALPHA waiting"]) && JSON.stringify(await read("[data-testid=failed-row] .pc-title")) === JSON.stringify(["ALPHA broke"]), "Being made and Failed hold alice's own request each");
+ok(JSON.stringify(await read("[data-testid=making-row] .pc-title")) === JSON.stringify(["ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA sections broke", "ALPHA team broke"]), "Being made and Failed hold alice's own request each");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
 ok(!(await ev(`!!document.querySelector('select, datalist')`)), "there is no select or datalist on the screen");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Podcasts`); }
 await scheme("light");
+
+// ---- 1b. rwr-pod-failed: the R4 card of each failed row
+const card = (id) => ev(`(()=>{const r=document.querySelector('[data-testid=failed-row][data-id="${id}"]');return JSON.stringify({what:r.querySelector('[data-testid=fc-what]')?.textContent,fix:r.querySelector('[data-testid=fc-fixable]')?.textContent,links:[...r.querySelectorAll('[data-testid=fc-fixes] a')].map(a=>[a.textContent,a.getAttribute('href')]),next:r.querySelector('[data-testid=fc-next]')?.textContent??null,after:r.querySelector('[data-testid=fc-after]')?.textContent??null,buttons:[...r.querySelectorAll('button')].map(b=>b.textContent.trim())})})()`).then(JSON.parse);
+const cs = await card(ids.reqF), ct = await card(ids.reqT), cn = await card(ids.reqS);
+ok(/^What happened: /.test(cs.what) && /Can you fix it\? No/.test(cs.fix) && cs.links.length === 0 && /^What happens next: Nothing is retried on its own yet/.test(cs.next) && JSON.stringify(cs.buttons) === JSON.stringify(["Retry", "Show details"]), `a server failure: what happened, 'No', What happens next, Retry and Show details, no fix link: ${JSON.stringify(cs)}`);
+ok(/Can you fix it\? Yes/.test(ct.fix) && JSON.stringify(ct.links) === JSON.stringify([["Choose the team in Cast and voices", "/cast"]]) && ct.next === null && ct.buttons.includes("Retry"), `a team failure: Yes, the fix link to Cast and voices, Retry, no 'What happens next': ${JSON.stringify(ct.links)}`);
+ok(/Can you fix it\? Yes/.test(cn.fix) && JSON.stringify(cn.links) === JSON.stringify([["Choose fewer sections", "/podcasts?make=1"]]) && cn.next === null, `a sections failure: Yes, the fix link opens the Make dialog: ${JSON.stringify(cn.links)}`);
+ok(!/ALPHA-ERR-MARK|\/srv\/app\.py|sk-lab-123/.test(await ev(`document.documentElement.outerHTML`)), "the planted error text, a path and a key are nowhere in the page before Show details");
+await click(`${"[data-testid=failed-row]"}[data-id="${ids.reqF}"] .fc-more`);
+await sleep(200);
+const det = await ev(`document.querySelector('[data-testid=failed-row][data-id="${ids.reqF}"] [data-testid=fc-details]')?.textContent`);
+ok(/step 2 of 3 {2}recording/.test(det) && /1 line was left out/.test(det) && !/ALPHA-ERR-MARK|\/srv\/app\.py|sk-lab-123/.test(await ev(`document.documentElement.outerHTML`)), `Show details: the step it stopped at, the server's line counted as left out, none of its text: ${JSON.stringify(det)}`);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Podcasts with the failed cards and a detail open`); }
+await scheme("light");
+// the fix links
+await click(`[data-testid=failed-row][data-id="${ids.reqS}"] [data-testid=fc-fixes] a`);
+ok(await waitFor(`!!document.querySelector('[data-testid=make-dialog]')`), "the sections fix link opens the Make dialog on this screen");
+await click("[data-testid=make-cancel]");
+await click(`[data-testid=failed-row][data-id="${ids.reqT}"] [data-testid=fc-fixes] a`);
+ok(await waitFor(`location.pathname==='/cast' && /Cast and voices/.test(document.querySelector('h1')?.textContent||'')`), "the team fix link opens Cast and voices");
+await go("/podcasts"); await settle();
+// the screenshot of the Failed section (light and dark) for the artboard comparison
+const SHOTS = process.env.SHOTS_DIR;
+if (SHOTS) {
+  const clip = JSON.parse(await ev(`(()=>{const e=document.querySelector('[data-testid=failed]');e.scrollIntoView({block:'start'});const b=e.getBoundingClientRect();return JSON.stringify({x:Math.max(0,b.x-8),y:Math.max(0,b.y-8),width:b.width+16,height:Math.min(b.height+16,1400),scale:1})})()`));
+  for (const sch of ["light", "dark"]) {
+    await scheme(sch); await sleep(250);
+    const shot = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
+    (await import("node:fs")).writeFileSync(`${SHOTS}/podcasts-failed-${sch}.png`, Buffer.from(shot.result.data, "base64"));
+  }
+  await scheme("light");
+}
 
 // ---- 2. the player: plays through the audio route, HTTP 206 observed, a seek is a new range
 events.length = 0;
@@ -218,6 +250,8 @@ ok(wl.every((x) => /podcasts\/requests(\/[^/]+\/retry)?$/.test(x.url)), `the onl
 await viewport(400, 800);
 await go("/podcasts"); await settle();
 await overflow("the list");
+await ev(`document.querySelectorAll('[data-testid=failed-row] .fc-more').forEach((b)=>{if(b.getAttribute('aria-expanded')!=='true')b.click()})`); await sleep(200);
+await overflow("the failed cards with their details open");
 await click("[data-testid=make-open]"); await waitFor(`!!document.querySelector('[data-testid=make-dialog]')`); await sleep(400);
 await overflow("with the dialog open");
 await click("[data-testid=make-cancel]");

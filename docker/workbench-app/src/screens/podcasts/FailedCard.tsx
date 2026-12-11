@@ -1,0 +1,32 @@
+// rwr-pod-failed: one failed episode as the shared R4 card (components/failure). Three branches, each with its own literal sentences
+// (words("...")): a class is picked here from the server's class code; no text the server wrote is ever a sentence of the card.
+import { FailureCard, words } from "../../components/failure";
+import { detailLines, FIX_TO } from "./failed-data";
+import type { RenderRequest } from "./podcasts-data";
+
+export function FailedCard({ r, onRetry }: { r: RenderRequest; onRetry: () => Promise<unknown> }) {
+  const f = r.failure ?? { cls: "server" as const, step: null };
+  const details = detailLines(f, r.updatedAt, r.error);
+  if (f.cls === "team") {
+    return (
+      <FailureCard what={words("The team for this episode is not available to you, or it does not have the presenters the script needs.")}
+        fixable fixes={[{ label: words("Choose the team in Cast and voices"), to: FIX_TO.team }]}
+        next={words("Nothing happens until you choose a team that has the presenters. Then Retry queues it again.")}
+        onRetry={onRetry} details={details} />
+    );
+  }
+  if (f.cls === "sections") {
+    return (
+      <FailureCard what={words("The episode had too many sections to make in one go.")}
+        fixable fixes={[{ label: words("Choose fewer sections"), to: FIX_TO.sections }]}
+        next={words("Nothing happens until you choose fewer sections. Then make the episode again.")}
+        onRetry={onRetry} details={details} />
+    );
+  }
+  return (
+    <FailureCard what={words("The episode did not finish because something went wrong on the server.")}
+      fixable={false}
+      next={words("Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator.")}
+      onRetry={onRetry} details={details} />
+  );
+}

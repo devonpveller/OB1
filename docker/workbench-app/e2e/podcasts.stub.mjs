@@ -22,8 +22,11 @@ ids.epLong = fake.seed.episode(A, { title: "ALPHA " + LONG, shared: false, secon
 ids.epB1 = fake.seed.episode(B, { title: "BRAVO private", shared: false });
 ids.epB2 = fake.seed.episode(B, { title: "BRAVO shared", shared: true, seconds: 20 });
 ids.reqQ = fake.seed.request(A, { title: "ALPHA waiting", state: "queued", team_id: ids.teamA });
-ids.reqF = fake.seed.request(A, { title: "ALPHA broke", state: "failed", error: "engine down", team_id: ids.teamA });
-ids.reqBF = fake.seed.request(B, { title: "BRAVO broke", state: "failed", error: "engine down", team_id: ids.teamB });
+// rwr-pod-failed: three failed requests of alice's, one per class; the server one's stored error carries a planted marker, a path and a key
+ids.reqF = fake.seed.request(A, { title: "ALPHA broke", state: "failed", error: "Error: ALPHA-ERR-MARK at /srv/app.py:12 key sk-lab-123", stage: "voices", team_id: ids.teamA });
+ids.reqT = fake.seed.request(A, { title: "ALPHA team broke", state: "failed", error: "Error: team gone-team is not the requester's", stage: null, team_id: ids.teamA });
+ids.reqS = fake.seed.request(A, { title: "ALPHA sections broke", state: "failed", error: "Error: too many sections (61 of at most 40)", stage: "script", team_id: ids.teamA });
+ids.reqBF = fake.seed.request(B, { title: "BRAVO broke", state: "failed", error: "Error: BRAVO-ERR-MARK", stage: "mixing", team_id: ids.teamB });
 ids.runA = fake.seed.run(A, { question: "ALPHA run question" });
 ids.runB = fake.seed.run(B, { question: "BRAVO run question" });
 ids.ideaA = fake.seed.idea(A, { title: "ALPHA idea" });

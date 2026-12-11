@@ -1260,6 +1260,13 @@ export type PodcastRenderRequest = {
   progress: number | null;
   ready_in_min: number | null;
   kind_line: string | null;
+  failure: {
+    class: string;
+    fixable: boolean;
+    fix: string | null;
+    step: number | null;
+    next: string;
+  } | null;
   created_at: string;
   updated_at: string;
 };

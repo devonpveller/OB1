@@ -65,6 +65,7 @@ const titles = () => screen.queryAllByTestId("episode").map((r) => r.querySelect
 const tab = async (k: "all" | "mine" | "shared") => { fireEvent.click(screen.getByTestId("tab-" + k)); await waitFor(() => expect(screen.getByTestId("tab-" + k).getAttribute("aria-selected")).toBe("true")); };
 const writes = () => requestLog().filter((r) => r.method !== "GET").map((r) => r.method + " " + r.url.replace("/workbench/contract/podcasts", ""));
 const page = () => document.body.innerHTML;
+const retryBtn = () => within(screen.getByTestId("failed")).getByRole("button", { name: "Retry" });
 // a control that offers to share something (the Shared tab is a filter, not an offer)
 const shareControls = () => [...document.querySelectorAll("button, a, input")].filter((b) => b.getAttribute("role") !== "tab" && /share/i.test((b.textContent ?? "") + (b.getAttribute("aria-label") ?? ""))).map((b) => b.textContent);
 
@@ -122,8 +123,8 @@ describe("live now, being made, failed", () => {
     expect(rows.map((r) => r.querySelector(".pc-title")!.textContent).sort()).toEqual([`${MARK_A} rendering`, `${MARK_A} waiting`].sort());
     expect(within(screen.getByTestId("being-made")).getByRole("heading").textContent).toBe("Being made (2)");
     expect(page()).not.toContain(`${MARK_B} broke`);
-    expect(beingMade([{ id: "1", title: "", state: "done", episodeId: null, createdAt: "" }])).toEqual([]);
-    expect(failedOf([{ id: "1", title: "", state: "failed", episodeId: null, createdAt: "" }])).toHaveLength(1);
+    expect(beingMade([mapRequest({ id: "1", state: "done" })])).toEqual([]);
+    expect(failedOf([mapRequest({ id: "1", state: "failed" })])).toHaveLength(1);
   });
   it("a request in a state the screen does not know is listed as being made, never dropped", () => {
     expect(mapRequest({ id: "x", state: "weird" }).state).toBe("queued");
@@ -168,7 +169,7 @@ describe("Try again", () => {
     await open();
     expect(screen.getAllByTestId("failed-row")).toHaveLength(1);
     expect(fake.t.requests.get(ids.reqF).state).toBe("failed");
-    const btn = screen.getByTestId("try-again");
+    const btn = retryBtn();
     fireEvent.click(btn);
     fireEvent.click(btn); // a second tap while the first is in flight
     await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
@@ -180,7 +181,7 @@ describe("Try again", () => {
   it("a request that has already moved on (409) says so, without the server's words, and the screen looks again", async () => {
     await open();
     fake.t.requests.get(ids.reqF).state = "queued"; // another tab got there first
-    fireEvent.click(screen.getByTestId("try-again"));
+    fireEvent.click(retryBtn());
     await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
     expect(page()).not.toMatch(/only a failed request/);
   });
@@ -203,7 +204,7 @@ describe("Try again", () => {
   it("a server error says to try again, and the request stays failed", async () => {
     fake.hook("retry-fail", { on: true });
     await open();
-    fireEvent.click(screen.getByTestId("try-again"));
+    fireEvent.click(retryBtn());
     await waitFor(() => expect(screen.getByTestId("retry-msg").textContent).toMatch(/Could not try again/));
     expect(screen.getAllByTestId("failed-row")).toHaveLength(1);
   });
@@ -458,7 +459,7 @@ describe("two identities, and a switch of person", () => {
 describe("what it asks for and keeps", () => {
   it("every request is a same-origin /workbench/contract read, except the two writes; no model, no sharing, no other person", async () => {
     await open();
-    fireEvent.click(screen.getByTestId("try-again"));
+    fireEvent.click(retryBtn());
     await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
     const log = requestLog();
     expect(log.every((r) => r.url.startsWith("/workbench/"))).toBe(true);

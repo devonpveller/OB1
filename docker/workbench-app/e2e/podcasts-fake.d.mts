@@ -6,6 +6,8 @@ export const KINDS: string[];
 export const AVAILABLE: string[];
 export const AUDIO_CACHE_CONTROL: string;
 export const UUID_RE: RegExp;
+export const FAILURE_NEXT: Record<"team" | "sections" | "server", string>;
+export function failureView(row: { state?: unknown; error?: unknown; stage?: unknown }): { class: string; fixable: boolean; fix: string | null; step: number | null; next: string } | null;
 export function parseRange(header: string | undefined | null, size: number): { kind: "full" } | { kind: "partial"; start: number; end: number } | { kind: "unsatisfiable" };
 export type Who = "alice" | "bob" | "nobody";
 export type Answer = { status: number; body?: any; audio?: { start: number; end: number; size: number }; headers?: Record<string, string> };

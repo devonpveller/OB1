@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AUDIO_CACHE_CONTROL, AVAILABLE, KINDS, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
+import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, KINDS, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
 import { KINDS as APP_KINDS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
@@ -71,5 +71,24 @@ describe.skipIf(!have)("the fake matches the server's podcasts source", () => {
     expect(fake).toEqual(server.filter((l) => !l.startsWith("//")));
     expect(parseRange("bytes=0-3", 10)).toEqual({ kind: "partial", start: 0, end: 3 });
     expect(parseRange("bytes=20-", 10)).toEqual({ kind: "unsatisfiable" });
+  });
+  // rwr-pod-failed: the failure class the list gives a failed request
+  it("the failure classes: the fake's shapes and sentences are the server's, and the renderer writes the lines the shapes read", () => {
+    const f = src("logic/pod_failure.ts");
+    for (const [k, v] of Object.entries(FAILURE_NEXT)) expect(f, k).toContain(`${k}: "${v}",`);
+    // the whole-line shapes: the same source text in both
+    const shapes = (s: string) => s.split(String.fromCharCode(10)).filter((l) => l.includes("^Error:")).map((l) => l.trim());
+    expect(shapes(FAKE).length).toBeGreaterThanOrEqual(4);
+    expect(shapes(FAKE)).toEqual(shapes(f));
+    // what the renderer and the presenter code write is what the shapes read
+    expect(readFileSync(resolve(BASE, "../../../../recipes/daily-digest/src/podcast/render-service.ts"), "utf8")).toContain("throw new Error(`team ${row.team_id} is not the requester's`)");
+    const pr = readFileSync(resolve(BASE, "../../../../recipes/daily-digest/src/podcast/presenters.ts"), "utf8");
+    expect(pr).toContain('is not in team "${team.name}"');
+    expect(pr).toContain('but team "${team.name}" has ${team.presenters.length} presenter(s)');
+    // the list carries it for a failed row only, and the app's three sentences are the server's
+    expect(src("repo/podcasts.ts")).toContain("for (const r of bad) r.failure = failureView(");
+    expect(src("schemas/podcasts.ts")).toContain("failure: z.object({");
+    const card = readFileSync(resolve(__dirname, "../src/screens/podcasts/FailedCard.tsx"), "utf8");
+    for (const v of Object.values(FAILURE_NEXT)) expect(card).toContain(`words("${v}")`);
   });
 });

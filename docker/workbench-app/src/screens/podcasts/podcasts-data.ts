@@ -22,7 +22,9 @@ export const TITLE_MAX = 200; // schemas/podcasts.ts RenderRequestBody.title
 
 export type Episode = { id: string; title: string; shared: boolean; mine: boolean; seconds: number | null; format: string; createdAt: string };
 export type RequestState = "queued" | "rendering" | "done" | "failed";
-export type RenderRequest = { id: string; title: string; state: RequestState; episodeId: string | null; createdAt: string };
+// A failed request's class (rwr-pod-failed): team and sections the person can fix, server they cannot; the step it stopped at (1-3) or null.
+export type Failure = { cls: "team" | "sections" | "server"; step: 1 | 2 | 3 | null };
+export type RenderRequest = { id: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null };
 export type Team = { id: string; name: string };
 
 const STATES: RequestState[] = ["queued", "rendering", "done", "failed"];
@@ -39,9 +41,21 @@ export const mapEpisode = (e: any): Episode => ({
   id: str(e?.id), title: str(e?.title), shared: e?.shared === true, mine: e?.mine === true,
   seconds: typeof e?.seconds === "number" && Number.isFinite(e.seconds) ? e.seconds : null, format: str(e?.audio_format), createdAt: str(e?.created_at),
 });
-export const mapRequest = (r: any): RenderRequest => ({
-  id: str(r?.id), title: str(r?.title), state: STATES.includes(r?.state) ? r.state : "queued", episodeId: typeof r?.episode_id === "string" ? r.episode_id : null, createdAt: str(r?.created_at),
-});
+// Only a failed request has a failure. A class the app does not know, or none, is a server failure: never a fix link the server did not promise.
+const CLASSES = ["team", "sections", "server"] as const;
+export const mapFailure = (state: RequestState, f: any): Failure | null => {
+  if (state !== "failed") return null;
+  const cls = CLASSES.find((c) => c === f?.class) ?? "server";
+  const step = f?.step === 1 || f?.step === 2 || f?.step === 3 ? f.step : null;
+  return { cls, step };
+};
+export const mapRequest = (r: any): RenderRequest => {
+  const state: RequestState = STATES.includes(r?.state) ? r.state : "queued";
+  return {
+    id: str(r?.id), title: str(r?.title), state, episodeId: typeof r?.episode_id === "string" ? r.episode_id : null, createdAt: str(r?.created_at), updatedAt: str(r?.updated_at),
+    error: typeof r?.error === "string" ? r.error : null, failure: mapFailure(state, r?.failure),
+  };
+};
 
 export async function readEpisodes(): Promise<Episode[]> {
   const { data } = await api("GET", `${BASE}?limit=${LIST_LIMIT}`);
@@ -73,6 +87,7 @@ export function lengthText(seconds: number | null): string {
   const s = Math.round(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+export const makeRequested = (search: string) => new URLSearchParams(search).get("make") === "1";
 export function when(iso: string): string {
   const t = Date.parse(iso);
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : "";

@@ -11,9 +11,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import {
-  audioUrl, beingMade, failed, fromSearch, inTab, KINDS, lengthText, makeBody, makeEpisode, matches, readEpisodes, readRequests, readSources, readTeams,
+  audioUrl, beingMade, failed, fromSearch, inTab, KINDS, lengthText, makeBody, makeEpisode, makeRequested, matches, readEpisodes, readRequests, readSources, readTeams,
   retryRequest, TABS, TITLE_MAX, when, type Episode, type Kind, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
+import { FailedCard } from "./FailedCard";
 import "./podcasts.css";
 
 type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
@@ -57,9 +58,8 @@ function PodcastsScreen({ search }: { search: string }) {
   const [tab, setTab] = useState<Tab>("all");
   const [q, setQ] = useState("");
   const [playing, setPlaying] = useState<string | null>(null);
-  const [making, setMaking] = useState(() => fromSearch(search) !== null);
+  const [making, setMaking] = useState(() => fromSearch(search) !== null || makeRequested(search));
   const [note, setNote] = useState<string | null>(null);
-  const [retrying, setRetrying] = useState<string | null>(null);
   const [retryMsg, setRetryMsg] = useState<{ id: string; text: string } | null>(null);
 
   const episodes = eps.state === "ok" ? eps.data : [];
@@ -80,12 +80,10 @@ function PodcastsScreen({ search }: { search: string }) {
   const count = (t: Tab) => episodes.filter((e) => inTab(e, t)).length;
   const playingEp = playing ? episodes.find((e) => e.id === playing) ?? null : null;
 
+  // the card locks its own Retry until this settles; a failed retry says so in the screen's words, under that row only
   async function tryAgain(r: RenderRequest) {
-    if (retrying !== null) return;
-    setRetrying(r.id);
     setRetryMsg(null);
     const out = await retryRequest(r.id);
-    setRetrying(null);
     if (!out.ok) setRetryMsg({ id: r.id, text: out.message });
     reloadReqs();
   }
@@ -129,12 +127,9 @@ function PodcastsScreen({ search }: { search: string }) {
           <h2 id="pc-failed-h">Failed ({bad.length})</h2>
           <ul className="plain">
             {bad.map((r) => (
-              <li key={r.id} className="pc-row" data-testid="failed-row" data-id={r.id}>
+              <li key={r.id} className="pc-row pc-failed" data-testid="failed-row" data-id={r.id}>
                 <span className="pc-title">{r.title}</span>
-                <span className="meta">It did not finish.</span>
-                <button type="button" className="btn sm" data-testid="try-again" disabled={retrying !== null} onClick={() => void tryAgain(r)}>
-                  {retrying === r.id ? "Trying again..." : "Try again"}
-                </button>
+                <FailedCard r={r} onRetry={() => tryAgain(r)} />
                 {retryMsg?.id === r.id && <span className="note-err" role="alert" data-testid="retry-msg">{retryMsg.text}</span>}
               </li>
             ))}

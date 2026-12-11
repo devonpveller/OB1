@@ -10,6 +10,7 @@
 //                              one 404 "no such request" (a non-uuid too); the requester's own request in another state is a 409
 //   GET  /podcasts/{id}/audio  routes/podcasts.ts + logic/audio.ts: the owner's, or a shared one for any signed-in user; else the one 404
 //                              "no such episode"; one byte range answers 206 with Content-Range, a range past the end 416; private, no-store
+//   (rwr-pod-failed) a FAILED request also carries `failure` {class, fixable, fix, step, next}: logic/pod_failure.ts failureView(), copied below; null otherwise
 // The shell's own reads (whoami, auth/me, the menu counts) answer here too, for the e2e lab. Test hooks (never on the real server): hook().
 
 export const NO_SUCH_EPISODE = "no such episode";
@@ -20,6 +21,29 @@ export const KINDS = ["run", "report", "document", "idea", "topic", "discussion"
 export const AVAILABLE = ["run", "report", "document", "idea", "topic"];
 export const AUDIO_CACHE_CONTROL = "private, no-store";
 export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+// logic/pod_failure.ts, as the server has it: the class is read from the stored error by WHOLE-LINE shapes; the text itself is never in the view
+export const FAILURE_NEXT = {
+  team: "Nothing happens until you choose a team that has the presenters. Then Retry queues it again.",
+  sections: "Nothing happens until you choose fewer sections. Then make the episode again.",
+  server: "Nothing is retried on its own yet. Retry queues it again; if it fails again, tell an administrator.",
+};
+const ID = String.raw`[^\s"]{1,80}`;
+const TEAM = [
+  new RegExp(`^Error: team ${ID} is not the requester's$`),
+  new RegExp(String.raw`^Error: presenter ${ID} is not in team "[^"\n]{1,200}"$`),
+  new RegExp(String.raw`^Error: the script has [A-Z0-9 ]{1,40} but team "[^"\n]{1,200}" has \d{1,3} presenter\(s\)$`),
+];
+const SECTIONS = [/^Error: too many sections( \(\d{1,5} of at most \d{1,5}\))?$/];
+const STAGE_STEP = { script: 1, voices: 2, mixing: 3 };
+export function failureView(row) {
+  if (row.state !== "failed") return null;
+  const line = typeof row.error === "string" ? row.error : "";
+  const step = Object.prototype.hasOwnProperty.call(STAGE_STEP, row.stage) ? STAGE_STEP[row.stage] : null;
+  if (TEAM.some((re) => re.test(line))) return { class: "team", fixable: true, fix: "cast", step, next: FAILURE_NEXT.team };
+  if (SECTIONS.some((re) => re.test(line))) return { class: "sections", fixable: true, fix: "fewer-sections", step, next: FAILURE_NEXT.sections };
+  return { class: "server", fixable: false, fix: null, step, next: FAILURE_NEXT.server };
+}
 
 // logic/audio.ts parseRange, as the server has it
 export function parseRange(header, size) {
@@ -63,7 +87,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       t.episodes.set(r.id, r); return r.id;
     },
     request: (sub, x = {}) => {
-      const r = { id: uid("e8"), requester_sub: sub, team_id: "", title: "Request", state: "queued", episode_id: null, error: null, from: null, created_at: iso(), updated_at: iso(), ...x };
+      const r = { id: uid("e8"), requester_sub: sub, team_id: "", title: "Request", state: "queued", episode_id: null, error: null, stage: null, from: null, created_at: iso(), updated_at: iso(), ...x };
       t.requests.set(r.id, r); return r.id;
     },
     run: (sub, x = {}) => { const r = { id: uid("a2"), owner_sub: sub, question: "A question", status: "done", group: "done", created_at: iso(), archived: false, ...x }; t.runs.set(r.id, r); return r.id; },
@@ -79,7 +103,7 @@ export function createFake({ now = () => Date.now() } = {}) {
     id: e.id, title: e.title, team_id: e.owner_sub === sub ? e.team_id : null, audio_format: e.audio_format, seconds: e.seconds, shared: e.shared, mine: e.owner_sub === sub, created_at: e.created_at,
   });
   const requestView = (r) => ({
-    id: r.id, team_id: r.team_id, title: r.title, state: r.state, episode_id: r.episode_id, error: r.error, turns: 0, created_at: r.created_at, updated_at: r.updated_at,
+    id: r.id, team_id: r.team_id, title: r.title, state: r.state, episode_id: r.episode_id, error: r.error, turns: 0, failure: failureView(r), created_at: r.created_at, updated_at: r.updated_at,
   });
   const limitOf = (q) => Math.min(Math.max(parseInt(q.get("limit") ?? "50", 10) || 50, 1), 200);
 
@@ -115,7 +139,7 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (!r || r.requester_sub !== sub) return err(404, NO_SUCH_REQUEST);
     if (r.state !== "failed") return { status: 409, body: { error: `only a failed request can be retried: this one is ${r.state}`, detail: { state: r.state } } };
     if (state.retryFail) return err(500, "internal");
-    r.state = "queued"; r.error = null; r.updated_at = iso();
+    r.state = "queued"; r.error = null; r.stage = null; r.updated_at = iso();
     state.handedOff.push(r.id);
     return { status: 200, body: requestView(r) };
   }
@@ -193,7 +217,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       const r = t.requests.get(arg.id);
       if (!r) throw new Error("no such request");
       if (arg.to === "rendering") r.state = "rendering";
-      else if (arg.to === "failed") { r.state = "failed"; r.error = arg.error ?? "the voice engine stopped"; }
+      else if (arg.to === "failed") { r.state = "failed"; r.error = arg.error ?? "the voice engine stopped"; if (arg.stage !== undefined) r.stage = arg.stage; }
       else if (arg.to === "done") { const e = seed.episode(r.requester_sub, { title: r.title, team_id: r.team_id, shared: false }); r.state = "done"; r.episode_id = e; }
       r.updated_at = iso();
       return { state: r.state };

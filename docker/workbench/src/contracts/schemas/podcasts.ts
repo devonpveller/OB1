@@ -77,6 +77,14 @@ export const RenderRequest = z.object({
   progress: z.number().min(0).max(1).nullable().openapi({ description: "0-1 across the three stages; never goes backwards while rendering; null with no known stage" }),
   ready_in_min: z.number().int().min(1).nullable().openapi({ description: "about how many minutes until the episode is ready: the caller's own median of past stage times; null (never 0) when there is no basis for one" }),
   kind_line: z.string().nullable().openapi({ description: "what the episode is for: \"New episode for '<title>'\" (the caller's own document, run, report, idea or topic, found now; 'New episode' when it cannot be opened) or \"Radio '<name>', this week's episode\"; null when the request is not in progress" }),
+  // rwr-pod-failed: what class of failure a FAILED request was; null for every other state. The stored error text is never in it.
+  failure: z.object({
+    class: z.string().openapi({ description: "team | sections | server: team and sections can be fixed by the person; server cannot" }),
+    fixable: z.boolean().openapi({ description: "true exactly when fix is set" }),
+    fix: z.string().nullable().openapi({ description: "cast | fewer-sections: cast = choose the team in Cast and voices; fewer-sections = choose fewer sections in the Make dialog; null for a server failure" }),
+    step: z.number().int().min(1).max(3).nullable().openapi({ description: "the step it stopped at (1-3); null when unknown" }),
+    next: z.string().openapi({ description: "one fixed sentence saying what happens next" }),
+  }).nullable().openapi({ description: "the failure class of a failed request (rwr-pod-failed); null when the request has not failed" }),
   created_at: Iso,
   updated_at: Iso,
 }).openapi("PodcastRenderRequest");
