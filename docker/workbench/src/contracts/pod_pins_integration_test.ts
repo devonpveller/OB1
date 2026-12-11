@@ -16,6 +16,7 @@ import type { Identity } from "../middleware/identity.ts";
 // loaded when an R case runs (so that before the item's code exists each R case fails on its own, instead of the whole file failing to load)
 // @ts-ignore: the module is absent in the red run
 type Pins = typeof import("./repo/pod_pins.ts");
+interface Pn { id: string; note: string }
 const loadPins = (): Promise<Pins> => import("./repo/pod_pins.ts");
 import { EXPORT_KINDS } from "../data_export/catalog.ts";
 
@@ -272,12 +273,12 @@ rt("R1: the lists, the totals and the by-id reads are the caller's own only (own
   assert("pin" in a && "pin" in b);
   const aList = await pins.pinsOfEpisode(db, who(A), EP.shared);
   const bList = await pins.pinsOfEpisode(db, who(B), EP.shared);
-  assert(aList!.every((p) => p.note !== M.noteB) && aList!.some((p) => p.id === a.pin.id));
-  assert(bList!.every((p) => p.note !== M.noteA) && bList!.some((p) => p.id === b.pin.id));
+  assert(aList!.every((p: Pn) => p.note !== M.noteB) && aList!.some((p: Pn) => p.id === a.pin.id));
+  assert(bList!.every((p: Pn) => p.note !== M.noteA) && bList!.some((p: Pn) => p.id === b.pin.id));
   const aAll = await pins.allPins(db, who(A), 500, 0);
   const bAll = await pins.allPins(db, who(B), 500, 0);
-  assert(aAll!.pins.every((p) => p.note !== M.noteB));
-  assert(bAll!.pins.every((p) => p.note !== M.noteA));
+  assert(aAll!.pins.every((p: Pn) => p.note !== M.noteB));
+  assert(bAll!.pins.every((p: Pn) => p.note !== M.noteA));
   const count = (await sql<{ n: number; sub: string }>(`SELECT count(*)::int AS n, owner_sub AS sub FROM public.podcast_pins p JOIN public.podcast_episodes e ON e.id = p.episode_id AND e.origin = 'render' AND (e.owner_sub = p.owner_sub OR e.shared) WHERE p.owner_sub IN ($1, $2) GROUP BY owner_sub`, [A, B]));
   assertEquals(aAll!.total, count.find((c) => c.sub === A)!.n, "A's total is A's own count");
   assertEquals(bAll!.total, count.find((c) => c.sub === B)!.n, "B's total is B's own count");
@@ -290,7 +291,7 @@ rt("R2: a pin on someone else's shared episode is written as the PINNER (never t
   const b = await pins.createPin(db, who(B), EP.shared, 70, M.noteB);
   assert("pin" in b);
   assertEquals((await sql(`SELECT owner_sub FROM public.podcast_pins WHERE id = $1`, [b.pin.id]))[0].owner_sub, B);
-  assert((await pins.pinsOfEpisode(db, who(A), EP.shared))!.every((p) => p.id !== b.pin.id), "the episode's owner does not see it");
+  assert((await pins.pinsOfEpisode(db, who(A), EP.shared))!.every((p: Pn) => p.id !== b.pin.id), "the episode's owner does not see it");
   assertEquals(await pins.editNote(db, who(A), b.pin.id, "x"), null);
   assertEquals(await pins.removePin(db, who(A), b.pin.id), false);
 });
@@ -310,7 +311,7 @@ rt("R4: an episode unshared later returns nothing to the pinner (list, total, ed
   await sql(`UPDATE public.podcast_episodes SET shared = false WHERE id = $1`, [EP.later]);
   try {
     const all = await pins.allPins(db, who(B), 500, 0);
-    assert(all!.pins.every((p) => p.id !== b.pin.id));
+    assert(all!.pins.every((p: Pn) => p.id !== b.pin.id));
     assertEquals(all!.total, before - 1);
     assertEquals(await pins.pinsOfEpisode(db, who(B), EP.later), null);
     assertEquals(await pins.editNote(db, who(B), b.pin.id, "x"), null);
