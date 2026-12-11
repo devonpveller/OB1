@@ -161,8 +161,11 @@ ok((await browserFetch("GET", `/workbench/contract/podcasts/${ids.epB2}/audio`, 
 // ---- 3. Try again: once, failed -> queued; a non-owner cannot
 let st = await state();
 ok(st.requests.find((r) => r.id === ids.reqF).state === "failed" && st.handedOff.length === 0, "before: the failed request is failed and nothing was handed to the renderer");
-await click("[data-testid=try-again]");
-ok(await waitFor(`!document.querySelector('[data-testid=failed]')`), "Try again: the Failed list goes away");
+const rowSel = (id) => `[data-testid=failed-row][data-id="${id}"]`;
+// two quick taps: the card locks the first tap's Retry, so the server sees one
+await ev(`(()=>{const b=document.querySelector(${JSON.stringify(rowSel(ids.reqF) + " .fc-retry")});b.click();b.click();})()`);
+ok(await waitFor(`!document.querySelector(${JSON.stringify(rowSel(ids.reqF))})`), "Retry: that row leaves the Failed list");
+ok(!!(await ev(`!!document.querySelector(${JSON.stringify(rowSel(ids.reqT))})`)) && !!(await ev(`!!document.querySelector(${JSON.stringify(rowSel(ids.reqS))})`)), "the other two failed rows are untouched");
 st = await state();
 ok(st.requests.find((r) => r.id === ids.reqF).state === "queued" && st.handedOff.filter((x) => x === ids.reqF).length === 1, "the server moved it failed -> queued, and handed it to the renderer once");
 const retries = (await stub("/__log")).filter((x) => /\/retry$/.test(x.url));

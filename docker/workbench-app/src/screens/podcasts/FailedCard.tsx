@@ -10,7 +10,7 @@ export function FailedCard({ r, onRetry }: { r: RenderRequest; onRetry: () => Pr
   if (f.cls === "team") {
     return (
       <FailureCard what={words("The team for this episode is not available to you, or it does not have the presenters the script needs.")}
-        fixable fixes={[{ label: words("Choose the team in Cast and voices"), to: FIX_TO.team }]}
+        fixable fixableNote={words("Yes. Choose a team that has the presenters.")} fixes={[{ label: words("Choose the team in Cast and voices"), to: FIX_TO.team }]}
         next={words("Nothing happens until you choose a team that has the presenters. Then Retry queues it again.")}
         onRetry={onRetry} details={details} />
     );
@@ -18,7 +18,7 @@ export function FailedCard({ r, onRetry }: { r: RenderRequest; onRetry: () => Pr
   if (f.cls === "sections") {
     return (
       <FailureCard what={words("The episode had too many sections to make in one go.")}
-        fixable fixes={[{ label: words("Choose fewer sections"), to: FIX_TO.sections }]}
+        fixable fixableNote={words("Yes. Choose fewer sections and make the episode again.")} fixes={[{ label: words("Choose fewer sections"), to: FIX_TO.sections }]}
         next={words("Nothing happens until you choose fewer sections. Then make the episode again.")}
         onRetry={onRetry} details={details} />
     );
