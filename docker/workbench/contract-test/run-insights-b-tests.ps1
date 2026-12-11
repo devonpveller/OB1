@@ -106,7 +106,7 @@ function Run-Tests([string]$name, [string]$wbHost, [string[]]$files, [string]$ta
     '-e', "PROBE_FA_BASE=$(if ($name -eq 'green' -or $name -like 'M*') { "http://$P-wbfa:8000" } else { '' })", '-e', "PROBE_DOOR=$door", '-e', "PROBE_FA_INTERNAL=$key",
     '-e', "PROBE_FA_ISS=$issuer", '-e', "PROBE_FA_CID=$faClient", '-e', "PROBE_FA_SECRET=$faSecret", '-e', "PROBE_FA_USERS=$usersJson",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $files)
+    '-v', "$(Join-Path $wb 'src\contracts\insights_b_integration_test.ts'):/app/src/contracts/insights_b_integration_test.ts:ro", $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $files)
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save "$tag.log" $clean
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)' }) { Write-Host "    $l" }

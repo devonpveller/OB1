@@ -172,13 +172,17 @@ t("W2: edges warming up (B): another person's private claim never raises a count
   assertEquals([p.new_sources, p.prior_sources, p.opened_by_you, p.saved_by_you], [3, 1, 1, 0], "B opened N1 and saved nothing here (B saved M1, which is no join)");
   assert(!JSON.stringify(r.json).includes(N5), "A's private join is nowhere in B's answer, nested fields included");
   // A acts more: opens, saves, a new interest. B's answers (all four) do not move.
+  const same = (j: Record<string, any>) => { const { since: _s, ...rest } = j; return rest; }; // `since` is the request's own clock
   const before = await Promise.all(ROUTES.map((x) => get(B, x, x === "shifted" ? "limit=20" : "")));
-  await plant(A, `source:${N3}`, "open", 40, 1); await plant(A, `source:${sB}`, "open", 99, 1);
-  await sql(`INSERT INTO public.saved_items (owner_sub, item_kind, item_id, kind) VALUES ($1, 'source', $2, 'favourite') ON CONFLICT DO NOTHING`, [A, M1]);
-  const after = await Promise.all(ROUTES.map((x) => get(B, x, x === "shifted" ? "limit=20" : "")));
-  for (let i = 0; i < ROUTES.length; i++) assertEquals(after[i].json, before[i].json, `B's ${ROUTES[i]} does not change when A's events change`);
-  await sql(`DELETE FROM public.attention_events WHERE owner_sub = $1 AND (topic = $2 OR (topic = $3 AND count = 99))`, [A, `source:${N3}`, `source:${sB}`]);
-  await sql(`DELETE FROM public.saved_items WHERE owner_sub = $1 AND kind = 'favourite'`, [A]);
+  try {
+    await plant(A, `source:${N3}`, "open", 40, 1); await plant(A, `source:${sB}`, "open", 99, 1);
+    await sql(`INSERT INTO public.saved_items (owner_sub, item_kind, item_id, kind) VALUES ($1, 'source', $2, 'favourite') ON CONFLICT DO NOTHING`, [A, M1]);
+    const after = await Promise.all(ROUTES.map((x) => get(B, x, x === "shifted" ? "limit=20" : "")));
+    for (let i = 0; i < ROUTES.length; i++) assertEquals(same(after[i].json), same(before[i].json), `B's ${ROUTES[i]} does not change when A's events change`);
+  } finally {
+    await sql(`DELETE FROM public.attention_events WHERE owner_sub = $1 AND (topic = $2 OR (topic = $3 AND count = 99))`, [A, `source:${N3}`, `source:${sB}`]);
+    await sql(`DELETE FROM public.saved_items WHERE owner_sub = $1 AND kind = 'favourite'`, [A]);
+  }
 });
 
 t("W3: the window re-judges the pair; a bad window is a 400; the limit bounds the list", async () => {
@@ -201,7 +205,7 @@ t("W4: what shifted (A): counts per top interest from contradictions, versions, 
   const row = (j: any, topic: string) => (j.topics as any[]).find((x) => x.topic === topic);
   const a1 = row(r.json, `source:${sA}`), a2 = row(r.json, `source:${sB}`), a3 = row(r.json, `doc:${docA}`);
   assertEquals([a1.overturned_claims, a1.updated_sources, a1.removed_sources, a1.flagged_by_you, a1.below_the_bar, a1.total], [2, 1, 0, 1, 1, 5], "cA1 by K and cA2 by A's private claim; v2 of sA; A's flag on cA1 (the withdrawn and the 40-day-old ones are out); the proposal");
-  assertEquals([a2.overturned_claims, a2.updated_sources, a2.removed_sources, a2.flagged_by_you, a2.total], [0, 1, 1, 0, 2], "sA is behind cShared, so its new version counts here too; R was removed 5 days ago; H 60 days ago is out of the window; B's flag on cB1 is not A's");
+  assertEquals([a2.overturned_claims, a2.updated_sources, a2.removed_sources, a2.flagged_by_you, a2.below_the_bar, a2.total], [0, 1, 1, 0, 1, 3], "sA is behind cShared, so its new version and A's proposal on it count here too; R was removed 5 days ago; H 60 days ago is out of the window; B's flag on cB1 is not A's");
   assertEquals([a3.overturned_claims, a3.total], [1, 1], "the document's cDoc, by K2");
   assertEquals(r.json.total, (r.json.topics as any[]).length, "total = the topics that shifted");
   // spot-check against rows
