@@ -7,13 +7,14 @@ import { planLinks, type PlannedItem } from "./plan.ts";
 import * as repo from "./repo.ts";
 import { type FileScorer, fileVerdict } from "./file_score.ts";
 import type { Ingest } from "./runner.ts";
-import { type BatchWho, isWhoSees, WHO_SEES_ASK, type WhoSees } from "./repo.ts";
+import { type BatchWho, isWhoSees, OVERRIDE_TEXT, WHO_SEES_ASK, type WhoSees } from "./repo.ts";
+import { audit } from "../identity/store.ts";
 
 export const MAX_BATCH_FILES = 20;
 export const NO_SUCH_BATCH = "no such batch";
 
 export class BatchRefused extends Error {
-  constructor(public status: 400 | 404 | 409 | 413 | 422 | 503, message: string) {
+  constructor(public status: 400 | 403 | 404 | 409 | 413 | 422 | 503, message: string) {
     super(message);
     this.name = "BatchRefused";
   }
@@ -42,6 +43,10 @@ export interface ImportBatchService {
   list(who: BatchWho): Promise<{ batches: repo.BatchSummary[] }>;
   get(who: BatchWho, id: string): Promise<repo.BatchView>;
   rescore(who: BatchWho, id: string, position: number, reason: unknown): Promise<repo.BatchItemView>;
+  // rw-import-admin-override (slot 806): an administrator's REQUEST to share one kept-private file (the route has checked the caller is an
+  // admin; this changes nothing but the pending request), and the uploader's answer. Nothing is shared until the uploader accepts.
+  requestOverride(admin: BatchWho, id: string, position: number): Promise<{ batch_id: string; position: number; state: "pending"; requests: number }>;
+  answerOverride(who: BatchWho, id: string, position: number, answer: "accept" | "decline"): Promise<repo.BatchItemView>;
 }
 
 export const RESCORE = {
@@ -148,6 +153,61 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
       }
       const after = (await repo.getBatch(db, who.sub, id))!.items.find((i) => i.position === position);
       return after!;
+    },
+    // An administrator asks; the route has checked the caller is a signed-in admin who is not impersonating. The request and its audit row are
+    // ONE transaction (an audit that cannot be written means no request). Nothing about the file, its score or its decision changes.
+    async requestOverride(admin, id, position) {
+      const out = await repo.requestOverride(db, admin.sub, id, position, async (t, made) => {
+        try {
+          await audit(t, {
+            actor_sub: admin.sub, subject_sub: made.owner, action: "request", method: "POST", route: "/workbench/auth/import-override",
+            reason: `import override: an administrator asked to share batch ${id} item ${position} (request ${made.requests})`,
+          });
+        } catch (e) {
+          console.error("[batch] admin_audit write failed, the request was refused:", (e as Error).message);
+          throw new BatchRefused(503, OVERRIDE_TEXT.audit);
+        }
+      });
+      if (out.kind === "none") throw new BatchRefused(404, NO_SUCH_BATCH);
+      if (out.kind === "refused") throw new BatchRefused(409, OVERRIDE_TEXT.adminRefused);
+      return { batch_id: id.toLowerCase(), position, state: "pending" as const, requests: out.requests };
+    },
+    // The uploader answers, and only the uploader: an admin acting as them (actor is not the subject) is refused. Every refusal of an accept
+    // (nothing pending, the safety screen flags the file, another person holds the same text, an empty file) is ONE answer: the same status and
+    // the same words, so nothing tells a match from a flag. Accept re-checks the screen and the match NOW and shares the one item through the
+    // landing a re-judged file uses; the score and the floor are not consulted and not changed.
+    async answerOverride(who, id, position, answer) {
+      if (who.actor !== who.sub) throw new BatchRefused(403, OVERRIDE_TEXT.notYours);
+      const head = await repo.getBatch(db, who.sub, id);
+      if (!head || !head.items.some((i) => i.position === position)) throw new BatchRefused(404, NO_SUCH_BATCH);
+      if (answer === "accept" && (!deps.fileScorer || !deps.ingest)) throw new BatchRefused(503, "sharing is not configured on this workbench");
+      await db.tx(async (t) => {
+        const row = await repo.pendingOverrideRow(t, who.sub, id, position);
+        if (!row) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+        try {
+          await audit(t, {
+            actor_sub: who.actor, subject_sub: who.sub, action: "request", method: "POST",
+            route: `/workbench/intake/batches/${id.toLowerCase()}/items/${position}/override/${answer}`,
+            reason: `import override: the uploader ${answer === "accept" ? "accepted" : "declined"} a request on batch ${id} item ${position}`,
+          });
+        } catch (e) {
+          console.error("[batch] admin_audit write failed, the answer was refused:", (e as Error).message);
+          throw new BatchRefused(503, OVERRIDE_TEXT.audit);
+        }
+        if (answer === "decline") {
+          if (!(await repo.declineOverride(t, row))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+          return;
+        }
+        const v = fileVerdict(await deps.fileScorer!.score({ title: row.title, content: row.content, content_type: row.content_type })
+          .catch(() => ({ available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none" })));
+        if (v.kind === "not_scored") throw new BatchRefused(503, OVERRIDE_TEXT.notScored);
+        // both checks always run: a flag and a match are one refusal, and neither skips the other
+        const matched = await repo.matchesOtherOwner(db, who.sub, row.content);
+        if (v.kind === "screen_failed" || matched || !row.content.trim()) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+        const src = await deps.ingest!({ markdown: row.content, title: row.title, contentType: row.content_type, url: null, metadata: {} });
+        if (!(await repo.acceptOverride(t, row, src.sourceId))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+      });
+      return (await repo.getBatch(db, who.sub, id))!.items.find((i) => i.position === position)!;
     },
   };
 }

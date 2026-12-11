@@ -36,6 +36,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["cjc", "not shared", "CORROBORATION_LINE_OF_HIDDEN (D1 round 9): an existence test that a claim the recording job filed was filed from a hidden synthesis; no text returned"],
     ["cht", "not shared", "CORROBORATION_LINE_OF_HIDDEN backstop: an existence test that a hidden synthesis's claim text lies in a corroboration line; no text returned"],
   ],
+  "contracts/repo/dependence_set.ts": [["c", "not shared", "rw-cleanup-sources-speed: the claim_edge branch of source_dependence() for many sources; the claim text rides in the row's detail, which neither caller returns (the listing counts kinds, derived_unlinked tests existence) and both apply FOREIGN_CONNECTION (claimIdVisibleTo) to the claim_edge row first"]],
   "contracts/repo/gaps.ts": [["c", "not shared", "coveredBy answers a boolean over ids the caller's own run filed; no text, no id"]],
   "contracts/repo/ideas.ts": [
     ["c", "filtered", "producedOf: the idea's dossier claims; the marker branch is the OWNER's own report (idea owner only)"],

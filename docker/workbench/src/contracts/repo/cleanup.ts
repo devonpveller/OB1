@@ -22,6 +22,7 @@ import { Conflict, dependence, erase, FOREIGN_CONNECTION, liftTombstoneAs, NotFo
 import type { Identity } from "../../middleware/identity.ts";
 import { adminSeesOwnerless, HIDDEN_RUN_SETS_CTE } from "../../documents/ownership.ts";
 import { derivedUnlinked } from "./derived_unlinked.ts";
+import { DEPENDENCE_OF_SET, noJit } from "./dependence_set.ts";
 import { reduceIfHidden, seesHiddenSources } from "../logic/hidden.ts";
 import { historicBarSql, maskHistoricConfidence } from "./sources.ts";
 
@@ -54,21 +55,29 @@ interface ListedRow {
 export async function listSources(db: Db, reg: RegistryReader, limit: number, who: Identity, claimOwner: string | null = null, seeHidden = false) {
   const defs = kindDefs(await reg.entries("dependence_kinds"));
   const adminSees = adminSeesOwnerless(who);
-  const rows = await db.query<ListedRow>(
-    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)}
-     SELECT s.id, s.title, s.url,
-            public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
-            s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at,
-            COALESCE((SELECT jsonb_object_agg(x.kind, x.n)
-                        FROM (SELECT d.kind, count(*)::int AS n FROM public.source_dependence(s.id) d
-                               WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.kind) x),
-                     '{}'::jsonb) AS counts
-       FROM public.sources s
-      WHERE s.retraction_committed_at IS NOT NULL
-      ORDER BY s.retraction_committed_at DESC, s.id
-      LIMIT $1`,
+  // rw-cleanup-sources-speed: the connections of every listed source are read ONCE (dependence_set.ts), not once per row, so the work does
+  // not grow with the number of sources set aside; the foreign test and the count per kind then run over that one set. `dep` is MATERIALIZED:
+  // inlined it would be evaluated again for every listed row.
+  const rows = await noJit(db, (d) => d.query<ListedRow>(
+    `WITH ${HIDDEN_RUN_SETS_CTE("$2", "$3", adminSees)},
+     page AS (
+       SELECT s.id, s.title, s.url,
+              public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) AS lifecycle,
+              s.suppression_reason AS reason, s.retraction_committed_at AS suppressed_at, s.unlinked_at
+         FROM public.sources s
+        WHERE s.retraction_committed_at IS NOT NULL
+        ORDER BY s.retraction_committed_at DESC, s.id
+        LIMIT $1),
+     dep AS MATERIALIZED (${DEPENDENCE_OF_SET("(SELECT array_agg(p.id) FROM page p)")}),
+     kept AS (
+       SELECT d.source_id, d.kind, count(*)::int AS n FROM dep d
+        WHERE NOT ${FOREIGN_CONNECTION("d", "$2", "$3", "$4", adminSees)} GROUP BY d.source_id, d.kind),
+     tally AS (SELECT k.source_id, jsonb_object_agg(k.kind, k.n) AS counts FROM kept k GROUP BY k.source_id)
+     SELECT p.id, p.title, p.url, p.lifecycle, p.reason, p.suppressed_at, p.unlinked_at, COALESCE(t.counts, '{}'::jsonb) AS counts
+       FROM page p LEFT JOIN tally t ON t.source_id = p.id
+      ORDER BY p.suppressed_at DESC, p.id`,
     [limit, who.sub, who.key, claimOwner],
-  );
+  ));
   const total = (await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM public.sources WHERE retraction_committed_at IS NOT NULL`,
   ))[0].n;

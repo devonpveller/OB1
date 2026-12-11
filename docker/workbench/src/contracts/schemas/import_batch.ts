@@ -39,7 +39,7 @@ const Factor = z.object({
 // rw-import-file-score: what the uploader is told about an Everyone item, and only the uploader
 const Decision = z.object({
   outcome: z.string().openapi({ example: "kept_private", description: "shared (landed in the shared library) | kept_private (kept for you as Only me)" }),
-  reason_code: z.string().openapi({ example: "kept_private", description: "cleared | kept_private | kept_checks (a fixed set)" }),
+  reason_code: z.string().openapi({ example: "kept_private", description: "cleared | kept_private | kept_checks | override (a file shared because you agreed to an administrator's request) - a fixed set" }),
   reason: z.string().openapi({ example: "kept as Only me: it did not clear the bar for Everyone", description: "the fixed sentence for the code" }),
   score: z.number().nullable().openapi({ example: 0.31, description: "the content score, 0 to 1" }),
   floor: z.number().nullable().openapi({ example: 0.6, description: "the floor the score is held to for Everyone (never below a link's)" }),
@@ -48,6 +48,16 @@ const Decision = z.object({
   rescored: z.number().int().openapi({ example: 0, description: "how many times you asked for a re-judgement (at most 3)" }),
   can_rescore: z.boolean().openapi({ description: "a file kept as Only me may be re-judged with your reason" }),
 }).openapi("ImportBatchDecision");
+
+// rw-import-admin-override: an administrator's request to share this file with Everyone, as the UPLOADER reads it (and only while it waits for
+// an answer). It names no administrator. It carries what would be shared, whole: the title, the file name and the text that would become findable.
+const OverrideRequest = z.object({
+  state: z.string().openapi({ example: "pending", description: "pending (the only state shown: once answered it is gone from the item)" }),
+  sentence: z.string().openapi({ example: "An administrator asks to share this file with Everyone. It stays Only me unless you agree.", description: "the fixed sentence; it never names the administrator" }),
+  title: z.string().openapi({ example: "manual", description: "the title that would be shared" }),
+  file_name: z.string().openapi({ example: "manual.pdf", description: "the file name that would be shared" }),
+  text: z.string().openapi({ example: "Operating the machine: step one.", description: "the whole text that would become findable by everyone if you accept" }),
+}).openapi("ImportBatchOverrideRequest");
 
 export const ImportBatchItem = z.object({
   position: z.number().int().openapi({ example: 1, description: "the line (or file) number, from 1, blank lines not counted" }),
@@ -61,6 +71,7 @@ export const ImportBatchItem = z.object({
     id: z.string().openapi({ example: "5e1d0c00-0000-4000-8000-0000000000c1" }),
   }).nullable().openapi({ description: "where a finished job landed" }),
   decision: Decision.nullable().openapi({ description: "for an item added to Everyone, how its score decided who sees it; null for Only me and for an item with no score" }),
+  override_request: OverrideRequest.nullable().openapi({ description: "an administrator's request to share this file with Everyone, while it waits for your answer (accept or decline); null otherwise. Yours alone." }),
 }).openapi("ImportBatchItem");
 
 export const ImportBatchRescore = z.object({
@@ -109,9 +120,9 @@ const totals = { lines: 3, jobs: 2, left_out: 1, skipped: 0, queued: 2, running:
 const batch = {
   id: "5e1d0c00-0000-4000-8000-0000000000a1", kind: "links", who_sees: "only_me", created_at: at, totals,
   items: [
-    { position: 1, input: "https://example.org/a", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "queued", error: null }, existing: null, landed: null, decision: null },
-    { position: 2, input: "not a link", outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", job: null, existing: null, landed: null, decision: null },
-    { position: 3, input: "https://example.org/b", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b2", status: "queued", error: null }, existing: null, landed: null, decision: null },
+    { position: 1, input: "https://example.org/a", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b1", status: "queued", error: null }, existing: null, landed: null, decision: null, override_request: null },
+    { position: 2, input: "not a link", outcome: "left_out", reason: "not a web link: a link starts with http:// or https://", job: null, existing: null, landed: null, decision: null, override_request: null },
+    { position: 3, input: "https://example.org/b", outcome: "job", reason: null, job: { id: "5e1d0c00-0000-4000-8000-0000000000b2", status: "queued", error: null }, existing: null, landed: null, decision: null, override_request: null },
   ],
 };
 const rescored = {
@@ -121,10 +132,25 @@ const rescored = {
     outcome: "kept_private", reason_code: "kept_private", reason: "kept as Only me: it did not clear the bar for Everyone", score: 0.31, floor: 0.6,
     version: "file-score v7.1", factors: [{ term: "readable", label: "how much readable text it holds", value: 0.9, weight: 0.3 }], rescored: 1, can_rescore: true,
   },
+  override_request: null,
+};
+// the same item with an administrator's request waiting, and after the uploader accepted it (the score and floor are the scoring's, unchanged)
+const asked = {
+  ...rescored,
+  override_request: {
+    state: "pending", sentence: "An administrator asks to share this file with Everyone. It stays Only me unless you agree.", title: "manual", file_name: "manual.pdf",
+    text: "Operating the machine: step one.",
+  },
+};
+const accepted = {
+  ...rescored, landed: { kind: "shared", id: "5e1d0c00-0000-4000-8000-0000000000c2" },
+  decision: { ...rescored.decision, outcome: "shared", reason_code: "override", reason: "shared with Everyone: you agreed to a request to share it", can_rescore: false },
 };
 export const IBX = {
   rescore: { reason: "This is the manufacturer's operations manual for the machine: a primary source, not claims about it." },
   rescored,
+  asked,
+  accepted,
   links: { text: "https://example.org/a\nnot a link\nhttps://example.org/b", who_sees: "only_me" },
   batch,
   list: { batches: [{ id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: at, totals }] },
