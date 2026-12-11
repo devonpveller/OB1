@@ -198,18 +198,18 @@ async function docLink(owner: string, name: string, S: string): Promise<string> 
   return path;
 }
 type BKind = "session" | "citation" | "claim" | "doc" | "ref" | "lead";
-interface Plan { name: string; shared: boolean; a: boolean; c?: boolean; b: { sessions?: number; docs?: number; kinds: BKind[] } | false; dead?: boolean; wiki?: boolean }
+interface Plan { name: string; shared: boolean; a: boolean; aClaim?: boolean; c?: boolean; b: { sessions?: number; docs?: number; kinds: BKind[] } | false; dead?: boolean; wiki?: boolean }
 // 13 shapes; every dependence kind appears in at least one
 const PLANS: Plan[] = [
   { name: "shared", shared: true, a: false, b: false },
-  { name: "own", shared: true, a: true, b: false },
+  { name: "own", shared: true, a: true, aClaim: true, b: false },
   { name: "all", shared: true, a: true, b: { sessions: 1, docs: 1, kinds: ["session", "citation", "claim", "doc", "ref", "lead"] } },
   { name: "onlyb-session", shared: false, a: false, b: { sessions: 1, kinds: ["session"] } },
   { name: "onlyb-doc", shared: false, a: false, b: { sessions: 0, docs: 1, kinds: ["doc"] } },
   { name: "onlyb-claim", shared: false, a: false, b: { sessions: 0, docs: 0, kinds: ["claim"] } },
   { name: "onlyb-lead", shared: false, a: false, b: { sessions: 0, docs: 0, kinds: ["lead"] } },
   { name: "onlyb-3k", shared: false, a: false, b: { sessions: 1, docs: 1, kinds: ["session", "doc", "ref", "citation"] } },
-  { name: "mixed", shared: true, a: true, b: { sessions: 1, kinds: ["session", "doc"] } },
+  { name: "mixed", shared: true, a: true, aClaim: true, b: { sessions: 1, kinds: ["session", "doc"] } },
   { name: "owna", shared: false, a: true, b: false },
   { name: "dead", shared: false, a: false, b: false, dead: true },
   { name: "b5", shared: false, a: false, b: { sessions: 5, kinds: ["session"] }, c: true },
@@ -230,6 +230,7 @@ async function plant(p: Plan, tag: string) {
     await mkSession(loose);
     await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [loose, S]);
   }
+  if (p.aClaim) await privateClaim(A, tag, S); // a claim only A's private report marks (the D2 subject sees it; an admin acting as A does not)
   if (p.c) await docLink(C, `c-${tag}`, S); // a third person's document link
   if (p.wiki) {
     await sql(`INSERT INTO public.wiki_pages (slug, title, page_class, body, links) VALUES ($1, 'cites it', 'entity', 'x', $2::jsonb)`,
@@ -245,6 +246,13 @@ async function plant(p: Plan, tag: string) {
   if (p.b) await plantB(p.b, tag, S);
   await lc.suppress(db, S, "sspeed", null, {});
   return S;
+}
+async function privateClaim(owner: string, t: string, S: string) {
+  const claim = uid(`${t}/${owner}-claim`), rep = uid(`${t}/${owner}-prep`);
+  await sql(`INSERT INTO public.claims (id, text) VALUES ($1, $2)`, [claim, `${owner} private claim ${t}`]);
+  await sql(`INSERT INTO public.claim_sources (id, claim_id, source_id, edge_type) VALUES ($1::bigint, $2, $3, 'states')`, [edgeId(`${owner}${t}`, 3_000_000), claim, S]);
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, 'private report', 'private text')`, [rep, `sspeed-${owner}-${t}`, owner]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [rep, claim]);
 }
 async function plantB(spec: Exclude<Plan["b"], false>, t: string, S: string) {
   const kinds = spec.kinds;
@@ -263,13 +271,7 @@ async function plantB(spec: Exclude<Plan["b"], false>, t: string, S: string) {
     await sql(`INSERT INTO public.session_sources (session_id, source_id) VALUES ($1, $2)`, [s, S]);
   }
   if (syn) await mkSynthesis(syn, S);
-  if (kinds.includes("claim")) {
-    const claim = uid(`${t}/b-claim`), rep = uid(`${t}/b-prep`);
-    await sql(`INSERT INTO public.claims (id, text) VALUES ($1, $2)`, [claim, `B private claim ${t}`]);
-    await sql(`INSERT INTO public.claim_sources (id, claim_id, source_id, edge_type) VALUES ($1::bigint, $2, $3, 'states')`, [edgeId(t, 3_000_000), claim, S]);
-    await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, 'B private report', 'B private text')`, [rep, `sspeed-${t}`, B]);
-    await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [rep, claim]);
-  }
+  if (kinds.includes("claim")) await privateClaim(B, t, S);
   const docs: string[] = [];
   const nDocs = spec.docs ?? (kinds.includes("doc") ? 1 : 0);
   for (let i = 0; i < nDocs; i++) docs.push(await docLink(B, `b-${t}-${i}`, S));
@@ -360,34 +362,30 @@ T("K  the set-based dependence equals public.source_dependence() for every set-a
   assertEquals(set, fn, "the same connections, kind, ref and detail");
 });
 
-// SQL round trips and function executions of ONE list call
-const fnCalls = async () => {
-  let prev = -1;
-  for (let i = 0; i < 12; i++) {
-    await new Promise((r) => setTimeout(r, 1300)); // the backend reports its function counters when idle (at most ~1 s after the call)
-    const n = Number((await sql<{ n: string }>(
-      `SELECT coalesce(sum(calls), 0)::text AS n FROM pg_stat_user_functions WHERE funcname IN ('source_dependence', 'source_blocking_dependence')`))[0].n);
-    if (n === prev) return n;
-    prev = n;
-  }
-  return prev;
+// SQL round trips and function executions of ONE list call. A backend reports its function counters when it goes idle - normally within a second, at
+// most ~10 s later - so a reading is taken 12 s after the last call: each call's count is the difference of two such readings.
+const settled = async () => {
+  await new Promise((r) => setTimeout(r, 12_000));
+  return Number((await sql<{ n: string }>(
+    `SELECT coalesce(sum(calls), 0)::text AS n FROM pg_stat_user_functions WHERE funcname IN ('source_dependence', 'source_blocking_dependence')`))[0].n);
 };
-async function measure(c: Caller, limit: number) {
-  const before = await fnCalls();
+async function measure(c: Caller, limit: number, before: number) {
   let trips = 0;
   const counting: Db = {
     query: (text, args) => (trips++, db.query(text, args)),
     tx: (fn) => (trips++, db.tx(fn)),
   };
   const out = await real(new RegistryReader(counting), c, limit, counting);
-  const calls = (await fnCalls()) - before;
-  return { rows: out.sources.length, trips, calls };
+  const after = await settled();
+  return { rows: out.sources.length, trips, calls: after - before, after };
 }
 T("Q  one list call: SQL round trips and source_dependence() executions do not grow with the rows (10 vs 312)", async () => {
-  assertEquals((await sql<{ t: string }>(`SHOW track_functions`))[0].t, "all", "the lab database runs with track_functions = all");
+  assertEquals((await sql<{ t: string }>(`SELECT current_setting('track_functions') AS t`))[0].t, "all", "the lab database runs with track_functions = all");
+  let reading = await settled(); // the earlier cases ran thousands of function executions on pooled connections: let them all land first
   for (const c of [CALLERS[0], CALLERS[1], CALLERS[2]]) {
-    const small = await measure(c, 10);
-    const large = await measure(c, 500);
+    const small = await measure(c, 10, reading);
+    const large = await measure(c, 500, small.after);
+    reading = large.after;
     console.log(`Q ${c.name}: ${small.rows} rows -> ${small.trips} round trips, ${small.calls} dependence function runs; ${large.rows} rows -> ${large.trips} round trips, ${large.calls} dependence function runs`);
     assertEquals(small.rows, 10);
     assert(large.rows >= 300, `rows ${large.rows}`);
@@ -396,8 +394,31 @@ T("Q  one list call: SQL round trips and source_dependence() executions do not g
   }
 });
 
+// the real path's statements, each timed; one slower than 250 ms is also EXPLAINed (ANALYZE), the plan printed to the log
+async function profile(c: Caller) {
+  async function run<R>(text: string, args?: unknown[]): Promise<R[]> {
+    const t0 = performance.now();
+    const rows = await db.query<R>(text, args);
+    const ms = Math.round(performance.now() - t0);
+    console.log(`T   ${c.name}: statement "${text.replace(/\s+/g, " ").trim().slice(0, 60)}..." ${ms} ms`);
+    if (ms > 250 && Deno.env.get("SSPEED_EXPLAIN") === "1") {
+      const plan = await db.query<Record<string, string>>(`EXPLAIN (ANALYZE, BUFFERS OFF, TIMING ON) ${text}`, args);
+      console.log(plan.map((r) => `T     | ${Object.values(r)[0]}`).join("\n"));
+    }
+    return rows;
+  }
+  const timed: Db = { query: run, tx: (fn) => db.tx(fn) };
+  await real(new RegistryReader(timed), c, 500, timed);
+  // the per-statement fixed cost both statements share (the hidden-run sets, read once per statement): each set alone
+  for (const set of ["tie_s", "tie_y", "seen_job", "hidden_sessions", "hidden_reports"]) {
+    const t0 = performance.now();
+    await db.query(`WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSeesOwnerless(c.who))} SELECT count(*) FROM ${set}`, [c.who.sub, c.who.key]);
+    console.log(`T   ${c.name}: the hidden-run set ${set} alone: ${Math.round(performance.now() - t0)} ms`);
+  }
+}
 T("T  limit=500 over the fixture: the per-row path against the real one (printed)", async () => {
   const reg = new RegistryReader(db);
+  await profile(CALLERS[0]);
   for (const c of CALLERS.slice(0, 3)) {
     const t0 = performance.now();
     const o = await want(reg, c, 500);

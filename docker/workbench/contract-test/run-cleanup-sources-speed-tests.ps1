@@ -10,6 +10,9 @@
 # -Trees: one run per entry, each against a fresh database copied from the loaded template (so each run sees only its own 312 sources). The
 # default is the working tree's src as 'green'. A RED run points at a tree whose repo/cleanup.ts is the base's; a mutant run at a copy of src with
 # one mutation (contract-test/cleanup-sources-speed-mutants.json, applied by the caller). -Expect says what each run must do (pass | fail).
+# -Red adds the run 'red': the working tree's src with repo/cleanup.ts and repo/derived_unlinked.ts as they were at -BaseSha (4c0b452c, the per-row
+# path); the cases about bounded work must FAIL there. -Mutants <json> (contract-test/cleanup-sources-speed-mutants.json, or 'all') adds one run per
+# mutant: a copy of src with ONE mutation applied (its `find` must occur exactly once); each must make a case FAIL.
 # The lab shim as run-cleanup-scope-tests.ps1: refused published ports, networks other than this run's, a non --internal network, macvlan,
 # 192.168.x, ai-stack_* / open-brain_* names, :local images, docker compose, build tags other than :wt-<id>[-suffix]. Exit 0 = every expectation met.
 param(
@@ -18,6 +21,10 @@ param(
   [string]$Evidence = '',
   [string]$Trees = '',
   [string]$Expect = '',
+  [switch]$Red,
+  [string]$BaseSha = '4c0b452c',
+  [string]$Mutants = '',
+  [string]$MutantFilter = '/^((E|K)  |pool close)/',
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [switch]$KeepImages
 )
@@ -45,11 +52,36 @@ New-Item -ItemType Directory -Force $Evidence | Out-Null
 $stage = Join-Path $env:TEMP "$P-initdb"
 $runs = @()
 if ($Trees) { foreach ($t in ($Trees -split ';')) { if ($t) { $k, $v = $t -split '=', 2; $runs += , @($k, $v) } } } else { $runs += , @('green', (Join-Path $wb 'src')) }
-$expect = @{}
-if ($Expect) { foreach ($t in ($Expect -split ';')) { if ($t) { $k, $v = $t -split '=', 2; $expect[$k] = $v } } }
+$expectOf = @{}
+if ($Expect) { foreach ($t in ($Expect -split ';')) { if ($t) { $k, $v = $t -split '=', 2; $expectOf[$k] = $v } } }
 
 $script:fail = 0
-$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($stage) }
+$treesDir = Join-Path $env:TEMP "$P-trees"
+function New-Tree([string]$name) { $d = Join-Path $treesDir $name; New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item -Recurse -Force (Join-Path $wb 'src') (Join-Path $d 'src'); return (Join-Path $d 'src') }
+$ob1root = Split-Path -Parent $dockerDir
+if ($Red) {
+  $t = New-Tree 'red'
+  foreach ($f in @('repo/cleanup.ts', 'repo/derived_unlinked.ts')) {
+    $txt = (& git -C $ob1root show "${BaseSha}:docker/workbench/src/contracts/$f") -join "`n"
+    [System.IO.File]::WriteAllText((Join-Path $t "contracts/$f"), $txt + "`n", (New-Object System.Text.UTF8Encoding $false))
+  }
+  $runs += , @('red', $t); $expectOf['red'] = 'fail'
+}
+$mutantIds = @()
+if ($Mutants) {
+  $mj = Get-Content -Raw (Join-Path $ct 'cleanup-sources-speed-mutants.json') | ConvertFrom-Json
+  foreach ($m in $mj.mutants) {
+    if ($Mutants -ne 'all' -and (($Mutants -split ',') -notcontains $m.id)) { continue }
+    $t = New-Tree $m.id
+    $f = Join-Path $t $m.file
+    $txt = [System.IO.File]::ReadAllText($f)
+    $cnt = ([regex]::Matches($txt, [regex]::Escape($m.find))).Count
+    if ($cnt -ne 1) { Write-Host "  FAIL  mutant $($m.id): its find text occurs $cnt times (must be exactly 1)"; $script:fail++; continue }
+    [System.IO.File]::WriteAllText($f, $txt.Replace($m.find, $m.replace), (New-Object System.Text.UTF8Encoding $false))
+    $runs += , @($m.id, $t); $expectOf[$m.id] = 'fail'; $mutantIds += $m.id
+  }
+}
+$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($stage, $treesDir) }
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
@@ -151,16 +183,16 @@ try {
     Write-Host "[5.$n] run '$name' against $src"
     $null = Dk exec $db psql -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -c "CREATE DATABASE $dbn TEMPLATE openbrain"
     Check ($script:rc -eq 0) "database $dbn copied from the loaded template"
-    $o = Lab-Docker 1500 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${src}:/app/src:ro",
+    $o = Lab-Docker 1500 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${src}:/app/src:ro",
       '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', "CONTRACT_TEST_DB_NAME=$dbn", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-      '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw",
-      $appTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/contracts/cleanup_sources_speed_integration_test.ts')
+      '-e', 'SSPEED_EXPLAIN=1', '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw",
+      $appTag) + @('deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $(if ($mutantIds -contains $name) { @('--filter', $MutantFilter) } else { @() }) + @('src/contracts/cleanup_sources_speed_integration_test.ts'))
     $clean = ($o -replace '\x1b\[[0-9;]*m', '').Replace($appPw, '<pw>').Replace($pw, '<pw>')
     $clean | Set-Content (Join-Path $Evidence "$name.log")
     $lines = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^[QT] |passed|failed|error:|Values are not equal|differs|\[Diff\]|^\s+[-+] ' } | Select-Object -First 70)
     foreach ($l in $lines) { Write-Host "    $l" }
     $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-    $want = if ($expect.ContainsKey($name)) { $expect[$name] } else { 'pass' }
+    $want = if ($expectOf.ContainsKey($name)) { $expectOf[$name] } else { 'pass' }
     if ($want -eq 'pass') {
       Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0) "run '$name': every case passed ($($sum.Value))"
     } else {
