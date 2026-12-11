@@ -27,7 +27,7 @@ export interface InterestRow {
   rank: number; topic: string; kind: string; tracked: boolean; points: number; by_kind: Record<string, number>; trend: Trend; last_at: string | null;
 }
 
-async function ranked(db: Db, who: Identity, s: at.InsightState, fromRaw: string | undefined, toRaw: string | undefined) {
+export async function ranked(db: Db, who: Identity, s: at.InsightState, fromRaw: string | undefined, toRaw: string | undefined) {
   const w = windowsFor(fromRaw, toRaw);
   const aggs = aggregate(await at.insightCounts(db, who, w), new Set(s.untracked));
   return { w, aggs, order: rankTopics(aggs) };
@@ -114,14 +114,14 @@ const NONE = { new_sources: null, new_claims: null, contested_claims: null, merg
 const NA = (reason: string): NewSinceAnswer => ({ available: false, reason, ...NONE });
 const OK = (n: NewSince, updatedReason: string | null = null): NewSinceAnswer => ({ available: true, reason: null, ...n, updated_sources_reason: updatedReason });
 
-async function docLinks(db: Db, who: Identity, docId: string) {
+export async function docLinks(db: Db, who: Identity, docId: string) {
   const r = await db.query<{ kind: string; id: string }>(
     `SELECT lk ->> 'kind' AS kind, lk ->> 'id' AS id FROM public.user_document_listings l, jsonb_array_elements(l.outbound_links) lk WHERE l.id = $1::uuid AND l.owner_sub = $2`, [docId, who.sub],
   );
   const pick = (k: string) => [...new Set(r.filter((x) => x.kind === k && UUID.test(x.id ?? "")).map((x) => x.id.toLowerCase()))];
   return { sourceIds: pick("source"), claimIds: pick("claim") };
 }
-async function runSyntheses(db: Db, runId: string) {
+export async function runSyntheses(db: Db, runId: string) {
   const r = await db.query<{ id: string }>(
     `SELECT DISTINCT e.payload ->> 'synthesis_id' AS id FROM public.research_job_events e WHERE e.type = 'filed' AND e.root_job_id = $1::uuid`, [runId],
   );

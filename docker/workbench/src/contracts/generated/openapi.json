@@ -11417,6 +11417,427 @@
           "shared"
         ]
       },
+      "Warming": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "days": {
+            "type": "integer",
+            "description": "the window, in days"
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarmPair"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "days",
+          "pairs"
+        ]
+      },
+      "WarmPair": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+                "example": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+                "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+              },
+              "kind": {
+                "type": "string",
+                "description": "what the reference points at: source, claim, doc or run (an idea has no library footprint yet)"
+              },
+              "rank": {
+                "type": "integer",
+                "description": "its place in the caller's interests"
+              }
+            },
+            "required": [
+              "topic",
+              "kind",
+              "rank"
+            ]
+          },
+          "b": {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+                "example": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+                "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+              },
+              "kind": {
+                "type": "string",
+                "description": "what the reference points at: source, claim, doc or run (an idea has no library footprint yet)"
+              },
+              "rank": {
+                "type": "integer",
+                "description": "its place in the caller's interests"
+              }
+            },
+            "required": [
+              "topic",
+              "kind",
+              "rank"
+            ]
+          },
+          "new_sources": {
+            "type": "integer",
+            "description": "sources that joined both topics in the window: each has a new edge onto a claim of each, and not the same claim"
+          },
+          "prior_sources": {
+            "type": "integer",
+            "description": "the same count in the equal window right before"
+          },
+          "opened_by_you": {
+            "type": "integer",
+            "description": "how many of the connecting sources the caller opened in the window (their own events only)"
+          },
+          "saved_by_you": {
+            "type": "integer",
+            "description": "how many of them the caller saved (their own saved items only)"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the first connecting sources, ids of active shared sources (no title: the caller opens them)"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "new_sources",
+          "prior_sources",
+          "opened_by_you",
+          "saved_by_you",
+          "source_ids"
+        ]
+      },
+      "Shifted": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "since": {
+            "type": "string",
+            "nullable": true,
+            "description": "the start of the window; null while paused or off"
+          },
+          "shift_states": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "available",
+              "reason"
+            ],
+            "description": "the stored currency states (Superseded, Contradicted, Debunked, May be dated) are rwr-shift-states-api's; until they exist available is false and the counts above come from removals, versions, contradictions, flags and cleanup proposals"
+          },
+          "unmapped": {
+            "type": "integer",
+            "description": "how many of the caller's top interests have no library footprint (an idea, a scope, or something they cannot open)"
+          },
+          "total": {
+            "type": "integer",
+            "description": "how many topics shifted, before the limit"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShiftedTopic"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "days",
+          "since",
+          "shift_states",
+          "unmapped",
+          "total",
+          "topics"
+        ]
+      },
+      "ShiftedTopic": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "overturned_claims": {
+            "type": "integer",
+            "description": "claims of the topic that gained a contradicting source in the window"
+          },
+          "updated_sources": {
+            "type": "integer",
+            "description": "sources behind the topic that the library holds a newer version of"
+          },
+          "removed_sources": {
+            "type": "integer",
+            "description": "sources behind the topic that were suppressed or cut loose"
+          },
+          "flagged_by_you": {
+            "type": "integer",
+            "description": "the caller's own open flags on a source or claim of the topic"
+          },
+          "below_the_bar": {
+            "type": "integer",
+            "description": "the caller's own open 'below the bar' cleanup proposals on a source of the topic"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "topic",
+          "kind",
+          "overturned_claims",
+          "updated_sources",
+          "removed_sources",
+          "flagged_by_you",
+          "below_the_bar",
+          "total"
+        ]
+      },
+      "InletsVsInterests": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "weeks": {
+            "type": "integer"
+          },
+          "inlets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InletReading"
+            }
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InterestFeed"
+            }
+          },
+          "without_inlet": {
+            "type": "integer",
+            "description": "top interests whose kind records a link and that no inlet of the caller's feeds"
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "weeks",
+          "inlets",
+          "interests",
+          "without_inlet"
+        ]
+      },
+      "InletReading": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "example": "vault",
+            "description": "the caller's own connection: gmail or vault"
+          },
+          "connected_at": {
+            "type": "string"
+          },
+          "items": {
+            "type": "integer",
+            "nullable": true,
+            "description": "items this inlet brought in during the window; null = not countable (see reason)"
+          },
+          "opened": {
+            "type": "integer",
+            "nullable": true,
+            "description": "how many of those the caller opened in the window (their own events); null = not countable"
+          },
+          "rarely_opened": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "true when there were items and none was opened"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "example": "not_countable",
+            "description": "why items and opened are null"
+          }
+        },
+        "required": [
+          "kind",
+          "connected_at",
+          "items",
+          "opened",
+          "rarely_opened",
+          "reason"
+        ]
+      },
+      "InterestFeed": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "fed_by": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "the caller's inlets that feed it; [] = none; null = no link is recorded for this kind (see reason)"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "example": "no_inlet_link"
+          }
+        },
+        "required": [
+          "rank",
+          "topic",
+          "kind",
+          "fed_by",
+          "reason"
+        ]
+      },
+      "AdjacentTopics": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-registry": "attention_states",
+            "example": "on",
+            "description": "the caller's attention switch: on, paused or off"
+          },
+          "learning": {
+            "type": "boolean",
+            "description": "true only while the switch is on; false = nothing below is offered as current learning (paused or off)"
+          },
+          "considered": {
+            "type": "integer",
+            "description": "how many of the caller's top interests had a library footprint to look next to"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NextTo"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "learning",
+          "considered",
+          "suggestions"
+        ]
+      },
+      "NextTo": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+            "example": "source:8d2f0b7e-0000-4000-8000-000000000003",
+            "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.:-]{0,79}$",
+              "example": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+              "description": "a topic reference (a short slug of a-z, 0-9, _ . : -, at most 80 characters); never text"
+            },
+            "description": "which of the caller's top interests it sits next to"
+          },
+          "shared_claims": {
+            "type": "integer",
+            "description": "how many of those interests' claims it also grounds"
+          }
+        },
+        "required": [
+          "topic",
+          "place",
+          "interests",
+          "shared_claims"
+        ]
+      },
       "Attention": {
         "type": "object",
         "properties": {
@@ -30772,6 +31193,482 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/LibraryNumbers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/warming": {
+      "get": {
+        "operationId": "insightsWarming",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "edges warming up: pairs of the caller's interests that new sources connect, at least one in their top interests",
+        "description": "Counts only rows the caller may see (a private claim, a held or hidden source of anyone's never raises one). 'opened_by_you' and 'saved_by_you' are the caller's own. Paused or off: the state and no pairs.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "1-28, default 7"
+            },
+            "required": false,
+            "description": "1-28, default 7",
+            "name": "days",
+            "in": "query",
+            "example": "7"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-20, default 5"
+            },
+            "required": false,
+            "description": "1-20, default 5",
+            "name": "limit",
+            "in": "query",
+            "example": "5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "pairs, most connecting sources first",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "days": 7,
+                  "pairs": [
+                    {
+                      "a": {
+                        "topic": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+                        "kind": "doc",
+                        "rank": 1
+                      },
+                      "b": {
+                        "topic": "source:8d2f0b7e-0000-4000-8000-000000000003",
+                        "kind": "source",
+                        "rank": 3
+                      },
+                      "new_sources": 5,
+                      "prior_sources": 1,
+                      "opened_by_you": 2,
+                      "saved_by_you": 1,
+                      "source_ids": [
+                        "8d2f0b7e-0000-4000-8000-000000000003"
+                      ]
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Warming"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/shifted": {
+      "get": {
+        "operationId": "insightsShifted",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "what shifted in the caller's interests: contradicted claims, newer versions, removed sources, the caller's own flags and proposals",
+        "description": "From what exists today. The stored currency states are not built yet: shift_states says so. Paused or off: the state and no topics.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "1-90, default 30"
+            },
+            "required": false,
+            "description": "1-90, default 30",
+            "name": "days",
+            "in": "query",
+            "example": "30"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-20, default 5"
+            },
+            "required": false,
+            "description": "1-20, default 5",
+            "name": "limit",
+            "in": "query",
+            "example": "5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "topics that shifted, in interest order",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "days": 30,
+                  "since": "2026-11-11T00:00:00.000Z",
+                  "shift_states": {
+                    "available": false,
+                    "reason": "not_built"
+                  },
+                  "unmapped": 1,
+                  "total": 1,
+                  "topics": [
+                    {
+                      "rank": 1,
+                      "topic": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+                      "kind": "doc",
+                      "overturned_claims": 3,
+                      "updated_sources": 1,
+                      "removed_sources": 0,
+                      "flagged_by_you": 0,
+                      "below_the_bar": 0,
+                      "total": 4
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Shifted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/inlets": {
+      "get": {
+        "operationId": "insightsInlets",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "the caller's inlets against what they actually open, and which top interests no inlet feeds",
+        "description": "Only with attention tracking on: paused or off answers the state alone, with no inlet reading and no per-topic data (the gate is here, on the server). 'N of M' is the caller's own items and own events.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "1-12, default 8"
+            },
+            "required": false,
+            "description": "1-12, default 8",
+            "name": "weeks",
+            "in": "query",
+            "example": "8"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "one reading per connected inlet, and the top interests with what feeds them",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "weeks": 8,
+                  "inlets": [
+                    {
+                      "kind": "vault",
+                      "connected_at": "2026-10-01T09:00:00.000Z",
+                      "items": 12,
+                      "opened": 0,
+                      "rarely_opened": true,
+                      "reason": null
+                    },
+                    {
+                      "kind": "gmail",
+                      "connected_at": "2026-10-01T09:00:00.000Z",
+                      "items": null,
+                      "opened": null,
+                      "rarely_opened": null,
+                      "reason": "not_countable"
+                    }
+                  ],
+                  "interests": [
+                    {
+                      "rank": 1,
+                      "topic": "doc:3f2a6c1e-0000-4000-8000-000000000001",
+                      "kind": "doc",
+                      "fed_by": [
+                        "vault"
+                      ],
+                      "reason": null
+                    },
+                    {
+                      "rank": 2,
+                      "topic": "source:8d2f0b7e-0000-4000-8000-000000000003",
+                      "kind": "source",
+                      "fed_by": null,
+                      "reason": "no_inlet_link"
+                    }
+                  ],
+                  "without_inlet": 0
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InletsVsInterests"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/attention/insights/adjacent": {
+      "get": {
+        "operationId": "insightsAdjacent",
+        "tags": [
+          "attention (Q7)"
+        ],
+        "summary": "next to your interests: library sources beside the caller's top interests that they have not touched",
+        "description": "Shared active sources only. Judged against the caller's own events, documents and saved items; the order never depends on anyone's events. Paused or off: the state and no suggestions.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-20, default 5"
+            },
+            "required": false,
+            "description": "1-20, default 5",
+            "name": "limit",
+            "in": "query",
+            "example": "5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "sources next to the interests, most connected first",
+            "content": {
+              "application/json": {
+                "example": {
+                  "state": "on",
+                  "learning": true,
+                  "considered": 3,
+                  "suggestions": [
+                    {
+                      "topic": "source:8d2f0b7e-0000-4000-8000-000000000003",
+                      "place": {
+                        "kind": "source",
+                        "id": "8d2f0b7e-0000-4000-8000-000000000003"
+                      },
+                      "interests": [
+                        "doc:3f2a6c1e-0000-4000-8000-000000000001"
+                      ],
+                      "shared_claims": 2
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AdjacentTopics"
                 }
               }
             }

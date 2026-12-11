@@ -30,7 +30,7 @@ async function sql<T = Record<string, any>>(text: string, args: unknown[] = []):
 }
 const rnd = () => crypto.randomUUID().replace(/-/g, "").slice(0, 10);
 const uuid = () => crypto.randomUUID();
-const A = `insb-a-${rnd()}`, B = `insb-b-${rnd()}`, C = `insb-c-${rnd()}`, D = `insb-d-${rnd()}`, E = `insb-e-${rnd()}`, F = `insb-f-${rnd()}`, G = `insb-g-${rnd()}`;
+const A = `insb-a-${rnd()}`, B = `insb-b-${rnd()}`, C = `insb-c-${rnd()}`, D = `insb-d-${rnd()}`, E = `insb-e-${rnd()}`, F = `insb-f-${rnd()}`, G = `insb-g-${rnd()}`, J1 = `insb-g-${rnd()}`, J2 = `insb-g-${rnd()}`;
 const MK = `insbmk${rnd()}`; // the planted marker: claim texts, source titles, flag notes, document titles, cleanup previews
 const IN = "/workbench/contract/attention/insights";
 const AT = "/workbench/contract/attention";
@@ -94,7 +94,7 @@ const once = () => (ready ??= (async () => {
   await sql(`INSERT INTO public.source_revisions (source_id, revision, content, title, edited_at) VALUES ($1, 2, 'v2', 'v2', now() - interval '2 days')`, [sA]);
   // per-person rows: flags (A on cA1 open, on cA2 withdrawn, on sA 40 days ago; B on cB1), a below-the-bar proposal for A on sA, saved items
   const flag = (who: string, kind: string, item: string, state: string, ago: string) => sql(`INSERT INTO public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, note, from_kind, from_ref, state, created_at) VALUES ($1, $1, $2, $3, 'wrong_claim', $5, 'source', $4, $6, now() - $7::interval)`, [who, kind, item, sA, `note ${MK}`, state, ago]);
-  await flag(A, "claim", cA1, "open", "1 hour"); await flag(A, "claim", cA2, "withdrawn", "1 hour"); await flag(A, "source", sA, "open", "40 days"); await flag(B, "claim", cB1, "open", "1 hour");
+  await flag(A, "claim", cA1, "open", "1 hour"); await flag(A, "claim", cA2, "withdrawn", "1 hour"); await flag(A, "source", sA, "open", "40 days"); await flag(B, "claim", cB1, "open", "1 hour"); await flag(F, "claim", cB1, "open", "1 hour");
   await sql(`INSERT INTO public.cleanup_suggestions (owner_sub, kind, key, state, subjects, preview) VALUES ($1, 'below_the_bar', $2, 'open', $3::jsonb, $4::jsonb)`, [A, `insb-${rnd()}`, JSON.stringify([{ kind: "source", id: sA }]), JSON.stringify({ title: MK })]);
   await sql(`INSERT INTO public.saved_items (owner_sub, item_kind, item_id, kind) VALUES ($1, 'source', $2, 'reading'), ($3, 'source', $4, 'reading')`, [A, N3, B, M1]);
   // documents (A's five items in 8 weeks: docA dA1 dA2 dA3 dA4; one older), (B's one), C's, E's
@@ -123,10 +123,25 @@ const once = () => (ready ??= (async () => {
   await plant(E, `doc:${dE1}`, "open", 7, 2);
   await call(G, "PUT", `${AT}/state`, { state: "on" }); await plant(G, `source:${sA}`, "open", 9, 2); await plant(G, `source:${sB}`, "open", 9, 2);
   await call(G, "PUT", `${AT}/state`, { state: "off" });
+  // ---- J1 / J2: the rules of a pair. J1: cooling (2 now, 3 before), too few (1), J2: only one of two outside the top eight is not enough ----
+  const anchor = async (n: string) => { const sid = uuid(), cid = uuid(); await plantSource(sid); await claim(cid, n); await edge(cid, sid, "states", "60 days"); return { sid, cid }; };
+  const joiner = async (cs: string[], ago: string) => { const sid = uuid(); await plantSource(sid); for (const c of cs) await edge(c, sid, "states", ago); };
+  const [aC, aD, aE, aF, aI, aG, aH] = [await anchor("C"), await anchor("D"), await anchor("E"), await anchor("F"), await anchor("I"), await anchor("G"), await anchor("H")];
+  for (let i = 0; i < 2; i++) await joiner([aC.cid, aD.cid], "20 hours");
+  for (let i = 0; i < 3; i++) await joiner([aC.cid, aD.cid], "10 days");
+  await joiner([aE.cid, aF.cid], "20 hours");
+  for (let i = 0; i < 3; i++) await joiner([aG.cid, aH.cid], "20 hours");
+  for (let i = 0; i < 2; i++) await joiner([aI.cid, aG.cid], "20 hours");
+  for (const u of [J1, J2]) await call(u, "PUT", `${AT}/state`, { state: "on" });
+  for (const [n, x] of [[40, aC], [30, aD], [20, aE], [10, aF]] as const) await plant(J1, `source:${x.sid}`, "open", n, 3);
+  for (let i = 0; i < 7; i++) await plant(J2, `scope:insb-d${i}`, "open", 100, 3);
+  for (const [n, x] of [[50, aI], [40, aG], [30, aH]] as const) await plant(J2, `source:${x.sid}`, "open", n, 3);
+  J_TOPICS.i = aI.sid; J_TOPICS.g = aG.sid; J_TOPICS.h = aH.sid;
 })());
+const J_TOPICS: Record<string, string> = {};
 
 const idsOf = (p: any) => (p.source_ids as string[]).slice().sort();
-const norm = (j: unknown) => JSON.stringify(j).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>");
+const norm = (j: unknown) => JSON.stringify(j).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>").replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "<t>");
 
 t("W1: edges warming up (A): the pair, the count of sources that joined both footprints, the prior count, and the caller's own opened and saved; every figure traces to rows", async () => {
   await once();
@@ -186,7 +201,7 @@ t("W4: what shifted (A): counts per top interest from contradictions, versions, 
   const row = (j: any, topic: string) => (j.topics as any[]).find((x) => x.topic === topic);
   const a1 = row(r.json, `source:${sA}`), a2 = row(r.json, `source:${sB}`), a3 = row(r.json, `doc:${docA}`);
   assertEquals([a1.overturned_claims, a1.updated_sources, a1.removed_sources, a1.flagged_by_you, a1.below_the_bar, a1.total], [2, 1, 0, 1, 1, 5], "cA1 by K and cA2 by A's private claim; v2 of sA; A's flag on cA1 (the withdrawn and the 40-day-old ones are out); the proposal");
-  assertEquals([a2.overturned_claims, a2.removed_sources, a2.flagged_by_you, a2.total], [0, 1, 0, 1], "R was removed 5 days ago; H 60 days ago is out of the window; B's flag on cB1 is not A's");
+  assertEquals([a2.overturned_claims, a2.updated_sources, a2.removed_sources, a2.flagged_by_you, a2.total], [0, 1, 1, 0, 2], "sA is behind cShared, so its new version counts here too; R was removed 5 days ago; H 60 days ago is out of the window; B's flag on cB1 is not A's");
   assertEquals([a3.overturned_claims, a3.total], [1, 1], "the document's cDoc, by K2");
   assertEquals(r.json.total, (r.json.topics as any[]).length, "total = the topics that shifted");
   // spot-check against rows
@@ -205,7 +220,7 @@ t("W4: what shifted (A): counts per top interest from contradictions, versions, 
   const b = await get(B, "shifted", "limit=20");
   const b1 = row(b.json, `source:${sA}`), b2 = row(b.json, `source:${sB}`);
   assertEquals([b1.overturned_claims, b1.updated_sources, b1.flagged_by_you, b1.below_the_bar, b1.total], [1, 1, 0, 0, 2]);
-  assertEquals([b2.removed_sources, b2.flagged_by_you, b2.total], [1, 1, 2], "B's own flag on cB1");
+  assertEquals([b2.updated_sources, b2.removed_sources, b2.flagged_by_you, b2.total], [1, 1, 1, 3], "B's own flag on cB1");
   assertEquals(b.json.unmapped, 3, "A's document, A's fourth document and A's private claim, which B planted as topics, have no footprint for B");
   assertEquals(row(b.json, `doc:${docA}`), undefined);
   assert(!JSON.stringify(b.json).includes(A), "A is nowhere in B's answer");
@@ -320,6 +335,16 @@ t("W11: error answers: a malformed or unknown request says nothing about anyone'
     assert(!r.text.includes(A) && !r.text.includes(sA) && !r.text.includes(MK), "the refusal does not echo a row or a subject");
   }
   assertNotEquals((await get(B, "warming", "days=0")).status, 200);
+});
+
+t("W13: the rules of a pair: fewer than two new sources is not warming, a pair cooling (2 now, 3 before) is not, and a pair with neither topic in the top eight is not; one in the top eight is", async () => {
+  await once();
+  const j1 = await get(J1, "warming");
+  assertEquals([j1.status, j1.json.pairs], [200, []], "(C, D): 2 now against 3 before; (E, F): 1 now");
+  const j2 = await get(J2, "warming");
+  assertEquals(j2.json.pairs.length, 1, "(G, H) have three joins but are ranks 9 and 10; (I, G) has two and I is rank 8");
+  assertEquals([j2.json.pairs[0].a.topic, j2.json.pairs[0].b.topic, j2.json.pairs[0].new_sources], [`source:${J_TOPICS.i}`, `source:${J_TOPICS.g}`, 2]);
+  assertEquals([j2.json.pairs[0].a.rank, j2.json.pairs[0].b.rank], [8, 9]);
 });
 
 t("W12: the library sits unchanged: nothing these reads did wrote a row anywhere (counts before and after)", async () => {

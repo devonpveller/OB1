@@ -150,3 +150,26 @@ export async function insightLastActions(db: Db, who: Identity, topics: string[]
   );
   return new Map(r.map((x) => [x.topic, { action: x.kind, at: x.at instanceof Date ? x.at.toISOString() : String(x.at), days_ago: x.days_ago }]));
 }
+
+// ── Library > Insights, second half (rwr-ins-api-b): two more owner-scoped reads. Same rules: owner_sub = $1 in every statement, no text.
+
+// which of these topics the caller opened since `sinceIso` (an 'open' event of their own); a topic they stopped tracking is never reported
+export async function openedSince(db: Db, who: Identity, topics: string[], sinceIso: string): Promise<Set<string>> {
+  if (topics.length === 0) return new Set();
+  const r = await db.query<{ topic: string }>(
+    `SELECT DISTINCT e.topic FROM public.attention_events e
+      WHERE e.owner_sub = $1 AND e.kind = 'open' AND e.at >= $3::timestamptz AND e.topic = ANY($2::text[])
+        AND NOT EXISTS (SELECT 1 FROM public.attention_untracked u WHERE u.owner_sub = $1 AND u.topic = e.topic)`,
+    [who.sub, topics, sinceIso],
+  );
+  return new Set(r.map((x) => x.topic));
+}
+
+// every source id the caller has ever acted on (their own events with a `source:<uuid>` topic): what is "not touched yet" is judged against
+// this, so a suggestion never repeats something they already used; another person's events are never read
+export async function touchedSourceIds(db: Db, who: Identity): Promise<string[]> {
+  const r = await db.query<{ topic: string }>(
+    `SELECT DISTINCT topic FROM public.attention_events WHERE owner_sub = $1 AND topic LIKE 'source:%' LIMIT 5000`, [who.sub],
+  );
+  return r.map((x) => x.topic.slice("source:".length).toLowerCase()).filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x));
+}

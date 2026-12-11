@@ -61,6 +61,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "filtered", "libraryTotals (rwr-ins-api-a): the count of active claims, claimNotPrivate; a number only"],
     ["c", "filtered", "claimShownTo (rwr-ins-api-a): is this claim the library's to show the caller: claimVisibleTo and not a hidden synthesis's; a boolean"],
     ["c", "filtered", "newSinceScope (rwr-ins-api-a): the scope's claims, claimVisibleTo(caller) and not a hidden synthesis's; edges counted only when their own claim is visible (claimIdVisibleTo); numbers only"],
+    ["c", "filtered", "scopeClaims (rwr-ins-api-b): the scope's claims for warming, shifted and adjacent: claimVisibleTo(caller) and not a hidden synthesis's; edges counted only when their own claim is visible; ids and counts only"],
   ],
   "contracts/repo/lifecycle.ts": [
     ["c", "not shared", "scoped dependence: an existence test inside a metadata filter; returns the source's own rows"],

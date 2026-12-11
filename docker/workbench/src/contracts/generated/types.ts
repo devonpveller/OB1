@@ -2,6 +2,13 @@
 // change the zod schemas in src/contracts/schemas/ and run `deno task contract:gen`.
 // A field annotated `registry:` holds a key of that registry (GET /workbench/contract/registries/<name>).
 
+export type AdjacentTopics = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  considered: number;
+  suggestions: Array<NextTo>;
+};
+
 export type AdmissionCandidate = {
   title?: string;
   content?: string;
@@ -1131,9 +1138,35 @@ export type InletConnections = {
   connections: Array<InletConnection>;
 };
 
+export type InletReading = {
+  kind: string;
+  connected_at: string;
+  items: number | null;
+  opened: number | null;
+  rarely_opened: boolean | null;
+  reason: string | null;
+};
+
+export type InletsVsInterests = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  weeks: number;
+  inlets: Array<InletReading>;
+  interests: Array<InterestFeed>;
+  without_inlet: number;
+};
+
 export type InsightTrend = {
   direction: string;
   prior_points: number;
+};
+
+export type InterestFeed = {
+  rank: number;
+  topic: string;
+  kind: string;
+  fed_by: Array<string> | null;
+  reason: string | null;
 };
 
 export type InterestRow = {
@@ -1236,6 +1269,13 @@ export type NewSince = {
   merged_claims: number | null;
   updated_sources: number | null;
   updated_sources_reason: string | null;
+};
+
+export type NextTo = {
+  topic: string;
+  place: Place;
+  interests: Array<string>;
+  shared_claims: number;
 };
 
 export type NotImplemented = {
@@ -2276,6 +2316,32 @@ export type SeverResult = {
   blocking: number;
 };
 
+export type Shifted = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  days: number;
+  since: string | null;
+  shift_states: {
+    available: boolean;
+    reason: string | null;
+  };
+  unmapped: number;
+  total: number;
+  topics: Array<ShiftedTopic>;
+};
+
+export type ShiftedTopic = {
+  rank: number;
+  topic: string;
+  kind: string;
+  overturned_claims: number;
+  updated_sources: number;
+  removed_sources: number;
+  flagged_by_you: number;
+  below_the_bar: number;
+  total: number;
+};
+
 export type SourceReader = {
   source_id: string;
   state: string; /** registry: record_states */
@@ -2551,4 +2617,29 @@ export type WaitingClaim = {
 export type WaitingClaims = {
   total: number;
   claims: Array<WaitingClaim>;
+};
+
+export type WarmPair = {
+  a: {
+    topic: string;
+    kind: string;
+    rank: number;
+  };
+  b: {
+    topic: string;
+    kind: string;
+    rank: number;
+  };
+  new_sources: number;
+  prior_sources: number;
+  opened_by_you: number;
+  saved_by_you: number;
+  source_ids: Array<string>;
+};
+
+export type Warming = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  days: number;
+  pairs: Array<WarmPair>;
 };
