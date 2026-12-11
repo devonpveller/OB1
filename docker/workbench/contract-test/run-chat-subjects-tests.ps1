@@ -323,6 +323,8 @@ try {
   } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 17) "the chat subjects integration test, AL1-AL7 included ($($sum.Value))" }
   if (-not $sum.Success -or $sum.Groups[1].Value -ne 'ok') { Save 'subjects-integration-tail.log' (($clean -split "`n" | Select-Object -Last 60) -join "`n") }
 
+  # the sign-in workbench served only AL1-AL7: it goes before the sweep and the migration steps, which run on the header-mode workbench alone
+  $null = Dk rm -f "$P-wb-fa"
   if (-not $Red) {
     # the planted markers are fixed prefixes in the test: none may reach the workbench's log
     $wlog = Dk logs "$P-wb"

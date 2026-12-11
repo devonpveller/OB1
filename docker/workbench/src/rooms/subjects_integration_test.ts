@@ -438,9 +438,10 @@ async function actasFixture() {
   assert(choice.status === 200 || choice.status === 201, `A opens her own choice room: ${choice.text}`);
   const lib = await asA("POST", R, { subject_kind: "library" });
   assert(lib.status === 200 || lib.status === 201, lib.text);
-  const have = async (room: string) => (await asA("GET", `${R}/${room}`)).json.entries?.length ?? 0;
+  // the rooms may already hold the earlier cases' exchanges (the same owner, the same subjects): plant the marker unless it is there
+  const planted = async (room: string) => JSON.stringify((await asA("GET", `${R}/${room}`)).json.entries ?? []).includes(QM);
   for (const room of [doc.json.room.id, choice.json.room.id]) {
-    if (await have(room) === 0) assertEquals((await asA("POST", `${R}/${room}/chat`, { text: `what does this say? ${QM}` })).status, 201);
+    if (!await planted(room)) assertEquals((await asA("POST", `${R}/${room}/chat`, { text: `what does this say? ${QM}` })).status, 201);
   }
   return { doc: doc.json.room.id as string, choice: choice.json.room.id as string, lib: lib.json.room.id as string };
 }
