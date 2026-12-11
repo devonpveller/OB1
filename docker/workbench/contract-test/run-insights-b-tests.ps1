@@ -4,7 +4,7 @@
 #   [5a] insights_b_integration_test.ts (W1-W12, two identities and controls), [5b] the attention suites (T1-T10, P1-P9) and rwr-ins-api-a's insights suite (N1-N16) still green,
 #   [5c] logs and tables carry no planted marker, [5d] Dredd over the four new operations, [5e] the mutants
 #   (insights-b-mutants/MB*.<target>.ts: one changed source file mounted over a lab workbench, no build; MB0 is the red baseline = the four
-#   routes absent; each must turn W1-W12 red; <target> = attention | insightsb | routes | library | logicb).
+#   routes absent; each must turn W1-W21 red; <target> = attention | insightsb | routes | library | logicb).
 #
 #   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-insights-b-tests.ps1 -Id wt-<id> -Subnet <x.y.z.0/24> [-Out <dir>] [-NoMutants] [-MutantsOnly]
 #
@@ -106,7 +106,7 @@ function Run-Tests([string]$name, [string]$wbHost, [string[]]$files, [string]$ta
     '-e', "PROBE_FA_BASE=$(if ($name -eq 'green' -or $name -like 'M*') { "http://$P-wbfa:8000" } else { '' })", '-e', "PROBE_DOOR=$door", '-e', "PROBE_FA_INTERNAL=$key",
     '-e', "PROBE_FA_ISS=$issuer", '-e', "PROBE_FA_CID=$faClient", '-e', "PROBE_FA_SECRET=$faSecret", '-e', "PROBE_FA_USERS=$usersJson",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    '-v', "$(Join-Path $wb 'src\contracts\insights_b_integration_test.ts'):/app/src/contracts/insights_b_integration_test.ts:ro", $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $files)
+    '-v', "$(Join-Path $wb 'src\contracts\insights_b_integration_test.ts'):/app/src/contracts/insights_b_integration_test.ts:ro", '-v', "$(Join-Path $wb 'src\contracts\insights_b_guards_integration_test.ts'):/app/src/contracts/insights_b_guards_integration_test.ts:ro", $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read') + $files)
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save "$tag.log" $clean
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)' }) { Write-Host "    $l" }
@@ -191,6 +191,11 @@ try {
   $s = Sum $c
   Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 13) "insights_b_integration_test.ts ($($s.Value))"
 
+  Write-Host '[5a2] the adopted tester cases W14-W21 (third identity, hidden synthesis, foreign topics, toggles, act-as, query identity, all-table writes, marker)'
+  $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_b_guards_integration_test.ts') 'integration-W14-W21'
+  $s = Sum $c
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 8) "insights_b_guards_integration_test.ts ($($s.Value))"
+
   Write-Host '[5b] the attention suites are still green (T1-T10 and the probes P1-P9)'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/attention_integration_test.ts', 'src/contracts/attention_isolation_test.ts') 'attention-suites'
   $s = Sum $c
@@ -232,14 +237,14 @@ try {
   }
   if (-not $NoMutants) {
     Write-Host '[5e] mutation proofs (one source file mounted over a workbench; no build): each must turn the insights suite red'
-    $dest = @{ attention = '/app/src/contracts/repo/attention.ts'; insightsb = '/app/src/contracts/repo/insights_b.ts'; routes = '/app/src/contracts/routes/insights.ts'; library = '/app/src/contracts/repo/library.ts'; logicb = '/app/src/contracts/logic/insights_b.ts' }
+    $dest = @{ insights = '/app/src/contracts/repo/insights.ts'; attention = '/app/src/contracts/repo/attention.ts'; insightsb = '/app/src/contracts/repo/insights_b.ts'; routes = '/app/src/contracts/routes/insights.ts'; library = '/app/src/contracts/repo/library.ts'; logicb = '/app/src/contracts/logic/insights_b.ts' }
     foreach ($mf in Get-ChildItem $MutDir -Filter 'MB*.ts' | Sort-Object Name) {
       $target = ($mf.BaseName -split '\.')[-1]
       foreach ($cname in @("$P-wbm")) { $null = Dk rm -f -v $cname; $script:made.containers = @($script:made.containers | Where-Object { $_ -ne $cname }) }
       $mount = @('-v', "$($mf.FullName):$($dest[$target]):ro")
       $null = Run-Detached "$P-wbm" ($common + $hdr + $mount + @('-v', "${vault}:/wiki", $wbTag))
       $null = Wait-Http "http://$P-wbm:8000/health" 90
-      $c = Run-Tests 'mutant' "$P-wbm" @('src/contracts/insights_b_integration_test.ts') "mutant-$($mf.BaseName)"
+      $c = Run-Tests 'mutant' "$P-wbm" @('src/contracts/insights_b_integration_test.ts', 'src/contracts/insights_b_guards_integration_test.ts') "mutant-$($mf.BaseName)"
       $s = Sum $c
       $failed = @(($c -split "`n") | Where-Object { $_ -match '^(W\d+)[^\n]*\.\.\. FAILED' } | ForEach-Object { ($_ -split ':')[0] })
       Check ($s.Success -and $s.Groups[1].Value -eq 'FAILED' -and [int]$s.Groups[3].Value -ge 1) "MUTANT $($mf.BaseName) is caught: $($s.Value); red cases: $($failed -join ' ')"
