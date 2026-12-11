@@ -215,7 +215,8 @@ const PLANS: Plan[] = [
   { name: "b5", shared: false, a: false, b: { sessions: 5, kinds: ["session"] }, c: true },
   { name: "bare", shared: false, a: false, b: false, wiki: true },
 ];
-const PER_PLAN = 24;
+// SSPEED_PER_PLAN=1 plants 13 sources (the sweep's scale): run with --filter "/^T /" only, the other cases need the full 312
+const PER_PLAN = Number(Deno.env.get("SSPEED_PER_PLAN") ?? 24);
 async function plant(p: Plan, tag: string) {
   const S = await mkSource(tag, { chunk: p.shared, claim: p.shared });
   if (p.a) {

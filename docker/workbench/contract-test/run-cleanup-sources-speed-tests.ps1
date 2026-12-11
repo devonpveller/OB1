@@ -10,6 +10,7 @@
 # -Trees: one run per entry, each against a fresh database copied from the loaded template (so each run sees only its own 312 sources). The
 # default is the working tree's src as 'green'. A RED run points at a tree whose repo/cleanup.ts is the base's; a mutant run at a copy of src with
 # one mutation (contract-test/cleanup-sources-speed-mutants.json, applied by the caller). -Expect says what each run must do (pass | fail).
+# -PerPlan 1 -Filter '/^T /' plants 13 sources instead of 312 and runs only the timing case (the sweep's scale: a handful of rows at limit=500).
 # -Red adds the run 'red': the working tree's src with repo/cleanup.ts and repo/derived_unlinked.ts as they were at -BaseSha (4c0b452c, the per-row
 # path); the cases about bounded work must FAIL there. -Mutants <json> (contract-test/cleanup-sources-speed-mutants.json, or 'all') adds one run per
 # mutant: a copy of src with ONE mutation applied (its `find` must occur exactly once); each must make a case FAIL.
@@ -24,6 +25,8 @@ param(
   [switch]$Red,
   [string]$BaseSha = '4c0b452c',
   [string]$Mutants = '',
+  [int]$PerPlan = 0,
+  [string]$Filter = '',
   [string]$MutantFilter = '/^((E|K)  |pool close)/',
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [switch]$KeepImages
@@ -185,8 +188,8 @@ try {
     Check ($script:rc -eq 0) "database $dbn copied from the loaded template"
     $o = Lab-Docker 1500 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${src}:/app/src:ro",
       '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', "CONTRACT_TEST_DB_NAME=$dbn", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-      '-e', 'SSPEED_EXPLAIN=1', '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw",
-      $appTag) + @('deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $(if ($mutantIds -contains $name) { @('--filter', $MutantFilter) } else { @() }) + @('src/contracts/cleanup_sources_speed_integration_test.ts'))
+      '-e', 'SSPEED_EXPLAIN=1', '-e', "SSPEED_PER_PLAN=$(if ($PerPlan -gt 0) { $PerPlan } else { 24 })", '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw",
+      $appTag) + @('deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write') + $(if ($mutantIds -contains $name) { @('--filter', $MutantFilter) } elseif ($Filter) { @('--filter', $Filter) } else { @() }) + @('src/contracts/cleanup_sources_speed_integration_test.ts'))
     $clean = ($o -replace '\x1b\[[0-9;]*m', '').Replace($appPw, '<pw>').Replace($pw, '<pw>')
     $clean | Set-Content (Join-Path $Evidence "$name.log")
     $lines = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^[QT] |passed|failed|error:|Values are not equal|differs|\[Diff\]|^\s+[-+] ' } | Select-Object -First 70)
