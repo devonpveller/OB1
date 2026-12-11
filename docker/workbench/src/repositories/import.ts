@@ -10,6 +10,7 @@ import { embed, toVector } from "../util/embed.ts";
 import { chunkText } from "../util/chunk.ts";
 import { vaultWriteBinary } from "../util/vault.ts";
 import type { ImportJob } from "../types.ts";
+import { MINE } from "../intake/repo.ts";
 
 export async function createJob(
   targetEntityIds: number[],
@@ -61,10 +62,13 @@ export async function getJob(id: string): Promise<ImportJob | null> {
   return rows[0] ?? null;
 }
 
-export async function recentJobs(limit = 50): Promise<ImportJob[]> {
+// rw-jobs-owner-scope (F7): the subject's OWN newest jobs (both the import and the add mode), chosen in SQL by the intake panel's one
+// owner rule (MINE), so another person's uploads never push the subject's rows out of the window. There is no global newest-N read.
+export async function ownRecentJobs(sub: string, ownerless: boolean, limit = 50): Promise<ImportJob[]> {
   return await query<ImportJob>(
-    `SELECT * FROM public.import_jobs ORDER BY created_at DESC LIMIT $1`,
-    [limit],
+    `SELECT j.* FROM public.import_jobs j WHERE j.mode IN ('import', 'add') AND ${MINE("j", "$1", "$2")}
+      ORDER BY j.created_at DESC, j.id DESC LIMIT $3`,
+    [sub, ownerless, limit],
   );
 }
 
