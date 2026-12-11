@@ -1,0 +1,9 @@
+/* The R4 failure card (rwr-fix-link). Everything under .fcard; colour only through tokens; long words wrap, nothing overflows at 400 px. */
+.fcard { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber-text); border-radius: 8px; }
+.fcard .fc-line { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.fcard .fc-acts { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.fcard .fc-fix { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 6px; background: var(--accent); color: var(--on-accent); text-decoration: none; overflow-wrap: anywhere; max-width: 100%; }
+.fcard .fc-retry, .fcard .fc-more { min-height: 32px; max-width: 100%; }
+.fcard .fc-details { min-width: 0; max-width: 100%; }
+.fcard .fc-details pre { margin: 6px 0 0; padding: 8px; max-width: 100%; box-sizing: border-box; font-family: ui-monospace, "IBM Plex Mono", monospace; font-size: 12px; background: var(--sunken); color: var(--fg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fcard .meta { color: var(--amber-text); overflow-wrap: anywhere; min-width: 0; }
