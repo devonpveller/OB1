@@ -665,6 +665,11 @@ try {
   $rpc = { (Dk run --rm --label $label --network $net --entrypoint node $viewerTag -e "fetch('$legacyRest/rest/v1/rpc/setting_get',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p_owner:'g2-probe',p_key:'refinery.dormancy_days'})}).then(async r=>{const j=await r.json().catch(()=>({}));console.log('rpc',r.status,j&&j.code?j.code:'')}).catch(e=>console.log('rpc ERR',e.message))") -replace '[^0-9A-Za-z ]', '' }
   $waitRpc = { param($want) $last = ''; for ($i = 0; $i -lt 15; $i++) { $last = & $rpc; if ($last -match "rpc $want") { break }; Start-Sleep -Seconds 1 }; $last }
   $g2 = @("before: $(& $rpc)")
+  if (-not $Red) {   # rwr-set-labels-api: slot 811 sits on 730's keys (and adds columns to the registry): its revert goes first
+    $null = Dk cp (Join-Path $chainDir 'revert-settings-labels.sql') "${db}:/tmp/g2-revert-labels.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-labels.sql
+    Check ($script:rc -eq 0) '[5n] revert-settings-labels.sql (slot 811) runs before revert-settings-defaults.sql'
+  }
   if (-not $Red) {   # rwr-settings-defaults: slot 730 sits on the keys and tables of 400 / 490 / 550; its revert goes before all of them
     $null = Dk cp (Join-Path $chainDir 'revert-settings-defaults.sql') "${db}:/tmp/g2-revert-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-defaults.sql
@@ -730,6 +735,9 @@ try {
     $null = Dk cp (Join-Path $chainDir 'init-settings-defaults.sql') "${db}:/tmp/g2-init-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-defaults.sql
     Check ($script:rc -eq 0) '[5n] init-settings-defaults.sql (slot 730) applies again after slot 720'
+    $null = Dk cp (Join-Path $chainDir 'init-settings-labels.sql') "${db}:/tmp/g2-init-labels.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-labels.sql
+    Check ($script:rc -eq 0) '[5n] init-settings-labels.sql (slot 811) applies again after slot 730'
   }
   Save 'postgrest-reload.log' ($g2 -join "`n")
   foreach ($l in $g2) { Write-Host "    $l" }
@@ -1514,6 +1522,10 @@ try {
     $kept = "SELECT (SELECT coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || ' / ' || (SELECT count(*)::text || ':' || coalesce(md5(string_agg(owner_sub || mode || coalesce(at_time::text, '') || tz, ',' ORDER BY owner_sub)), '-') FROM public.idea_schedule)"
     # rwr-settings-defaults: slot 730 sits on all of them, so its revert goes before everything (it is cycled and applied again in [5m4])
     $fp730 = { & $q "SELECT md5(coalesce((SELECT string_agg(k::text, '|' ORDER BY k.key) FROM public.settings_keys k), '') || '#' || coalesce((SELECT string_agg(tgrelid::regclass::text || ':' || tgname, ',' ORDER BY tgrelid::regclass::text, tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.user_settings'::regclass, 'public.contract_settings'::regclass)), '') || '#' || (SELECT count(*)::text FROM pg_proc WHERE proname IN ('settings_limits_apply','settings_limits_reset','settings_limits_current','settings_user_ceiling','admin_setting_clear','admin_setting_write','trg_contract_settings_no_truncate','trg_user_settings_rules','trg_contract_settings_bounds','trg_contract_settings_audit','settings_admin_audit_no_edit')) || '#' || (SELECT count(*)::text FROM pg_class WHERE relname IN ('settings_admin_audit','settings_limit_groups','settings_limit_presets','settings_limit_preset_values','settings_user_ceilings','settings_audit_context') AND relnamespace = 'public'::regnamespace) || '#' || (SELECT count(*)::text || coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || '#' || (SELECT count(*)::text FROM public.user_settings))" }
+    # rwr-set-labels-api: slot 811 sits on 730's keys, so its revert goes before 730's (it is applied again after [5m4d])
+    $null = Dk cp (Join-Path $dockerDir 'revert-settings-labels.sql') "${db}:/tmp/rv811.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv811.sql
+    Check ($script:rc -eq 0) '[5m] revert-settings-labels.sql (slot 811) runs before 730 is reverted'
     $null = Dk cp (Join-Path $dockerDir 'revert-settings-defaults.sql') "${db}:/tmp/rv730.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv730.sql
     Check ($script:rc -eq 0) '[5m] revert-settings-defaults.sql (slot 730) runs before 550 is reverted'
@@ -1693,6 +1705,10 @@ try {
     $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/chk730.sql
     Save 'check-settings-defaults.log' ($o -join "`n")
     Check ($script:rc -eq 0 -and ($o -join "`n") -match 'check: OK' -and ($o -join "`n") -notmatch 'FAIL') '[5m4d] check-settings-defaults.sql prints check: OK after the cycle'
+    # rwr-set-labels-api: slot 811 goes back on top of 730 (cycled with its own lab, run-settings-labels-tests.ps1)
+    $null = Dk cp (Join-Path $dockerDir 'init-settings-labels.sql') "${db}:/tmp/rv811b.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv811b.sql
+    Check ($script:rc -eq 0) '[5m4d] init-settings-labels.sql (slot 811) applies again after slot 730'
   }
   if (-not $Red) {
     # rw-p8a4-ideas: the slot-370 revert runs cleanly twice and leaves the slot-230 notification trigger as it was

@@ -314,7 +314,7 @@ t("D8: the user keys - types, ranges and refusals; a default format must be one 
     assert(r.status === 400, `${k}=${JSON.stringify(v)} must be refused (400), got ${r.status} ${r.text.slice(0, 200)}`);
   }
   const good: [string, unknown][] = [
-    ["research.default_depth", "deep"], ["research.ask_over_fetch", 10], ["library.how_far_out", 3], ["library.recent_size", 5], ["library.clear_on_signout", true],
+    ["research.default_depth", "deep"], ["research.ask_over_fetch", 10], ["library.how_far_out", 2], ["library.recent_size", 5], ["library.clear_on_signout", true],
     ["library.hidden_suggestions", [{ kind: "topic", id: "t-1" }, { kind: "gap", id: "g_2" }]], ["podcast.episode_minutes", 15],
   ];
   for (const [k, v] of good) assertEquals((await putUser(A, k, v)).status, 200, k);

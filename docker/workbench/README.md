@@ -840,6 +840,21 @@ a key that does not exist (404), so trying names teaches nothing (an admin is st
 `revert-ui-state.sql` / `revert-settings.sql`. Lab: `run-workspace-tests.ps1` step `[5j3]` (the tag catalog, the wire for a non-admin, two identities) and `[5m3]`
 (the slot's init / revert cycle); `[5n]` and `[5m]` revert it before 490 and put it back after.
 
+### Labels, units and limits in words (rwr-set-labels-api, slot 811)
+
+`init-settings-labels.sql` (slot 811; revert `revert-settings-labels.sql`; check `check-settings-labels.sql`) makes the settings registry say what the screen shows.
+`settings_keys` gains `unit` ("pages", "minutes", "items"), `unit_divisor` (a stored number is divided by it to show it in that unit: wall time is stored in ms, shown in
+minutes, 60000) and `retired` (not listed, not writable; stored values stay for the services that read them). `validation.labels` is the words for each value (an enum
+token, or a special number: dormancy 0 = "Never"); `validation.options` is the only numbers a choice accepts (Recently viewed 5/8/10/15). Every row of `GET /workbench/settings`
+and `/admin` now also carries `unit`, `unit_divisor` and `limits` (the limits as one phrase: "3 to 30 minutes"). Every number key has a unit, every enum token has words, no
+label or help names an env variable, a plan or a cron (`settings_labels_integration_test.ts` walks the registry). A refused value says the limits in words, whoever writes it
+(`setting_limits_problem`, a trigger on `user_settings` and one on `contract_settings`): "must be 5, 8, 10 or 15 items (24 items is not allowed)". It does NOT replace
+`setting_problem()`. Decisions D4 (Recently viewed default 8, options 5/8/10/15), D5 (how far out 1 or 2), D7 (dormancy 0 = never, new `research.strictness`);
+`podcast.team` and `digest.send_time` retired; `podcast.default_format` carries `validation.picker`. A stored value outside the new options moves to the nearest option (the
+lower on a tie: 24 -> 15, 12 -> 10, 3 steps -> 2) and the old value is kept for the revert. Order: fresh DB backup, the new idea-refinery image (it reads dormancy 0 as never),
+`init-settings-labels.sql` (after 730 and 750), `check-settings-labels.sql`, then the workbench image; rollback = the previous workbench image FIRST, then the revert.
+Re-run slot 811 after any re-run of 400, 700, 720, 730 or 750 (their upserts put the old text back).
+
 ### Defaults and the admin research limits (rwr-settings-defaults, slot 730)
 
 `init-settings-defaults.sql` (slot 730; revert `revert-settings-defaults.sql`; check `check-settings-defaults.sql`) adds eight user keys (`research.default_depth`,

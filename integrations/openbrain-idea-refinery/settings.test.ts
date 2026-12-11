@@ -26,3 +26,17 @@ Deno.test("a stored value is the one read, per owner", async () => {
   eq(settingNumber(await ownerSetting(sql, "bob", "refinery.resurface_max_dist"), 0.4, 0.05, 1), 0.2, "bob's resurface");
   eq(settingNumber(5, 0.4, 0.05, 1), 0.4, "an out-of-range value is not used");
 });
+
+// rwr-set-labels-api (slot 811, D7): a stored dormancy of 0 is NEVER - the per-owner pass skips that owner's ideas instead of
+// resting them at once; an owner with a number (or none) is judged exactly as before.
+Deno.test("dormancy 0 means never: the per-owner statement skips an owner who stored 0", async () => {
+  const { AGE_PER_OWNER, AGE_ONE_HORIZON } = await import("./settings.ts");
+  const flat = AGE_PER_OWNER.replace(/\s+/g, " ");
+  if (!/\(public\.setting_get\(owner_sub, 'refinery\.dormancy_days'\) #>> '\{\}'\)::int IS DISTINCT FROM 0/.test(flat)) {
+    throw new Error("the per-owner statement must skip an owner whose stored dormancy is 0 (never)");
+  }
+  if (!/make_interval\(days => COALESCE\(\(public\.setting_get\(owner_sub, 'refinery\.dormancy_days'\) #>> '\{\}'\)::int, \$1\)\)/.test(flat)) {
+    throw new Error("the horizon is still the owner's own days, else the env value");
+  }
+  if (/DISTINCT FROM 0/.test(AGE_ONE_HORIZON)) throw new Error("the one-horizon fallback keeps the env value only");
+});

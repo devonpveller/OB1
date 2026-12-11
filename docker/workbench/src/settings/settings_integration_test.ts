@@ -175,23 +175,24 @@ t("I4: a value failing the registry's validation is refused (400) and nothing is
   const team = `settings-team-${rnd()}`;
   await sql(`INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ($1, $2, $3)`, [team, sub(B), `B's team ${team}`]);
   const cases: [string, unknown, string][] = [
-    ["refinery.dormancy_days", 0, "at least 1"],
-    ["refinery.dormancy_days", 400, "at most 365"],
+    ["refinery.dormancy_days", -1, "between 0 and 365 days"], // 0 is Never (rwr-set-labels-api, D7)
+    ["refinery.dormancy_days", 400, "between 0 and 365 days"],
     ["refinery.dormancy_days", 2.5, "whole number"],
     ["refinery.dormancy_days", "7", "a number"],
     ["refinery.resurface_max_dist", 2, "at most 1"],
     ["refinery.brainstorm", "yes", "true or false"],
-    ["digest.window_hours", 169, "at most 168"],
-    ["podcast.team", "no-such-team", "no podcast team of yours"],
-    ["podcast.team", team, "no podcast team of yours"], // B's team is not A's
-    ["podcast.team", "sk-0123456789abcdef0123456789", "credential"],
+    ["digest.window_hours", 169, "between 1 and 168 hours"],
+    // podcast.team is retired (rwr-set-labels-api, slot 811); the same string rules are proven on podcast.default_format (a string with a ref)
+    ["podcast.default_format", "no-such-format", "no podcast format of yours"],
+    ["podcast.default_format", team, "no podcast format of yours"], // B's team id is not a format of A's
+    ["podcast.default_format", "sk-0123456789abcdef0123456789", "credential"],
     // round 2 (review A3): not only at the start - a leading space, or a credential inside the text
-    ["podcast.team", " sk-0123456789abcdef0123456789", "credential"],
-    ["podcast.team", "my team ghp_0123456789abcdef0123456789abcd", "credential"],
-    ["podcast.team", "Bearer abc.def.ghi", "credential"],
+    ["podcast.default_format", " sk-0123456789abcdef0123456789", "credential"],
+    ["podcast.default_format", "my team ghp_0123456789abcdef0123456789abcd", "credential"],
+    ["podcast.default_format", "Bearer abc.def.ghi", "credential"],
     // round 2 (review D1): a NUL is a 400 with a reason, never a 500
-    ["podcast.team", `a${String.fromCharCode(0)}b`, "NUL"],
-    ["podcast.team", "x".repeat(121), "at most 120"],
+    ["podcast.default_format", `a${String.fromCharCode(0)}b`, "NUL"],
+    ["podcast.default_format", "x".repeat(121), "at most 120"],
   ];
   for (const [k, v, why] of cases) {
     const r = await call("PUT", `${S}/${k}`, { value: v }, A);
@@ -199,18 +200,21 @@ t("I4: a value failing the registry's validation is refused (400) and nothing is
     assert(String(r.json.error).includes(why), `${k}: ${r.json.error}`);
   }
   assertEquals((await sql(`SELECT count(*)::int AS n FROM public.user_settings WHERE owner_sub = $1`, [sub(A)]))[0].n, 0, "nothing of A's stored");
-  // B may name B's own team, which is then what the podcast reads for B
-  assertEquals((await call("PUT", `${S}/podcast.team`, { value: team }, B)).status, 200);
-  assertEquals(await readFn(sub(B), "podcast.team"), team);
-  assertEquals((await call("PUT", `${S}/digest.send_time`, { value: "06:00" }, A)).status, 409, "the send time is read-only here");
+  // B may name B's own format, which is then what the new-episode form starts with for B
+  const fmtId = `${team}-fmt`;
+  await sql(`INSERT INTO public.podcast_formats (id, owner_sub, name, team_id) VALUES ($1, $2, $3, $4)`, [fmtId, sub(B), `B's format ${team}`, team]);
+  assertEquals((await call("PUT", `${S}/podcast.default_format`, { value: fmtId }, B)).status, 200);
+  assertEquals(await readFn(sub(B), "podcast.default_format"), fmtId);
+  assertEquals((await call("PUT", `${S}/digest.send_time`, { value: "06:00" }, A)).status, 404, "the send time is retired (rwr-set-labels-api): no longer a setting");
+  assertEquals((await call("PUT", `${S}/podcast.team`, { value: team }, B)).status, 404, "so is the daily team"); 
   assertEquals((await call("PUT", `${S}/nope.nothing`, { value: 1 }, A)).status, 404);
 });
 
 t("I5: the database refuses what the routes refuse, whoever writes: an admin or read-only key in the user tier, a bad value, a secret key", async () => {
   const w = (k: string, v: unknown) => refusedAsApp(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, $2, $3::jsonb)`, [sub(A), k, JSON.stringify(v)]);
   assertEquals(await w("research.max_fetch", 5), "42501", "an admin key is never a user row");
-  assertEquals(await w("digest.send_time", "06:00"), "42501", "a read-only key");
-  assertEquals(await w("refinery.dormancy_days", 0), "22023", "a value the registry refuses");
+  assertEquals(await w("digest.send_time", "06:00"), "42501", "a retired (and read-only) key");
+  assertEquals(await w("refinery.dormancy_days", -1), "22023", "a value the registry refuses (0 is Never since slot 811)");
   assertEquals(await w("no.such_key", 1), "P0002", "an unregistered key");
   assertEquals(await refusedAsApp(`INSERT INTO public.settings_keys (key, tier, type, section, label, read_by) VALUES ('test.flag', 'user', 'boolean', 'refinery', 't', 't')`), "42501",
     "the app role cannot add keys (the registry is written by migrations)");

@@ -10,3 +10,6 @@ check-appearance.sql text eol=lf
 init-notify-prefs.sql text eol=lf
 revert-notify-prefs.sql text eol=lf
 check-notify-prefs.sql text eol=lf
+init-settings-labels.sql text eol=lf
+revert-settings-labels.sql text eol=lf
+check-settings-labels.sql text eol=lf

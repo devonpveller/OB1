@@ -247,6 +247,7 @@ services:
       # created after 450 (slot 460's podcast_episodes.transcript column, slot 470's inlet_connections and its functions: each
       # map line is guarded on its object existing). Live never runs this (initdb only): there 450 is applied by psql after
       # the later slots (the test plan's apply order: 440 and 470 were applied first on live, 450 after them).
+      - ./init-settings-labels.sql:/docker-entrypoint-initdb.d/811-init-settings-labels.sql:ro # research-workbench-redesign rwr-set-labels-api: settings_keys gains unit, unit_divisor and retired; validation.labels (the words for each value) and options; every number has a unit, every enum token its words; the limits refused in words by a function and two triggers; D4 (Recently viewed 5/8/10/15, default 8), D5 (how far out 1 or 2), D7 (dormancy 0 = never, research.strictness), wall time in minutes; podcast.team and digest.send_time retired; a stored value outside the new options moves to the nearest option (kept for the revert) (fresh-volume: runs after 730 + 750; live: a fresh DB backup, docker cp + psql -v ON_ERROR_STOP=1 -q -f BEFORE the new workbench image and AFTER the new idea-refinery image, then check-settings-labels.sql; re-run it after any re-run of 400/700/720/730/750; revert: previous workbench image back FIRST, then revert-settings-labels.sql, BEFORE revert-settings-defaults.sql)
       - ./init-rest-door-auth.sql:/docker-entrypoint-initdb.d/990-init-rest-door-auth-final.sql:ro
     networks:
       - obnet
