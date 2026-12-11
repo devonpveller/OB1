@@ -103,8 +103,9 @@ describe("the tabs", () => {
   });
   it("the unbuilt tabs ask the back end for nothing of their own", async () => {
     await boot("/library/insights");
+    // the time strip (rwr-lib-timeline) reads the person's own attention per day for Insights: that one read, and nothing else
     const mine = requestLog().filter((r) => /search|source-states|pending-refs|saved|discover|insights/.test(r.url));
-    expect(mine).toEqual([]);
+    expect(mine.map((r) => r.url.split("?")[0])).toEqual(["/workbench/contract/attention/insights/days"]);
   });
   it("the menu keeps Library as the current entry on every Library address", async () => {
     await boot("/library/saved");

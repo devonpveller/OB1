@@ -10,3 +10,6 @@ check-appearance.sql text eol=lf
 init-notify-prefs.sql text eol=lf
 revert-notify-prefs.sql text eol=lf
 check-notify-prefs.sql text eol=lf
+init-timeline-span.sql text eol=lf
+revert-timeline-span.sql text eol=lf
+check-timeline-span.sql text eol=lf

@@ -665,6 +665,11 @@ try {
   $rpc = { (Dk run --rm --label $label --network $net --entrypoint node $viewerTag -e "fetch('$legacyRest/rest/v1/rpc/setting_get',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p_owner:'g2-probe',p_key:'refinery.dormancy_days'})}).then(async r=>{const j=await r.json().catch(()=>({}));console.log('rpc',r.status,j&&j.code?j.code:'')}).catch(e=>console.log('rpc ERR',e.message))") -replace '[^0-9A-Za-z ]', '' }
   $waitRpc = { param($want) $last = ''; for ($i = 0; $i -lt 15; $i++) { $last = & $rpc; if ($last -match "rpc $want") { break }; Start-Sleep -Seconds 1 }; $last }
   $g2 = @("before: $(& $rpc)")
+  if (-not $Red) {   # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts first of all, and is applied again after slot 730
+    $null = Dk cp (Join-Path $chainDir 'revert-timeline-span.sql') "${db}:/tmp/g2-revert-ts.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ts.sql
+    Check ($script:rc -eq 0) '[5n] revert-timeline-span.sql (slot 807) runs before the rest of the reverse chain (its key sits in 490''s section)'
+  }
   if (-not $Red) {   # rwr-settings-defaults: slot 730 sits on the keys and tables of 400 / 490 / 550; its revert goes before all of them
     $null = Dk cp (Join-Path $chainDir 'revert-settings-defaults.sql') "${db}:/tmp/g2-revert-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-defaults.sql
@@ -730,6 +735,9 @@ try {
     $null = Dk cp (Join-Path $chainDir 'init-settings-defaults.sql') "${db}:/tmp/g2-init-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-defaults.sql
     Check ($script:rc -eq 0) '[5n] init-settings-defaults.sql (slot 730) applies again after slot 720'
+    $null = Dk cp (Join-Path $chainDir 'init-timeline-span.sql') "${db}:/tmp/g2-init-ts.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ts.sql
+    Check ($script:rc -eq 0) '[5n] init-timeline-span.sql (slot 807) applies again after slot 730'
   }
   Save 'postgrest-reload.log' ($g2 -join "`n")
   foreach ($l in $g2) { Write-Host "    $l" }
@@ -1514,6 +1522,10 @@ try {
     $kept = "SELECT (SELECT coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || ' / ' || (SELECT count(*)::text || ':' || coalesce(md5(string_agg(owner_sub || mode || coalesce(at_time::text, '') || tz, ',' ORDER BY owner_sub)), '-') FROM public.idea_schedule)"
     # rwr-settings-defaults: slot 730 sits on all of them, so its revert goes before everything (it is cycled and applied again in [5m4])
     $fp730 = { & $q "SELECT md5(coalesce((SELECT string_agg(k::text, '|' ORDER BY k.key) FROM public.settings_keys k), '') || '#' || coalesce((SELECT string_agg(tgrelid::regclass::text || ':' || tgname, ',' ORDER BY tgrelid::regclass::text, tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.user_settings'::regclass, 'public.contract_settings'::regclass)), '') || '#' || (SELECT count(*)::text FROM pg_proc WHERE proname IN ('settings_limits_apply','settings_limits_reset','settings_limits_current','settings_user_ceiling','admin_setting_clear','admin_setting_write','trg_contract_settings_no_truncate','trg_user_settings_rules','trg_contract_settings_bounds','trg_contract_settings_audit','settings_admin_audit_no_edit')) || '#' || (SELECT count(*)::text FROM pg_class WHERE relname IN ('settings_admin_audit','settings_limit_groups','settings_limit_presets','settings_limit_preset_values','settings_user_ceilings','settings_audit_context') AND relnamespace = 'public'::regnamespace) || '#' || (SELECT count(*)::text || coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || '#' || (SELECT count(*)::text FROM public.user_settings))" }
+    # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts before everything (applied again right after slot 720 below)
+    $null = Dk cp (Join-Path $dockerDir 'revert-timeline-span.sql') "${db}:/tmp/rv807.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv807.sql
+    Check ($script:rc -eq 0) '[5m] revert-timeline-span.sql (slot 807) runs before 730''s revert'
     $null = Dk cp (Join-Path $dockerDir 'revert-settings-defaults.sql') "${db}:/tmp/rv730.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv730.sql
     Check ($script:rc -eq 0) '[5m] revert-settings-defaults.sql (slot 730) runs before 550 is reverted'
@@ -1657,6 +1669,9 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'init-notify-prefs.sql') "${db}:/tmp/rv720.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv720.sql
     Check ($script:rc -eq 0) '[5m] init-notify-prefs.sql (slot 720) applies again after slot 710'
+    $null = Dk cp (Join-Path $dockerDir 'init-timeline-span.sql') "${db}:/tmp/rv807.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv807.sql
+    Check ($script:rc -eq 0) '[5m] init-timeline-span.sql (slot 807) applies again after slot 720'
     # rwr-settings-defaults [5m4d]: slot 730 runs cleanly 3 times, its revert twice, and init again; the revert leaves the catalog EXACTLY as
     # before it ran (keys, triggers, functions, tables, the shared store and the user tier), init restores the eight keys and the presets,
     # the check file passes, and the revert discards what it says it discards (the stored limits, the log)
