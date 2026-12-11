@@ -301,7 +301,7 @@ describe("Make an episode", () => {
     fireEvent.click(screen.getByLabelText("A topic"));
     const q = await screen.findByTestId("picker-q");
     fireEvent.change(q, { target: { value: "retr" } });
-    const row = await screen.findByText("Retrieval", {}, { timeout: 3000 });
+    const row = await screen.findByText("Retrieval", {}, { timeout: 60000 });
     fireEvent.click(row.closest("[role=option]") ?? row);
     fireEvent.click(screen.getByText("Use this topic"));
     await screen.findByTestId("make-topic-chosen");

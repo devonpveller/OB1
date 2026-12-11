@@ -3,7 +3,7 @@
 // fake copies the server's routes (routes/documents_changes.ts, documents/changes.ts). One describe per acceptance item of the anchor.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
 import { Review, linesOf } from "../src/screens/review/Review";
 import { ToastProvider } from "../src/shell/Toast";
@@ -15,7 +15,6 @@ import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createVersionsFake } from "../e2e/versions-fake.mjs";
 import { createChangesFake } from "../e2e/changes-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const vers = createVersionsFake({ docs, now: () => NOW });

@@ -96,6 +96,8 @@ function stub() {
 
 const renderHome = async () => {
   render(<App />);
+  // "nothing is loading" holds vacuously until Home is mounted and its reads have started, so wait for the page first
+  await waitFor(() => expect(screen.queryByTestId("card-research") ?? screen.queryByTestId("document") ?? screen.queryByTestId("not-found")).toBeTruthy());
   await waitFor(() => expect(document.querySelectorAll('[data-testid^="loading-"]').length).toBe(0));
   await waitFor(() => expect(screen.queryAllByText("Loading...").length).toBe(0));
 };

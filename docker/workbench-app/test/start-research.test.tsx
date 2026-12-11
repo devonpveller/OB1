@@ -92,7 +92,7 @@ const openAt = async (href = "/research/start") => {
 };
 const type = (text: string) => fireEvent.change(screen.getByTestId("start-question"), { target: { value: text } });
 const shownQ = () => screen.getByTestId("leaves-question").textContent!.replace(/[“”]/g, "");
-const waitPreview = (n: number) => waitFor(() => expect(previews.length).toBe(n), { timeout: 2500 });
+const waitPreview = (n: number) => waitFor(() => expect(previews.length).toBe(n), { timeout: 60000 });
 const posts = () => requestLog().filter((r) => r.method === "POST");
 
 beforeEach(() => {
@@ -155,12 +155,12 @@ describe("the preview and what Start sends (acceptance 2)", () => {
   it("updates as the question changes, and Start is off while a new preview is pending", async () => {
     await openAt();
     type("first question");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     expect(shownQ()).toBe(clean("first question"));
     type("second question");
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true); // the shown text is no longer this question's
     expect(screen.queryByTestId("leaves-question")).toBeNull();
-    await waitFor(() => expect(shownQ()).toBe(clean("second question")), { timeout: 2500 });
+    await waitFor(() => expect(shownQ()).toBe(clean("second question")), { timeout: 60000 });
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false);
   });
   it("Start sends the SAME body the preview did, plus exactly the text it showed; the job's request is that text", async () => {
@@ -168,7 +168,7 @@ describe("the preview and what Start sends (acceptance 2)", () => {
     await screen.findByTestId("for-document");
     fireEvent.click(screen.getByTestId("depth-deep"));
     type("Does an X299 board need a BIOS update?");
-    await waitFor(() => expect(screen.getByTestId("leaves-question")).toBeTruthy(), { timeout: 2500 });
+    await waitFor(() => expect(screen.getByTestId("leaves-question")).toBeTruthy(), { timeout: 60000 });
     const shown = shownQ();
     fireEvent.click(screen.getByTestId("start-go"));
     await waitFor(() => expect(starts.length).toBe(1));
@@ -184,14 +184,14 @@ describe("the preview and what Start sends (acceptance 2)", () => {
     await openAt(startResearchHref(NEW));
     await screen.findByTestId("for-document");
     type("q one");
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
     expect(screen.getByTestId("leaves-links").textContent).toMatch(/https:\/\/example\.org\/public/);
     expect(screen.getByTestId("leaves-topic").textContent).toMatch(/topic of standard/);
     expect(screen.getByTestId("leaves-limits").textContent).toBe("Up to 2 rounds of searching, up to 40 pages read, and it stops after 10 minutes.");
     expect(screen.getByTestId("estimate").textContent).toBe("Standard: usually under an hour. You can steer it while it runs.");
     fireEvent.click(screen.getByTestId("depth-quick"));
     expect(screen.getByTestId("estimate").textContent).toBe("Quick: usually a few minutes.");
-    await waitFor(() => expect(screen.getByTestId("leaves-limits").textContent).toMatch(/Up to 1 round of searching, up to 12 pages read, and it stops after 5 minutes\./), { timeout: 2500 });
+    await waitFor(() => expect(screen.getByTestId("leaves-limits").textContent).toMatch(/Up to 1 round of searching, up to 12 pages read, and it stops after 5 minutes\./), { timeout: 60000 });
   });
 });
 
@@ -200,9 +200,9 @@ describe("Start opens the run in Research (acceptance 3)", () => {
     await openAt(startResearchHref(NEW));
     await screen.findByTestId("for-document");
     type("A private question about ALPHA things");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     fireEvent.click(screen.getByTestId("start-go"));
-    await waitFor(() => expect(window.location.pathname).toBe("/research"), { timeout: 2500 });
+    await waitFor(() => expect(window.location.pathname).toBe("/research"), { timeout: 60000 });
     expect(window.location.search).toBe("?run=" + jobs[0].id);
     const toast = screen.getByTestId("toasts").textContent!;
     expect(toast).toMatch(/Research started\./);
@@ -211,10 +211,10 @@ describe("Start opens the run in Research (acceptance 3)", () => {
   it("a second press while starting starts once", async () => {
     await openAt();
     type("one run only");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     const go = screen.getByTestId("start-go");
     fireEvent.click(go); fireEvent.click(go);
-    await waitFor(() => expect(window.location.pathname).toBe("/research"), { timeout: 2500 });
+    await waitFor(() => expect(window.location.pathname).toBe("/research"), { timeout: 60000 });
     expect(starts.length).toBe(1);
   });
 });
@@ -224,7 +224,7 @@ describe("a planted personal marker stays here (acceptance 4)", () => {
     await openAt(startResearchHref(NEW));
     await screen.findByTestId("for-document");
     type("what about the board?");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     fireEvent.click(screen.getByTestId("start-go"));
     await waitFor(() => expect(starts.length).toBe(1));
     for (const b of [...previews, ...starts]) expect(JSON.stringify(b)).not.toContain(MARK);
@@ -268,7 +268,7 @@ describe("two identities (acceptance 5)", () => {
     const { rerender } = render(tree("u-alice"));
     await screen.findByTestId("for-document");
     type("ALPHA secret question");
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
     who = "bob";
     rerender(tree("u-bob"));
     await screen.findByTestId("start-dialog");
@@ -287,7 +287,7 @@ describe("two identities (acceptance 5)", () => {
     const { rerender } = render(tree("u-alice"));
     await screen.findByTestId("start-dialog");
     type("slow one");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     fireEvent.click(screen.getByTestId("start-go"));
     rerender(tree("u-bob"));
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 100)); });
@@ -320,7 +320,7 @@ describe("what it asks for, and what it keeps (acceptance 6)", () => {
     await openAt(startResearchHref(NEW));
     await screen.findByTestId("for-document");
     type("q about cpus");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     fireEvent.click(screen.getByTestId("start-go"));
     await waitFor(() => expect(starts.length).toBe(1));
     expect(requestLog().length).toBeGreaterThan(3);
@@ -330,7 +330,7 @@ describe("what it asks for, and what it keeps (acceptance 6)", () => {
   it("nothing is kept in the browser, and the question is not put in the address", async () => {
     await openAt();
     type("a private question");
-    await waitFor(() => expect(screen.getByTestId("leaves-question")).toBeTruthy(), { timeout: 2500 });
+    await waitFor(() => expect(screen.getByTestId("leaves-question")).toBeTruthy(), { timeout: 60000 });
     expect(Object.keys(window.localStorage)).toEqual([]);
     expect(window.sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
@@ -343,7 +343,7 @@ describe("refusals and failures never start anything", () => {
     mode = "refuse";
     await openAt();
     type("something personal");
-    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 2500 });
+    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 60000 });
     expect(r.textContent).toMatch(/no public page it could use/i);
     expect(r.textContent).toMatch(/no_public_evidence/);
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true);
@@ -354,19 +354,19 @@ describe("refusals and failures never start anything", () => {
       cleanup(); stub(); mode = m;
       await openAt();
       type("q");
-      const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 2500 });
+      const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 60000 });
       expect(f.textContent).toMatch(/Could not check what would be sent/);
       expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true);
     }
     mode = "ok";
     fireEvent.click(screen.getByTestId("leaves-retry"));
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false);
   });
   it("a start the back end refuses as changed (409) says so, starts nothing and shows the new text", async () => {
     await openAt();
     type("will change");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     mode = "changed";
     fireEvent.click(screen.getByTestId("start-go"));
     const n = await screen.findByTestId("start-note");
@@ -377,7 +377,7 @@ describe("refusals and failures never start anything", () => {
   it("the research service being down says so and starts nothing", async () => {
     await openAt();
     type("q");
-    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+    await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     mode = "unavailable";
     fireEvent.click(screen.getByTestId("start-go"));
     expect((await screen.findByTestId("start-note")).textContent).toMatch(/not available right now. Nothing was started/);

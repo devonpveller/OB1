@@ -4,7 +4,7 @@
 // each person's own thought; CLAIM-PRIVATE-ALICE-REPORT was drawn from alice's PRIVATE idea report.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { navigate } from "../src/lib/router";
@@ -16,7 +16,6 @@ import { createSavedFake } from "../e2e/saved-fake.mjs";
 import { addAllToReferences, saveAllForReading } from "../src/shell/search-data";
 import { createThoughtsFake } from "../e2e/thoughts-fake.mjs";
 
-configure({ asyncUtilTimeout: 6000 });
 type Person = "alice" | "bob";
 const CPU = "documents/k-a/Hardware/cpu.md";
 const docs = createFake();

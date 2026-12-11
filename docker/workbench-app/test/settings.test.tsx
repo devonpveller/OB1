@@ -3,7 +3,7 @@
 // in one browser shown in another, two identities, and the privacy stance wording.
 import { describe, it, expect, beforeEach } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { Settings } from "../src/screens/settings/Settings";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -202,6 +202,7 @@ describe("save as you go", () => {
     await waitFor(() => expect(screen.getByTestId("saved-refinery.dormancy_days").textContent).toBe("Saved"));
     expect(SRV.store.get("u-alice|refinery.dormancy_days")).toEqual({ value: 30, version: 1 });
     expect(row.textContent).toMatch(/Set by you/);
+    await act(async () => {}); // flush the effect that re-reads the saved value into the field, or it can land AFTER the next change below and undo it
     fireEvent.change(input, { target: { value: "31" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(SRV.store.get("u-alice|refinery.dormancy_days")).toEqual({ value: 31, version: 2 }));

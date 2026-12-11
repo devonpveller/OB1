@@ -2,14 +2,15 @@
 // (test/guard/structure.ts): it parses every source file, resolves imports, and applies rules R1-R5. This file runs it
 // on the real tree (must be clean) and on the real tree plus each planted bypass (each must turn it red) - including the
 // six the tester of attempt 1 found getting past the earlier name-shaped guard.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, readApp, SEARCH_ALLOW, type Files } from "./guard/structure";
+import { check, readApp, warm, SEARCH_ALLOW, type Files } from "./guard/structure";
 
 const ROOT = join(__dirname, "..");
 const real = readApp(ROOT);
+beforeAll(() => warm(real), 300000); // the parse in slices; see warm()
 const plus = (extra: Record<string, string>, opts?: Parameters<typeof check>[1]) => check(new Map([...real, ...Object.entries(extra)]) as Files, opts);
 const red = (extra: Record<string, string>, rule: RegExp, opts?: Parameters<typeof check>[1]) => {
   const v = plus(extra, opts);

@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/shell/Toast";
 import { Cleanup, CleanupScreen } from "../src/screens/cleanup/Cleanup";
@@ -16,7 +16,6 @@ import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createFlagsFake, ITEMS } from "../e2e/flags-fake.mjs";
 import { createCleanupFake, SRC, TOMB, DISMISSAL_KINDS } from "../e2e/cleanup-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const flags = createFlagsFake({ now: () => NOW, ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub });

@@ -7,7 +7,7 @@
 // one the e2e stub runs; it copies the workbench's pending-refs, references, candidates, diff-check and quality routes).
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -15,7 +15,6 @@ import { resetState } from "../src/lib/state";
 import { uid } from "../e2e/docs-fake.mjs";
 import { CPU, createRefsFake, PEOPLE, REF_SOCKET, S_NEW } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];

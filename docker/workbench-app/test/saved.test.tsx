@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { Saved } from "../src/screens/saved/Saved";
 import { SaveButtons } from "../src/components/saved/SaveButtons";
 import { ToastProvider } from "../src/shell/Toast";
@@ -12,7 +12,6 @@ import { resetState } from "../src/lib/state";
 import { PEOPLE } from "../e2e/docs-fake.mjs";
 import { createSavedFake, SRC, SRC_HIDDEN, SRC_PRIVATE_A, CLAIM, CLAIM_PRIVATE_A, REF, PRIVATE_MARKER } from "../e2e/saved-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 type Person = "alice" | "bob";
 let who: Person = "alice";
 const fake = createSavedFake();

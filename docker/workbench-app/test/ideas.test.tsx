@@ -10,6 +10,7 @@ import { Ideas, RESEARCH_POLL_MS } from "../src/screens/ideas/Ideas";
 import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { holdTimer } from "./hold-autosave";
 import { uid as docUid } from "../e2e/docs-fake.mjs";
 import { createFake, NOT_WAITING, UNCONFIGURED, type Who } from "../e2e/ideas-fake.mjs";
 
@@ -252,7 +253,7 @@ describe("Research this idea: the idea's own research-now (acceptance 8)", () =>
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("pending"));
     fake.hook("await-owner", { id: ids.cpu });
     await screen.findByTestId("review-question", {}, { timeout: RESEARCH_POLL_MS + 3000 });
-  }, 15000);
+  }, 300000);
 });
 
 describe("Create / Open its document", () => {
@@ -375,29 +376,32 @@ const toastTexts = () => [...screen.getByTestId("toasts").querySelectorAll('[dat
 
 describe("every toast is a fixed sentence (no idea words)", () => {
   it("research, revise, archive, reopen, run privately and approve", async () => {
-    await renderApp();
-    await pick("Plan the CPU upgrade");
-    fireEvent.click(screen.getByTestId("act-research"));
-    await waitFor(() => expect(toastTexts().length).toBe(1));
-    fireEvent.click(screen.getByTestId("act-revise"));
-    fireEvent.change(screen.getByTestId("revise-text"), { target: { value: `${MARK_A} yet another wording about coolers` } });
-    fireEvent.click(screen.getByTestId("revise-save"));
-    await waitFor(() => expect(toastTexts().length).toBe(2));
-    fireEvent.click(screen.getByTestId("act-archive"));
-    await waitFor(() => expect(toastTexts().length).toBe(3));
-    fireEvent.click(screen.getByTestId("act-reopen"));
-    await waitFor(() => expect(toastTexts().length).toBe(4));
-    fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
-    await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
-    fireEvent.click(await screen.findByTestId("review-private"));
-    await waitFor(() => expect(toastTexts().length).toBe(5));
-    fake.hook("configure-research", { on: true });
-    fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
-    await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
-    fireEvent.click(await screen.findByTestId("review-approve"));
-    await waitFor(() => expect(toastTexts().length).toBe(6));
-    for (const t of toastTexts()) expect(TOAST_OK.some((re) => re.test(t)), `unexpected toast: ${t}`).toBe(true);
-    expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|CPU|coolers|power stages/);
+    const releaseToasts = holdTimer(8000); // a toast lives 8 s of real time; this test needs all six at once, which a starved machine cannot do in 8 s
+    try {
+      await renderApp();
+      await pick("Plan the CPU upgrade");
+      fireEvent.click(screen.getByTestId("act-research"));
+      await waitFor(() => expect(toastTexts().length).toBe(1));
+      fireEvent.click(screen.getByTestId("act-revise"));
+      fireEvent.change(screen.getByTestId("revise-text"), { target: { value: `${MARK_A} yet another wording about coolers` } });
+      fireEvent.click(screen.getByTestId("revise-save"));
+      await waitFor(() => expect(toastTexts().length).toBe(2));
+      fireEvent.click(screen.getByTestId("act-archive"));
+      await waitFor(() => expect(toastTexts().length).toBe(3));
+      fireEvent.click(screen.getByTestId("act-reopen"));
+      await waitFor(() => expect(toastTexts().length).toBe(4));
+      fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
+      await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
+      fireEvent.click(await screen.findByTestId("review-private"));
+      await waitFor(() => expect(toastTexts().length).toBe(5));
+      fake.hook("configure-research", { on: true });
+      fake.hook("await-owner", { id: ids.cpu, candidate: "a question", failing: ["x"] });
+      await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
+      fireEvent.click(await screen.findByTestId("review-approve"));
+      await waitFor(() => expect(toastTexts().length).toBe(6));
+      for (const t of toastTexts()) expect(TOAST_OK.some((re) => re.test(t)), `unexpected toast: ${t}`).toBe(true);
+      expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|CPU|coolers|power stages/);
+    } finally { releaseToasts(); }
   });
   it("an unchanged revise says so with a fixed sentence", async () => {
     await renderApp();

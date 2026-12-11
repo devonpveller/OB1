@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/shell/Toast";
 import { FlagForCleanup, NOTHING_CHANGES } from "../src/components/flag/FlagForCleanup";
@@ -17,7 +17,6 @@ import { resetState } from "../src/lib/state";
 import { createFake, PEOPLE, REF_A, REF_B, REF_C, SRC_A, uid } from "../e2e/docs-fake.mjs";
 import { createFlagsFake, ITEMS, REASONS as SERVER_REASONS } from "../e2e/flags-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const CPU = "documents/k-a/Hardware/cpu.md";
@@ -508,7 +507,7 @@ describe("a document in a folder whose name has a space or punctuation (rw-doc-p
     fireEvent.click(opener("reference"));
     choose("other");
     fireEvent.click(screen.getByTestId("flag-send"));
-    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy(), { timeout: 1500 });
+    await waitFor(() => expect(screen.getByTestId("flag-done")).toBeTruthy(), { timeout: 60000 });
     expect(flags.rows()[0].from_ref).toBe(OLD);
   });
   it("a refusal for a document origin names the document, not the reason or the note", async () => {

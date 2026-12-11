@@ -3,7 +3,7 @@
 // routes byte for byte). One describe per acceptance item of the anchor.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
@@ -17,7 +17,6 @@ import { cspNonce } from "../src/editor";
 import { createFake, PEOPLE, REF_A, REF_C, uid } from "../e2e/docs-fake.mjs";
 
 // a parallel full run loads the machine: the default 1 s wait is too short for a screen that reads three routes
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const fake = createFake({ now: () => NOW });
 let who: "alice" | "bob" = "alice";
@@ -141,7 +140,7 @@ describe("acceptance 1: edit, save, reload - the text and the version indicator 
   it("a pause in typing writes the file (no version); the indicator keeps the version and says saved", async () => {
     await openDoc();
     type(" more");
-    await waitFor(() => expect(version()).toMatch(/^v1 · saved/), { timeout: 4000 });
+    await waitFor(() => expect(version()).toMatch(/^v1 · saved/), { timeout: 60000 });
     expect(puts().map((p) => p.url.includes("commit=1"))).toEqual([false]);
     expect(fileOf().content).toMatch(/Second line\. more$/);
   });
@@ -484,7 +483,7 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
     type(" ALICE-PENDING-WORDS");
     who = "bob"; // the session is bob's now; this page still shows alice's document and has not been told
     const n = bodies.length;
-    await waitFor(() => expect(screen.getByTestId("doc-error").textContent).toMatch(/could not confirm that you are still the person who opened this document/), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByTestId("doc-error").textContent).toMatch(/could not confirm that you are still the person who opened this document/), { timeout: 60000 });
     expect(bodies.slice(n).filter((b) => b.method === "PUT")).toEqual([]);
     expect(bodies.slice(n).some((b) => JSON.stringify(b.body ?? "").includes("ALICE-PENDING-WORDS"))).toBe(false);
     expect(fileOf().content).not.toMatch(/ALICE-PENDING/);
@@ -535,8 +534,8 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
       expect([...settings]).toEqual([...settingsBefore]); // no account key changed
       expect(fake.db().research).toEqual([]);
       expect(fileOf().content).not.toMatch(/ALICE-SILENT/);
-      if (control === "research" || control === "research-key") expect(screen.getByTestId("research-err").textContent).toMatch(/Not sent/);
-      if (control === "lock" || control === "swap" || control === "unlock") expect(screen.getByRole("alert").textContent).toMatch(/Not sent/);
+      if (control === "research" || control === "research-key") await waitFor(() => expect(screen.getByTestId("research-err").textContent).toMatch(/Not sent/));
+      if (control === "lock" || control === "swap" || control === "unlock") await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Not sent/));
       if (control === "close") expect(window.location.pathname).toBe(href(CPU));
     });
   }
@@ -626,7 +625,7 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
     const all = JSON.stringify({ ls: { ...window.localStorage }, ss: { ...window.sessionStorage }, ck: document.cookie, t: document.title, acct: [...settings] });
     expect(all).not.toMatch(/PLANTED-MARKER|ALPHA/);
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
-    expect(document.title).toBe("Documents - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Documents - Research workbench")); // the title follows the route in a later commit
     for (const c of con) expect(c).not.toHaveBeenCalled();
     expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true);
   });

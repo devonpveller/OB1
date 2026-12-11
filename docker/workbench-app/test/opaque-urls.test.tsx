@@ -8,7 +8,7 @@
 // The fake back end is e2e/docs-fake.mjs (the shared one): its ids are kept through every move, as the server's listing
 // row's is, and its resolve read answers the owner only.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -17,7 +17,6 @@ import { startResearchHref } from "../src/screens/research-start/start-data";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createFake as createIdeasFake } from "../e2e/ideas-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const fake = createFake({ now: () => NOW });
 // the Ideas screen's own back end (rwr-ideas); it also answers state / resolve for the documents of an idea

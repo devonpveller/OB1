@@ -103,7 +103,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull());
     expect(screen.queryByTestId("imp-form")).toBeNull();
     expect(stored).toEqual([0, 8 * MB, 16 * MB, 24 * MB]);
@@ -113,7 +113,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     await waitFor(() => expect(screen.getAllByTestId("imp-title").map((e) => e.textContent)).toEqual([MARK]));
     expect(screen.getByTestId("imp-row").textContent).toMatch(/Only you/);
     expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
-  }, 30000);
+  }, 300000);
 
   it("a file at or under 25 MB takes the single request: no upload session is made", async () => {
     await openForm();
@@ -125,7 +125,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     expect(requestLog().filter((r) => r.method === "PUT")).toHaveLength(0);
     expect(fake.uploads.size).toBe(0);
     expect(mine()).toHaveLength(1);
-  }, 30000);
+  }, 300000);
 
   it("a file over 500 MB is refused before a single byte is sent, and the label names the 500 MB limit", async () => {
     await openForm();
@@ -143,13 +143,13 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     expect(screen.getByTestId("imp-upload-title").textContent).toBe(MARK);
     expect(screen.getByTestId("imp-add-toggle")).toBeTruthy();
     release();
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull());
-  }, 30000);
+  }, 300000);
 });
 
 describe("resume after a dropped connection (acceptance 3)", () => {
@@ -158,17 +158,17 @@ describe("resume after a dropped connection (acceptance 3)", () => {
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Upload paused at 61%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Upload paused at 61%$/), { timeout: 60000 });
     expect(stored).toEqual([0, 8 * MB]);
     expect(mine()).toHaveLength(0);
     online = true; cutAfter = -1;
     fireEvent.click(screen.getByTestId("imp-upload-resume"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     // no piece the server already held was sent again
     expect(stored).toEqual([0, 8 * MB, 16 * MB, 24 * MB]);
     expect(fake.uploads.size).toBe(1);
     await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull());
-  }, 30000);
+  }, 300000);
 
   it("a second window sees the same upload paused and cannot start a duplicate; 'Resume with the file' finishes it as one job", async () => {
     const file = big(26);
@@ -192,10 +192,10 @@ describe("resume after a dropped connection (acceptance 3)", () => {
     expect(screen.getByTestId("add-problem").textContent).toMatch(/choose the same file/);
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     expect(stored).toEqual([8 * MB, 16 * MB, 24 * MB]);
     expect(fake.uploads.size).toBe(1);
-  }, 30000);
+  }, 300000);
 });
 
 describe("two identities (acceptance 4)", () => {
@@ -221,11 +221,11 @@ describe("two identities (acceptance 4)", () => {
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/already being uploaded/));
     expect(requestLog().every((r) => !r.url.includes(MARK) && !r.url.includes(encodeURIComponent(MARK)))).toBe(true);
     expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain(MARK);
-  }, 30000);
+  }, 300000);
 });
 
 describe("refusals show the server's text and leave nothing behind (acceptance 5)", () => {
-  const send = async (f: File) => { await openForm(); pick(f); fireEvent.click(screen.getByTestId("add-submit")); await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 15000 }); };
+  const send = async (f: File) => { await openForm(); pick(f); fireEvent.click(screen.getByTestId("add-submit")); await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 60000 }); };
   it("a quota refusal (over 1 GB of unfinished uploads): the server's words, no job, no Resume, only Dismiss", async () => {
     expect(start("u-alice", "older.pdf", 500 * MB).status).toBe(201);
     expect(start("u-alice", "oldest.pdf", 500 * MB).status).toBe(201);
@@ -237,21 +237,21 @@ describe("refusals show the server's text and leave nothing behind (acceptance 5
     expect(stored).toEqual([]);
     fireEvent.click(screen.getByTestId("imp-upload-dismiss"));
     expect(screen.queryByTestId("imp-upload")).toBeNull();
-  }, 30000);
+  }, 300000);
   it("a wrong sha256 or damaged piece (finish refused): its reason, no job, no Resume", async () => {
     corrupt = true;
     await send(big(26));
     expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/sha256 is .* a piece was not the file's/);
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(mine()).toHaveLength(0);
-  }, 30000);
+  }, 300000);
   it("an unsupported type is refused at its first piece: the server's reason, no job, nothing more sent", async () => {
     await send(big(26, "tool-disguised.pdf", "MZ-not-a-pdf"));
     expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/a file add is a PDF or a saved web page/);
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(mine("tool-disguised.pdf")).toHaveLength(0);
     expect(stored).toEqual([]);
-  }, 30000);
+  }, 300000);
 });
 
 describe("another window's running upload is not 'paused' and cannot be resumed or removed (attempt 1, Case 3a/3c; tester X9, T7, T8)", () => {
@@ -271,18 +271,18 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     fireEvent.change(within(w1).getByTestId("add-file"), { target: { files: [big(26)] } });
     gate("PUT " + UP + "/{id}/pieces@" + 8 * MB);
     fireEvent.click(within(w1).getByTestId("add-submit"));
-    await waitFor(() => expect(sent.some((x) => x.method === "PUT" && x.offset === 8 * MB)).toBe(true), { timeout: 15000 });
+    await waitFor(() => expect(sent.some((x) => x.method === "PUT" && x.offset === 8 * MB)).toBe(true), { timeout: 60000 });
     render(<Imports subject="u-alice" whoAnswered />, { container: w2 });
     await waitFor(() => expect(within(w2).getByTestId("imp-upload-other")).toBeTruthy());
     expect(within(w2).getByTestId("imp-upload-state").textContent).toBe("Uploading 30% in another window");
     expect(within(w2).queryByTestId("imp-upload-resume-file")).toBeNull();
     expect(within(w2).queryByTestId("imp-upload-remove")).toBeNull();
     release("PUT " + UP + "/{id}/pieces@" + 8 * MB);
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     await settle(200);
     expect(sent.filter((x) => x.method === "PUT").map((x) => x.offset! / MB)).toEqual([0, 8, 16, 24]);
     expect(within(w1).queryByText("Not uploaded")).toBeNull(); // the window that sent it is not told it failed
-  }, 40000);
+  }, 300000);
 
   it("a Resume that was offered while the session was quiet is refused when a piece arrives before it is sent (fresh read at the click)", async () => {
     const file = big(26);
@@ -299,7 +299,7 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/sent from another window right now/));
     expect(sent.filter((x) => x.method === "PUT")).toHaveLength(0);
-  }, 30000);
+  }, 300000);
 
   it("T8: Remove asks first; confirming removes a quiet upload; a running one is refused at the click", async () => {
     const a = start("u-alice", MARK, 26 * MB);
@@ -319,10 +319,10 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     expect(fake.uploads.size).toBe(1);
     expect(requestLog().filter((r) => r.method === "DELETE")).toHaveLength(0);
     age(a.body.id);
-    fireEvent.click(await screen.findByTestId("imp-upload-remove", {}, { timeout: 9000 })); // the next poll re-reads the list: quiet again
+    fireEvent.click(await screen.findByTestId("imp-upload-remove", {}, { timeout: 60000 })); // the next poll re-reads the list: quiet again
     fireEvent.click(screen.getByTestId("imp-upload-remove-yes"));
     await waitFor(() => expect(fake.uploads.size).toBe(0));
-  }, 30000);
+  }, 300000);
 });
 
 describe("a person switch starts nothing in the new person's name (attempt 1, Case 4; tester X1, X2)", () => {
@@ -350,7 +350,7 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     rerender(<Imports subject="u-bob" whoAnswered key="again" />);
     await settle(300);
     expect(document.documentElement.outerHTML).not.toContain(MARK);
-  }, 30000);
+  }, 300000);
 
   it("X10: the switch happens while the status read of the NEW session is on its way: nothing is sent as bob afterwards (the read-then-piece step)", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
@@ -358,7 +358,7 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     pick(big(26));
     gate("GET " + UP + "/{id}");
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(sent.some((x) => x.method === "GET" && /\/uploads\/[0-9a-f-]{36}$/.test(x.path))).toBe(true), { timeout: 15000 });
+    await waitFor(() => expect(sent.some((x) => x.method === "GET" && /\/uploads\/[0-9a-f-]{36}$/.test(x.path))).toBe(true), { timeout: 60000 });
     who = "bob";
     rerender(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
@@ -366,7 +366,7 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     await settle(500);
     const touches = sent.filter((x) => x.who === "u-bob" && x.path.startsWith(UP + "/")).map((x) => x.method + " " + x.path.replace(/[0-9a-f-]{36}/, "{id}") + (x.offset !== undefined ? "@" + x.offset / MB : ""));
     expect(touches).toEqual([]);
-  }, 30000);
+  }, 300000);
 
   it("X2: the switch happens while a piece is in flight: nothing more is sent, bob's page never shows her name, M7 (no abort on unmount) dies here", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
@@ -374,7 +374,7 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     pick(big(26));
     gate("PUT " + UP + "/{id}/pieces@" + 8 * MB);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(sent.some((x) => x.method === "PUT" && x.offset === 8 * MB)).toBe(true), { timeout: 15000 });
+    await waitFor(() => expect(sent.some((x) => x.method === "PUT" && x.offset === 8 * MB)).toBe(true), { timeout: 60000 });
     who = "bob";
     rerender(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
@@ -383,7 +383,7 @@ describe("a person switch starts nothing in the new person's name (attempt 1, Ca
     expect(sent.filter((x) => x.who === "u-bob" && x.path.startsWith(UP + "/"))).toEqual([]);
     expect(document.documentElement.outerHTML).not.toContain(MARK);
     expect([...fake.jobs.values()].filter((j) => j.owner === "u-bob" && j.filename === MARK)).toHaveLength(0);
-  }, 30000);
+  }, 300000);
 });
 
 describe("another window finishes the upload first (attempt 2, optional)", () => {
@@ -393,17 +393,17 @@ describe("another window finishes the upload first (attempt 2, optional)", () =>
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(stored).toEqual([0]), { timeout: 15000 }); // the first piece is in; the second is held
+    await waitFor(() => expect(stored).toEqual([0]), { timeout: 60000 }); // the first piece is in; the second is held
     const id = [...fake.uploads.keys()][0];
     for (const off of [8, 16, 24]) fake.handle({ who: "u-alice", method: "PUT", path: `${UP}/${id}/pieces`, query: { offset: String(off * MB) }, bytes: { length: Math.min(8 * MB, 26 * MB - off * MB), head: "x" } });
     const fin = fake.handle({ who: "u-alice", method: "POST", path: `${UP}/${id}/finish`, json: { path: "documents/k-a/alpha-plan.md" } })!;
     expect(fin.body, "finish").toMatchObject({ job_id: expect.any(String) });
     release();
-    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 15000 });
+    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
     expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
     expect(mine()).toHaveLength(1);
     expect(screen.queryByText(/Not uploaded/)).toBeNull();
-  }, 30000);
+  }, 300000);
 });
 
 describe("a lost answer to the start does not make a second session (attempt 1, Case 3b; tester X3)", () => {
@@ -412,13 +412,13 @@ describe("a lost answer to the start does not make a second session (attempt 1, 
     pick(big(26));
     dropStartAnswer = true;
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/paused/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/paused/), { timeout: 60000 });
     expect(fake.uploads.size).toBe(1); // the server made it, the screen never heard
     fireEvent.click(screen.getByTestId("imp-upload-resume"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     expect([...fake.uploads.values()].map((u) => u.state)).toEqual(["done"]);
     expect(sent.filter((x) => x.method === "POST" && x.path === UP)).toHaveLength(1);
-  }, 30000);
+  }, 300000);
 });
 
 describe("small defects (tester X4, X5)", () => {
@@ -434,7 +434,7 @@ describe("small defects (tester X4, X5)", () => {
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/same file/));
     expect(mine("unrelated-small.pdf")).toHaveLength(0);
     expect(requestLog().filter((r) => r.method === "POST")).toHaveLength(0);
-  }, 30000);
+  }, 300000);
 
   it("X5: after a refusal that ended the upload ('Not uploaded'), the same file can be added again once the cause is gone", async () => {
     const o1 = start("u-alice", "older.pdf", 500 * MB);
@@ -442,7 +442,7 @@ describe("small defects (tester X4, X5)", () => {
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 15000 });
+    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 60000 });
     fake.handle({ who: "u-alice", method: "DELETE", path: `${UP}/${o1.body.id}` }); // quota is freed
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
     await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
@@ -450,8 +450,8 @@ describe("small defects (tester X4, X5)", () => {
     fireEvent.click(screen.getByTestId("mode-file"));
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
-  }, 30000);
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
+  }, 300000);
 });
 
 describe("plain http: no crypto.subtle (the shipped LAN door), and a local failure is not a dropped connection", () => {
@@ -462,10 +462,10 @@ describe("plain http: no crypto.subtle (the shipped LAN door), and a local failu
     await openForm();
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 30000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     expect([...fake.uploads.values()][0].sha256).toBe(want);
     expect(stored).toEqual([0, 8 * MB, 16 * MB, 24 * MB]);
-  }, 60000);
+  }, 300000);
 
   it("a file that cannot be read is 'Not uploaded' with an honest reason and no Resume (never 'the connection dropped')", async () => {
     await openForm();
@@ -474,9 +474,9 @@ describe("plain http: no crypto.subtle (the shipped LAN door), and a local failu
     Object.defineProperty(f, "arrayBuffer", { value: () => Promise.reject(new Error("read error")) });
     pick(f);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 15000 });
+    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 60000 });
     expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/could not be read here, so it was not sent/);
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(fake.uploads.size).toBe(0);
-  }, 30000);
+  }, 300000);
 });

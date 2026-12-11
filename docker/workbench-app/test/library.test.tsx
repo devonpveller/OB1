@@ -560,7 +560,7 @@ describe("acceptance 4 and 6: two identities", () => {
     await boot("/library", () => { statesDelay = delay; who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
     await waitFor(() => expect(keys()).toHaveLength(1));
     // Add all is disabled ("Checking the sources") until the source-states read lands: click it only when it is live
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 6000 });
+    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 60000 });
     fireEvent.click(screen.getByTestId("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });

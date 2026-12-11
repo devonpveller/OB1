@@ -2,7 +2,7 @@
 // (e2e/docs-fake.mjs) and the gaps back end (e2e/gaps-fake.mjs), the same two the e2e stub runs; the gaps fake copies the
 // server's repo code (repo/gaps.ts) and the research-needs routes (repo/trust.ts). One describe per acceptance item of the anchor.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
@@ -13,7 +13,6 @@ import { resetState } from "../src/lib/state";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createGapsFake } from "../e2e/gaps-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => docs.db().docs.has(p), now: () => NOW });

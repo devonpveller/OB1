@@ -2,7 +2,7 @@
 // (e2e/versions-fake.mjs) and the changes LIST route (e2e/changes-fake.mjs, a copy of routes/documents_changes.ts GET /changes), the same three
 // the e2e stub runs. One describe per acceptance point of the anchor (anchors/rwr-history-changes.json).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/shell/Toast";
 import { HistoryTab } from "../src/screens/document-editor/HistoryTab";
@@ -13,7 +13,6 @@ import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createVersionsFake } from "../e2e/versions-fake.mjs";
 import { createChangesFake } from "../e2e/changes-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const vers = createVersionsFake({ docs, now: () => NOW });

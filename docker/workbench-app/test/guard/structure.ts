@@ -226,6 +226,13 @@ function factsOf(file: string, text: string): Facts {
   return facts;
 }
 
+// rw-gate-load-flakes: parses every file into the FACTS cache one macrotask at a time, so a starved machine keeps answering the test runner's
+// heartbeat while the parse runs (one 3 s synchronous parse becomes minutes of a blocked event loop under a CPU limit, and the runner then
+// reports a worker that did not answer). check() afterwards finds every file in the cache and returns the same result as without it.
+export async function warm(files: Files): Promise<void> {
+  for (const [file, text] of files) { await new Promise<void>((r) => setImmediate(r)); factsOf(file, text); }
+}
+
 export function check(files: Files, opts: { paths?: Paths; baseUrl?: string } = {}): string[] {
   const paths = opts.paths ?? {};
   const baseUrl = opts.baseUrl ?? "";

@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { YourData } from "../src/screens/your-data/YourData";
 import { fileUrl } from "../src/screens/your-data/your-data-data";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -11,7 +11,6 @@ import { resetState } from "../src/lib/state";
 import { PEOPLE } from "../e2e/docs-fake.mjs";
 import { createExportFake, NO_SUCH_EXPORT, zipOf } from "../e2e/export-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 type Person = "alice" | "bob";
 let who: Person = "alice";
 const fake = createExportFake();
@@ -84,9 +83,13 @@ describe("a notification and a download when it is ready; only the owner's", () 
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.getByTestId("yourdata-waiting")).toBeTruthy();
     expect((screen.getByTestId("yourdata-make-btn") as HTMLButtonElement).disabled).toBe(true); // one at a time
+    // the poll's setInterval is installed by a passive effect that can lag the row's render on a starved machine: flush it, or the 2.1 s below
+    // is advanced over a clock that has no timer yet and the page never asks again
+    await act(async () => {});
     act(() => fake.advance()); // running
     await act(async () => { vi.advanceTimersByTime(2100); });
     await waitFor(() => expect(rows()[0].getAttribute("data-state")).toBe("running"));
+    await act(async () => {});
     act(() => fake.advance()); // ready
     await act(async () => { vi.advanceTimersByTime(2100); });
     await waitFor(() => expect(rows()[0].getAttribute("data-state")).toBe("ready"));

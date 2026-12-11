@@ -1,6 +1,6 @@
 // rwr-doc-topics adversarial cases: the tester attempt-1 probes (P1-P10) adopted, plus the attempt-2 cases at the end. Same two fakes as test/topics.test.tsx.
 import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
 import { ToastProvider } from "../src/shell/Toast";
@@ -10,7 +10,6 @@ import { resetState } from "../src/lib/state";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createGapsFake } from "../e2e/gaps-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => docs.db().docs.has(p), now: () => NOW });

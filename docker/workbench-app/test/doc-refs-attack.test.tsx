@@ -4,15 +4,15 @@
 // one the e2e stub runs; it copies the workbench's pending-refs, references, candidates, diff-check and quality routes).
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { holdAutosave } from "./hold-autosave";
 import { uid } from "../e2e/docs-fake.mjs";
 import { CPU, createRefsFake, PEOPLE, REF_COOL, REF_POWER, REF_SOCKET, S_BARE, S_NEW, S_SOCKET } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
@@ -146,19 +146,22 @@ describe("ATTACK", () => {
     expect(screen.getByTestId(`cited-section-${REF_POWER}`).textContent).toMatch(/In: Power/);
   });
   it("A4b (D4) Re-pin on a citation deleted from the text while dirty sends no repin and makes no record", async () => {
-    await openRefs();
-    typeAt("The board fits it.", "x");
-    await wait(50);
-    act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
-    await wait(50);
-    const records = fake.state().records.size;
-    const btn = screen.queryByTestId(`repin-${REF_SOCKET}`);
-    if (btn) fireEvent.click(btn);
-    await wait(400);
-    expect(sent(/\/repin/).length).toBe(0);
-    expect(screen.queryByTestId(`repin-move-${REF_SOCKET}`)).toBeNull();
-    expect(fake.state().records.size).toBe(records);
-    if (btn) expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    const releaseAutosave = holdAutosave(); // the scenario is DIRTY text: the 1.5 s autosave must not land between the steps
+    try {
+      await openRefs();
+      typeAt("The board fits it.", "x");
+      await wait(50);
+      act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
+      await wait(50);
+      const records = fake.state().records.size;
+      const btn = screen.queryByTestId(`repin-${REF_SOCKET}`);
+      if (btn) fireEvent.click(btn);
+      await wait(400);
+      expect(sent(/\/repin/).length).toBe(0);
+      expect(screen.queryByTestId(`repin-move-${REF_SOCKET}`)).toBeNull();
+      expect(fake.state().records.size).toBe(records);
+      if (btn) expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    } finally { releaseAutosave(); }
   });
   it("D4 a pin view opened on a live citation, whose citation is then deleted from the text, moves nothing", async () => {
     await openRefs();

@@ -3,7 +3,7 @@
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
@@ -17,7 +17,6 @@ import {
   S_BARE, S_BRAVO, S_COOL, S_DRIFT, S_NEW, S_POWER, S_SOCKET,
 } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];

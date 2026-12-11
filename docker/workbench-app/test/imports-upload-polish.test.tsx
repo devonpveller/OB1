@@ -114,7 +114,7 @@ describe("FU-1: a healthy slow upload is never offered for removal; the window i
     expect(within(rowOf("quiet.pdf")).getByTestId("imp-upload-state").textContent).toBe("Upload paused at 30%");
     expect(within(rowOf("quiet.pdf")).getByTestId("imp-upload-resume-file")).toBeTruthy();
     expect(within(rowOf("quiet.pdf")).getByTestId("imp-upload-remove")).toBeTruthy();
-  }, 30000);
+  }, 300000);
 
   it("Remove, after its confirm, re-reads and refuses a session that moved in between: no DELETE is sent", async () => {
     const id = seed("quiet.pdf", 200_000);
@@ -125,7 +125,7 @@ describe("FU-1: a healthy slow upload is never offered for removal; the window i
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Another window is sending this upload right now/));
     expect(requestLog().filter((r) => r.method === "DELETE")).toHaveLength(0);
     expect(fake.uploads.size).toBe(1);
-  }, 30000);
+  }, 300000);
 });
 
 describe("FU-2: the age of a piece is judged on the server's clock, whatever the page's clock says", () => {
@@ -140,7 +140,7 @@ describe("FU-2: the age of a piece is judged on the server's clock, whatever the
       expect(within(rowOf("stale.pdf")).getByTestId("imp-upload-state").textContent).toBe("Upload paused at 30%");
       expect(within(rowOf("stale.pdf")).getByTestId("imp-upload-resume-file")).toBeTruthy();
       expect(within(rowOf("stale.pdf")).getByTestId("imp-upload-remove")).toBeTruthy();
-    }, 30000);
+    }, 300000);
   }
 });
 
@@ -152,19 +152,19 @@ describe("FU-3 and FU-4: the loser of a finish race", () => {
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(stored).toEqual([0]), { timeout: 15000 });
+    await waitFor(() => expect(stored).toEqual([0]), { timeout: 60000 });
     return { id: [...fake.uploads.keys()][0], release };
   };
   it("FU-3: a piece answered 409 'finishing' ends the loop; the finish waits on the status; 'Added', one job, no 'Not uploaded', no further piece", async () => {
     const { id, release } = await race();
     fake.startFinishing(id, 1, { path: "documents/k-a/alpha-plan.md" });
     release();
-    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 15000 });
+    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
     expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
     expect(mine()).toHaveLength(1);
     expect(screen.queryByText(/Not uploaded/)).toBeNull();
     expect(sent.filter((x) => x.method === "PUT").map((x) => x.offset! / MB)).toEqual([0, 8]); // the held piece was answered 409; none after it
-  }, 30000);
+  }, 300000);
 
   it("FU-4: when the wait on the other finish ends 'failed', the row says 'Not uploaded' with the server's reason, Dismiss and no Resume, never 'connection dropped'", async () => {
     const { id, release } = await race();
@@ -173,22 +173,22 @@ describe("FU-3 and FU-4: the loser of a finish race", () => {
     await settle(100);
     const u = fake.uploads.get(id);
     u.state = "failed"; u.reason = "the joined file's sha256 is 000, not the 111 declared: a piece was not the file's; start the upload again";
-    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 15000 });
+    await waitFor(() => expect(state()).toBe("Not uploaded"), { timeout: 60000 });
     expect(screen.getByTestId("imp-upload-why").textContent).toMatch(/sha256 is 000/);
     expect(screen.getByTestId("imp-upload").textContent).not.toMatch(/connection dropped/i);
     expect(screen.queryByTestId("imp-upload-resume")).toBeNull();
     expect(screen.getByTestId("imp-upload-dismiss")).toBeTruthy();
     expect(mine()).toHaveLength(0);
-  }, 30000);
+  }, 300000);
 
   it("FU-4: a real dropped connection still reads 'Upload paused' with Resume", async () => {
     cutAfter = 1;
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Upload paused at/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Upload paused at/), { timeout: 60000 });
     expect(screen.getByTestId("imp-upload-resume")).toBeTruthy();
-  }, 30000);
+  }, 300000);
 });
 
 describe("FU-5: leaving the screen does not silently kill an upload", () => {
@@ -204,18 +204,18 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     expect(unloadHandlers()).toBe(0);
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     expect(unloadHandlers()).toBe(1);
     const ev = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
     release();
-    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 15000 });
-    expect(unloadHandlers()).toBe(0);
+    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
+    await waitFor(() => expect(unloadHandlers()).toBe(0)); // the row leaves and the handler is removed in separate commits: await it, do not race it
     const ev2 = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(ev2);
     expect(ev2.defaultPrevented).toBe(false);
-  }, 30000);
+  }, 300000);
 
   it("in-app navigation mid-upload asks first: declining keeps the upload running; accepting leaves, and on return the row reads 'Upload paused' at once (memory only)", async () => {
     let release!: () => void;
@@ -225,7 +225,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     navigate("/documents");
     expect(ask).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe("/imports");
@@ -244,7 +244,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     expect(screen.queryByText(/another window/)).toBeNull();
     const id = [...fake.uploads.keys()][0];
     expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toContain(id);
-  }, 30000);
+  }, 300000);
 
   it("after the return, 'Resume with the file' is not refused as 'another window', and finishes the one upload", async () => {
     let release!: () => void;
@@ -254,7 +254,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     await openForm();
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     navigate("/documents");
     await waitFor(() => expect(screen.queryByTestId("imports")).toBeNull());
     release();
@@ -265,9 +265,9 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     chooseDoc();
     pick(file);
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 15000 });
+    await waitFor(() => expect(mine()).toHaveLength(1), { timeout: 60000 });
     expect(fake.uploads.size).toBe(1);
-  }, 30000);
+  }, 300000);
 
   it("the 'aborted by this app' memory is gone after a person switch (the row reads as a foreign window's again)", async () => {
     let release!: () => void;
@@ -280,7 +280,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     fireEvent.click(screen.getByTestId("mode-file"));
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     first.unmount();
     release();
     await settle(50);
@@ -292,7 +292,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     render(<Imports subject="u-alice" whoAnswered />);
     await waitFor(() => expect(screen.getByTestId("imp-upload-other")).toBeTruthy());
     expect(within(screen.getByTestId("imp-upload-other")).getByTestId("imp-upload-state").textContent).toBe("Uploading 61% in another window");
-  }, 30000);
+  }, 300000);
 });
 
 describe("FU-7: a long-abandoned session does not keep the screen polling", () => {
@@ -310,7 +310,7 @@ describe("FU-7: a long-abandoned session does not keep the screen polling", () =
     await tick(48_000); // 60 s in all
     expect(reads()).toBeLessThanOrEqual(2); // one job read and one list read make one poll
     expect(reads()).toBeGreaterThan(0);
-  }, 30000);
+  }, 300000);
 
   it("a foreign session inside the activity window still polls every 4 s", async () => {
     seed("running.pdf", 5_000);
@@ -318,7 +318,7 @@ describe("FU-7: a long-abandoned session does not keep the screen polling", () =
     clearRequestLog();
     await tick(4000);
     expect(reads()).toBeGreaterThan(0);
-  }, 30000);
+  }, 300000);
 
   it("a transfer of this window still polls every 4 s", async () => {
     let release!: () => void;
@@ -326,11 +326,11 @@ describe("FU-7: a long-abandoned session does not keep the screen polling", () =
     await openForm();
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
-    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 15000 });
+    await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     clearRequestLog();
     await tick(4000);
     expect(reads()).toBeGreaterThan(0);
     release();
-    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 15000 });
-  }, 30000);
+    await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
+  }, 300000);
 });

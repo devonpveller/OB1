@@ -342,19 +342,19 @@ describe("the Start research dialog uses your defaults", () => {
   it("asks first when the depth may read more pages than your limit: the note names both numbers and Start becomes Start anyway", async () => {
     await openStart({ "research.ask_over_fetch": 20 });
     fireEvent.change(screen.getByTestId("start-question"), { target: { value: "what is x" } });
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 3000 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
     const ask = await screen.findByTestId("ask-first");
     expect(ask.textContent).toMatch(/up to 40 pages, more than the 20 you asked to be asked about/);
     expect(screen.getByTestId("start-go").textContent).toBe("Start anyway");
     fireEvent.click(screen.getByTestId("depth-quick")); // 12 pages: under the limit
-    await waitFor(() => expect(screen.queryByTestId("ask-first")).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByTestId("ask-first")).toBeNull(), { timeout: 60000 });
     expect(screen.getByTestId("start-go").textContent).toBe("Start");
   });
 
   it("does not ask with no limit set", async () => {
     await openStart({});
     fireEvent.change(screen.getByTestId("start-question"), { target: { value: "what is x" } });
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 3000 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 60000 });
     expect(screen.queryByTestId("ask-first")).toBeNull();
     expect(screen.getByTestId("start-go").textContent).toBe("Start");
   });

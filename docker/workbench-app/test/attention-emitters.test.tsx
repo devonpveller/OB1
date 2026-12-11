@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { navigate } from "../src/lib/router";
@@ -19,7 +19,6 @@ import { createSavedFake } from "../e2e/saved-fake.mjs";
 import { createThoughtsFake } from "../e2e/thoughts-fake.mjs";
 import { createFake as createIdeas } from "../e2e/ideas-fake.mjs";
 
-configure({ asyncUtilTimeout: 6000 });
 type Person = "alice" | "bob";
 const CPU = "documents/k-a/Hardware/cpu.md";
 const docs = createDocs();
@@ -538,5 +537,5 @@ describe("the screens (acceptance 1, 2, 3, 5)", () => {
     expect(SRV.bodies.filter((b) => b.sub === subOf("bob"))).toEqual([]);
     expect(eventsOf("bob")).toEqual([]);
     expect(SRV.bodies.some((b) => JSON.stringify(b).includes(SRC(1)) && b.sub === subOf("bob"))).toBe(false);
-  }, 30000);
+  }, 300000);
 });

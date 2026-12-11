@@ -2,7 +2,7 @@
 // F1 (the insert is checked; a throw never leaves the buttons disabled), F2 (M41: a copy of the token inside a protected passage), F3 (no listener
 // left behind), F4 (changed or removed), F6 (Move the pin replaces every copy).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -10,7 +10,6 @@ import { resetState } from "../src/lib/state";
 import { uid } from "../e2e/docs-fake.mjs";
 import { C_POWER, CPU, createRefsFake, PEOPLE, REF_SOCKET, S_BARE, S_NEW } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
