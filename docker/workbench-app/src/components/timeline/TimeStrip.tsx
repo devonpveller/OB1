@@ -23,11 +23,12 @@ export type StripProps = {
   range: Range | null;
   onRange: (r: Range | null) => void;
   hiddenCount: number; // items the range hides in the list below (0 when the tab has no list to hide from)
+  ranked?: string; // Insights (rwr-ins-ui-a): what the interests are ranked for, said in the strip as "Ranked for 3-9 Dec"
 };
 
 type Drag = { mode: "new" | "left" | "right" | "move"; anchor: number; start: Range | null; startBucket: number; moved: boolean };
 
-export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCount }: StripProps) {
+export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCount, ranked }: StripProps) {
   const { remembered, set } = store;
   const today = todayNum();
   const axis = axisOf(remembered.span, today);
@@ -128,6 +129,7 @@ export function TimeStrip({ meaning, verb, feed, store, range, onRange, hiddenCo
       <div className="tl-what">
         <strong data-testid="tl-meaning" title="The span you choose is saved to your account on the server, not in the browser.">{meaning}</strong>
         <span className="meta" data-testid="tl-count">{countLine}</span>
+        {ranked && <span className="meta tl-ranked" data-testid="tl-ranked">{ranked}</span>}
       </div>
 
       <div className="tl-mid">

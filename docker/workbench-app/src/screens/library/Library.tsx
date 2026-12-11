@@ -25,7 +25,7 @@ import { PrivateTab } from "./PrivateTab";
 import { TimeStrip } from "../../components/timeline/TimeStrip";
 import { useRememberedSpan } from "../../lib/timeline-span";
 import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
-import { axisOf, dayOfInstant, inRange, todayNum, type Range } from "../../lib/timeline";
+import { axisOf, dayOfInstant, inRange, rangeLabel, todayNum, type Range } from "../../lib/timeline";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
 import {
@@ -308,7 +308,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
 
       {/* ── the time strip: above every list of the four tabs (R1), under the tabs ── */}
       {showStrip && (
-        <TimeStrip meaning={TIME_MEANING[tab.id].meaning} verb={TIME_MEANING[tab.id].verb} feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime} />
+        <TimeStrip meaning={TIME_MEANING[tab.id].meaning} verb={TIME_MEANING[tab.id].verb} feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime}
+          ranked={tab.id === "insights" ? (range ? `Ranked for ${rangeLabel(range)}` : "Ranked for the whole span shown") : undefined} />
       )}
 
       {/* ── Recently viewed: on every tab ── */}

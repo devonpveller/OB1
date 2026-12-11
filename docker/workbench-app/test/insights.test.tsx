@@ -288,6 +288,7 @@ describe("in the Library", () => {
     const strip = screen.getByTestId("timeline");
     expect(strip.compareDocumentPosition(screen.getByTestId("ins")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(asked("/insights/days").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("tl-ranked").textContent).toMatch(/^Ranked for the whole span shown$/); // the strip says what the list is ranked for
     act(() => undefined);
   });
 });
