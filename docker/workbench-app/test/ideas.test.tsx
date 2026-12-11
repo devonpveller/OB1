@@ -137,7 +137,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     expect(runBefore).toEqual([[1, "job-old"], [2, null]]);
     fireEvent.click(screen.getByTestId("act-revise"));
     const ta = screen.getByTestId("revise-text") as HTMLTextAreaElement;
-    expect(document.activeElement).toBe(ta);
+    await waitFor(() => expect(document.activeElement).toBe(ta)); // focus is moved by an effect, a commit after the box appears
     expect(ta.value).toContain("narrowed to boards");
     fireEvent.change(ta, { target: { value: `${MARK_A} third wording: also check the cooler` } });
     fireEvent.click(screen.getByTestId("revise-save"));
@@ -153,7 +153,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     expect(shown[2].textContent).toMatch(/Research started from this wording: Which LGA2066/);
     expect(screen.getByTestId("toasts").textContent).toMatch(/Saved as revision 3/);
     expect(screen.queryByTestId("revise-form")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByTestId("act-revise"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("act-revise")));
     // the boundary forms a run for revision 3 later: it joins revision 3 only
     act(() => { fake.hook("form-run", { id: ids.cpu, query: "the new question" }); });
     expect(fake.ideas.get(ids.cpu).revisions.map((r: any) => !!r.research_job_id)).toEqual([true, false, true]);
@@ -436,7 +436,7 @@ describe("the owner's review, as the server answers it (F5)", () => {
     await pick("Move the wiki to the cluster"); await pick("Plan the CPU upgrade");
     fireEvent.click(await screen.findByTestId("review-approve"));
     expect((await screen.findByTestId("idea-error")).textContent).toMatch(/research service, which is not set up here\. Run it privately instead/);
-    expect(screen.getByTestId("review-private")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("review-private")).toBeTruthy());
     fake.hook("configure-research", { on: true });
     fireEvent.click(screen.getByTestId("review-approve"));
     await waitFor(() => expect(screen.getByTestId("research-state").getAttribute("data-state")).toBe("queued"));

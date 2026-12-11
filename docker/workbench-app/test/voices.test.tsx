@@ -209,7 +209,7 @@ describe("when the voices list did not load", () => {
     fireEvent.click(screen.getByTestId("typed-ok"));
     await waitFor(() => expect(writes()).toContain(`DELETE /presenters/${ids.alex}`));
     await waitFor(() => expect((screen.getByTestId("delete") as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByTestId("editor-name").textContent).toBe("Alex"); // the old rows are still on screen
+    await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Alex")); // the old rows are still on screen
     fireEvent.click(screen.getByTestId("delete")); // confirming = Alex
     h.release();
     await waitFor(() => expect(screen.getByTestId("editor-name").textContent).toBe("Morgan"));
@@ -330,7 +330,7 @@ describe("a presenter: the fields, the stored-or-not-shown rule", () => {
     type("Tone", "unsent tone");
     fireEvent.click(screen.getByTestId("last-episode-clear"));
     await waitFor(() => expect(screen.queryByTestId("last-episode-text")).toBeNull());
-    expect(screen.getByTestId("last-episode-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("last-episode-empty")).toBeTruthy());
     expect(writes()).toEqual([`PATCH /presenters/${ids.morgan}`]);
     expect(fake.t.presenters.get(ids.morgan).last_episode_notes).toBeNull();
     expect((screen.getByLabelText("Tone") as HTMLInputElement).value).toBe("unsent tone");

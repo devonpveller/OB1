@@ -120,7 +120,7 @@ describe("every document link builder, walked as alice", () => {
     // Lock: the Locked slot is the id too
     fireEvent.click(screen.getByTestId("doc-lock"));
     await waitFor(() => expect(screen.getByTestId("doc-lock").textContent).toBe("Unlock"));
-    expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU)));
     none();
     // Close goes back to the list; Open (the button) opens another document at its id
     fireEvent.click(screen.getByTestId("doc-close"));
@@ -146,7 +146,7 @@ describe("every document link builder, walked as alice", () => {
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(2));
-    expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(GATEWAY)); // the path moved under .archive; the id did not
+    await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(GATEWAY))); // the path moved under .archive; the id did not
     fireEvent.click(screen.getByTestId("doc-slot"));
     await waitFor(() => expect(screen.getByTestId("document").dataset.docState).toBe("archived"));
     expect(window.location.pathname).toBe(H(GATEWAY));
@@ -192,7 +192,7 @@ describe("every document link builder, walked as alice", () => {
     window.history.pushState({}, "", href);
     render(<App />);
     const bar = await screen.findByTestId("for-document");
-    expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA Upgrading the CPU");
+    await waitFor(() => expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA Upgrading the CPU"));
     expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe(H(CPU));
     none();
     // choosing a document in the dialog: the way back is that document's id as well

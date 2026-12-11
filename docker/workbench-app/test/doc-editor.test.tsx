@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
+import { holdAutosave } from "./hold-autosave";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
 import { ToastProvider } from "../src/shell/Toast";
@@ -239,7 +240,7 @@ describe("acceptance 3: a citation chip opens the cited section of the pinned re
     fireEvent.mouseDown(chip);
     const drawer = await screen.findByTestId("source-drawer");
     await waitFor(() => expect(within(drawer).getByTestId("drawer-body")).toBeTruthy());
-    expect(within(drawer).getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Socket guide");
+    await waitFor(() => expect(within(drawer).getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Socket guide"));
     expect(within(drawer).getByTestId("drawer-pin").textContent).toMatch(/Cited as \[1\] · Pinned at revision 2\. A newer revision \(3\) exists; this document still cites revision 2\./);
     expect(within(drawer).getByTestId("drawer-quote").textContent).toBe("the LGA2066 socket takes a 165 W part");
     const passage = within(drawer).getByTestId("drawer-passage");
@@ -270,7 +271,7 @@ A held cite [@ref:${REF_C}] here.`;
     await openDoc();
     fireEvent.mouseDown(screen.getByTestId("doc-editor").querySelector("button.ws-chip")!);
     await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy());
-    expect(screen.getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Held notes");
+    await waitFor(() => expect(screen.getByTestId("drawer-title").textContent).toBe("SRC-ALPHA Held notes"));
     expect(screen.getByTestId("drawer-quote").textContent).toBe("held words only the refinery has");
     expect(screen.getByTestId("drawer-passage").textContent).toMatch(/Held chunk zero/);
   });
@@ -359,14 +360,14 @@ describe("the In this doc tab strip", () => {
     expect(tabs.filter((t) => t.tabIndex === 0).length).toBe(1);
     tabs[0].focus();
     fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
-    expect(document.activeElement).toBe(tabs[1]);
+    await waitFor(() => expect(document.activeElement).toBe(tabs[1]));
     expect(tabs[1].getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(tabs[1], { key: "End" });
-    expect(document.activeElement).toBe(tabs[6]);
+    await waitFor(() => expect(document.activeElement).toBe(tabs[6]));
     fireEvent.keyDown(tabs[6], { key: "ArrowRight" });
-    expect(document.activeElement).toBe(tabs[0]);
+    await waitFor(() => expect(document.activeElement).toBe(tabs[0]));
     fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(tabs[6]);
+    await waitFor(() => expect(document.activeElement).toBe(tabs[6]));
   });
 });
 
@@ -379,7 +380,7 @@ describe("keyboard: the text box is not a keyboard trap", () => {
     expect(text()).toBe(before);
     view().contentDOM.focus();
     fireEvent.keyDown(view().contentDOM, { key: "Escape" });
-    expect(document.activeElement).toBe(screen.getByTestId("doc-save"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("doc-save")));
     expect(screen.getByTestId("doc-keys").textContent).toMatch(/Tab or Esc leaves the text box/);
   });
 });
@@ -528,15 +529,19 @@ describe("acceptance 7: two identities - bob never sees alice's text, titles, lo
   };
   for (const control of ["save", "research", "research-key", "lock", "swap", "unlock", "undo", "close", "autosave"]) {
     it(`silent change of person, then ${control}: nothing is written, nothing of alice leaves, and the screen says so`, async () => {
-      const { n, settingsBefore } = await silent(control);
-      expect(writesAfter(n)).toEqual([]);
-      expect(noAlice(n)).toBe(true);
-      expect([...settings]).toEqual([...settingsBefore]); // no account key changed
-      expect(fake.db().research).toEqual([]);
-      expect(fileOf().content).not.toMatch(/ALICE-SILENT/);
-      if (control === "research" || control === "research-key") await waitFor(() => expect(screen.getByTestId("research-err").textContent).toMatch(/Not sent/));
-      if (control === "lock" || control === "swap" || control === "unlock") await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Not sent/));
-      if (control === "close") expect(window.location.pathname).toBe(href(CPU));
+      // the autosave pause (1.5 s of real time) must not decide which check meets the changed person first; only the 'autosave' case wants it to run
+      const releaseAutosave = control === "autosave" ? () => {} : holdAutosave();
+      try {
+        const { n, settingsBefore } = await silent(control);
+        expect(writesAfter(n)).toEqual([]);
+        expect(noAlice(n)).toBe(true);
+        expect([...settings]).toEqual([...settingsBefore]); // no account key changed
+        expect(fake.db().research).toEqual([]);
+        expect(fileOf().content).not.toMatch(/ALICE-SILENT/);
+        if (control === "research" || control === "research-key") await waitFor(() => expect(screen.getByTestId("research-err").textContent).toMatch(/Not sent/));
+        if (control === "lock" || control === "swap" || control === "unlock") await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Not sent/));
+        if (control === "close") expect(window.location.pathname).toBe(href(CPU));
+      } finally { releaseAutosave(); }
     });
   }
   it("F7: Unlock's Undo after a silent change of person says it sent nothing (a toast, which outlives the screen)", async () => {

@@ -24,6 +24,8 @@ const DB = {
   bob: { docs: [{ id: "c0000000-0000-4000-8000-000000000005", title: "BRAVO plan", path: "documents/bob/bravo.md", text: `---\ntitle: "BRAVO plan"\n---\nplan` }] },
 } as const;
 
+// fixed edit times: "newest first" was decided by which of two `new Date()` calls, a millisecond apart, came later (flipped under load)
+const UPDATED: Record<string, string> = { "c0000000-0000-4000-8000-000000000001": "2026-01-03T00:00:00.000Z", "c0000000-0000-4000-8000-000000000002": "2026-01-02T00:00:00.000Z" };
 let who: Id = "alice";
 let previews: any[] = [];
 let starts: any[] = [];
@@ -45,7 +47,7 @@ function stub() {
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: "u-" + who, actor_sub: "u-" + who, name: who });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [] });
-    if (path === "/workbench/contract/documents") return j({ documents: mine.map((d) => ({ id: d.id, title: d.title, path: d.path, updated: new Date().toISOString(), outbound_links: [] })) });
+    if (path === "/workbench/contract/documents") return j({ documents: mine.map((d) => ({ id: d.id, title: d.title, path: d.path, updated: UPDATED[d.id] ?? "2026-01-01T00:00:00.000Z", outbound_links: [] })) });
     if (path === "/workbench/documents/state") {
       const p = url.searchParams.get("path") ?? "";
       const d = mine.find((x) => x.path === p);
@@ -108,12 +110,12 @@ describe("prefill and the amber bar (acceptance 1)", () => {
   it("from a document the dialog is prefilled with it and carries the For document bar", async () => {
     await openAt(startResearchHref(NEW));
     const bar = await screen.findByTestId("for-document");
-    expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA newest draft");
+    await waitFor(() => expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA newest draft"));
     expect(bar.textContent).toMatch(/For document/);
     expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe("/documents/d/" + NEW);
     expect(screen.getByTestId("attach-doc").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("attach-none").getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).toBe(screen.getByTestId("start-question"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("start-question")));
   });
   it("without a document there is no bar and the attach is Nothing", async () => {
     await openAt();
@@ -272,7 +274,7 @@ describe("two identities (acceptance 5)", () => {
     who = "bob";
     rerender(tree("u-bob"));
     await screen.findByTestId("start-dialog");
-    expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe(""));
     expect(screen.queryByTestId("leaves-question")).toBeNull();
     await waitFor(() => expect(screen.queryByTestId("doc-checking")).toBeNull());
     expect(document.body.textContent).not.toMatch(/ALPHA|secret/i);

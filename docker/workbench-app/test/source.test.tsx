@@ -221,7 +221,7 @@ describe("cite exactly the part you mean", () => {
     sel.setBaseAndExtent(node, at, node, at + WORDS.length);
     act(() => { document.dispatchEvent(new Event("selectionchange")); });
     const bar = await screen.findByTestId("sel-cite");
-    expect(within(bar).getByTestId("sel-words").textContent).toBe(WORDS);
+    await waitFor(() => expect(within(bar).getByTestId("sel-words").textContent).toBe(WORDS));
     await waitFor(() => expect(within(bar).getByTestId("sel-cite-go")).toBeTruthy());
     fireEvent.click(within(bar).getByTestId("sel-cite-go"));
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
@@ -265,6 +265,8 @@ describe("cite exactly the part you mean", () => {
     fireEvent.click(within(rows[3]).getByTestId("cite-section")); // the SECOND Notes
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
     expect(lib.pendingRows()[0]).toMatchObject({ section: "Notes", quote: "Second notes sentence." });
+    // the button is off while the first cite is being added (`adding`), which clears a commit after the server has the row: wait for it
+    await waitFor(() => expect((within(rows[5]).getByTestId("cite-section") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(rows[5]).getByTestId("cite-section")); // Gasket, after Gasket removal
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(2));
     expect(lib.pendingRows()[1]).toMatchObject({ section: "Gasket", quote: "Seat the gasket dry." });

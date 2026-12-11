@@ -102,11 +102,11 @@ describe("acceptance 1: opens from every screen and closes back to the same plac
       theme.focus();
       ctrlK();
       expect(dialog().getAttribute("aria-modal")).toBe("true");
-      expect(document.activeElement).toBe(input());
+      await waitFor(() => expect(document.activeElement).toBe(input()));
       main.scrollTop = 0; // whatever happened behind it while it was open
       fireEvent.keyDown(document.body, { key: "Escape" });
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(document.activeElement).toBe(theme);
+      await waitFor(() => expect(document.activeElement).toBe(theme));
       expect(main.scrollTop).toBe(137);
     });
   }
@@ -120,7 +120,7 @@ describe("acceptance 1: opens from every screen and closes back to the same plac
     fireEvent.click(screen.getByTestId("search-close"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(main.scrollTop).toBe(55);
-    expect(document.activeElement).toBe(screen.getByTestId("search-box"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("search-box")));
     fireEvent.click(screen.getByTestId("search-box"));
     fireEvent.mouseDown(screen.getByTestId("search-overlay-back"));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -352,7 +352,7 @@ describe("tick several: Add all to references, Save for reading", () => {
     fireEvent.click(row(keys()[0]));
     fireEvent.click(screen.getByTestId("picker-ok"));
     await waitFor(() => expect(screen.getByTestId("search-said").textContent).toMatch(/No document is locked/));
-    expect(screen.getByTestId("search-nodoc")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("search-nodoc")).toBeTruthy());
     expect(seen.filter((r) => r.method === "POST")).toHaveLength(0);
   });
   it("Save for reading saves the ticked sources to the person's own reading list, and nobody else's", async () => {

@@ -242,7 +242,7 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA and what about heat?" } });
     fireEvent.click(screen.getByTestId("steer-send"));
     await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 60000 });
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Follow-up added/);
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Follow-up added/));
   });
   it("a finished run offers neither Steer nor Stop; Send stays off until there are words", async () => {
     await openAt("/research?run=" + RUN);
@@ -325,7 +325,7 @@ describe("open the report as a document (acceptance 5)", () => {
   it("a run with no report yet has the button off", async () => {
     await openAt("/research?run=" + LIVE);
     await screen.findByTestId("run");
-    expect((screen.getByTestId("act-report") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("act-report") as HTMLButtonElement).disabled).toBe(true));
   });
 });
 
@@ -338,7 +338,7 @@ describe("two identities (acceptance 4)", () => {
     expect(screen.getByTestId("count-n-running").textContent).toBe("0");
     for (const g of ["document", "topic", "date"]) { fireEvent.click(screen.getByTestId("by-" + g)); expect(screen.getByTestId("research").textContent).not.toMatch(/ALPHA|sensors|u-alice/); }
     expect(document.body.textContent).not.toMatch(/ALPHA|alpha sensors/);
-    expect(requestLog().some((r) => r.url.includes(RUN) || r.url.includes(LIVE))).toBe(false);
+    expect(requestLog().filter((r) => r.url.includes(RUN) || r.url.includes(LIVE)).map((r) => r.method + " " + r.url)).toEqual([]); // same assertion (no request names either run); a failure now says which
   });
   it("opening another person's run by its id is the same one sentence as a missing run, with no ALPHA text", async () => {
     who = "bob";

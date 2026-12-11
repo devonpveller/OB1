@@ -106,7 +106,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     expect(screen.getByTestId("rev-blockers").textContent).toMatch(/3 parts are undecided and have no comment/);
     fireEvent.click(screen.getByTestId("rev-accept-0"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/2 parts are undecided and have no comment/));
-    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true));
     fireEvent.click(screen.getByTestId("rev-reject-1"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/1 part is undecided and has no comment/));
     // a comment alone counts as dealt with
@@ -114,7 +114,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "ask me again later" } });
     fireEvent.click(screen.getByTestId("rev-comment-save"));
     await waitFor(() => expect(screen.queryByTestId("rev-blockers")).toBeNull());
-    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(false));
     expect(screen.getByTestId("rev-summary").textContent).toMatch(/1 accepted, 1 rejected, 1 undecided \(1 of them with a comment\)/);
     expect(posts(/\/merge$/).length).toBe(0);
   });
@@ -124,7 +124,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     await ready();
     fireEvent.click(screen.getByTestId("rev-reject-all"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/no part is accepted/));
-    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByTestId("rev-discard")).toBeTruthy();
   });
   it("Accept all and Reject all touch only the parts not decided yet", async () => {
@@ -146,7 +146,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     await ready();
     fireEvent.click(screen.getByTestId("rev-accept-0"));
     await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
-    expect(screen.getByTestId("rev-accept-0").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("rev-accept-0").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByTestId("rev-accept-0"));
     await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("undecided"));
   });
@@ -159,7 +159,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     expect(within(part(0)).getByTestId("rev-nofit")).toBeTruthy();
     fireEvent.click(screen.getByTestId("rev-accept-all"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/1 accepted part no longer fits/));
-    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByTestId("rev-merge").textContent).toBe("Merge as v4");
   });
 });
@@ -222,7 +222,7 @@ describe("acceptance 3: a part sent back is recorded for its origin", () => {
       fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "keep this line, say why instead" } });
       fireEvent.click(screen.getByTestId("rev-comment-send"));
       await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
-      expect(within(part(1)).getByTestId("rev-comment").textContent).toMatch(words);
+      await waitFor(() => expect(within(part(1)).getByTestId("rev-comment").textContent).toMatch(words));
       expect(within(part(1)).getByTestId("rev-comment").textContent).toContain("keep this line, say why instead");
       const body = posts(/decide$/).at(-1)!.body;
       expect(body).toMatchObject({ decision: "sent_back", comment: "keep this line, say why instead" });
@@ -314,7 +314,7 @@ describe("the list", () => {
     chg.handle("alice", "POST", `/workbench/documents/changes/${m.id}/discard`);
     renderReview();
     await waitFor(() => expect(screen.getByTestId("rev-list")).toBeTruthy());
-    expect(screen.getByTestId("rev-open-count").textContent).toMatch(/1 proposed change$/);
+    await waitFor(() => expect(screen.getByTestId("rev-open-count").textContent).toMatch(/1 proposed change$/));
     expect(screen.getByTestId("rev-row-" + a.id).textContent).toMatch(/ALPHA open one/);
     expect(screen.getByTestId("rev-row-" + a.id).textContent).toMatch(/3 parts: 3 undecided/);
     expect(screen.getByTestId("rev-open-" + a.id).getAttribute("href")).toBe(`/documents/d/${ref}/review/${a.id}`);
@@ -351,7 +351,7 @@ describe("compare two versions", () => {
     expect((screen.getByTestId("rev-cmp-to-2") as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByTestId("rev-cmp-run"));
     await waitFor(() => expect(screen.getByTestId("rev-cmp-diff")).toBeTruthy());
-    expect(screen.getByTestId("rev-cmp-counts").textContent).toMatch(/From v1 to v2/);
+    await waitFor(() => expect(screen.getByTestId("rev-cmp-counts").textContent).toMatch(/From v1 to v2/));
     expect(bodies.filter((b) => b.method !== "GET").length).toBe(0);
     fireEvent.click(screen.getByTestId("rev-cmp-to-1"));
     expect(screen.queryByTestId("rev-cmp-diff")).toBeNull(); // the old answer is not kept under new choices
@@ -375,12 +375,12 @@ describe("acceptance 4: the two-identity test", () => {
     cleanup();
     renderReview("00000000-0000-4000-8000-000000000000", "u-bob");
     await waitFor(() => expect(screen.getByTestId("rev-gone")).toBeTruthy());
-    expect(screen.getByTestId("review").textContent).toBe(forA);
+    await waitFor(() => expect(screen.getByTestId("review").textContent).toBe(forA));
     expect(forA).not.toMatch(/ALPHA|PRIVATE-REVIEW|Tighten/);
     cleanup();
     renderReview("not-an-id", "u-bob");
     await waitFor(() => expect(screen.getByTestId("rev-gone")).toBeTruthy());
-    expect(screen.getByTestId("review").textContent).toBe(forA);
+    await waitFor(() => expect(screen.getByTestId("review").textContent).toBe(forA));
   });
   it("bob's list for alice's document is the document sentence, and his own document shows none of hers", async () => {
     plantChange();
@@ -396,7 +396,7 @@ describe("acceptance 4: the two-identity test", () => {
     const path = `/documents/d/${bref}/review`;
     render(<ToastProvider><Review route={parseRoute(path)} params={{ ref: bref }} subject="u-bob" whoAnswered /></ToastProvider>);
     await waitFor(() => expect(screen.getByTestId("rev-none")).toBeTruthy());
-    expect(screen.getByTestId("rev-open-count").textContent).toMatch(/^0 proposed changes|0 proposed changes$/);
+    await waitFor(() => expect(screen.getByTestId("rev-open-count").textContent).toMatch(/^0 proposed changes|0 proposed changes$/));
     expect(document.body.textContent).not.toMatch(/ALPHA|PRIVATE-REVIEW/);
   });
   it("a part of alice's change decided as bob is the same sentence", async () => {

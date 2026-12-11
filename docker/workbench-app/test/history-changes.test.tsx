@@ -197,7 +197,7 @@ describe("4. empty, loading and failed states", () => {
     chg.plant("alice", { path: CPU, title: "ALPHA closed", state: "merged" });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-empty").textContent).toMatch(/No changes are proposed/));
-    expect(screen.getByTestId("chg-total").textContent).toBe("0 proposed changes");
+    await waitFor(() => expect(screen.getByTestId("chg-total").textContent).toBe("0 proposed changes"));
     expect(screen.queryByTestId("dbadge-history")).toBeNull();
     expect(screen.queryByTestId("chg-list")).toBeNull();
     expect(screen.getByTestId("hist-list")).toBeTruthy();
@@ -207,7 +207,7 @@ describe("4. empty, loading and failed states", () => {
     holdChanges = new Promise<void>((r) => { release = r; });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
-    expect(screen.getByTestId("chg-loading").textContent).toMatch(/Reading the proposed changes/);
+    await waitFor(() => expect(screen.getByTestId("chg-loading").textContent).toMatch(/Reading the proposed changes/));
     expect(screen.queryByTestId("chg-total")).toBeNull();
     expect(screen.getByTestId("hist-snap-add")).toBeTruthy();
     release();
@@ -218,7 +218,7 @@ describe("4. empty, loading and failed states", () => {
     failChanges = true;
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-failed").textContent).toMatch(/unavailable/));
-    expect(screen.getByTestId("hist-list")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
     expect(screen.getByTestId("hist-snap-add")).toBeTruthy();
     expect(screen.queryByTestId("chg-empty")).toBeNull();    // a failure is never shown as "none"
     expect(screen.queryByTestId("chg-total")).toBeNull();

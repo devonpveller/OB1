@@ -4,7 +4,7 @@
 // exactly one job, shows the server's own refusal text, and keeps one person's upload from another. One fake of the real routes
 // (e2e/imports-fake.mjs: intake + upload sessions) stands behind the fetch door.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { Imports } from "../src/screens/imports/Imports";
 import { setFetcher, requestLog, clearRequestLog, resetServerClock } from "../src/lib/api";
@@ -108,6 +108,7 @@ describe("FU-1: a healthy slow upload is never offered for removal; the window i
     seed("running.pdf", 100_000);
     seed("quiet.pdf", 200_000);
     await open();
+    await screen.findAllByTestId("imp-upload-other"); // the sessions are a second read after the page; rows are read synchronously below
     expect(within(rowOf("running.pdf")).getByTestId("imp-upload-state").textContent).toBe("Uploading 30% in another window");
     expect(within(rowOf("running.pdf")).queryByTestId("imp-upload-resume-file")).toBeNull();
     expect(within(rowOf("running.pdf")).queryByTestId("imp-upload-remove")).toBeNull();
@@ -119,6 +120,7 @@ describe("FU-1: a healthy slow upload is never offered for removal; the window i
   it("Remove, after its confirm, re-reads and refuses a session that moved in between: no DELETE is sent", async () => {
     const id = seed("quiet.pdf", 200_000);
     await open();
+    await screen.findAllByTestId("imp-upload-other"); // the sessions are a second read after the page; rows are read synchronously below
     fireEvent.click(screen.getByTestId("imp-upload-remove"));
     fake.uploads.get(id).updated = Date.now(); // a piece lands between the two clicks
     fireEvent.click(screen.getByTestId("imp-upload-remove-yes"));
@@ -135,6 +137,7 @@ describe("FU-2: the age of a piece is judged on the server's clock, whatever the
       seed("fresh.pdf", 5_000);
       seed("stale.pdf", 10 * 60_000);
       await open();
+      await screen.findAllByTestId("imp-upload-other"); // the sessions are a second read after the page; rows are read synchronously below
       expect(within(rowOf("fresh.pdf")).getByTestId("imp-upload-state").textContent).toBe("Uploading 30% in another window");
       expect(within(rowOf("fresh.pdf")).queryByTestId("imp-upload-remove")).toBeNull();
       expect(within(rowOf("stale.pdf")).getByTestId("imp-upload-state").textContent).toBe("Upload paused at 30%");
@@ -160,7 +163,7 @@ describe("FU-3 and FU-4: the loser of a finish race", () => {
     fake.startFinishing(id, 1, { path: "documents/k-a/alpha-plan.md" });
     release();
     await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
-    expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
     expect(mine()).toHaveLength(1);
     expect(screen.queryByText(/Not uploaded/)).toBeNull();
     expect(sent.filter((x) => x.method === "PUT").map((x) => x.offset! / MB)).toEqual([0, 8]); // the held piece was answered 409; none after it
@@ -234,8 +237,9 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     navigate("/documents");
     expect(window.location.pathname).toBe("/documents");
     await waitFor(() => expect(screen.queryByTestId("imports")).toBeNull());
+    await act(async () => {}); // the abort is an effect cleanup: the screen being gone from the page is not yet "aborted"; release the held piece only after it has run
     release();
-    await settle(100);
+    await waitFor(() => expect(stored).toContain(8 * MB)); // the server applies the held piece (its answer went nowhere: this app had already left); the next read must see that piece, not race it
     navigate("/imports");
     await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
     await waitFor(() => expect(screen.queryByTestId("imp-upload-other")).toBeTruthy());
@@ -257,8 +261,9 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     navigate("/documents");
     await waitFor(() => expect(screen.queryByTestId("imports")).toBeNull());
+    await act(async () => {}); // the abort is an effect cleanup: the screen being gone from the page is not yet "aborted"; release the held piece only after it has run
     release();
-    await settle(100);
+    await waitFor(() => expect(stored).toContain(8 * MB)); // the server applies the held piece (its answer went nowhere: this app had already left); the next read must see that piece, not race it
     navigate("/imports");
     fireEvent.click(await screen.findByTestId("imp-upload-resume-file"));
     await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0));
@@ -282,8 +287,9 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 60000 });
     first.unmount();
+    await act(async () => {}); // the abort is an effect cleanup: the screen being gone from the page is not yet "aborted"; release the held piece only after it has run
     release();
-    await settle(50);
+    await waitFor(() => expect(stored).toContain(8 * MB)); // the server applies the held piece (its answer went nowhere: this app had already left); the next read must see that piece, not race it
     who = "bob";
     const second = render(<Imports subject="u-bob" whoAnswered />);
     await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());

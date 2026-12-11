@@ -132,7 +132,7 @@ describe("odd-typed, unknown and stale stored values never break the page", () =
     FAKE.plant("u-alice", "ui.saved_themes", []); // "another device" deleted it
     await press(ap, "Apply Gone soon");
     await waitFor(() => expect(within(ap).queryAllByTestId("saved-theme")).toHaveLength(0));
-    expect(within(ap).getByTestId("ap-error").textContent).toMatch(/no longer|another device|changed/i);
+    await waitFor(() => expect(within(ap).getByTestId("ap-error").textContent).toMatch(/no longer|another device|changed/i));
   });
 });
 

@@ -311,7 +311,7 @@ describe("Create version snapshot", () => {
     fireEvent.change(screen.getByTestId("hist-snap-name"), { target: { value: "bad\u0001name" } });
     fireEvent.click(screen.getByTestId("hist-snap-add"));
     await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/needs a name of 1 to 120/));
-    expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("bad\u0001name");
+    await waitFor(() => expect((screen.getByTestId("hist-snap-name") as HTMLTextAreaElement).value).toBe("bad\u0001name"));
   });
 });
 
@@ -363,11 +363,11 @@ describe("what the restore does to what is on screen (attempt 1 defects)", () =>
       await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
       fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
       await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
-      expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/);
+      await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v4/));
       type("ALPHA TYPED-DURING-CONFIRM");
       await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/not a version yet/));
       await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
-      expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/);
+      await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/new version, v5/));
       expect(restorePosts()).toEqual([]);
       const n = writes().length;
       fireEvent.click(screen.getByTestId("hist-restore-ok"));
@@ -442,7 +442,7 @@ describe("guards the attempt-1 mutants slipped through", () => {
     expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
-    expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("hist-snap-add") as HTMLButtonElement).disabled).toBe(true));
     fireEvent.keyDown(screen.getByTestId("hist-snap-name"), { key: "Enter" });
     await new Promise((r) => setTimeout(r, 200));
     expect(snapPosts()).toEqual([]);
@@ -804,7 +804,7 @@ describe("FU8 FU9 FU7", () => {
       type("ALPHA typed in the box");
       fireEvent.click(within(ver(1)).getByRole("button", { name: /^restore/i }));
       await waitFor(() => expect(screen.getByTestId("hist-restore-ok")).toBeTruthy());
-      expect(screen.getByTestId("hist-preview").textContent).toMatch(/The text in the box is not a version yet/);
+      await waitFor(() => expect(screen.getByTestId("hist-preview").textContent).toMatch(/The text in the box is not a version yet/));
     } finally { releaseAutosave(); }
   });
   it("FU7 the small buttons in the tab have no fixed height", () => {
@@ -952,7 +952,7 @@ describe("rwr-history-changes Case 9 (history-polish F-1): a restore failure sta
     // the effect-driven re-read runs (a new comparison is read) and the message is still there
     await waitFor(() => expect(bodies.filter((b) => b.url.startsWith("/workbench/documents/compare")).length).toBeGreaterThan(reads));
     await waitFor(() => expect(screen.getByTestId("hist-preview")).toBeTruthy());
-    expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/);
+    await waitFor(() => expect(screen.getByTestId("hist-err").textContent).toMatch(/Not restored/));
   }, 300000);
   it("a restore that does not answer in time toasts that it may have happened and that the newer text is saved on top of it", async () => {
     timing.writeMs = 400;

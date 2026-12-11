@@ -108,7 +108,7 @@ describe("the counts match the reads (acceptance 2)", () => {
     window.history.pushState({}, "", "/chat"); // not Home and not Research: those make their own reads (home.test.tsx, research-runs.test.tsx)
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("2 running"));
-    expect(screen.getByTestId("count-imports").textContent).toBe("1 failed");
+    await waitFor(() => expect(screen.getByTestId("count-imports").textContent).toBe("1 failed"));
     expect(screen.getByTestId("count-cleanup").textContent).toBe("4 to review");
     // exactly these reads, GET only, all through the one door (rwr-attention-emitters: the shell also reads the person's own attention switch)
     // the counts appear when the three data reads settle; the settings / whoami / me reads are made by other

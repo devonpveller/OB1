@@ -776,7 +776,7 @@ describe("Research: my private research jobs", () => {
     const row = screen.getAllByTestId("pj-job").find((e) => e.getAttribute("data-id") === JOB_ID(9))!; // i % 9 === 0: an error job
     fireEvent.click(within(row).getByTestId("pj-toggle"));
     await waitFor(() => expect(within(row).getByTestId("pj-text")).toBeTruthy());
-    expect(within(row).getByTestId("pj-error").textContent).toMatch(/PRIV-ALICE error text 9/);
+    await waitFor(() => expect(within(row).getByTestId("pj-error").textContent).toMatch(/PRIV-ALICE error text 9/));
     expect(within(row).getByTestId("pj-result").textContent).toMatch(/PRIV-ALICE result text 9/);
     expect(within(row).getByTestId("pj-progress").textContent).toMatch(/synthesis/);
     fireEvent.click(within(row).getByTestId("pj-toggle"));

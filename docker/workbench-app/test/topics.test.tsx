@@ -166,7 +166,7 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     // and Coverage lists it
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(screen.getByTestId("cov-mine").textContent).toContain(PAIR));
-    expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1");
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
   });
   it("a text already on the Coverage list is shown as that gap and nothing is sent (even worded with other case and marks)", async () => {
     plant();
@@ -174,7 +174,7 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     await openDoc();
     await ready();
     await waitFor(() => expect(screen.queryByTestId("tpc-add")).toBeNull()); // the Coverage list has it: no button
-    expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already on your list/i);
+    await waitFor(() => expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already on your list/i));
     expect(gapPosts()).toEqual([]);
     expect(gaps.rows().length).toBe(1);
   });

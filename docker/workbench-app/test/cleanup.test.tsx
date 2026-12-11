@@ -228,7 +228,7 @@ describe("acceptance 2: review one at a time records each decision and ends with
     failNext["PATCH " + "/workbench/contract/flags/" + flags.rows()[0].id] = 500;
     fireEvent.click(screen.getByTestId("withdraw"));
     await waitFor(() => expect(screen.getByTestId("card-error")).toBeTruthy());
-    expect(screen.getByTestId("review-progress").textContent).toBe("1 of 1");
+    await waitFor(() => expect(screen.getByTestId("review-progress").textContent).toBe("1 of 1"));
     fireEvent.click(screen.getByTestId("review-skip"));
     expect(screen.getByTestId("review-counts").textContent).toMatch(/0 of 1 item; 1 was left as it was/);
   });
@@ -263,7 +263,7 @@ describe("acceptance 3 and 4: a dismissed suggestion stays dismissed for that pe
     await open("alice", "reopen");
     fireEvent.click(within(cards()[0]).getByTestId("dismiss"));
     await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
-    expect(screen.getByTestId("toast").textContent).toBe("It will not be shown to you again.Undox"); // a fixed sentence: no title
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toBe("It will not be shown to you again.Undox")); // a fixed sentence: no title
     fireEvent.click(screen.getByTestId("toast-undo"));
     await waitFor(() => expect(titles().length).toBe(2));
     expect(cl.dismissals().length).toBe(0);

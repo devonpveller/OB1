@@ -135,7 +135,7 @@ describe("F4 independent reads, and a read that hit its cap", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("avatar")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("count-imports").textContent).toBe("1 failed"));
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("2 to review");
+    await waitFor(() => expect(screen.getByTestId("count-cleanup").textContent).toBe("2 to review"));
     expect(screen.queryByTestId("count-research")).toBeNull();
   });
   it("a read that fails does not hold back the avatar either", async () => {

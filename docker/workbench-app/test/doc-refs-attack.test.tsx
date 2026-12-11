@@ -164,16 +164,19 @@ describe("ATTACK", () => {
     } finally { releaseAutosave(); }
   });
   it("D4 a pin view opened on a live citation, whose citation is then deleted from the text, moves nothing", async () => {
-    await openRefs();
-    fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
-    const mv = await screen.findByTestId(`repin-move-${REF_SOCKET}`);
-    act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
-    const records = fake.state().records.size;
-    fireEvent.click(mv);
-    await wait(500);
-    expect(sent(/\/repin/).length).toBe(0);
-    expect(fake.state().records.size).toBe(records);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    const releaseAutosave = holdAutosave(); // dirty text: the 1.5 s autosave must not land between the steps
+    try {
+      await openRefs();
+      fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
+      const mv = await screen.findByTestId(`repin-move-${REF_SOCKET}`);
+      act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
+      const records = fake.state().records.size;
+      fireEvent.click(mv);
+      await wait(500);
+      expect(sent(/\/repin/).length).toBe(0);
+      expect(fake.state().records.size).toBe(records);
+      expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    } finally { releaseAutosave(); }
   });
   it("A5 (D6) the source moved on between the view and the click: nothing moves, the view is drawn again for the newest revision", async () => {
     await openRefs();
@@ -292,14 +295,13 @@ describe("surviving mutants and the notes", () => {
     searchFor("unrated"); // a read of the holders
     await screen.findByTestId("find-results");
     await waitFor(() => expect(screen.queryByTestId(`confirm-${REF_COOL}`)).toBeNull());
-    const [a] = queued();
-    expect((screen.getByTestId(`toplace-remove-${a}`) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => { const [a] = queued(); expect((screen.getByTestId(`toplace-remove-${a}`) as HTMLButtonElement).disabled).toBe(false); });
   });
   it("a hidden-in-session source is listed WITH its tag (the server's tag is shown, not dropped)", async () => {
     fake.state().sources.get(S_BARE)!.hidden = true;
     await openRefs();
     searchFor("unrated");
     await screen.findByTestId(`find-row-${S_BARE}`);
-    expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toMatch(/hidden in this session/);
+    await waitFor(() => expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toMatch(/hidden in this session/));
   });
 });

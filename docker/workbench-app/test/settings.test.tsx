@@ -126,7 +126,7 @@ describe("the frame: sections, legend, stance", () => {
     expect(screen.getByTestId("section-title").textContent).toBe("Research and curator limits");
     // the research limits are one preset group with its own tag (no per-key number rows: rwr-settings-defaults)
     expect(await screen.findByTestId("limits")).toBeTruthy();
-    expect(within(screen.getByTestId("spanel")).getAllByTestId("tag").map((t) => t.textContent)).toEqual(["Admin changes it for everyone"]);
+    await waitFor(() => expect(within(screen.getByTestId("spanel")).getAllByTestId("tag").map((t) => t.textContent)).toEqual(["Admin changes it for everyone"]));
   });
 
   it("the legend names the four tags, and the cloud tag says no setting carries it yet", async () => {
@@ -149,7 +149,7 @@ describe("the frame: sections, legend, stance", () => {
     window.history.pushState({}, "", "/settings");
     render(<App />);
     await screen.findByTestId("spanel");
-    expect(within(screen.getByTestId("setting-ui.start_screen")).getByTestId("tag").textContent).toBe("Only you");
+    await waitFor(() => expect(within(screen.getByTestId("setting-ui.start_screen")).getByTestId("tag").textContent).toBe("Only you"));
     await pick("My ideas");
     expect(within(screen.getByTestId("setting-refinery.dormancy_days")).getByTestId("tag").textContent).toBe("Stays on this server");
     expect(within(screen.getByTestId("setting-refinery.brainstorm")).getByTestId("tag").textContent).toBe("No tag");

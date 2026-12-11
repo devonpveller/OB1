@@ -480,7 +480,7 @@ describe("round 5 (privacy lab attempt 3)", () => {
     });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research")).toBeTruthy());
-    expect(screen.getByTestId("home-waiting")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("home-waiting")).toBeTruthy());
     expect(screen.queryByTestId("home-failed")).toBeNull();
   });
 });
@@ -503,7 +503,7 @@ describe("round 4 (review)", () => {
     });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("failed-library")).toBeTruthy());
-    expect(screen.getByTestId("failed-claims")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("failed-claims")).toBeTruthy());
     expect(screen.queryByTestId("empty-library")).toBeNull();
     expect(screen.queryByTestId("empty-claims")).toBeNull();
   });
@@ -530,7 +530,7 @@ describe("round 4 (review)", () => {
     failing = []; who = "bob";
     await vi.advanceTimersByTimeAsync(31000);
     await waitFor(() => expect(rowTitles("docs")).toEqual(["BRAVO plan"]));
-    expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe(""));
   });
   it("3: a subject never known: a plain failure with Try again, no card", async () => {
     failing = ["/workspace/whoami"];

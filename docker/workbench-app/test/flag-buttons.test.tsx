@@ -174,7 +174,7 @@ describe("acceptance 1: the flag is recorded with the reason and a link back to 
   it("a plain source link (the answer names the source only) offers the source button alone, with the source's own id", async () => {
     render(<ToastProvider><SourceDrawer target={{ kind: "source", id: SRC_A, n: 0 }} docPath={CPU} subject="u-alice" onClose={() => {}} /></ToastProvider>);
     await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy());
-    expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this source"]);
+    await waitFor(() => expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this source"]));
     fireEvent.click(screen.getByTestId("flag-open"));
     choose("other");
     fireEvent.click(screen.getByTestId("flag-send"));
@@ -430,7 +430,7 @@ describe("the dialog's own behaviour", () => {
     expect(posts()).toHaveLength(0);
     fireEvent.click(screen.getByTestId("flag-cancel"));
     expect(screen.queryByTestId("flag-dialog")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByTestId("flag-open"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("flag-open")));
     expect(posts()).toHaveLength(0);
   });
   it("Cancel and Escape discard the draft: the next open has no reason chosen and an empty note", async () => {
@@ -532,7 +532,7 @@ describe("one flag per item, person and document for the life of the page", () =
     await waitFor(() => expect(screen.queryByTestId("source-drawer")).toBeNull());
     fireEvent.mouseDown(screen.getByTestId("doc-editor").querySelectorAll("button.ws-chip")[0]);
     await waitFor(() => expect(screen.getByTestId("drawer-body")).toBeTruthy());
-    expect(screen.getByTestId("drawer-flags").querySelector("[data-testid=flag-done]")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("drawer-flags").querySelector("[data-testid=flag-done]")).toBeTruthy());
     expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this source"]); // the source was not flagged
     expect(posts()).toHaveLength(1);
   });

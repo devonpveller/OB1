@@ -58,7 +58,7 @@ describe("Find a second source", () => {
   it("prefills the question from the source's title and says where it came from", async () => {
     await open(`/research/start?source=${SRC(1)}`);
     await waitFor(() => expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe("A second source for: SRC-SHARED Source 1"));
-    expect(screen.getByTestId("start-from-source").textContent).toMatch(/source you were reading/i);
+    await waitFor(() => expect(screen.getByTestId("start-from-source").textContent).toMatch(/source you were reading/i));
     await waitFor(() => expect(previews.length).toBeGreaterThan(0));
     expect(previews[0].attach).toEqual({ kind: "none" });
     expect(requestLog().some((r) => r.url.includes("/reader"))).toBe(false); // the title, not the text
@@ -80,7 +80,7 @@ describe("Find a second source", () => {
     for (const id of [SRC_HIDDEN, SRC_HELD_A, SRC_PRIVATE_A, "b3000000-0000-4000-8000-0000000000ee"]) {
       await open(`/research/start?source=${id}`, "bob");
       await waitFor(() => expect(screen.getByTestId("start-from-source").textContent).toMatch(/not available/i));
-      expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe("");
+      await waitFor(() => expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe(""));
       expect(document.body.textContent).not.toMatch(/SRC-SHARED Hidden|SRC-HELD|PRIVATE/);
       expect(previews).toHaveLength(0);
     }
@@ -88,7 +88,7 @@ describe("Find a second source", () => {
   it("the owner's own private source prefills nothing either: nothing of a private source leaves", async () => {
     await open(`/research/start?source=${SRC_PRIVATE_A}`);
     await waitFor(() => expect(screen.getByTestId("start-from-source").textContent).toMatch(/not available/i));
-    expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect((screen.getByTestId("start-question") as HTMLTextAreaElement).value).toBe(""));
     expect(document.body.textContent).not.toContain(PRIVATE_SRC_MARKER);
     expect(requestLog().some((r) => r.url.includes(SRC_PRIVATE_A) && !r.url.includes("/references/"))).toBe(false);
   });

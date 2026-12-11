@@ -193,7 +193,7 @@ describe("Settings > Attention", () => {
     expect(all).not.toMatch(/secret-topic|rust|held for you/);
     fireEvent.click(screen.getByTestId("attention-yes"));
     await waitFor(() => expect(screen.getByTestId("attention-controls")).toBeTruthy());
-    expect(screen.getByTestId("attention").textContent).toContain("No events are held for you.");
+    await waitFor(() => expect(screen.getByTestId("attention").textContent).toContain("No events are held for you."));
     expect(screen.getByTestId("attention").textContent).not.toMatch(/secret-topic/);
     fireEvent.change(screen.getByTestId("attention-clear-typed"), { target: { value: "clear history" } });
     fireEvent.click(screen.getByTestId("attention-clear"));

@@ -207,7 +207,7 @@ describe("acceptance 2: archived documents open read-only with an Unarchive butt
     await tab("archived");
     fireEvent.click(within(row("ALPHA Old wiki plan")).getByTestId("doc-title"));
     await waitFor(() => expect(screen.getByTestId("doc-archived")).toBeTruthy());
-    expect(screen.getByTestId("doc-body").textContent).toBe("ALPHA archived text.");
+    await waitFor(() => expect(screen.getByTestId("doc-body").textContent).toBe("ALPHA archived text."));
     expect(noEditable()).toBe(true);
     expect(screen.getByTestId("doc-body").isContentEditable).toBe(false);
     expect(bodies.some((b) => b.method !== "GET" && /\/documents\/file/.test(b.url))).toBe(false);

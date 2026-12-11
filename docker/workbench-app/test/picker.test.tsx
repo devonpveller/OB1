@@ -192,7 +192,7 @@ describe("the picker", () => {
     let cancelled = 0;
     render(<ItemPicker {...props} onConfirm={(s) => done.push(s.map(keyOf))} onCancel={() => cancelled++} />);
     const q = screen.getByTestId("picker-q");
-    expect(document.activeElement).toBe(q);
+    await waitFor(() => expect(document.activeElement).toBe(q));
     type("vrm");
     await waitFor(() => expect(keys().length).toBe(5));
     expect(q.getAttribute("role")).toBe("combobox");

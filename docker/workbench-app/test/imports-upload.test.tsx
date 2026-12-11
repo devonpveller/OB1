@@ -111,7 +111,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     // never the single multipart request
     expect(requestLog().filter((r) => r.url === "/workbench/intake/add")).toHaveLength(0);
     await waitFor(() => expect(screen.getAllByTestId("imp-title").map((e) => e.textContent)).toEqual([MARK]));
-    expect(screen.getByTestId("imp-row").textContent).toMatch(/Only you/);
+    await waitFor(() => expect(screen.getByTestId("imp-row").textContent).toMatch(/Only you/));
     expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
   }, 300000);
 
@@ -274,7 +274,7 @@ describe("another window's running upload is not 'paused' and cannot be resumed 
     await waitFor(() => expect(sent.some((x) => x.method === "PUT" && x.offset === 8 * MB)).toBe(true), { timeout: 60000 });
     render(<Imports subject="u-alice" whoAnswered />, { container: w2 });
     await waitFor(() => expect(within(w2).getByTestId("imp-upload-other")).toBeTruthy());
-    expect(within(w2).getByTestId("imp-upload-state").textContent).toBe("Uploading 30% in another window");
+    await waitFor(() => expect(within(w2).getByTestId("imp-upload-state").textContent).toBe("Uploading 30% in another window"));
     expect(within(w2).queryByTestId("imp-upload-resume-file")).toBeNull();
     expect(within(w2).queryByTestId("imp-upload-remove")).toBeNull();
     release("PUT " + UP + "/{id}/pieces@" + 8 * MB);
@@ -400,7 +400,7 @@ describe("another window finishes the upload first (attempt 2, optional)", () =>
     expect(fin.body, "finish").toMatchObject({ job_id: expect.any(String) });
     release();
     await waitFor(() => expect(screen.queryByTestId("imp-upload")).toBeNull(), { timeout: 60000 });
-    expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
     expect(mine()).toHaveLength(1);
     expect(screen.queryByText(/Not uploaded/)).toBeNull();
   }, 300000);

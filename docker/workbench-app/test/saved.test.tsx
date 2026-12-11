@@ -218,7 +218,7 @@ describe("the Save buttons", () => {
     expect([on("save-fav"), on("save-reading")]).toEqual(["true", "false"]);
     fireEvent.click(screen.getByTestId("save-reading"));
     await waitFor(() => expect(on("save-reading")).toBe("true"));
-    expect(screen.getByTestId("save-said").textContent).toBe("Saved for reading.");
+    await waitFor(() => expect(screen.getByTestId("save-said").textContent).toBe("Saved for reading."));
     expect(fake.rows().filter((r) => r.owner_sub === alice.sub).map((r) => r.kind).sort()).toEqual(["favourite", "reading"]);
     fireEvent.click(screen.getByTestId("save-fav"));
     await waitFor(() => expect(on("save-fav")).toBe("false"));

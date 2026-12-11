@@ -358,7 +358,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     override = (_m, u) => (u.includes(`/sessions/${S2}/coverage`) ? { status: 500, body: { error: "internal" } } : null);
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-found-partial").textContent).toMatch(/One research run could not be read/));
-    expect(within(screen.getByTestId("cov-found")).getAllByRole("listitem").length).toBe(1);
+    await waitFor(() => expect(within(screen.getByTestId("cov-found")).getAllByRole("listitem").length).toBe(1));
   });
   it("research on a document that is not saved yet has its own words (the fake models the server's 409), and the gap stays open", async () => {
     gaps.plantGap(A, { path: "documents/k-a/unsaved-new.md", text: "ALPHA on an unsaved page" });
@@ -492,7 +492,7 @@ describe("attempt 2: failed re-reads, late answers, the passage, the poll", () =
     override = (_m, u) => { if (u.endsWith("/gaps/research")) failGaps = true; return null; };
     fireEvent.click(screen.getByTestId("cov-research"));
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err")).toBeTruthy());
-    expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)");
+    await waitFor(() => expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)"));
     expect((screen.getByTestId("gap-tick-" + g1.id) as HTMLInputElement).checked).toBe(false);
   });
   it("a late read of the list from an earlier request never replaces a newer one", async () => {
@@ -573,7 +573,7 @@ describe("attempt 2 (mutation round 2): ticks, whitespace selections, wrapping, 
     const row = gaps.rows().find((r) => r.id === g1.id)!; row.state = "researching"; row.job_id = J1;
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(items("cov-researching").length).toBe(2));
-    expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)");
+    await waitFor(() => expect(screen.getByTestId("cov-research").textContent).toBe("Research the ticked gaps (one run)"));
     expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true);
   });
   it("a selection of only white space does not turn Add as a gap on", async () => {

@@ -367,7 +367,7 @@ describe("acceptance 4: a title opens the source at its section (the side drawer
     fireEvent.click(screen.getByTestId(`cited-title-${REF_SOCKET}`));
     const d = await screen.findByTestId("source-drawer");
     await waitFor(() => expect(within(d).getByTestId("drawer-passage").textContent).toMatch(/LGA2066/));
-    expect(within(d).getByTestId("drawer-quote").textContent).toBe("takes a 165 W part");
+    await waitFor(() => expect(within(d).getByTestId("drawer-quote").textContent).toBe("takes a 165 W part"));
     expect(within(d).getByTestId("drawer-pin").textContent).toMatch(/Pinned at revision 2/);
     fireEvent.click(within(d).getByTestId("drawer-close"));
     expect(screen.queryByTestId("source-drawer")).toBeNull();

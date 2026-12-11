@@ -88,7 +88,7 @@ describe("the tab reads your gaps and the count equals the open ones", () => {
     gaps.plantGap(A, { path: "documents/k-a/Stack/gateway.md", text: "ALPHA another document's gap" });
     await openDoc(CPU, false);
     await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 2"));
-    expect(screen.getByTestId("dbadge-coverage").textContent).toBe("2");
+    await waitFor(() => expect(screen.getByTestId("dbadge-coverage").textContent).toBe("2"));
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(2));
     expect(within(screen.getByTestId("cov-researching")).getAllByRole("listitem").length).toBe(1);
@@ -103,7 +103,7 @@ describe("the tab reads your gaps and the count equals the open ones", () => {
     cleanup(); failGaps = true;
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err").textContent).toMatch(/could not read/i));
-    expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage");
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
     expect(within(panel()).getByRole("button", { name: /try again/i })).toBeTruthy();
   });
   it("the count follows an add and a removal", async () => {
@@ -122,7 +122,7 @@ describe("adding a gap: the box, and from selected text with a link to the passa
   it("the box adds a gap as the caller's own (origin user) for this document, and clears; nothing is sent for a blank box", async () => {
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-box")).toBeTruthy());
-    expect((screen.getByTestId("cov-add") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-add") as HTMLButtonElement).disabled).toBe(true));
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "  " } });
     expect((screen.getByTestId("cov-add") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "ALPHA does the socket take 165 W?" } });
@@ -134,7 +134,7 @@ describe("adding a gap: the box, and from selected text with a link to the passa
   it("Add as a gap from selected text adds the passage with origin selection; Show in the text selects that passage again", async () => {
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-box")).toBeTruthy());
-    expect((screen.getByTestId("cov-add-sel") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-add-sel") as HTMLButtonElement).disabled).toBe(true));
     const text = view().state.doc.toString();
     const from = text.indexOf("body of the CPU plan");
     select(from, from + "body of the CPU plan".length);
@@ -175,7 +175,7 @@ describe("adding a gap: the box, and from selected text with a link to the passa
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "alpha IS it enough" } });
     fireEvent.click(screen.getByTestId("cov-add"));
     await waitFor(() => expect(screen.getByTestId("cov-err").textContent).toMatch(/already on your list/i));
-    expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1);
+    await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1));
     expect((screen.getByTestId("cov-box") as HTMLTextAreaElement).value).toBe("alpha IS it enough"); // the draft is kept
   });
   it("a text over 2000 characters in the box is refused before anything is sent", async () => {
@@ -231,7 +231,7 @@ describe("found by research: shown with their run, never added without a click",
     vi.spyOn(gaps, "handle").mockImplementation((w, m, u, b) => (u.includes("/documents/coverage") ? { status: 500, body: { error: "internal" } } : real(w, m, u, b)));
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-found-err").textContent).toMatch(/could not read/i));
-    expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1);
+    await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1));
   });
 });
 
@@ -281,7 +281,7 @@ describe("research the ticked gaps in one run", () => {
     fireEvent.click(screen.getByTestId("cov-research"));
     await waitFor(() => expect(screen.getByTestId("cov-err").textContent).toMatch(/no longer there/i));
     await waitFor(() => expect(items("cov-mine").length).toBe(0));
-    expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId("cov-research") as HTMLButtonElement).disabled).toBe(true));
   });
   it("rotating out: a finished run that covered a gap moves it to covered on the next check; the others come back to open", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -292,7 +292,7 @@ describe("research the ticked gaps in one run", () => {
     fireEvent.click(screen.getByTestId("gap-tick-" + g2.id));
     fireEvent.click(screen.getByTestId("cov-research"));
     await waitFor(() => expect(within(screen.getByTestId("cov-researching")).getAllByRole("listitem").length).toBe(2));
-    expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage");
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
     const job = gaps.rows()[0].job_id!;
     gaps.finishRun(job, { covers: [g1.id] });
     fireEvent.click(screen.getByTestId("cov-recheck"));

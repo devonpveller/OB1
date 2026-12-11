@@ -85,8 +85,9 @@ describe("the list (what, from, status, who sees it, when)", () => {
   });
   it("asks for the caller's two queues only, a GET, and names no person", async () => {
     await open();
-    const reads = requestLog().filter((r) => r.url.startsWith("/workbench/intake/jobs"));
-    expect(reads.some((r) => r.url === "/workbench/intake/jobs?kinds=import,add&limit=200")).toBe(true);
+    const readsNow = () => requestLog().filter((r) => r.url.startsWith("/workbench/intake/jobs"));
+    await waitFor(() => expect(readsNow().some((r) => r.url === "/workbench/intake/jobs?kinds=import,add&limit=200")).toBe(true));
+    const reads = readsNow();
     expect(reads.every((r) => r.method === "GET")).toBe(true); // (the shell's own count read is the other)
     expect(requestLog().every((r) => !/alice|bob|u-/i.test(r.url))).toBe(true);
   });
@@ -256,7 +257,7 @@ describe("one link or file lands in the chosen document through the existing rou
     fireEvent.change(screen.getByTestId("add-link"), { target: { value: "https://alpha.example/x" } });
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toMatch(/this document has no open refinery/));
-    expect(screen.getByTestId("imp-form")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
   });
   it("a file: sent as a multipart form to the same route; over the upload limit (500 MB; above 25 MB it goes in pieces, see imports-upload.test.tsx) or not a PDF / saved page is refused before sending", async () => {
     await openForm();
@@ -307,7 +308,7 @@ describe("files over the old 1 MB are sent; a refusal is shown as the server say
     setFetcher(async () => new Response(JSON.stringify({ error: "request body over 1 MB" }), { status: 413 }));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.getByTestId("add-problem").textContent).toBe("request body over 1 MB"));
-    expect(screen.getByTestId("imp-form")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
     expect(requestLog().filter((r) => r.method === "POST" && r.url === "/workbench/intake/add")).toHaveLength(1);
   });
 });

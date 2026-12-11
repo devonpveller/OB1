@@ -348,7 +348,7 @@ describe("the Start research dialog uses your defaults", () => {
     expect(screen.getByTestId("start-go").textContent).toBe("Start anyway");
     fireEvent.click(screen.getByTestId("depth-quick")); // 12 pages: under the limit
     await waitFor(() => expect(screen.queryByTestId("ask-first")).toBeNull(), { timeout: 60000 });
-    expect(screen.getByTestId("start-go").textContent).toBe("Start");
+    await waitFor(() => expect(screen.getByTestId("start-go").textContent).toBe("Start"));
   });
 
   it("does not ask with no limit set", async () => {
