@@ -150,7 +150,7 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
     responses: { 200: json(RenderRequests, EX.podcastRequests, "newest first"), ...errors },
   }), async (c) => {
     try {
-      return send(c, RenderRequests, await pod.requests(deps.db, (await identityOf(c)).sub, parseLimit(c.req.valid("query").limit, 50, 200)));
+      return send(c, RenderRequests, await pod.requests(deps.db, (await identityOf(c)).sub, parseLimit(c.req.valid("query").limit, 50, 200), await identityOf(c), { readOwnDocument: deps.readOwnDocument }));
     } catch (e) {
       return fail(c, e);
     }
@@ -213,7 +213,8 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
     try {
       const id = c.req.valid("param").id;
       if (!UUID_RE.test(id)) return c.json({ error: pod.NO_SUCH_REQUEST }, 404);
-      const row = await pod.retryRequest(deps.db, (await identityOf(c)).sub, id);
+      const who = await identityOf(c);
+      const row = await pod.retryRequest(deps.db, who.sub, id, who, { readOwnDocument: deps.readOwnDocument });
       handOff(deps, String(row.id));
       return send(c, RenderRequest, row);
     } catch (e) {

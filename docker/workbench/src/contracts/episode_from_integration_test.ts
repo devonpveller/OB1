@@ -64,6 +64,17 @@ const noMarkers = (label: string, text: string, which: (keyof typeof M)[] = Obje
   for (const k of which) assert(!text.includes(M[k]), `${label}: carries A's ${k} marker`);
 };
 
+// rwr-pod-progress-api: A's OWN answer now carries ONE line that names the thing the episode is for (kind_line: A's own idea title, run
+// question, report title or document title, found as A's own now). That is the only place A's own answer may carry a marker; pod_progress_
+// integration_test.ts proves B never sees it. Everything else in the answer is still checked.
+const withoutKindLine = (text: string): string => {
+  try {
+    return JSON.stringify(JSON.parse(text), (k, v) => (k === "kind_line" ? null : v));
+  } catch {
+    return text;
+  }
+};
+
 const W: Record<string, string> = {};
 // one setup for the whole file, run once: a failure is every case's one failure (never a duplicate key from a second run)
 let setupOnce: Promise<void> | undefined;
@@ -130,14 +141,14 @@ t("E1: A makes a request from each of run, report, document, idea and topic; the
     assertEquals(r.status, 202, `${kind}: ${r.text}`);
     assertEquals(r.json.state, "queued");
     assertEquals(r.json.turns, 0, `${kind}: the request holds no transcript turns`);
-    noMarkers(`${kind} answer`, r.text);
+    noMarkers(`${kind} answer`, withoutKindLine(r.text));
     assert(!r.text.includes(TOPIC_TEXT));
     W[`req-${kind}`] = r.json.id;
   }
   const list = await asA("GET", "/podcasts/requests?limit=50");
   assertEquals(list.status, 200);
   for (const kind of Object.keys(FROMS())) assert(list.json.requests.some((x: any) => x.id === W[`req-${kind}`]), `${kind} request is in A's list`);
-  noMarkers("A's request list", list.text);
+  noMarkers("A's request list", withoutKindLine(list.text));
 });
 
 t("E2: the material is recorded on the request row (A's own, private) and in no other table beyond its source; never on a shared row", async () => {
