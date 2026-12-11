@@ -33,6 +33,7 @@ import {
   type AddOutcome, type ChipState,
 } from "./library-data";
 import { Saved } from "../saved/Saved";
+import { Insights } from "../insights/Insights";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 import "./library.css";
@@ -444,7 +445,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         : whoAnswered
           ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
           : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>)}
-      {!openItem && item !== "bad" && tab.id !== "private" && tab.id !== "saved" && (
+      {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} />}
+      {!openItem && item !== "bad" && tab.id !== "private" && tab.id !== "saved" && tab.id !== "insights" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>

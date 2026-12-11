@@ -85,7 +85,6 @@ describe("the tabs", () => {
     const want: [string, string, RegExp][] = [
       ["/library", "discover", /Discover is not built yet/],
       ["/library/for-document", "fordoc", /For my document is not built yet/],
-      ["/library/insights", "insights", /Insights is not built yet/],
     ];
     for (const [path, tab, re] of want) {
       await boot(path);
@@ -95,17 +94,16 @@ describe("the tabs", () => {
       expect(c.textContent).toMatch(/phase \d/);
       expect(c.querySelector("button, input, a")).toBeNull(); // nothing in it to press or type into
     }
-    expect(screen.getByTestId("panel-coming").textContent).toMatch(/phase 8/); // Insights: phase 8
+    // Insights is built (rwr-ins-ui-a; test/insights.test.tsx), so it is no longer one of the "not built yet" tabs
     await boot("/library/saved");
     expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page");
     await waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
     expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
   it("the unbuilt tabs ask the back end for nothing of their own", async () => {
-    await boot("/library/insights");
-    // the time strip (rwr-lib-timeline) reads the person's own attention per day for Insights: that one read, and nothing else
+    await boot("/library/for-document");
     const mine = requestLog().filter((r) => /search|source-states|pending-refs|saved|discover|insights/.test(r.url));
-    expect(mine.map((r) => r.url.split("?")[0])).toEqual(["/workbench/contract/attention/insights/days"]);
+    expect(mine.map((r) => r.url.split("?")[0])).toEqual([]);
   });
   it("the menu keeps Library as the current entry on every Library address", async () => {
     await boot("/library/saved");

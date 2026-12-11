@@ -1,0 +1,61 @@
+/* Library > Insights (rwr-ins-ui-a). Every rule is under .library (test/insights-css-scope.test.ts); colour only through the app's tokens.
+   Nothing here may be wider than main at 400 px: rows wrap, the heatmap's label column and week columns shrink (min 0), text breaks. */
+.library .ins { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.library .ins-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.library .ins-tabs { display: flex; flex-wrap: wrap; gap: 0; min-width: 0; }
+.library .ins-tabs button { border-radius: 0; min-width: 0; overflow-wrap: anywhere; }
+.library .ins-tabs button:first-child { border-radius: 8px 0 0 8px; }
+.library .ins-tabs button:last-child { border-radius: 0 8px 8px 0; border-left-width: 0; }
+.library .ins-tabs button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.library .ins .pill { display: inline-block; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12px; background: var(--panel-2); color: var(--fg-2); overflow-wrap: anywhere; }
+.library .ins .pill.good { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
+.library .ins .pill.weak { border-color: var(--amber-line); color: var(--amber-text); background: var(--amber-soft); }
+.library .ins-line { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.library .ins .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.library .ins-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.library .ins-first, .library .ins-off { max-width: 62ch; gap: 10px; overflow-wrap: anywhere; }
+.library .ins-first h2, .library .ins-off h2, .library .ins-panel h2 { margin: 0; font-size: 18px; }
+.library .ins-first p, .library .ins-off p, .library .ins-panel p { margin: 0; }
+.library .ins-panel { gap: 8px; max-width: 70ch; overflow-wrap: anywhere; }
+.library .ins-panel h3 { margin: 8px 0 0; font-size: 14px; }
+.library .ins-untracked { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.library .ins-untracked li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.library .ins-untracked li span { min-width: 0; overflow-wrap: anywhere; }
+.library .ins-grid { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.library .ins-card { padding: 16px 20px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.library .ins-card h2 { margin: 0; }
+.library .ins-card p { margin: 0; }
+.library .ins .lab { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); font-weight: 600; }
+.library .ins-heatgrid { display: grid; gap: 3px; align-items: center; font-size: 12px; min-width: 0; }
+.library .ins-week { text-align: center; font-size: 11px; overflow: hidden; white-space: nowrap; min-width: 0; }
+.library .ins-week[data-out="true"] { opacity: 0.45; }
+.library .ins-heatlab { text-align: left; min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; padding: 2px 4px; border-radius: 6px; color: var(--fg); }
+.library .ins-heatlab[data-hl="true"], .library .ins-row[data-hl="true"] { background: var(--accent-soft); }
+.library .ins-heatlab[data-dim="true"] { opacity: 0.4; }
+.library .ins-cell { display: block; height: 18px; min-width: 0; border-radius: 3px; background: var(--sunken); }
+.library .ins-cell[data-null="true"] { background: repeating-linear-gradient(45deg, var(--sunken) 0 4px, var(--panel) 4px 8px); }
+.library .ins-cell[data-dim="true"] { opacity: 0.4; }
+.library .ins-cell[data-out="true"] { opacity: 0.3; }
+.library .ins-cell[data-hl="true"] { box-shadow: inset 0 0 0 2px var(--fg); }
+.library .ins-rule { border: 0; border-top: 1px solid var(--line); margin: 14px 0 6px; width: 100%; }
+.library .ins-ranked { color: var(--accent-strong); }
+.library .ins-cols { display: flex; gap: 12px; padding: 6px 8px 0; font-size: 11px; }
+.library .ins-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.library .ins-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; padding: 12px 8px; border-bottom: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.library .ins-row[data-dim="true"] { opacity: 0.4; }
+.library .ins-num { width: 28px; flex: none; font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.library .ins-topic { flex: 1 1 200px; min-width: 0; text-align: left; border: 0; background: transparent; padding: 0; color: var(--fg); display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; white-space: normal; }
+.library .ins-cols .ins-topic { flex: 1 1 auto; }
+.library .ins-act { flex: 0 1 210px; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.library .ins-cols .ins-act { text-align: right; }
+.library .ins-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 0; }
+.library .ins-btns button, .library .ins-btns a { min-width: 0; overflow-wrap: anywhere; }
+.library .ins-libs { display: flex; flex-wrap: wrap; gap: 14px; min-width: 0; }
+.library .ins-libs .ins-card { flex: 1 1 260px; }
+.library .ins-nrow { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.library .ins-n { font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .library .ins-cols { display: none; }
+  .library .ins-act { flex-basis: 100%; align-items: flex-start; }
+  .library .ins-btns { justify-content: flex-start; }
+}
