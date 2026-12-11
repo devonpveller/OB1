@@ -10,6 +10,7 @@ import type { Identity } from "../middleware/identity.ts";
 import { chatConfigFromEnv } from "./chat.ts";
 import { actingAsAnother, checkSubject, contextForSubject, type Eligibility, LIBRARY_ID, SubjectRefused } from "./subjects.ts";
 import { roomsRouter } from "../routes/rooms.ts";
+import { appendExchange, entries, history, listRooms, roomOf } from "./repo.ts";
 
 const ALICE = "alice-sub";
 const base = { name: "n", key: "k", admin: false, impersonating: null } as const;
@@ -116,6 +117,8 @@ function world() {
       if (/FROM public\.workspace_rooms r WHERE r\.owner_sub = \$1[\s\S]*ORDER BY r\.updated_at DESC LIMIT \$(\d+)/.test(sql)) {
         const lim = Number(args[Number(/LIMIT \$(\d+)/.exec(sql)![1]) - 1]);
         out = rooms.filter((r) => visible(r, args[0], sql, args)).sort((a, b) => b.updated_at - a.updated_at).slice(0, lim).map(roomRow);
+      } else if (/FROM public\.workspace_rooms r WHERE r\.owner_sub = \$1 AND r\.subject_kind = \$2 AND r\.subject_id = \$3::uuid/.test(sql)) {
+        out = rooms.filter((r) => r.owner_sub === args[0] && r.subject_kind === args[1] && r.subject_id === args[2]).map(roomRow);
       } else if (/FROM public\.workspace_rooms r WHERE r\.id = \$1::uuid AND r\.owner_sub = \$2/.test(sql)) {
         const r = rooms.find((x) => x.id === args[0]);
         out = visible(r, args[1], sql, args) ? [roomRow(r!)] : [];
@@ -124,9 +127,9 @@ function world() {
         out = visible(r, args[1], sql, args)
           ? entries.filter((e) => e.room_id === args[0] && (!/e\.kind IN/.test(sql) || e.kind !== "dossier")).map((e) => ({ id: "1", seq: e.seq, kind: e.kind, body: e.body, context: [], meta: {}, created_at: "t", mine: true }))
           : [];
-      } else if (/SELECT id::text FROM public\.workspace_rooms WHERE id = \$1::uuid AND owner_sub = \$2 FOR UPDATE/.test(sql)) {
+      } else if (/FROM public\.workspace_rooms r WHERE r\.id = \$1::uuid AND r\.owner_sub = \$2[\s\S]*FOR UPDATE/.test(sql)) {
         const r = rooms.find((x) => x.id === args[0]);
-        out = r && r.owner_sub === args[1] ? [{ id: r.id }] : [];
+        out = visible(r, args[1], sql, args) ? [{ id: r!.id }] : [];
       } else if (/FROM public\.user_document_listings WHERE id/.test(sql)) {
         out = args[0] === DOC ? [{ id: DOC, path: "documents/a/x.md", title: "A's plan", owner_sub: ALICE }] : [];
       }
@@ -154,7 +157,7 @@ function appFor() {
   };
   return { ...w, calls, req };
 }
-const writes = (log: { sql: string }[]) => log.filter((q) => /INSERT|UPDATE/.test(q.sql));
+const writes = (log: { sql: string }[]) => log.filter((q) => /^\s*(INSERT|UPDATE)\b/.test(q.sql));
 const ACTING = ["C", "C_IMP_ONLY", "C_ACTOR_ONLY", "C_HEADER_KIND"];
 
 Deno.test("AS5 read by id: an acting-as caller gets the byte-identical body and status of a missing room (for a document and a choice room); the transcript marker appears nowhere", async () => {
@@ -253,4 +256,23 @@ Deno.test("AS9 list: an acting-as caller's list holds no document and no choice 
 Deno.test("AS10 no refusal logs a subject, title, id or marker: the router and the helper hold no console call of their own for the refusal", async () => {
   const src = (await Deno.readTextFile(new URL("subjects.ts", import.meta.url))).split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join("\n");
   assert(!/console\./.test(src));
+});
+
+Deno.test("AS11 the transcript reads and the write lock carry the clause on their own (entries, history, appendExchange, roomOf, listRooms), not only through the route's room lookup", async () => {
+  const w = world();
+  for (const who of [C, C_IMP_ONLY, C_ACTOR_ONLY]) {
+    for (const id of [rid(1), rid(2)]) {
+      assertEquals(await entries(w.db, id, who), [], `${who.actor} entries ${id}`);
+      assertEquals(await history(w.db, id, who), [], `${who.actor} history ${id}`);
+      await assertRejects(() => roomOf(w.db, id, who), Error, "no such room");
+      w.log.length = 0;
+      await assertRejects(() => appendExchange(w.db, id, who, "q", "a", [], {}), Error, "no such room");
+      assertEquals(writes(w.log).length, 0, "nothing written");
+    }
+    assert((await listRooms(w.db, who)).every((r) => r.subject_kind !== "document" && r.subject_kind !== "choice"));
+  }
+  // the person: the same calls read the transcript
+  assertEquals((await entries(w.db, rid(1), A)).length, 2);
+  assertEquals((await history(w.db, rid(1), A)).length, 2);
+  assertEquals((await roomOf(w.db, rid(2), A)).subject_kind, "choice");
 });

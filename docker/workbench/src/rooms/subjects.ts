@@ -129,6 +129,7 @@ export function actingAsAnother(who: Identity): boolean {
 
 // ── the subject check (openRoom) ───────────────────────────────────────────────────────────────────────────────
 async function ownDocument(db: Db, id: string, who: Identity) {
+  if (actingAsAnother(who)) throw new SubjectRefused("document");
   if (!UUID_RE.test(id)) throw new SubjectRefused("document");
   const row = await listingById(db, id);
   if (!row || row.owner_sub !== who.sub) throw new SubjectRefused("document");
@@ -166,6 +167,7 @@ async function sourceFor(db: Db, id: string, who: Identity, el: Eligibility): Pr
 interface ChoiceOptionRow { label: string; looks_into: string; pick_if: string }
 interface ChoiceFound { run_status: string; run_query: string; question: string; options: ChoiceOptionRow[] }
 async function choiceFor(db: Db, id: string, who: Identity): Promise<ChoiceFound | null> {
+  if (actingAsAnother(who)) throw new SubjectRefused("choice");
   if (!UUID_RE.test(id) || !who.sub) return null;
   const run = await db.query<{ status: string; prompt: string }>(
     `SELECT j.status, p.prompt FROM public.research_jobs j

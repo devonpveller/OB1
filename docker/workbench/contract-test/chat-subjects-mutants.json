@@ -218,5 +218,240 @@
     "replace": "if (!UUID_RE.test(id)) return null;"
    }
   ]
+ },
+ {
+  "name": "AM1",
+  "what": "choiceFor: the act-as refusal is removed (a choice chat is read under act-as)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  if (actingAsAnother(who)) throw new SubjectRefused(\"choice\");\n",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "AM2",
+  "what": "choiceFor: the act-as refusal moved AFTER the query (the SQL is sent for an acting-as caller)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  if (actingAsAnother(who)) throw new SubjectRefused(\"choice\");\n",
+    "replace": ""
+   },
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  if (!run.length) return null;\n",
+    "replace": "  if (!run.length) return null;\n  if (actingAsAnother(who)) throw new SubjectRefused(\"choice\");\n"
+   }
+  ]
+ },
+ {
+  "name": "AM3",
+  "what": "ownDocument: the act-as refusal is removed (a document chat is read under act-as)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  if (actingAsAnother(who)) throw new SubjectRefused(\"document\");\n",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "name": "AM4",
+  "what": "ownDocument: the act-as refusal moved AFTER the listing query",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  if (actingAsAnother(who)) throw new SubjectRefused(\"document\");\n",
+    "replace": ""
+   },
+   {
+    "file": "rooms/subjects.ts",
+    "find": "  const row = await listingById(db, id);\n  if (!row || row.owner_sub",
+    "replace": "  const row = await listingById(db, id);\n  if (actingAsAnother(who)) throw new SubjectRefused(\"document\");\n  if (!row || row.owner_sub"
+   }
+  ]
+ },
+ {
+  "name": "AM5",
+  "what": "the act-as test is keyed on the identity kind (user only): a header identity acting as another is not refused",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "return !!who.impersonating || who.actor !== who.sub;",
+    "replace": "return who.kind === \"user\" && (!!who.impersonating || who.actor !== who.sub);"
+   }
+  ]
+ },
+ {
+  "name": "AM6",
+  "what": "the act-as test is actor !== sub only (impersonating alone is not enough)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "return !!who.impersonating || who.actor !== who.sub;",
+    "replace": "return who.actor !== who.sub;"
+   }
+  ]
+ },
+ {
+  "name": "AM7",
+  "what": "the act-as test is impersonating only (an actor that is not the subject is not enough)",
+  "edits": [
+   {
+    "file": "rooms/subjects.ts",
+    "find": "return !!who.impersonating || who.actor !== who.sub;",
+    "replace": "return !!who.impersonating;"
+   }
+  ]
+ },
+ {
+  "name": "AM8",
+  "what": "/chat guarded but GET /:id (the room and its entries) not",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "  r.get(\"/:id\", wrap(async (c, who) => {",
+    "replace": "  r.get(\"/:id\", wrap(async (c, who0) => {\n    const who = { ...who0, actor: who0.sub, impersonating: null } as Identity;"
+   }
+  ]
+ },
+ {
+  "name": "AM9",
+  "what": "GET /:id guarded but /chat not",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "  r.post(\"/:id/chat\", wrap(async (c, who) => {",
+    "replace": "  r.post(\"/:id/chat\", wrap(async (c, who0) => {\n    const who = { ...who0, actor: who0.sub, impersonating: null } as Identity;"
+   }
+  ]
+ },
+ {
+  "name": "AM10",
+  "what": "/chat guarded but /propose not",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "  r.post(\"/:id/propose\", wrap(async (c, who) => {",
+    "replace": "  r.post(\"/:id/propose\", wrap(async (c, who0) => {\n    const who = { ...who0, actor: who0.sub, impersonating: null } as Identity;"
+   }
+  ]
+ },
+ {
+  "name": "AM11",
+  "what": "POST / (open) guarded but GET / (list) not",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "rooms.listRooms(db, who)",
+    "replace": "rooms.listRooms(db, { ...who, actor: who.sub, impersonating: null } as Identity)"
+   }
+  ]
+ },
+ {
+  "name": "AM12",
+  "what": "GET / guarded but POST / (open) not",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "rooms.openRoom(db, rooms.parseSubject(await body(c)), who)",
+    "replace": "rooms.openRoom(db, rooms.parseSubject(await body(c)), { ...who, actor: who.sub, impersonating: null } as Identity)"
+   }
+  ]
+ },
+ {
+  "name": "AM13",
+  "what": "PUT /:id/scope not guarded",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "rooms.setScope(db, c.req.param(\"id\") ?? \"\", scope, who)",
+    "replace": "rooms.setScope(db, c.req.param(\"id\") ?? \"\", scope, { ...who, actor: who.sub, impersonating: null } as Identity)"
+   }
+  ]
+ },
+ {
+  "name": "AM14",
+  "what": "roomOf: the visibility clause is dropped (every by-id route opens a document or choice room)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(3)}`,\n    [id, who.sub, actingAsAnother(who)],",
+    "replace": " AND r.owner_sub = $2`,\n    [id, who.sub, actingAsAnother(who)],"
+   }
+  ]
+ },
+ {
+  "name": "AM15",
+  "what": "list: the SQL filter is dropped (document and choice rooms are listed under act-as)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND ${NOT_PRIVATE_WHEN_ACTING(3)} ORDER BY r.updated_at DESC LIMIT $2`",
+    "replace": " ORDER BY r.updated_at DESC LIMIT $2`"
+   }
+  ]
+ },
+ {
+  "name": "AM16",
+  "what": "list: the filter is applied AFTER the LIMIT (JS, on the 100 newest rows)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND ${NOT_PRIVATE_WHEN_ACTING(3)} ORDER BY r.updated_at DESC LIMIT $2`",
+    "replace": " ORDER BY r.updated_at DESC LIMIT $2`"
+   },
+   {
+    "file": "rooms/repo.ts",
+    "find": "[who.sub, Math.max(1, Math.min(limit, 500)), actingAsAnother(who)],\n  );",
+    "replace": "[who.sub, Math.max(1, Math.min(limit, 500)), actingAsAnother(who)],\n  ).then((rs) => actingAsAnother(who) ? rs.filter((x) => x.subject_kind !== \"document\" && x.subject_kind !== \"choice\") : rs);"
+   }
+  ]
+ },
+ {
+  "name": "AM17",
+  "what": "entries: the clause is dropped (the stored transcript is read by a caller who got the room some other way)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(5)}\n",
+    "replace": " AND r.owner_sub = $2\n"
+   }
+  ]
+ },
+ {
+  "name": "AM18",
+  "what": "history: the clause is dropped (earlier turns feed a chat under act-as)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND e.kind IN ('user', 'assistant') AND ${NOT_PRIVATE_WHEN_ACTING(4)}\n",
+    "replace": " AND e.kind IN ('user', 'assistant')\n"
+   }
+  ]
+ },
+ {
+  "name": "AM19",
+  "what": "appendExchange: the write lock's clause is dropped (an exchange can be written into a refused room)",
+  "edits": [
+   {
+    "file": "rooms/repo.ts",
+    "find": " AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(3)} FOR UPDATE`",
+    "replace": " AND r.owner_sub = $2 FOR UPDATE`"
+   }
+  ]
+ },
+ {
+  "name": "AM20",
+  "what": "the refusal is a different body: a document room under act-as answers 403 instead of the missing room's 404",
+  "edits": [
+   {
+    "file": "routes/rooms.ts",
+    "find": "if (e instanceof SubjectRefused) return c.json({ error: e.message }, 404);\n  if (e instanceof DocError)",
+    "replace": "if (e instanceof SubjectRefused) return c.json({ error: e.message, code: \"act-as\" }, 403);\n  if (e instanceof DocError)"
+   }
+  ]
  }
 ]
