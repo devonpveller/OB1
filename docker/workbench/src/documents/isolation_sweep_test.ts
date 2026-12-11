@@ -1044,9 +1044,11 @@ ${batchMk.left} is not a link`, who_sees: "only_me" }, B);
         hits.push(`HIT cleanup-sources GET /workbench/contract/cleanup/sources (${doorName(door)}) counts B's private dependence: ${JSON.stringify(row.counts)}`);
       }
     }
+    // rw-cleanup-sources-speed: the answer time is part of the record (the 8 s bound of call() is unchanged)
+    const bT0 = performance.now();
     const bList = await wb("GET", "/workbench/contract/cleanup/sources?limit=500", undefined, B);
+    console.log(`sweep: B's GET cleanup/sources?limit=500 answered status ${bList.status} with ${bList.json.sources?.length ?? "no"} rows (total ${bList.json.total}) in ${Math.round(performance.now() - bT0)} ms`);
     const bRow = bList.json.sources?.find((x: any) => x.id === s2);
-    if (!bRow) console.log(`sweep: PROBE B's cleanup/sources status=${bList.status} total=${bList.json.total} listed=${bList.json.sources?.length} body[0..300]=${String(bList.text).slice(0, 300)}`);
     assertEquals([bRow?.counts.document_link, bRow?.counts.report_session], [1, 1],
       `B reads his own dependence on the shared source (B's row: ${JSON.stringify(bRow)}; the database: ${JSON.stringify(await sql(`SELECT kind, ref FROM public.source_dependence($1)`, [s2]))})`);
     console.log(`sweep: GET cleanup/sources counts none of B's private dependence for A (both doors); B reads his own`);

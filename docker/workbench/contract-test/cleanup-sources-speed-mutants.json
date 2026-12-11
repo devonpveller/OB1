@@ -1,0 +1,23 @@
+{
+  "_doc": "rw-cleanup-sources-speed: each mutant breaks the NEW listing in one way the equality case (E) must catch. run-cleanup-sources-speed-tests.ps1 -Mutants all applies one at a time to a copy of src (`find` must occur exactly once) and requires a failing case. M1 drops a dependence kind from the listing's counts, M1b drops one from the shared set (listing and derived state), M2 resolves every caller as person A in the listing, M3 does the same in the derived-unlinked read, M4 ignores the caller's private-claim subject, M5 drops the foreign-work test (a leak).",
+  "mutants": [
+    { "id": "M1-drop-document-link", "file": "contracts/repo/cleanup.ts",
+      "find": "WHERE NOT ${FOREIGN_CONNECTION(\"d\", \"$2\", \"$3\", \"$4\", adminSees)} GROUP BY d.source_id, d.kind),",
+      "replace": "WHERE d.kind <> 'document_link' AND NOT ${FOREIGN_CONNECTION(\"d\", \"$2\", \"$3\", \"$4\", adminSees)} GROUP BY d.source_id, d.kind)," },
+    { "id": "M1b-drop-found-via-lead", "file": "contracts/repo/dependence_set.ts",
+      "find": "JOIN unnest(${ids}) AS u(id) ON s.metadata ->> 'found_via' = u.id::text`;",
+      "replace": "JOIN unnest(${ids}) AS u(id) ON s.metadata ->> 'found_via' = u.id::text AND false`;" },
+    { "id": "M2-caller-is-A-in-listing", "file": "contracts/repo/cleanup.ts",
+      "find": "[limit, who.sub, who.key, claimOwner],",
+      "replace": "[limit, \"sspeed-aaa\", \"sspeed-aaa\", claimOwner]," },
+    { "id": "M3-caller-is-A-in-derived", "file": "contracts/repo/derived_unlinked.ts",
+      "find": "[who.sub, who.key, claimOwner, want],",
+      "replace": "[\"sspeed-aaa\", \"sspeed-aaa\", claimOwner, want]," },
+    { "id": "M4-claim-owner-ignored", "file": "contracts/repo/cleanup.ts",
+      "find": "[limit, who.sub, who.key, claimOwner],",
+      "replace": "[limit, who.sub, who.key, null]," },
+    { "id": "M5-foreign-test-dropped", "file": "contracts/repo/cleanup.ts",
+      "find": "WHERE NOT ${FOREIGN_CONNECTION(\"d\", \"$2\", \"$3\", \"$4\", adminSees)} GROUP BY d.source_id, d.kind),",
+      "replace": "WHERE true GROUP BY d.source_id, d.kind)," }
+  ]
+}
