@@ -251,6 +251,8 @@ Deno.test("U3: stored segments cut the lines; the chapter strip is the same cut 
       const s2: Script = await podScript({ ...dd.d, db: fakeDb(eps, rqRows()) }, who(A), "e7000000-0000-4000-8000-0000000000d1");
       assertEquals(s2.segments.length, 1, text(broken));
       assertEquals(s2.lines.length, 4);
+      assertEquals([s2.segments[0].first_line, s2.segments[0].last_line], [0, 3], text(broken));
+      assert(s2.lines.every((l: Script) => l.segment === 0), `every line is in a segment: ${text(broken)}`);
     }
   });
 });
