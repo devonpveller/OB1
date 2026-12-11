@@ -441,6 +441,15 @@ T("T  limit=500 over the fixture: the per-row path against the real one (printed
     // a generous guard far under the sweep's 8 s bound on an unloaded lab (the base takes seconds)
     assert(t2 - t1 < 3000, `${c.name}: limit=500 took ${Math.round(t2 - t1)} ms`);
   }
+  // the sweep's own scale: a handful of rows. The per-statement fixed cost (JIT, the hidden-run sets) is what a small list pays.
+  for (const c of CALLERS.slice(0, 2)) {
+    const t0 = performance.now();
+    await want(reg, c, 5);
+    const t1 = performance.now();
+    await real(reg, c, 5);
+    const t2 = performance.now();
+    console.log(`T ${c.name} at limit 5: per-row path ${Math.round(t1 - t0)} ms; real path ${Math.round(t2 - t1)} ms`);
+  }
 });
 
 Deno.test({ name: "pool close", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => { await app?.end(); await su?.end(); } });
