@@ -306,6 +306,16 @@ function ensureBuilt(): Promise<string[]> {
 const T = (name: string, fn: () => Promise<void>) =>
   Deno.test({ name, ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => { await ensureBuilt(); await fn(); } });
 
+// byte equality of two long JSON strings; on a difference, name the first one (the line diff of two 100 kB strings takes minutes)
+function sameBytes(got: string, exp: string, what: string) {
+  if (got === exp) return;
+  let i = 0;
+  while (i < got.length && got[i] === exp[i]) i++;
+  throw new Error(`${what}: first difference at character ${i} of ${got.length} / ${exp.length}
+  got: ...${got.slice(Math.max(0, i - 160), i + 160)}
+  exp: ...${exp.slice(Math.max(0, i - 160), i + 160)}`);
+}
+
 const real = (reg: RegistryReader, c: Caller, limit: number, d: Db = db) => cl.listSources(d, reg, limit, c.who, c.claimOwner, seesHiddenSources(c.who));
 const want = (reg: RegistryReader, c: Caller, limit: number) => oracleListSources(db, reg, limit, c.who, c.claimOwner, seesHiddenSources(c.who));
 
@@ -326,7 +336,7 @@ T("E  every caller's answer equals the per-row path's, byte for byte (limit 500 
     for (const limit of [500, 7]) {
       const got = JSON.stringify(await real(reg, c, limit));
       const exp = JSON.stringify(await want(reg, c, limit));
-      assertEquals(got, exp, `${c.name} at limit ${limit}: the answer differs from the per-row path's`);
+      sameBytes(got, exp, `${c.name} at limit ${limit}: the answer differs from the per-row path's`);
       if (limit === 500) answers[c.name] = got;
     }
   }
@@ -359,7 +369,8 @@ T("K  the set-based dependence equals public.source_dependence() for every set-a
   const set = norm(await sql(`SELECT d.source_id::text AS source_id, d.kind, d.ref, d.detail FROM (${mod.DEPENDENCE_OF_SET("$1::uuid[]")}) d`, [ids]));
   const fn = norm(await sql(`SELECT s.id::text AS source_id, d.kind, d.ref, d.detail FROM unnest($1::uuid[]) s(id), LATERAL public.source_dependence(s.id) d`, [ids]));
   assertEquals(set.length, fn.length, "the same number of connections");
-  assertEquals(set, fn, "the same connections, kind, ref and detail");
+  const k = set.findIndex((r, i) => r !== fn[i]);
+  assert(k < 0, `the same connections, kind, ref and detail: first difference at ${k}: set ${set[k]} / function ${fn[k]}`);
 });
 
 // SQL round trips and function executions of ONE list call. A backend reports its function counters when it goes idle - normally within a second, at
