@@ -191,11 +191,6 @@ try {
   $s = Sum $c
   Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 13) "insights_b_integration_test.ts ($($s.Value))"
 
-  Write-Host '[5a2] the adopted tester cases W14-W21 (third identity, hidden synthesis, foreign topics, toggles, act-as, query identity, all-table writes, marker)'
-  $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_b_guards_integration_test.ts') 'integration-W14-W21'
-  $s = Sum $c
-  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 8) "insights_b_guards_integration_test.ts ($($s.Value))"
-
   Write-Host '[5b] the attention suites are still green (T1-T10 and the probes P1-P9)'
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/attention_integration_test.ts', 'src/contracts/attention_isolation_test.ts') 'attention-suites'
   $s = Sum $c
@@ -203,6 +198,11 @@ try {
   $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_integration_test.ts') 'insights-a-suite'
   $s = Sum $c
   Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 16) "rwr-ins-api-a's insights suite still green ($($s.Value))"
+
+  Write-Host '[5a2] the adopted tester cases W14-W21 (third identity, hidden synthesis, foreign topics, toggles, act-as, query identity, all-table writes, marker)'
+  $c = Run-Tests 'green' "$P-wb" @('src/contracts/insights_b_guards_integration_test.ts') 'integration-W14-W21'
+  $s = Sum $c
+  Check ($s.Success -and $s.Groups[1].Value -eq 'ok' -and [int]$s.Groups[3].Value -eq 0 -and [int]$s.Groups[2].Value -eq 8) "insights_b_guards_integration_test.ts ($($s.Value))"
 
   Write-Host '[5c] logs carry no planted data (the marker insmk..., the test subjects)'
   $wl = (Dk logs "$P-wb") + "`n" + (Dk logs "$P-wbfa")
