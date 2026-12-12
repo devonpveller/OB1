@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { Podcasts } from "../src/screens/podcasts/Podcasts";
-import { mapProgress, mapRequest, mapPin, pinCounts, readPins, readTab, TAB_KEY, STAGE_LINES, type Tab } from "../src/screens/podcasts/podcasts-data";
+import { mapProgress, mapRequest, mapPin, pinCounts, readPins, readTab, TAB_KEY, STAGE_LINES, UNCONFIRMED, TAB_UNCONFIRMED, whoIsSignedIn, type Tab } from "../src/screens/podcasts/podcasts-data";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { createFake, type Who } from "../e2e/podcasts-fake.mjs";
@@ -289,6 +289,19 @@ describe("guards: every write that follows an await re-checks the epoch AND the 
     expect(puts()).toEqual([]);
     expect(fake.t.settings.size).toBe(0);
   });
+  it("the tab: the shell resets WHILE the whoami check is in flight (the answer is still the same person): nothing is written", async () => {
+    await open();
+    setFetcher(async (u, init) => {
+      if (u.includes("whoami")) resetState(); // the reset lands during the check
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, body, who);
+      return new Response(JSON.stringify(a.body ?? {}), { status: a.status });
+    });
+    fireEvent.click(tabBtn("failed"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+    expect(puts()).toEqual([]);
+    expect(fake.t.settings.size).toBe(0);
+  });
   it("the tab: a person change between the version read and the write (the second check) also stops it", async () => {
     await open();
     let n = 0;
@@ -335,5 +348,79 @@ describe("a person change without a reload clears what belongs to the person", (
     fireEvent.error(a);
     expect(screen.getByTestId("player-gone").textContent).toMatch(/^This episode is not available\./);
     expect(screen.getByTestId("player-gone").textContent).not.toMatch(/Bob|u-bob|not yours|private|shared/i);
+  });
+});
+
+describe("R4: when the check of who is signed in itself fails, nothing is written, the person is told in a literal sentence, and the button stays usable", () => {
+  const SECRET = "WHOAMI-SERVER-TEXT-7c1d";
+  // whoami answers `how` (500 with a planted body, a 200 that names nobody, or a thrown network error) while everything else is the fake
+  const breakWhoami = (how: "500" | "empty" | "throw") => setFetcher(async (u, init) => {
+    if (u.includes("whoami")) {
+      if (how === "throw") throw new TypeError("network down " + SECRET);
+      return how === "500" ? new Response(JSON.stringify({ error: SECRET }), { status: 500 }) : new Response("{}", { status: 200 });
+    }
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, body, who);
+    return new Response(JSON.stringify(a.body ?? {}), { status: a.status });
+  });
+  const writes = () => requestLog().filter((r) => r.method !== "GET");
+  beforeEach(() => { ids.f = fake.seed.request(fake.people.alice.sub, { title: "My failed one", state: "failed", error: "Error: boom", team_id: ids.teamA }); });
+  const retryBtn = () => within(screen.getAllByTestId("failed-row").find((r) => r.textContent!.includes("My failed one"))!).getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+
+  it.each(["500", "empty", "throw"] as const)("Retry with whoami %s: no write, the literal sentence on that row (never the server's words), Retry usable again", async (how) => {
+    await open();
+    breakWhoami(how);
+    fireEvent.click(retryBtn());
+    const msg = await screen.findByTestId("retry-msg");
+    expect(msg.textContent).toBe(UNCONFIRMED);
+    expect(msg.textContent).toBe("We could not confirm who is signed in, so nothing was changed.");
+    expect(writes()).toHaveLength(0);
+    expect(fake.t.requests.get(ids.f).state).toBe("failed");
+    expect(retryBtn().disabled).toBe(false);
+    expect(page()).not.toContain(SECRET);
+    // the person can try again once the check works: the same button now sends the one retry
+    stub();
+    fireEvent.click(retryBtn());
+    await waitFor(() => expect(writes().filter((r) => /retry/.test(r.url))).toHaveLength(1));
+    expect(fake.t.requests.get(ids.f).state).toBe("queued");
+  });
+  it("a DIFFERENT person is still silent: no write and no sentence (nothing is said about the other person's request)", async () => {
+    await open();
+    who = "bob";
+    fireEvent.click(retryBtn());
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+    expect(writes()).toHaveLength(0);
+    expect(screen.queryByTestId("retry-msg")).toBeNull();
+  });
+  it("the tab with whoami failing: no PUT, the choice stays on screen, and a literal sentence says it was not kept", async () => {
+    await open();
+    breakWhoami("500");
+    fireEvent.click(tabBtn("failed"));
+    const p = await screen.findByTestId("tab-problem");
+    expect(p.textContent).toBe(TAB_UNCONFIRMED);
+    expect(tabBtn("failed").getAttribute("aria-selected")).toBe("true");
+    expect(puts()).toEqual([]);
+    expect(fake.t.settings.size).toBe(0);
+    expect(page()).not.toContain(SECRET);
+    stub();
+    fireEvent.click(tabBtn("pinned"));
+    await waitFor(() => expect(stored("u-alice")?.value).toBe("pinned"));
+    expect(screen.queryByTestId("tab-problem")).toBeNull();
+  });
+  it("a different person on the tab write is silent too (no sentence)", async () => {
+    await open();
+    who = "bob";
+    fireEvent.click(tabBtn("failed"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+    expect(puts()).toEqual([]);
+    expect(screen.queryByTestId("tab-problem")).toBeNull();
+  });
+  it("whoIsSignedIn tells the three apart", async () => {
+    expect(await whoIsSignedIn("u-alice")).toBe("same");
+    expect(await whoIsSignedIn("u-bob")).toBe("other");
+    breakWhoami("500");
+    expect(await whoIsSignedIn("u-alice")).toBe("unknown");
+    breakWhoami("empty");
+    expect(await whoIsSignedIn("u-alice")).toBe("unknown");
   });
 });

@@ -167,6 +167,18 @@ export function timeline(tab: Tab, episodes: Episode[], requests: RenderRequest[
   return out;
 }
 
+// ---- who is signed in NOW: "same" (go on), "other" (a different person: stop without a word), "unknown" (the check itself failed: write nothing and SAY so).
+// isSamePerson answers false for both of the last two, which hid a failed check behind a silent button (R4).
+export type Who = "same" | "other" | "unknown";
+export const UNCONFIRMED = "We could not confirm who is signed in, so nothing was changed.";
+export const TAB_UNCONFIRMED = "We could not confirm who is signed in, so your tab was not kept.";
+export async function whoIsSignedIn(subject: string): Promise<Who> {
+  try {
+    const { data } = await api<any>("GET", "/workbench/workspace/whoami");
+    return typeof data?.subject_sub === "string" && data.subject_sub ? (data.subject_sub === subject ? "same" : "other") : "unknown";
+  } catch { return "unknown"; }
+}
+
 // ---- the chosen tab, kept for the person ON THE SERVER (ui.podcasts_tab, slot 814), nowhere in the browser
 export const TAB_KEY = "ui.podcasts_tab";
 export async function readTab(): Promise<{ tab: Tab | null; version: number }> {

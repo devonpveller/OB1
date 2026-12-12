@@ -17,10 +17,9 @@ import { ItemPicker, type PickerItem } from "../../components/picker";
 import { ApiError } from "../../lib/api";
 import { forgetSettingsRead } from "../../lib/settings-read";
 import { stateEpoch } from "../../lib/state";
-import { isSamePerson } from "../document-editor/editor-data";
 import {
   audioUrl, beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
-  retryRequest, TABS, tabCounts, timeline, TITLE_MAX, when, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
+  retryRequest, TABS, tabCounts, TAB_UNCONFIRMED, timeline, TITLE_MAX, UNCONFIRMED, when, whoIsSignedIn, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
 import { FailedCard } from "./FailedCard";
 import "./podcasts.css";
@@ -66,7 +65,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   const [eps, reloadEps] = useList(readEpisodes, "episodes");
   const [reqs, reloadReqs] = useList(readRequests);
   const [pins, reloadPins] = useList(readPins);
-  const [tab, setTab] = useTab(subject);
+  const [tab, setTab, tabProblem] = useTab(subject);
   const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const q = kept.text;
   const [playing, setPlaying] = useState<string | null>(null);
@@ -103,7 +102,10 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   async function tryAgain(r: RenderRequest) {
     const epoch = stateEpoch();
     setRetryMsg(null);
-    if (!(await isSamePerson(subject)) || epoch !== stateEpoch() || !live.current) return;
+    const who = await whoIsSignedIn(subject);
+    if (epoch !== stateEpoch() || !live.current) return;
+    if (who === "other") return; // a different person is signed in now: nothing is sent, and nothing is said to them about this one
+    if (who === "unknown") { setRetryMsg({ id: r.id, text: UNCONFIRMED }); return; } // the check failed: nothing is sent, and the person is told (never the server's words)
     const out = await retryRequest(r.id);
     if (!live.current || epoch !== stateEpoch()) return;
     if (!out.ok) setRetryMsg({ id: r.id, text: out.message });
@@ -144,6 +146,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
         ))}
       </div>
       <span className="meta pc-saved" data-testid="tab-saved-note">Your chosen tab is kept in your account, the same on every device.</span>
+      {tabProblem && <span className="meta pc-saved" role="status" data-testid="tab-problem">{tabProblem}</span>}
       <div className="pc-search">
         <label htmlFor="pc-q" className="pc-label">Search the titles</label>
         <div className="kq-row">
@@ -227,8 +230,9 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
 // The chosen tab, kept for the person on the server (ui.podcasts_tab). It shows All until the read answers; a click before that wins over the
 // stored one. Every write follows an await (the version read, the whoami check), so the click's epoch and subject are captured at the click
 // and BOTH are checked again before each write: a different person on the page (with or without the shell's reset) gets none of it.
-function useTab(subject: string): [Tab, (t: Tab) => void] {
+function useTab(subject: string): [Tab, (t: Tab) => void, string | null] {
   const [tab, setTabState] = useState<Tab>("all");
+  const [problem, setProblem] = useState<string | null>(null);
   const touched = useRef(false);
   const live = useRef(true);
   const version = useRef<number | null>(null);
@@ -247,7 +251,15 @@ function useTab(subject: string): [Tab, (t: Tab) => void] {
     touched.current = true;
     setTabState(t);
     const epoch = stateEpoch();
-    const same = async () => live.current && epoch === stateEpoch() && (await isSamePerson(subject)) && live.current && epoch === stateEpoch();
+    setProblem(null);
+    // "other" stops silently; "unknown" (the whoami check failed) writes nothing and says so in a literal sentence
+    const same = async () => {
+      if (!live.current || epoch !== stateEpoch()) return false;
+      const who = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return false;
+      if (who === "unknown") { setProblem(TAB_UNCONFIRMED); return false; }
+      return who === "same";
+    };
     chain.current = chain.current.then(async () => {
       try {
         if (!(await same())) return;
@@ -263,7 +275,7 @@ function useTab(subject: string): [Tab, (t: Tab) => void] {
       } catch { /* the tab is only a convenience: the next open shows the last one that was kept */ }
     });
   }, [subject]);
-  return [tab, set];
+  return [tab, set, problem];
 }
 
 function Owner({ label }: { label: string }) {
