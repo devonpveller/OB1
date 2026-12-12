@@ -6,9 +6,12 @@
 //   POST /__lifecycle/<source id>/<state> change a shared source's state (active, suppressed, unlinked) or erase it ("erased")
 //   POST /__rename/<source id>            body {title}: the shared source's title (a long one, to try the layout)
 //   POST /__plant/<person>/<key>          body {value}: set one of that person's account keys, as another browser would
+//   POST /__signout/<0|1>                 the identity answers "not signed in" (1) or the person again (0)
+//   POST /__shot/<name>                   body: a PNG in base64; written to /shots when the lab mounts it
 //   GET  /__log                           every request seen (method, url, mode, whether the door key was present)
 //   GET  /__db                            the to-place rows (all owners), both accounts, and the planted ids
 import http from "node:http";
+import { writeFileSync, existsSync } from "node:fs";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createSavedFake } from "./saved-fake.mjs";
 import { createLibraryFake, SRC, SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } from "./library-fake.mjs";
@@ -19,6 +22,8 @@ const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let mode = "alice";
 let log = [];
+let signedOut = false; // POST /__signout/1: the identity answers "not signed in" (whoami 401, auth/me signed_in false)
+
 
 http.createServer((req, res) => {
   const json = (o, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store", ...h }); res.end(JSON.stringify(o)); };
@@ -28,13 +33,17 @@ http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     const p = u.pathname;
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch { return json({ error: "bad json" }, 400); }
+    let m0;
+    if (!/^\/__shot\//.test(p)) { try { body = raw ? JSON.parse(raw) : {}; } catch { return json({ error: "bad json" }, 400); } }
     if (p === "/__log") return json(log);
     if (p === "/__db") {
       return json({ pending: lib.pendingRows(), accounts: { alice: lib.account("alice"), bob: lib.account("bob") },
         ids: { SRC: Array.from({ length: 12 }, (_, i) => SRC(i + 1)), SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } });
     }
-    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; return json({ ok: true }); }
+    m0 = /^\/__signout\/([01])$/.exec(p);
+    if (m0) { signedOut = m0[1] === "1"; return json({ signedOut }); }
+    if (/^\/__shot\//.test(p)) { if (existsSync("/shots")) writeFileSync("/shots/" + p.slice(8).replace(/[^\w.-]/g, "_") + ".png", Buffer.from(raw, "base64")); return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; signedOut = false; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -45,9 +54,9 @@ http.createServer((req, res) => {
     if (m && PEOPLE[m[1]]) { lib.plantAccount(m[1], decodeURIComponent(m[2]), body.value); return json({ ok: true }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
     const me = PEOPLE[mode];
-    if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/workspace/whoami") return signedOut ? json({ error: "sign in" }, 401) : json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
-    if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
+    if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: !signedOut, kind: signedOut ? "anonymous" : "user", subject_sub: signedOut ? null : me.sub, name: me.name });
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });

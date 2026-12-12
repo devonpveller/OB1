@@ -28,6 +28,17 @@ export const UI_KEYS = {
   recent: "library.recent",
 } as const;
 export type UiKey = (typeof UI_KEYS)[keyof typeof UI_KEYS];
+// the person's two Recently viewed settings (user-tier keys of the registry: init-settings-labels.sql). They are READ here, never
+// written by this file (the Settings screen writes them). A key the person never set answers its default.
+// the registry's options for library.recent_size (init-settings-labels.sql), and the size used until the setting is read
+export const STRIP_SIZES = [5, 8, 10, 15] as const;
+export const STRIP_DEFAULT = 8;
+// a stored value as a size: one of the options as it is, else the nearest option (a stale value outside the options), else the default
+export function stripSize(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return STRIP_DEFAULT;
+  return STRIP_SIZES.reduce((best, o) => (Math.abs(o - v) < Math.abs(best - v) ? o : best), STRIP_SIZES[0] as number);
+}
+export const STRIP_PREF_KEYS = { size: "library.recent_size", clearOnSignout: "library.clear_on_signout" } as const;
 
 // the menu's screens (the registry's enum for ui.start_screen)
 export const START_SCREENS = ["home", "research", "chat", "documents", "ideas", "podcasts", "library"] as const;
@@ -63,12 +74,16 @@ export interface UiState {
   lastDocument: Versioned<string>;
   startScreen: Versioned<StartScreen>;
   recent: Versioned<RecentItem[]>;
+  stripSize: number; // library.recent_size: 5, 8, 10 or 15
+  clearOnSignout: boolean; // library.clear_on_signout
 }
 export const emptyUiState = (): UiState => ({
   lockedDocument: { value: null, version: 0 },
   lastDocument: { value: null, version: 0 },
   startScreen: { value: null, version: 0 },
   recent: { value: null, version: 0 },
+  stripSize: STRIP_DEFAULT,
+  clearOnSignout: false,
 });
 
 // The write was refused because the stored version moved on (another browser wrote first). Nothing changed.
@@ -155,6 +170,15 @@ function pick(settings: SettingOut[], key: UiKey): { value: unknown; version: nu
   return { value: s?.value ?? null, version: typeof s?.version === "number" ? s.version : 0 };
 }
 
+// what the person's setting is now: the value they stored, else the registry's default the server sends with the key
+function prefOf(list: unknown[], key: string): unknown {
+  const s = list.find((x) => (x as { key?: unknown })?.key === key) as { value?: unknown; default?: unknown } | undefined;
+  return s?.value ?? s?.default ?? null;
+}
+export function readStripPrefs(list: unknown[]): { stripSize: number; clearOnSignout: boolean } {
+  return { stripSize: stripSize(prefOf(list, STRIP_PREF_KEYS.size)), clearOnSignout: prefOf(list, STRIP_PREF_KEYS.clearOnSignout) === true };
+}
+
 export async function loadUiState(): Promise<UiState> {
   const data = (await readSettings()) as { settings?: SettingOut[] };
   const list = Array.isArray(data.settings) ? data.settings : [];
@@ -167,6 +191,7 @@ export async function loadUiState(): Promise<UiState> {
     lastDocument: { value: asDoc(last.value), version: last.version },
     startScreen: { value: isScreen(start.value) ? start.value : null, version: start.version },
     recent: { value: normalizeRecent(rec.value), version: rec.version },
+    ...readStripPrefs(list),
   };
 }
 
@@ -256,6 +281,8 @@ let accountError: string | null = null;
 let serverRecent: RecentItem[] = []; // the last library.recent this page knows the SERVER holds (what a queued write is computed from)
 let recentPending = 0; // library.recent writes queued or running
 let loadedOnce = false; // the account has been read for the person on this page (a failed read leaves it false)
+let stripSizeNow = STRIP_DEFAULT; // library.recent_size as this page last read it
+let clearOnSignoutNow = false; // library.clear_on_signout as this page last read it
 let snap = 0; // bumped on every change: what useSyncExternalStore watches
 const subs = new Set<() => void>();
 const emit = () => { snap++; subs.forEach((f) => f()); };
@@ -264,6 +291,8 @@ export const getLockedDocument = (): DocRef | null => locked;
 export const getLastDocument = (): DocRef | null => last;
 export const getStartScreen = (): StartScreen | null => startScreen;
 export const getRecent = (): RecentItem[] => recent;
+export const getStripSize = (): number => stripSizeNow;
+export const getClearOnSignout = (): boolean => clearOnSignoutNow;
 export const getAccountError = (): string | null => accountError;
 export const isLoadingState = (): boolean => loading;
 export const isAccountLoaded = (): boolean => loadedOnce;
@@ -286,15 +315,67 @@ export function resetState() {
   loadedOnce = false;
   serverRecent = [];
   recentPending = 0;
+  stripSizeNow = STRIP_DEFAULT;
+  clearOnSignoutNow = false;
+  pendingClear = null;
   accountError = null;
   emit();
 }
+
+// Read the person's two Recently viewed settings again, now (the Settings screen may have changed them since the page read the account),
+// so the next open is judged by what they say today. A failed read keeps what the page had.
+export async function refreshStripPrefs(): Promise<void> {
+  const my = epoch;
+  try {
+    forgetSettingsRead();
+    const data = (await readSettings()) as { settings?: unknown[] };
+    if (epoch !== my) return;
+    const p = readStripPrefs(Array.isArray(data.settings) ? data.settings : []);
+    if (p.stripSize !== stripSizeNow || p.clearOnSignout !== clearOnSignoutNow) { stripSizeNow = p.stripSize; clearOnSignoutNow = p.clearOnSignout; emit(); }
+  } catch { /* keep what the page had */ }
+}
+
+// The person has SIGNED OUT (the identity answers "not signed in" after it answered a person): the strip is theirs, so it leaves the
+// page at once whatever the setting says; and with library.clear_on_signout on, their account's list is cleared too (a versioned
+// delete). The page learns of a sign-out only after the session is gone, so that delete is often refused: then the clear is KEPT IN
+// MEMORY for THAT person (`pendingClear`) and sent as soon as the same page sees the same person sign in again, before their account is
+// read (loadAccountState waits for it). A different person signing in drops it: nobody else's list is ever cleared. A reload loses it
+// (nothing is kept in the browser). `subject` is the person who signed out. Returns whether a clear was asked for.
+let pendingClear: string | null = null; // the subject whose list is still to be cleared
+let clearing: Promise<void> | null = null;
+export async function applySignOut(subject: string | null = null): Promise<boolean> {
+  const clearing_ = clearOnSignoutNow && loadedOnce;
+  const v = ver[UI_KEYS.recent];
+  let failed = false;
+  if (clearing_) {
+    try { await write<RecentItem[]>(UI_KEYS.recent, null, v); } catch { failed = true; }
+  }
+  resetState();
+  pendingClear = clearing_ && failed ? subject : null;
+  return clearing_;
+}
+// A person is on the page (the identity answered). The kept clear is sent only for the SAME person who signed out.
+export function personSignedIn(subject: string): void {
+  const mine = pendingClear;
+  pendingClear = null;
+  if (mine === null || mine !== subject) return;
+  const my = epoch;
+  clearing = (async () => {
+    try {
+      const s = await loadUiState();
+      if (epoch !== my) return;
+      await write<RecentItem[]>(UI_KEYS.recent, null, s.recent.version);
+    } catch { /* refused again: the list stays, nothing else changes */ }
+  })().finally(() => { clearing = null; });
+}
+export const hasPendingClear = (): boolean => pendingClear !== null;
 
 const msg = (e: unknown, d: string) => (e instanceof Error ? e.message : d);
 
 // Reads the account into the page's copy. A document that is no longer live shows as "none"; a read that fails
 // (a 5xx, no network, signed out) keeps what the page had and reports an error. A reset during the read drops it.
 export async function loadAccountState(): Promise<void> {
+  if (clearing) await clearing; // a clear kept from the last sign-out goes first, so the stale list is not read back
   const my = epoch;
   // a key this page has changed (this epoch) is newer than any read: the read does not overwrite it. (A stale
   // refusal resets that key's mark first, so the account's value then wins.)
@@ -308,6 +389,7 @@ export async function loadAccountState(): Promise<void> {
       [UI_KEYS.startScreen]: s.startScreen.version, [UI_KEYS.recent]: s.recent.version,
     };
     serverRecent = clone(s.recent.value ?? []);
+    stripSizeNow = s.stripSize; clearOnSignoutNow = s.clearOnSignout;
     if (fresh(UI_KEYS.startScreen)) startScreen = s.startScreen.value;
     if (fresh(UI_KEYS.recent)) recent = frozen(s.recent.value ?? []);
     const lk = s.lockedDocument.value ? await resolveDocument(s.lockedDocument.value) : null;

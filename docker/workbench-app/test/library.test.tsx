@@ -66,7 +66,14 @@ const chips = () => Array.from(document.querySelectorAll<HTMLElement>('[data-tes
 const keys = () => chips().map((c) => c.getAttribute("data-key"));
 const chip = (key: string) => chips().find((c) => c.getAttribute("data-key") === key)!;
 const stored = (p: Person = "alice") => (lib.account(p)["library.recent"]?.value ?? []) as { kind: string; id: string; locked?: boolean }[];
-const menu = (key: string) => { fireEvent.click(within(chip(key)).getByTestId("chip-menu")); return screen.getByTestId("chip-actions"); };
+// the strip's ONE menu (rwr-lib-strip-pin): opened if it is not, then the item inside it
+const mb = (id: string) => { if (!screen.queryByTestId("strip-menu-panel")) fireEvent.click(screen.getByTestId("strip-menu")); return screen.getByTestId(id); };
+// a bulk close is judged from the OPEN chip: make `key` the open one (its tab), then the menu's item
+const closeBy = (key: string, scope: "left" | "right" | "others") => {
+  const [kind, ...id] = key.split(":");
+  act(() => navigate(`/library?${kind}=${id.join(":")}`));
+  return mb("act-close-" + scope);
+};
 const puts = () => seen.filter((r) => r.method === "PUT" && r.url.includes("library.recent"));
 const lockDoc = () => lib.plantAccount("alice", "ui.locked_document", CPU);
 
@@ -123,22 +130,22 @@ describe("acceptance 1: the strip keeps the last 8 plus locked chips", () => {
   it("a locked chip is never evicted: lock the first, open 9 more, it is still there with the last 8", async () => {
     await boot();
     await open("source", SRC(1));
-    fireEvent.click(within(menu(`source:${SRC(1)}`)).getByTestId("act-lock"));
-    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("true"));
+    fireEvent.click(within(chip(`source:${SRC(1)}`)).getByTestId("chip-pin"));
+    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-pinned")).toBe("true"));
     for (let n = 2; n <= 10; n++) await open("source", SRC(n));
     expect(keys()).toContain(`source:${SRC(1)}`);
-    expect(chips().filter((c) => c.getAttribute("data-locked") !== "true")).toHaveLength(8);
-    expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("true");
+    expect(chips().filter((c) => c.getAttribute("data-pinned") !== "true")).toHaveLength(8);
+    expect(chip(`source:${SRC(1)}`).getAttribute("data-pinned")).toBe("true");
     expect(stored().find((x) => x.id === SRC(1))?.locked).toBe(true);
     expect(stored()).toHaveLength(9);
   });
   it("unlocking puts the chip back among the evictable ones", async () => {
     await boot();
     await open("source", SRC(1));
-    fireEvent.click(within(menu(`source:${SRC(1)}`)).getByTestId("act-lock"));
-    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("true"));
-    fireEvent.click(within(menu(`source:${SRC(1)}`)).getByTestId("act-lock"));
-    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-locked")).toBe("false"));
+    fireEvent.click(within(chip(`source:${SRC(1)}`)).getByTestId("chip-pin"));
+    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-pinned")).toBe("true"));
+    fireEvent.click(within(chip(`source:${SRC(1)}`)).getByTestId("chip-pin"));
+    await waitFor(() => expect(chip(`source:${SRC(1)}`).getAttribute("data-pinned")).toBe("false"));
     for (let n = 2; n <= 10; n++) await open("source", SRC(n));
     expect(keys()).not.toContain(`source:${SRC(1)}`);
   });
@@ -161,7 +168,7 @@ describe("acceptance 3: the strip is kept with the account, not the browser", ()
   it("another browser (a fresh page, empty storage) shows the same strip; nothing is in localStorage or sessionStorage", async () => {
     await boot();
     for (let n = 1; n <= 3; n++) await open("source", SRC(n));
-    fireEvent.click(within(menu(`source:${SRC(2)}`)).getByTestId("act-lock"));
+    fireEvent.click(within(chip(`source:${SRC(2)}`)).getByTestId("chip-pin"));
     await waitFor(() => expect(stored().find((x) => x.id === SRC(2))?.locked).toBe(true));
     const was = keys();
     cleanup(); resetState(); titles.clear(); seen = [];
@@ -169,7 +176,7 @@ describe("acceptance 3: the strip is kept with the account, not the browser", ()
     render(<App />);
     await ready();
     await waitFor(() => expect(keys()).toEqual(was));
-    expect(chip(`source:${SRC(2)}`).getAttribute("data-locked")).toBe("true");
+    expect(chip(`source:${SRC(2)}`).getAttribute("data-pinned")).toBe("true");
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });
@@ -264,22 +271,22 @@ describe("the chip menu and the five closes", () => {
     await boot();
     for (let n = 1; n <= 6; n++) await open("source", SRC(n));
     // strip, newest first: 6 5 4 3 2 1
-    fireEvent.click(within(menu(`source:${SRC(5)}`)).getByTestId("act-lock"));
-    await waitFor(() => expect(chip(`source:${SRC(5)}`).getAttribute("data-locked")).toBe("true"));
+    fireEvent.click(within(chip(`source:${SRC(5)}`)).getByTestId("chip-pin"));
+    await waitFor(() => expect(chip(`source:${SRC(5)}`).getAttribute("data-pinned")).toBe("true"));
   };
   const key = (n: number) => `source:${SRC(n)}`;
-  const choose = (n: number, act: string) => fireEvent.click(within(menu(key(n))).getByTestId(act));
+  const choose = (n: number, act: string) => fireEvent.click(act === "act-close" ? within(chip(key(n))).getByTestId("chip-close") : closeBy(key(n), act.replace("act-close-", "") as "left" | "right" | "others"));
   const confirm = () => screen.getByTestId("confirm-close");
   const yes = async () => { fireEvent.click(screen.getByTestId("confirm-yes")); await waitFor(() => expect(screen.queryByTestId("confirm-close")).toBeNull()); };
 
-  it("close one: a chip's own Close removes it at once; a locked chip's Close is off, with the reason", async () => {
+  it("close one: a chip's own x removes it at once, pinned or not (a bulk close is the one that keeps the pinned ones)", async () => {
     await six();
     choose(3, "act-close");
     await waitFor(() => expect(keys()).not.toContain(key(3)));
     expect(stored().map((x) => x.id)).not.toContain(SRC(3));
-    const m = menu(key(5));
-    expect((within(m).getByTestId("act-close") as HTMLButtonElement).disabled).toBe(true);
-    expect(m.textContent).toMatch(/Unlock/);
+    choose(5, "act-close"); // pinned
+    await waitFor(() => expect(keys()).not.toContain(key(5)));
+    expect(stored().map((x) => x.id)).not.toContain(SRC(5));
   });
   it("close left closes the unlocked chips before it; locked ones stay", async () => {
     await six();
@@ -301,11 +308,11 @@ describe("the chip menu and the five closes", () => {
     choose(3, "act-close-others");
     await yes();
     await waitFor(() => expect(keys()).toEqual([key(5), key(3)]));
-    expect(chip(key(5)).getAttribute("data-locked")).toBe("true");
+    expect(chip(key(5)).getAttribute("data-pinned")).toBe("true");
   });
   it("close all closes every unlocked chip and keeps the locked one", async () => {
     await six();
-    fireEvent.click(screen.getByTestId("close-all"));
+    fireEvent.click(mb("close-all"));
     expect(confirm().getAttribute("data-action")).toBe("all");
     await yes();
     await waitFor(() => expect(keys()).toEqual([key(5)]));
@@ -315,18 +322,18 @@ describe("the chip menu and the five closes", () => {
     await six();
     choose(3, "act-close-others");
     expect(confirm().getAttribute("data-target")).toBe(key(3));
-    expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(true);
-    for (const b of screen.getAllByTestId("chip-menu")) expect((b as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("strip-menu-panel")).toBeNull(); // the menu closed when it asked, and cannot be opened while the question stands
+    for (const b of [...screen.getAllByTestId("chip-pin"), ...screen.getAllByTestId("chip-close"), screen.getByTestId("strip-menu")]) expect((b as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("confirm-no"));
     expect(screen.queryByTestId("confirm-close")).toBeNull();
     expect(keys()).toHaveLength(6);
-    expect((screen.getByTestId("close-all") as HTMLButtonElement).disabled).toBe(false);
+    expect((mb("close-all") as HTMLButtonElement).disabled).toBe(false);
   });
   it("a close that would close nothing is off, with the reason, instead of asking", async () => {
     await six();
-    const m = menu(key(6)); // newest: nothing to its left
-    expect((within(m).getByTestId("act-close-left") as HTMLButtonElement).disabled).toBe(true);
-    expect(within(m).getByTestId("act-close-left").getAttribute("title") ?? m.textContent).toMatch(/Nothing/);
+    const b = closeBy(key(6), "left") as HTMLButtonElement; // newest: nothing to its left
+    expect(b.disabled).toBe(true);
+    expect(b.getAttribute("title")).toMatch(/Nothing/);
   });
   it("closing the chip that is open leaves the item tab for the Library's first tab", async () => {
     await boot();
@@ -349,7 +356,7 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
     await boot("/library", () => { lockDoc(); plantList(); });
     titles.remember("claim", CLAIM_SHARED, "CLAIM-SHARED the socket takes 165 W"); // read from a search hit in this page
     await waitFor(() => expect(chip(`source:${SRC_HIDDEN}`).getAttribute("data-state")).toBe("suppressed"));
-    const btn = screen.getByTestId("add-all") as HTMLButtonElement;
+    const btn = mb("add-all") as HTMLButtonElement;
     expect(btn.textContent).toMatch(/ALPHA Upgrading the CPU/);
     fireEvent.click(btn);
     await waitFor(() => expect(screen.getByTestId("add-result").textContent).toMatch(/Added 3/));
@@ -363,16 +370,16 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
   it("a second 'add all' adds nothing new: the cites are already waiting (409), counted, not repeated", async () => {
     await boot("/library", () => { lockDoc(); plantList(); });
     await waitFor(() => expect(chip(`source:${SRC_HIDDEN}`).getAttribute("data-state")).toBe("suppressed"));
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result").textContent).toMatch(/Added 2/));
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result").textContent).toMatch(/2 already waiting/));
     expect(lib.pendingRows()).toHaveLength(2);
   });
   it("a claim this page never read is not offered for citing: its id never reaches the to-place route", async () => {
     await boot("/library", () => { lockDoc(); plantList(); });
     await waitFor(() => expect(chip(`source:${SRC_HIDDEN}`).getAttribute("data-state")).toBe("suppressed"));
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
     expect(JSON.stringify(seen.filter((r) => r.url.includes("pending-refs")))).not.toContain(CLAIM_PRIVATE_A);
     expect(lib.pendingRows().some((r) => r.claim_id === CLAIM_PRIVATE_A)).toBe(false);
@@ -380,7 +387,7 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
   it("with NO locked document it asks which one through the shared picker and adds nothing until one is chosen", async () => {
     await boot("/library", plantList);
     await waitFor(() => expect(chip(`source:${SRC_HIDDEN}`).getAttribute("data-state")).toBe("suppressed"));
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     const picker = await screen.findByTestId("picker");
     expect(picker.getAttribute("data-mode")).toBe("single");
     expect(seen.some((r) => r.url.includes("pending-refs"))).toBe(false);
@@ -400,8 +407,8 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
   });
   it("cancelling the picker adds nothing and does not lock a document", async () => {
     await boot("/library", plantList);
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("add-all"));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(mb("add-all"));
     await screen.findByTestId("picker");
     fireEvent.click(screen.getAllByText("Cancel")[0]);
     expect(screen.queryByTestId("picker")).toBeNull();
@@ -410,14 +417,14 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
   });
   it("is off, with the reason, when nothing in the strip can be cited", async () => {
     await boot();
-    expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("add-all-why").textContent).toMatch(/Nothing in Recently viewed/);
+    expect((mb("add-all") as HTMLButtonElement).disabled).toBe(true);
+    expect(mb("add-all-why").textContent).toMatch(/Nothing in Recently viewed/);
   });
   it("says what happened when the document is no longer there (404), and adds nothing", async () => {
     await boot("/library", () => { lockDoc(); plantList(); });
     await waitFor(() => expect(chip(`source:${SRC_HIDDEN}`).getAttribute("data-state")).toBe("suppressed"));
     docs.db().docs.delete(CPU);
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result").textContent).toMatch(/document is not available/));
     expect(lib.pendingRows()).toEqual([]);
   });
@@ -426,16 +433,16 @@ describe("acceptance 2: 'add all' goes to the locked document's to-place list, o
 describe("save all", () => {
   it("is off, with the reason, while the strip holds nothing that can be saved; it sends nothing", async () => {
     await boot();
-    const b = screen.getByTestId("save-all") as HTMLButtonElement;
+    const b = mb("save-all") as HTMLButtonElement;
     expect(b.disabled).toBe(true);
-    expect(screen.getByTestId("save-all-why").textContent).toMatch(/Nothing in Recently viewed can be saved/);
+    expect(mb("save-all-why").textContent).toMatch(/Nothing in Recently viewed can be saved/);
     fireEvent.click(b);
     expect(seen.filter((r) => r.method === "POST" && /\/saved/.test(r.url))).toEqual([]);
   });
   it("saves every source and claim in the strip to the reading list, one save each, and says how many", async () => {
     await boot();
     await open("source", SRC(1)); await open("source", SRC(2));
-    const b = screen.getByTestId("save-all") as HTMLButtonElement;
+    const b = mb("save-all") as HTMLButtonElement;
     await waitFor(() => expect(b.disabled).toBe(false));
     fireEvent.click(b);
     await waitFor(() => expect(screen.getByTestId("save-all-status").textContent).toMatch(/Saved 2 for reading/));
@@ -519,11 +526,12 @@ describe("acceptance 4 and 6: two identities", () => {
       await boot("/library", () => { lockDoc(); lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }, { kind: "claim", id: CLAIM_SHARED }]); });
       titles.remember("source", SRC(1), "SRC-SHARED Source 1");
       titles.remember("claim", CLAIM_SHARED, "CLAIM-SHARED the socket takes 165 W");
-      await waitFor(() => expect(screen.getByTestId("add-all").textContent).toMatch(/ALPHA Upgrading the CPU/));
-      fireEvent.click(screen.getByTestId("add-all"));
+      await waitFor(() => expect(mb("add-all").textContent).toMatch(/ALPHA Upgrading the CPU/));
+      fireEvent.click(mb("add-all"));
       await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
       choose(chip(`source:${SRC(1)}`));
       expect(screen.getByTestId("confirm-close")).toBeTruthy();
+      act(() => navigate("/library")); // the address alice had open is not what bob is sent to: he would open it himself, and that is his own write
       const writesBefore = seen.filter((r) => r.method !== "GET" && r.method !== "POST").length;
       await switchTo("bob");
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
@@ -538,8 +546,7 @@ describe("acceptance 4 and 6: two identities", () => {
     } finally { vi.useRealTimers(); }
   });
   function choose(c: HTMLElement) {
-    fireEvent.click(within(c).getByTestId("chip-menu"));
-    fireEvent.click(within(screen.getByTestId("chip-actions")).getByTestId("act-close-others"));
+    fireEvent.click(closeBy(c.getAttribute("data-key")!, "others"));
   }
   it("a toast or dialog made for alice's chip is gone when bob is on the page, and bob's first open does not carry alice's list", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -560,8 +567,8 @@ describe("acceptance 4 and 6: two identities", () => {
     await boot("/library", () => { statesDelay = delay; who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
     await waitFor(() => expect(keys()).toHaveLength(1));
     // Add all is disabled ("Checking the sources") until the source-states read lands: click it only when it is live
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 6000 });
-    fireEvent.click(screen.getByTestId("add-all"));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 6000 });
+    fireEvent.click(mb("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });
     await waitFor(() => expect(screen.getByTestId("picker-empty")).toBeTruthy());
@@ -601,8 +608,8 @@ describe("cloud and local: this item sends nothing to any model", () => {
     await boot("/library", () => { lockDoc(); });
     titles.remember("source", SRC(1), "SRC-SHARED Source 1");
     await open("source", SRC(1)); await open("source", SRC(2));
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("add-all"));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
     // rwr-source adds the source screen's own reads of the library: the reader, the reference's type, the quality, the neighbours and "used in"; rwr-saved adds saved/
     const ok = /^\/workbench\/(settings(\/|$)|contract\/(attention$|source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours)|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;

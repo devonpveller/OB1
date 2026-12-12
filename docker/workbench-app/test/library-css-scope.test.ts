@@ -34,7 +34,7 @@ describe("library.css is scoped to the Library screen", () => {
   });
   it("the strip wraps and its chips can shrink, so nothing inside main is wider than main at 400 px", () => {
     expect(css).toMatch(/\.library \.strip-chips\s*\{[^}]*flex-wrap:\s*wrap/);
-    expect(css).toMatch(/\.library \.rv-chip\s*\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.library \.rv-chip\s*\{[^}]*max-width:\s*100%/); // a chip shrinks to a floor of 78 px and never past its box
     expect(css).toMatch(/\.library \.rv-open\s*\{[^}]*(overflow-wrap:\s*anywhere|text-overflow:\s*ellipsis)/);
     expect(css).toMatch(/\.library \.tabs\s*\{[^}]*flex-wrap:\s*wrap/);
   });
