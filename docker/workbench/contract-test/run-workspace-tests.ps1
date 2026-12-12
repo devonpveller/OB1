@@ -643,6 +643,9 @@ try {
     Write-Host '[5l] the digest''s window and the podcast''s team are read per run for the run owner (the services'' own functions, real PostgREST)'
     $pa = "settings-pod-a-$rand"; $pb = "settings-pod-b-$rand"; $team = "settings-team-$rand"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ('$team', '$pa', 'probe team $rand')"
+    # rwr-set-labels-api (slot 811): podcast.team is retired (no route, a trigger refuses the key), so the value a person stored BEFORE the
+    # retirement is planted by SQL with the limits trigger off for this one insert - what the podcast service reads through setting_get.
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_0_limits; INSERT INTO public.user_settings (owner_sub, key, value, updated_by) VALUES ('$pa', 'podcast.team', to_jsonb('$team'::text), '$pa'); ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_0_limits"
     $o = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro",
       '-e', 'PROBE_REST=http://openbrain-rest', '-e', "PROBE_WB=http://$P-wb:8000", '-e', "PROBE_KEY=$key",
       '-e', "PROBE_OWNER=$pa", '-e', "PROBE_OTHER=$pb", '-e', "PROBE_TEAM=$team",
