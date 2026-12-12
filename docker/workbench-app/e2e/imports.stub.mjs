@@ -50,7 +50,7 @@ http.createServer(async (req, res) => {
   if (raw.length && ct.startsWith("multipart/form-data")) {
     form = {};
     const fd = await new Request("http://x", { method: "POST", headers: { "content-type": ct }, body: raw }).formData();
-    for (const [k, v] of fd.entries()) form[k] = typeof v === "string" ? v : { name: v.name, head: (await v.text()).slice(0, 512) };
+    for (const [k, v] of fd.entries()) { const x = typeof v === "string" ? v : { name: v.name, head: (await v.text()).slice(0, 512) }; form[k] = k in form ? [].concat(form[k], x) : x; }
   } else if (raw.length && req.method === "PUT") bytes = { length: raw.length, head: raw.subarray(0, 512).toString("latin1") };
   else if (raw.length) j = JSON.parse(raw.toString("utf8"));
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, keys: Object.keys(form ?? j) });

@@ -29,12 +29,19 @@ export function actionsOf(status) {
 export const MB = 1024 * 1024;
 export const UPLOAD_LIMITS = { max_file_bytes: 500 * MB, max_unfinished_bytes: 1024 * MB, max_piece_bytes: 16 * MB, piece_bytes: 8 * MB, abandon_hours: 24 };
 export const NO_SUCH_UPLOAD = "no such upload";
+// rwr-import-batch-api (workbench/src/batch/*, contracts/routes/import_batch.ts): the batch routes as far as the Imports screen meets them.
+export const WHO_SEES_ASK = "choose who sees what you add: who_sees is only_me or everyone";
+export const NOT_A_LINK = "not a web link: a link starts with http:// or https://";
+export const MAX_BATCH_LINES = 100;
+export const MAX_BATCH_FILES = 20;
 const UP = "/workbench/contract/uploads";
 
 export function createFake() {
   let n = 0;
   const uploads = new Map(); // id -> { owner, filename, size, sha256, state, reason, job_id, pieces: Map<offset,{length,head}>, created }
   const jobs = new Map();
+  const batches = new Map(); // id -> { id, owner, kind, who_sees }
+  const attention = new Map(); // owner -> "on" | "paused" | "off" (absent = off: the caller's switch is off until they turn it on)
   const docs = []; // { owner, path, title, refinery: bool }
   const ideas = []; // { owner, id, title, status }
   const inlets = []; // { owner, kind, created } - the caller's own connections (slot 600's inlet_connections_of)
@@ -56,7 +63,7 @@ export function createFake() {
     kind: j.mode, id: j.id, status: j.status, state: ACTIVE.includes(j.status) ? "loading" : "current", created_at: iso(j.created), updated_at: iso(j.updated),
     detail: { mode: j.mode, origin: j.origin, source_id: j.source_id, target_notebook: null, error: j.error, staged: false, committed: false, duplicate: false,
       url: j.url, filename: j.filename, content_type: j.content_type, refinery_id: j.refinery_id, doc_path: j.doc_path, held_source_id: j.held_source_id, attempts: j.attempts,
-      phase: j.status, ...actionsOf(j.status) },
+      phase: j.status, batch_id: j.batch_id ?? null, who_sees: j.batch_id ? batches.get(j.batch_id)?.who_sees ?? null : null, ...actionsOf(j.status) },
   });
   const mine = (who, kind, jid) => {
     const j = UUID.test(jid) ? jobs.get(String(jid).toLowerCase()) : null;
@@ -219,6 +226,51 @@ export function createFake() {
       const j = seed(who, { mode: "add", status: "queued", url: url || null, filename: file ? file.name : null, refinery_id: refineryId ? refineryId.toLowerCase() : null, doc_path: docPath });
       return { status: 202, body: { job_id: j.id, kind: "add", status: "queued", origin: "workspace" } };
     }
+    if (method === "GET" && path === "/workbench/contract/attention") {
+      return { status: 200, body: { state: attention.get(who) ?? "off", asked: attention.has(who), rows: 0, untracked: [], notice: {} } };
+    }
+    if (method === "POST" && (path === "/workbench/intake/batch" || path === "/workbench/intake/batch/files")) {
+      const files = path.endsWith("/files");
+      const b = form ?? json;
+      if (b.who_sees !== "only_me" && b.who_sees !== "everyone") return { status: 400, body: { error: WHO_SEES_ASK } };
+      const batch = { id: id(), owner: who, kind: files ? "files" : "links", who_sees: b.who_sees };
+      let items = [];
+      if (files) {
+        const list = Array.isArray(b.files) ? b.files : b.files ? [b.files] : [];
+        if (!list.length) return { status: 400, body: { error: "choose at least one file" } };
+        if (list.length > MAX_BATCH_FILES) return { status: 400, body: { error: `at most ${MAX_BATCH_FILES} files to a batch: this has ${list.length}; split it` } };
+        items = list.map((f) => {
+          const name = str(f.name).toLowerCase(), head = str(f.head).trimStart().toLowerCase();
+          const ok = head.startsWith("%pdf-") || (/\.(html?|xhtml)$/.test(name) && head.startsWith("<"));
+          return ok ? { input: f.name, file: f.name } : { input: f.name, left_out: "a file add is a PDF or a saved web page: this file is neither" };
+        });
+      } else {
+        const text = str(b.text);
+        if (!text.trim()) return { status: 400, body: { error: "paste at least one link" } };
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length > MAX_BATCH_LINES) return { status: 400, body: { error: `at most ${MAX_BATCH_LINES} links to a batch: this paste has ${lines.length}; split it` } };
+        const seen = new Set();
+        items = lines.map((l) => {
+          let u = null;
+          try { u = new URL(l); } catch { /* below */ }
+          if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) return { input: l, left_out: NOT_A_LINK };
+          if (seen.has(u.href)) return { input: l, skipped: "a repeat of an earlier line" };
+          seen.add(u.href);
+          return { input: l, url: l };
+        });
+      }
+      batches.set(batch.id, batch);
+      const out = items.map((it, i) => {
+        if (it.url || it.file) {
+          const j = seed(who, { mode: "add", status: "queued", url: it.url ?? null, filename: it.file ?? null, batch_id: batch.id });
+          return { position: i + 1, input: it.input, outcome: "job", reason: null, job: { id: j.id, status: "queued", error: null }, existing: null, landed: null, decision: null };
+        }
+        return { position: i + 1, input: it.input, outcome: it.left_out ? "left_out" : "skipped", reason: it.left_out ?? it.skipped, job: null, existing: null, landed: null, decision: null };
+      });
+      const n = (o) => out.filter((x) => x.outcome === o).length;
+      return { status: 202, body: { id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: iso(Date.now()),
+        totals: { lines: out.length, jobs: n("job"), left_out: n("left_out"), skipped: n("skipped"), queued: n("job"), running: 0, landed: 0, failed: 0, cancelled: 0 }, items: out } };
+    }
     if (method === "GET" && path === "/workbench/contract/inlets/connections") {
       // kind and stamps only, the caller's rows only (slot 600); a person with none gets an empty list
       return { status: 200, body: { connections: inlets.filter((i) => i.owner === who).sort((a, b) => a.created - b.created).map((i) => ({ kind: i.kind, created_at: iso(i.created), updated_at: iso(i.created) })) } };
@@ -236,5 +288,5 @@ export function createFake() {
     }
     return null;
   }
-  return { handle, seed, set, jobs, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
+  return { handle, seed, set, jobs, batches, attention, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
 }

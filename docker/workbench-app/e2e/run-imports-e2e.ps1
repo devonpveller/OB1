@@ -11,7 +11,9 @@ param(
   [int]$TimeoutSec = 600,
   # rw-lab-throughput: the lab /24 (was hard-coded; harness-subnet.ps1 rules: exactly a /24 outside Docker's pools and 192.168/16).
   # Run `docker network ls` first and pick one no network overlaps.
-  [string]$Subnet = "10.250.113.0/24"
+  [string]$Subnet = "10.250.113.0/24",
+  # rwr-imports-fid: a host folder for screenshots of the built screen (the canvas comparison); empty = none taken
+  [string]$ShotsDir = ""
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot '..\..\workbench\contract-test\harness-subnet.ps1')
@@ -34,7 +36,9 @@ try {
   docker run -d --name "$Tag-app" --network $net --ip "$pfx.10" -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e "WIKI_VIEWER_ALLOWED_HOSTS=$pfx.10" $Image | Out-Null
   docker run -d --name "$Tag-chrome" --network $net --ip "$pfx.30" chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
-  docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
+  $shotArgs = @()
+  if ($ShotsDir) { New-Item -ItemType Directory -Force $ShotsDir | Out-Null; $shotArgs = @("-v", ((Resolve-Path $ShotsDir).Path + ":/shots"), "-e", "SHOTS=1") }
+  docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey @shotArgs `
     -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/imports.e2e.mjs
   $code = $LASTEXITCODE
 } finally {
