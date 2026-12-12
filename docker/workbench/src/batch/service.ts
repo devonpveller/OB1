@@ -35,6 +35,29 @@ export interface BatchServiceDeps {
   fileScorer?: FileScorer;
   ingest?: Ingest;
   newId?: () => string;
+  // rw-override-pool-fix: how many answers to an administrator's request may be in flight at once. An accept holds ONE pooled connection (its
+  // transaction, the row lock) while it asks for a second (the cross-owner match) and a third (the shared landing); n accepts that all hold
+  // their first and wait for the second are a deadlock no timeout ends. So the app passes floor(DB_POOL_SIZE / 3): n accepts then need at most
+  // 3n connections and the pool always has one for the one that is waiting. Absent (the unit tests) = 1.
+  answerSlots?: number;
+}
+
+// A counting gate: enter() resolves when one of `n` places is free; the returned function frees it. First come, first served.
+export function slotGate(n: number): () => Promise<() => void> {
+  let free = Math.max(1, Math.floor(n));
+  const waiting: Array<() => void> = [];
+  return () => new Promise<() => void>((go) => {
+    const take = () => {
+      let done = false;
+      go(() => {
+        if (done) return;
+        done = true;
+        const next = waiting.shift();
+        if (next) next(); else free++;
+      });
+    };
+    if (free > 0) { free--; take(); } else waiting.push(take);
+  });
 }
 
 export interface ImportBatchService {
@@ -70,6 +93,7 @@ export const cleanName = (n: unknown): string | null => {
 
 export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
   const { db } = deps;
+  const enterAnswer = slotGate(deps.answerSlots ?? 1);
   const askWho = (v: unknown): WhoSees => {
     if (!isWhoSees(v)) throw new BatchRefused(400, WHO_SEES_ASK);
     return v;
@@ -173,41 +197,68 @@ export function importBatchService(deps: BatchServiceDeps): ImportBatchService {
       return { batch_id: id.toLowerCase(), position, state: "pending" as const, requests: out.requests };
     },
     // The uploader answers, and only the uploader: an admin acting as them (actor is not the subject) is refused. Every refusal of an accept
-    // (nothing pending, the safety screen flags the file, another person holds the same text, an empty file) is ONE answer: the same status and
-    // the same words, so nothing tells a match from a flag. Accept re-checks the screen and the match NOW and shares the one item through the
-    // landing a re-judged file uses; the score and the floor are not consulted and not changed.
+    // (nothing pending, the safety screen flags the file, another person holds the same text, an empty file, a text that is not the one stored
+    // when the file landed) is ONE answer: the same status and the same words, so nothing tells a match from a flag. Accept re-checks the screen
+    // and the match NOW and shares the one item through the landing a re-judged file uses; the score and the floor are not consulted and not changed.
+    // rw-override-pool-fix: (1) at most `answerSlots` answers are in flight, so the pool can never be held by answers that each wait for a second
+    // connection (design A: the row lock stays held across the landing, so a decline cannot commit while an accept is landing); (2) the text that
+    // is shared is the text the stored hash vouches for; (3) a refused accept is audited AFTER its transaction rolled back (one fixed reason, the
+    // same for every cause), because an audit written inside it would be rolled back with it.
     async answerOverride(who, id, position, answer) {
       if (who.actor !== who.sub) throw new BatchRefused(403, OVERRIDE_TEXT.notYours);
+      const route = `/workbench/intake/batches/${id.toLowerCase()}/items/${position}/override/${answer}`;
+      const auditRefused = async () => {
+        try {
+          await audit(db, {
+            actor_sub: who.actor, subject_sub: who.sub, action: "request", method: "POST", route,
+            reason: `import override: an accept was refused on batch ${id} item ${position}`,
+          });
+        } catch (e) {
+          console.error("[batch] admin_audit write failed, the refusal was not recorded:", (e as Error).message);
+          throw new BatchRefused(503, OVERRIDE_TEXT.audit);
+        }
+      };
       const head = await repo.getBatch(db, who.sub, id);
       if (!head || !head.items.some((i) => i.position === position)) throw new BatchRefused(404, NO_SUCH_BATCH);
       if (answer === "accept" && (!deps.fileScorer || !deps.ingest)) throw new BatchRefused(503, "sharing is not configured on this workbench");
-      await db.tx(async (t) => {
-        const row = await repo.pendingOverrideRow(t, who.sub, id, position);
-        if (!row) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+      const leave = await enterAnswer();
+      try {
         try {
-          await audit(t, {
-            actor_sub: who.actor, subject_sub: who.sub, action: "request", method: "POST",
-            route: `/workbench/intake/batches/${id.toLowerCase()}/items/${position}/override/${answer}`,
-            reason: `import override: the uploader ${answer === "accept" ? "accepted" : "declined"} a request on batch ${id} item ${position}`,
+          await db.tx(async (t) => {
+            const row = await repo.pendingOverrideRow(t, who.sub, id, position);
+            if (!row) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+            try {
+              await audit(t, {
+                actor_sub: who.actor, subject_sub: who.sub, action: "request", method: "POST", route,
+                reason: `import override: the uploader ${answer === "accept" ? "accepted" : "declined"} a request on batch ${id} item ${position}`,
+              });
+            } catch (e) {
+              console.error("[batch] admin_audit write failed, the answer was refused:", (e as Error).message);
+              throw new BatchRefused(503, OVERRIDE_TEXT.audit);
+            }
+            if (answer === "decline") {
+              if (!(await repo.declineOverride(t, row))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+              return;
+            }
+            // the text read under the lock must be the text stored when the file landed: a changed text is shared by nobody
+            if (!row.content_same) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+            const v = fileVerdict(await deps.fileScorer!.score({ title: row.title, content: row.content, content_type: row.content_type })
+              .catch(() => ({ available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none" })));
+            if (v.kind === "not_scored") throw new BatchRefused(503, OVERRIDE_TEXT.notScored);
+            // both checks always run: a flag and a match are one refusal, and neither skips the other
+            const matched = await repo.matchesOtherOwner(db, who.sub, row.content);
+            if (v.kind === "screen_failed" || matched || !row.content.trim()) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
+            const src = await deps.ingest!({ markdown: row.content, title: row.title, contentType: row.content_type, url: null, metadata: {} });
+            if (!(await repo.acceptOverride(t, row, src.sourceId))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
           });
         } catch (e) {
-          console.error("[batch] admin_audit write failed, the answer was refused:", (e as Error).message);
-          throw new BatchRefused(503, OVERRIDE_TEXT.audit);
+          if (answer === "accept" && e instanceof BatchRefused && e.status === 409) await auditRefused();
+          throw e;
         }
-        if (answer === "decline") {
-          if (!(await repo.declineOverride(t, row))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
-          return;
-        }
-        const v = fileVerdict(await deps.fileScorer!.score({ title: row.title, content: row.content, content_type: row.content_type })
-          .catch(() => ({ available: false, value: null, floor: null, version: null, screen: "error", signals: [], reason_judged: "none" })));
-        if (v.kind === "not_scored") throw new BatchRefused(503, OVERRIDE_TEXT.notScored);
-        // both checks always run: a flag and a match are one refusal, and neither skips the other
-        const matched = await repo.matchesOtherOwner(db, who.sub, row.content);
-        if (v.kind === "screen_failed" || matched || !row.content.trim()) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
-        const src = await deps.ingest!({ markdown: row.content, title: row.title, contentType: row.content_type, url: null, metadata: {} });
-        if (!(await repo.acceptOverride(t, row, src.sourceId))) throw new BatchRefused(409, OVERRIDE_TEXT.refused);
-      });
-      return (await repo.getBatch(db, who.sub, id))!.items.find((i) => i.position === position)!;
+        return (await repo.getBatch(db, who.sub, id))!.items.find((i) => i.position === position)!;
+      } finally {
+        leave();
+      }
     },
   };
 }

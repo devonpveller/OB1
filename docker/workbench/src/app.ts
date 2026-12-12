@@ -60,6 +60,7 @@ import { httpFileScorer, unavailableFileScorer } from "./batch/file_score.ts";
 import { BATCH_FILE_JOB_SQL, batchJobArgs } from "./batch/repo.ts";
 import { runBatchJob, runJobs } from "./batch/runner.ts";
 import { ingestSource } from "./repositories/import.ts";
+import { config } from "./config.ts";
 import { dropPayload } from "./repositories/import.ts";
 import { insertJobWithPayload, readPayload } from "./util/upload_store.ts";
 import { INTAKE_MAX_FILE_BYTES } from "./middleware/body_limit.ts";
@@ -195,6 +196,8 @@ const batchRunDeps = {
 export const batchRun = (jobId: string) => runBatchJob(batchRunDeps, jobId);
 export const importBatch = importBatchService({
   db: cdeps.db, maxFileBytes: INTAKE_MAX_FILE_BYTES, fileScorer: batchRunDeps.fileScorer, ingest: ingestSource,
+  // rw-override-pool-fix: an answer to an override request needs up to 3 pooled connections (transaction, match, landing), so the pool holds at most this many
+  answerSlots: Math.max(1, Math.floor(config.db.poolSize / 3)),
   insertFileJob: async (who, filename, bytes, batchId) =>
     (await insertJobWithPayload<{ id: string }>(BATCH_FILE_JOB_SQL, batchJobArgs(who, null, filename, batchId), filename, bytes)).id,
   run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },

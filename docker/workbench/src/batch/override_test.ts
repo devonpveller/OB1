@@ -6,7 +6,7 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@std/assert@1";
 import { Hono } from "hono";
 import { type FileScoreAnswer, type FileScorer, FACTOR_TEXT } from "./file_score.ts";
-import { BatchRefused, importBatchService } from "./service.ts";
+import { BatchRefused, importBatchService, slotGate } from "./service.ts";
 import { MAX_OVERRIDE_REQUESTS, OVERRIDE_TEXT } from "./repo.ts";
 import type { Db } from "../contracts/db.ts";
 import { authRouter } from "../routes/auth.ts";
@@ -27,35 +27,51 @@ const ans = (o: Partial<FileScoreAnswer> = {}): FileScoreAnswer => ({ available:
 interface World {
   found?: boolean; pending?: boolean; match?: boolean; verdict?: FileScoreAnswer; auditFails?: boolean;
   requestWins?: boolean; requestThere?: boolean; lostAccept?: boolean;
+  contentChanged?: boolean; content?: string; slots?: number; hold?: Promise<void>;
 }
 function world(o: World = {}) {
   const calls: Call[] = [];
   const order: string[] = [];
   const scored: unknown[] = [];
   const ingested: unknown[] = [];
+  // the audit rows that SURVIVE: one written inside a transaction that then throws is rolled back (as the real database does), one outside is kept
+  const committed: unknown[][] = [];
+  let txRows: unknown[][] | null = null;
+  const live = { now: 0, max: 0 };
   const db: Db = {
     query: <T>(sql: string, args: unknown[] = []) => {
       calls.push({ sql, args });
       let out: unknown[] = [];
       if (/WHERE b\.id = \$1::uuid AND b\.owner_sub = \$2 GROUP BY/.test(sql)) out = o.found === false ? [] : [{ id: BID, kind: "files", who_sees: "everyone", created_at: "x", lines: 1, jobs: 1, left_out: 0, skipped: 0, queued: 0, running: 0, landed: 1, failed: 0, cancelled: 0 }];
       else if (/WHERE i\.batch_id = \$1::uuid ORDER BY/.test(sql)) out = [{ position: 1, input: "m.pdf", outcome: "job", reason: null, job_id: "J1", job_status: "done", job_error: null, existing_kind: null, existing_id: null, landed_kind: "own_private", landed_id: "P1", decision: "kept_private", reason_code: "kept_private", score_value: 0.2, score_floor: 0.6, score_version: "file-score v7.1", factors: [], rescored: 0, promoted_at: null, url_key: null, ov_pending: o.pending === true, ov_title: o.pending ? "Manual" : null, ov_text: o.pending ? "the manual text" : null }];
-      else if (/FOR UPDATE OF i/.test(sql)) out = o.pending === false ? [] : [{ item_id: "I1", job_id: "J1", private_id: "P1", title: "Manual", content: "the manual text", content_type: "pdf" }];
+      else if (/FOR UPDATE OF i/.test(sql)) out = o.pending === false ? [] : [{ item_id: "I1", job_id: "J1", private_id: "P1", title: "Manual", content: o.content ?? "the manual text", content_type: "pdf", content_same: o.contentChanged !== true }];
       else if (/library_text_matches_other_owner/.test(sql)) { order.push("match"); out = [{ m: o.match === true }]; }
-      else if (/INSERT INTO public\.admin_audit/.test(sql)) { order.push("audit"); if (o.auditFails) throw new Error("audit down"); }
+      else if (/INSERT INTO public\.admin_audit/.test(sql)) { order.push("audit"); if (o.auditFails) throw new Error("audit down"); (txRows ?? committed).push(args); }
       else if (/UPDATE public\.import_batch_items i SET override_requested_by/.test(sql)) out = o.requestWins === false ? [] : [{ owner: "user-a", requests: 1 }];
       else if (/SELECT 1 FROM public\.import_batch_items i WHERE i\.batch_id/.test(sql)) out = o.requestThere === false ? [] : [{ "?column?": 1 }];
       else if (/SET decision = 'shared', reason_code = 'override'/.test(sql)) { order.push("accept"); out = o.lostAccept ? [] : [{ id: "I1" }]; }
       else if (/SET override_answer = 'declined'/.test(sql)) { order.push("decline"); out = [{ id: "I1" }]; }
       return Promise.resolve(out as T[]);
     },
-    tx: (fn) => fn(db),
+    tx: async (fn) => {
+      const mine: unknown[][] = [];
+      txRows = mine;
+      try { const out = await fn(db); committed.push(...mine); return out; } finally { txRows = null; }
+    },
   };
-  const scorer: FileScorer = { score: (i) => { scored.push(i); order.push("score"); return Promise.resolve(o.verdict ?? ans()); } };
+  const scorer: FileScorer = {
+    score: async (i) => {
+      scored.push(i); order.push("score");
+      live.now++; live.max = Math.max(live.max, live.now);
+      try { if (o.hold) await o.hold; } finally { live.now--; }
+      return o.verdict ?? ans();
+    },
+  };
   const svc = importBatchService({
-    db, maxFileBytes: 1, insertFileJob: () => Promise.resolve("x"), run: () => {}, fileScorer: scorer,
+    db, maxFileBytes: 1, answerSlots: o.slots, insertFileJob: () => Promise.resolve("x"), run: () => {}, fileScorer: scorer,
     ingest: (m) => { ingested.push(m); order.push("ingest"); return Promise.resolve({ sourceId: "S9", chunkCount: 1, wasDuplicate: false }); },
   });
-  return { svc, calls, order, scored, ingested };
+  return { svc, calls, order, scored, ingested, committed, live };
 }
 const status = async (p: Promise<unknown>) => { const e = await assertRejects(() => p, BatchRefused); return [e.status, e.message] as const; };
 
@@ -153,6 +169,89 @@ Deno.test("accept: a scorer that cannot judge is 503 (nothing changes, try later
   const w = world({ pending: true, auditFails: true });
   assertEquals(await status(w.svc.answerOverride(A, BID, 1, "accept")), [503, OVERRIDE_TEXT.audit]);
   assertEquals([w.ingested.length, w.scored.length], [0, 0]);
+});
+
+// ── rw-override-pool-fix ──
+const REFUSED_AUDIT = `import override: an accept was refused on batch ${BID} item 1`;
+Deno.test("accept: every refusal of an accept (flag, other-owner match, empty text, changed text, nothing pending, lost race) leaves ONE audit row that survives the rollback: the same action, route and fixed reason for every cause", async () => {
+  const causes: Record<string, World> = {
+    flagged: { pending: true, verdict: ans({ screen: "injection" }) }, matched: { pending: true, match: true }, empty: { pending: true, content: "   " },
+    changed: { pending: true, contentChanged: true }, none: { pending: false }, lost: { pending: true, lostAccept: true },
+  };
+  const rows: unknown[][][] = [];
+  for (const [name, o] of Object.entries(causes)) {
+    const w = world(o);
+    assertEquals(await status(w.svc.answerOverride(A, BID, 1, "accept")), [409, OVERRIDE_TEXT.refused], name);
+    assertEquals(w.committed.length, 1, `${name}: exactly one audit row survives (the in-transaction row is rolled back with the refusal)`);
+    assertEquals(w.committed[0].slice(0, 6), [A.actor, A.sub, "request", REFUSED_AUDIT, "POST", `/workbench/intake/batches/${BID}/items/1/override/accept`], name);
+    rows.push(w.committed);
+  }
+  for (const r of rows) assertEquals(JSON.stringify(r), JSON.stringify(rows[0]), "no row separates one cause from another");
+});
+
+Deno.test("accept/decline: no refusal row for a 404 (not the caller's item), a 403 (acting as another), a 503 (cannot judge, not configured) or a refused decline; a decline and a successful accept leave exactly one row each", async () => {
+  const gone = world({ found: false });
+  await status(gone.svc.answerOverride(A, BID, 1, "accept"));
+  const act = world({ pending: true });
+  await status(act.svc.answerOverride({ sub: "user-a", actor: "admin-c", name: "A" }, BID, 1, "accept"));
+  const nj = world({ pending: true, verdict: ans({ available: false }) });
+  await status(nj.svc.answerOverride(A, BID, 1, "accept"));
+  const noPend = world({ pending: false });
+  await status(noPend.svc.answerOverride(A, BID, 1, "decline"));
+  for (const [n, w] of [["404", gone], ["403", act], ["503", nj], ["declined twice", noPend]] as const) assertEquals(w.committed.length, 0, `${n}: no audit row`);
+  const ok = world({ pending: true });
+  await ok.svc.answerOverride(A, BID, 1, "accept");
+  const dec = world({ pending: true });
+  await dec.svc.answerOverride(A, BID, 1, "decline");
+  assertEquals([ok.committed.length, dec.committed.length], [1, 1]);
+  assert(String(ok.committed[0][3]).includes("accepted a request") && String(dec.committed[0][3]).includes("declined a request"));
+});
+
+Deno.test("accept: a text that is not the one stored when the file landed is refused before it is screened, matched or landed; the lock read carries the hash comparison", async () => {
+  const w = world({ pending: true, contentChanged: true });
+  assertEquals(await status(w.svc.answerOverride(A, BID, 1, "accept")), [409, OVERRIDE_TEXT.refused]);
+  assertEquals([w.scored.length, w.ingested.length, w.order.includes("match"), w.order.includes("accept")], [0, 0, false, false]);
+  const s = src("./repo.ts");
+  const q = s.slice(s.indexOf("export async function pendingOverrideRow"), s.indexOf("/** The uploader accepted"));
+  assert(/md5\(p\.content\) IS NOT DISTINCT FROM p\.content_hash\) AS content_same/.test(q) && /FOR UPDATE OF i/.test(q), "compared in the same locked read as the text");
+  // no non-test code path edits the private content: only the promoted_* marker is written to library_private_items
+  const writes = [...s.matchAll(/UPDATE public\.library_private_items SET ([^`]*?) WHERE/g)].map((m) => m[1].replace(/\s+/g, " "));
+  assert(writes.length >= 1 && writes.every((x) => /^promoted_source_id = \$2::uuid, promoted_at = now\(\)$/.test(x)), `only the promoted marker is written: ${writes.join(" | ")}`);
+});
+
+Deno.test("slot gate: n answers in flight at most, first come first served, a freed place is passed on, a double release frees one place", async () => {
+  const enter = slotGate(2);
+  const a = await enter(), b = await enter();
+  let c: (() => void) | null = null;
+  const pc = enter().then((r) => { c = r; });
+  await Promise.resolve();
+  assertEquals(c, null, "the third waits");
+  a(); a();
+  await pc;
+  assert(c !== null, "the third enters when one leaves (a second release of the same place frees nothing more)");
+  let d: (() => void) | null = null;
+  const pd = enter().then((r) => { d = r; });
+  await Promise.resolve();
+  assertEquals(d, null, "still two in flight");
+  b();
+  await pd;
+  assert(d !== null);
+  assertEquals(slotGate(0) !== null, true, "never fewer than one place");
+});
+
+Deno.test("answers: with answerSlots=2 no more than two answers are in flight at once (the pool is never held by answers that wait for a second connection); all of them complete", async () => {
+  let go!: () => void;
+  const hold = new Promise<void>((ok) => { go = ok; });
+  const w = world({ pending: true, slots: 2, hold });
+  const all = Promise.all([1, 2, 3, 4, 5].map(() => w.svc.answerOverride(A, BID, 1, "accept")));
+  for (let i = 0; i < 20; i++) await new Promise((ok) => setTimeout(ok, 0));
+  assertEquals(w.live.max, 2, "two entered the transaction and reached the scorer; the other three wait outside it");
+  go();
+  assertEquals((await all).length, 5);
+  assertEquals(w.live.max, 2);
+  const s = src("./service.ts");
+  assert(/const leave = await enterAnswer\(\);\s+try \{/.test(s) && /finally \{\s+leave\(\);/.test(s), "the place is taken before the transaction and given back in a finally");
+  assertStringIncludes(src("../app.ts"), "answerSlots: Math.max(1, Math.floor(config.db.poolSize / 3))");
 });
 
 Deno.test("decline: the file stays Only me and nothing else changes: no score, no ingest, no decision write, only the answer and its audit row", async () => {

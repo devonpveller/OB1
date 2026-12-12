@@ -131,3 +131,22 @@ lab-ov-screen-skip	src/batch/service.ts	if (v.kind === "screen_failed" || matche
 lab-ov-match-skip	src/batch/service.ts	if (v.kind === "screen_failed" || matched || !row.content.trim())	if (v.kind === "screen_failed" || !row.content.trim())	O6 (lab): another person's text is shared on accept
 lab-ov-admin-name	src/batch/repo.ts	CASE WHEN ${PENDING_SQL} THEN lp.title END AS ov_title,	CASE WHEN ${PENDING_SQL} THEN lp.title || ' (' || i.override_requested_by || ')' END AS ov_title,	O3 (lab): the uploader's view names the administrator
 lab-ov-sql-check	init-import-override.sql	    AND ((COALESCE(reason_code, '') = 'override') = (COALESCE(override_answer, '') = 'accepted'))	    AND TRUE	O9 (lab): reason code override with no accepted request is accepted by the table
+# rw-override-pool-fix (V8): the unit rows (ovp-*, src/batch/override_test.ts) and the lab rows (lab-override-*, override_integration_test.ts O10-O14 on the sign-in lab workbench, DB_POOL_SIZE 8)
+ovp-no-gate	src/batch/service.ts	const enterAnswer = slotGate(deps.answerSlots ?? 1);	const enterAnswer = () => Promise.resolve(() => {});	override_test: answers in flight are bounded by answerSlots
+ovp-slots-pool	src/app.ts	answerSlots: Math.max(1, Math.floor(config.db.poolSize / 3)),	answerSlots: config.db.poolSize,	override_test: the app passes floor(DB_POOL_SIZE / 3)
+ovp-gate-leak	src/batch/service.ts	if (next) next(); else free++;	free++; if (next) next();	override_test: slot gate (a freed place is passed on, never doubled)
+ovp-no-recheck	src/batch/service.ts	if (!row.content_same) throw new BatchRefused(409, OVERRIDE_TEXT.refused);		override_test: a text that is not the stored one is refused
+ovp-hash-true	src/batch/repo.ts	(md5(p.content) IS NOT DISTINCT FROM p.content_hash) AS content_same	TRUE AS content_same	override_test: the lock read carries the hash comparison
+ovp-refusal-unaudited	src/batch/service.ts	if (answer === "accept" && e instanceof BatchRefused && e.status === 409) await auditRefused();		override_test: every refusal of an accept leaves one surviving audit row
+ovp-refusal-404	src/batch/service.ts	if (!head || !head.items.some((i) => i.position === position)) throw new BatchRefused(404, NO_SUCH_BATCH);	if (!head || !head.items.some((i) => i.position === position)) { await auditRefused(); throw new BatchRefused(404, NO_SUCH_BATCH); }	override_test: no refusal row for a 404
+ovp-refusal-503	src/batch/service.ts	e.status === 409) await auditRefused();	e.status >= 409) await auditRefused();	override_test: no refusal row for a 503
+ovp-refusal-decline	src/batch/service.ts	if (answer === "accept" && e instanceof BatchRefused && e.status === 409) await auditRefused();	if (e instanceof BatchRefused && e.status === 409) await auditRefused();	override_test: a refused decline is not audited
+ovp-refusal-reason	src/batch/service.ts	an accept was refused on batch	an accept was refused by the screen on batch	override_test: one fixed reason for every cause
+lab-override-no-lock	src/batch/repo.ts	FOR UPDATE OF i`,	`,	O11 (lab): a decline commits while an accept is landing, so the declined text is shared
+lab-override-no-gate	src/batch/service.ts	const enterAnswer = slotGate(deps.answerSlots ?? 1);	const enterAnswer = () => Promise.resolve(() => {});	O14 (lab): 16 accepts hold the pool and wait for a second connection
+lab-override-slots-pool	src/app.ts	answerSlots: Math.max(1, Math.floor(config.db.poolSize / 3)),	answerSlots: config.db.poolSize,	O14 (lab): as many answers as connections: the pool is exhausted
+lab-override-no-recheck	src/batch/service.ts	if (!row.content_same) throw new BatchRefused(409, OVERRIDE_TEXT.refused);		O12 (lab): the changed text is shared
+lab-override-hash-true	src/batch/repo.ts	(md5(p.content) IS NOT DISTINCT FROM p.content_hash) AS content_same	TRUE AS content_same	O12 (lab): the changed text is shared
+lab-override-refusal-unaudited	src/batch/service.ts	if (answer === "accept" && e instanceof BatchRefused && e.status === 409) await auditRefused();		O13 (lab): a refused accept leaves no row
+lab-override-refusal-404	src/batch/service.ts	if (!head || !head.items.some((i) => i.position === position)) throw new BatchRefused(404, NO_SUCH_BATCH);	if (!head || !head.items.some((i) => i.position === position)) { await auditRefused(); throw new BatchRefused(404, NO_SUCH_BATCH); }	O3 and O13 (lab): a 404 leaves a row
+lab-override-refusal-reason	src/batch/service.ts	an accept was refused on batch	an accept was refused by the screen on batch	O13 (lab): the reason is not the one fixed text
