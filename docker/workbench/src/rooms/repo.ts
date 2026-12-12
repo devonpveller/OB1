@@ -12,7 +12,7 @@ import type { Db } from "../contracts/db.ts";
 import type { Identity } from "../middleware/identity.ts";
 import { PRIVATE_RUN_OF_OTHER } from "../documents/ownership.ts";
 import type { ContextPassage } from "./chat.ts";
-import { checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
+import { actingAsAnother, checkSubject, LIBRARY_ID, NEW_KINDS, SUBJECT_KINDS, SubjectRefused, type SubjectKind } from "./subjects.ts";
 
 export class RoomError extends Error {
   constructor(readonly status: 400 | 404 | 409, msg: string) { super(msg); }
@@ -114,17 +114,25 @@ export async function openRoom(db: Db, subject: { kind: SubjectKind; id: string 
   return { room: rows[0], created: made.length > 0 };
 }
 
+// rwr-chat-actas-refuse (operator 2026-12-06): while the caller acts as another person, a document or choice room is not theirs to see.
+// The clause is in every read of a room or its transcript (by id, the list, the entries, the history, the write lock) so the room is
+// unreachable as one thing; the refusal is the one a room that does not exist gets. $n is the "acting as another person" flag.
+const NOT_PRIVATE_WHEN_ACTING = (n: number) => `($${n}::boolean = false OR r.subject_kind NOT IN ('document', 'choice'))`;
+
 export async function roomOf(db: Db, id: string, who: Identity): Promise<RoomRow> {
   if (!UUID_RE.test(id)) throw new RoomError(404, "no such room");
-  const rows = await db.query<RoomRow>(`SELECT ${ROOM_COLS} FROM public.workspace_rooms r WHERE r.id = $1::uuid AND r.owner_sub = $2`, [id, who.sub]);
+  const rows = await db.query<RoomRow>(
+    `SELECT ${ROOM_COLS} FROM public.workspace_rooms r WHERE r.id = $1::uuid AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(3)}`,
+    [id, who.sub, actingAsAnother(who)],
+  );
   if (!rows.length) throw new RoomError(404, "no such room");
   return rows[0];
 }
 
 export async function listRooms(db: Db, who: Identity, limit = 100): Promise<RoomRow[]> {
   return await db.query<RoomRow>(
-    `SELECT ${ROOM_COLS} FROM public.workspace_rooms r WHERE r.owner_sub = $1 ORDER BY r.updated_at DESC LIMIT $2`,
-    [who.sub, Math.max(1, Math.min(limit, 500))],
+    `SELECT ${ROOM_COLS} FROM public.workspace_rooms r WHERE r.owner_sub = $1 AND ${NOT_PRIVATE_WHEN_ACTING(3)} ORDER BY r.updated_at DESC LIMIT $2`,
+    [who.sub, Math.max(1, Math.min(limit, 500)), actingAsAnother(who)],
   );
 }
 
@@ -132,9 +140,9 @@ export async function entries(db: Db, roomId: string, who: Identity, limit = 500
   const rows = await db.query<EntryRow>(
     `SELECT e.id::text AS id, e.seq, e.kind, e.body, e.context, e.meta, e.created_at, (e.actor_sub = $3) AS mine
        FROM public.workspace_room_entries e JOIN public.workspace_rooms r ON r.id = e.room_id
-      WHERE e.room_id = $1::uuid AND r.owner_sub = $2
+      WHERE e.room_id = $1::uuid AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(5)}
       ORDER BY e.seq DESC LIMIT $4`,
-    [roomId, who.sub, who.actor, Math.max(1, Math.min(limit, 2000))],
+    [roomId, who.sub, who.actor, Math.max(1, Math.min(limit, 2000)), actingAsAnother(who)],
   );
   return rows.reverse().map((r) => ({ ...r, seq: Number(r.seq) }));
 }
@@ -143,9 +151,9 @@ export async function entries(db: Db, roomId: string, who: Identity, limit = 500
 export async function history(db: Db, roomId: string, who: Identity): Promise<{ role: "user" | "assistant"; content: string }[]> {
   const rows = await db.query<{ kind: "user" | "assistant"; body: string }>(
     `SELECT e.kind, e.body FROM public.workspace_room_entries e JOIN public.workspace_rooms r ON r.id = e.room_id
-      WHERE e.room_id = $1::uuid AND r.owner_sub = $2 AND e.kind IN ('user', 'assistant')
+      WHERE e.room_id = $1::uuid AND r.owner_sub = $2 AND e.kind IN ('user', 'assistant') AND ${NOT_PRIVATE_WHEN_ACTING(4)}
       ORDER BY e.seq DESC LIMIT $3`,
-    [roomId, who.sub, HISTORY_TURNS],
+    [roomId, who.sub, HISTORY_TURNS, actingAsAnother(who)],
   );
   return rows.reverse().map((r) => ({ role: r.kind, content: r.body.slice(0, 4000) }));
 }
@@ -169,7 +177,10 @@ export async function appendExchange(
   // ids, indexes and kinds only - never the passage text; `kind` / `private` are written only for the new subjects' passages
   const context = ctx.map((c) => ({ source_id: c.source_id, chunk: c.chunk, held: c.held, ...(c.kind ? { kind: c.kind } : {}), ...(c.private ? { private: true } : {}) }));
   await db.tx(async (t) => {
-    const own = await t.query<{ id: string }>(`SELECT id::text FROM public.workspace_rooms WHERE id = $1::uuid AND owner_sub = $2 FOR UPDATE`, [roomId, who.sub]);
+    const own = await t.query<{ id: string }>(
+      `SELECT r.id::text AS id FROM public.workspace_rooms r WHERE r.id = $1::uuid AND r.owner_sub = $2 AND ${NOT_PRIVATE_WHEN_ACTING(3)} FOR UPDATE`,
+      [roomId, who.sub, actingAsAnother(who)],
+    );
     if (!own.length) throw new RoomError(404, "no such room");
     await t.query(`INSERT INTO public.workspace_room_entries (room_id, actor_sub, kind, body) VALUES ($1::uuid, $2, 'user', $3)`, [roomId, who.actor, question]);
     await t.query(

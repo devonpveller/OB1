@@ -32,12 +32,16 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
-  [string]$BaseSha = '90527cb3',
+  [string]$BaseSha = '4c0b452c',
   [string]$WorkRoot = '',
   [switch]$Red,
   [switch]$Prebuilt,
   [switch]$NoSweep,
-  [switch]$KeepImages
+  [switch]$KeepImages,
+  [string]$SkipCases = '',
+  [switch]$MountTests,
+  [switch]$NoSignIn,
+  [string]$BaseRoomsFrom = ''
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -286,29 +290,58 @@ try {
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKSPACE_DEFAULT_SUB=$aSub",
       '-e', "WORKBENCH_CHAT_MODEL=$chatModel", '-e', "PRIVATE_EMBEDDING_API_KEY=$privKey",
       '-v', "${vaultVol}:/wiki", '-v', "$(Join-Path $ob1 'recipes'):/recipes:ro")
+  # -BaseRoomsFrom <sha> (an ablation, with -Prebuilt): EVERY workbench of the run runs THIS image with src/rooms/{repo,subjects}.ts and routes/rooms.ts of that
+  # commit mounted over it, i.e. the base behaviour without a base build. The integration step then expects exactly AL1-AL5 to fail (the red), and a sweep that
+  # fails here too is not this item's.
+  if ($BaseRoomsFrom) {
+    foreach ($f in @('rooms/repo.ts', 'rooms/subjects.ts', 'routes/rooms.ts')) {
+      $dst = Join-Path $RunDir ('base-' + ($f -replace '/', '-'))
+      $txt = (& git -C $ob1 show "${BaseRoomsFrom}:docker/workbench/src/$f") -join "`n"
+      [System.IO.File]::WriteAllText($dst, $txt + "`n", (New-Object System.Text.UTF8Encoding $false))
+      $wbArgs += @('-v', "${dst}:/app/src/${f}:ro")
+    }
+  }
   $chatEnv = @('-e', "WORKBENCH_CHAT_KEY=$chatKey")
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $chatEnv + $wbArgs + @($wbTag))
   $null = Run-Detached "$P-wb-mis" ($chatEnv + $wbArgs + @('-e', 'WORKBENCH_CHAT_URL=http://llama-cpp-upstream:8080/v1', $wbTag))
+  # rwr-chat-actas-refuse (cases AL1-AL7): a SIGN-IN workbench (forward-auth, a lab HS256 signer, admin group research-admins) on the same database, vault and
+  # stub gateway, so an admin can start a real audited impersonation of A. No default subject (sign-in on); it is never given the header identity's key.
+  $faDoor = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+  $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+  $faIssuer = 'https://authentik.lab.invalid/application/o/actas/'; $faClient = "actas-client-$rand"
+  $wbArgsFa = @(); for ($i = 0; $i -lt $wbArgs.Count; $i++) { if ($wbArgs[$i] -eq '-e' -and $wbArgs[$i + 1] -like 'WORKSPACE_DEFAULT_SUB=*') { $i++ } else { $wbArgsFa += $wbArgs[$i] } }
+  $faArgs = @('-e', "WORKSPACE_DOOR_KEY=$faDoor", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$faIssuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
+      '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', 'WORKSPACE_FORWARD_AUTH_SIGN_OUT_URL=http://lab.invalid/sign_out')
+  if (-not $NoSignIn) { $null = Run-Detached "$P-wb-fa" (@('--network-alias', 'wb-fa') + $chatEnv + $wbArgsFa + $faArgs + @($wbTag)) }
   Check (Wait-Http "http://$P-wb:8000/health" 90) 'the workbench is up'
   Check (Wait-Http "http://$P-wb-mis:8000/health" 90) 'the bypass workbench (chat URL = the upstream host) is up'
+  if (-not $NoSignIn) { Check (Wait-Http "http://$P-wb-fa:8000/health" 90) 'the sign-in workbench (forward-auth, admin group research-admins) is up' }
   Check (Wait-Http "http://$P-llm:8080/_log" 30) 'the stub gateway answers'
   if (-not $Red -and -not $NoSweep) { Check (Wait-Http "http://$P-viewer:8080/workspace/" 90) 'the front door (the viewer) answers' }
 
   Write-Host '[5a] the chat subjects integration test (S0-S9): library, document, choice, source; two identities; planted markers; the stub gateway; the migration check'
-  $o = Lab-Docker 3600 @('run', '--rm', '--label', $label, '--network', $net,
+  # -MountTests: this working tree's test file over the image's copy (a test-only change then needs no rebuild; a landing builds the committed tree)
+  $mt = @(); if ($MountTests) { $mt = @('-v', "$(Join-Path $wb 'src/rooms/subjects_integration_test.ts'):/app/src/rooms/subjects_integration_test.ts:ro") }
+  $o = Lab-Docker 3600 (@('run', '--rm', '--label', $label, '--network', $net) + $mt + @(
     '-e', "SUBJ_TEST_BASE=http://$P-wb:8000", '-e', "SUBJ_TEST_MIS_BASE=http://$P-wb-mis:8000", '-e', "SUBJ_TEST_STUB=http://$P-llm:8080", '-e', "SUBJ_TEST_KEY=$key", '-e', "SUBJ_TEST_A_SUB=$aSub",
+    '-e', "SUBJ_TEST_SKIP=$SkipCases", '-e', "SUBJ_TEST_FA_BASE=http://$P-wb-fa:8000", '-e', "SUBJ_TEST_FA_DOOR=$faDoor", '-e', "SUBJ_TEST_FA_ISSUER=$faIssuer", '-e', "SUBJ_TEST_FA_CLIENT=$faClient", '-e', "SUBJ_TEST_FA_SECRET=$faSecret",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/rooms/subjects_integration_test.ts')
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/rooms/subjects_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  foreach ($x in @($faDoor, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
   Save 'subjects-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
-  if ($Red) {
-    # the base has no new kinds: every chat case fails (S0 reads this tree's chain and may pass)
-    Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 8) "RED: the chat subjects cases fail on the base $BaseSha ($($sum.Value))"
-  } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 10) "the chat subjects integration test ($($sum.Value))" }
+  if ($Red -or $BaseRoomsFrom) {
+    # rwr-chat-actas-refuse: the base (-BaseSha 4c0b452c) already has the subjects; every act-as case (AL1-AL7) must FAIL there and every other case pass
+    $failedCases = @(($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -split ' ')[0] })
+    Write-Host "  failed on the base: $($failedCases -join ' ')"
+    Check ($sum.Success -and (($failedCases | Sort-Object) -join ' ') -eq 'AL1 AL2 AL3 AL4 AL5') "RED: the act-as cases AL1-AL5 fail on the base $BaseSha and nothing else does (AL6 and AL7 are guards that hold on both: nothing private on a shared surface, the library room unchanged) ($($sum.Value))"
+  } else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 17) "the chat subjects integration test, AL1-AL7 included ($($sum.Value))" }
   if (-not $sum.Success -or $sum.Groups[1].Value -ne 'ok') { Save 'subjects-integration-tail.log' (($clean -split "`n" | Select-Object -Last 60) -join "`n") }
 
+  # the sign-in workbench served only AL1-AL7: it goes before the sweep and the migration steps, which run on the header-mode workbench alone
+  $null = Dk rm -f "$P-wb-fa"
   if (-not $Red) {
     # the planted markers are fixed prefixes in the test: none may reach the workbench's log
     $wlog = Dk logs "$P-wb"

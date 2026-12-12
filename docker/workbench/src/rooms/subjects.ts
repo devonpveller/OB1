@@ -120,8 +120,16 @@ export function pickWindows(windows: string[], question: string, max = MAX_PASSA
   return chosen.sort((a, b) => a.idx - b.idx).map(({ idx, text }) => ({ idx, text }));
 }
 
+// Acting as another person (operator 2026-12-06: an administrator acting as someone is refused that person's document and choice chats):
+// the identity seam's two facts, nothing else - impersonating is set, OR the caller who really acts (actor) is not the person acted for (sub).
+// Never keyed on who.kind: a header identity and the default identity acting as themselves are not acting as another person.
+export function actingAsAnother(who: Identity): boolean {
+  return !!who.impersonating || who.actor !== who.sub;
+}
+
 // ── the subject check (openRoom) ───────────────────────────────────────────────────────────────────────────────
 async function ownDocument(db: Db, id: string, who: Identity) {
+  if (actingAsAnother(who)) throw new SubjectRefused("document");
   if (!UUID_RE.test(id)) throw new SubjectRefused("document");
   const row = await listingById(db, id);
   if (!row || row.owner_sub !== who.sub) throw new SubjectRefused("document");
@@ -159,6 +167,7 @@ async function sourceFor(db: Db, id: string, who: Identity, el: Eligibility): Pr
 interface ChoiceOptionRow { label: string; looks_into: string; pick_if: string }
 interface ChoiceFound { run_status: string; run_query: string; question: string; options: ChoiceOptionRow[] }
 async function choiceFor(db: Db, id: string, who: Identity): Promise<ChoiceFound | null> {
+  if (actingAsAnother(who)) throw new SubjectRefused("choice");
   if (!UUID_RE.test(id) || !who.sub) return null;
   const run = await db.query<{ status: string; prompt: string }>(
     `SELECT j.status, p.prompt FROM public.research_jobs j
