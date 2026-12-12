@@ -110,6 +110,13 @@ title, a URL, a toast or browser storage. `e2e/ideas-fake.mjs` is the one fake b
   one is the same sentence), `docs-data.ts` (every read and write, through `lib/api.ts`).
 - Routes used: `contract/documents?limit=500`, `documents/folders`, `POST documents`, `documents/folders`,
   `archive`, `unarchive`, `trash`, `restore`, `delete-forever` and `empty-trash` (`confirm: true`), `state`, `file`.
+- rwr-docs-fid (the canvas, Documents.dc.html v95): a tick box on every row and a select-all, the action bar above the list ("n selected",
+  Move to folder..., Archive, Move to trash on the ticked rows, Active only), the Move to folder chooser (a radio per folder, Unfiled, New
+  folder...; `POST documents/move { from, to_folder }` per row, `POST documents/folders` first for a new one), a row's own Move..., dragging a
+  row onto a folder of the panel, the sort "Edited / Title / Folder" (kept for the person in `ui.documents_sort`, slot 813: a sort is read once
+  and written once per pick, versioned; nothing in the browser), "Empty the trash..." in the tab bar, the title as the ONLY open control (the
+  Open button is gone), Move to trash quieter than Archive, and the undo line (Undo, a "What's shifting" link to /removals, OK) in place of the
+  toasts. The line and the selection are the screen's own state, so they go with the person (the screen is keyed by the subject).
   The trash's "goes by itself in N days" is 30 days (Q9) from the listing's date, which the trash move sets.
 - The menu's Last / Locked document follows a document that is archived, unarchived or restored (its path
   changes); a trash move or a delete clears it, and Undo puts it back.

@@ -106,9 +106,9 @@ describe("every document link builder, walked as alice", () => {
     watchHistory();
     render(<App />);
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
-    // the list: every title link and every Open button
+    // the list: every title link (the title is the only open control, rwr-docs-fid)
     const hrefs = screen.getAllByTestId("doc-row").flatMap((r) => [...r.querySelectorAll("a")].map((a) => a.getAttribute("href")));
-    expect(hrefs.length).toBe(6);
+    expect(hrefs.length).toBe(3);
     for (const h of hrefs) expect(h).toMatch(/^\/documents\/d\/[0-9a-f-]{36}$/);
     none();
     // a title opens the writing surface at the id; it becomes the Last document: the rail slot is the id too
@@ -127,7 +127,7 @@ describe("every document link builder, walked as alice", () => {
     fireEvent.click(screen.getByTestId("doc-close"));
     await waitFor(() => expect(window.location.pathname).toBe("/documents"));
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
-    fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-open"));
+    fireEvent.click(within(row("ALPHA One gateway")).getByTestId("doc-title"));
     expect(window.location.pathname).toBe(H(GATEWAY));
     await waitFor(() => expect(edText()).toMatch(/ALPHA gateway notes/));
     none();

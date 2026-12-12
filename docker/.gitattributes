@@ -13,3 +13,6 @@ check-notify-prefs.sql text eol=lf
 init-kept-queries.sql text eol=lf
 revert-kept-queries.sql text eol=lf
 check-kept-queries.sql text eol=lf
+init-documents-sort.sql text eol=lf
+revert-documents-sort.sql text eol=lf
+check-documents-sort.sql text eol=lf

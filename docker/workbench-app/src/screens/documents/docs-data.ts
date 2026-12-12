@@ -8,6 +8,7 @@
 // folders, POST documents (new), documents/folders (new folder), archive, unarchive, trash, restore,
 // delete-forever and empty-trash (both need confirm: true), documents/state and documents/file.
 import { api, ApiError } from "../../lib/api";
+import { readSettings } from "../../lib/settings-read";
 
 export type Tab = "active" | "archived" | "trash";
 export type Link = { kind: string; id: string };
@@ -189,3 +190,45 @@ export function splitFront(content: string, path: string): { title: string; body
 // (Before this, /documents/<encoded path>: such an address still works, and the screen swaps it for this one.)
 export const DOC_PREFIX = "/documents/d/";
 export const docHref = (ref: string) => (ref ? DOC_PREFIX + encodeURIComponent(ref) : "/documents");
+
+// ── moving a document to a folder (rwr-docs-fid): POST documents/move { from, to_folder } answers { from, to, hash } ──
+// to_folder is relative to the person's root ("" = Unfiled). The server keeps the id and the history; another person's document is the
+// same 404 as a missing one; the same folder is 400 and a name already taken there is 409 (repo.ts moveDocument, moveToLocked).
+export const moveDoc = (from: string, folder: string) =>
+  post<{ to: string }>("/workbench/documents/move", { from, to_folder: folder }).then((d) => String(d.to));
+// one human sentence for a move that did not happen: the title says which document, never the server's own words
+export function moveProblem(e: unknown, title: string): string {
+  const t = `"${title || "(untitled)"}"`;
+  if (e instanceof ApiError) {
+    if (e.status === 404) return NOT_FOUND;
+    if (e.status === 409) return `${t} was not moved: a document with that name is already in that folder.`;
+    if (e.status === 400 && /already in that folder/i.test(e.message)) return `${t} is already in that folder.`;
+    if (e.status === 400) return `${t} was not moved: that folder name cannot be used.`;
+    if (e.status === 503) return `${t} was not moved: the vault is busy, try again in a moment.`;
+  }
+  return `${t} was not moved: the request did not go through.`;
+}
+
+// ── the sort (ui.documents_sort, slot 813): kept on the server for the signed-in person, nowhere in the browser ──
+export const SORT_KEY = "ui.documents_sort";
+export const SORTS = [["edited", "Edited"], ["title", "Title"], ["folder", "Folder"]] as const;
+export type Sort = (typeof SORTS)[number][0];
+export const isSort = (x: unknown): x is Sort => SORTS.some(([k]) => k === x);
+export async function readSort(): Promise<{ sort: Sort | null; version: number }> {
+  const data = (await readSettings()) as { settings?: { key: string; value: unknown; version: number }[] };
+  const row = (Array.isArray(data.settings) ? data.settings : []).find((x) => x?.key === SORT_KEY);
+  return { sort: isSort(row?.value) ? row!.value as Sort : null, version: typeof row?.version === "number" ? row.version : 0 };
+}
+// the new version; a stale one is a 409 (the caller reads again and tries once more)
+export async function writeSort(sort: Sort, version: number): Promise<number> {
+  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(SORT_KEY)}`, { value: sort, version });
+  return typeof data.version === "number" ? data.version : version + 1;
+}
+const label = (d: DocRow) => (d.folder === "" ? "Unfiled" : d.folder);
+// Edited = newest first (the list's own order); Title and Folder as the artboard sorts them (folder, then title)
+export function sortRows(rows: DocRow[], sort: Sort): DocRow[] {
+  const t = (a: DocRow, b: DocRow) => (a.title || "(untitled)").localeCompare(b.title || "(untitled)");
+  if (sort === "title") return rows.slice().sort(t);
+  if (sort === "folder") return rows.slice().sort((a, b) => label(a).localeCompare(label(b)) || t(a, b));
+  return rows.slice().sort((a, b) => time(b.updated) - time(a.updated));
+}

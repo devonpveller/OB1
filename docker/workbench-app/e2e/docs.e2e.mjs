@@ -3,6 +3,7 @@
 // (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core. Every check prints PASS/FAIL; exit 1 on any failure.
 import { readFileSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
+import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -138,7 +139,7 @@ const r1 = JSON.parse(await ev(`(()=>{const e=document.querySelector('[data-test
 ok(r1.e && r1.r && /ALPHA CPU duplicate/.test(r1.q || "") && r1.typed === "DELETE", `with DELETE typed, Empty the trash and Restore are off; clicking Empty the trash does not take over the armed confirmation (${JSON.stringify(r1)})`);
 ok(!(await stub("/__log")).some((x) => x.url.includes("empty-trash")), "...and no empty-trash request left");
 await click("[data-testid=typed-ok]");
-await until(`/Deleted forever: 1 document/.test(document.querySelector('[data-testid=toasts]')?.textContent||'')`);
+await until(`/Deleted forever: 1 document/.test(document.querySelector('[data-testid=docs-ok]')?.textContent||'')`);
 const d1 = await db();
 ok(!d1.docs.some((d) => d.path === "documents/k-a/.trash/Hardware/dup.md") && d1.trail.length === 1 && d1.trail[0].kind === "delete_forever", "the document is gone, one trail line");
 const sentDel = (await stub("/__log")).filter((x) => x.url.includes("delete-forever")).map((x) => JSON.parse(x.body));
@@ -151,7 +152,7 @@ await click("[data-testid=empty-trash]");
 ok(/Empty the trash: delete 1 document forever\?/.test(await ev(`document.querySelector('[data-testid=delete-ask] h2').textContent`)) && await ev(`document.querySelector('[data-testid=typed-ok]').disabled`), "Empty the trash asks, button off");
 await typeIn("[data-testid=typed-input]", "DELETE");
 await click("[data-testid=typed-ok]");
-await until(`/Deleted forever: 1 document/.test(document.querySelector('[data-testid=toasts]')?.textContent||'')`);
+await until(`/Deleted forever: 1 document/.test(document.querySelector('[data-testid=docs-ok]')?.textContent||'')`);
 const d2 = await db();
 ok(!d2.docs.some((d) => d.owner === "u-alice" && d.path.includes("/.trash/")) && d2.docs.some((d) => d.path === "documents/k-b/.trash/bravo-old.md"), "alice's trash is empty; bob's trashed document is still there");
 ok(JSON.stringify((await stub("/__log")).filter((x) => x.url.includes("empty-trash")).map((x) => JSON.parse(x.body))) === JSON.stringify([{ confirm: true }]), "the request names no path and no person: {confirm: true}");
@@ -162,11 +163,11 @@ for (const [act, back] of [["act-archive", "unarchive"], ["act-trash", "restore"
   await go("/documents");
   const h0 = (await db()).docs.find((d) => d.path === CPU).history;
   await inRow("ALPHA Upgrading the CPU", act);
-  await until(`!document.querySelector('[data-testid=doc-row] [href*="cpu.md"]') && !!document.querySelector('[data-testid=toast-undo]')`);
-  await click("[data-testid=toast-undo]");
+  await until(`!document.querySelector('[data-testid=doc-row] [href*="cpu.md"]') && !!document.querySelector('[data-testid=docs-undo]')`);
+  await click("[data-testid=docs-undo]");
   await until(`!!${rowSel("ALPHA Upgrading the CPU")}`);
   const after = (await db()).docs.find((d) => d.path === CPU);
-  const folder = await ev(`${rowSel("ALPHA Upgrading the CPU")}?.querySelectorAll('td')[1].textContent`);
+  const folder = await ev(`${rowSel("ALPHA Upgrading the CPU")}?.querySelectorAll('td')[2].textContent`);
   ok(after && folder === "Hardware" && JSON.stringify(after.history.slice(0, h0.length)) === JSON.stringify(h0) && after.history.length === h0.length + 2,
     `${act} then Undo (${back}): back in Active, folder ${folder}, history kept (${after?.history.length} lines)`);
 }
@@ -194,15 +195,15 @@ ok(bobPosts.length === 0, "bob's visit made no change request");
 await scheme("dark"); await axe("dark Documents as bob"); await scheme("light");
 await setMode("alice");
 
-// ---- 8b. a change of person WITHOUT a reload (the shell's 30 s whoami refresh) with alice's toast up and held
+// ---- 8b. a change of person WITHOUT a reload (the shell's 30 s whoami refresh) with alice's undo line up and focused
 await stub("/__reset", "POST"); await setMode("alice"); await go("/documents");
 await inRow("ALPHA One gateway", "act-archive");
-await until(`/Archived "ALPHA One gateway"/.test(document.querySelector('[data-testid=toasts]')?.textContent||'')`);
-await ev(`document.querySelector('[data-testid=toast-undo]').focus()`); // focus holds the toast (its 8 s timer stops)
+await until(`/Archived "ALPHA One gateway"/.test(document.querySelector('[data-testid=docs-ok]')?.textContent||'')`);
+await ev(`document.querySelector('[data-testid=docs-undo]').focus()`); // focus holds the toast (its 8 s timer stops)
 await setMode("bob");
 const switched = await until(`/Bob/.test(document.querySelector('[data-testid=avatar]')?.getAttribute('aria-label')||'')`, 280);
 await until(`document.querySelectorAll('[data-testid=doc-row]').length===1`);
-const sw = JSON.parse(await ev(`JSON.stringify({toasts:document.querySelectorAll('[data-testid=toast]').length,alpha:/ALPHA/.test(document.documentElement.outerHTML),rows:[...document.querySelectorAll('[data-testid=doc-title]')].map(e=>e.textContent)})`));
+const sw = JSON.parse(await ev(`JSON.stringify({toasts:document.querySelectorAll('[data-testid=docs-ok]').length,alpha:/ALPHA/.test(document.documentElement.outerHTML),rows:[...document.querySelectorAll('[data-testid=doc-title]')].map(e=>e.textContent)})`));
 ok(switched && sw.toasts === 0 && !sw.alpha && JSON.stringify(sw.rows) === JSON.stringify(["BRAVO plan"]),
   `live switch alice -> bob (no reload) with alice's toast held by focus: toast gone, no ALPHA in the page, bob's rows (${JSON.stringify(sw)})`);
 await setMode("alice");
@@ -244,6 +245,80 @@ ok(await ev(`location.pathname`) === "/documents", `...and Back goes to the page
 await ev(`history.forward()`); await sleep(500);
 ok(await ev(`location.pathname`) === H(CPU), "...and Forward goes to the id form");
 
+// ---- 10c. rwr-docs-fid: tick boxes, the action bar, the Move to folder chooser, sort, Empty the trash in the tab bar
+const order = (a, b) => ev(`(()=>{const x=document.querySelector(${JSON.stringify(a)}), y=document.querySelector(${JSON.stringify(b)}); return !!x && !!y && !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);})()`);
+const tickRow = (t) => inRow(t, "tick");
+const selLine = () => ev(`document.querySelector('[data-testid=sel-line]')?.textContent`);
+await stub("/__reset", "POST"); await setMode("alice"); await go("/documents");
+ok(await selLine() === "Tick documents to file or archive them", "nothing ticked: the bar says 'Tick documents to file or archive them'");
+await tickRow("ALPHA One gateway"); await tickRow("ALPHA Untitled draft");
+ok(await selLine() === "2 selected", "two ticked rows: '2 selected'");
+ok(await order("[data-testid=docs-bar]", "[data-testid=docs-scroll]") && await order("[data-testid=docs-filter]", "[data-testid=docs-scroll]") && await order("[data-testid=tab-active]", "[data-testid=docs-scroll]"),
+  "R1: the tabs, the filter and the action bar are above the list in the built screen");
+ok(await ev(`document.querySelectorAll('main select, main datalist').length`) === 0, "R2: no <select> or <datalist> in the screen");
+ok(await ev(`!!document.querySelector('[data-testid=sel-move]') && !document.querySelector('[data-testid=sel-move]').disabled && !document.querySelector('[data-testid=sel-arch]').disabled`), "Move to folder..., Archive and Move to trash are on once rows are ticked");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Documents with two rows ticked`); }
+await scheme("light");
+await click("[data-testid=sel-move]");
+const chooser = JSON.parse(await ev(`JSON.stringify({radios:[...document.querySelectorAll('[data-testid=move-chooser] [role=radio]')].map(r=>r.textContent), q:document.querySelector('[data-testid=move-chooser] strong').textContent, above:${await order("[data-testid=move-chooser]", "[data-testid=docs-scroll]")}})`));
+ok(JSON.stringify(chooser.radios) === JSON.stringify(["Hardware", "Recipes", "Stack", "Unfiled", "New folder…"]) && /Move 2 documents to which folder\?/.test(chooser.q) && chooser.above, `the chooser: ${JSON.stringify(chooser)}`);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Move to folder chooser`); }
+await scheme("light");
+await ev(`[...document.querySelectorAll('[data-testid=move-chooser] [role=radio]')].find(r=>r.textContent==='Recipes').click()`);
+await click("[data-testid=move-go]");
+await until(`/Moved 2 documents to "Recipes"/.test(document.querySelector('[data-testid=docs-ok]')?.textContent||'')`);
+const dm = await db();
+const inRecipes = dm.docs.filter((d) => d.owner === "u-alice" && d.path.startsWith("documents/k-a/Recipes/")).map((d) => d.path).sort();
+ok(JSON.stringify(inRecipes) === JSON.stringify(["documents/k-a/Recipes/draft.md", "documents/k-a/Recipes/gateway.md"]) && dm.docs.some((d) => d.path === CPU), `Move moved exactly the two ticked documents into Recipes (${JSON.stringify(inRecipes)}); the third stayed`);
+const mvLog = (await stub("/__log")).filter((x) => x.url === "/workbench/documents/move").map((x) => JSON.parse(x.body));
+ok(mvLog.length === 2 && mvLog.every((b) => b.to_folder === "Recipes"), `two move requests, both to Recipes (${JSON.stringify(mvLog)})`);
+ok(await until(`[...document.querySelectorAll('[data-testid=folder]')].some(b=>b.textContent==='Recipes2')`), "the Folders panel counts Recipes 2");
+ok(await ev(`!!document.querySelector('[data-testid=docs-removals]') && document.querySelector('[data-testid=docs-removals]').getAttribute('href')==='/removals'`), "the line has the What's shifting link to Removals");
+// the Folders panel filters the list
+await ev(`[...document.querySelectorAll('[data-testid=folder]')].find(b=>b.textContent==='Recipes2').click()`); await sleep(150);
+ok(JSON.stringify((await rows()).sort()) === JSON.stringify(["ALPHA One gateway", "ALPHA Untitled draft"]), "choosing Recipes in the Folders panel lists just those two");
+await ev(`document.querySelector('[data-testid=folder-all]').click()`);
+// drag a row onto a folder
+await ev(`(()=>{const r=${rowSel("ALPHA Upgrading the CPU")}; const f=[...document.querySelectorAll('[data-testid=folder]')].find(b=>b.textContent.startsWith('Stack')); const dt=new DataTransfer();
+  r.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt})); f.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:dt})); f.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));})()`);
+ok(await until(`/Moved 1 document to "Stack"/.test(document.querySelector('[data-testid=docs-ok]')?.textContent||'')`) && (await db()).docs.some((d) => d.path === "documents/k-a/Stack/cpu.md"), "dragging a row onto Stack in the panel moves it there");
+// B never sees A's folders or documents (two identities): bob after alice's moves
+await setMode("bob"); await go("/documents");
+const bobHtml = await ev(`document.documentElement.outerHTML`);
+ok(JSON.stringify(await rows()) === JSON.stringify(["BRAVO plan"]) && !/ALPHA|Recipes|Hardware|Stack/.test(bobHtml), "B sees none of A's documents or folders after A's moves");
+await setMode("alice");
+// sort and filter survive a reload (server-kept), per person
+await stub("/__reset", "POST"); await setMode("alice"); await go("/documents");
+await ev(`[...document.querySelectorAll('[data-testid=sort] [role=radio]')].find(r=>r.textContent==='Title').click()`); await sleep(300);
+ok(JSON.stringify(await rows()) === JSON.stringify(["ALPHA One gateway", "ALPHA Untitled draft", "ALPHA Upgrading the CPU"]), "Sort by Title orders the list");
+await typeIn("[data-testid=docs-filter]", "gate"); await ev(`document.querySelector('[data-testid=docs-filter]').blur()`); await sleep(1500);
+await reload();
+ok(await ev(`document.querySelector('[data-testid=sort] [aria-checked=true]')?.textContent`) === "Title" && JSON.stringify(await rows()) === JSON.stringify(["ALPHA One gateway"]) && await ev(`document.querySelector('[data-testid=docs-filter]').value`) === "gate",
+  "after a reload the sort is still Title and the filter still 'gate' (kept on the server)");
+const acctA = (await stub("/__log")).filter((x) => x.url.startsWith("/workbench/settings/ui.documents_sort") && x.method === "PUT").map((x) => JSON.parse(x.body));
+ok(acctA.length === 1 && acctA[0].value === "title", `the pick went to the account once (${JSON.stringify(acctA)})`);
+const stor = JSON.parse(await ev(`JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme'),ss:sessionStorage.length,ck:document.cookie})`));
+ok(stor.ls.length === 0 && stor.ss === 0 && stor.ck === "", `the browser holds only workbench.theme (storage dump ${JSON.stringify(stor)})`);
+await setMode("bob"); await go("/documents");
+ok(await ev(`document.querySelector('[data-testid=sort] [aria-checked=true]')?.textContent`) === "Edited" && await ev(`document.querySelector('[data-testid=docs-filter]').value`) === "", "B starts with Edited and an empty filter: A's choices are A's");
+await setMode("alice");
+// Empty the trash is in the tab bar, above the list, and still needs its typed word
+await stub("/__reset", "POST"); await setMode("alice"); await go("/documents"); await tab("trash");
+ok(await ev(`!!document.querySelector('[data-testid=empty-trash]')?.closest('.docs-tabs')`) && await order("[data-testid=empty-trash]", "[data-testid=docs-scroll]"), "Empty the trash... sits in the tab bar, above the list");
+await click("[data-testid=empty-trash]");
+ok(await ev(`document.querySelector('[data-testid=typed-ok]').disabled`), "...and still needs its typed word");
+await click("[data-testid=typed-cancel]");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Documents, Trash with Empty the trash in the tab bar`); }
+await scheme("light");
+await tab("archived");
+ok(JSON.stringify(await rows()) === JSON.stringify(["ALPHA Old wiki plan"]) && await ev(`!document.querySelector('[data-testid=sel-move]') && !!document.querySelector('[data-testid=act-unarchive]')`), "Archived tab: its documents, Unarchive a button, no action bar buttons");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Documents, Archived`); }
+await scheme("light");
+// the title is the only open control
+await tab("active");
+ok(await ev(`(()=>{const r=${rowSel("ALPHA One gateway")}; return r.querySelectorAll('a').length===1 && !r.querySelector('[data-testid=act-open]');})()`), "the title is the only open control in a row");
+ok(await ev(`(()=>{const r=${rowSel("ALPHA One gateway")}; const a=getComputedStyle(r.querySelector('[data-testid=act-archive]')), t=getComputedStyle(r.querySelector('[data-testid=act-trash]')); return a.borderTopStyle!=='none' && a.borderTopColor!=='rgba(0, 0, 0, 0)' && (t.borderTopColor==='rgba(0, 0, 0, 0)' || t.borderTopWidth==='0px') && t.textDecorationLine==='underline';})()`), "Archive is a bordered button; Move to trash is the quieter underlined one");
+
 // ---- 11. keyboard and narrow screens
 await go("/documents");
 await ev(`document.activeElement.blur()`);
@@ -253,23 +328,27 @@ for (let i = 0; i < 60; i++) {
   stops.push(JSON.parse(await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||'',inMain:!!e.closest('main'),ow:parseFloat(cs.outlineWidth),os:cs.outlineStyle,fv:e.matches(':focus-visible')})})()`)));
 }
 const main = stops.filter((s) => s.inMain);
-for (const need of ["new-folder", "new-doc", "folder-all", "tab-active", "tab-trash", "doc-title", "act-open", "act-archive", "act-trash"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
+for (const need of ["new-folder", "new-doc", "folder-all", "tab-active", "tab-trash", "doc-title", "tick", "act-move", "act-archive", "act-trash", "sort-opt", "docs-filter"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
 ok(main.every((s) => s.fv && s.os !== "none" && s.ow >= 2), `all ${main.length} Tab stops on the screen show a focus ring of at least 2px`);
 // Reflow (WCAG 1.4.10): neither the page nor the screen's own scroll container (main) scrolls sideways, and NO
 // element inside main reaches past main's right edge - except inside the table's own scroll box (.docs-scroll,
 // which may scroll; the box itself must fit). Checked on every tab and with the confirmation open.
 for (const w of [800, 400]) {
   await viewport(w, 900);
-  for (const step of ["active", "trash", "confirm"]) {
+  for (const step of ["active", "trash", "confirm", "chooser"]) {
     await go("/documents");
-    if (step !== "active") await tab("trash");
+    if (step === "trash" || step === "confirm") await tab("trash");
     if (step === "confirm") await click("[data-testid=empty-trash]");
+    if (step === "chooser") { await inRow("ALPHA One gateway", "tick"); await inRow("ALPHA Untitled draft", "tick"); await click("[data-testid=sel-move]"); await ev(`[...document.querySelectorAll('[data-testid=move-chooser] [role=radio]')].find(r=>r.textContent==='New folder…').click()`); }
     const o = JSON.parse(await ev(`(()=>{const m=document.querySelector('main');const mr=m.getBoundingClientRect().right;const de=document.documentElement;
       const wide=[...m.querySelectorAll('*')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.right>mr+1&&!(e.parentElement&&e.parentElement.closest('.docs-scroll'));})
         .slice(0,6).map(e=>(e.dataset.testid||e.className||e.tagName)+':'+Math.round(e.getBoundingClientRect().right)+'>'+Math.round(mr));
       return JSON.stringify({dsw:de.scrollWidth,dcw:de.clientWidth,msw:m.scrollWidth,mcw:m.clientWidth,wide});})()`));
     ok(o.dsw <= o.dcw && o.msw <= o.mcw && o.wide.length === 0,
       `at ${w}px (${step}): no sideways scroll of the page (${o.dsw}/${o.dcw}) or of main (${o.msw}/${o.mcw}); nothing in main past its edge ${JSON.stringify(o.wide)}`);
+    // the shared scan (overflow.mjs): nothing in main spills sideways - inner boxes included - except what scrolls inside the table's own box
+    const spill = JSON.parse(await ev(`JSON.stringify(${overflowExpr({ root: "main", skip: ".docs-scroll", scroll: "visible", edge: "both" })})`));
+    ok(spill.length === 0, `at ${w}px (${step}): the shared overflow scan finds nothing in main (inner boxes too) ${JSON.stringify(spill)}`);
     if (step === "trash") {
       const vis = JSON.parse(await ev(`JSON.stringify(['empty-trash'].map(t=>{const e=document.querySelector('[data-testid='+t+']');const r=e.getBoundingClientRect();return r.left>=0&&r.right<=document.documentElement.clientWidth;}))`));
       ok(vis.every(Boolean), `at ${w}px: Empty the trash is on screen without scrolling sideways`);

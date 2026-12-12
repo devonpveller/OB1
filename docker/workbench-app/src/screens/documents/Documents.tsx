@@ -9,23 +9,24 @@
 // Everything is read and written through docs-data.ts (lib/api.ts); nothing is kept in the browser. The page is
 // keyed by the signed-in subject, so another person on this page never sees the previous person's rows.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ApiError } from "../../lib/api";
+import { forgetSettingsRead } from "../../lib/settings-read";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { TypedConfirm } from "../../shell/TypedConfirm";
-import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
 import { getLastDocument, getLockedDocument, setLastDocument, setLockedDocument, stateEpoch } from "../../lib/state";
 import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
 import { KeptField } from "../../components/kept/KeptBox";
 import {
   ago, archive, createDocument, createFolder, deleteForever, docHref, emptyTrash, foldersFor, goesText, hrefOfPath, linkedText, LIST_LIMIT,
-  problem, readListing, restore, trash, unarchive, type DocRow, type Listing, type Tab,
+  moveDoc, moveProblem, problem, readListing, readSort, restore, SORTS, sortRows, trash, unarchive, writeSort, type DocRow, type Listing, type Sort, type Tab,
 } from "./docs-data";
 
 export const DELETE_WORD = "DELETE";
 const TABS: [Tab, string][] = [["active", "Active"], ["archived", "Archived"], ["trash", "Trash"]];
 const FOOT: Record<Tab, string> = {
-  active: "Archive and Move to trash can both be undone.",
+  active: "Closing a document never loses it: it stays here. Archive and Move to trash can both be undone.",
   archived: "Archived documents open read-only, with an Unarchive button.",
   trash: "Documents in the trash open only after you restore them. Each one goes by itself 30 days after it was trashed.",
 };
@@ -62,6 +63,32 @@ export function Documents({ subject, whoAnswered }: ScreenProps) {
   return <DocumentsFor key={subject} />;
 }
 
+const NEW = "\u0000new"; // the chooser's "New folder..." radio (a folder name can never hold a NUL)
+
+// A row of radios (a button with role radio each): arrows move the choice, one tab stop for the group
+function Radios<T extends string>({ label, options, value, onPick, className, optClass, testid }:
+  { label: string; options: { key: T; name: string }[]; value: T | null; onPick: (k: T) => void; className?: string; optClass: (on: boolean) => string; testid: string }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const at = Math.max(0, options.findIndex((o) => o.key === value));
+  const key = (e: React.KeyboardEvent, i: number) => {
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const j = (i + d + options.length) % options.length;
+    onPick(options[j].key); refs.current[j]?.focus();
+  };
+  return (
+    <div role="radiogroup" aria-label={label} className={className} data-testid={testid}>
+      {options.map((o, i) => (
+        <button key={o.key} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={value === o.key} tabIndex={i === at ? 0 : -1}
+          className={optClass(value === o.key)} onClick={() => onPick(o.key)} onKeyDown={(e) => key(e, i)} data-testid={testid + "-opt"}>{o.name}</button>
+      ))}
+    </div>
+  );
+}
+
+type Note = { text: string; undo?: () => void };
+
 function DocumentsFor() {
   // the last list of this person's documents (memory only) shows at once and is read again in the background (rwr-r3-memory)
   const [load, setLoad] = useState<Load>(() => { const c = peekCached<Listing>("documents", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
@@ -71,12 +98,19 @@ function DocumentsFor() {
   const [err, setErr] = useState("");
   const [ask, setAsk] = useState<Ask | null>(null);
   const [making, setMaking] = useState<"" | "folder" | "doc">("");
-  const shout = useToast();
+  // the sort last read for this person (memory only, like the list): the list shows at once on a second open
+  const [sort, setSort] = useState<Sort>(() => peekCached<{ sort: Sort }>("documents", "sort")?.sort ?? "edited");
+  const [sortReady, setSortReady] = useState(() => peekCached("documents", "sort") !== undefined);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [moving, setMoving] = useState(false);
+  const [dest, setDest] = useState<string | null>(null); // a folder ("" = Unfiled) or NEW
+  const [newName, setNewName] = useState("");
+  const [note, setNote] = useState<Note | null>(null);
   const live = useRef(true);
   const seq = useRef(0);
-  // a toast only while this person's list is mounted: an answer that lands after the person changed (this
-  // component is keyed by the subject, so it has unmounted) shows nothing to the next person
-  const toast: typeof shout = useCallback((t) => { if (live.current) shout(t); }, [shout]);
+  // the line under the action bar is this component's state, so it goes with the person: this component is keyed by the subject, and
+  // an answer that lands after the person changed (it has unmounted) shows nothing to the next person
+  const say = useCallback((text: string, undo?: () => void) => { if (live.current) setNote({ text, undo }); }, []);
 
   const reload = useCallback(() => {
     const my = ++seq.current;
@@ -85,13 +119,40 @@ function DocumentsFor() {
   }, []);
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, [reload]);
 
+  // the sort is kept on the server (ui.documents_sort): read once; a pick made before the read lands wins
+  const sortVer = useRef(0);
+  const sortTouched = useRef(false);
+  const sortChain = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    readSort().then(({ sort: s, version }) => { if (!live.current) return; sortVer.current = version; if (!sortTouched.current) { if (s) setSort(s); rememberCached("documents", "sort", { sort: s ?? "edited" }); } setSortReady(true); },
+      () => { if (live.current) setSortReady(true); });
+  }, []);
+  const pickSort = (s: Sort) => {
+    sortTouched.current = true; setSort(s); rememberCached("documents", "sort", { sort: s });
+    const epoch = stateEpoch();
+    // one write at a time; a write of a previous person (epoch) or of an unmounted screen never runs
+    sortChain.current = sortChain.current.then(async () => {
+      if (!live.current || stateEpoch() !== epoch) return;
+      try { sortVer.current = await writeSort(s, sortVer.current); }
+      catch (e) {
+        try {
+          if (!(e instanceof ApiError && e.status === 409)) throw e;
+          forgetSettingsRead();
+          sortVer.current = (await readSort()).version;
+          if (!live.current || stateEpoch() !== epoch) return;
+          sortVer.current = await writeSort(s, sortVer.current);
+        } catch { if (live.current && stateEpoch() === epoch) setErr("Your sort could not be kept for next time."); }
+      }
+    });
+  };
+
   // one action at a time; the list is read again after it, whatever the answer
   // The guards are REFS, set synchronously, not render state: two clicks handled before React re-renders (the
   // tester's synthetic burst, F2) must not both act on stale props. One action at a time, and none while a
   // destructive confirmation is open.
   const busyRef = useRef(false);
   const askRef = useRef<Ask | null>(null);
-  const openAsk = (a: Ask) => { if (busyRef.current || askRef.current) return; askRef.current = a; setAsk(a); };
+  const openAsk = (a: Ask) => { if (busyRef.current || askRef.current) return; askRef.current = a; setAsk(a); setMoving(false); };
   const closeAsk = useCallback(() => { askRef.current = null; setAsk(null); }, []);
   // `making` (+ Folder, + New document) is not destructive and may run beside an open confirmation
   const run = useCallback(async (f: () => Promise<void>, fallback: string, making = false) => {
@@ -104,36 +165,68 @@ function DocumentsFor() {
   // Undo changes the list under any open confirmation (F3): it closes the confirmation first, so a Delete
   // forever typed for a document that Undo is taking back out of the trash can never be sent
   const undo = (f: () => Promise<void>, fallback: string) => { closeAsk(); void run(f, fallback); };
+  const letGo = () => { setPicked(new Set()); setMoving(false); };
 
   const doArchive = (d: DocRow) => run(async () => {
     const before = slotsBefore(d.path);
     const to = await archive(d.path);
     retarget(d.path, to, d.title);
     const epoch = stateEpoch();
-    toast({
-      message: `Archived "${d.title || "(untitled)"}".`,
-      onUndo: () => { if (stateEpoch() !== epoch) return; undo(async () => { const back = await unarchive(to); undoSlots(back, before); }, "The archive could not be undone."); },
-    });
+    letGo();
+    say(`Archived "${d.title || "(untitled)"}". You can undo this here or in What's shifting.`,
+      () => { if (stateEpoch() !== epoch) return; undo(async () => { const back = await unarchive(to); undoSlots(back, before); say("Undone."); }, "The archive could not be undone."); });
   }, "The document could not be archived.");
   const doTrash = (d: DocRow) => run(async () => {
     const before = slotsBefore(d.path);
     const to = await trash(d.path);
     retarget(d.path, null, d.title);
     const epoch = stateEpoch();
-    toast({
-      message: `Moved "${d.title || "(untitled)"}" to the trash. It goes by itself in 30 days.`,
-      onUndo: () => { if (stateEpoch() !== epoch) return; undo(async () => { const back = await restore(to); undoSlots(back, before); }, "The move to the trash could not be undone."); },
-    });
+    letGo();
+    say(`Moved "${d.title || "(untitled)"}" to the trash. You can undo this for 30 days, here or in What's shifting.`,
+      () => { if (stateEpoch() !== epoch) return; undo(async () => { const back = await restore(to); undoSlots(back, before); say("Undone."); }, "The move to the trash could not be undone."); });
   }, "The document could not be moved to the trash.");
   const doUnarchive = (d: DocRow) => run(async () => {
     const to = await unarchive(d.path);
     retarget(d.path, to, d.title);
-    toast({ message: `Unarchived "${d.title || "(untitled)"}".` });
+    say(`Unarchived "${d.title || "(untitled)"}".`);
   }, "The document could not be unarchived.");
   const doRestore = (d: DocRow) => run(async () => {
     await restore(d.path);
-    toast({ message: `Restored "${d.title || "(untitled)"}" to Active.` });
+    say(`Restored "${d.title || "(untitled)"}" to Active.`);
   }, "The document could not be restored.");
+
+  // the ticked rows, archived or trashed together: only this person's own rows are ever in the list (the server answers for the signed-in
+  // person alone), each one is sent on its own, and the line says how many went and which did not
+  const bulk = (rows: DocRow[], kind: "archive" | "trash") => run(async () => {
+    let n = 0; const bad: string[] = [];
+    for (const d of rows) {
+      try {
+        const to = kind === "archive" ? await archive(d.path) : await trash(d.path);
+        retarget(d.path, kind === "archive" ? to : null, d.title); n++;
+      } catch (e) { bad.push(`"${d.title || "(untitled)"}" ${problem(e, "was not " + (kind === "archive" ? "archived" : "moved to the trash") + ".")}`); }
+    }
+    letGo();
+    if (n) say((kind === "archive" ? "Archived " : "Moved to the trash: ") + n + (n === 1 ? " document." : " documents.") + " You can undo this for 30 days, here or in What's shifting.");
+    if (bad.length) setErr(bad.join(" "));
+  }, kind === "archive" ? "The documents could not be archived." : "The documents could not be moved to the trash.");
+
+  // move rows to a folder (a name relative to the person's root; "" = Unfiled; `fresh`: make it first)
+  const moveRows = (rows: DocRow[], target: string, fresh: boolean) => run(async () => {
+    let to = target;
+    if (fresh) {
+      const r = await createFolder(target);
+      const root = data?.root ?? "";
+      to = root && r.path.startsWith(root + "/") ? r.path.slice(root.length + 1) : target;
+    }
+    let n = 0; const bad: string[] = [];
+    for (const d of rows) {
+      if (d.folder === to) { bad.push(`"${d.title || "(untitled)"}" is already in that folder.`); continue; }
+      try { const p = await moveDoc(d.path, to); retarget(d.path, p, d.title); n++; } catch (e) { bad.push(moveProblem(e, d.title)); }
+    }
+    letGo();
+    if (n) say(`Moved ${n} ${n === 1 ? "document" : "documents"} to "${folderLabel(to)}"${fresh ? " (new folder)" : ""}.`);
+    if (bad.length) setErr(bad.join(" "));
+  }, "The documents could not be moved.");
 
   const confirmDelete = () => {
     const a = askRef.current;
@@ -143,11 +236,11 @@ function DocumentsFor() {
       if (a.kind === "one") {
         await deleteForever(a.doc.path);
         retarget(a.doc.path, null, a.doc.title);
-        toast({ message: "Deleted forever: 1 document. The trail keeps one line for it." });
+        say("Deleted forever: 1 document. The trail keeps one line for it.");
       } else {
         const r = await emptyTrash();
         const n = typeof r.removed === "number" ? r.removed : 0;
-        toast({ message: `Deleted forever: ${n} ${n === 1 ? "document" : "documents"}. The trail keeps one line for each.` + (r.failed ? ` ${r.failed} could not be removed.` : "") });
+        say(`Deleted forever: ${n} ${n === 1 ? "document" : "documents"}. The trail keeps one line for each.` + (r.failed ? ` ${r.failed} could not be removed.` : ""));
       }
     }, "Nothing was deleted: the request did not go through.");
   };
@@ -163,9 +256,31 @@ function DocumentsFor() {
   const inTab = data ? data.docs.filter((d) => d.tab === tab) : [];
   const inFolder = folder === null ? inTab : inTab.filter((d) => d.folder === folder);
   const needle = kept.text.trim().toLowerCase();
-  const shown = needle === "" ? inFolder : inFolder.filter((d) => d.title.toLowerCase().includes(needle));
+  const shown = sortRows(needle === "" ? inFolder : inFolder.filter((d) => d.title.toLowerCase().includes(needle)), sort);
   const fols = data ? foldersFor(data, tab) : [];
   const trashCount = data ? data.docs.filter((d) => d.tab === "trash").length : 0;
+  const sel = shown.filter((d) => picked.has(d.path)); // only what is on screen counts: a ticked row the filter hides is not "selected"
+  const allOn = shown.length > 0 && sel.length === shown.length;
+  const tick = (path: string) => setPicked((p) => { const n = new Set(p); if (n.has(path)) n.delete(path); else n.add(path); return n; });
+  const tickAll = () => setPicked((p) => { const n = new Set(p); for (const d of shown) { if (allOn) n.delete(d.path); else n.add(d.path); } return n; });
+  const folderNames = data ? foldersFor(data, "active").map((f) => f.folder) : [];
+  const newOk = dest === NEW ? newName.trim() !== "" : dest !== null;
+  const openMove = (rows: DocRow[]) => {
+    if (off || rows.length === 0) return;
+    setPicked(new Set(rows.map((d) => d.path)));
+    setDest(folderNames.find((f) => rows.some((d) => d.folder !== f)) ?? folderNames[0] ?? NEW);
+    setNewName(""); setMoving(true);
+  };
+  // dragging a row onto a folder of the panel moves it (and the other ticked rows, when the dragged one is ticked)
+  const dragging = useRef<string | null>(null);
+  const drop = (target: string) => {
+    const path = dragging.current; dragging.current = null;
+    const row = data?.docs.find((d) => d.path === path && d.tab === "active");
+    if (!row || off) return;
+    const rows = picked.has(row.path) ? data!.docs.filter((d) => d.tab === "active" && picked.has(d.path)) : [row];
+    void moveRows(rows, target, false);
+  };
+  const ready = data !== null && sortReady;
 
   return (
     <section className="screen docs" data-testid="documents">
@@ -183,7 +298,7 @@ function DocumentsFor() {
           const root = data?.root ?? "";
           const rel = root && r.path.startsWith(root + "/") ? r.path.slice(root.length + 1) : name;
           setMaking(""); setFolder(rel); setTab("active");
-          toast({ message: r.created ? `Made the folder "${rel}".` : `The folder "${rel}" is already there.` });
+          say(r.created ? `Made the folder "${rel}".` : `The folder "${rel}" is already there.`);
         }, "The folder could not be made.", true)} />
       )}
       {making === "doc" && (
@@ -196,14 +311,14 @@ function DocumentsFor() {
             // its address is its opaque id, read back from the state (the create answers with the path only)
             const href = made.listed ? await hrefOfPath(made.path) : null;
             if (href) navigate(href);
-            else toast({ message: `Saved "${title}". It shows in your documents once the listing catches up (a minute or so).` });
+            else say(`Saved "${title}". It shows in your documents once the listing catches up (a minute or so).`);
           }, "The document could not be made.", true)} />
       )}
       {err && <p className="docs-err" role="alert" data-testid="docs-error">{err}</p>}
 
-      {load.state === "loading" && <p className="meta" role="status" data-testid="docs-loading">Loading...</p>}
+      {!ready && load.state !== "failed" && <p className="meta" role="status" data-testid="docs-loading">Loading...</p>}
       {load.state === "failed" && <p className="meta" data-testid="docs-failed">Could not load your documents. <button type="button" onClick={reload}>Try again</button></p>}
-      {data && (
+      {ready && data && (
         <div className="docs-body">
           <nav className="card docs-folders" aria-label="Folders" data-testid="folders">
             <div className="sec">Folders</div>
@@ -212,20 +327,60 @@ function DocumentsFor() {
             </button>
             {fols.map((f) => (
               <button type="button" key={f.folder} className={"folder" + (folder === f.folder ? " fon" : "")} aria-pressed={folder === f.folder}
-                onClick={() => setFolder(f.folder)} data-testid="folder">
+                onClick={() => setFolder(f.folder)} data-testid="folder"
+                onDragOver={(e) => { if (dragging.current && !off) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); drop(f.folder); }}>
                 <span className="folder-name">{folderLabel(f.folder)}</span><span className="count">{f.count}</span>
               </button>
             ))}
+            <div className="docs-hint meta" data-testid="folders-hint">To file a document: drag a row onto a folder here, or tick rows and use <b>Move to folder…</b> above the list.</div>
           </nav>
           <div className="card docs-table">
             <div className="docs-tabs" role="group" aria-label="Show">
-              {/* the artboard's box: right of the tabs, 220 px, no label, no line (Documents.dc.html) */}
-              <KeptField kept={kept} ariaLabel="Filter documents" placeholder="Filter by title" className="kq-field-docs" testid="docs-filter" />
               {TABS.map(([t, label]) => (
                 <button type="button" key={t} className={"tab" + (tab === t ? " tabon" : "")} aria-pressed={tab === t} data-testid={"tab-" + t}
-                  onClick={() => { setTab(t); closeAsk(); }}>{label}</button>
+                  onClick={() => { setTab(t); closeAsk(); setPicked(new Set()); setMoving(false); }}>{label}</button>
               ))}
+              {tab === "trash" && trashCount > 0 && (
+                <button type="button" className="btn sm danger-line docs-empty-btn" disabled={off} onClick={() => openAsk({ kind: "all", n: trashCount })} data-testid="empty-trash">Empty the trash…</button>
+              )}
+              {/* the artboard's box: right of the tabs, 220 px, no label, no line (Documents.dc.html) */}
+              <KeptField kept={kept} ariaLabel="Filter documents" placeholder="Filter by title" className="kq-field-docs" testid="docs-filter" />
             </div>
+            <div className="docs-bar" data-testid="docs-bar">
+              <span className="docs-sel" data-testid="sel-line">{sel.length ? `${sel.length} selected` : "Tick documents to file or archive them"}</span>
+              {tab === "active" && <>
+                <button type="button" className="btn sm pri" disabled={off || sel.length === 0} onClick={() => openMove(sel)} data-testid="sel-move">Move to folder…</button>
+                <button type="button" className="btn sm" disabled={off || sel.length === 0} onClick={() => void bulk(sel, "archive")} data-testid="sel-arch">Archive</button>
+                <button type="button" className="btn sm" disabled={off || sel.length === 0} onClick={() => void bulk(sel, "trash")} data-testid="sel-trash">Move to trash</button>
+              </>}
+              <div className="docs-sort"><span className="meta">Sort by</span>
+                <Radios label="Sort documents" testid="sort" value={sort} onPick={pickSort} options={SORTS.map(([key, name]) => ({ key, name }))}
+                  className="sg-row" optClass={(on) => "sg" + (on ? " sgon" : "")} />
+              </div>
+            </div>
+            {moving && tab === "active" && sel.length > 0 && (
+              <div className="mvp" role="group" aria-label="Move to folder" data-testid="move-chooser">
+                <strong>Move {sel.length === 1 ? "1 document" : sel.length + " documents"} to which folder?</strong>
+                <Radios label="Folder" testid="dest" value={dest} onPick={(k) => setDest(k)} className="mvp-opts"
+                  options={[...folderNames.map((f) => ({ key: f, name: folderLabel(f) })), { key: NEW, name: "New folder…" }]}
+                  optClass={(on) => "fopt" + (on ? " foptn" : "")} />
+                {dest === NEW && <input aria-label="New folder name" placeholder="Name of the new folder" value={newName} onChange={(e) => setNewName(e.target.value)} className="mvp-name"
+                  autoComplete="off" data-testid="move-new-name" maxLength={80} autoFocus />}
+                <div className="mvp-go">
+                  <button type="button" className="btn sm pri" disabled={off || !newOk} onClick={() => void moveRows(sel, dest === NEW ? newName.trim() : dest ?? "", dest === NEW)} data-testid="move-go">Move</button>
+                  <button type="button" className="btn sm" onClick={() => setMoving(false)} data-testid="move-cancel">Cancel</button>
+                  <span className="meta">Folders only organise the list: nothing in the documents changes.</span>
+                </div>
+              </div>
+            )}
+            {note && (
+              <div className="okline" role="status" data-testid="docs-ok">
+                <span>{note.text}</span>
+                {note.undo && <button type="button" className="btn sm" onClick={() => { const f = note.undo; setNote(null); f?.(); }} data-testid="docs-undo">Undo</button>}
+                <Link to="/removals" className="okline-link" data-testid="docs-removals">What's shifting</Link>
+                <button type="button" className="btn sm" onClick={() => setNote(null)} data-testid="docs-ok-hide">OK</button>
+              </div>
+            )}
             {/* keyed per confirmation: a word typed for one never carries over to another (review R1) */}
             {ask && <KeyedDeleteAsk ask={ask} onConfirm={confirmDelete} onCancel={closeAsk} />}
             {shown.length === 0
@@ -234,26 +389,32 @@ function DocumentsFor() {
                 // focusable so a keyboard user can scroll it sideways even when every button in it is disabled (a confirmation is open)
                 <div className="docs-scroll" tabIndex={0} role="region" aria-label="Documents table" data-testid="docs-scroll">
                   <table>
-                    <thead><tr><th scope="col">Title</th><th scope="col">Folder</th><th scope="col">{tab === "trash" ? "Trashed" : "Edited"}</th><th scope="col">Linked to</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+                    <thead><tr>
+                      <th scope="col" className="tk-col"><button type="button" className={"tk" + (allOn ? " tkon" : "")} role="checkbox" aria-checked={allOn} aria-label="Select all shown" onClick={tickAll} data-testid="select-everything">{allOn ? "✓" : ""}</button></th>
+                      <th scope="col">Title</th><th scope="col">Folder</th><th scope="col">Edited</th><th scope="col">Linked to</th><th scope="col"><span className="sr-only">Actions</span></th>
+                    </tr></thead>
                     <tbody>
                       {shown.map((d) => (
-                        <tr key={d.path} data-testid="doc-row" data-tab={d.tab}>
+                        <tr key={d.path} data-testid="doc-row" data-tab={d.tab} draggable={d.tab === "active" && !off} title={d.tab === "active" ? "Drag onto a folder to move it" : undefined}
+                          onDragStart={(e) => { dragging.current = d.path; try { e.dataTransfer?.setData("text/plain", "document"); if (e.dataTransfer) e.dataTransfer.effectAllowed = "move"; } catch { /* a synthetic event has none */ } }}
+                          onDragEnd={() => { dragging.current = null; }}>
+                          <td className="tk-col"><button type="button" className={"tk" + (picked.has(d.path) ? " tkon" : "")} role="checkbox" aria-checked={picked.has(d.path)} aria-label={`Select ${d.title || "(untitled)"}`} onClick={() => tick(d.path)} data-testid="tick">{picked.has(d.path) ? "✓" : ""}</button></td>
                           <td>{d.tab === "trash"
                             ? <span className="ttl-off" data-testid="doc-title">{d.title || "(untitled)"}</span>
                             : <Link to={docHref(d.ref)} className="ttl" data-testid="doc-title">{d.title || "(untitled)"}</Link>}</td>
                           <td className="meta">{folderLabel(d.folder)}</td>
-                          <td className="meta" data-testid="doc-when">{d.tab === "trash" ? [ago(d.updated), goesText(d.updated)].filter(Boolean).join(" · ") : ago(d.updated)}</td>
+                          <td className="meta" data-testid="doc-when">{d.tab === "trash" ? [ago(d.updated) && "trashed " + ago(d.updated), goesText(d.updated)].filter(Boolean).join(" · ") : ago(d.updated)}</td>
                           <td className="meta">{linkedText(d.links)}</td>
                           <td className="docs-acts">
-                            {d.tab !== "trash" && <Link to={docHref(d.ref)} className="btn sm" data-testid="act-open">Open<span className="sr-only"> {d.title}</span></Link>}
                             {d.tab === "active" && <>
-                              <button type="button" className="btn sm" disabled={off} onClick={() => doArchive(d)} data-testid="act-archive">Archive<span className="sr-only"> {d.title}</span></button>
-                              <button type="button" className="btn sm" disabled={off} onClick={() => doTrash(d)} data-testid="act-trash">Move to trash<span className="sr-only"> {d.title}</span></button>
+                              <button type="button" className="btn sm" disabled={off} onClick={() => openMove([d])} title="Choose a folder for this document" data-testid="act-move">Move…<span className="sr-only"> {d.title}</span></button>
+                              <button type="button" className="btn sm" disabled={off} onClick={() => doArchive(d)} title="You can undo this" data-testid="act-archive">Archive<span className="sr-only"> {d.title}</span></button>
+                              <button type="button" className="btn sm quiet" disabled={off} onClick={() => doTrash(d)} title="You can undo this" data-testid="act-trash">Move to trash<span className="sr-only"> {d.title}</span></button>
                             </>}
                             {d.tab === "archived" && <button type="button" className="btn sm" disabled={off} onClick={() => doUnarchive(d)} data-testid="act-unarchive">Unarchive<span className="sr-only"> {d.title}</span></button>}
                             {d.tab === "trash" && <>
                               <button type="button" className="btn sm" disabled={off} onClick={() => doRestore(d)} data-testid="act-restore">Restore<span className="sr-only"> {d.title}</span></button>
-                              <button type="button" className="btn sm danger-line" disabled={off} onClick={() => openAsk({ kind: "one", doc: d })} data-testid="act-delete">Delete forever...<span className="sr-only"> {d.title}</span></button>
+                              <button type="button" className="btn sm danger-line" disabled={off} onClick={() => openAsk({ kind: "one", doc: d })} data-testid="act-delete">Delete forever…<span className="sr-only"> {d.title}</span></button>
                             </>}
                           </td>
                         </tr>
@@ -264,9 +425,6 @@ function DocumentsFor() {
               )}
             <div className="docs-foot">
               <span className="meta">{FOOT[tab]}{data.capped ? ` Showing your newest ${LIST_LIMIT} documents.` : ""}</span>
-              {tab === "trash" && trashCount > 0 && (
-                <button type="button" className="btn sm danger-line" disabled={off} onClick={() => openAsk({ kind: "all", n: trashCount })} data-testid="empty-trash">Empty the trash...</button>
-              )}
             </div>
           </div>
         </div>

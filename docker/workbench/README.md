@@ -843,6 +843,16 @@ image FIRST, then `revert-kept-queries.sql` BEFORE `revert-appearance.sql`. Lab:
 logs and a data dump, and the slot's init x2 / revert x2 / init cycle compared with the chain without it; `-Red`, `-WbMount`, `-InitOverride` for
 the mutants in `contract-test/kept-queries-mutants.json`).
 
+### The Documents sort (rwr-docs-fid, slot 813)
+
+`init-documents-sort.sql` (slot 813; revert `revert-documents-sort.sql`, read-only check `check-documents-sort.sql`) adds ONE user-tier key,
+`ui.documents_sort` (enum `edited` | `title` | `folder`, section `ui`, tag `only_you`, unset = edited), so the Documents list's "Sort by" survives a
+reload and follows the person to any browser. It adds a row and nothing else: no route, no type, no function, no schema change (slot 400's generic
+enum branch judges it). The app does not list it in Settings. Forward: after 400 + 490 + 550, a fresh DB backup, `psql -f` BEFORE the new
+workbench-app image. Rollback: the previous workbench-app image FIRST, then `revert-documents-sort.sql` (deletes the key, every stored value and
+its tombstones). Lab: `contract-test/run-documents-sort-tests.ps1` (database only: the chain with and without 813, the check red then green,
+two people, a stale version, init x2 / revert x2 / init compared with the chain without it; `-InitOverride` / `-RevertOverride` run a mutant).
+
 ### The tag on every settings key (rwr-settings-shell, slot 550)
 
 `init-settings-tags.sql` (slot 550; revert `revert-settings-tags.sql`) adds `settings_keys.tag`: who can see a key's value - `only_you`, `on_server`

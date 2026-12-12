@@ -116,11 +116,11 @@ describe("the list: folders with counts, the table, the tabs", () => {
     await openDocs();
     expect(rows()).toEqual(["ALPHA Upgrading the CPU", "ALPHA One gateway", "ALPHA Untitled draft"]);
     const cells = [...row("ALPHA Upgrading the CPU").querySelectorAll("td")].map((c) => c.textContent);
-    expect(cells[1]).toBe("Hardware");
-    expect(cells[2]).toBe("2 h ago");
-    expect(cells[3]).toBe("2 sources · 1 idea");
-    expect([...row("ALPHA Untitled draft").querySelectorAll("td")][3].textContent).toBe("nothing yet");
-    expect([...row("ALPHA Untitled draft").querySelectorAll("td")][1].textContent).toBe("Unfiled");
+    expect(cells[2]).toBe("Hardware");
+    expect(cells[3]).toBe("2 h ago");
+    expect(cells[4]).toBe("2 sources · 1 idea");
+    expect([...row("ALPHA Untitled draft").querySelectorAll("td")][4].textContent).toBe("nothing yet");
+    expect([...row("ALPHA Untitled draft").querySelectorAll("td")][2].textContent).toBe("Unfiled");
   });
   it("folders carry the count of the tab's documents; a folder filters the table", async () => {
     await openDocs();
@@ -176,7 +176,7 @@ describe("acceptance 1: clicking a title always opens the document screen", () =
     cleanup(); // a reload: a fresh App on the same URL
     resetState();
     await openDocs();
-    fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId("act-open"));
+    fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId("doc-title"));
     await waitFor(() => expect(edText()).toMatch(/ALPHA body/));
     cleanup(); // a reload ON the document's URL
     render(<App />);
@@ -225,7 +225,7 @@ describe("acceptance 3: trashed documents do not open until restored and say whe
     const r = row("ALPHA CPU duplicate");
     expect(within(r).getByTestId("doc-title").tagName).toBe("SPAN");
     expect(r.querySelector("a")).toBeNull();
-    expect(within(r).getByTestId("doc-when").textContent).toBe("2 days ago · goes by itself in 28 days");
+    expect(within(r).getByTestId("doc-when").textContent).toBe("trashed 2 days ago · goes by itself in 28 days");
     expect(daysLeft(new Date(NOW - 29.5 * 86400000).toISOString(), NOW)).toBe(1);
     expect(daysLeft(new Date(NOW - 31 * 86400000).toISOString(), NOW)).toBe(0);
     expect(goesText(new Date(NOW - 29 * 86400000).toISOString(), NOW)).toBe("goes by itself in 1 day");
@@ -248,7 +248,7 @@ describe("acceptance 3: trashed documents do not open until restored and say whe
     fireEvent.click(within(row("ALPHA CPU duplicate")).getByTestId("act-restore"));
     await waitFor(() => expect(screen.queryByTestId("docs-empty")).toBeTruthy());
     await tab("active");
-    expect([...row("ALPHA CPU duplicate").querySelectorAll("td")][1].textContent).toBe("Hardware");
+    expect([...row("ALPHA CPU duplicate").querySelectorAll("td")][2].textContent).toBe("Hardware");
   });
 });
 
@@ -284,10 +284,10 @@ describe("acceptance 4: Delete forever needs the typed word and shows what is lo
     fireEvent.change(within(ask).getByTestId("typed-input"), { target: { value: "DELETE" } });
     expect(ok.disabled).toBe(false);
     fireEvent.click(ok);
-    await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(/Deleted forever: 1 document/));
+    await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toMatch(/Deleted forever: 1 document/));
     expect(bodies.filter((b) => /delete-forever/.test(b.url)).map((b) => b.body)).toEqual([{ path: "documents/k-a/.trash/Hardware/dup.md", confirm: true }]);
     expect(fake.db().docs.has("documents/k-a/.trash/Hardware/dup.md")).toBe(false);
-    expect(screen.queryByTestId("toast-undo")).toBeNull();
+    expect(screen.queryByTestId("docs-undo")).toBeNull();
     expect(fake.db().trail.map((t) => t.kind)).toEqual(["delete_forever"]);
   });
   it("Cancel leaves the document where it was", async () => {
@@ -379,13 +379,13 @@ describe("r2 round 2 (tester F1, F2, F3): the key, synchronous guards, Undo duri
   it("F3: Undo of a trash move while that document's Delete forever is open (DELETE typed) closes it; nothing is deleted", async () => {
     await openDocs();
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-trash"));
-    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
-    fireEvent.mouseEnter(screen.getByTestId("toast"));
+    await waitFor(() => expect(screen.getByTestId("docs-undo")).toBeTruthy());
+    fireEvent.mouseEnter(screen.getByTestId("docs-ok"));
     await tab("trash");
     await waitFor(() => expect(rows()).toContain("ALPHA One gateway"));
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-delete"));
     fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "DELETE" } });
-    fireEvent.click(screen.getByTestId("toast-undo"));
+    fireEvent.click(screen.getByTestId("docs-undo"));
     await waitFor(() => expect(fake.db().docs.has("documents/k-a/Stack/gateway.md")).toBe(true));
     await waitFor(() => expect(screen.queryByTestId("delete-ask")).toBeNull());
     expect(bodies.filter((b) => /delete-forever/.test(b.url))).toEqual([]);
@@ -411,7 +411,7 @@ describe("r2 (review R2): a new document whose listing write failed (207, listin
       fireEvent.click(screen.getByTestId("new-doc"));
       fireEvent.change(screen.getByTestId("doc-name"), { target: { value: "ALPHA unlisted" } });
       fireEvent.click(screen.getByTestId("doc-ok"));
-      await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(/Saved "ALPHA unlisted"\. It shows in your documents once the listing catches up/));
+      await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toMatch(/Saved "ALPHA unlisted"\. It shows in your documents once the listing catches up/));
       expect(window.location.pathname).toBe("/documents");
       expect(screen.queryByTestId("doc-gone")).toBeNull();
     } finally { spy.mockRestore(); }
@@ -431,7 +431,7 @@ describe("acceptance 5: Empty the trash needs a typed word and empties only the 
     expect((within(ask).getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(ask).getByTestId("typed-input"), { target: { value: "DELETE" } });
     fireEvent.click(within(ask).getByTestId("typed-ok"));
-    await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(/Deleted forever: 2 documents/));
+    await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toMatch(/Deleted forever: 2 documents/));
     expect(bodies.filter((b) => /empty-trash/.test(b.url)).map((b) => b.body)).toEqual([{ confirm: true }]);
     expect(fake.db().docs.has("documents/k-b/.trash/bravo-old.md")).toBe(true);
     await waitFor(() => expect(screen.queryByTestId("empty-trash")).toBeNull());
@@ -445,10 +445,10 @@ describe("acceptance 6: Undo after archive or trash restores the previous state 
       const before = fake.db().docs.get("documents/k-a/Hardware/cpu.md")!;
       fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId(act0));
       await waitFor(() => expect(rows()).not.toContain("ALPHA Upgrading the CPU"));
-      expect(screen.getByTestId("toast").textContent).toMatch(kind === "archive" ? /Archived "ALPHA Upgrading the CPU"/ : /to the trash/);
-      fireEvent.click(screen.getByTestId("toast-undo"));
+      expect(screen.getByTestId("docs-ok").textContent).toMatch(kind === "archive" ? /Archived "ALPHA Upgrading the CPU"/ : /to the trash/);
+      fireEvent.click(screen.getByTestId("docs-undo"));
       await waitFor(() => expect(rows()).toContain("ALPHA Upgrading the CPU"));
-      expect([...row("ALPHA Upgrading the CPU").querySelectorAll("td")][1].textContent).toBe("Hardware");
+      expect([...row("ALPHA Upgrading the CPU").querySelectorAll("td")][2].textContent).toBe("Hardware");
       const after = fake.db().docs.get("documents/k-a/Hardware/cpu.md")!;
       expect(after.history.slice(0, before.history.length)).toEqual(before.history);
       expect(after.history.length).toBe(before.history.length + 2);
@@ -463,7 +463,7 @@ describe("acceptance 6: Undo after archive or trash restores the previous state 
     await openDocs();
     fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId("act-trash"));
     await waitFor(() => expect(getLastDocument()).toBeNull());
-    fireEvent.click(screen.getByTestId("toast-undo"));
+    fireEvent.click(screen.getByTestId("docs-undo"));
     await waitFor(() => expect(getLastDocument()?.id).toBe("documents/k-a/Hardware/cpu.md"));
   });
 });
@@ -500,13 +500,13 @@ describe("acceptance 7: two identities - bob never sees alice's documents, folde
     try {
       await openDocs();
       fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
-      await waitFor(() => expect(screen.getByTestId("toast").textContent).toMatch(/Archived "ALPHA One gateway"/));
-      fireEvent.mouseEnter(screen.getByTestId("toast")); // held: its 8 s timer stops
-      fireEvent.focus(screen.getByTestId("toast-undo"));
+      await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toMatch(/Archived "ALPHA One gateway"/));
+      fireEvent.mouseEnter(screen.getByTestId("docs-ok")); // held: its 8 s timer stops
+      fireEvent.focus(screen.getByTestId("docs-undo"));
       who = "bob"; // the same App, the same page: the shell's 30 s whoami refresh sees bob
       await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
       await waitFor(() => expect(rows()).toEqual(["BRAVO plan"]));
-      expect(screen.queryAllByTestId("toast")).toEqual([]);
+      expect(screen.queryAllByTestId("docs-ok")).toEqual([]);
       expect(document.body.innerHTML).not.toMatch(/ALPHA/);
     } finally { vi.useRealTimers(); }
   });
@@ -547,7 +547,7 @@ describe("acceptance 8: nothing private is cached in the browser or put on a sha
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
     expect(document.title).toBe("Documents - Research workbench");
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
-    await waitFor(() => expect(screen.getByTestId("toast")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("docs-ok")).toBeTruthy());
     expect(JSON.stringify({ ...window.localStorage })).toBe("{}");
     expect(window.sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
