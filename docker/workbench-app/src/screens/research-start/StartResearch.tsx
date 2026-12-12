@@ -22,6 +22,7 @@ import { Link } from "../../shell/Link";
 import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
 import { KeptField } from "../../components/kept/KeptBox";
 import { Failure, type Fix } from "../research/Failure";
+import { literalDetails, refusalDetails, statusDetails, type Details } from "../research/details";
 import {
   DEPTHS, MAX_QUESTION, SOURCES, bodyOf, documentFromSearch, limitsText, needsAsk, previewResearch, readMyDocuments, readSourcesOptions,
   questionFromSource, readSourceForQuestion, readStartDefaults, refusalWords, sameBody, sourceFromSearch, sourcesText, startResearch, type Sources, type SourcesOptions,
@@ -56,7 +57,7 @@ export function StartResearch({ subject, whoAnswered, debounceMs = PREVIEW_DEBOU
 
 type Prev = { body: StartBody; res: PreviewOut | null; failed: boolean; gone: boolean; status?: number } | null;
 type DocState = "none" | "checking" | "gone" | "error";
-type Note = { what: string; fix: Fix | null; next?: string; details: string; retry?: () => void };
+type Note = { what: string; fix: Fix | null; next?: string; details: Details; retry?: () => void };
 
 function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) {
   const toast = useToast();
@@ -182,16 +183,16 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
     } else if (out.kind === "refused") {
       setPrev({ body, res: { ok: false, ...out.shown }, failed: false, gone: false });
     } else if (out.kind === "changed") {
-      setNote({ what: "What would leave changed while you were looking. Nothing was started.", fix: { text: "Check the text below and press Start again." }, details: "The server answered 409: the text it was asked to send is not the text the preview showed." });
+      setNote({ what: "What would leave changed while you were looking. Nothing was started.", fix: { text: "Check the text below and press Start again." }, details: literalDetails("The server answered 409: the text it was asked to send is not the text the preview showed.") });
       setPrev({ body, res: null, failed: false, gone: false });
       void refresh(body);
-    } else if (out.kind === "gone") setNote({ what: "That document is not available. Nothing was started.", fix: { text: "Choose another document, or research without one." }, details: "The server answered 404." });
-    else if (out.kind === "unavailable") setNote({ what: "Research is not available right now. Nothing was started.", fix: null, next: "It usually passes: try again in a moment.", details: "The server answered 503.", retry: () => void start() });
+    } else if (out.kind === "gone") setNote({ what: "That document is not available. Nothing was started.", fix: { text: "Choose another document, or research without one." }, details: literalDetails("The server answered 404.") });
+    else if (out.kind === "unavailable") setNote({ what: "Research is not available right now. Nothing was started.", fix: null, next: "It usually passes: try again in a moment.", details: literalDetails("The server answered 503."), retry: () => void start() });
     else if (out.kind === "community_off") {
       setSources("credible"); setSrcOpts((o) => (o ? { ...o, community_allowed: false, reason: out.reason } : o));
-      setNote({ what: out.reason + " Nothing was started.", fix: { text: "Credible only is chosen for you: press Start to carry on. An admin can switch community sources back on.", link: { to: "/settings?key=research.community_allowed", label: "Open the setting" } }, details: "The server answered 403: community sources are switched off (research.community_allowed)." });
+      setNote({ what: out.reason + " Nothing was started.", fix: { text: "Credible only is chosen for you: press Start to carry on. An admin can switch community sources back on.", link: { to: "/settings?key=research.community_allowed", label: "Open the setting" } }, details: literalDetails("The server answered 403: community sources are switched off (research.community_allowed).") });
     }
-    else setNote({ what: "Could not start the research. Nothing was started.", fix: null, next: "Try again; if it keeps failing, the details tell whoever looks after the workbench what happened.", details: "The server did not accept the start.", retry: () => void start() });
+    else setNote({ what: "Could not start the research. Nothing was started.", fix: null, next: "Try again; if it keeps failing, the details tell whoever looks after the workbench what happened.", details: literalDetails("The server did not accept the start."), retry: () => void start() });
   };
 
   return (
@@ -286,13 +287,13 @@ function Leaves({ body, current, onRetry }: { body: StartBody | null; current: P
   if (!current || (!current.res && !current.failed)) return <span className="meta" data-testid="leaves-loading">Checking what would be sent...</span>;
   if (current.failed) {
     return current.gone
-      ? <Failure testid="leaves-failed" what="That document is not available. Nothing can be sent for it." fix={{ text: "Choose another document, or research without one." }} details="The server answered 404." />
-      : <Failure testid="leaves-failed" what="Could not check what would be sent, so Start is off." fix={null} next="Start stays off until the check works. It usually passes: try again in a moment." onRetry={onRetry} details={current.status ? `The server answered ${current.status}.` : "The check of what would leave did not get an answer this screen could read."} />;
+      ? <Failure testid="leaves-failed" what="That document is not available. Nothing can be sent for it." fix={{ text: "Choose another document, or research without one." }} details={statusDetails(404)} />
+      : <Failure testid="leaves-failed" what="Could not check what would be sent, so Start is off." fix={null} next="Start stays off until the check works. It usually passes: try again in a moment." onRetry={onRetry} details={statusDetails(current.status)} />;
   }
   const r = current.res!;
   if (!r.ok) {
     const w = refusalWords(r.refusal);
-    return <Failure testid="leaves-refused" what={"Nothing was prepared to send. " + w.what} fix={{ text: w.fix }} onRetry={onRetry} details={"reason: " + (r.refusal ?? "none given").slice(0, 80)} />;
+    return <Failure testid="leaves-refused" what={"Nothing was prepared to send. " + w.what} fix={{ text: w.fix }} onRetry={onRetry} details={refusalDetails(r.refusal)} />;
   }
   return (
     <span className="leaves-body" data-testid="leaves-ok">
@@ -323,7 +324,7 @@ function DocFinder({ chosen, onChoose }: { chosen: DocChoice | null; onChoose: (
     return () => { on = false; };
   }, [n]);
   if (failed) {
-    return <Failure testid="docs-failed" what="Could not read your documents." fix={null} next="Nothing was changed. It usually passes: try again in a moment." onRetry={() => setN(n + 1)} details="The list of your documents did not get an answer this screen could read." />;
+    return <Failure testid="docs-failed" what="Could not read your documents." fix={null} next="Nothing was changed. It usually passes: try again in a moment." onRetry={() => setN(n + 1)} details={literalDetails("The list of your documents did not get an answer this screen could read.")} />;
   }
   if (list === null) return <p className="meta" role="status" data-testid="docs-loading">Reading your documents...</p>;
   if (list.length === 0) return <p className="meta" data-testid="docs-empty">You have no documents yet. <Link to="/documents">Go to Documents</Link></p>;

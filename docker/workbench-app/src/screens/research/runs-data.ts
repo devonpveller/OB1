@@ -3,6 +3,7 @@
 // storage, no cache, no module state): a run's question is its owner's text. A 200 that is not the route's shape is a FAILED
 // read, never an empty list.
 import { api, apiStream, ApiError } from "../../lib/api";
+import { statusDetails, type Details } from "./details";
 
 export type Group = "running" | "queued" | "done" | "stopped";
 export type RunRow = {
@@ -142,4 +143,4 @@ export const KIND_LABEL: Record<string, string> = { root: "Question", steer: "Fo
 // how a node came to be, in the artboard's words, under its question
 export const KIND_SUB: Record<string, string> = { root: "the question you asked", steer: "your steer", gap: "found missing in the first pass", interhub: "waits for the branches above", idea: "started from your idea" };
 // what a failed read says in "Show details": the status line and nothing a person wrote
-export const detailsOf = (e: unknown): string => (e instanceof ApiError ? `The server answered ${e.status}.` : "The server did not give an answer this screen could read.");
+export const detailsOf = (e: unknown): Details => statusDetails(e instanceof ApiError ? e.status : null);

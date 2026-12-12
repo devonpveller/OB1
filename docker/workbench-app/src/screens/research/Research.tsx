@@ -29,6 +29,7 @@ import {
   type Counts, type Group, type GroupBy, type Outcome, type RunDetail, type RunNode, type RunRow,
 } from "./runs-data";
 import { Failure } from "./Failure";
+import { statusDetails, type Details } from "./details";
 import { PrivateJobs } from "./PrivateJobs";
 import "./research.css";
 
@@ -60,7 +61,7 @@ const VIEWS: { id: View; label: string }[] = [{ id: "tree", label: "Tree" }, { i
 
 // The list read keeps what it has while it is read again (after an archive, a steer or a stop): the open run and a draft must
 // not be dropped by a refresh of the counts.
-type ListState = { state: "loading" } | { state: "failed"; details: string } | { state: "ok"; data: { runs: RunRow[]; counts: Counts } };
+type ListState = { state: "loading" } | { state: "failed"; details: Details } | { state: "ok"; data: { runs: RunRow[]; counts: Counts } };
 function useRuns(): [ListState, () => void] {
   // the last list of this person's runs (memory only) shows at once and is read again in the background (rwr-r3-memory)
   const [list, setList] = useState<ListState>(() => { const c = peekCached<Extract<ListState, { state: "ok" }>["data"]>("runs", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
@@ -204,8 +205,8 @@ function RunRowButton({ r, on, open }: { r: RunRow; on: boolean; open: (id: stri
 }
 
 // ── one run ────────────────────────────────────────────────────────────────────────────────
-type RunState = { state: "loading" } | { state: "gone" } | { state: "failed"; details: string } | { state: "ok"; d: RunDetail };
-type Note = { what: string; next: string; details: string; retry: () => void };
+type RunState = { state: "loading" } | { state: "gone" } | { state: "failed"; details: Details } | { state: "ok"; d: RunDetail };
+type Note = { what: string; next: string; details: Details; retry: () => void };
 
 function RunView({ id, view, onView, changed }: { id: string; view: View; onView: (v: View) => void; changed: () => void }) {
   const toast = useToast();
@@ -267,7 +268,7 @@ function RunView({ id, view, onView, changed }: { id: string; view: View; onView
   // what a refused or failed action says: what happened, that it is not the person's to fix, what happens next
   const say = (o: Outcome, retry: () => void, gone = NO_RUN): Note | null => {
     if (o.ok) return null;
-    const details = o.status ? `The server answered ${o.status}.` : "The server did not give an answer this screen could read.";
+    const details = statusDetails(o.status);
     if (o.kind === "gone") return { what: gone, next: "Nothing was changed. It may have been removed: pick another run from the list.", details, retry };
     if (o.kind === "conflict") return { what: "That cannot be done in this run's state now.", next: "Nothing was changed. The run has moved on; it is read again so you can see where it stands.", details, retry };
     if (o.kind === "unavailable") return { what: "Not available right now.", next: "Nothing was changed. It usually passes: try again in a moment.", details, retry };
@@ -301,7 +302,7 @@ function RunView({ id, view, onView, changed }: { id: string; view: View; onView
     if (!alive.current) return;
     setBusy(false);
     if (o.ok && o.path) { toast({ message: "Opened the report as a document." }); navigate(documentHref(o.path)); return; }
-    if (!o.ok && o.kind === "conflict") setNote({ what: "This run has no report yet.", next: "Nothing was changed. The report appears once the run reaches its report step.", details: `The server answered ${o.status}.`, retry: () => void doReport() });
+    if (!o.ok && o.kind === "conflict") setNote({ what: "This run has no report yet.", next: "Nothing was changed. The report appears once the run reaches its report step.", details: statusDetails(o.status), retry: () => void doReport() });
     else setNote(say(o.ok ? { ok: false, kind: "failed", status: 0 } : o, () => void doReport()));
   };
 

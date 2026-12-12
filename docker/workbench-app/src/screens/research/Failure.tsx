@@ -3,12 +3,13 @@
 // Nothing here is a person's text: the details are a status line and a reason code, never a question, a title or a document.
 import { useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
+import type { Details } from "./details";
 import "./failure.css";
 
 export type Fix = { text: string; link?: { to: string; label: string } };
 
 export function Failure({ what, fix, next, onRetry, details, testid, className }:
-  { what: ReactNode; fix: Fix | null; next?: string; onRetry?: () => void; details: string; testid?: string; className?: string }) {
+  { what: ReactNode; fix: Fix | null; next?: string; onRetry?: () => void; details: Details; testid?: string; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={"fail" + (className ? " " + className : "")} role="alert" data-testid={testid}>
