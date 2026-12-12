@@ -173,11 +173,11 @@ describe("Pin", () => {
     expect(T("item-pin").textContent).toBe("Pin");
     expect(T("item-pin").getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(T("item-pin"));
-    await waitFor(() => expect(chip().getAttribute("data-locked")).toBe("true"));
+    await waitFor(() => expect(chip().getAttribute("data-pinned")).toBe("true"));
     expect(T("item-pin").textContent).toBe("Unpin");
     expect(T("item-pin").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(T("item-pin"));
-    await waitFor(() => expect(chip().getAttribute("data-locked")).toBe("false"));
+    await waitFor(() => expect(chip().getAttribute("data-pinned")).toBe("false"));
   });
 });
 
