@@ -61,7 +61,7 @@ import { mergeGitignore } from "./lib/vault-gitignore.mjs";
 import { isRegenerable } from "file:///recipes/_shared/page-classes.mjs";
 // rw-wiki-hidden-source round 3: a bounded retry of failed entities.
 import { planRetry, watchGate } from "./lib/retry-backoff.mjs";
-import { readStateFile, writeStateFile, readStateWithdrawingOnFailure } from "./lib/state-file.mjs";
+import { readStateFile, writeStateFile, readStateWithdrawingOnFailure, preludeBaseline } from "./lib/state-file.mjs";
 import { sweepStaged } from "./lib/staged-sweep.mjs";
 // rw-vault-commit-scope: the compile commits only what it generates, never a person's note or anything anyone staged
 import { commitGenerated } from "./lib/compile-commit.mjs";
@@ -1039,7 +1039,7 @@ async function compile(reason) {
     // the compile here - no recipe run, no full-rebuild fallback, the watermark is not written - so the next tick retries
     // (through the backoff in the change watch). A full rebuild, when needed, runs only after this read succeeded and the
     // pages were withdrawn.
-    const hiddenInfo = { hiddenCiting: await runHiddenPrelude(prevIso) };
+    const hiddenInfo = { hiddenCiting: await runHiddenPrelude(preludeBaseline(prevIso)) }; // no watermark (no state file) = the epoch baseline: withdraw EVERY hidden source before the full rebuild (rw-v8-chores)
     const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);
     const fullRebuild = dirty === null || dirty.length > Number(BATCH_LIMIT);
     // Bounded backfill: drain the planned queue (LAST compile's manifest —

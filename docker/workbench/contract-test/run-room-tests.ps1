@@ -34,7 +34,7 @@
 #   2. one internal network on the pinned /25
 #   3. builds openbrain-workbench:wt-<id> (its build test gate runs src/rooms/ with the rest) and its test
 #      stage, and openbrain-wiki-viewer:wt-<id> (its build gate: the renderer's node tests)
-#   4. the lab: database (chain + fixtures.sql; the workbench as ob_app_memory, non-superuser), stub embedder,
+#   4. the lab: database (chain + fixtures.sql; the workbench as ob_workbench, non-superuser, as compose runs it), stub embedder,
 #      stub research service, PostgREST + the OB1 rest Caddy, the viewer (the front door), the STUB GATEWAY
 #      (stub-chat.ts) holding the aliases `llama-cpp` and `llama-cpp-upstream`, a Mattermost stand-in (the
 #      same stub as `mattermost`: nothing may call it), and THREE workbenches over the one database:
@@ -255,8 +255,16 @@ try {
   if ($Red) { Pass "RED base: the chain is this tree's (the room tables exist; the base workbench has no routes over them): $tables" }
   else { Check ($tables -eq 'workspace_room_entries:true,workspace_rooms:true') "the room store exists with row-level security on ($tables)" }
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
-  . (Join-Path $PSScriptRoot 'run-owner-slot.ps1'); Use-RunOwnerSlot $db $dockerDir
-  Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the production shape'
+  Check ($script:rc -eq 0) 'ob_app_memory (non-superuser, service_role) - the group role the workbench login is a member of'
+  . (Join-Path $PSScriptRoot 'ob-workbench-role.ps1'); $wbr = Use-ObWorkbenchRole $appPw
+  Check ($wbr.role -eq 'ob_workbench') "the workbench logs in as $($wbr.role) (the production shape, slot 480)"
+  # rw-v8-chores fix round 1: the grant slots that give EXECUTE to ob_app_memory only if it exists ran at initdb, before the role - re-run each
+  # one the chain mounted (idempotent, as production does after the role), as run-sessions-tests.ps1 does; otherwise the ideas hand-back door answers 42501
+  foreach ($m in @($chain | Where-Object { $_[1] -match '^[0-9]{3}-init-(request-boundary|boundary-digest|boundary-ideas|run-owner|handback-result|data-export)\.sql$' })) {
+    $null = Dk cp (Join-Path $stage $m[1]) "${db}:/tmp/$($m[1])"
+    $null = Dk exec $db psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -X -q -f "/tmp/$($m[1])"
+    Check ($script:rc -eq 0) "$($m[1]) re-run after ob_app_memory exists (its grants)"
+  }
   $null = Dk cp (Join-Path $ct 'fixtures.sql') "${db}:/tmp/fixtures.sql"
   # rw-inlet-stamp (slot 470): fixtures.sql is legacy-shaped (an unowned idea thought); the LAB switches 470's guards off
   # around this load only and on again right after (the migration has no escape hatch)
@@ -286,7 +294,7 @@ try {
         '-e', "WIKI_VIEWER_ALLOWED_HOSTS=$P-viewer", '-v', "${vault}:/wiki:ro", $viewerTag)
   }
   $wbArgs = @('-e', 'PORT=8000', '-e', "WORKBENCH_KEY=$key",
-      '-e', "DB_HOST=$db", '-e', 'DB_USER=ob_app_memory', '-e', "DB_PASSWORD=$appPw", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
+      '-e', "DB_HOST=$db", '-e', "DB_USER=$($wbr.role)", '-e', "DB_PASSWORD=$($wbr.pw)", '-e', 'OPEN_BRAIN_URL=http://openbrain-rest',
       '-e', 'EMBEDDING_API_BASE=http://stub-embed:8080/v1', '-e', 'EXTRACT_URL=http://unreachable.invalid', '-e', 'WIKI_GIT_DIR=/wiki',
       '-e', 'WIKI_ASSETS_DIR=/wiki/assets', '-e', 'CONTRACT_MOUNTS_ROOT=/mounts', '-e', 'RESEARCH_URL=http://stub-research:8000',
       '-e', "RESEARCH_WORKSPACE_KEY=$wsKey", '-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-e', "WORKBENCH_CHAT_MODEL=$chatModel",

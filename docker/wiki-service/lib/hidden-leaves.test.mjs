@@ -137,7 +137,7 @@ test("fail closed: pages of entities citing a newly hidden source are withdrawn 
 
 test("fail closed order: the prelude (read + withdraw) runs BEFORE the dirty set and the recipe, and is not inside a try/catch", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("await runHiddenPrelude(prevIso)");
+  const fn = src.indexOf("function runHiddenPrelude("); const pre = src.indexOf("await runHiddenPrelude(preludeBaseline(prevIso))");
   const dirty = src.indexOf("const dirty = await dirtyEntityIds(prevIso, hiddenInfo.hiddenCiting);");
   const run = src.indexOf('await pexec("node", args');
   const wd = src.indexOf("withdraw: (ids) => withdrawEntityPages(");
@@ -275,7 +275,7 @@ test("round 5 ledger: an entry is retried until the page is back, and not for ev
 
 test("round 5 order: the page withdrawal is part of the prelude (before the dirty set and the recipe), the ledger feeds the watch, the compile logs what is left", () => {
   const src = readFileSync(fileURLToPath(new URL("../wiki-service.mjs", import.meta.url)), "utf8");
-  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("await runHiddenPrelude(prevIso)"), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
+  const fn = src.indexOf("function runHiddenPrelude("), ws = src.indexOf("withdrawSlugs: (slugs) => withdrawSlugPages("), pre = src.indexOf("await runHiddenPrelude(preludeBaseline(prevIso))"), dirty = src.indexOf("const dirty = await dirtyEntityIds(");
   assert.ok(fn > 0 && ws > fn && pre > ws && dirty > pre);
   assert.ok(/pendingWithdrawnPages\(\)\)\.length/.test(src), "failedLedgerCount counts withdrawn pages still absent");
   assert.ok(/withdrawn page\(s\) not regenerated this compile/.test(src));

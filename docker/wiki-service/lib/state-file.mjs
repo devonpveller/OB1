@@ -19,7 +19,7 @@ export async function readStateFile(file) {
     if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("not an object");
     return j;
   } catch (e) {
-    throw new Error(`${file} is unreadable (${e?.message || e}); the compile fails closed and retries - repair it, or delete it to force a full rebuild`);
+    throw new Error(`${file} is unreadable (${e?.message || e}); the compile fails closed and retries - repair it, or delete it: with no file the next compile withdraws every hidden source first, then rebuilds in full`);
   }
 }
 
@@ -38,6 +38,9 @@ export async function writeStateFile(file, s) {
  * compile (its error is thrown; the unreadable-file error is logged with it).
  */
 export const EPOCH_ISO = "1970-01-01T00:00:00.000Z";
+// No watermark (an ABSENT state file, a first run) is not "nothing to withdraw": the prelude gets the epoch baseline, so every hidden
+// source's leaf, citing entities and referencing hubs are withdrawn before the batch-limited full rebuild. A real watermark is kept.
+export const preludeBaseline = (prevIso) => prevIso || EPOCH_ISO;
 export async function readStateWithdrawingOnFailure({ read, prelude, log = () => {} }) {
   try {
     return await read();
