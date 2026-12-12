@@ -22,7 +22,14 @@ let reqs: { method: string; url: string; body: any }[] = [];
 const settings = { alice: new Map<string, { value: unknown; version: number }>(), bob: new Map<string, { value: unknown; version: number }>() };
 let putStatus: number[] = []; // forced answers for the next sort PUTs (a 409 to prove the retry)
 
+let afterReq: ((method: string, url: string) => void) | null = null; // runs after a request is answered (to change who is signed in mid-loop)
+let whoamiDown = false; // who-am-I answers 500
 const stubFetch = async (u: string, init?: RequestInit): Promise<Response> => {
+  const r = await stubInner(u, init);
+  afterReq?.(init?.method ?? "GET", u);
+  return r;
+};
+const stubInner = async (u: string, init?: RequestInit): Promise<Response> => {
   {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -31,6 +38,7 @@ const stubFetch = async (u: string, init?: RequestInit): Promise<Response> => {
     const path = u.split("?")[0];
     const me = PEOPLE[who];
     const mine = settings[who];
+    if (path === "/workbench/workspace/whoami" && whoamiDown) return j({ error: "SECRET server text" }, 500);
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [...mine].map(([key, v]) => ({ key, ...v })) });
@@ -73,7 +81,7 @@ const sortPuts = () => reqs.filter((r) => r.method === "PUT" && r.url.includes("
 const pathsIn = (owner: string) => [...fake.db().docs].filter(([, d]: any) => d.owner === owner).map(([p]: any) => p as string);
 
 beforeEach(() => {
-  cleanup(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = [];
+  cleanup(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = []; afterReq = null; whoamiDown = false;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -227,8 +235,7 @@ describe("the Move to folder chooser", () => {
     tick("ALPHA One gateway"); tick("ALPHA Upgrading the CPU");
     fireEvent.dragStart(row("ALPHA One gateway"));
     fireEvent.drop(folderBtn("Unfiled"));
-    await waitFor(() => expect(moves().length).toBe(2));
-    await waitFor(() => expect(moves().length).toBe(3)); // gateway and cpu: two documents, one drop
+    await waitFor(() => expect(moves().length).toBe(3)); // gateway and cpu: two documents, one drop (after the earlier one)
     expect(moves().slice(1).map((m) => m.body.to_folder)).toEqual(["", ""]);
   });
   it("a row of another tab is not draggable and the panel's folders are drop targets only for a dragged row", async () => {
@@ -390,6 +397,103 @@ describe("the trash tab, the title, the undo line", () => {
     await openDocs();
     expect(screen.getByTestId("folders-hint").textContent).toBe("To file a document: drag a row onto a folder here, or tick rows and use Move to folder… above the list.");
     expect(screen.getByTestId("documents").textContent).toMatch(/Closing a document never loses it: it stays here\. Archive and Move to trash can both be undone\./);
+  });
+});
+
+describe("fix round 3: the rows the person sees, and the person before each write", () => {
+  const SAID = "We could not confirm who is signed in, so nothing was changed.";
+  const archives = () => reqs.filter((r) => r.method === "POST" && r.url.endsWith("/archive"));
+  it("F1: dragging a ticked row moves only the ticked rows that are shown (one the filter hides is left alone)", async () => {
+    await openDocs();
+    tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
+    fireEvent.change(screen.getByTestId("docs-filter"), { target: { value: "gateway" } });
+    await waitFor(() => expect(titles()).toEqual(["ALPHA One gateway"]));
+    expect(screen.getByTestId("sel-line").textContent).toBe("1 selected");
+    fireEvent.dragStart(row("ALPHA One gateway"));
+    fireEvent.drop(screen.getAllByTestId("folder").find((b) => b.textContent?.startsWith("Hardware"))!);
+    await waitFor(() => expect(moves().length).toBe(1));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(moves().map((m) => m.body.from)).toEqual(["documents/k-a/Stack/gateway.md"]);
+    expect(pathsIn("u-alice")).toContain("documents/k-a/draft.md");
+  });
+  it("F1: the bar's Move, Archive and Move to trash also send only the shown ticked rows", async () => {
+    await openDocs();
+    tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
+    fireEvent.change(screen.getByTestId("docs-filter"), { target: { value: "gateway" } });
+    await waitFor(() => expect(titles()).toEqual(["ALPHA One gateway"]));
+    fireEvent.click(screen.getByTestId("sel-arch"));
+    await waitFor(() => expect(archives().length).toBe(1));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(archives().map((r) => r.body.path)).toEqual(["documents/k-a/Stack/gateway.md"]);
+  });
+  it("F2: a bulk Archive whose person changes after the first write (no resetState) sends no second write", async () => {
+    await openDocs();
+    tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
+    afterReq = (m, u) => { if (m === "POST" && u.endsWith("/archive")) who = "bob"; };
+    fireEvent.click(screen.getByTestId("sel-arch"));
+    await waitFor(() => expect(archives().length).toBe(1));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(archives().length).toBe(1);
+    expect(screen.queryByTestId("docs-error")).toBeNull(); // a real change of person stops silently
+  });
+  it("F2: Move whose person changes after the first move sends no second move; and no New folder is made for the next person", async () => {
+    await openDocs();
+    tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
+    fireEvent.click(screen.getByTestId("sel-move"));
+    fireEvent.click(within(screen.getByTestId("move-chooser")).getByText("Recipes"));
+    afterReq = (m, u) => { if (m === "POST" && u.endsWith("/move")) who = "bob"; };
+    fireEvent.click(screen.getByTestId("move-go"));
+    await waitFor(() => expect(moves().length).toBe(1));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(moves().length).toBe(1);
+    // the same for the folder that would be made first
+    cleanup(); resetState(); who = "alice"; afterReq = null; stub();
+    await openDocs();
+    tick("ALPHA One gateway");
+    fireEvent.click(screen.getByTestId("sel-move"));
+    fireEvent.click(within(screen.getByTestId("move-chooser")).getByText("New folder…"));
+    fireEvent.change(screen.getByTestId("move-new-name"), { target: { value: "Zeta" } });
+    who = "bob"; // the person changed; the shell has not noticed yet (no resetState)
+    fireEvent.click(screen.getByTestId("move-go"));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(reqs.filter((r) => r.method === "POST" && /\/(folders|move)$/.test(r.url))).toEqual([]);
+  });
+  it("F2: a sort write queued for a person who is no longer signed in is not sent, and its 409 retry does not write over the next person's version", async () => {
+    await openDocs();
+    who = "bob";
+    fireEvent.click(sortBtn("Title"));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(sortPuts()).toEqual([]);
+    expect(settings.bob.size).toBe(0);
+    // and a retry after a stale version
+    cleanup(); resetState(); who = "alice"; stub();
+    await openDocs();
+    putStatus = [409];
+    afterReq = (m, u) => { if (m === "PUT" && u.includes("ui.documents_sort")) who = "bob"; };
+    fireEvent.click(sortBtn("Title"));
+    await waitFor(() => expect(sortPuts().length).toBe(1));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sortPuts().length).toBe(1);
+    expect(settings.bob.size).toBe(0);
+  });
+  it("F2: when who-is-signed-in cannot be read (500) nothing is written, the controls stay usable and the sentence is shown without any server text", async () => {
+    await openDocs();
+    tick("ALPHA One gateway"); tick("ALPHA Untitled draft");
+    whoamiDown = true;
+    fireEvent.click(screen.getByTestId("sel-arch"));
+    await waitFor(() => expect(screen.getByTestId("docs-error").textContent).toBe(SAID));
+    expect(archives()).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/SECRET/);
+    expect((screen.getByTestId("sel-arch") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("sel-move") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("sel-move"));
+    fireEvent.click(within(screen.getByTestId("move-chooser")).getByText("Recipes"));
+    fireEvent.click(screen.getByTestId("move-go"));
+    await waitFor(() => expect(screen.getByTestId("docs-error").textContent).toBe(SAID));
+    expect(moves()).toEqual([]);
+    fireEvent.click(sortBtn("Title"));
+    await waitFor(() => expect(screen.getByTestId("docs-error").textContent).toBe(SAID));
+    expect(sortPuts()).toEqual([]);
   });
 });
 

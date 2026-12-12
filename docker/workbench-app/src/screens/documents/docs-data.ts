@@ -232,3 +232,11 @@ export function sortRows(rows: DocRow[], sort: Sort): DocRow[] {
   if (sort === "folder") return rows.slice().sort((a, b) => label(a).localeCompare(label(b)) || t(a, b));
   return rows.slice().sort((a, b) => time(b.updated) - time(a.updated));
 }
+
+// Who is signed in NOW (the server's answer, not the screen's memory): the subject, or null when it cannot be read or names nobody.
+export async function whoIsSignedIn(): Promise<string | null> {
+  try {
+    const { data } = await api<any>("GET", "/workbench/workspace/whoami");
+    return typeof data?.subject_sub === "string" && data.subject_sub !== "" ? data.subject_sub : null;
+  } catch { return null; }
+}

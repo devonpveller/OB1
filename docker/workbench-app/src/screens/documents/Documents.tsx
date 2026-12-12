@@ -20,7 +20,7 @@ import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../..
 import { KeptField } from "../../components/kept/KeptBox";
 import {
   ago, archive, createDocument, createFolder, deleteForever, docHref, emptyTrash, foldersFor, goesText, hrefOfPath, linkedText, LIST_LIMIT,
-  moveDoc, moveProblem, problem, readListing, readSort, restore, SORTS, sortRows, trash, unarchive, writeSort, type DocRow, type Listing, type Sort, type Tab,
+  moveDoc, moveProblem, problem, readListing, whoIsSignedIn, readSort, restore, SORTS, sortRows, trash, unarchive, writeSort, type DocRow, type Listing, type Sort, type Tab,
 } from "./docs-data";
 
 export const DELETE_WORD = "DELETE";
@@ -50,6 +50,8 @@ function slotsBefore(path: string) {
 type Load = { state: "loading" } | { state: "failed" } | { state: "ok"; data: Listing };
 export type Ask = { kind: "one"; doc: DocRow } | { kind: "all"; n: number };
 
+export const WHO_UNSURE = "We could not confirm who is signed in, so nothing was changed.";
+
 export function Documents({ subject, whoAnswered }: ScreenProps) {
   if (!subject) {
     return (
@@ -62,7 +64,7 @@ export function Documents({ subject, whoAnswered }: ScreenProps) {
     );
   }
   syncKeptSubject(subject);
-  return <DocumentsFor key={subject} />;
+  return <DocumentsFor key={subject} subject={subject} />;
 }
 
 const NEW = "\u0000new"; // the chooser's "New folder..." radio (a folder name can never hold a NUL)
@@ -91,7 +93,7 @@ function Radios<T extends string>({ label, options, value, onPick, className, op
 
 type Note = { text: string; undo?: () => void };
 
-function DocumentsFor() {
+function DocumentsFor({ subject }: { subject: string }) {
   // the last list of this person's documents (memory only) shows at once and is read again in the background (rwr-r3-memory)
   const [load, setLoad] = useState<Load>(() => { const c = peekCached<Listing>("documents", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
   const [tab, setTab] = useState<Tab>("active");
@@ -113,6 +115,18 @@ function DocumentsFor() {
   // the line under the action bar is this component's state, so it goes with the person: this component is keyed by the subject, and
   // an answer that lands after the person changed (it has unmounted) shows nothing to the next person
   const say = useCallback((text: string, undo?: () => void) => { if (live.current) setNote({ text, undo }); }, []);
+
+  // Before EACH write the person is asked for again (whoami) and the state epoch is compared with the one captured at the click: the shell only
+  // notices a change of person on its own timer, and a loop or a queued write must not carry on under the next person's session.
+  // A real change stops silently; a who-am-I that cannot be read (or names nobody) says WHO_UNSURE, with no server text, and writes nothing.
+  const mayWrite = useCallback(async (epoch: number): Promise<boolean> => {
+    if (!live.current || stateEpoch() !== epoch) return false;
+    const who = await whoIsSignedIn();
+    if (!live.current || stateEpoch() !== epoch) return false;
+    if (who === subject) return true;
+    if (who === null) setErr(WHO_UNSURE);
+    return false;
+  }, [subject]);
 
   const reload = useCallback(() => {
     const my = ++seq.current;
@@ -138,14 +152,15 @@ function DocumentsFor() {
     const epoch = stateEpoch();
     // one write at a time; a write of a previous person (epoch) or of an unmounted screen never runs
     sortChain.current = sortChain.current.then(async () => {
-      if (!live.current || stateEpoch() !== epoch) return;
+      if (!(await mayWrite(epoch))) return;
       try { sortVer.current = await writeSort(s, sortVer.current); }
       catch (e) {
         try {
           if (!(e instanceof ApiError && e.status === 409)) throw e;
+          if (!(await mayWrite(epoch))) return; // before the re-read: it would take the NEXT person's version
           forgetSettingsRead();
           sortVer.current = (await readSort()).version;
-          if (!live.current || stateEpoch() !== epoch) return;
+          if (!(await mayWrite(epoch))) return;
           sortVer.current = await writeSort(s, sortVer.current);
         } catch { if (live.current && stateEpoch() === epoch) setErr("Your sort could not be kept for next time."); }
       }
@@ -205,7 +220,9 @@ function DocumentsFor() {
   // person alone), each one is sent on its own, and the line says how many went and which did not
   const bulk = (rows: DocRow[], kind: "archive" | "trash") => run(async () => {
     let n = 0; const bad: string[] = [];
+    const epoch = stateEpoch();
     for (const d of rows) {
+      if (!(await mayWrite(epoch))) return;
       try {
         const to = kind === "archive" ? await archive(d.path) : await trash(d.path);
         retarget(d.path, kind === "archive" ? to : null, d.title); n++;
@@ -219,7 +236,9 @@ function DocumentsFor() {
   // move rows to a folder (a name relative to the person's root; "" = Unfiled; `fresh`: make it first)
   const moveRows = (rows: DocRow[], target: string, fresh: boolean) => run(async () => {
     let to = target;
+    const epoch = stateEpoch();
     if (fresh) {
+      if (!(await mayWrite(epoch))) return;
       const r = await createFolder(target);
       const root = data?.root ?? "";
       to = root && r.path.startsWith(root + "/") ? r.path.slice(root.length + 1) : target;
@@ -227,6 +246,7 @@ function DocumentsFor() {
     let n = 0; const bad: string[] = [];
     for (const d of rows) {
       if (d.folder === to) { bad.push(`"${d.title || "(untitled)"}" is already in that folder.`); continue; }
+      if (!(await mayWrite(epoch))) return;
       try { const p = await moveDoc(d.path, to); retarget(d.path, p, d.title); n++; } catch (e) { bad.push(moveProblem(e, d.title)); }
     }
     letGo();
@@ -292,7 +312,7 @@ function DocumentsFor() {
     const path = dragging.current; dragging.current = null;
     const row = data?.docs.find((d) => d.path === path && d.tab === "active");
     if (!row || off) return;
-    const rows = picked.has(row.path) ? data!.docs.filter((d) => d.tab === "active" && picked.has(d.path)) : [row];
+    const rows = picked.has(row.path) ? sel : [row]; // the ticked rows that are SHOWN, the same ones "n selected" counts
     void moveRows(rows, target, false);
   };
   const ready = data !== null && sortReady;

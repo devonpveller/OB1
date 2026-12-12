@@ -87,7 +87,7 @@ $null = New-Item -ItemType Directory -Force $Evidence
 function Get-Dump([string]$c, [string]$cmd) {
   for ($i = 1; $i -le 3; $i++) {
     $o = Dk exec $c sh -c $cmd
-    if ($script:rc -eq 0 -and $o -match 'PostgreSQL database dump complete') { return $o }
+    if ($script:rc -eq 0 -and $o -match 'PostgreSQL database dump complete\s*$') { return $o }
     Write-Host "  (dump of $c unusable, rc=$($script:rc), $($o.Length) chars; retry $i)"; Start-Sleep -Seconds 3
   }
   return $null
