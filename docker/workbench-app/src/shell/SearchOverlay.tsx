@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ItemPicker, type PickerItem, type PickerScope } from "../components/picker";
 import { getLockedDocument, stateEpoch, subscribeState } from "../lib/state";
 import { navigate } from "../lib/router";
+import { currentSlot, isKeptLoaded, keptOf, useKeptQuery } from "../lib/kept-query";
+import { KeptClear, KeptLine } from "../components/kept/KeptBox";
 import { titles } from "../lib/recent";
 import { searchMyDocuments } from "../screens/library/library-data";
 import {
@@ -44,12 +46,21 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   const [topics, setTopics] = useState<string[]>([]);
   const [held, setHeld] = useState<Set<string> | null>(null);
   const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(doc ? "document" : "library");
-  const [query, setQuery] = useState("");
+  // the box keeps its last query and recent ones for me on the server (rwr-r3-memory): the locked document's, else the general one
+  const kept = useKeptQuery("ctrl_k");
+  const [query, setQuery] = useState(() => keptOf("ctrl_k", currentSlot()).q);
+  const seeded = useRef(isKeptLoaded("ctrl_k"));
   const [round, setRound] = useState(0); // a remount of the picker (after an add): the ticks are cleared, the query and scope stay
   const [said, setSaid] = useState<Said>(null);
   const [busy, setBusy] = useState(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // the account answered after the overlay opened: show the kept query now, unless the person has already typed
+  useEffect(() => {
+    if (seeded.current || !kept.ready) return;
+    seeded.current = true;
+    if (query === "" && kept.query !== "") { setQuery(kept.query); setRound((n) => n + 1); }
+  }, [kept.ready, kept.query, query]);
 
   useEffect(() => {
     if (!doc) return;
@@ -153,6 +164,10 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
           <span className="meta" data-testid="search-for">{doc ? `Locked document: ${doc.title}` : "No document is locked"}</span>
           <button type="button" className="btn" onClick={onClose} data-testid="search-close">Close</button>
         </div>
+        <div className="kq-row kq-overlay" data-testid="search-kept-bar">
+          <KeptLine kept={kept} testid="search-kept" onPick={(q) => { setQuery(q); setRound((n) => n + 1); }} />
+          <KeptClear kept={kept} testid="search-kept" onClear={() => { setQuery(""); setRound((n) => n + 1); }} />
+        </div>
         <ItemPicker
           key={round}
           embedded
@@ -163,7 +178,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
           scopes={scopes}
           onScopeChange={(s) => setScopeNow(s.kind)}
           initialQuery={query}
-          onQueryChange={setQuery}
+          onQueryChange={(q) => { setQuery(q); kept.setText(q); }}
           alreadyLinked={doc ? held ?? undefined : undefined}
           linkedWord="already in your document"
           linkedHiddenByDefault

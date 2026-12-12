@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { applySignOut, personSignedIn, resetState } from "./state";
+import { setKeptActAs } from "./kept-query";
 
 export type Count = { n: number; more: boolean };
 export type ShellData = {
@@ -72,6 +73,7 @@ export async function loadShellData(emit: (p: Patch) => void = () => {}): Promis
     }),
     // /auth/me: the identity KIND of this request ("default" = no identity at all, whatever the server's mode)
     ok(api("GET", "/workbench/auth/me")).then((m: any) => {
+      setKeptActAs(!!m && !!m.impersonating); // an admin acting as someone: their kept search queries are neither read nor written
       meKnown = !!m && typeof m.kind === "string"; meDefault = meKnown && m.kind === KIND_DEFAULT; banner();
       if (m && typeof m.signed_in === "boolean") put({ signedOut: m.signed_in === false });
     }),

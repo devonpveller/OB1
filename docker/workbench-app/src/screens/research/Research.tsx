@@ -15,6 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { navigate } from "../../lib/router";
 import { Link } from "../../shell/Link";
+import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptField } from "../../components/kept/KeptBox";
 import { useToast } from "../../shell/Toast";
 import { ago } from "../home/home-data";
 import {
@@ -42,6 +44,7 @@ export function Research({ subject, whoAnswered }: Pick<ScreenProps, "subject" |
       </section>
     );
   }
+  syncKeptSubject(known);
   return <ResearchFor key={known} />;
 }
 
@@ -51,13 +54,14 @@ type Filter = Group | "archived" | null;
 // not be dropped by a refresh of the counts.
 type ListState = { state: "loading" } | { state: "failed" } | { state: "ok"; data: { runs: RunRow[]; counts: Counts } };
 function useRuns(): [ListState, () => void] {
-  const [list, setList] = useState<ListState>({ state: "loading" });
+  // the last list of this person's runs (memory only) shows at once and is read again in the background (rwr-r3-memory)
+  const [list, setList] = useState<ListState>(() => { const c = peekCached<Extract<ListState, { state: "ok" }>["data"]>("runs", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
   const alive = useRef(true);
   const token = useRef(0);
   const reload = useCallback(() => {
     const t = ++token.current;
     readRuns().then(
-      (data) => { if (alive.current && t === token.current) setList({ state: "ok", data }); },
+      (data) => { if (alive.current && t === token.current) { rememberCached("runs", "list", data); setList({ state: "ok", data }); } },
       () => { if (alive.current && t === token.current) setList((s) => (s.state === "ok" ? s : { state: "failed" })); },
     );
   }, []);
@@ -68,14 +72,18 @@ function useRuns(): [ListState, () => void] {
 function ResearchFor() {
   const [list, reload] = useRuns();
   const [filter, setFilter] = useState<Filter>(null);
+  const kept = useKeptQuery("runs"); // Find a run: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const [by, setBy] = useState<GroupBy>("date");
   const selected = new URLSearchParams(window.location.search).get("run");
   const data = list.state === "ok" ? list.data : null;
 
   const shown = useMemo(() => {
     if (!data) return [];
-    return data.runs.filter((r) => (filter === "archived" ? r.archived : !r.archived && (filter === null || r.group === filter)));
-  }, [data, filter]);
+    const needle = kept.text.trim().toLowerCase();
+    const has = (r: { question: string; topic: string | null; document: string | null }) =>
+      needle === "" || [r.question, r.topic ?? "", r.document ?? ""].some((x) => x.toLowerCase().includes(needle));
+    return data.runs.filter((r) => (filter === "archived" ? r.archived : !r.archived && (filter === null || r.group === filter)) && has(r));
+  }, [data, filter, kept.text]);
   const groups = useMemo(() => groupRuns(shown, by), [shown, by]);
   const open = (id: string) => navigate("/research?run=" + encodeURIComponent(id));
 
@@ -90,6 +98,7 @@ function ResearchFor() {
       {data && (
         <div className="rs-cols">
           <div className="rs-list" data-testid="runs-list">
+            <KeptField kept={kept} ariaLabel="Find a run" placeholder="Find a run" className="kq-field-runs" testid="runs-find" />
             <Counters counts={data.counts} filter={filter} onFilter={setFilter} />
             <div className="seg rs-by" role="group" aria-label="Group runs by">
               {(["date", "document", "topic"] as GroupBy[]).map((g) => (
@@ -101,7 +110,7 @@ function ResearchFor() {
             {data.runs.length === 0 && (
               <p className="empty" data-testid="runs-empty">You have no research yet. <Link to="/research/start">Start research</Link></p>
             )}
-            {data.runs.length > 0 && shown.length === 0 && <p className="meta" data-testid="runs-none">No runs here.</p>}
+            {data.runs.length > 0 && shown.length === 0 && <p className="meta" data-testid="runs-none">{kept.text.trim() !== "" ? "No run has that in it." : "No runs here."}</p>}
             {groups.map((g) => (
               <section key={g.key} className="rs-group" aria-label={g.header} data-testid="run-group">
                 <h2 className="rs-gh" data-testid="group-header">{g.header} <span className="count">{g.runs.length}</span></h2>

@@ -339,3 +339,19 @@ a.row:hover { background: var(--bg); }
 .rm-filters { display: flex; gap: 16px; flex-wrap: wrap; }
 .rm-trail li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 760px) { .lost-stays { grid-template-columns: 1fr; } }
+
+/* the kept search boxes (rwr-r3-memory): every rule starts with .kq-; nothing here reaches another part of the page */
+.kq-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+.kq-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.kq-input { flex: 1 1 8rem; min-width: 0; max-width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--fg); font: inherit; }
+.kq-x { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; }
+.kq-x:hover { background: var(--sunken); }
+.kq-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; }
+.kq-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.kq-chip { max-width: 100%; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kq-overlay { padding: 6px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); justify-content: space-between; }
+.kq-overlay .kq-line { flex: 1 1 auto; }
+/* the bare boxes the artboards draw: Documents "Filter by title" (right of the tabs, 220 px) and Research "Find a run" (top of the list) */
+.kq-field { min-width: 0; max-width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; }
+.kq-field-docs { margin-left: auto; margin-bottom: 6px; width: 220px; }
+.kq-field-runs { height: 32px; width: 100%; }
