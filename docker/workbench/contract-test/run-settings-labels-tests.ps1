@@ -194,7 +194,7 @@ try {
     $script:made.dirs += $tree
     $tar = Join-Path $env:TEMP "$P-$BaseSha.tar"
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
-    & tar -xf $tar -C $tree
+    & (Join-Path $env:SystemRoot 'System32	ar.exe') -xf $tar -C $tree   # Windows' bsdtar: under Git Bash the first tar on PATH is MSYS tar, which reads C:\... as a remote host
     Remove-Item -Force $tar
     $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg 'WORKBENCH_TEST_GATE=skipped' -t $wbTag (Join-Path $tree 'docker/workbench')   # a red-base image: the gate is skipped (stamped on the image), the green run ran it; Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
