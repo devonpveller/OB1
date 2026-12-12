@@ -12,7 +12,16 @@ import { stateEpoch, subscribeState } from "../lib/state";
 // drops every toast at once, on its own, whether or not the shell also reset the state (an Undo must never outlive its person).
 let toastSubject: string | null = null;
 const subjectListeners = new Set<() => void>();
-export function setToastSubject(s: string | null) { if (s === toastSubject) return; toastSubject = s; subjectListeners.forEach((f) => f()); }
+export function forgetToastSubject() { toastSubject = null; } // tests (and a fresh page) start with nobody known
+// A missing subject (a who-am-I poll that failed or could not be read) is NOT a change of person and is ignored: the last KNOWN person is kept,
+// and toasts drop only when it goes from one known person to a DIFFERENT known one. A real sign-out is not seen here (the shell reads it
+// as the same missing answer); what it leaves behind cannot write, because every Undo checks who is signed in with the server before it sends.
+export function setToastSubject(s: string | null | undefined) {
+  if (typeof s !== "string" || s === "") return;
+  const was = toastSubject;
+  toastSubject = s;
+  if (was !== null && was !== s) subjectListeners.forEach((f) => f());
+}
 
 export type ToastSpec = { message: string; undoLabel?: string; onUndo?: () => void; ms?: number };
 type Item = ToastSpec & { id: number };

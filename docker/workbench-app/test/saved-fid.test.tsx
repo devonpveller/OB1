@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
 import { Saved } from "../src/screens/saved/Saved";
 import { SaveButtons } from "../src/components/saved/SaveButtons";
-import { ToastProvider, useToast, setToastSubject } from "../src/shell/Toast";
+import { ToastProvider, useToast, setToastSubject, forgetToastSubject } from "../src/shell/Toast";
 import { act } from "@testing-library/react";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -26,9 +26,9 @@ function wire() {
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     seen.push({ method, url, body, who });
-    const me = PEOPLE[who];
+    const me = PEOPLE[who] ?? { sub: "", name: "" };
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
-    if (url.split("?")[0] === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (url.split("?")[0] === "/workbench/workspace/whoami") return who === ("nobody" as Person) ? j(200, {}) : j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (down !== null && method === "GET" && url.includes("/saved")) return j(down, { error: "database says: relation saved_items does not exist" });
     if (url.startsWith("/workbench/contract/private/")) return j(200, { items: [], next: null });
     const r = fake.handle(me, method, url, body);
@@ -43,7 +43,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-test
 const ready = () => waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
 const rowFor = (id: string) => rows().find((r) => r.getAttribute("data-saved-id") === id)!;
 
-beforeEach(() => { who = "alice"; afterPost = null; setToastSubject(null); fake.reset(); clearRequestLog(); resetState(); down = null; wire(); try { localStorage.clear(); sessionStorage.clear(); } catch { /* no storage */ } });
+beforeEach(() => { who = "alice"; afterPost = null; forgetToastSubject(); fake.reset(); clearRequestLog(); resetState(); down = null; wire(); try { localStorage.clear(); sessionStorage.clear(); } catch { /* no storage */ } });
 afterEach(() => { cleanup(); });
 
 describe("Take off Saved: removes at once, an undo toast, no confirm", () => {
@@ -279,5 +279,41 @@ describe("fix round 1 (F1, F4): an Undo or a take-off never lands under another 
     expect(screen.getByTestId("saved-note").textContent).toMatch(/person signed in changed/);
     expect(writes(mark)).toEqual([]);
     expect(fake.rows().filter((r) => r.owner_sub === alice.sub)).toHaveLength(1);
+  });
+});
+
+describe("fix round 2: the toast layer ignores a missing subject (a failed who-am-I poll is not a change of person)", () => {
+  function Raise() { const t = useToast(); return <button data-testid="raise" onClick={() => t({ message: "x", undoLabel: "Undo", onUndo: () => {} })}>raise</button>; }
+  const up = () => { render(<ToastProvider><Raise /></ToastProvider>); act(() => setToastSubject("u-alice")); fireEvent.click(screen.getByTestId("raise")); expect(screen.getByTestId("toast-undo")).toBeTruthy(); };
+  it("a null blip (alice, nobody, alice) keeps the toast and its Undo", () => {
+    up();
+    act(() => setToastSubject(null));
+    expect(screen.queryByTestId("toast-undo")).toBeTruthy();
+    act(() => setToastSubject("u-alice"));
+    expect(screen.queryByTestId("toast-undo")).toBeTruthy();
+    act(() => setToastSubject(undefined as unknown as null));
+    expect(screen.queryByTestId("toast-undo")).toBeTruthy();
+  });
+  it("alice to bob drops it", () => {
+    up();
+    act(() => setToastSubject("u-bob"));
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+  it("alice, nobody, bob drops it (the last KNOWN person is remembered through the blip)", () => {
+    up();
+    act(() => setToastSubject(null));
+    act(() => setToastSubject("u-bob"));
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+  it("a real sign-out (nobody answers whoami) leaves no Undo able to write: the Undo's own person check refuses", async () => {
+    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+    render(ui(alice.sub)); await ready();
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    who = "nobody" as Person; // whoami now answers with no subject
+    const mark = seen.length;
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.slice(mark).filter((r) => r.method !== "GET")).toEqual([]);
   });
 });
