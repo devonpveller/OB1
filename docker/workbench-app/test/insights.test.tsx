@@ -7,6 +7,8 @@ import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { createInsightsFake } from "../e2e/insights-fake.mjs";
+import { weekInRange, shadePct } from "../src/screens/insights/insights-data";
+import { isoToDay, dayToIso } from "../src/lib/timeline";
 import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
 import { createLibraryFake } from "../e2e/library-fake.mjs";
 import { createSavedFake } from "../e2e/saved-fake.mjs";
@@ -24,6 +26,7 @@ const saved = createSavedFake();
 let who: Person;
 let failRead: string | null = null; // a path fragment that answers 500 once
 let failCount = 0;
+let failWrite = false; // every PUT / DELETE answers 500 (a change that cannot be saved)
 let ideas: Record<Person, { id: string; title: string }[]>;
 
 function wire() {
@@ -40,6 +43,7 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (p === "/workbench/contract/ideas") return j(200, { ideas: ideas[who].map((i) => ({ ...i, status: "new", summary: "", current_revision: 1, updated_at: "2026-12-01T00:00:00Z" })) });
+    if (failWrite && method !== "GET" && p.includes("/attention")) return j(500, { error: "database says: relation attention_untracked does not exist" });
     if (failRead && failCount > 0 && p.includes(failRead)) { failCount--; return j(500, { error: "database says: relation attention_events does not exist" }); }
     const r = ins.handle(who, method, url, body) ?? lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
@@ -56,7 +60,7 @@ function plantAlice() {
 }
 function start(o: { person?: Person; range?: { from: number; to: number } | null } = {}) {
   cleanup(); clearRequestLog(); resetState(); ins.reset(); docs.reset(); lib.reset(); saved.reset();
-  who = o.person ?? "alice"; failRead = null; failCount = 0;
+  who = o.person ?? "alice"; failRead = null; failCount = 0; failWrite = false;
   ideas = { alice: [{ id: IDEA_A, title: "ALPHA-IDEA cooling" }], bob: [{ id: IDEA_B, title: "BRAVO-IDEA gateways" }] };
   wire();
 }
@@ -301,8 +305,147 @@ describe("in the Library", () => {
     const strip = screen.getByTestId("timeline");
     expect(strip.compareDocumentPosition(screen.getByTestId("ins")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(asked("/insights/days").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("tl-ranked").textContent).toMatch(/^Ranked for the whole span shown$/); // the strip says what the list is ranked for
+    await waitFor(() => expect(screen.getByTestId("tl-ranked").textContent).toMatch(/^Ranked for the whole span shown$/)); // the strip says what the list is ranked for
     act(() => undefined);
   });
 });
 void createDaysFake;
+
+describe("fix round 1: pinned rules", () => {
+  it("the in-range week rule: a week is in when any of its 7 days is (both edges), out one day either side", () => {
+    const mon = "2026-12-07"; // a Monday
+    const d = isoToDay(mon)!;
+    expect(weekInRange(mon, null)).toBe(true);
+    expect(weekInRange(mon, { from: d + 6, to: d + 20 })).toBe(true); // the range starts on the week's last day
+    expect(weekInRange(mon, { from: d + 7, to: d + 20 })).toBe(false); // one day later: out
+    expect(weekInRange(mon, { from: d - 20, to: d })).toBe(true); // the range ends on the week's first day
+    expect(weekInRange(mon, { from: d - 20, to: d - 1 })).toBe(false); // one day earlier: out
+    expect(dayToIso(d)).toBe(mon);
+  });
+  it("the shade is the cell's share of the busiest cell: the busiest is the darkest, half is lighter, 0 / null / no max draw none", () => {
+    expect(shadePct(9, 9)).toBe(90);
+    expect(shadePct(4.5, 9)).toBe(50);
+    expect(shadePct(0, 9)).toBeNull();
+    expect(shadePct(null, 9)).toBeNull();
+    expect(shadePct(3, 0)).toBeNull();
+    expect(shadePct(99, 9)).toBe(90); // never past the busiest
+  });
+  it("on screen the busiest cell is darker than a lighter one (the shade follows max)", async () => {
+    start(); plantAlice();
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    const mix = (c: Element) => Number(c.getAttribute("data-shade") || 0);
+    const shaded = screen.getAllByTestId("ins-cell").filter((c) => mix(c) > 0);
+    expect(shaded.length).toBeGreaterThan(1);
+    expect(Math.max(...shaded.map(mix))).toBe(90);
+    expect(new Set(shaded.map(mix)).size).toBeGreaterThan(1);
+  });
+  it("a list row's own Track again calls track-again (DELETE), not don't-track", async () => {
+    start(); plantAlice(); ins.setState("alice", "on");
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[1]).getByTestId("ins-dont-track"));
+    await waitFor(() => expect(ins.untracked("alice").length).toBe(1));
+    await waitFor(() => expect(screen.getAllByTestId("ins-dont-track").some((b) => b.textContent === "Track again")).toBe(true));
+    clearRequestLog();
+    fireEvent.click(screen.getAllByTestId("ins-dont-track").find((b) => b.textContent === "Track again")!);
+    await waitFor(() => expect(ins.untracked("alice")).toEqual([]));
+    expect(requestLog().filter((r) => r.method === "DELETE" && r.url.endsWith("/untracked")).length).toBe(1);
+    expect(requestLog().filter((r) => r.method === "PUT" && r.url.endsWith("/untracked")).length).toBe(0);
+  });
+  it("every shared and own number is read from its own field", async () => {
+    start(); ins.setState("alice", "on"); ins.setLibrary("alice", { documents: 7, ideas: 2, runs: 5, reading_unread: 4, favourites: 3 });
+    mount(SUB("alice"));
+    fireEvent.click(await screen.findByTestId("ins-tab-lib"));
+    await screen.findByTestId("ins-library");
+    const n = (id: string) => screen.getByTestId(id).textContent;
+    expect([n("n-sources"), n("n-claims"), n("n-one-source")]).toEqual(["120", "640", "18"]);
+    expect([n("n-documents"), n("n-ideas"), n("n-runs"), n("n-unread"), n("n-favourites")]).toEqual(["7", "2", "5", "4", "3"]);
+    expect(screen.getByTestId("n-research-weakest").getAttribute("href")).toBe("/research/start");
+  });
+  it("a change that cannot be saved shows the R4 card with no server text, and nothing looks saved", async () => {
+    start(); plantAlice();
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    failWrite = true;
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-dont-track"));
+    const card = await screen.findByTestId("ins-change-failed");
+    expect(card.textContent).toMatch(/What happened:.*not saved/);
+    expect(card.textContent).not.toMatch(/relation|database says/);
+    expect(screen.queryByTestId("ins-note")).toBeNull();
+    expect(ins.untracked("alice")).toEqual([]);
+  });
+  it("the first-run question: a failed Keep off is the card and the question stays", async () => {
+    start(); plantAlice(); ins.setState("alice", "off", false);
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-optin");
+    failWrite = true;
+    fireEvent.click(screen.getByTestId("ins-keep-off"));
+    await screen.findByTestId("ins-change-failed");
+    expect(screen.getByTestId("ins-optin")).toBeTruthy();
+  });
+  it("highlighting writes nothing to the browser (checked after the clicks, both ways), and no title changes", async () => {
+    start(); plantAlice(); localStorage.clear(); sessionStorage.clear();
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-pick"));
+    fireEvent.click(screen.getAllByTestId("ins-heat-label")[2]);
+    fireEvent.click(screen.getByTestId("ins-tracked-btn"));
+    expect(Object.keys(localStorage).filter((k) => k !== "workbench.theme")).toEqual([]);
+    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect(document.title).not.toMatch(/ALPHA|Workstation/);
+  });
+  it("the head has its own Pause (and Resume), What's tracked has Close, and the copy keeps the canvas's words", async () => {
+    start(); plantAlice();
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    expect(screen.getByTestId("ins-heat").textContent).toMatch(/last 8 weeks/);
+    expect(document.body.textContent).toMatch(/Topics that already exist in your library, ranked by what you do/);
+    fireEvent.click(screen.getByTestId("ins-tracked-btn"));
+    fireEvent.click(screen.getByTestId("ins-tracked-close"));
+    expect(screen.queryByTestId("ins-tracked")).toBeNull();
+    fireEvent.click(screen.getByTestId("ins-head-pause"));
+    await screen.findByTestId("ins-off");
+    fireEvent.click(await screen.findByTestId("ins-head-resume"));
+    await screen.findByTestId("ins-heat");
+  });
+});
+
+describe("fix round 1: the strip says Ranked for only when a ranking is shown; nothing is read before the answer", () => {
+  const boot = async (setup: () => void) => {
+    start(); plantAlice(); setup();
+    window.history.pushState({}, "", "/library/insights");
+    render(<App />);
+  };
+  it("first run: no days read at all, no 'Ranked for' (the strip says tracking has not been switched on)", async () => {
+    await boot(() => ins.setState("alice", "off", false));
+    await screen.findByTestId("ins-optin");
+    await waitFor(() => expect(screen.getByTestId("timeline").getAttribute("data-feed")).toBe("none"));
+    expect(screen.queryByTestId("tl-ranked")).toBeNull();
+    expect(asked("/insights/days")).toEqual([]);
+    expect(asked("/insights/").filter((u) => !u.endsWith("/tracked"))).toEqual([]);
+  });
+  it("off after being asked, and paused: no 'Ranked for'", async () => {
+    for (const st of ["off", "paused"] as const) {
+      await boot(() => ins.setState("alice", st));
+      await screen.findByTestId("ins-off");
+      expect(screen.queryByTestId("tl-ranked")).toBeNull();
+    }
+  });
+  it("on: 'Ranked for' shows; on The library in numbers it goes; back on Your interests it returns", async () => {
+    await boot(() => ins.setState("alice", "on"));
+    await screen.findByTestId("ins-heat");
+    await waitFor(() => expect(screen.getByTestId("tl-ranked")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("ins-tab-lib"));
+    await waitFor(() => expect(screen.queryByTestId("tl-ranked")).toBeNull());
+    fireEvent.click(screen.getByTestId("ins-tab-you"));
+    await waitFor(() => expect(screen.getByTestId("tl-ranked")).toBeTruthy());
+  });
+  it("Switch on in the first-run card then reads the days and ranks", async () => {
+    await boot(() => ins.setState("alice", "off", false));
+    fireEvent.click(await screen.findByTestId("ins-switch-on"));
+    await screen.findByTestId("ins-heat");
+    await waitFor(() => expect(screen.getByTestId("tl-ranked")).toBeTruthy());
+    expect(asked("/insights/days").length).toBeGreaterThan(0);
+  });
+});

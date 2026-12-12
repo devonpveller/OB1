@@ -12,7 +12,7 @@ import { FailureCard, settingsHref, words } from "../../components/failure";
 import { isoToDay, rangeLabel, type Range } from "../../lib/timeline";
 import {
   KIND_WORD, dontTrack, failureLines, nameOf, openHref, points, readHeatmap, readInterests, readLibrary, readNames, readNotice, readTracked,
-  setAttention, trackAgain, whatYouDid, TREND,
+  setAttention, trackAgain, whatYouDid, TREND, weekInRange, shadePct,
   type HeatView, type InterestsView, type LibraryView, type Notice, type TrackedView,
 } from "./insights-data";
 import "./insights.css";
@@ -21,9 +21,12 @@ const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library"
 type Slot<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "failed"; lines: string[] };
 const loading = { state: "loading" } as const;
 
-export function Insights({ subject, range, onChanged }: { subject: string | null; range: Range | null; onChanged?: () => void }) {
+// What the tab tells the Library: whether the person has answered the question (the strip reads their days only after that) and whether
+// a ranking is on screen (the strip says "Ranked for ..." only then). null = not known yet.
+export type InsightsStatus = { asked: boolean | null; ranking: boolean };
+export function Insights({ subject, range, onChanged, onStatus }: { subject: string | null; range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   if (subject === null) return <p className="card meta" role="status" data-testid="ins-waiting">Checking who you are...</p>;
-  return <InsightsFor key={subject} range={range} onChanged={onChanged} />;
+  return <InsightsFor key={subject} range={range} onChanged={onChanged} onStatus={onStatus} />;
 }
 
 function useSlot<T>(read: () => Promise<T>, deps: unknown[], enabled = true): [Slot<T>, () => Promise<void>] {
@@ -53,7 +56,7 @@ function Failed({ which, lines, onRetry, id }: { which: Which; lines: string[]; 
   return <FailureCard testid={id} what={words("That change was not saved.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
 }
 
-function InsightsFor({ range, onChanged }: { range: Range | null; onChanged?: () => void }) {
+function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   const [version, setVersion] = useState(0); // bumps after a switch or a don't-track change: everything is read again
   const [tracked, retryTracked] = useSlot<TrackedView>(readTracked, [version]);
   const [notice] = useSlot<Notice>(() => readNotice().then((s) => s.notice), [version]);
@@ -79,6 +82,11 @@ function InsightsFor({ range, onChanged }: { range: Range | null; onChanged?: ()
     setBusy(false);
   };
   const name = useMemo(() => (t: string) => nameOf(t), [nameTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const asked = tracked.state === "ready" ? tracked.data.asked : null;
+  const ranking = tracked.state === "ready" && tracked.data.state === "on" && tab === "you" && interests.state === "ready" && interests.data.learning;
+  useEffect(() => { onStatus?.({ asked, ranking }); }, [asked, ranking]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onStatus?.({ asked: null, ranking: false }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (tracked.state === "loading") return <p className="card meta" role="status" data-testid="ins-loading">Reading your Insights.</p>;
   if (tracked.state === "failed") return <Failed id="ins-failed" which="tracked" lines={tracked.lines} onRetry={retryTracked} />;
@@ -114,14 +122,16 @@ function InsightsFor({ range, onChanged }: { range: Range | null; onChanged?: ()
           <button type="button" aria-pressed={tab === "you"} data-testid="ins-tab-you" onClick={() => setTab("you")}>Your interests</button>
           <button type="button" aria-pressed={tab === "lib"} data-testid="ins-tab-lib" onClick={() => setTab("lib")}>The library in numbers</button>
         </div>
-        <span className="pill ins-private">only you see this &middot; worked out on this server</span>
+        <span className="pill private ins-private">only you see this &middot; worked out on this server</span>
         <span className="meta ins-line" data-testid="ins-line">
           {t.state === "on" ? <>Tracking is on &middot; <Link to={SETTINGS} data-testid="ins-pause-link">Pause</Link></> : t.state === "paused" ? <>Tracking is paused &middot; <Link to={SETTINGS}>Settings &gt; Attention</Link></> : <>Tracking is off &middot; <Link to={SETTINGS}>Settings &gt; Attention</Link></>}
         </span>
         <button type="button" aria-expanded={panel} data-testid="ins-tracked-btn" onClick={() => setPanel((v) => !v)}>What's tracked</button>
+        {t.state === "on" && <button type="button" data-testid="ins-head-pause" disabled={busy} onClick={() => void change(() => setAttention("paused"), "Attention tracking is paused.")}>Pause</button>}
+        {t.state === "paused" && <button type="button" data-testid="ins-head-resume" disabled={busy} onClick={() => void change(() => setAttention("on"), "Attention tracking is on.")}>Resume</button>}
       </div>
 
-      {panel && <TrackedPanel t={t} busy={busy} change={change} name={name} />}
+      {panel && <TrackedPanel t={t} busy={busy} change={change} name={name} close={() => setPanel(false)} />}
       {note && <p className="note" role="status" data-testid="ins-note">{note}</p>}
       {fail && <Failed id="ins-change-failed" which="change" lines={fail} onRetry={async () => setFail(null)} />}
 
@@ -159,7 +169,7 @@ function InsightsFor({ range, onChanged }: { range: Range | null; onChanged?: ()
   );
 }
 
-function TrackedPanel({ t, busy, change, name }: { t: TrackedView; busy: boolean; change: (r: () => Promise<unknown>, s: string) => Promise<void>; name: (t: string) => string }) {
+function TrackedPanel({ t, busy, change, name, close }: { t: TrackedView; busy: boolean; change: (r: () => Promise<unknown>, s: string) => Promise<void>; name: (t: string) => string; close: () => void }) {
   return (
     <section className="card ins-panel" aria-label="What's tracked" data-testid="ins-tracked">
       <h2>What's tracked, and what isn't</h2>
@@ -171,6 +181,7 @@ function TrackedPanel({ t, busy, change, name }: { t: TrackedView; busy: boolean
         {t.state === "on" && <button type="button" data-testid="ins-pause" disabled={busy} onClick={() => void change(() => setAttention("paused"), "Attention tracking is paused.")}>Pause</button>}
         {t.state === "paused" && <button type="button" data-testid="ins-resume-panel" disabled={busy} onClick={() => void change(() => setAttention("on"), "Attention tracking is on.")}>Resume</button>}
         {t.state !== "off" && <button type="button" className="danger-line" data-testid="ins-switch-off" disabled={busy} onClick={() => void change(() => setAttention("off"), "Attention tracking is off. What was counted is kept until you clear it in Settings > Attention.")}>Switch tracking off</button>}
+        <button type="button" data-testid="ins-tracked-close" onClick={close}>Close</button>
         {t.state === "off" && <button type="button" data-testid="ins-switch-on-panel" disabled={busy} onClick={() => void change(() => setAttention("on"), "Attention tracking is on.")}>Switch on</button>}
       </div>
       <h3>Topics you marked "don't track"</h3>
@@ -188,7 +199,6 @@ function TrackedPanel({ t, busy, change, name }: { t: TrackedView; busy: boolean
 }
 
 const weekLabel = (iso: string) => { const d = isoToDay(iso); return d === null ? iso : new Date(d * 86_400_000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }); };
-const inRange = (iso: string, r: Range | null) => { if (!r) return true; const d = isoToDay(iso); return d === null || (d <= r.to && d + 6 >= r.from); };
 
 function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
   iv: InterestsView; hv: HeatView; range: Range | null; hl: string | null; setHl: (t: string | null) => void; name: (t: string) => string;
@@ -202,11 +212,11 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
     <div className="ins-grid">
       <section className="card ins-card" aria-labelledby="ins-heat-h" data-testid="ins-heat">
         <h2 id="ins-heat-h" className="lab">Attention by week</h2>
-        <p className="meta">The same topics as Your interests below, in the same order and with the same names. Darker = more of your time that week. Click a row to find that topic in the list.</p>
+        <p className="meta">The same topics as Your interests below, in the same order and with the same names. Darker = more of your time that week, last 8 weeks. Click a row to find that topic in the list.</p>
         {rows.length === 0 ? <p className="meta" data-testid="ins-heat-empty">Nothing yet. Topics show up here as you work.</p> : (
           <div className="ins-heatgrid" style={{ gridTemplateColumns: `minmax(0, 200px) repeat(${cols}, minmax(0, 1fr))` }} role="group" aria-label="Attention by week">
             <span />
-            {hv.weeks.map((w) => <span key={w} className="meta ins-week" data-testid="ins-week" data-out={String(!inRange(w, range))}>{weekLabel(w)}</span>)}
+            {hv.weeks.map((w) => <span key={w} className="meta ins-week" data-testid="ins-week" data-out={String(!weekInRange(w, range))}>{weekLabel(w)}</span>)}
             {rows.map((r, n) => {
               const on = hl === r.topic, dim = hl !== null && !on;
               return (
@@ -217,7 +227,7 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
         )}
         <hr className="ins-rule" />
         <h2 className="lab">Your interests</h2>
-        <p className="meta"><strong className="ins-ranked" data-testid="ins-ranked">{range ? `Ranked for ${rangeLabel(range)}.` : "Ranked for the whole span shown."}</strong> Topics ranked by what you do with them: opens, minutes read, cites, searches, research, discussion and saves. Click one to highlight its heatmap row above.</p>
+        <p className="meta"><strong className="ins-ranked" data-testid="ins-ranked">{range ? `Ranked for ${rangeLabel(range)}.` : "Ranked for the whole span shown."}</strong> Topics that already exist in your library, ranked by what you do with them: opens, minutes read, cites, searches, research, discussion and saves. Click one to highlight its heatmap row above.</p>
         <div className="ins-cols meta" aria-hidden="true"><span className="ins-num">#</span><span className="ins-topic">Topic and what you did</span><span className="ins-act">Trend · actions</span></div>
         {order.length === 0 && <p className="meta" data-testid="ins-empty">No interests yet. They appear as you open, cite and search.</p>}
         <ul className="ins-list">
@@ -239,7 +249,7 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
                     {href && <Link to={href} className="btn sm" data-testid="ins-open">Open topic</Link>}
                     <button type="button" disabled={busy} data-testid="ins-dont-track" aria-label={`${i.tracked ? "Don't track this" : "Track again"}: ${label}`}
                       title={i.tracked ? "Stop counting this topic and leave it out of suggestions" : "Start counting this topic again"}
-                      onClick={() => void change(() => (i.tracked ? dontTrack(i.topic) : trackAgain(i.topic)), i.tracked ? `Not tracking ${label}.` : `${label} is tracked again.`)}>{i.tracked ? "Don't track this" : "Track again"}</button>
+                      onClick={() => void change(() => (i.tracked ? dontTrack(i.topic) : trackAgain(i.topic)), i.tracked ? `Not tracking ${label}. What was already counted is kept, and is no longer shown here.` : `${label} is tracked again.`)}>{i.tracked ? "Don't track this" : "Track again"}</button>
                   </div>
                 </div>
               </li>
@@ -260,30 +270,40 @@ function HeatRowView({ r, n, label, weeks, max, range, on, dim, pick }: {
       <button type="button" className="ins-heatlab" aria-pressed={on} data-testid="ins-heat-label" data-hl={String(on)} data-dim={String(dim)} title={label} onClick={pick}>{n}. {label}</button>
       {weeks.map((w, j) => {
         const v = r.cells[j] ?? null;
-        const out = !inRange(w, range);
-        const pct = v === null || max <= 0 ? 0 : Math.round(10 + (v / max) * 80);
+        const out = !weekInRange(w, range);
+        const pct = shadePct(v, max);
         return (
-          <span key={w} role="img" className="ins-cell" data-testid="ins-cell" data-out={String(out)} data-dim={String(dim)} data-hl={String(on)} data-null={String(v === null)} data-v={v ?? ""}
+          <span key={w} role="img" className="ins-cell" data-testid="ins-cell" data-out={String(out)} data-dim={String(dim)} data-hl={String(on)} data-null={String(v === null)} data-v={v ?? ""} data-shade={pct ?? ""}
             aria-label={`${label}, week of ${weekLabel(w)}: ${v === null ? "not tracked" : points(v)}`} title={`${weekLabel(w)}: ${v === null ? "not tracked" : points(v)}`}
-            style={v !== null && v > 0 ? { background: `color-mix(in srgb, var(--accent) ${pct}%, transparent)` } : undefined} />
+            style={pct !== null ? { background: `color-mix(in srgb, var(--accent) ${pct}%, transparent)` } : undefined} />
         );
       })}
     </>
   );
 }
 
+// The canvas draws "Sources per topic" bars, "Cited most by your documents" and claims resting on one source PER TOPIC; the library route (rwr-ins-api-a)
+// returns totals only, so those three are not drawn (findings: differences). What it does return is laid out the way the canvas lays out its right column.
 function LibraryNumbers({ v }: { v: LibraryView }) {
   const row = (k: string, n: number, id: string) => <div className="ins-nrow" key={id}><span>{k}</span><span className="ins-n" data-testid={id}>{n}</span></div>;
   return (
     <div className="ins-libs" data-testid="ins-library">
-      <section className="card ins-card"><h2 className="lab">Yours</h2>
-        {row("Documents", v.mine.documents, "n-documents")}{row("Ideas", v.mine.ideas, "n-ideas")}{row("Research runs", v.mine.runs, "n-runs")}
-        {row("Saved, unread", v.mine.readingUnread, "n-unread")}{row("Favourites", v.mine.favourites, "n-favourites")}
-      </section>
       <section className="card ins-card"><h2 className="lab">In the shared library</h2>
-        {row("Sources", v.shared.sources, "n-sources")}{row("Claims", v.shared.claims, "n-claims")}{row("Claims resting on one source", v.shared.claimsOnOneSource, "n-one-source")}
+        {row("Sources", v.shared.sources, "n-sources")}{row("Claims", v.shared.claims, "n-claims")}
         <p className="meta">The same for everyone. These counts do not depend on attention tracking.</p>
       </section>
+      <div className="ins-side">
+        <section className="card ins-card"><h2 className="lab">Claims resting on one source</h2>
+          {row("In the whole library", v.shared.claimsOnOneSource, "n-one-source")}
+          <Link to="/research/start" className="btn sm" data-testid="n-research-weakest">Research the weakest</Link>
+        </section>
+        <section className="card ins-card"><h2 className="lab">Your reading</h2>
+          {row("Saved, unread", v.mine.readingUnread, "n-unread")}{row("Favourites", v.mine.favourites, "n-favourites")}
+        </section>
+        <section className="card ins-card"><h2 className="lab">Yours</h2>
+          {row("Documents", v.mine.documents, "n-documents")}{row("Ideas", v.mine.ideas, "n-ideas")}{row("Research runs", v.mine.runs, "n-runs")}
+        </section>
+      </div>
     </div>
   );
 }

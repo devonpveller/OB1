@@ -24,7 +24,7 @@ import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type Close
 import { PrivateTab } from "./PrivateTab";
 import { TimeStrip } from "../../components/timeline/TimeStrip";
 import { useRememberedSpan } from "../../lib/timeline-span";
-import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
+import { ITEMS, POINTS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
 import { axisOf, dayOfInstant, inRange, rangeLabel, todayNum, type Range } from "../../lib/timeline";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
@@ -33,7 +33,7 @@ import {
   type AddOutcome, type ChipState,
 } from "./library-data";
 import { Saved } from "../saved/Saved";
-import { Insights } from "../insights/Insights";
+import { Insights, type InsightsStatus } from "../insights/Insights";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 import "./library.css";
@@ -177,12 +177,14 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const showStrip = !openItem && item !== "bad" && tab.id !== "private";
   const stripAxis = axisOf(spanStore.remembered.span, todayNum());
   const [insNonce, setInsNonce] = useState(0); // the Insights tab changed the switch or a don't-track topic: the strip reads its days again
-  const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights", insNonce);
+  const [insStatus, setInsStatus] = useState<InsightsStatus>({ asked: null, ranking: false }); // what the tab says: answered the question? a ranking on screen?
+  // the strip reads the person's days only AFTER they have answered the first-run question (nothing is read before the answer)
+  const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights" && insStatus.asked === true, insNonce);
   const feed: FeedView = useMemo(() => (
     tab.id === "saved" ? (savedDates ? feedOfInstants(savedDates, ITEMS) : loadingFeed())
-      : tab.id === "insights" ? insightsFeed
+      : tab.id === "insights" ? (insStatus.asked === true ? insightsFeed : insStatus.asked === false ? noFeed("Tracking has not been switched on, so there is nothing to draw. Answer the question below.") : loadingFeed(POINTS))
         : noFeed(`${tab.label} does not report when things joined yet, so there is nothing to draw. It will use this strip when it does.`)
-  ), [tab.id, tab.label, savedDates, insightsFeed]);
+  ), [tab.id, tab.label, savedDates, insightsFeed, insStatus.asked]);
   const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : 0;
 
   const lockedCount = recent.filter((r) => r.locked).length;
@@ -310,7 +312,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
       {/* ── the time strip: above every list of the four tabs (R1), under the tabs ── */}
       {showStrip && (
         <TimeStrip meaning={TIME_MEANING[tab.id].meaning} verb={TIME_MEANING[tab.id].verb} feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime}
-          ranked={tab.id === "insights" ? (range ? `Ranked for ${rangeLabel(range)}` : "Ranked for the whole span shown") : undefined} />
+          ranked={tab.id === "insights" && insStatus.ranking ? (range ? `Ranked for ${rangeLabel(range)}` : "Ranked for the whole span shown") : undefined} />
       )}
 
       {/* ── Recently viewed: on every tab ── */}
@@ -447,7 +449,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         : whoAnswered
           ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
           : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>)}
-      {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} />}
+      {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} onStatus={setInsStatus} />}
       {!openItem && item !== "bad" && tab.id !== "private" && tab.id !== "saved" && tab.id !== "insights" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>

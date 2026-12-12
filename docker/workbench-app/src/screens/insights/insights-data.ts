@@ -3,7 +3,7 @@
 // name is looked up only in the person's own lists in memory (their ideas and documents, the titles the page already holds): a topic the
 // page cannot name is shown as its kind ("An idea"), never as the opaque reference.
 import { api, ApiError } from "../../lib/api";
-import { dayToIso, type Range } from "../../lib/timeline";
+import { dayToIso, isoToDay, type Range } from "../../lib/timeline";
 import { readAttention, setAttention, dontTrack, trackAgain, type AttentionState } from "../../lib/attention";
 import { readIdeas } from "../ideas/ideas-data";
 import { titles } from "../../lib/recent";
@@ -129,3 +129,16 @@ export const TREND: Record<string, { text: string; tone: "good" | "weak" | "" }>
   new: { text: "new", tone: "good" }, up: { text: "up", tone: "good" }, down: { text: "down", tone: "weak" }, steady: { text: "steady", tone: "" }, quiet: { text: "quiet", tone: "" },
 };
 export const points = (n: number) => `${Math.round(n * 10) / 10} ${Math.round(n * 10) / 10 === 1 ? "point" : "points"}`;
+
+// ── pure rules the screen draws by (each pinned by a test) ──
+/** A heatmap week (its Monday, YYYY-MM-DD) is inside a range when any of its 7 days is: monday <= range.to and monday + 6 >= range.from. */
+export function weekInRange(mondayIso: string, r: Range | null): boolean {
+  if (!r) return true;
+  const d = isoToDay(mondayIso);
+  return d === null || (d <= r.to && d + 6 >= r.from);
+}
+/** A cell's share of the busiest cell, 10..90 (a cell with points is never blank, the busiest is the darkest); null = draw no shade. */
+export function shadePct(v: number | null, max: number): number | null {
+  if (v === null || v <= 0 || max <= 0) return null;
+  return Math.round(10 + (Math.min(v, max) / max) * 80);
+}

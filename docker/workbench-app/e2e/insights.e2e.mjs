@@ -83,7 +83,8 @@ await go(insUrl); await insReady(); await sleep(400);
 ok((await count(T2("ins-optin"))) === 1, "first run: the opt-in card is shown");
 const optin = await text(T2("ins-optin"));
 ok(/Counted:/.test(optin) && /Never kept:/.test(optin) && /How it is used:/.test(optin) && /private to you/.test(optin) && /Switch on/.test(optin) && /Keep off/.test(optin), "the card says what is counted, never kept, how it is used and that it is private, with Switch on and Keep off");
-ok(!(await calls()).some((c) => /\/insights\/(interests|heatmap)/.test(c.url)), "nothing about interests was read before the answer");
+ok(!(await calls()).some((c) => /\/insights\/(interests|heatmap|days|library|drifting)/.test(c.url)), "nothing about interests, days or numbers was read before the answer (only the tracking state and the notice)");
+ok((await count(T2("tl-ranked"))) === 0, "the strip does not say 'Ranked for' while nothing is ranked");
 await shot("insights-optin");
 await axe("opt-in light"); await scheme("dark"); await sleep(300); await axe("opt-in dark"); await scheme("light");
 await view(400); await inner("opt-in"); await view(1440);
@@ -95,6 +96,7 @@ await post("/__ins-plant/alice", { topic: `idea:${IDEA}`, kind: "open", n: 10, d
 await go(insUrl); await insReady(); await sleep(500);
 ok((await count(T2("ins-off"))) === 1 && (await count(T2("ins-optin"))) === 0 && (await count(T2("ins-row"))) === 0, "after a reload it is still off, not asked again, and shows no learning though rows are held");
 ok(!/ALPHA-IDEA/.test(await ev("document.body.innerText")), "no interest name is on the page while off");
+ok((await count(T2("tl-ranked"))) === 0, "off: no 'Ranked for' in the strip");
 await shot("insights-off");
 await view(400); await inner("off"); await view(1440);
 
@@ -173,6 +175,7 @@ ok((await count(T2("ins-row"))) === 4, "Retry reads again and the interests appe
 // ---- 8. the library in numbers
 await click(T("ins-tab-lib")); await sleep(700);
 ok((await text(T2("n-documents"))) === "7" && (await text(T2("n-unread"))) === "4" && (await text(T2("n-sources"))) === "120", "The library in numbers: the person's own counts and the shared totals");
+ok((await count(T2("tl-ranked"))) === 0, "the numbers tab: no 'Ranked for' in the strip");
 await shot("insights-numbers"); await axe("numbers");
 await click(T("ins-tab-you"));
 

@@ -9,11 +9,15 @@
 .library .ins-tabs button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
 .library .ins .pill { display: inline-block; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12px; background: var(--panel-2); color: var(--fg-2); overflow-wrap: anywhere; }
 .library .ins .pill.good { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
+.library .ins .pill.private { border-color: var(--swatch-indigo); color: var(--swatch-indigo-strong); background: var(--swatch-indigo-soft); }
 .library .ins .pill.weak { border-color: var(--amber-line); color: var(--amber-text); background: var(--amber-soft); }
 .library .ins-line { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .library .ins .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
 .library .ins-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.library .ins-first, .library .ins-off { max-width: 62ch; gap: 10px; overflow-wrap: anywhere; }
+.library .ins-first { align-items: center; justify-content: center; text-align: left; padding: 24px; gap: 10px; overflow-wrap: anywhere; }
+.library .ins-first p, .library .ins-first h2 { max-width: 62ch; }
+.library .ins-first .ins-acts { justify-content: center; }
+.library .ins-off { max-width: 62ch; gap: 10px; overflow-wrap: anywhere; }
 .library .ins-first h2, .library .ins-off h2, .library .ins-panel h2 { margin: 0; font-size: 18px; }
 .library .ins-first p, .library .ins-off p, .library .ins-panel p { margin: 0; }
 .library .ins-panel { gap: 8px; max-width: 70ch; overflow-wrap: anywhere; }
@@ -51,7 +55,8 @@
 .library .ins-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 0; }
 .library .ins-btns button, .library .ins-btns a { min-width: 0; overflow-wrap: anywhere; }
 .library .ins-libs { display: flex; flex-wrap: wrap; gap: 14px; min-width: 0; }
-.library .ins-libs .ins-card { flex: 1 1 260px; }
+.library .ins-libs > .ins-card { flex: 2 1 260px; }
+.library .ins-side { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .library .ins-nrow { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .library .ins-n { font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
