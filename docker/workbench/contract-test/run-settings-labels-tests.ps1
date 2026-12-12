@@ -1,7 +1,7 @@
 # run-settings-labels-tests.ps1 - the disposable lab run for the research workbench redesign item rwr-set-labels-api: the settings
 # registry's labels, units and limits in words (slot 811), over a real workbench and database, as TWO users and the admin.
 #
-#   powershell -NoProfile -File OB1\docker\workbench\contract-testun-settings-labels-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red] [-BaseSha <sha>]
+#   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-settings-labels-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>] [-Red] [-BaseSha <sha>]
 #
 # -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16);
 # -Evidence must be absent or empty. -Red runs THIS tree's integration test against a workbench built from -BaseSha (the OB1 pin
