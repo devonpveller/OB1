@@ -56,6 +56,9 @@ import { chunkText, sectionsFor, placeClaim } from "./source-logic.mjs";
 
 export const KINDS = ["source", "claim", "topic", "gap", "document", "idea", "run"];
 export const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
+// rwr-lib-timeline (slot 807): the Library time strip's remembered span. A user-tier string key (max 64) judged by the registry's string rules and,
+// on top, by the guard trigger of init-timeline-span.sql (timeline_span_problem). `settingProblem` below mirrors both.
+export const SPAN_KEY = "library.timeline_span";
 export const START_SCREENS = ["home", "research", "chat", "documents", "ideas", "podcasts", "library"];
 export const MAX_PER_DOCUMENT = 200;
 
@@ -115,7 +118,33 @@ function jsonbText(v) {
 }
 
 // init-ui-state.sql setting_problem, for the four keys: null = fine, else the refusal's words
+const CTRL_ANY = /[\u0000-\u001f\u007f-\u009f]/;
+const SPAN_BODY = /^custom:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
+const realDay = (s) => { const t = Date.parse(s + "T00:00:00Z"); return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s; };
+// init-timeline-span.sql timeline_span_problem(): null = fine
+export function spanProblem(value) {
+  if (typeof value !== "string") return "a span is text such as this_week";
+  const body = value.replace(/;hidden$/, "");
+  if (body === "this_week" || body === "this_month") return null;
+  const m = SPAN_BODY.exec(body);
+  if (!m) return "a span is this_week, this_month or custom:YYYY-MM-DD..YYYY-MM-DD, optionally followed by ;hidden";
+  if (!realDay(m[1]) || !realDay(m[2])) return "a custom span needs two real calendar days";
+  if (m[1] > m[2]) return "a custom span starts on or before the day it ends";
+  if (m[1] < "2000-01-01" || m[2] > "2100-12-31") return "a custom span lies between 2000 and 2100";
+  return null;
+}
 export function settingProblem(key, value) {
+  if (key === SPAN_KEY) {
+    // setting_problem (type string, max_len 64) first, then the guard trigger
+    if (value === null || value === undefined) return "a value is required (delete the setting to go back to the default)";
+    if (jsonbText(value).length > 4096) return "the value is too large";
+    if (typeof value !== "string") return "must be text";
+    if (value.trim() === "") return "must not be empty (delete the setting to go back to the default)";
+    if (value.length > 64) return "must be at most 64 characters";
+    if (CTRL_ANY.test(value)) return "must not hold control characters";
+    if (CREDENTIAL.test(value)) return "this looks like a credential; secrets are not stored in settings";
+    return spanProblem(value);
+  }
   if (!UI_KEYS.includes(key)) return `${key} is not a setting`;
   if (value === null || value === undefined) return "a value is required (delete the setting to go back to the default)";
   if (jsonbText(value).length > 4096) return "the value is too large";
@@ -150,6 +179,7 @@ export function settingProblem(key, value) {
 }
 
 export function createLibraryFake({ docs, now = () => Date.now() }) {
+  let noSpanKey = false;
   let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph, pages;
   const reset = () => {
     const t = now();
@@ -219,17 +249,18 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
 
   function settings(person, who, method, p, u, body) {
     if (p === "/workbench/settings" && method === "GET") {
-      return { status: 200, body: { admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })) } };
+      const keys = noSpanKey ? UI_KEYS : [...UI_KEYS, SPAN_KEY]; // noSpanKey: a server where slot 807 is not applied
+      return { status: 200, body: { admin: false, settings: keys.map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })) } };
     }
     const m = /^\/workbench\/settings\/(.+)$/.exec(p);
     if (!m) return null;
     const key = decodeURIComponent(m[1]);
-    if (!UI_KEYS.includes(key)) return err(404, `${key} is not a setting`);
+    if (!UI_KEYS.includes(key) && !(key === SPAN_KEY && !noSpanKey)) return err(404, `${key} is not a setting`);
     if (method === "PUT") {
       if (!body || typeof body !== "object" || !("value" in body)) return err(400, "a JSON body {value, version?} is required");
       if (body.version !== undefined && (!Number.isInteger(body.version) || body.version < 0)) return err(400, "version must be a whole number");
       const why = settingProblem(key, body.value);
-      if (why) return err(400, why);
+      if (why) return err(400, key === SPAN_KEY ? `${key}: ${why}` : why);
       // the owner scope: a document path that is another user's answers like a missing one
       if ((key === "ui.locked_document" || key === "ui.last_document") && docs.db().docs.has(body.value) && !ownsDocument(who, body.value)) return err(404, "no such document");
       const c = cur(person, key);
@@ -588,6 +619,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     pageCount() { return pages.size; },
     plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
     plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },
+    setNoSpanKey(v) { noSpanKey = !!v; },
     account(person) { return Object.fromEntries([...accounts[person].entries()].map(([k, v]) => [k, { ...v }])); },
     plantAccount(person, key, value) { const c = cur(person, key); accounts[person].set(key, { value, version: c + 1 }); accounts.tomb[person].delete(key); },
     privateClaimOwner(id) { return privateClaims.get(id) ?? null; },

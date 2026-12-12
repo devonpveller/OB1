@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { titles } from "../../lib/recent";
+import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
 import {
   entryLabel, isActive, KIND_WORD, markRead, openHref, readFavourites, readSaved, STATE_WORD, unsaveItem, type SavedEntry, type SavedList, type TopicGroup,
 } from "./saved-data";
@@ -15,13 +16,15 @@ import "./saved.css";
 
 type View = { s: "loading" } | { s: "failed" } | { s: "ready"; reading: SavedList; favs: { groups: TopicGroup[]; total: number } };
 
-export function Saved({ subject }: { subject: string | null }) {
+// `range` is the Library time strip's selection (rwr-lib-timeline): only what was saved on those days is listed; `onDates` hands the strip
+// the day each saved row was made (one instant per row, reading list and favourites together), so its bars show saves per day.
+export function Saved({ subject, range = null, onDates }: { subject: string | null; range?: Range | null; onDates?: (instants: string[] | null) => void }) {
   const epoch = useSyncExternalStore(subscribeState, stateEpoch);
   // one person, one page: a different person (or a new state epoch) remounts, dropping the lists, the confirmation and any answer in flight
-  return <SavedFor key={`${epoch}|${subject ?? "(not known yet)"}`} />;
+  return <SavedFor key={`${epoch}|${subject ?? "(not known yet)"}`} range={range} onDates={onDates} />;
 }
 
-function SavedFor() {
+function SavedFor({ range, onDates }: { range: Range | null; onDates?: (instants: string[] | null) => void }) {
   const [view, setView] = useState<View>({ s: "loading" });
   const [tries, setTries] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,6 +45,9 @@ function SavedFor() {
         if (isActive(e) && e.view.title && (e.item.kind === "source" || e.item.kind === "claim")) titles.remember(e.item.kind, e.item.id, e.view.title);
       }
       setView({ s: "ready", reading, favs });
+      const seen = new Map<string, string>();
+      for (const e of [...reading.items, ...favs.groups.flatMap((g) => g.items)]) seen.set(e.id, e.createdAt);
+      onDates?.([...seen.values()]);
     } catch {
       if (mine()) setView((v) => (quiet && v.s === "ready" ? v : { s: "failed" })); // a failed refresh keeps what the page showed
     }
@@ -77,6 +83,10 @@ function SavedFor() {
     );
   }
   const { reading, favs } = view;
+  // the time strip's range: a row made on a day outside it is not listed (it is counted by the strip as hidden)
+  const keep = (e: SavedEntry) => inRange(dayOfInstant(e.createdAt), range);
+  const readingShown = reading.items.filter(keep);
+  const groupsShown = favs.groups.map((g) => ({ ...g, items: g.items.filter(keep) })).filter((g) => g.items.length > 0);
   const row = (e: SavedEntry) => {
     const label = entryLabel(e);
     const href = openHref(e);
@@ -127,7 +137,9 @@ function SavedFor() {
         </div>
         {reading.items.length === 0
           ? <p className="empty" data-testid="saved-reading-empty">Nothing waiting. Use Save for reading on a source or a claim to keep it here.</p>
-          : <ul className="sv-list" data-testid="saved-reading-list">{reading.items.map(row)}</ul>}
+          : readingShown.length === 0
+            ? <p className="empty" data-testid="saved-reading-none-in-range">Nothing on your reading list was saved in this time range.</p>
+            : <ul className="sv-list" data-testid="saved-reading-list">{readingShown.map(row)}</ul>}
         {reading.total > reading.items.length && <p className="meta" data-testid="saved-more">Showing {reading.items.length} of {reading.total}.</p>}
       </section>
 
@@ -138,7 +150,9 @@ function SavedFor() {
         </div>
         {favs.groups.length === 0
           ? <p className="empty" data-testid="saved-favs-empty">No favourites yet. Use the star on a source or a claim to keep it close.</p>
-          : favs.groups.map((g) => (
+          : groupsShown.length === 0
+            ? <p className="empty" data-testid="saved-favs-none-in-range">None of your favourites were saved in this time range.</p>
+            : groupsShown.map((g) => (
             <div key={g.topic ?? "(none)"} className="sv-group" data-testid="saved-group" data-topic={g.topic ?? ""}>
               <h3>{g.topic ?? "No topic"}</h3>
               <ul className="sv-list">{g.items.map(row)}</ul>

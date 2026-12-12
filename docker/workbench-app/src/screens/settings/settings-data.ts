@@ -71,7 +71,8 @@ const groupOf = (s: Setting) =>
 
 // Keys the app keeps for itself (the locked / last document, Recently viewed): identifiers it writes as you work, not
 // preferences, so the frame does not offer them as a form.
-export const isAppState = (s: Setting) => s.type === "ref_list" || s.validation?.ref === "doc_path";
+// The Library time strip's remembered span (rwr-lib-timeline, slot 807) is the same: a choice made on the strip itself, kept with the account.
+export const isAppState = (s: Setting) => s.type === "ref_list" || s.validation?.ref === "doc_path" || s.validation?.ref === "timeline_span";
 
 // A hidden-suggestions list is app state (its own control below), so the generic form does not draw it.
 export const HIDDEN_SUGGESTIONS = "library.hidden_suggestions";
