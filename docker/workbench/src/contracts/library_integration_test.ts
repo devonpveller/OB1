@@ -13,7 +13,7 @@ import { createContractApp } from "./app.ts";
 import { unavailableScorer } from "./logic/reopen.ts";
 import { chunkText } from "../util/chunk.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
-import { LibraryTopics, RecentSources, WaitingClaims } from "./schemas/library.ts";
+import { Joined, JoinedDays, LibraryTopics, RecentSources, WaitingClaims } from "./schemas/library.ts";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
 const ignore = !HOST;
@@ -312,5 +312,127 @@ t("topics: a live-like volume - the total is exact past the page, the page is th
     assert(took < 8000, `took ${took} ms`);
   } finally {
     await cleanupPages();
+  }
+});
+
+// ---- rwr-lib-discover-fid: contract/library/joined-days and contract/library/joined (when things joined the shared library) ----
+async function sourceAt(title: string, at: string, opts: { suppressed?: boolean } = {}) {
+  const id = await source(title, opts);
+  await sql(`UPDATE public.sources SET created_at = $2::timestamptz WHERE id = $1`, [id, at]);
+  return id;
+}
+async function claimAt(text: string, at: string, edges: [string, string][] = []) {
+  const id = await claim(text, edges);
+  await sql(`UPDATE public.claims SET created_at = $2::timestamptz WHERE id = $1`, [id, at]);
+  return id;
+}
+// a claim filed private by `owner`'s idea report (the same shapes as the private-claim case above)
+async function privateClaim(text: string, owner: string, src: string) {
+  const rep = crypto.randomUUID();
+  const has570 = (await sql<{ ok: boolean }>(`SELECT to_regprocedure('public.private_report_claim_file(text,uuid,text,uuid,text,text,integer,vector,jsonb)') IS NOT NULL AS ok`))[0].ok;
+  if (has570) {
+    const job = (await sql<{ id: string }>(`INSERT INTO public.research_jobs (status, origin, query) VALUES ('done', 'manual', $1) RETURNING id::text AS id`, [`${MARK} job ${text}`]))[0].id;
+    await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, job_id, title, content) VALUES ($1, $2, $3, $4, $5, 'private report body')`, [rep, `${MARK}-key-${text}`, owner, job, `${MARK} private report`]);
+    const f = (await sql<{ id: string }>(`SELECT f.id::text AS id FROM public.private_report_claim_file($1, $2::uuid, $3, NULL) f`, [`${MARK}-key-${text}`, job, `${MARK} ${text}`]))[0].id;
+    await sql(`SELECT public.private_report_claim_edge($1::uuid, $2::uuid, 'states', 1.0)`, [f, src]);
+    return f;
+  }
+  const priv = await claim(text, [[src, "states"]]);
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, $4, 'private report body')`, [rep, `${MARK}-key-${text}`, owner, `${MARK} private report`]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [rep, priv]);
+  return priv;
+}
+async function cleanupJoined() {
+  await sql(`DELETE FROM public.research_private_reports WHERE research_key LIKE $1`, [`${MARK}%`]);
+  await sql(`DELETE FROM public.inlet_private_sources WHERE title LIKE $1`, [`${MARK}%`]).catch(() => {});
+  await cleanup();
+}
+const dayRow = (j: Record<string, any>, day: string) => (j.days as { day: string; sources: number; claims: number }[]).find((d) => d.day === day);
+// a far-away window nobody else uses, so the rows of this run are the only ones in it
+const W = { a: "2031-03-01T10:00:00Z", a2: "2031-03-01T23:59:59Z", b: "2031-03-02T00:00:00Z", c: "2031-03-04T12:00:00Z", out: "2031-03-20T12:00:00Z" };
+
+t("joined-days: active shared sources and claims per UTC day (the day edges are UTC); a hidden source, a private claim and an out-of-range row are not counted; the same for every user", async () => {
+  try {
+    const s1 = await sourceAt("j1", W.a), s2 = await sourceAt("j2", W.a2), s3 = await sourceAt("j3", W.b);
+    await sourceAt("jhid", W.a, { suppressed: true });
+    await sourceAt("jout", W.out);
+    await claimAt("jc1", W.c, [[s1, "states"]]);
+    await claimAt("jc2", W.c, [[s2, "states"]]);
+    const retracted = await claimAt("jretracted", W.c, [[s1, "states"]]);
+    await sql(`UPDATE public.claims SET status = 'retracted' WHERE id = $1`, [retracted]);
+    const pc = await privateClaim("PRIVATE-B joined claim", "user-b", s3);
+    await sql(`UPDATE public.claims SET created_at = $2::timestamptz WHERE id = $1`, [pc, W.c]);
+    const r = await get("/joined-days?from=2031-03-01&to=2031-03-10");
+    assertEquals(r.status, 200);
+    assert(JoinedDays.safeParse(r.json).success);
+    assertEquals(dayRow(r.json, "2031-03-01"), { day: "2031-03-01", sources: 2, claims: 0 }); // 10:00 and 23:59:59 UTC
+    assertEquals(dayRow(r.json, "2031-03-02"), { day: "2031-03-02", sources: 1, claims: 0 }); // 00:00:00 UTC is the next day
+    assertEquals(dayRow(r.json, "2031-03-04"), { day: "2031-03-04", sources: 0, claims: 2 }); // the retracted and the private-report claims are not
+    assertEquals(dayRow(r.json, "2031-03-20"), undefined);
+    assertEquals((r.json.days as { day: string }[]).map((d) => d.day), ["2031-03-01", "2031-03-02", "2031-03-04"]);
+    assertEquals([r.json.sources_total, r.json.claims_total], [3, 2]);
+    assert(!JSON.stringify(r.json).includes("PRIVATE-B"));
+    // the owner of the private report and a stranger read the same answer: nothing is private-aware
+    for (const who of ["user-b", "user-c"]) assertEquals((await get("/joined-days?from=2031-03-01&to=2031-03-10", who)).json, r.json);
+  } finally {
+    await cleanupJoined();
+  }
+});
+
+t("joined-days: a bad range is a 400 with a fixed sentence (malformed, not a day, reversed, over 400 days, missing)", async () => {
+  for (const q of ["from=2031-03-01", "to=2031-03-01", "from=yesterday&to=today", "from=2031-02-30&to=2031-03-01", "from=2031-03-05&to=2031-03-01", "from=2030-01-01&to=2031-03-01", "from=2031-03-01&to=2031-03-01%27%3B--"]) {
+    const r = await get("/joined-days?" + q);
+    assertEquals(r.status, 400, q);
+    assert(!/postgres|syntax|relation|sql/i.test(JSON.stringify(r.json)), q);
+  }
+  assertEquals((await get("/joined-days?from=2031-03-01&to=2031-03-01")).status, 200); // one day
+  assertEquals((await get("/joined-days?from=2030-01-26&to=2031-03-01")).status, 200); // 400 days exactly
+});
+
+t("joined: the join moment of an active shared source or claim; EVERY other id is absent and the answer is the one a missing id gets (private, held, hidden, erased, retracted, malformed, unknown)", async () => {
+  const tombs: string[] = [];
+  try {
+    const live = await sourceAt("jlive", W.a), hid = await sourceAt("jhidden", W.a, { suppressed: true });
+    const cl = await claimAt("jclaim", W.c, [[live, "states"]]);
+    const retracted = await claimAt("jretr", W.c, [[live, "states"]]);
+    await sql(`UPDATE public.claims SET status = 'retracted' WHERE id = $1`, [retracted]);
+    const pc = await privateClaim("PRIVATE-B joined id claim", "user-b", live);
+    // another person's private SOURCE (the inlet table), a held source and an erased one: none is in public.sources
+    const privSrc = crypto.randomUUID();
+    await sql(`INSERT INTO public.inlet_private_sources (id, url, title, content, created_at) VALUES ($1, $2, $3, 'secret body', now())`, [privSrc, `https://mail.example.org/${MARK}/${privSrc}`, `${MARK} PRIVATE-B inbox`]).catch(() => {});
+    const erased = crypto.randomUUID();
+    tombs.push(erased);
+    await sql(`INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind) VALUES ($1, $2, public.contract_url_key($2), $3, 'deliberate', 'user')`, [erased, `https://example.org/${MARK}/${erased}`, `${MARK} erased`]);
+    const unknown = crypto.randomUUID();
+    const hostile = [hid, pc, privSrc, erased, retracted, unknown, "not-an-id", "'; DROP TABLE public.sources;--", "", "   ", live.toUpperCase().slice(0, 30)];
+    const good = await get(`/joined?ids=${[live, cl].join(",")}`, "user-a");
+    assertEquals(good.status, 200);
+    assert(Joined.safeParse(good.json).success);
+    assertEquals(good.json.items, [live, cl].sort().map((id) => ({ id, kind: id === live ? "source" : "claim", joined_at: id === live ? new Date(W.a).toISOString() : new Date(W.c).toISOString() })));
+    // the answer for the live ids with the hostile ones mixed in is byte-identical to the answer for the live ids alone
+    const mixed = await get(`/joined?ids=${[...hostile.slice(0, 6), live, ...hostile.slice(6), cl].map(encodeURIComponent).join(",")}`, "user-a");
+    assertEquals(mixed.status, 200);
+    assertEquals(mixed.json, good.json);
+    // hostile ids alone: an empty answer identical to what a list of only unknown ids gets, for the stranger and for the owner of the private things alike
+    for (const who of ["user-a", "user-b", "user-c"]) {
+      const h = await get(`/joined?ids=${hostile.map(encodeURIComponent).join(",")}`, who);
+      const m = await get(`/joined?ids=${unknown},${crypto.randomUUID()}`, who);
+      assertEquals(h.status, 200, who);
+      assertEquals(h.json, { items: [] }, who);
+      assertEquals(h.json, m.json, who);
+    }
+    assertEquals((await get("/joined?ids=")).json, { items: [] });
+    assertEquals((await get("/joined")).json, { items: [] });
+    // 200 ids is the limit; 201 is a 400 with a fixed sentence (a count, not an id, so it says nothing about any id)
+    const many = (n: number) => Array.from({ length: n }, () => crypto.randomUUID()).join(",");
+    assertEquals((await get(`/joined?ids=${many(200)}`)).status, 200);
+    const over = await get(`/joined?ids=${many(201)}`);
+    assertEquals(over.status, 400);
+    assert(!JSON.stringify(over.json).includes(live));
+    // a duplicate id is answered once
+    assertEquals((await get(`/joined?ids=${live},${live},${live.toUpperCase()}`)).json.items.length, 1);
+  } finally {
+    for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]);
+    await cleanupJoined();
   }
 });

@@ -15,6 +15,7 @@ param(
   [string]$Evidence = '',
   [switch]$Mutants,
   [switch]$Base,
+  [string]$MutantsFile = 'library-topics-mutants.json', # rwr-lib-discover-fid: -MutantsFile library-joined-mutants.json runs the joined-days / joined mutants over the same integration file
   [string]$BaseRef = 'HEAD'
 )
 $ErrorActionPreference = 'Continue'
@@ -127,7 +128,7 @@ try {
     Check (($r.rc -eq 0) -and $s.Success -and $s.Groups[3].Value -eq '0') "library integration tests green on the tree: $($s.Value)"
     if ($Mutants) {
       if ($r.rc -ne 0) { Fail 'the tree is not green, so no mutant can be judged' } else {
-        $muts = Get-Content -Raw (Join-Path $ct 'library-topics-mutants.json') | ConvertFrom-Json
+        $muts = Get-Content -Raw (Join-Path $ct $MutantsFile) | ConvertFrom-Json
         foreach ($m in $muts) {
           $md = Join-Path $env:TEMP "rwlt-mut-$rand"; $mdirs += $md
           if (Test-Path $md) { Remove-Item -Recurse -Force $md }

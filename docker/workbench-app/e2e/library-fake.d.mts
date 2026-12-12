@@ -42,6 +42,7 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   plantPages(list: { slug: string; title: string; page_class: string; links?: string[]; owner?: string | null }[]): void;
   pageCount(): number;
   setStepSeed(seed: string | number): void;
+  setJoined(id: string, at: string): void;
   plantEdge(claim: string, source: string, edge: string): void;
   plantClaim(id: string, text: string): void;
   setNoSpanKey(v: boolean): void;

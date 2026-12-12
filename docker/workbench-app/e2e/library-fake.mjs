@@ -508,6 +508,61 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     return { status: 200, body: { total: all.length, topics: all.slice(0, lim).map(([sl, r]) => ({ slug: sl, title: pages.get(sl).title || sl.split("/").pop(), page_class: pages.get(sl).page_class, sources: r.sources, not_active: r.not_active })) } };
   }
 
+  // rwr-lib-discover-fid: the four shared-library reads of Discover, each as contracts/routes/library.ts + repo/library.ts answer them (shared
+  // knowledge, no caller identity: the same answer for everyone; a private-report claim is left out for EVERYONE, its owner included).
+  const claimShared = (c) => !privateClaims.has(c.id);
+  const srcActive = (s) => s.lifecycle === "active";
+  // GET /library/recent?days=&limit= (repo/library.ts recentSources): the active sources first added in the window, newest first
+  function recentRoute(u) {
+    const days = Math.min(90, Math.max(1, Math.trunc(Number(u.searchParams.get("days") ?? 7)) || 7));
+    const lim = Math.min(50, Math.max(1, Math.trunc(Number(u.searchParams.get("limit") ?? 5)) || 5));
+    const since = now() - days * 86400e3;
+    const rows = [...sources.values()].filter((s) => srcActive(s) && Date.parse(s.created) >= since).sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : a.id < b.id ? -1 : 1));
+    const nClaims = [...claims.values()].filter((c) => claimShared(c) && Date.parse(c.created) >= since).length;
+    return { status: 200, body: { days, sources_total: rows.length, claims_total: nClaims, sources: rows.slice(0, lim).map((s) => ({ id: s.id, title: s.title, url: s.url ?? null, content_type: s.content_type ?? "web_article", created_at: s.created })) } };
+  }
+  // GET /library/waiting-claims?limit= (repo/library.ts waitingClaims): a shared claim backed by exactly ONE distinct active source (states or
+  // corroborates), not contradicted (a contradicts edge from a source filed after the claim), newest first, with the exact total
+  function waitingRoute(u) {
+    const lim = Math.min(50, Math.max(1, Math.trunc(Number(u.searchParams.get("limit") ?? 5)) || 5));
+    const rows = [...claims.values()].filter((c) => {
+      if (!claimShared(c)) return false;
+      const backing = new Set(edges.filter((e) => e.claim === c.id && (e.edge === "states" || e.edge === "corroborates") && sources.has(e.source) && srcActive(sources.get(e.source))).map((e) => e.source));
+      if (backing.size !== 1) return false;
+      return !edges.some((e) => e.claim === c.id && e.edge === "contradicts" && sources.has(e.source) && Date.parse(sources.get(e.source).created) > Date.parse(c.created));
+    }).sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : a.id < b.id ? -1 : 1));
+    return { status: 200, body: { total: rows.length, claims: rows.slice(0, lim).map((c) => ({ id: c.id, text: c.text, created_at: c.created })) } };
+  }
+  const dayOfMs = (t) => new Date(t).toISOString().slice(0, 10);
+  const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s ?? "") && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+  // GET /library/joined-days?from=&to= (repo/library.ts joinedDays): per UTC day the active shared sources and claims that joined; 400s as the route
+  function joinedDaysRoute(u) {
+    const from = u.searchParams.get("from"), to = u.searchParams.get("to");
+    if (!isDay(from) || !isDay(to)) return err(400, "from and to must be days as YYYY-MM-DD");
+    if (from > to) return err(400, "from must not be after to");
+    if ((Date.parse(to) - Date.parse(from)) / 86400e3 >= 400) return err(400, "at most 400 days");
+    const by = new Map();
+    const bump = (created, k) => { const d = dayOfMs(Date.parse(created)); if (d < from || d > to) return; const x = by.get(d) ?? { day: d, sources: 0, claims: 0 }; x[k]++; by.set(d, x); };
+    for (const s of sources.values()) if (srcActive(s)) bump(s.created, "sources");
+    for (const c of claims.values()) if (claimShared(c)) bump(c.created, "claims");
+    const days = [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+    return { status: 200, body: { from, to, sources_total: days.reduce((n, d) => n + d.sources, 0), claims_total: days.reduce((n, d) => n + d.claims, 0), days } };
+  }
+  // GET /library/joined?ids= (repo/library.ts joinedOf): an active shared source or claim is answered; EVERY other id is absent (and a malformed one is dropped)
+  function joinedRoute(u) {
+    const raw = String(u.searchParams.get("ids") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (raw.length > 200) return err(400, "at most 200 ids");
+    const ids = [...new Set(raw.filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)).map((x) => x.toLowerCase()))];
+    const items = [];
+    for (const id of ids) {
+      const s = sources.get(id), c = claims.get(id);
+      if (s && srcActive(s)) items.push({ id, kind: "source", joined_at: s.created });
+      else if (c && claimShared(c)) items.push({ id, kind: "claim", joined_at: c.created });
+    }
+    items.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { status: 200, body: { items } };
+  }
+
   // GET /contract/claims?source_id=&limit= (repo/knowledge.ts claims; the selector and the withheld hidden title as there)
   function claimsRoute(who, u) {
     const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
@@ -571,6 +626,10 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     }
     if (p === "/workbench/contract/claims") return claimsRoute(who, u);
     if (p === "/workbench/contract/library/topics") return topicsRoute(u);
+    if (p === "/workbench/contract/library/recent") return recentRoute(u);
+    if (p === "/workbench/contract/library/waiting-claims") return waitingRoute(u);
+    if (p === "/workbench/contract/library/joined-days") return joinedDaysRoute(u);
+    if (p === "/workbench/contract/library/joined") return joinedRoute(u);
     if (p === "/workbench/documents/citations") {
       const sid = (u.searchParams.get("source_id") ?? "").toLowerCase();
       const out = [];
@@ -610,6 +669,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     rename(id, title) { const s = sources.get(id); if (s) s.title = title; },
     pendingRows() { return pending.map((r) => ({ ...r })); },
     // rwr-lib-discover test controls (not routes): replace the wiki pages / add claim edges
+    // rwr-lib-discover-fid: set when a source or claim joined the library (its created_at), and read the number of joined reads served
+    setJoined(id, at) { const x = sources.get(id) ?? claims.get(id); if (x) x.created = at; },
     setStepSeed(seed) { stepSeed = String(seed); },
     // every source leaf page has its source row, as on the real database (a leaf with no row would read as not active)
     plantPages(list) {

@@ -19,7 +19,11 @@ import {
   WORLD_H, WORLD_W, bubbles, connectionsOf, edgeWord, fit, isActive, memberLayout, panBy, zoomAt,
   type Bubble, type ClaimRow, type Hood, type Placed, type PNode, type Vp,
 } from "./discover-model";
-import { readClaimsOf, readHood, readLibrary, readPagesNear, readTopicsOf, sourceIdOf, whyFailed, type Library, type Topic, type TopicPage } from "./discover-data";
+import {
+  JOINED, readClaimsOf, readHood, readJoined, readLibrary, readPagesNear, readRecentWeek, readTopicsOf, readWaiting, sourceIdOf, whyFailed,
+  type Library, type RecentWeek, type Topic, type TopicPage, type Waiting,
+} from "./discover-data";
+import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
 import "./discover.css";
 
 type Ref =
@@ -42,16 +46,18 @@ export function labelOf(n: { cls: string; id: string; title: string; lifecycle: 
   return chipLabel({ kind: "source", id }, lifecycleState(n.lifecycle));
 }
 
-export function Discover(props: { subject: string | null; whoAnswered: boolean }) {
+export type DiscoverProps = { subject: string | null; whoAnswered: boolean; range?: Range | null; onHidden?: (n: number) => void };
+export function Discover(props: DiscoverProps) {
   if (!props.subject) {
     return props.whoAnswered
       ? <p className="card meta" data-testid="dv-nobody">Could not tell who you are, so nothing is shown.</p>
       : <p className="card meta" role="status" data-testid="dv-waiting">Checking who you are...</p>;
   }
-  return <DiscoverFor key={props.subject} />;
+  return <DiscoverFor key={props.subject} range={props.range ?? null} onHidden={props.onHidden} />;
 }
 
-function DiscoverFor() {
+function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: number) => void }) {
+  const filters = filtersOf(window.location.search); // read each render: removing the chip (a link to /library) clears it
   const [lib, setLib] = useState<Load<Library>>({ s: "loading" });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -114,6 +120,12 @@ function DiscoverFor() {
     <section className="discover" aria-labelledby="h-discover" data-testid="discover">
       <h2 id="h-discover">Discover</h2>
       <p className="meta">The shared library as a map of topics. A bigger bubble holds more material. Click one to step inside.</p>
+      {(filters.added || filters.backing) && (
+        <div className="dv-filters" data-testid="dv-filters">
+          {filters.added && <AddedWeek />}
+          {filters.backing && <BackedByOne />}
+        </div>
+      )}
       {lib.s === "loading" && <p className="meta" role="status" data-testid="dv-loading">Reading the library.</p>}
       {lib.s === "failed" && (
         <p className="err" role="alert" data-testid="dv-error">
@@ -137,6 +149,7 @@ function DiscoverFor() {
             {trail.length > 0 && <button type="button" data-testid="dv-back" onClick={() => back(trail.length - 1)}>Step back</button>}
           </nav>
 
+          {cur.level === "map" && range && <p className="note" role="status" data-testid="dv-range-note">The time filter works inside a neighbourhood. The bubbles count everything the library holds.</p>}
           {cur.level === "map" && (
             <Canvas key="map" vp={vp} live={live} setView={setView} level="map" label={`Map of ${layout.shown.length} neighbourhoods`}>
               <BubbleLayer shown={layout.shown} onPick={(h) => go({ level: "hood", hood: h.key })} />
@@ -145,7 +158,7 @@ function DiscoverFor() {
           {cur.level === "map" && <HoodList hoods={hoods} onPick={(h) => go({ level: "hood", hood: h.key })} />}
 
           {cur.level === "hood" && hoodOf(cur.hood) && (
-            <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} vp={vp} live={live} setView={setView}
+            <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} range={range} onHidden={onHidden} vp={vp} live={live} setView={setView}
               onLoaded={(placed) => { if (pendingFit.current) { pendingFit.current = false; setView(fitMembers(placed)); } }}
               onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })} />
           )}
@@ -253,7 +266,7 @@ function HoodList({ hoods, onPick }: { hoods: Hood[]; onPick: (h: Hood) => void 
 
 // ── inside a neighbourhood ──
 const SHOW_FIRST = 60;
-function HoodView(p: { hood: Hood; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onLoaded: (placed: Placed[]) => void }) {
+function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) => void; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onLoaded: (placed: Placed[]) => void }) {
   const [all, setAll] = useState(false);
   const [got, setGot] = useState<Load<{ members: PNode[]; truncated: boolean }>>(() => { const c = p.cache.get(p.hood.key); return c ? { s: "ready", v: c } : { s: "loading" }; });
   const [tick, setTick] = useState(0);
@@ -272,23 +285,43 @@ function HoodView(p: { hood: Hood; cache: Map<string, { members: PNode[]; trunca
     return () => { liveF = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.hood.key, tick]);
-  const members = got.s === "ready" ? got.v.members : [];
+  const everyone = got.s === "ready" ? got.v.members : [];
+  // the time filter (rwr-lib-discover-fid): a SOURCE page is dated by the library's join date and drawn only when that day is in the range; a
+  // topic page is structure, not an item that joined, and stays. Until the dates arrive a source is not drawn; if they cannot be read the
+  // filter cannot be applied, and the page says so (it never shows a half-filtered list as if it were filtered).
+  const dates = useJoinedDates(everyone, p.range !== null && got.s === "ready");
+  const members = useMemo(() => (p.range === null || dates.s === "failed"
+    ? everyone
+    : everyone.filter((m) => {
+      if (m.cls !== "source") return true;
+      if (dates.s !== "ready") return false;
+      const iso = dates.v.get((sourceIdOf(m.id) ?? m.id).toLowerCase());
+      return iso !== undefined && inRange(dayOfInstant(iso), p.range);
+    })), [everyone, p.range, dates]);
+  const hiddenN = p.range !== null && dates.s === "ready" ? everyone.length - members.length : 0;
+  const { onHidden } = p;
+  useEffect(() => { onHidden?.(hiddenN); return () => onHidden?.(0); }, [hiddenN, onHidden]);
   const placed = useMemo(() => memberLayout(members), [members]);
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
   const pick = useCallback((id: string) => { const n = byId.get(id); if (n) p.onPick(n); }, [byId, p.onPick]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = all ? members : members.slice(0, SHOW_FIRST);
-  const shownSources = members.filter((m) => m.cls === "source" && isActive(m)).length;
-  const shownOff = members.filter((m) => m.cls === "source" && !isActive(m)).length;
+  const shownSources = everyone.filter((m) => m.cls === "source" && isActive(m)).length;
+  const shownOff = everyone.filter((m) => m.cls === "source" && !isActive(m)).length;
   const capped = got.s === "ready" && (shownSources < p.hood.material || shownOff < p.hood.notActive);
   return (
     <div className="dv-hood" data-testid="dv-hood" data-key={p.hood.key}>
       <h3 className="dv-h">{p.hood.title}</h3>
       <p className="meta" data-testid="dv-hood-count">{p.hood.material.toLocaleString("en-US")} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose (shown by their state)` : ""}.</p>
       {got.s === "loading" && <p className="meta" role="status" data-testid="dv-hood-wait">Reading what is in it.</p>}
+      {p.range !== null && dates.s === "loading" && <p className="meta" role="status" data-testid="dv-dates-wait">Reading when these joined.</p>}
+      {p.range !== null && dates.s === "failed" && (
+        <p className="err" role="alert" data-testid="dv-dates-error">When these joined could not be read just now, so the time filter is not applied here.{" "}
+          <button type="button" onClick={dates.retry} data-testid="dv-dates-retry">Try again</button></p>
+      )}
       {got.s === "failed" && (
         <p className="err" role="alert" data-testid="dv-hood-error">What is in it could not be read just now. <button type="button" onClick={() => setTick((n) => n + 1)} data-testid="dv-hood-retry">Try again</button></p>
       )}
-      {capped && (
+      {capped && p.range === null && (
         <p className="note" role="status" data-testid="dv-hood-cap">Showing {shownSources.toLocaleString("en-US")} of {p.hood.material.toLocaleString("en-US")} sources{p.hood.notActive ? ` and ${shownOff.toLocaleString("en-US")} of ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose` : ""}: the library gives at most 200 pages next to a page, and which 200 is not ordered.</p>
       )}
       {got.s === "ready" && (
@@ -306,12 +339,114 @@ function HoodView(p: { hood: Hood; cache: Map<string, { members: PNode[]; trunca
               </li>
             ))}
           </ul>
+          {p.range !== null && dates.s === "ready" && members.filter((m) => m.cls === "source").length === 0 && <p className="meta" data-testid="dv-range-none">Nothing in this neighbourhood joined in that range.</p>}
           {!all && members.length > SHOW_FIRST && (
             <button type="button" data-testid="dv-show-all" onClick={() => setAll(true)}>Show all {members.length} pages</button>
           )}
         </>
       )}
     </div>
+  );
+}
+
+// What a Home link asks for (rwr-home-fid): `?added=week` (the sources first added in the last 7 days) and `?backing=one-source` (the claims backed
+// by exactly one active source). Any other value asks for nothing.
+export const filtersOf = (search: string) => {
+  const q = new URLSearchParams(search);
+  return { added: q.get("added") === "week", backing: q.get("backing") === "one-source" };
+};
+
+type Dates = { s: "loading" } | { s: "failed"; retry: () => void } | { s: "ready"; v: Map<string, string> };
+// The join dates of a neighbourhood's source pages, read in batches of 200 (the route's limit), one batch after the other. Each write, and
+// each next batch, is checked against the person (stateEpoch) and against this neighbourhood still being on screen: a read that finishes
+// after the person changed is dropped.
+function useJoinedDates(members: PNode[], enabled: boolean): Dates {
+  const ids = useMemo(() => members.filter((m) => m.cls === "source").map((m) => (sourceIdOf(m.id) ?? "").toLowerCase()).filter(Boolean), [members]);
+  const [got, setGot] = useState<Dates>({ s: "loading" });
+  const [tick, setTick] = useState(0);
+  const retry = useCallback(() => setTick((n) => n + 1), []);
+  useEffect(() => {
+    if (!enabled) return;
+    let liveF = true;
+    const epoch = stateEpoch();
+    const still = () => liveF && epoch === stateEpoch();
+    setGot({ s: "loading" });
+    (async () => {
+      const all = new Map<string, string>();
+      for (let i = 0; i < ids.length; i += JOINED.batch) {
+        if (!still()) return;
+        const part = await readJoined(ids.slice(i, i + JOINED.batch));
+        if (!still()) return;
+        for (const [k, v] of part) all.set(k, v);
+      }
+      if (still()) setGot({ s: "ready", v: all });
+    })().catch(() => { if (still()) setGot({ s: "failed", retry }); });
+    return () => { liveF = false; };
+  }, [ids, enabled, tick, retry]);
+  return got.s === "failed" ? { s: "failed", retry } : got;
+}
+
+type FLoad<T> = { s: "loading" } | { s: "failed" } | { s: "ready"; v: T };
+function useFilterRead<T>(read: () => Promise<T>): [FLoad<T>, () => void] {
+  const [got, setGot] = useState<FLoad<T>>({ s: "loading" });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let liveF = true;
+    const epoch = stateEpoch();
+    setGot({ s: "loading" });
+    read().then((v) => { if (liveF && epoch === stateEpoch()) setGot({ s: "ready", v }); }, () => { if (liveF && epoch === stateEpoch()) setGot({ s: "failed" }); });
+    return () => { liveF = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick]);
+  return [got, () => setTick((n) => n + 1)];
+}
+const FilterChip = ({ label, id }: { label: string; id: string }) => (
+  <span className="chip dv-chip" data-testid={id}>{label} <Link to="/library" className="dv-chip-x" aria-label={`Show all: remove "${label}"`} data-testid={`${id}-remove`}>x</Link></span>
+);
+
+function AddedWeek() {
+  const [got, retry] = useFilterRead<RecentWeek>(readRecentWeek);
+  return (
+    <section className="card dv-filter" aria-label="Joined in the last 7 days" data-testid="dv-filter-added">
+      <FilterChip label="Joined in the last 7 days" id="dv-chip-added" />
+      {got.s === "loading" && <p className="meta" role="status">Reading what is new.</p>}
+      {got.s === "failed" && <p className="err" role="alert" data-testid="dv-filter-added-error">What is new could not be read just now. <button type="button" onClick={retry} data-testid="dv-filter-added-retry">Try again</button></p>}
+      {got.s === "ready" && (
+        <>
+          <p className="meta" data-testid="dv-added-count">{got.v.sourcesTotal.toLocaleString("en-US")} {got.v.sourcesTotal === 1 ? "source" : "sources"} and {got.v.claimsTotal.toLocaleString("en-US")} {got.v.claimsTotal === 1 ? "claim" : "claims"} joined in the last 7 days.</p>
+          {got.v.sources.length === 0 && <p className="empty" data-testid="dv-added-none">No source joined in the last 7 days.</p>}
+          <ul className="dv-list" data-testid="dv-added-list">
+            {got.v.sources.map((s) => (
+              <li key={s.id} className="dv-row"><Link to={itemUrl("source", s.id)} data-testid="dv-added-row"><span className="dv-text">{s.title.trim() || `Source ${s.id.slice(0, 8)}`}</span></Link></li>
+            ))}
+          </ul>
+          {got.v.sourcesTotal > got.v.sources.length && <p className="note" data-testid="dv-added-cap">Showing the newest {got.v.sources.length} of {got.v.sourcesTotal.toLocaleString("en-US")} sources.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function BackedByOne() {
+  const [got, retry] = useFilterRead<Waiting>(readWaiting);
+  return (
+    <section className="card dv-filter" aria-label="Backed by one source" data-testid="dv-filter-backing">
+      <FilterChip label="Backed by one source" id="dv-chip-backing" />
+      {got.s === "loading" && <p className="meta" role="status">Reading the claims.</p>}
+      {got.s === "failed" && <p className="err" role="alert" data-testid="dv-filter-backing-error">The claims could not be read just now. <button type="button" onClick={retry} data-testid="dv-filter-backing-retry">Try again</button></p>}
+      {got.s === "ready" && (
+        <>
+          <p className="meta" data-testid="dv-backing-count">{got.v.total.toLocaleString("en-US")} {got.v.total === 1 ? "claim is" : "claims are"} backed by exactly one source and not contradicted.</p>
+          {got.v.claims.length === 0 && <p className="empty" data-testid="dv-backing-none">No claim is waiting for a second source.</p>}
+          <ul className="dv-list" data-testid="dv-backing-list">
+            {got.v.claims.map((c) => (
+              <li key={c.id} className="dv-row"><Link to={itemUrl("claim", c.id)} data-testid="dv-backing-row"><span className="dv-text">{c.text.trim() || "A claim"}</span></Link></li>
+            ))}
+          </ul>
+          {got.v.total > got.v.claims.length && <p className="note" data-testid="dv-backing-cap">Showing the newest {got.v.claims.length} of {got.v.total.toLocaleString("en-US")} claims.</p>}
+        </>
+      )}
+    </section>
   );
 }
 

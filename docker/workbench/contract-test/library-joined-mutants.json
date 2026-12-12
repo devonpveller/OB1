@@ -1,0 +1,82 @@
+[
+  {
+    "name": "J1 joined: the shared-claim filter is dropped from the id read (a private-report claim is dated)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "`SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${CLAIM_SHARED}`",
+        "replace": "`SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[])`"
+      }
+    ]
+  },
+  {
+    "name": "J2 joined: the lifecycle filter is dropped from the id read (a hidden source is dated)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "`SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`",
+        "replace": "`SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[])`"
+      }
+    ]
+  },
+  {
+    "name": "J3 joined: a malformed id is not dropped but passed to the database (the answer is an error, not the missing-id answer)",
+    "edits": [
+      {
+        "file": "contracts/routes/library.ts",
+        "find": "raw.filter((x: string) => UUID_RX.test(x))",
+        "replace": "raw"
+      }
+    ]
+  },
+  {
+    "name": "J4 joined: the id list has no limit",
+    "edits": [
+      {
+        "file": "contracts/routes/library.ts",
+        "find": "if (raw.length > MAX_JOINED_IDS) throw new BadRequest(`at most ${MAX_JOINED_IDS} ids`);",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "J5 joined-days: the private-claim filter is dropped from the per-day claim count",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${CLAIM_SHARED}",
+        "replace": "WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND c.status = 'active'"
+      }
+    ]
+  },
+  {
+    "name": "J6 joined-days: the source lifecycle filter is dropped (a hidden source is counted)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${SRC_ACTIVE}",
+        "replace": "WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date"
+      }
+    ]
+  },
+  {
+    "name": "J7 joined-days: days are the server's local days, not UTC days",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "to_char((s.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n\n         FROM public.sources s",
+        "replace": "to_char((s.created_at AT TIME ZONE 'America/Los_Angeles')::date, 'YYYY-MM-DD') AS day, count(*) AS n\n         FROM public.sources s"
+      }
+    ]
+  },
+  {
+    "name": "J8 joined-days: the range has no 400-day cap",
+    "edits": [
+      {
+        "file": "contracts/routes/library.ts",
+        "find": "if ((b - a) / 86_400_000 >= MAX_JOINED_DAYS) throw new BadRequest(`at most ${MAX_JOINED_DAYS} days`);",
+        "replace": ""
+      }
+    ]
+  }
+]

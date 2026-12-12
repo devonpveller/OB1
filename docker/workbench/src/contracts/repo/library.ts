@@ -101,3 +101,59 @@ export async function topics(db: Db, limit: number) {
     topics: rows.map((r) => ({ slug: r.slug, title: r.title || r.slug.split("/").pop() || r.slug, page_class: r.page_class, sources: Number(r.sources), not_active: Number(r.not_active) })),
   };
 }
+
+// rwr-lib-discover-fid: WHEN THINGS JOINED the shared library, for the Library time strip and the Discover map.
+// "Joined" is `created_at` of the row: public.sources.created_at and public.claims.created_at are NOT NULL DEFAULT now()
+// (init-sources.sql, init-claims.sql), set once when the row is first filed and never rewritten by a revision or an edit - the same
+// moment `recentSources` calls "first added" and Home's "New in the library" counts. No column is added.
+// Shared knowledge only, the same answer for every caller (no identity is read): public.sources holds no per-user rows (a private
+// inlet source lives in inlet_private_sources, a held one in held_sources), and a claim drawn from a person's private idea report
+// is left out for EVERYONE, its owner included (claimNotPrivate), so no shared count or date ever carries a private item. A hidden,
+// cut-loose or erased source and the claims of a hidden synthesis are left out as in waitingClaims. Days are UTC days.
+const SRC_ACTIVE = `public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`;
+const CLAIM_SHARED = `c.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
+        AND ${claimNotPrivate("c")}`;
+
+// per UTC day, how many active sources and claims joined; `from` and `to` are 'YYYY-MM-DD' (validated by the route), both inclusive
+export async function joinedDays(db: Db, from: string, to: string) {
+  const [src, cl] = await Promise.all([
+    db.query<{ day: string; n: number | bigint }>(
+      `SELECT to_char((s.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
+         FROM public.sources s
+        WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${SRC_ACTIVE}
+        GROUP BY 1`,
+      [from, to],
+    ),
+    db.query<{ day: string; n: number | bigint }>(
+      `SELECT to_char((c.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
+         FROM public.claims c
+        WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${CLAIM_SHARED}
+        GROUP BY 1`,
+      [from, to],
+    ),
+  ]);
+  const by = new Map<string, { day: string; sources: number; claims: number }>();
+  for (const r of src) by.set(r.day, { day: r.day, sources: Number(r.n), claims: 0 });
+  for (const r of cl) { const x = by.get(r.day) ?? { day: r.day, sources: 0, claims: 0 }; x.claims = Number(r.n); by.set(r.day, x); }
+  const days = [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  return { from, to, sources_total: days.reduce((n, d) => n + d.sources, 0), claims_total: days.reduce((n, d) => n + d.claims, 0), days };
+}
+
+// the join moment of each id the caller names that is an ACTIVE shared source or an ACTIVE shared claim. An id that is anything else
+// (missing, hidden, cut loose, erased, a private claim, somebody's private or held source, not an id at all) is simply not in the
+// answer: nothing says why, so no answer tells a missing id from one that is not the caller's to see. `ids` are already lower-case uuids.
+export async function joinedOf(db: Db, ids: string[]) {
+  if (!ids.length) return { items: [] as { id: string; kind: "source" | "claim"; joined_at: string }[] };
+  const [src, cl] = await Promise.all([
+    db.query<{ id: string; created_at: string }>(
+      `SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`, [ids]),
+    db.query<{ id: string; created_at: string }>(
+      `SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${CLAIM_SHARED}`, [ids]),
+  ]);
+  const items = [
+    ...src.map((r) => ({ id: r.id, kind: "source", joined_at: r.created_at })),
+    ...cl.map((r) => ({ id: r.id, kind: "claim", joined_at: r.created_at })),
+  ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { items };
+}

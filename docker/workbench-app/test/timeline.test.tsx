@@ -180,8 +180,8 @@ describe("one strip, above the lists of every tab, and what its time means on ea
       expect(screen.queryByTestId("timeline"), path).toBeNull();
     }
   });
-  it("Discover and For my document wire in later: the strip says it has no dates for them and draws no bars that mean something", async () => {
-    await boot("/library");
+  it("For my document wires in later: the strip says it has no dates for it and draws no bars that mean something (Discover is wired: rwr-lib-discover-fid, test/discover-fid.test.tsx)", async () => {
+    await boot("/library/for-document");
     expect(screen.getByTestId("tl-none").textContent).toMatch(/does not report when things joined yet/);
     expect(screen.getByTestId("tl-count").textContent).toBe("No dates here yet");
     expect(cols().every((c) => c.getAttribute("data-n") === "0")).toBe(true);

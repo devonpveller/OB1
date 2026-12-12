@@ -45,6 +45,8 @@ http.createServer((req, res) => {
     if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; failTopics = false; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
+    m = /^\/__joined\/([^/]+)\/(\d+)$/.exec(p); // rwr-lib-discover-fid: the source/claim joined N days ago (09:00 UTC)
+    if (m) { lib.setJoined(m[1], new Date(Math.floor(Date.now() / 86400e3) * 86400e3 - Number(m[2]) * 86400e3 + 9 * 3600e3).toISOString()); return json({ ok: true }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
     if (m) { if (m[2] === "erased") lib.erase(m[1]); else lib.setLifecycle(m[1], m[2]); return json({ ok: true }); }
     if (p === "/__pages800") {

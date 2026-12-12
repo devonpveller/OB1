@@ -24,7 +24,7 @@ import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type Close
 import { PrivateTab } from "./PrivateTab";
 import { TimeStrip } from "../../components/timeline/TimeStrip";
 import { useRememberedSpan } from "../../lib/timeline-span";
-import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
+import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, useJoinedFeed, type FeedView } from "../../lib/timeline-feeds";
 import { axisOf, dayOfInstant, inRange, todayNum, type Range } from "../../lib/timeline";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
@@ -47,8 +47,8 @@ const TABS: { id: TabId; path: string; label: string; phase: number; will: strin
   { id: "private", path: "/library/private", label: "Only me", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them." },
 ];
 
-// What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover and For my document wire
-// to the strip as they land (their join dates are another item's read): until then the strip says it has no dates for them.
+// What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover is wired (rwr-lib-discover-fid: the
+// library's join dates); For my document wires to the strip as it lands: until then the strip says it has no dates for it.
 const TIME_MEANING: Record<TabId, { meaning: string; verb: string }> = {
   discover: { meaning: "When it joined", verb: "Joined" },
   fordoc: { meaning: "When it joined", verb: "Joined" },
@@ -177,12 +177,15 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const showStrip = !openItem && item !== "bad" && tab.id !== "private";
   const stripAxis = axisOf(spanStore.remembered.span, todayNum());
   const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights");
+  const joinedFeed = useJoinedFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "discover");
+  const [discoverHidden, setDiscoverHidden] = useState(0); // what Discover's own list hides under the range (it knows what it draws)
   const feed: FeedView = useMemo(() => (
     tab.id === "saved" ? (savedDates ? feedOfInstants(savedDates, ITEMS) : loadingFeed())
       : tab.id === "insights" ? insightsFeed
+        : tab.id === "discover" ? joinedFeed
         : noFeed(`${tab.label} does not report when things joined yet, so there is nothing to draw. It will use this strip when it does.`)
-  ), [tab.id, tab.label, savedDates, insightsFeed]);
-  const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : 0;
+  ), [tab.id, tab.label, savedDates, insightsFeed, joinedFeed]);
+  const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : tab.id === "discover" && range ? discoverHidden : 0;
 
   const lockedCount = recent.filter((r) => r.locked).length;
   const unlockedCount = recent.length - lockedCount;
@@ -439,7 +442,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
           })()}
         </section>
       )}
-      {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} />}
+      {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} range={range} onHidden={setDiscoverHidden} />}
       {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} range={range} onDates={setSavedDates} />}
       {!openItem && item !== "bad" && tab.id === "private" && (subject
         ? <PrivateTab key={subject} />

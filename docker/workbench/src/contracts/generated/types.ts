@@ -1081,6 +1081,30 @@ export type Jobs = {
   jobs: Array<Job>;
 };
 
+export type Joined = {
+  items: Array<JoinedItem>;
+};
+
+export type JoinedDay = {
+  day: string;
+  sources: number;
+  claims: number;
+};
+
+export type JoinedDays = {
+  from: string;
+  to: string;
+  sources_total: number;
+  claims_total: number;
+  days: Array<JoinedDay>;
+};
+
+export type JoinedItem = {
+  id: string;
+  kind: string;
+  joined_at: string;
+};
+
 export type LeadTrailEntry = {
   id: string;
   origin: string;

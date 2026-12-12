@@ -54,3 +54,33 @@ export const LX = {
     sources: [{ id: FX.sourceActive, title: "Active fixture source", url: "https://example.org/active", content_type: "web_article", created_at: FX.at }],
   },
 };
+
+// rwr-lib-discover-fid: when things joined the shared library (created_at of the source / claim row; UTC days)
+export const JoinedDay = z.object({
+  day: z.string().openapi({ example: "2026-12-01", description: "a UTC day, YYYY-MM-DD" }),
+  sources: z.number().int().openapi({ description: "active shared sources that joined that day" }),
+  claims: z.number().int().openapi({ description: "active shared claims that joined that day" }),
+}).openapi("JoinedDay");
+
+export const JoinedDays = z.object({
+  from: z.string(),
+  to: z.string(),
+  sources_total: z.number().int(),
+  claims_total: z.number().int(),
+  days: z.array(JoinedDay).openapi({ description: "oldest first; a day with nothing is absent" }),
+}).openapi("JoinedDays");
+
+export const JoinedItem = z.object({
+  id: uuid(FX.sourceActive),
+  kind: z.string().openapi({ example: "source", description: "what the id is: a source or a claim (a plain word, not a registry value)" }),
+  joined_at: Iso,
+}).openapi("JoinedItem");
+
+export const Joined = z.object({
+  items: z.array(JoinedItem).openapi({ description: "one per id that is an active shared source or claim; any other id is absent, never explained" }),
+}).openapi("Joined");
+
+export const LXJ = {
+  days: { from: "2026-01-01", to: "2026-12-31", sources_total: 1, claims_total: 1, days: [{ day: "2026-01-01", sources: 1, claims: 1 }] },
+  joined: { items: [{ id: FX.sourceActive, kind: "source", joined_at: FX.at }] },
+};
