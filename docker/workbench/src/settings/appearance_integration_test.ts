@@ -152,7 +152,7 @@ t("A5: the database refuses the same whoever writes: a bad value inserted direct
   assert((await direct("ui.saved_themes", Array.from({ length: 11 }, (_, i) => theme("n" + i)))) !== "", "a direct insert of eleven themes is refused");
   // plant (as the superuser, outside the guard) a value no list offers any more: the routes still answer 200 with it
   const planted = `ap-old-${rnd()}`;
-  await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_guard`);
+  await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_guard`); await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_0_limits`); // slot 811's words-for-limits trigger judges the same values
   try {
     await sql(`INSERT INTO public.user_settings (owner_sub, key, value, version, updated_by) VALUES ($1, 'ui.theme', '"sepia"'::jsonb, 1, 'test'), ($1, 'ui.accent', '12'::jsonb, 1, 'test'), ($1, 'ui.saved_themes', '[{"name":"Old","theme":"dark","accent":"magenta","density":"compact","text_size":"18"}, "junk"]'::jsonb, 1, 'test')`, [planted]);
     const r = await call("GET", S, undefined, { "X-Test-Sub": planted });
@@ -160,7 +160,7 @@ t("A5: the database refuses the same whoever writes: a bad value inserted direct
     assertEquals(row(r.json.settings, "ui.theme").value, "sepia");
   } finally {
     await sql(`DELETE FROM public.user_settings WHERE owner_sub = $1`, [planted]);
-    await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`);
+    await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`); await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_0_limits`);
   }
 });
 

@@ -179,7 +179,7 @@ t("I4: a value failing the registry's validation is refused (400) and nothing is
     ["refinery.dormancy_days", 400, "between 0 and 365 days"],
     ["refinery.dormancy_days", 2.5, "whole number"],
     ["refinery.dormancy_days", "7", "a number"],
-    ["refinery.resurface_max_dist", 2, "at most 1"],
+    ["refinery.resurface_max_dist", 2, "between 0.05 and 1"],
     ["refinery.brainstorm", "yes", "true or false"],
     ["digest.window_hours", 169, "between 1 and 168 hours"],
     // podcast.team is retired (rwr-set-labels-api, slot 811); the same string rules are proven on podcast.default_format (a string with a ref)

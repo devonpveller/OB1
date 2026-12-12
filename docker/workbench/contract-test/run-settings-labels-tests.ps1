@@ -36,7 +36,9 @@ param(
   [switch]$Red,
   [switch]$Quick,
   [switch]$Prebuilt,
-  [switch]$KeepImages
+  [switch]$KeepImages,
+  # dev iteration only: bind-mount the working tree's src over the test image's, so a changed test file runs without a rebuild (the evidence says so)
+  [switch]$MountSrc
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -194,7 +196,7 @@ try {
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
     & tar -xf $tar -C $tree
     Remove-Item -Force $tar
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg 'WORKBENCH_TEST_GATE=skipped' -t $wbTag (Join-Path $tree 'docker/workbench')   # a red-base image: the gate is skipped (stamped on the image), the green run ran it; Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
     $script:made.images += $wbTag
   } else {
@@ -208,7 +210,8 @@ try {
     if ($gate.Count) { Pass "the workbench build test gate: $($gate[$gate.Count - 1].Value)" }
   }
   if (-not $Prebuilt) {
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
+    $testGate = if ($Red) { @('--build-arg', 'WORKBENCH_TEST_GATE=skipped') } else { @() }   # red: the gate of the test image is skipped too (the green run ran it)
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" @testGate --target test -t $wbTestTag $wb; Save 'build-workbench-test.log' ($o -split "`n" | Select-Object -Last 20 | Out-String)
     Check ($script:rc -eq 0) "$wbTestTag (this tree's test stage) built"
     $script:made.images += $wbTestTag
   }
@@ -286,10 +289,10 @@ select x from (
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
   Write-Host '[5a] the settings labels integration test (L1-L9)'
-  $o = Lab-Docker 1200 @('run', '--rm', '--label', $label, '--network', $net,
+  $o = Lab-Docker 1200 (@('run', '--rm', '--label', $label, '--network', $net) + $(if ($MountSrc) { @('-v', "$(Join-Path $wb 'src'):/app/src:ro") } else { @() }) + @(
     '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/settings_labels_integration_test.ts')
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', 'src/settings/settings_labels_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save 'settings-labels-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^L\d+:|error:|Assertion|=> |^\s+[-+] ' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
@@ -301,12 +304,12 @@ select x from (
     # the suites that share the registry, over this same lab (the ones this item had to change, and their neighbours): settings store (I1-I7),
     # defaults and limits (D1-D8), tags and the registry catalog, appearance, UI state, notification preferences
     Write-Host '[5a2] the neighbouring settings suites over the same lab (store, defaults + limits, tags, appearance, ui state, notify prefs)'
-    $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net,
+    $o = Lab-Docker 2400 (@('run', '--rm', '--label', $label, '--network', $net) + $(if ($MountSrc) { @('-v', "$(Join-Path $wb 'src'):/app/src:ro") } else { @() }) + @(
       '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
       '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw", '-e', "IDEAS_TEST_APP_ROLE=ob_app_memory",
       $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--no-prompt',
       'src/settings/settings_integration_test.ts', 'src/settings/settings_defaults_integration_test.ts', 'src/settings/settings_tags_integration_test.ts',
-      'src/settings/appearance_integration_test.ts', 'src/settings/ui_state_integration_test.ts', 'src/settings/notify_prefs_integration_test.ts')
+      'src/settings/appearance_integration_test.ts', 'src/settings/ui_state_integration_test.ts', 'src/settings/notify_prefs_integration_test.ts'))
     $clean = ($o -replace '\[[0-9;]*m', '')
     Save 'settings-neighbours-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> |^\s+[-+] ' }) -join "`n")
     foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' }) { Write-Host "    $l" }

@@ -269,10 +269,12 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = public, pg_temp
 AS $$
-DECLARE why TEXT; gone BOOLEAN;
+DECLARE why TEXT; gone BOOLEAN; kt TEXT; ed BOOLEAN;
 BEGIN
-    SELECT retired INTO gone FROM public.settings_keys WHERE key = NEW.key;
+    SELECT retired, tier, editable INTO gone, kt, ed FROM public.settings_keys WHERE key = NEW.key;
     IF gone THEN RAISE EXCEPTION '% is not a setting any more', NEW.key USING ERRCODE = '42501'; END IF;
+    -- an unknown key, an admin key, a read-only key: slot 400's guard answers those (its own SQLSTATE), not this trigger
+    IF kt IS DISTINCT FROM 'user' OR NOT COALESCE(ed, false) THEN RETURN NEW; END IF;
     why := public.setting_limits_problem(NEW.key, NEW.value);
     IF why IS NOT NULL THEN RAISE EXCEPTION '%: %', NEW.key, why USING ERRCODE = '22023'; END IF;
     RETURN NEW;
