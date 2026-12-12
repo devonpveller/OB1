@@ -132,3 +132,86 @@ export async function newSinceScope(db: Db, owner: string, scope: { sourceIds: s
   const x = r[0];
   return { new_sources: x?.ns ?? 0, new_claims: scope.sourceIds.length ? (x?.nc ?? 0) : null, contested_claims: x?.cc ?? 0, merged_claims: x?.mc ?? 0, updated_sources: x?.us ?? 0 };
 }
+
+// ── rwr-ins-api-b (Library > Insights, second half). Same rule as newSinceScope above, for the reads that compare topics: EVERY row counted is one
+// the caller may see (claimVisibleTo(caller), not a hidden synthesis's; an edge only when the claim it comes from is visible too; a source only
+// when it is active). Counts, ids of shared active sources and nothing else leave these functions: no text, no other person's row.
+const scopeClaims = (src: string, clm: string, own: string) =>
+  `SELECT c.id, c.created_at, c.synthesis_id FROM public.claims c
+    WHERE (c.id = ANY(${clm}::uuid[]) OR c.synthesis_id = ANY(${src}::uuid[])
+           OR EXISTS (SELECT 1 FROM public.claim_sources g WHERE g.claim_id = c.id AND g.source_id = ANY(${src}::uuid[]) AND g.edge_type IN ('states', 'corroborates')))
+      AND ${claimVisibleTo("c", own)} AND ${notHiddenSynthesis("c")}`;
+export interface Scope { sourceIds: string[]; claimIds: string[] }
+
+// Edges that joined a source to a claim of the scope (states / corroborates) in [priorFrom, to): `cur` = made at or after curFrom. The source is
+// active and is not one of the scope's own. The pairs of topics that new sources connect are worked out from these (logic/insights_b.ts), with
+// the scope's whole visible claim set (`claims`).
+export async function newConnectingEdges(db: Db, owner: string, scope: Scope, curFrom: string, to: string, priorFrom: string) {
+  const [edges, claims] = await Promise.all([
+    db.query<{ source_id: string; claim_id: string; cur: boolean }>(
+      `WITH sc AS (${scopeClaims("$1", "$2", "$6")})
+       SELECT e.source_id::text AS source_id, e.claim_id::text AS claim_id, (e.created_at >= $3::timestamptz) AS cur
+         FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id JOIN public.sources s ON s.id = e.source_id
+        WHERE e.edge_type IN ('states', 'corroborates') AND e.created_at >= $5::timestamptz AND e.created_at < $4::timestamptz
+          AND ${ACTIVE("s")} AND e.source_id <> ALL($1::uuid[])
+          AND (e.parent_claim_id IS NULL OR ${claimIdVisibleTo("e.parent_claim_id", "$6")})
+        ORDER BY e.created_at DESC, e.id LIMIT 5000`,
+      [scope.sourceIds, scope.claimIds, curFrom, to, priorFrom, owner],
+    ),
+    // the footprint itself: every claim of the scope the caller may see (a pair is judged on the claims each topic has to itself)
+    db.query<{ id: string }>(`SELECT sc.id::text AS id FROM (${scopeClaims("$1", "$2", "$3")}) sc LIMIT 5000`, [scope.sourceIds, scope.claimIds, owner]),
+  ]);
+  return { edges: edges.map((r) => ({ source_id: r.source_id, claim_id: r.claim_id, cur: r.cur === true })), claims: claims.map((r) => r.id) };
+}
+
+export interface Shifted { overturned_claims: number; updated_sources: number; removed_sources: number; flagged_by_you: number; below_the_bar: number }
+// What moved under a scope since `since`, from what exists today (the stored currency states are rwr-shift-states-api's):
+//   overturned_claims  scope claims that gained a contradicting edge
+//   updated_sources    sources behind the scope that the library holds a newer version of (source_revisions)
+//   removed_sources    sources behind the scope that were suppressed or cut loose (hidden: the library says THAT, to everyone, not what they hold)
+//   flagged_by_you     the CALLER's own open flags on a source or claim of the scope
+//   below_the_bar      the CALLER's own open "below the bar" cleanup proposals on an active source of the scope
+// "Behind the scope" = its own sources and the sources on its visible claims' states / corroborates edges.
+export async function shiftedScope(db: Db, owner: string, scope: Scope, since: string): Promise<Shifted> {
+  const r = await db.query<{ oc: number; us: number; rm: number; fl: number; bb: number }>(
+    `WITH sc AS (${scopeClaims("$1", "$2", "$4")}),
+     bh AS (
+       SELECT unnest($1::uuid[]) AS id
+       UNION SELECT e.source_id FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id
+              WHERE e.edge_type IN ('states', 'corroborates') AND e.source_id IS NOT NULL
+                AND (e.parent_claim_id IS NULL OR ${claimIdVisibleTo("e.parent_claim_id", "$4")})
+     )
+     SELECT (SELECT count(DISTINCT e.claim_id) FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id
+              WHERE e.edge_type = 'contradicts' AND e.created_at > $3::timestamptz
+                AND (e.parent_claim_id IS NULL OR ${claimIdVisibleTo("e.parent_claim_id", "$4")})
+                AND (e.source_id IS NULL OR EXISTS (SELECT 1 FROM public.sources s WHERE s.id = e.source_id AND ${ACTIVE("s")})))::int AS oc,
+            (SELECT count(DISTINCT rv.source_id) FROM public.source_revisions rv JOIN public.sources s ON s.id = rv.source_id
+              WHERE rv.revision > 1 AND rv.edited_at > $3::timestamptz AND ${ACTIVE("s")} AND rv.source_id IN (SELECT id FROM bh))::int AS us,
+            (SELECT count(*) FROM public.sources s WHERE s.id IN (SELECT id FROM bh) AND NOT ${ACTIVE("s")}
+                AND (s.retraction_committed_at > $3::timestamptz OR s.unlinked_at > $3::timestamptz))::int AS rm,
+            (SELECT count(*) FROM public.user_flags f WHERE f.owner_sub = $4 AND f.state = 'open' AND f.created_at > $3::timestamptz
+                AND ((f.item_kind = 'source' AND f.item_id IN (SELECT id FROM bh)) OR (f.item_kind = 'claim' AND f.item_id IN (SELECT id FROM sc))))::int AS fl,
+            (SELECT count(*) FROM public.cleanup_suggestions q WHERE q.owner_sub = $4 AND q.kind = 'below_the_bar' AND q.state = 'open' AND q.first_seen_at > $3::timestamptz
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements(q.subjects) sj
+                             WHERE sj ->> 'kind' = 'source' AND (sj ->> 'id') IN (SELECT s.id::text FROM public.sources s WHERE s.id IN (SELECT id FROM bh) AND ${ACTIVE("s")})))::int AS bb`,
+    [scope.sourceIds, scope.claimIds, since, owner],
+  );
+  const x = r[0];
+  return { overturned_claims: x?.oc ?? 0, updated_sources: x?.us ?? 0, removed_sources: x?.rm ?? 0, flagged_by_you: x?.fl ?? 0, below_the_bar: x?.bb ?? 0 };
+}
+
+// Active sources that ground a claim of the scope but are not the scope's own and are not in `exclude` (what the caller already has): the
+// sources NEXT TO one interest, with how many of its claims each also grounds. Shared library only; no event of anyone's is read here.
+export async function adjacentSources(db: Db, owner: string, scope: Scope, exclude: string[], limit: number) {
+  const r = await db.query<{ source_id: string; shared: number }>(
+    `WITH sc AS (${scopeClaims("$1", "$2", "$3")})
+     SELECT e.source_id::text AS source_id, count(DISTINCT e.claim_id)::int AS shared
+       FROM public.claim_sources e JOIN sc ON sc.id = e.claim_id JOIN public.sources s ON s.id = e.source_id
+      WHERE e.edge_type IN ('states', 'corroborates') AND ${ACTIVE("s")}
+        AND e.source_id <> ALL($1::uuid[]) AND e.source_id <> ALL($4::uuid[])
+        AND (e.parent_claim_id IS NULL OR ${claimIdVisibleTo("e.parent_claim_id", "$3")})
+      GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $5`,
+    [scope.sourceIds, scope.claimIds, owner, exclude, limit],
+  );
+  return r.map((x) => ({ source_id: x.source_id, shared: Number(x.shared) }));
+}

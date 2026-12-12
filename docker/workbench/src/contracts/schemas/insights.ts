@@ -82,6 +82,67 @@ export const LibraryNumbers = z.object({
   }).openapi({ description: "shared totals, the same for every person" }),
 }).openapi("LibraryNumbers");
 
+// -- rwr-ins-api-b: edges warming up, what shifted, inlets vs interests, next to your interests --------------------------------------
+const SRC = "8d2f0b7e-0000-4000-8000-000000000003";
+const IDEA = "3f2a6c1e-0000-4000-8000-000000000001";
+const Side = z.object({
+  topic: topic(`doc:${IDEA}`), kind: z.string().openapi({ description: "what the reference points at: source, claim, doc or run (an idea has no library footprint yet)" }),
+  rank: z.number().int().openapi({ description: "its place in the caller's interests" }),
+});
+export const WarmPair = z.object({
+  a: Side, b: Side,
+  new_sources: z.number().int().openapi({ description: "sources that joined both topics in the window: each has a new edge onto a claim of each, and not the same claim" }),
+  prior_sources: z.number().int().openapi({ description: "the same count in the equal window right before" }),
+  opened_by_you: z.number().int().openapi({ description: "how many of the connecting sources the caller opened in the window (their own events only)" }),
+  saved_by_you: z.number().int().openapi({ description: "how many of them the caller saved (their own saved items only)" }),
+  source_ids: z.array(z.string()).openapi({ description: "the first connecting sources, ids of active shared sources (no title: the caller opens them)" }),
+}).openapi("WarmPair");
+export const Warming = z.object({
+  ...Head, days: z.number().int().openapi({ description: "the window, in days" }), pairs: z.array(WarmPair),
+}).openapi("Warming");
+
+export const ShiftedTopic = z.object({
+  rank: z.number().int(), topic: topic(`doc:${IDEA}`), kind: z.string(),
+  overturned_claims: z.number().int().openapi({ description: "claims of the topic that gained a contradicting source in the window" }),
+  updated_sources: z.number().int().openapi({ description: "sources behind the topic that the library holds a newer version of" }),
+  removed_sources: z.number().int().openapi({ description: "sources behind the topic that were suppressed or cut loose" }),
+  flagged_by_you: z.number().int().openapi({ description: "the caller's own open flags on a source or claim of the topic" }),
+  below_the_bar: z.number().int().openapi({ description: "the caller's own open 'below the bar' cleanup proposals on a source of the topic" }),
+  total: z.number().int(),
+}).openapi("ShiftedTopic");
+export const Shifted = z.object({
+  ...Head, days: z.number().int(), since: z.string().nullable().openapi({ description: "the start of the window; null while paused or off" }),
+  shift_states: z.object({ available: z.boolean(), reason: z.string().nullable() }).openapi({ description: "the stored currency states (Superseded, Contradicted, Debunked, May be dated) are rwr-shift-states-api's; until they exist available is false and the counts above come from removals, versions, contradictions, flags and cleanup proposals" }),
+  unmapped: z.number().int().openapi({ description: "how many of the caller's top interests have no library footprint (an idea, a scope, or something they cannot open)" }),
+  total: z.number().int().openapi({ description: "how many topics shifted, before the limit" }), topics: z.array(ShiftedTopic),
+}).openapi("Shifted");
+
+export const InletReading = z.object({
+  kind: z.string().openapi({ example: "vault", description: "the caller's own connection: gmail or vault" }), connected_at: z.string(),
+  items: z.number().int().nullable().openapi({ description: "items this inlet brought in during the window; null = not countable (see reason)" }),
+  opened: z.number().int().nullable().openapi({ description: "how many of those the caller opened in the window (their own events); null = not countable" }),
+  rarely_opened: z.boolean().nullable().openapi({ description: "true when there were items and none was opened" }),
+  reason: z.string().nullable().openapi({ example: "not_countable", description: "why items and opened are null" }),
+}).openapi("InletReading");
+export const InterestFeed = z.object({
+  rank: z.number().int(), topic: topic(`doc:${IDEA}`), kind: z.string(),
+  fed_by: z.array(z.string()).nullable().openapi({ description: "the caller's inlets that feed it; [] = none; null = no link is recorded for this kind (see reason)" }),
+  reason: z.string().nullable().openapi({ example: "no_inlet_link" }),
+}).openapi("InterestFeed");
+export const InletsVsInterests = z.object({
+  ...Head, weeks: z.number().int(), inlets: z.array(InletReading), interests: z.array(InterestFeed),
+  without_inlet: z.number().int().openapi({ description: "top interests whose kind records a link and that no inlet of the caller's feeds" }),
+}).openapi("InletsVsInterests");
+
+export const NextTo = z.object({
+  topic: topic(`source:${SRC}`), place: Place,
+  interests: z.array(topic(`doc:${IDEA}`)).openapi({ description: "which of the caller's top interests it sits next to" }),
+  shared_claims: z.number().int().openapi({ description: "how many of those interests' claims it also grounds" }),
+}).openapi("NextTo");
+export const AdjacentTopics = z.object({
+  ...Head, considered: z.number().int().openapi({ description: "how many of the caller's top interests had a library footprint to look next to" }), suggestions: z.array(NextTo),
+}).openapi("AdjacentTopics");
+
 const trend = { direction: "up", prior_points: 4 };
 export const INX = {
   interests: {
@@ -101,4 +162,21 @@ export const INX = {
   },
   days: { state: "on", learning: true, range: { from: "2026-12-03", to: "2026-12-09" }, days: [{ day: "2026-12-08", points: 5.5, events: 6 }] },
   library: { mine: { documents: 3, ideas: 2, runs: 5, reading_unread: 4, favourites: 3 }, shared: { sources: 120, claims: 640, claims_on_one_source: 18 } },
+  warming: {
+    state: "on", learning: true, days: 7,
+    pairs: [{ a: { topic: `doc:${IDEA}`, kind: "doc", rank: 1 }, b: { topic: `source:${SRC}`, kind: "source", rank: 3 }, new_sources: 5, prior_sources: 1, opened_by_you: 2, saved_by_you: 1, source_ids: [SRC] }],
+  },
+  shifted: {
+    state: "on", learning: true, days: 30, since: "2026-11-11T00:00:00.000Z", shift_states: { available: false, reason: "not_built" }, unmapped: 1, total: 1,
+    topics: [{ rank: 1, topic: `doc:${IDEA}`, kind: "doc", overturned_claims: 3, updated_sources: 1, removed_sources: 0, flagged_by_you: 0, below_the_bar: 0, total: 4 }],
+  },
+  inlets: {
+    state: "on", learning: true, weeks: 8,
+    inlets: [{ kind: "vault", connected_at: "2026-10-01T09:00:00.000Z", items: 12, opened: 0, rarely_opened: true, reason: null }, { kind: "gmail", connected_at: "2026-10-01T09:00:00.000Z", items: null, opened: null, rarely_opened: null, reason: "not_countable" }],
+    interests: [{ rank: 1, topic: `doc:${IDEA}`, kind: "doc", fed_by: ["vault"], reason: null }, { rank: 2, topic: `source:${SRC}`, kind: "source", fed_by: null, reason: "no_inlet_link" }], without_inlet: 0,
+  },
+  adjacent: {
+    state: "on", learning: true, considered: 3,
+    suggestions: [{ topic: `source:${SRC}`, place: { kind: "source", id: SRC }, interests: [`doc:${IDEA}`], shared_claims: 2 }],
+  },
 };
