@@ -22,7 +22,7 @@ import type { Db } from "../db.ts";
 import { kindDefs } from "../logic/dependence.ts";
 import { fullCounts, tallyCounts } from "../logic/cleanup.ts";
 import {
-  checkStep, GRACE_DAYS, type LinkCheck, NEAR_DUP_DISTANCE, normaliseUrl, pairKey, previewText, groupDuplicates, type DupItem,
+  checkStep, DEAD_LINK_FAILS, GRACE_DAYS, type LinkCheck, NEAR_DUP_DISTANCE, normaliseUrl, pairKey, previewText, groupDuplicates, type DupItem,
 } from "../logic/suggestions.ts";
 import type { AdmissionScorer } from "../logic/reopen.ts";
 import type { GateFetch } from "../../fetch-gate/client.ts";
@@ -50,6 +50,7 @@ export const SCAN_LIMITS = {
   linkConcurrency: 4,
   rescores: 10,         // scorer calls per scan
   topics: 2000,
+  nearDupDistance: NEAR_DUP_DISTANCE, // NEAR_DUP_DISTANCE (env) replaces it; the bad-value rule is limitsFromEnv
 };
 export type ScanLimits = typeof SCAN_LIMITS;
 
@@ -283,7 +284,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
                             WHERE c2.id <> a.id AND c2.embedding IS NOT NULL AND ${CLAIM_LIVE("c2")} AND ${claimVisibleTo("c2", "$2")}
                             ORDER BY c2.embedding <=> a.embedding LIMIT 3) n
       WHERE (a.embedding <=> n.embedding) < $3 AND ${NO_CONTRADICTION("a.id", "n.id")}`,
-    [lim.claims, claimOwner, NEAR_DUP_DISTANCE],
+    [lim.claims, claimOwner, lim.nearDupDistance],
   );
   for (const p of stored) if (p.shared > 0) seen.set(pairKey(p.a_id, p.b_id), p);
   // claims with no stored vector: embedded IN MEMORY with the workbench's own key (never stored, never the shared fallback key)
@@ -309,7 +310,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
                     WHERE c2.id <> $1::uuid AND c2.embedding IS NOT NULL AND ${CLAIM_LIVE("c2")} AND ${claimVisibleTo("c2", "$3")}
                     ORDER BY c2.embedding <=> $2::vector LIMIT 3) n
             WHERE (n.embedding <=> $2::vector) < $4 AND ${NO_CONTRADICTION("$1::uuid", "n.id")}`,
-          [c.id, toVector(v), claimOwner, NEAR_DUP_DISTANCE],
+          [c.id, toVector(v), claimOwner, lim.nearDupDistance],
         );
         for (const p of ns) if (p.shared > 0) seen.set(pairKey(p.a_id, p.b_id), p);
       }
@@ -338,7 +339,7 @@ async function nearDuplicateClaims(deps: ScanDeps, _who: Caller, claimOwner: str
       has_private: first.is_private || second.is_private,
       preview: { text: previewText(first.text, 200), claims: [first, second].map((c) => ({ id: c.id, text: previewText(c.text, 200) })) },
       dependence: defs,
-      evidence: { distance: Math.round(p.dist * 1e6) / 1e6, threshold: NEAR_DUP_DISTANCE, shared_sources: p.shared },
+      evidence: { distance: Math.round(p.dist * 1e6) / 1e6, threshold: lim.nearDupDistance, shared_sources: p.shared },
     });
   }
   // the neighbour search is bounded (newest claims), so absence is not proof: a pair drops out only when one of its claims is gone or hidden, on read (liveSql)
@@ -430,7 +431,7 @@ async function deadLinks(deps: ScanDeps, who: Caller, claimOwner: string | null,
       kind: "dead_link", key: DEAD(id), state: step.state, subjects: [{ kind: "source", id }], has_private: false,
       preview: { text: previewText(s.title || s.url, 160), title: previewText(s.title ?? "", 160), url: previewText(s.url, 300) },
       dependence: await dependenceOf(deps, counts.get(id) ?? {}),
-      evidence: { checks: step.checks, failed: step.checks.length, needed: 3 },
+      evidence: { checks: step.checks, failed: step.checks.length, needed: DEAD_LINK_FAILS },
     });
   };
   for (let i = 0; i < todo.length && !stop; i += lim.linkConcurrency) await Promise.all(todo.slice(i, i + lim.linkConcurrency).map(one));

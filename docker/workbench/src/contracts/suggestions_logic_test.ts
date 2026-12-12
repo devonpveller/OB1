@@ -113,3 +113,36 @@ Deno.test("S8 the proposed values are tight ones (the operator confirms them): a
   assert(NEAR_DUP_DISTANCE > 0 && NEAR_DUP_DISTANCE <= 0.2, String(NEAR_DUP_DISTANCE));
   assert(GRACE_DAYS >= 1);
 });
+
+// rwr-cleanup-scan-r2: NEAR_DUP_DISTANCE is a setting (default 0.08), validated; a bad value keeps the default and logs one fixed line that never carries the value
+import { NEAR_DUP_MAX, parseNearDup } from "./logic/suggestions.ts";
+Deno.test("S9 parseNearDup: a plain decimal in (0, NEAR_DUP_MAX] and nothing else", () => {
+  for (const [raw, want] of [["0.08", 0.08], ["0.3", 0.3], [".1", 0.1], [" 0.25 ", 0.25], ["0.5", 0.5], ["0.000001", 0.000001]] as [string, number][]) assertEquals(parseNearDup(raw), want, raw);
+  for (const bad of ["", " ", "abc", "0", "0.0", "-0.1", "NaN", "Infinity", "1e-1", "0.08x", "+0.1", "0.51", "1", "2", "99", "100", "0.1.2", "0,1", "0x1", "0.1234567"]) assertEquals(parseNearDup(bad), undefined, JSON.stringify(bad));
+  assertEquals(NEAR_DUP_MAX, 0.5);
+});
+Deno.test("S10 limitsFromEnv reads NEAR_DUP_DISTANCE: unset, empty and blank are the default and silent; a bad value is the default and one fixed line without the value", () => {
+  const e = (o: Record<string, string>) => (k: string) => o[k];
+  const lines: string[] = [];
+  const log = (l: string) => lines.push(l);
+  for (const quiet of [undefined, "", "   "]) assertEquals(limitsFromEnv(e(quiet === undefined ? {} : { NEAR_DUP_DISTANCE: quiet }), log), {});
+  assertEquals(lines, [], "an unset, empty or blank variable logs nothing");
+  assertEquals(limitsFromEnv(e({ NEAR_DUP_DISTANCE: "0.3" }), log), { nearDupDistance: 0.3 });
+  assertEquals(lines, []);
+  const fixed = new Set<string>();
+  for (const bad of ["abc", "0", "-0.1", "NaN", "1e-1", "0.08x", "0.9", "+0.1"]) {
+    lines.length = 0;
+    assertEquals(limitsFromEnv(e({ NEAR_DUP_DISTANCE: bad }), log), {}, bad);
+    assertEquals(lines.length, 1, bad);
+    assert(lines[0].includes("NEAR_DUP_DISTANCE") && lines[0].includes("0.08"), lines[0]);
+    fixed.add(lines[0]);
+  }
+  assertEquals(fixed.size, 1, "the same fixed line whatever the rejected value was: it never carries the value");
+  for (const secret of ["hunter2", "0.987654"]) {
+    lines.length = 0;
+    limitsFromEnv(e({ NEAR_DUP_DISTANCE: secret }), log);
+    assert(lines.length === 1 && !lines[0].includes(secret));
+  }
+  assertEquals(limitsFromEnv(e({ NEAR_DUP_DISTANCE: "abc" })), {}, "no logger given: nothing thrown");
+  assertEquals(limitsFromEnv(e({ NEAR_DUP_DISTANCE: "0.2", WORKBENCH_CLEANUP_SCAN_LINK_CHECKS: "40" })), { linkChecks: 40, nearDupDistance: 0.2 });
+});
