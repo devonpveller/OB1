@@ -63,6 +63,8 @@ http.createServer((req, res) => {
     if (m && PEOPLE[m[1]]) { ins.setLibrary(m[1], body); return json({ ok: true }); }
     if (p === "/__ins-ideas") { ideas[body.person].push({ id: body.id, title: body.title }); return json({ ok: true }); }
     if (p === "/__ins-calls") return json(ins.calls());
+    m = /^\/__ins-untracked\/(\w+)$/.exec(p);
+    if (m && PEOPLE[m[1]]) return json(ins.untracked(m[1]));
     if (p === "/__nokey") { lib.setNoSpanKey(!!body.off); return json({ ok: true }); }
     if (p === "/__fail") { failing = body.what ?? null; return json({ ok: true }); }
     m = /^\/__account\/(\w+)$/.exec(p);
@@ -76,7 +78,7 @@ http.createServer((req, res) => {
     if (m) { lib.rename(m[1], String(body.title ?? "")); return json({ ok: true }); }
     m = /^\/__plant\/(\w+)\/(.+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { lib.plantAccount(m[1], decodeURIComponent(m[2]), body.value); return json({ ok: true }); }
-    log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
+    log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, body: req.method === "DELETE" ? { raw: raw.slice(0, 80), ct: req.headers["content-type"], te: req.headers["transfer-encoding"] } : undefined });
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });

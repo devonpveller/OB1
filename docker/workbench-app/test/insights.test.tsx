@@ -260,6 +260,19 @@ describe("two identities", () => {
   });
 });
 
+describe("the strip and the buttons", () => {
+  it("Switch on in the tab makes the strip read its days again (it no longer says tracking is off); a button's accessible name starts with its visible text", async () => {
+    start(); plantAlice(); ins.setState("alice", "off", false);
+    window.history.pushState({}, "", "/library/insights");
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("ins-switch-on"));
+    await screen.findByTestId("ins-heat");
+    await waitFor(() => expect(screen.getByTestId("timeline").getAttribute("data-feed")).toBe("ready"));
+    expect(document.body.textContent).not.toMatch(/Attention tracking is off, so there is nothing to draw/);
+    for (const b of screen.getAllByTestId("ins-dont-track")) expect(b.getAttribute("aria-label")!.startsWith(b.textContent!)).toBe(true);
+  });
+});
+
 describe("page hygiene", () => {
   it("no select or datalist; nothing private in the title or the browser's storage; the controls sit above the lists", async () => {
     start(); plantAlice();

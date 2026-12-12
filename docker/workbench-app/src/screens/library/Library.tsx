@@ -176,7 +176,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
 
   const showStrip = !openItem && item !== "bad" && tab.id !== "private";
   const stripAxis = axisOf(spanStore.remembered.span, todayNum());
-  const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights");
+  const [insNonce, setInsNonce] = useState(0); // the Insights tab changed the switch or a don't-track topic: the strip reads its days again
+  const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights", insNonce);
   const feed: FeedView = useMemo(() => (
     tab.id === "saved" ? (savedDates ? feedOfInstants(savedDates, ITEMS) : loadingFeed())
       : tab.id === "insights" ? insightsFeed
@@ -446,7 +447,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         : whoAnswered
           ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
           : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>)}
-      {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} />}
+      {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} />}
       {!openItem && item !== "bad" && tab.id !== "private" && tab.id !== "saved" && tab.id !== "insights" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>

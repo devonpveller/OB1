@@ -199,6 +199,12 @@ export function proxyWorkbench(req, res, cfg) {
       /^\d+$/.test(String(req.headers["content-length"] ?? "")) && declared > 0) {
     headers["content-length"] = String(declared);
   }
+  // rwr-ins-ui-a: node frames a DELETE request with neither a length nor chunking (it assumes none has a body), so a DELETE's body
+  // (contract/attention/untracked carries its topic in the body) was written after the headers and read as no body at all. A plain
+  // declared length is passed for DELETE, exactly as for a piece above, so the body is framed.
+  if (String(req.method).toUpperCase() === "DELETE" && req.headers["transfer-encoding"] === undefined && /^\d+$/.test(String(req.headers["content-length"] ?? "")) && declared > 0) {
+    headers["content-length"] = String(declared);
+  }
   const lib = target.protocol === "https:" ? https : http;
   const up = lib.request(target, { method: req.method, headers, timeout: 600_000 }, (r) => {
     const out = {};

@@ -148,8 +148,8 @@ await click(`document.querySelectorAll('[data-testid=ins-dont-track]')[1]`); awa
 ok((await count(T2("ins-untracked"))) === 1 && (await count("[data-testid=ins-cell][data-null=true]")) === 8, "Don't track: the topic is in the don't-track list and its cells are hatched");
 ok(/not tracked: nothing new is recorded/.test(await ev("document.body.innerText")), "its row says it is not tracked");
 await shot("insights-untracked");
-await click(T("ins-track-again")); await sleep(800);
-ok((await count("[data-testid=ins-cell][data-null=true]")) === 0, "Track again restores it");
+const tgClicked = await click(T("ins-track-again")); await sleep(1200);
+ok(tgClicked && (await count("[data-testid=ins-cell][data-null=true]")) === 0 && (await count(T2("ins-untracked"))) === 0, "Track again (a DELETE with a JSON body, through the door) restores it");
 await click(T("ins-pause")); await sleep(800);
 ok(/paused/.test(await text(T2("ins-off"))) && (await count(T2("ins-row"))) === 0 && !/ALPHA-IDEA|Workstation/.test(await ev("document.body.innerText")), "Pause: the tab says paused and shows no stale learning");
 await shot("insights-paused");

@@ -21,9 +21,9 @@ const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library"
 type Slot<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "failed"; lines: string[] };
 const loading = { state: "loading" } as const;
 
-export function Insights({ subject, range }: { subject: string | null; range: Range | null }) {
+export function Insights({ subject, range, onChanged }: { subject: string | null; range: Range | null; onChanged?: () => void }) {
   if (subject === null) return <p className="card meta" role="status" data-testid="ins-waiting">Checking who you are...</p>;
-  return <InsightsFor key={subject} range={range} />;
+  return <InsightsFor key={subject} range={range} onChanged={onChanged} />;
 }
 
 function useSlot<T>(read: () => Promise<T>, deps: unknown[], enabled = true): [Slot<T>, () => Promise<void>] {
@@ -53,7 +53,7 @@ function Failed({ which, lines, onRetry, id }: { which: Which; lines: string[]; 
   return <FailureCard testid={id} what={words("That change was not saved.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
 }
 
-function InsightsFor({ range }: { range: Range | null }) {
+function InsightsFor({ range, onChanged }: { range: Range | null; onChanged?: () => void }) {
   const [version, setVersion] = useState(0); // bumps after a switch or a don't-track change: everything is read again
   const [tracked, retryTracked] = useSlot<TrackedView>(readTracked, [version]);
   const [notice] = useSlot<Notice>(() => readNotice().then((s) => s.notice), [version]);
@@ -75,7 +75,7 @@ function InsightsFor({ range }: { range: Range | null }) {
   const change = async (run: () => Promise<unknown>, said: string) => {
     if (busy) return;
     setBusy(true); setNote(null); setFail(null);
-    try { await run(); setNote(said); setVersion((n) => n + 1); } catch (e) { setFail(failureLines(e)); }
+    try { await run(); setNote(said); setVersion((n) => n + 1); onChanged?.(); } catch (e) { setFail(failureLines(e)); }
     setBusy(false);
   };
   const name = useMemo(() => (t: string) => nameOf(t), [nameTick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -237,7 +237,7 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
                   <span className={"pill " + (i.tracked ? tr.tone : "")} data-testid="ins-trend">{i.tracked ? tr.text : "not tracked"}</span>
                   <div className="ins-btns">
                     {href && <Link to={href} className="btn sm" data-testid="ins-open">Open topic</Link>}
-                    <button type="button" disabled={busy} data-testid="ins-dont-track" aria-label={`${i.tracked ? "Don't track" : "Track again"}: ${label}`}
+                    <button type="button" disabled={busy} data-testid="ins-dont-track" aria-label={`${i.tracked ? "Don't track this" : "Track again"}: ${label}`}
                       title={i.tracked ? "Stop counting this topic and leave it out of suggestions" : "Start counting this topic again"}
                       onClick={() => void change(() => (i.tracked ? dontTrack(i.topic) : trackAgain(i.topic)), i.tracked ? `Not tracking ${label}.` : `${label} is tracked again.`)}>{i.tracked ? "Don't track this" : "Track again"}</button>
                   </div>
