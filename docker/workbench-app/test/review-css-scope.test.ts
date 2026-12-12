@@ -28,13 +28,16 @@ describe("review.css is scoped to the Review screen", () => {
   it("the shipped stylesheet has no way out of .rev", () => expect(violations(css)).toEqual([]));
   it("every inner flex row wraps and text never outgrows its card (no sideways scroll inside main at 400 px)", () => {
     const rules = strip(css).split("}");
-    for (const sel of [".rev .rev-head", ".rev .rev-line", ".rev .rev-acts", ".rev .rev-picks", ".rev .rev-h"]) {
+    for (const sel of [".rev .rev-head", ".rev .rev-line", ".rev .rev-acts", ".rev .rev-picks", ".rev .rev-h", ".rev .rev-bar-row", ".rev .rev-seg"]) {
       const rule = rules.find((r) => r.trim().startsWith(sel + " {")) ?? "";
       expect(rule, sel).toMatch(/flex-wrap:\s*wrap/);
     }
     expect(css).toMatch(/\.rev \.rev-diff \{[^}]*overflow-wrap: anywhere/);
     expect(css).toMatch(/\.rev \.rev-diff \{[^}]*overflow-x: hidden/);
     expect(css).toMatch(/\.rev \.rev-title \{[^}]*overflow-wrap: anywhere/);
+  });
+  it("on a phone the page scrolls (main does not), so the sticky Merge bar stays in view", () => {
+    expect(readFileSync("src/styles.css", "utf8")).toMatch(/@media \(max-width: 520px\)[\s\S]*\.main:has\(> \[data-sticky-bar\]\) \{ overflow: visible; \}/);
   });
   describe("mutants: each of these added to the stylesheet is caught", () => {
     const base = ".rev .ok { color: red; }\n";

@@ -10,7 +10,8 @@ param(
   [string]$Tag = "wt-rwr-doc-review",
   [string]$Owner = $Tag,  # the harness owner label on everything the lab creates (a tester passes their own id)
   [int]$TimeoutSec = 600,
-  [ValidateRange(95,99)][int]$Octet = 95   # the lab is 10.250.<Octet>.0/24: pick a free one in 95-99 (docker network ls first)
+  [ValidateRange(95,99)][int]$Octet = 95,   # the lab is 10.250.<Octet>.0/24: pick a free one in 95-99 (docker network ls first)
+  [string]$ShotDir = ""                     # optional: a folder that receives screenshots of the change view (review-default.png, ...)
 )
 $ErrorActionPreference = "Stop"
 if ($Image -notmatch ':wt-') { throw "refusing: the image must be a :wt-<id> test tag, got $Image" }
@@ -28,7 +29,9 @@ try {
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-app" --network $net --ip 10.250.${Octet}.10 -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e WIKI_VIEWER_ALLOWED_HOSTS=10.250.${Octet}.10 $Image | Out-Null
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-chrome" --network $net --ip 10.250.${Octet}.30 chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
-  docker run --rm --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey `
+  $shots = @()
+  if ($ShotDir) { New-Item -ItemType Directory -Force $ShotDir | Out-Null; $shots = @("-e", "SHOTS=1", "-v", "$((Resolve-Path $ShotDir).Path):/shots") }
+  docker run --rm --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey @shots `
     -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/review.e2e.mjs
   $code = $LASTEXITCODE
 } finally {
