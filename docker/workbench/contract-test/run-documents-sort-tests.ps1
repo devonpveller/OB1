@@ -18,7 +18,8 @@ param(
   [string]$Evidence = '',
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$InitOverride = '',   # a mutant of slot 813 itself: staged as 813-init-documents-sort.sql instead of the tree's
-  [string]$RevertOverride = ''  # a mutant of revert-documents-sort.sql: run instead of the tree's
+  [string]$RevertOverride = '',  # a mutant of revert-documents-sort.sql: run instead of the tree's
+  [switch]$SimulateEngine500     # a test of the lab itself: the Docker engine answers the Nth pg_dump exec with the 500 it sometimes gives under load (see Dk)
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -36,7 +37,7 @@ $pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]
 if (-not $Evidence) { $Evidence = Join-Path $env:TEMP "$P-evidence" }
 $stage = Join-Path $env:TEMP "$P-initdb"; $stage0 = Join-Path $env:TEMP "$P-initdb0"
 $script:fail = 0
-$script:containers = @(); $script:netMade = $false
+$script:containers = @(); $script:netMade = $false; $script:dumpCalls = 0
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
@@ -53,7 +54,19 @@ function Refuse([string[]]$a) {
   return ''
 }
 function Dk { $a = [string[]]$args; $why = Refuse $a; if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:fail++; $script:rc = 2; return "REFUSED" }
-  $o = & docker @a 2>&1 | Out-String; $script:rc = $LASTEXITCODE; return ($o -replace "`r", '').TrimEnd() }
+  # The Docker engine sometimes answers an exec with "request returned 500 Internal Server Error" under load (seen with three labs at once):
+  # the API call failed before anything ran, and docker.exe's own error text lands in the output. Retry it, a few times, and say so.
+  for ($try = 1; $try -le 4; $try++) {
+    if ($SimulateEngine500 -and $a[0] -eq 'exec' -and ($a -join ' ') -match 'pg_dump' -and ++$script:dumpCalls -eq 5) {
+      $script:rc = 1; $o = 'docker.exe : request returned 500 Internal Server Error for API route and version http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.55/containers/x/exec, check if the server supports the requested API version'
+    } else {
+      $o = & docker @a 2>&1 | Out-String; $script:rc = $LASTEXITCODE
+    }
+    if ($script:rc -ne 0 -and $o -match 'request returned 500 Internal Server Error' -and $try -lt 4) { Write-Host "  (engine 500 on docker $($a[0]); retry $try)"; Start-Sleep -Seconds 3; continue }
+    break
+  }
+  return ($o -replace "`r", '').TrimEnd()
+}
 $shim = @(@('run', '-p', '1:1', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', 'n'), @('run', 'x:local'), @('compose', 'up'))
 Check (@($shim | Where-Object { Refuse $_ }).Count -eq $shim.Count) 'the lab shim refuses every forbidden shape'
 function Psql([string]$c, [string]$sql) { Dk exec $c psql -U postgres -d openbrain -X -tA -v ON_ERROR_STOP=1 -c $sql }
@@ -66,6 +79,29 @@ function Start-Db([string]$name, [string]$dir, [string[]]$alias) {
   $errs = @(((Dk logs $name) -split "`n") | Where-Object { $_ -match 'ERROR:' })
   Check ($errs.Count -eq 0) "$name : initdb ran, no ERROR ($($errs.Count))"
   return $true
+}
+# Same-or-explain: a dump comparison that, when the two differ, KEEPS both dumps under -Evidence and prints a unified-style diff of the first differing lines
+$null = New-Item -ItemType Directory -Force $Evidence
+# A schema dump taken through docker exec: it is a dump only if the command succeeded AND pg_dump's own last line is there. Anything else (an engine
+# error, a cut stream) is NOT a schema and must never be compared as one: it is a failure of the lab, said as such.
+function Get-Dump([string]$c, [string]$cmd) {
+  for ($i = 1; $i -le 3; $i++) {
+    $o = Dk exec $c sh -c $cmd
+    if ($script:rc -eq 0 -and $o -match 'PostgreSQL database dump complete') { return $o }
+    Write-Host "  (dump of $c unusable, rc=$($script:rc), $($o.Length) chars; retry $i)"; Start-Sleep -Seconds 3
+  }
+  return $null
+}
+function Same-Dump([string]$label, [string]$a, [string]$b, [string]$msg) {
+  if ($null -eq $a -or $null -eq $b) { Fail "$msg (a schema dump could not be taken: the lab, not the schema)"; return }
+  if ($a -eq $b) { Pass $msg; return }
+  Fail $msg
+  $fa = Join-Path $Evidence "dump-$label-expected.sql"; $fb = Join-Path $Evidence "dump-$label-actual.sql"
+  [System.IO.File]::WriteAllText($fa, $a); [System.IO.File]::WriteAllText($fb, $b)
+  Write-Host "    dumps kept: $fa ($($a.Length) chars), $fb ($($b.Length) chars)"
+  $la = $a -split "`n"; $lb = $b -split "`n"
+  $d = @(Compare-Object $la $lb | Select-Object -First 20)
+  foreach ($x in $d) { Write-Host ("    {0} {1}" -f $(if ($x.SideIndicator -eq '<=') { '-' } else { '+' }), $x.InputObject) }
 }
 try {
   Write-Host "== rwr-docs-fid DB lab  owner=$Id  net=$net  evidence=$Evidence"
@@ -134,25 +170,27 @@ try {
 
   Write-Host '[D] ROUND TRIP'
   $dump = 'pg_dump -U postgres -d openbrain --schema-only --no-owner --no-privileges -n public'
-  $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
+  $dumpF = { param($x) if ($null -eq $x) { return $null }; (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $rowsSql = "select coalesce(md5(string_agg(k::text, ',' order by key)), '-') || ' ' || count(*)::text from public.settings_keys k"
   $rowsOf = { param($c) (Dk exec $c psql -U postgres -d openbrain -tAc $rowsSql).Trim() }
   $left = { (Dk exec $db psql -U postgres -d openbrain -tAc "select (select count(*) from public.user_settings where key = 'ui.documents_sort') + (select count(*) from public.user_setting_tombstones where key = 'ui.documents_sort') + (select count(*) from public.settings_keys where key = 'ui.documents_sort')").Trim() }
-  $dPre = & $dumpF (Dk exec $db0 sh -c $dump); $rPre = & $rowsOf $db0
-  $dOrig = & $dumpF (Dk exec $db sh -c $dump); $rOrig = & $rowsOf $db
+  $dPre = & $dumpF (Get-Dump $db0 $dump); $rPre = & $rowsOf $db0
+  $dOrig = & $dumpF (Get-Dump $db $dump); $rOrig = & $rowsOf $db
   Check ($rOrig -ne $rPre) 'slot 813 changes the registry rows'
-  Check ($dOrig -eq $dPre) 'slot 813 changes no schema (no type, function or constraint)'
+  Same-Dump 'chain-vs-813' $dPre $dOrig 'slot 813 changes no schema (no type, function or constraint)'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-documents-sort.sql
-  Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c $dump)) -eq $dOrig) 'init twice: no error, rows and schema identical'
+  Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig) 'init twice: no error, rows identical'
+  Same-Dump 'init-twice' $dOrig (& $dumpF (Get-Dump $db $dump)) 'init twice: schema identical'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-documents-sort.sql
   Check ($script:rc -eq 0) 'revert-documents-sort.sql applied'
   Check ((& $left) -eq '0') 'the revert leaves no key, stored value or tombstone'
   Check ((& $rowsOf $db) -eq $rPre) 'forward then revert: the registry rows are byte-identical to the chain without 813'
-  Check ((& $dumpF (Dk exec $db sh -c $dump)) -eq $dPre) 'forward then revert: the schema dump is byte-identical to the chain without 813'
+  Same-Dump 'revert' $dPre (& $dumpF (Get-Dump $db $dump)) 'forward then revert: the schema dump is byte-identical to the chain without 813'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-documents-sort.sql
   Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre) 'revert twice: no error, nothing changes'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-documents-sort.sql
-  Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c $dump)) -eq $dOrig) 'init after the revert restores rows and schema exactly'
+  Check ((& $rowsOf $db) -eq $rOrig) 'init after the revert restores the rows exactly'
+  Same-Dump 'reinit' $dOrig (& $dumpF (Get-Dump $db $dump)) 'init after the revert restores the schema exactly'
   $rev = Get-Content -Raw $(if ($RevertOverride) { $RevertOverride } else { Join-Path $dockerDir 'revert-documents-sort.sql' })
   Check ($rev -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN|FUNCTION)' -and $rev -notmatch '(?i)DELETE FROM public\.(sources|claims|thoughts)') 'the revert drops no table, trigger, column or function and deletes nothing of the shared knowledge'
 } catch {

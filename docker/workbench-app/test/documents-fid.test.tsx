@@ -9,6 +9,7 @@ import { setFetcher } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { Documents } from "../src/screens/documents/Documents";
 import type { ScreenProps } from "../src/routes";
+import { SORT_WAIT } from "../src/screens/documents/Documents";
 import { moveProblem, sortRows, type DocRow } from "../src/screens/documents/docs-data";
 import { ApiError } from "../src/lib/api";
 import { isAppState } from "../src/screens/settings/settings-data";
@@ -21,9 +22,8 @@ let reqs: { method: string; url: string; body: any }[] = [];
 const settings = { alice: new Map<string, { value: unknown; version: number }>(), bob: new Map<string, { value: unknown; version: number }>() };
 let putStatus: number[] = []; // forced answers for the next sort PUTs (a 409 to prove the retry)
 
-function stub() {
-  reqs = [];
-  setFetcher(async (u, init) => {
+const stubFetch = async (u: string, init?: RequestInit): Promise<Response> => {
+  {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     reqs.push({ method, url: u, body });
@@ -54,8 +54,9 @@ function stub() {
     if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
     if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
     return j({ error: "not found" }, 404);
-  });
-}
+  }
+};
+function stub() { reqs = []; setFetcher(stubFetch); }
 const settle = async () => { await waitFor(() => expect(screen.queryAllByRole("status").filter((e) => /Loading|Checking/.test(e.textContent ?? "")).length).toBe(0)); };
 const openDocs = async () => {
   window.history.pushState({}, "", "/documents");
@@ -389,6 +390,70 @@ describe("the trash tab, the title, the undo line", () => {
     await openDocs();
     expect(screen.getByTestId("folders-hint").textContent).toBe("To file a document: drag a row onto a folder here, or tick rows and use Move to folder… above the list.");
     expect(screen.getByTestId("documents").textContent).toMatch(/Closing a document never loses it: it stays here\. Archive and Move to trash can both be undone\./);
+  });
+});
+
+describe("fix round 1", () => {
+  it("a sort read that hangs does not hold the list back: after SORT_WAIT.ms it shows in Edited order, and a late answer still applies", async () => {
+    const was = SORT_WAIT.ms; SORT_WAIT.ms = 400;
+    try {
+      const late: ((r: Response) => void)[] = [];
+      let armed = false; // the screen's own read of the sort (made right after it asks for the listing) hangs; the shell's reads do not
+      setFetcher(async (u, init) => {
+        if (u.startsWith("/workbench/contract/documents")) armed = true;
+        if (armed && u.split("?")[0] === "/workbench/settings" && (init?.method ?? "GET") === "GET") return new Promise<Response>((r) => { late.push(r); });
+        return stubFetch(u, init);
+      });
+      window.history.pushState({}, "", "/documents");
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId("docs-loading")).toBeTruthy());
+      expect(screen.queryAllByTestId("doc-row").length).toBe(0); // held back while the read is in flight
+      await waitFor(() => expect(titles()).toEqual(["ALPHA Upgrading the CPU", "ALPHA One gateway", "ALPHA Untitled draft"])); // Edited, after the (shortened) wait
+      await act(async () => { for (const r of late) r(new Response(JSON.stringify({ settings: [{ key: "ui.documents_sort", value: "title", version: 1 }] }), { status: 200 })); });
+      await waitFor(() => expect(titles()).toEqual(["ALPHA One gateway", "ALPHA Untitled draft", "ALPHA Upgrading the CPU"]));
+    } finally { SORT_WAIT.ms = was; }
+  });
+  it("the cancel button of the typed confirmation reads 'Keep them' (the canvas), the shared default stays 'Cancel'", async () => {
+    await openDocs();
+    await tab("trash");
+    fireEvent.click(within(row("ALPHA CPU duplicate")).getByTestId("act-delete"));
+    expect(screen.getByTestId("typed-cancel").textContent).toBe("Keep them");
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(screen.getByTestId("empty-trash"));
+    expect(screen.getByTestId("typed-cancel").textContent).toBe("Keep them");
+    const { TypedConfirm } = await import("../src/shell/TypedConfirm");
+    cleanup();
+    render(<TypedConfirm word="X" prompt="p" confirmLabel="Go" onConfirm={() => {}} onCancel={() => {}} />);
+    expect(screen.getByTestId("typed-cancel").textContent).toBe("Cancel");
+  });
+  it("a ticked path that left the list does not show ticked again when the path returns (Undo, or another browser)", async () => {
+    await openDocs();
+    tick("ALPHA One gateway");
+    const docs = fake.db().docs as Map<string, any>;
+    const d = docs.get("documents/k-a/Stack/gateway.md");
+    const again = async (name: string) => { // any action reads the list again
+      fireEvent.click(screen.getByTestId("new-folder")); fireEvent.change(screen.getByTestId("folder-name"), { target: { value: name } }); fireEvent.click(screen.getByTestId("folder-ok"));
+      await waitFor(() => expect(screen.getByTestId("docs-ok").textContent).toContain(`"${name}"`));
+      fireEvent.click(screen.getByTestId("folder-all"));
+    };
+    docs.delete("documents/k-a/Stack/gateway.md"); docs.set("documents/k-a/.archive/Stack/gateway.md", d); // archived elsewhere
+    await again("Aaa");
+    await waitFor(() => expect(titles()).not.toContain("ALPHA One gateway"));
+    docs.delete("documents/k-a/.archive/Stack/gateway.md"); docs.set("documents/k-a/Stack/gateway.md", d); // and back
+    await again("Bbb");
+    await waitFor(() => expect(titles()).toContain("ALPHA One gateway"));
+    expect(within(row("ALPHA One gateway")).getByTestId("tick").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByTestId("sel-line").textContent).toBe("Tick documents to file or archive them");
+  });
+  it("the chooser closes when the last tick is taken off and does not come back with the next tick", async () => {
+    await openDocs();
+    fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-move"));
+    expect(screen.getByTestId("move-chooser")).toBeTruthy();
+    tick("ALPHA One gateway"); // off
+    await waitFor(() => expect(screen.queryByTestId("move-chooser")).toBeNull());
+    tick("ALPHA One gateway"); // on again
+    expect(screen.queryByTestId("move-chooser")).toBeNull();
+    expect(screen.getByTestId("sel-line").textContent).toBe("1 selected");
   });
 });
 

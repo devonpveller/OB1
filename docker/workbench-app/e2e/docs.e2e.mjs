@@ -124,6 +124,7 @@ await go("/documents"); await tab("trash");
 await inRow("ALPHA CPU duplicate", "act-delete");
 const ask = JSON.parse(await ev(`JSON.stringify({q:document.querySelector('[data-testid=delete-ask] h2')?.textContent,lost:document.querySelector('[data-testid=lost]')?.textContent,stays:document.querySelector('[data-testid=stays]')?.textContent,dis:document.querySelector('[data-testid=typed-ok]').disabled})`));
 ok(/Delete "ALPHA CPU duplicate" forever\?/.test(ask.q) && ask.lost && ask.stays && ask.dis, `the question, Lost and Stays shown, button off: ${JSON.stringify(ask)}`);
+ok(await ev(`document.querySelector('[data-testid=typed-cancel]').textContent`) === "Keep them", "the confirmation's cancel button reads 'Keep them' as the canvas draws it");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Delete forever confirmation`); }
 await scheme("light");
 await typeIn("[data-testid=typed-input]", "delete");

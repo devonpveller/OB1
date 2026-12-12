@@ -24,6 +24,8 @@ import {
 } from "./docs-data";
 
 export const DELETE_WORD = "DELETE";
+// how long the list waits for the kept sort before it shows in Edited order (an object so a test can shorten it)
+export const SORT_WAIT = { ms: 3000 };
 const TABS: [Tab, string][] = [["active", "Active"], ["archived", "Archived"], ["trash", "Trash"]];
 const FOOT: Record<Tab, string> = {
   active: "Closing a document never loses it: it stays here. Archive and Move to trash can both be undone.",
@@ -124,8 +126,12 @@ function DocumentsFor() {
   const sortTouched = useRef(false);
   const sortChain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
+    // a read that hangs must not hold the list back for ever (the api has no timeout): after SORT_WAIT.ms the list shows in Edited order,
+    // and a late answer still applies unless the person has picked a sort meanwhile
+    const wait = setTimeout(() => { if (live.current) setSortReady(true); }, SORT_WAIT.ms);
     readSort().then(({ sort: s, version }) => { if (!live.current) return; sortVer.current = version; if (!sortTouched.current) { if (s) setSort(s); rememberCached("documents", "sort", { sort: s ?? "edited" }); } setSortReady(true); },
       () => { if (live.current) setSortReady(true); });
+    return () => clearTimeout(wait);
   }, []);
   const pickSort = (s: Sort) => {
     sortTouched.current = true; setSort(s); rememberCached("documents", "sort", { sort: s });
@@ -259,7 +265,16 @@ function DocumentsFor() {
   const shown = sortRows(needle === "" ? inFolder : inFolder.filter((d) => d.title.toLowerCase().includes(needle)), sort);
   const fols = data ? foldersFor(data, tab) : [];
   const trashCount = data ? data.docs.filter((d) => d.tab === "trash").length : 0;
+  // a ticked path that is no longer an active row of the list (it moved, was archived, trashed or deleted) is forgotten, so it can never
+  // show ticked again if the same path comes back (Undo)
+  useEffect(() => {
+    if (!data) return;
+    const live2 = new Set(data.docs.filter((d) => d.tab === "active").map((d) => d.path));
+    setPicked((p) => (p.size === 0 || [...p].every((x) => live2.has(x)) ? p : new Set([...p].filter((x) => live2.has(x)))));
+  }, [data]);
   const sel = shown.filter((d) => picked.has(d.path)); // only what is on screen counts: a ticked row the filter hides is not "selected"
+  // the chooser belongs to a selection: when no row is ticked any more it closes (it must not reopen with the next tick)
+  useEffect(() => { if (moving && sel.length === 0) setMoving(false); }, [moving, sel.length]);
   const allOn = shown.length > 0 && sel.length === shown.length;
   const tick = (path: string) => setPicked((p) => { const n = new Set(p); if (n.has(path)) n.delete(path); else n.add(path); return n; });
   const tickAll = () => setPicked((p) => { const n = new Set(p); for (const d of shown) { if (allOn) n.delete(d.path); else n.add(d.path); } return n; });
@@ -470,7 +485,7 @@ function DeleteAsk({ ask, onConfirm, onCancel }: { ask: Ask; onConfirm: () => vo
         <dd data-testid="stays">{`the sources and claims ${one ? "it" : "they"} cited stay in the Library; one line per document stays in Removals and trail saying it was deleted (never its text).`}</dd>
       </dl>
       <TypedConfirm word={DELETE_WORD} prompt={one ? "Type the word to delete this document forever." : "Type the word to empty your trash. Only your own trash is emptied."}
-        confirmLabel={one ? "Delete forever" : `Delete ${n} forever`} onConfirm={onConfirm} onCancel={onCancel} />
+        confirmLabel={one ? "Delete forever" : `Delete ${n} forever`} onConfirm={onConfirm} onCancel={onCancel} cancelLabel="Keep them" />
     </section>
   );
 }
