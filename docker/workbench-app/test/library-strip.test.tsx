@@ -20,6 +20,10 @@ const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let who: Person;
 let signedOut = false;
+let gate: Promise<void> | null = null; // holds alice's settings read in flight (a person change while a read is out)
+let gateHits = 0;
+let holdSave: Promise<void> | null = null; // holds alice's first Save-all request in flight
+let deleteStatus = 200; // the status the fake answers a DELETE of library.recent with (401: the session is already gone)
 let seen: { method: string; url: string; body: any; who: Person }[];
 
 function wire() {
@@ -30,6 +34,9 @@ function wire() {
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     const p = url.split("?")[0];
     const me = PEOPLE[who];
+    if (gate && method === "GET" && p === "/workbench/settings" && who === "alice") { gateHits++; await gate; }
+    if (holdSave && method === "POST" && p === "/workbench/contract/saved" && who === "alice") { const h = holdSave; holdSave = null; await h; }
+    if (deleteStatus !== 200 && method === "DELETE" && p.includes("library.recent")) return j(deleteStatus, { error: "sign in" });
     if (p === "/workbench/workspace/whoami") return signedOut ? j(401, { error: "sign in" }) : j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: !signedOut, kind: signedOut ? "anonymous" : "user", subject_sub: signedOut ? null : me.sub, name: me.name });
     if (p === "/workbench/contract/sessions") return j(200, { sessions: [] });
@@ -64,7 +71,7 @@ const open = async (n: number) => {
 const mb = (id: string) => { if (!screen.queryByTestId("strip-menu-panel")) fireEvent.click(screen.getByTestId("strip-menu")); return screen.getByTestId(id); };
 const unpinned = () => chips().filter((c) => c.getAttribute("data-pinned") !== "true");
 
-beforeEach(() => { vi.useRealTimers(); });
+beforeEach(() => { vi.useRealTimers(); gate = null; gateHits = 0; deleteStatus = 200; });
 afterEach(() => { cleanup(); });
 
 describe("the strip is one slim row with one menu", () => {
@@ -295,5 +302,120 @@ describe("what the strip keeps, and where", () => {
     expect(css).toMatch(/\.library \.strip-chips \{[^}]*flex-wrap: wrap[^}]*min-width: 0|\.library \.strip-chips \{[^}]*min-width: 0[^}]*flex-wrap: wrap/);
     expect(css).toMatch(/\.library \.rv-open \{[^}]*min-width: 0/);
     expect(css).toMatch(/\.library \.trail-menu \{[^}]*max-width: 100%/);
+  });
+});
+
+describe("a person change while the strip's settings read is in flight (the epoch guard in the record-effect)", () => {
+  it("alice's read finishes after bob arrived: her open is NOT written into bob's list, bob has no chip and his own size", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await boot("/library", () => lib.plantAccount("alice", "library.recent_size", 5));
+      expect(getStripSize()).toBe(5);
+      let release!: () => void;
+      gate = new Promise<void>((r) => { release = r; });
+      act(() => navigate(`/library?source=${SRC(1)}`)); // alice opens an item: the strip re-reads her settings first, and that read is held
+      await waitFor(() => expect(gateHits).toBeGreaterThan(0));
+      act(() => navigate("/library"));
+      who = "bob";
+      const before = seen.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
+      await ready();
+      release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(chips()).toHaveLength(0);
+      expect(stored("bob")).toEqual([]);
+      expect(stored("alice")).toEqual([]);
+      expect(getStripSize()).toBe(8);
+      expect(seen.slice(before).filter((r) => r.method !== "GET" && r.url.includes("library.recent") && r.who === "bob")).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Save all stops at a person change (the epoch guard in saveAll)", () => {
+  it("bob arrives while alice's first save is in flight: no further save goes out under bob", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await boot("/library", () => lib.plantAccount("alice", "library.recent", [1, 2, 3].map((n) => ({ kind: "source", id: SRC(n) }))));
+      await waitFor(() => expect(chips()).toHaveLength(3));
+      let release!: () => void;
+      holdSave = new Promise<void>((r) => { release = r; });
+      fireEvent.click(mb("save-all"));
+      await waitFor(() => expect(seen.some((r) => r.method === "POST" && r.url.includes("/contract/saved"))).toBe(true));
+      who = "bob";
+      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
+      release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(seen.filter((r) => r.method === "POST" && r.url.includes("/contract/saved") && r.who === "bob")).toEqual([]);
+      expect(document.body.textContent).not.toMatch(/Saved \d+ for reading/);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("clear_on_signout when the sign-out write is refused (the session was already gone)", () => {
+  const planted = [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2), locked: true }];
+  const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+  const start = async () => {
+    await boot("/library", () => { lib.plantAccount("alice", "library.recent", planted); lib.plantAccount("alice", "library.clear_on_signout", true); });
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    deleteStatus = 401;
+    signedOut = true;
+    await advance();
+    await waitFor(() => expect(chips()).toHaveLength(0));
+    expect(seen.some((r) => r.method === "DELETE" && r.url.includes("library.recent"))).toBe(true); // tried, refused
+    expect(stored()).toHaveLength(2); // the server list is still there
+  };
+  it("the SAME person signing in again on the same page: the kept clear is sent first (versioned) and the stale list is not read back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await start();
+      deleteStatus = 200; signedOut = false;
+      const before = seen.length;
+      await advance();
+      await waitFor(() => expect(lib.account("alice")["library.recent"]).toBeUndefined());
+      const after = seen.slice(before);
+      const del = after.findIndex((r) => r.method === "DELETE" && r.url.includes("library.recent") && /version=\d+/.test(r.url));
+      expect(del).toBeGreaterThanOrEqual(0);
+      expect(after[del].who).toBe("alice");
+      await new Promise((r) => setTimeout(r, 300));
+      expect(chips()).toHaveLength(0);
+      expect(getRecent()).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a DIFFERENT person signing in: nobody's list is cleared, alice's stays for her, bob has his own empty strip", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await start();
+      deleteStatus = 200; signedOut = false; who = "bob";
+      const before = seen.length;
+      await advance();
+      await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(seen.slice(before).filter((r) => r.method === "DELETE")).toEqual([]);
+      expect(stored("alice")).toHaveLength(2);
+      expect(chips()).toHaveLength(0);
+      // and when alice comes back later the kept clear is gone with bob's visit: it is not sent for her either
+      who = "alice";
+      await advance();
+      await waitFor(() => expect(chips()).toHaveLength(2));
+      expect(stored("alice")).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it("with the setting OFF nothing is kept: the same person signing in again gets the list back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await boot("/library", () => lib.plantAccount("alice", "library.recent", planted));
+      await waitFor(() => expect(chips()).toHaveLength(2));
+      deleteStatus = 401; signedOut = true;
+      await advance();
+      await waitFor(() => expect(chips()).toHaveLength(0));
+      deleteStatus = 200; signedOut = false;
+      await advance();
+      await waitFor(() => expect(chips()).toHaveLength(2));
+      expect(seen.some((r) => r.method === "DELETE")).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 });

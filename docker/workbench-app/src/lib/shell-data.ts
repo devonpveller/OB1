@@ -9,7 +9,7 @@
 // a number that is not a finite non-negative whole number, is unknown and shows nothing.
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { applySignOut, resetState } from "./state";
+import { applySignOut, personSignedIn, resetState } from "./state";
 
 export type Count = { n: number; more: boolean };
 export type ShellData = {
@@ -100,13 +100,15 @@ export function useShellData(load: Load = loadShellData): ShellData {
       if (p.signedOut === true && lastSubject.current !== null) {
         // the person signed out: their strip leaves the page now (and, if they asked, their account's list is cleared: Recently viewed
         // "starts empty the next time you sign in"); nobody is on the page until someone signs in
+        const who = lastSubject.current;
         lastSubject.current = null;
-        void applySignOut();
+        void applySignOut(who);
         next = { ...next, who: null, running: undefined, failedJobs: undefined, cleanup: undefined };
       }
       if (p.who) {
         const was = lastSubject.current;
         lastSubject.current = p.who.subject;
+        if (was === null) personSignedIn(p.who.subject); // a clear kept from this person's sign-out (state.ts) goes before their account is read
         if (was !== null && was !== p.who.subject) {
           resetState();
           next = { ...next, running: undefined, failedJobs: undefined, cleanup: undefined, ...p };

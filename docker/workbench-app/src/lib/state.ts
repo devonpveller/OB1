@@ -317,6 +317,7 @@ export function resetState() {
   recentPending = 0;
   stripSizeNow = STRIP_DEFAULT;
   clearOnSignoutNow = false;
+  pendingClear = null;
   accountError = null;
   emit();
 }
@@ -336,23 +337,45 @@ export async function refreshStripPrefs(): Promise<void> {
 
 // The person has SIGNED OUT (the identity answers "not signed in" after it answered a person): the strip is theirs, so it leaves the
 // page at once whatever the setting says; and with library.clear_on_signout on, their account's list is cleared too (a versioned
-// delete, best effort: the session may already be gone, in which case the write is refused and nothing else changes). Returns
-// whether a clear was asked for.
-export async function applySignOut(): Promise<boolean> {
-  const clearing = clearOnSignoutNow && loadedOnce;
+// delete). The page learns of a sign-out only after the session is gone, so that delete is often refused: then the clear is KEPT IN
+// MEMORY for THAT person (`pendingClear`) and sent as soon as the same page sees the same person sign in again, before their account is
+// read (loadAccountState waits for it). A different person signing in drops it: nobody else's list is ever cleared. A reload loses it
+// (nothing is kept in the browser). `subject` is the person who signed out. Returns whether a clear was asked for.
+let pendingClear: string | null = null; // the subject whose list is still to be cleared
+let clearing: Promise<void> | null = null;
+export async function applySignOut(subject: string | null = null): Promise<boolean> {
+  const clearing_ = clearOnSignoutNow && loadedOnce;
   const v = ver[UI_KEYS.recent];
-  if (clearing) {
-    try { await write<RecentItem[]>(UI_KEYS.recent, null, v); } catch { /* the session is gone, or another browser wrote: the setting is still honoured on the next sign-in */ }
+  let failed = false;
+  if (clearing_) {
+    try { await write<RecentItem[]>(UI_KEYS.recent, null, v); } catch { failed = true; }
   }
   resetState();
-  return clearing;
+  pendingClear = clearing_ && failed ? subject : null;
+  return clearing_;
 }
+// A person is on the page (the identity answered). The kept clear is sent only for the SAME person who signed out.
+export function personSignedIn(subject: string): void {
+  const mine = pendingClear;
+  pendingClear = null;
+  if (mine === null || mine !== subject) return;
+  const my = epoch;
+  clearing = (async () => {
+    try {
+      const s = await loadUiState();
+      if (epoch !== my) return;
+      await write<RecentItem[]>(UI_KEYS.recent, null, s.recent.version);
+    } catch { /* refused again: the list stays, nothing else changes */ }
+  })().finally(() => { clearing = null; });
+}
+export const hasPendingClear = (): boolean => pendingClear !== null;
 
 const msg = (e: unknown, d: string) => (e instanceof Error ? e.message : d);
 
 // Reads the account into the page's copy. A document that is no longer live shows as "none"; a read that fails
 // (a 5xx, no network, signed out) keeps what the page had and reports an error. A reset during the read drops it.
 export async function loadAccountState(): Promise<void> {
+  if (clearing) await clearing; // a clear kept from the last sign-out goes first, so the stale list is not read back
   const my = epoch;
   // a key this page has changed (this epoch) is newer than any read: the read does not overwrite it. (A stale
   // refusal resets that key's mark first, so the account's value then wins.)
