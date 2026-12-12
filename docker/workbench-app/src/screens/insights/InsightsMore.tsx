@@ -10,9 +10,10 @@ import { FailureCard, settingsHref, words } from "../../components/failure";
 import type { Range } from "../../lib/timeline";
 import { failureLines, nameSources, points } from "./insights-data";
 import {
-  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea,
+  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea, PersonChanged,
   type Drift, type NewSinceView, type Pair,
 } from "./insights-b-data";
+import { stateEpoch } from "../../lib/state";
 import { Failed, useSlot } from "./slot";
 
 type Name = (topic: string) => string;
@@ -192,13 +193,15 @@ function WarmingCard({ version, name, refreshNames }: { version: number; name: N
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // one action per pair at a time; each pair keeps its own note and failure (a confirmation never reaches another pair)
-  const act = async (key: string, run: () => Promise<{ note: string; to?: { to: string; label: string } }>): Promise<void> => {
+  // `epoch` is the person's at the FIRST click: a Retry (or a chain of writes) after another person arrived writes nothing
+  const act = async (key: string, run: (epoch: number) => Promise<{ note: string; to?: { to: string; label: string } }>, epoch = stateEpoch()): Promise<void> => {
     setActs((s) => ({ ...s, [key]: { busy: true } }));
     try {
-      const r = await run();
-      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, note: r.note, to: r.to } }));
+      const r = await run(epoch);
+      if (alive.current && stateEpoch() === epoch) setActs((s) => ({ ...s, [key]: { busy: false, note: r.note, to: r.to } }));
     } catch (e) {
-      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e), run: () => act(key, run) } }));
+      if (e instanceof PersonChanged) return;
+      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e), run: () => act(key, run, epoch) } }));
     }
   };
   return (
@@ -212,7 +215,7 @@ function WarmingCard({ version, name, refreshNames }: { version: number; name: N
   );
 }
 
-function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name; a: Act | undefined; act: (run: () => Promise<{ note: string; to?: { to: string; label: string } }>) => Promise<void> }) {
+function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name; a: Act | undefined; act: (run: (epoch: number) => Promise<{ note: string; to?: { to: string; label: string } }>) => Promise<void> }) {
   const A = name(p.a.topic), B = name(p.b.topic);
   const busy = a?.busy === true;
   const research = researchHref(["doc", "source"].includes(p.a.kind) ? p.a.topic : ["doc", "source"].includes(p.b.kind) ? p.b.topic : p.a.topic);
@@ -222,11 +225,11 @@ function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name
       <span className="meta" data-testid="ins-pair-why"><b>Why:</b> each connecting source touches a claim of both. You have opened {p.opened} of the {p.newSources} so far{p.saved ? ` and saved ${p.saved}` : ""}.</span>
       <div className="ins-btns">
         <button type="button" className="btn sm pri" disabled={busy} data-testid="ins-pair-idea"
-          onClick={() => void act(async () => { await startIdea(A, B); return { note: "An idea was started from these two.", to: { to: "/ideas", label: "Open Ideas" } }; })}>Start an idea</button>
+          onClick={() => void act(async (ep) => { await startIdea(A, B, ep); return { note: "An idea was started from these two.", to: { to: "/ideas", label: "Open Ideas" } }; })}>Start an idea</button>
         <Link to={research} className="btn sm" data-testid="ins-pair-research">Research it</Link>
         {p.sourceIds.length > 0 && (
           <button type="button" className="btn sm" disabled={busy} data-testid="ins-pair-save"
-            onClick={() => void act(async () => { const n = await saveForReading(p.sourceIds); return { note: n === 0 ? "None of them could be saved (they are no longer available)." : `${plural(n, "source", "sources")} saved for reading.`, to: { to: "/library/saved", label: "Open Saved" } }; })}>Save for reading</button>
+            onClick={() => void act(async (ep) => { const n = await saveForReading(p.sourceIds, ep); return { note: n === 0 ? "None of them could be saved (they are no longer available)." : `${plural(n, "source", "sources")} saved for reading.`, to: { to: "/library/saved", label: "Open Saved" } }; })}>Save for reading</button>
         )}
       </div>
       {a?.note && <p className="note" role="status" data-testid="ins-pair-note">{a.note} {a.to && <Link to={a.to.to}>{a.to.label}</Link>}</p>}

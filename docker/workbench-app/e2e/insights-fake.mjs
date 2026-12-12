@@ -93,7 +93,8 @@ export function createInsightsFake({ now = () => Date.now() } = {}) {
     return [...on, ...off];
   };
   const head = (p) => ({ state: st[p].state, learning: st[p].state === "on" });
-  const num = (u, k, d, max) => { const n = Number(u.searchParams.get(k) ?? d); return Math.min(max, Math.max(1, Number.isFinite(n) ? Math.floor(n) : d)); };
+  // logic/scope.ts parseLimit: not a number or <= 0 is the default; else whole, 1..max
+  const num = (u, k, d, max) => { const n = Number(u.searchParams.get(k) ?? d); return !Number.isFinite(n) || n <= 0 ? d : Math.min(max, Math.max(1, Math.trunc(n))); };
   return {
     reset,
     // plant attention: topic, kind, count, daysAgo (UTC day boundary + 10 h)

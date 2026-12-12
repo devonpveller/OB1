@@ -9,6 +9,7 @@ import { itemUrl } from "../library/library-data";
 import { DOC_PREFIX } from "../documents/docs-data";
 import { startResearchHref } from "../research-start/start-data";
 import { saveItem } from "../saved/saved-data";
+import { stateEpoch } from "../../lib/state";
 
 const P = "/workbench/contract/attention/insights";
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
@@ -123,14 +124,20 @@ export function researchHref(topic: string): string {
 export const radioHref = (topic: string) => "/podcasts?studio=radio&topic=" + encodeURIComponent(topic);
 
 // ── the actions of "Edges warming up" ──
+// Every write checks that the SAME person is still on the page (stateEpoch, bumped when another person arrives without a reload) before it is
+// sent, so a chain of requests started by one person stops at the first change and nothing more is written under the next person.
+export class PersonChanged extends Error { constructor() { super("another person is on the page"); } }
+const same = (epoch: number) => { if (stateEpoch() !== epoch) throw new PersonChanged(); };
 /** Start an idea: captured private to the caller (POST /workbench/ideas), from the two names. */
-export async function startIdea(a: string, b: string): Promise<void> {
+export async function startIdea(a: string, b: string, epoch: number): Promise<void> {
+  same(epoch);
   await api("POST", "/workbench/ideas", { title: `${a} and ${b}`.slice(0, 120), summary: `How do ${a} and ${b} connect? New sources have started to link them.`.slice(0, 2000) });
 }
-/** Save for reading: each connecting source goes on the reading list. Returns how many were saved. */
-export async function saveForReading(ids: string[]): Promise<number> {
+/** Save for reading: each connecting source goes on the reading list, one request at a time; the person is checked before EACH one. Returns how many were saved. */
+export async function saveForReading(ids: string[], epoch: number): Promise<number> {
   let n = 0;
   for (const id of ids) {
+    same(epoch);
     const r = await saveItem({ kind: "source", id }, "reading");
     if (r.kind === "saved") n++;
     else if (r.kind !== "gone") throw new Error("not saved");

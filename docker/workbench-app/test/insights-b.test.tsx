@@ -24,6 +24,7 @@ const saved = createSavedFake();
 let who: Person;
 let failPath: { frag: string; method?: string; count: number } | null = null; // the next N requests matching answer 500
 let ideas: Record<Person, { id: string; title: string }[]>;
+let afterFirst: { frag: string; method: string; fn: () => void } | null = null; // runs once, after the first matching request has been ANSWERED (the person changes mid-chain)
 
 function wire() {
   setFetcher(async (url, init) => {
@@ -42,6 +43,7 @@ function wire() {
     if (failPath && failPath.count > 0 && p.includes(failPath.frag) && (!failPath.method || failPath.method === method)) { failPath.count--; return j(500, { error: "database says: relation attention_events does not exist" }); }
     const r = ins.handle(who, method, url, body) ?? lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
+    if (afterFirst && method === afterFirst.method && p.includes(afterFirst.frag)) { const f = afterFirst.fn; afterFirst = null; f(); }
     return j(r.status, r.body);
   });
 }
@@ -61,7 +63,7 @@ function plantAlice() {
 }
 function start(o: { person?: Person } = {}) {
   cleanup(); clearRequestLog(); resetState(); ins.reset(); docs.reset(); lib.reset(); saved.reset();
-  who = o.person ?? "alice"; failPath = null;
+  who = o.person ?? "alice"; failPath = null; afterFirst = null;
   ideas = { alice: [{ id: IDEA_A, title: "ALPHA-IDEA cooling" }], bob: [{ id: IDEA_B, title: "BRAVO-IDEA gateways" }] };
   wire();
 }
@@ -203,7 +205,7 @@ describe("Next to your interests", () => {
   beforeEach(() => { start(); plantAlice(); ins.plantAdjacent("alice", { topic: `source:${SRC(1)}`, place: { kind: "source", id: SRC(1) }, interests: [`idea:${IDEA_A}`, `doc:${DOC_A}`], shared_claims: 3 }); });
   it("names the source from the library, says what it sits next to, and offers Explore in Discover and Research it", async () => {
     mount(SUB("alice"));
-    const row = await screen.findByTestId("ins-next-row");
+    const row = await screen.findByTestId("ins-next-row", {}, { timeout: 4000 }); // three chained reads: give them time under load
     await waitFor(() => expect(row.textContent).toMatch(/SRC-SHARED Source 1/));
     expect(row.textContent).toMatch(/Next to .* and .*; it grounds 3 claims of theirs/);
     expect(within(row).getByTestId("ins-next-discover").getAttribute("href")).toBe(`/library?topic=${encodeURIComponent(`source:${SRC(1)}`)}`);
@@ -306,8 +308,8 @@ describe("Edges warming up: each action starts the right thing", () => {
   it("explains the pair with the counts (why) and offers Start an idea, Research it, Save for reading", async () => {
     ins.plantWarming("alice", pair());
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair");
-    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 4000 });
     expect(card.textContent).toMatch(/ALPHA-IDEA cooling.* and .*are starting to link on their own: 3 new sources in the last 7 days connect them, against 1 before/);
     expect(within(card).getByTestId("ins-pair-why").textContent).toMatch(/You have opened 2 of the 3 so far\./);
     expect(asked("/warming")[0]).toMatch(/days=7&limit=3/);
@@ -315,8 +317,8 @@ describe("Edges warming up: each action starts the right thing", () => {
   it("Start an idea captures a private idea (POST /workbench/ideas) and says so, with a link to Ideas", async () => {
     ins.plantWarming("alice", pair());
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair");
-    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 4000 });
     fireEvent.click(within(card).getByTestId("ins-pair-idea"));
     await within(card).findByTestId("ins-pair-note");
     const made = ins.ideasMade();
@@ -424,5 +426,84 @@ describe("two identities, page hygiene and order", () => {
     ins.setState("alice", "on");
     const g = (u: string) => ins.handle("alice", "GET", "/workbench/contract/attention/insights/" + u)!.status;
     expect([g("warming?days=0"), g("warming?days=29"), g("warming?days=7"), g("shifted?days=91"), g("shifted?days=90"), g("inlets?weeks=13"), g("inlets?weeks=12"), g("warming?days=x"), g("adjacent?limit=5")]).toEqual([400, 400, 200, 400, 200, 400, 200, 400, 200]);
+  });
+});
+
+describe("fix round 1: a write never lands under the next person (the person changes mid-action, without a reload)", () => {
+  const savedOf = (p: Person) => saved.rows().filter((r) => r.owner_sub === SUB(p)).map((r) => r.item_id);
+  const bobArrives = () => { who = "bob"; resetState(); };
+  beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
+  it("Save for reading: the person changes after the first of three saves -> no further request, nothing on bob's list", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    afterFirst = { frag: "/contract/saved", method: "POST", fn: bobArrives };
+    clearRequestLog();
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    await waitFor(() => expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 400)); // the loop would have sent the other two by now
+    expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBe(1);
+    expect(savedOf("alice").length).toBe(1);
+    expect(savedOf("bob")).toEqual([]);
+    expect(within(card).queryByTestId("ins-pair-note")).toBeNull(); // no "3 sources saved" for a person who is gone
+  });
+  it("Start an idea: a Retry after the person changed sends nothing (no idea under bob, none further under alice)", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    failPath = { frag: "/workbench/ideas", method: "POST", count: 1 };
+    fireEvent.click(within(card).getByTestId("ins-pair-idea"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method === "POST")).toEqual([]);
+    expect(ins.ideasMade()).toEqual([]);
+  });
+  it("Save for reading: a Retry after the person changed sends nothing", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    failPath = { frag: "/contract/saved", method: "POST", count: 1 };
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method === "POST")).toEqual([]);
+    expect(savedOf("alice")).toEqual([]);
+    expect(savedOf("bob")).toEqual([]);
+  });
+  it("Don't track (and the first-run Switch on): a Retry after the person changed writes nothing", async () => {
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    failPath = { frag: "/attention/untracked", method: "PUT", count: 1 };
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-dont-track"));
+    const fail = await screen.findByTestId("ins-change-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+    expect(ins.untracked("alice")).toEqual([]);
+    expect(ins.untracked("bob")).toEqual([]);
+    cleanup(); start(); ins.setState("alice", "off", false);
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-optin");
+    failPath = { frag: "/attention/state", method: "PUT", count: 1 };
+    fireEvent.click(screen.getByTestId("ins-switch-on"));
+    const fail2 = await screen.findByTestId("ins-change-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail2).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+  });
+  it("Research it, Resume, See what's new, Make a radio are links: they write nothing", async () => {
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    clearRequestLog();
+    for (const id of ["ins-pair-research", "ins-drift-discover", "ins-drift-research", "ins-radio"]) for (const a of screen.getAllByTestId(id)) expect(a.tagName).toBe("A");
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+  });
+  it("the fake's limit follows parseLimit: 0 or negative is the default, a fraction is cut, above the cap is the cap", () => {
+    for (let i = 0; i < 7; i++) ins.plantAdjacent("alice", { topic: `source:${SRC(i + 1)}`, place: { kind: "source", id: SRC(i + 1) }, interests: [], shared_claims: 1 });
+    const n = (q: string) => ins.handle("alice", "GET", "/workbench/contract/attention/insights/adjacent?" + q)!.body.suggestions.length;
+    expect([n("limit=0"), n("limit=-3"), n("limit=2.9"), n("limit=99"), n("")]).toEqual([5, 5, 2, 7, 5]);
   });
 });

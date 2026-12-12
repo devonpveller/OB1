@@ -8,6 +8,7 @@
 // signed-in person, so another person arriving takes every note, panel and highlight of the last one with it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
+import { stateEpoch } from "../../lib/state";
 import { settingsHref } from "../../components/failure";
 import { isoToDay, rangeLabel, type Range } from "../../lib/timeline";
 import {
@@ -52,15 +53,15 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
   const suggestions = sug.state === "ready" ? sug.data : null;
 
   // the last write that was tried: the failure card's Retry repeats exactly it (it does not just dismiss the card)
-  const lastTry = useRef<{ run: () => Promise<unknown>; said: string } | null>(null);
-  const change = async (run: () => Promise<unknown>, said: string) => {
-    if (busy) return;
-    lastTry.current = { run, said };
+  const lastTry = useRef<{ run: () => Promise<unknown>; said: string; epoch: number } | null>(null);
+  const change = async (run: () => Promise<unknown>, said: string, epoch = stateEpoch()) => {
+    if (busy || stateEpoch() !== epoch) return; // another person is on the page: nothing is written for the last one
+    lastTry.current = { run, said, epoch };
     setBusy(true); setNote(null); setFail(null);
     try { await run(); setNote(said); setVersion((n) => n + 1); onChanged?.(); } catch (e) { setFail(failureLines(e)); }
     setBusy(false);
   };
-  const retryChange = async () => { const l = lastTry.current; if (l) await change(l.run, l.said); else setFail(null); };
+  const retryChange = async () => { const l = lastTry.current; if (l) await change(l.run, l.said, l.epoch); else setFail(null); };
   const name = useMemo(() => (t: string) => nameOf(t), [nameTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const asked = tracked.state === "ready" ? tracked.data.asked : null;
