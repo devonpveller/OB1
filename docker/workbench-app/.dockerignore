@@ -62,3 +62,6 @@ e2e
 # the shared fake Chat back end is used by the vitest suite too (test/chat.test.tsx, rwr-chat)
 !e2e/chat-fake.mjs
 !e2e/chat-fake.d.mts
+# the shared fake Insights days read is used by the vitest suite too (test/timeline.test.tsx, rwr-lib-timeline)
+!e2e/timeline-fake.mjs
+!e2e/timeline-fake.d.mts

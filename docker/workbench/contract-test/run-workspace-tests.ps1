@@ -673,6 +673,11 @@ try {
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-labels.sql
     Check ($script:rc -eq 0) '[5n] revert-settings-labels.sql (slot 811) runs before revert-settings-defaults.sql'
   }
+  if (-not $Red) {   # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts first of all, and is applied again after slot 730
+    $null = Dk cp (Join-Path $chainDir 'revert-timeline-span.sql') "${db}:/tmp/g2-revert-ts.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ts.sql
+    Check ($script:rc -eq 0) '[5n] revert-timeline-span.sql (slot 807) runs before the rest of the reverse chain (its key sits in 490''s section)'
+  }
   if (-not $Red) {   # rwr-settings-defaults: slot 730 sits on the keys and tables of 400 / 490 / 550; its revert goes before all of them
     $null = Dk cp (Join-Path $chainDir 'revert-settings-defaults.sql') "${db}:/tmp/g2-revert-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-defaults.sql
@@ -738,6 +743,9 @@ try {
     $null = Dk cp (Join-Path $chainDir 'init-settings-defaults.sql') "${db}:/tmp/g2-init-defaults.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-defaults.sql
     Check ($script:rc -eq 0) '[5n] init-settings-defaults.sql (slot 730) applies again after slot 720'
+    $null = Dk cp (Join-Path $chainDir 'init-timeline-span.sql') "${db}:/tmp/g2-init-ts.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ts.sql
+    Check ($script:rc -eq 0) '[5n] init-timeline-span.sql (slot 807) applies again after slot 730'
     $null = Dk cp (Join-Path $chainDir 'init-settings-labels.sql') "${db}:/tmp/g2-init-labels.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-labels.sql
     Check ($script:rc -eq 0) '[5n] init-settings-labels.sql (slot 811) applies again after slot 730'
@@ -1529,6 +1537,10 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'revert-settings-labels.sql') "${db}:/tmp/rv811.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv811.sql
     Check ($script:rc -eq 0) '[5m] revert-settings-labels.sql (slot 811) runs before 730 is reverted'
+    # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts before everything (applied again right after slot 720 below)
+    $null = Dk cp (Join-Path $dockerDir 'revert-timeline-span.sql') "${db}:/tmp/rv807.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv807.sql
+    Check ($script:rc -eq 0) '[5m] revert-timeline-span.sql (slot 807) runs before 730''s revert'
     $null = Dk cp (Join-Path $dockerDir 'revert-settings-defaults.sql') "${db}:/tmp/rv730.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv730.sql
     Check ($script:rc -eq 0) '[5m] revert-settings-defaults.sql (slot 730) runs before 550 is reverted'
@@ -1672,6 +1684,9 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'init-notify-prefs.sql') "${db}:/tmp/rv720.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv720.sql
     Check ($script:rc -eq 0) '[5m] init-notify-prefs.sql (slot 720) applies again after slot 710'
+    $null = Dk cp (Join-Path $dockerDir 'init-timeline-span.sql') "${db}:/tmp/rv807.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv807.sql
+    Check ($script:rc -eq 0) '[5m] init-timeline-span.sql (slot 807) applies again after slot 720'
     # rwr-settings-defaults [5m4d]: slot 730 runs cleanly 3 times, its revert twice, and init again; the revert leaves the catalog EXACTLY as
     # before it ran (keys, triggers, functions, tables, the shared store and the user tier), init restores the eight keys and the presets,
     # the check file passes, and the revert discards what it says it discards (the stored limits, the log)
