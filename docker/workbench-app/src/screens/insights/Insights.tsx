@@ -16,6 +16,8 @@ import {
   type HeatView, type InterestsView, type LibraryView, type Notice, type TrackedView,
 } from "./insights-data";
 import { Failed, useSlot } from "./slot";
+import { MiddleColumn, RightColumn, useSuggestions } from "./InsightsMore";
+import { radioHref } from "./insights-b-data";
 import "./insights.css";
 
 const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library" });
@@ -45,6 +47,9 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
   const [interests, retryInterests] = useSlot<InterestsView>(() => readInterests(range), [rkey, version], on);
   const [heat, retryHeat] = useSlot<HeatView>(() => readHeatmap(range), [rkey, version], on);
   const [lib, retryLib] = useSlot<LibraryView>(readLibrary, [version], tab === "lib");
+  // Settings > Library "Show suggestions": read only once tracking is on; until it is known (or if it cannot be read) no suggestion is drawn or read
+  const [sug, retrySug] = useSuggestions(on && tab === "you", version);
+  const suggestions = sug.state === "ready" ? sug.data : null;
 
   // the last write that was tried: the failure card's Retry repeats exactly it (it does not just dismiss the card)
   const lastTry = useRef<{ run: () => Promise<unknown>; said: string } | null>(null);
@@ -125,6 +130,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
           <div className="ins-acts">
             <button type="button" className="pri" data-testid="ins-resume" disabled={busy} onClick={() => void change(() => setAttention("on"), "Attention tracking is on.")}>{t.state === "paused" ? "Resume" : "Switch on"}</button>
           </div>
+          <p className="meta" data-testid="ins-inlets-off">Your inlets are not compared with your interests while tracking is {t.state === "paused" ? "paused" : "off"}. <Link to={SETTINGS}>Settings &gt; Attention</Link></p>
         </section>
       )}
 
@@ -136,7 +142,11 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
           : !interests.data.learning ? (
             <section className="card ins-off" data-testid="ins-off" data-state="off"><h2>Attention tracking is off</h2><p className="meta">No interests are shown.</p></section>
           ) : (
-            <Learned iv={interests.data} hv={heat.data} range={range} hl={hl} setHl={setHl} name={name} busy={busy} change={change} />
+            <Learned iv={interests.data} hv={heat.data} range={range} hl={hl} setHl={setHl} name={name} busy={busy} change={change}
+              others={<>
+                <MiddleColumn range={range} version={version} suggestions={suggestions} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
+                <RightColumn version={version} suggestions={suggestions} suggestionsFailed={sug.state === "failed" ? sug.lines : null} retrySuggestions={retrySug} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
+              </>} />
           )
       )}
       <span hidden data-testid="ins-state-word">{stateWord}</span>
@@ -188,7 +198,7 @@ function Learned({ iv, hv, range, hl: hlIn, setHl, name, busy, change, others }:
   const cols = hv.weeks.length;
   return (
     <div className="ins-grid">
-      <section className="card ins-card" aria-labelledby="ins-heat-h" data-testid="ins-heat">
+      <section className="card ins-card ins-main" aria-labelledby="ins-heat-h" data-testid="ins-heat">
         <h2 id="ins-heat-h" className="lab">Attention by week</h2>
         <p className="meta">The same topics as Your interests below, in the same order and with the same names. Darker = more of your time that week, last 8 weeks. Click a row to find that topic in the list.</p>
         {rows.length === 0 ? <p className="meta" data-testid="ins-heat-empty">Nothing yet. Topics show up here as you work.</p> : (
@@ -225,6 +235,7 @@ function Learned({ iv, hv, range, hl: hlIn, setHl, name, busy, change, others }:
                   <span className={"pill " + (i.tracked ? tr.tone : "")} data-testid="ins-trend">{i.tracked ? tr.text : "not tracked"}</span>
                   <div className="ins-btns">
                     {href && <Link to={href} className="btn sm" data-testid="ins-open">Open topic</Link>}
+                    {i.tracked && <Link to={radioHref(i.topic)} className="btn sm" data-testid="ins-radio" title="Start a standing series about this interest: opens Podcasts, Studio, a new radio on it">Make a radio</Link>}
                     <button type="button" disabled={busy} data-testid="ins-dont-track" aria-label={`${i.tracked ? "Don't track this" : "Track again"}: ${label}`}
                       title={i.tracked ? "Stop counting this topic and leave it out of suggestions" : "Start counting this topic again"}
                       onClick={() => void change(() => (i.tracked ? dontTrack(i.topic) : trackAgain(i.topic)), i.tracked ? `Not tracking ${label}. What was already counted is kept, and is no longer shown here.` : `${label} is tracked again.`)}>{i.tracked ? "Don't track this" : "Track again"}</button>
@@ -236,6 +247,7 @@ function Learned({ iv, hv, range, hl: hlIn, setHl, name, busy, change, others }:
         </ul>
         {iv.total > order.length && <p className="meta" data-testid="ins-more">Showing the top {order.length} of {iv.total}.</p>}
       </section>
+      {others}
     </div>
   );
 }

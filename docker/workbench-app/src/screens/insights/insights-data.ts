@@ -9,6 +9,7 @@ import { readIdeas } from "../ideas/ideas-data";
 import { titles } from "../../lib/recent";
 import { itemUrl } from "../library/library-data";
 import { DOC_PREFIX } from "../documents/docs-data";
+import { readSourceForQuestion } from "../research-start/start-data";
 
 const P = "/workbench/contract/attention/insights";
 export type SwitchState = "on" | "paused" | "off";
@@ -88,19 +89,25 @@ export type Names = { get: (topic: string) => string };
 export const KIND_WORD: Record<string, string> = { source: "A source", claim: "A claim", doc: "A document", idea: "An idea", run: "A research run", scope: "A topic" };
 const ideaNames = new Map<string, string>();
 const docNames = new Map<string, string>();
+const srcNames = new Map<string, string>(); // titles of ACTIVE shared sources the cards show (Next to your interests, Edges warming up), in memory only
 export async function readNames(): Promise<Names> {
-  ideaNames.clear(); docNames.clear();
+  ideaNames.clear(); docNames.clear(); srcNames.clear();
   await Promise.all([
     readIdeas().then((l) => l.forEach((i) => i.title && ideaNames.set(i.id, i.title))).catch(() => undefined),
     api<any>("GET", "/workbench/contract/documents?limit=500").then(({ data }) => arr(data?.documents).forEach((d) => { if (typeof d?.id === "string" && d.title) docNames.set(d.id, String(d.title)); })).catch(() => undefined),
   ]);
   return { get: nameOf };
 }
+/** The titles of these shared sources, for the cards that name one (an ACTIVE source only: a hidden, cut-loose or held one gives no title). */
+export async function nameSources(ids: string[]): Promise<void> {
+  await Promise.all(ids.filter((i) => !srcNames.has(i)).map((i) => readSourceForQuestion(i).then((t) => { if (t) srcNames.set(i, t); }).catch(() => undefined)));
+}
 const split = (topic: string): [string, string] => { const i = topic.indexOf(":"); return i < 0 ? ["", topic] : [topic.slice(0, i), topic.slice(i + 1)]; };
 export function nameOf(topic: string): string {
   const [kind, id] = split(topic);
   if (kind === "idea") return ideaNames.get(id) ?? KIND_WORD.idea;
   if (kind === "doc") return docNames.get(id) ?? KIND_WORD.doc;
+  if (kind === "source" && srcNames.has(id)) return srcNames.get(id)!;
   if (kind === "source" || kind === "claim") return titles.get(kind, id) ?? KIND_WORD[kind];
   if (kind === "scope") { const h = id.replace(/[-_.]+/g, " ").trim(); return h ? h.charAt(0).toUpperCase() + h.slice(1) : KIND_WORD.scope; }
   return KIND_WORD[kind] ?? "A topic";

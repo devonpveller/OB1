@@ -40,7 +40,8 @@ type ListState = { state: "loading" } | { state: "failed" } | { state: "ok"; row
 
 function IdeasScreen() {
   const [list, setList] = useState<ListState>({ state: "loading" });
-  const [sel, setSel] = useState<string | null>(null);
+  // an address that names an idea (/ideas?idea=<id>, from Insights "Resume where I left off") opens it while it is listed; only an id is read from it
+  const [sel, setSel] = useState<string | null>(() => { const v = new URLSearchParams(window.location.search).get("idea"); return v !== null && /^[0-9a-f-]{8,64}$/i.test(v) ? v : null; });
   const live = useRef(true);
   const reload = useCallback(() => {
     readIdeas().then(
