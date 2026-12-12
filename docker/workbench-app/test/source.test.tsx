@@ -75,8 +75,8 @@ describe("the header and the reader", () => {
     expect(T("item-title").textContent).toBe("SRC-SHARED Source 1");
     expect(T("head-kind").textContent).toMatch(/Source/);
     expect(T("head-type").textContent).toMatch(/article/i);
-    await waitFor(() => expect(T("head-quality").textContent).toMatch(/0\.82/));
-    expect(T("head-quality").textContent).toMatch(/two independent sources agree/);
+    await waitFor(() => expect(T("badge-credibility").textContent).toMatch(/0\.82/));
+    expect(T("badge-credibility").getAttribute("title")).toMatch(/two independent sources agree/);
     expect(T("head-byline").textContent).toMatch(/example\.org/);
     expect(T("head-origin").textContent).toMatch(/example\.org/);
     expect(T("head-opened").textContent).toMatch(/Library/);
@@ -96,7 +96,7 @@ describe("the header and the reader", () => {
   it("an unrated source says so; it is not blank", async () => {
     await boot(`/library?source=${SRC(2)}`);
     await loaded();
-    await waitFor(() => expect(T("head-quality").textContent).toMatch(/not rated/i));
+    await waitFor(() => expect(T("badge-credibility").textContent).toMatch(/not rated/i));
   });
   it("a long source shows every part in order and the part shared with the one above is dim", async () => {
     await boot(`/library?source=${SRC(2)}`);
@@ -469,7 +469,8 @@ describe("actions", () => {
     await boot(`/library?source=${SRC(1)}`, () => lockDoc());
     await loaded();
     await waitFor(() => expect((T("item-add") as HTMLButtonElement).disabled).toBe(false));
-    expect(T("item-add").textContent).toMatch(/ALPHA Upgrading the CPU/);
+    expect(T("item-add").textContent).toBe("Add to references");
+    expect(T("item-add").getAttribute("title")).toMatch(/ALPHA Upgrading the CPU/);
     fireEvent.click(T("item-add"));
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
     expect(lib.pendingRows()[0]).toMatchObject({ source_id: SRC(1), section: "", quote: "" });

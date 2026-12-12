@@ -169,8 +169,8 @@ describe("one strip, above the lists of every tab, and what its time means on ea
       expect(document.querySelectorAll('[data-testid="timeline"]').length).toBe(1); // one strip, not one per tab
     });
   }
-  it("Only me has no strip (its lists have no dates to filter), and neither has an opened source", async () => {
-    for (const path of ["/library/private", `/library?source=${SRC(1)}`]) {
+  it("an opened source has no strip; the old Only me address is Saved with its chip, so it has the Saved strip (rwr-lib-saved-fid)", async () => {
+    for (const path of [`/library?source=${SRC(1)}`]) {
       cleanup(); resetState(); lib.reset(); docs.reset(); saved.reset(); daysFake.reset(); who = "alice"; seen = [];
       window.history.pushState({}, "", path);
       wire();
@@ -179,6 +179,12 @@ describe("one strip, above the lists of every tab, and what its time means on ea
       await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
       expect(screen.queryByTestId("timeline"), path).toBeNull();
     }
+    cleanup(); resetState(); lib.reset(); docs.reset(); saved.reset(); daysFake.reset(); who = "alice"; seen = [];
+    window.history.pushState({}, "", "/library/private");
+    wire();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("timeline")).toBeTruthy());
+    expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page");
   });
   it("Discover and For my document wire in later: the strip says it has no dates for them and draws no bars that mean something", async () => {
     await boot("/library");

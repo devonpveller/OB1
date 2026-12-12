@@ -134,3 +134,22 @@ export function edgeWords(edges: string[]): string {
   if (known.length === 0) return "Linked to this source";
   return known.map((e, i) => (i === 0 ? EDGE_WORDS[e] : EDGE_WORDS[e][0].toLowerCase() + EDGE_WORDS[e].slice(1))).join("; ");
 }
+
+// ── the two badges (rwr-lib-saved-fid): Credibility is about the SOURCE (its rating); Currency is whether what it says still stands. ──
+// Currency is read from the one thing the reader returns about it: the source's own `state`. The reader does not (yet) say a source was
+// superseded or contradicted (rwr-shift-states-api), so this page names no such state: an active source is "Current"; a staged
+// retraction is "Being retracted"; any other word the server sends is "Not known" (never a state this page made up).
+export type Badge = { label: string; why: string };
+export function currencyOf(state: string, reason: string | null): Badge {
+  if (state === "active" || state === "current") return { label: "Current", why: "Nothing in the library marks this source as replaced or overturned. Newer versions are not tracked on this page yet." };
+  if (state === "redaction") return { label: "Being retracted", why: `A retraction is staged for this source${reason ? `: ${reason}` : ""}. It is removed at the next compile.` };
+  return { label: "Not known", why: "The server did not say whether what this source says still stands." };
+}
+export type QualityRead = { value: number | null; family: string; reason: string };
+export function credibilityOf(q: QualityRead | null, opts: { isPrivate?: boolean; loading?: boolean; failed?: boolean } = {}): Badge {
+  if (opts.isPrivate) return { label: "Not rated", why: "This source is not in the shared library, so it is not rated." };
+  if (opts.loading) return { label: "Reading", why: "Reading the rating." };
+  if (opts.failed) return { label: "Could not be read", why: "The rating could not be read. Reload the page to try again." };
+  if (!q || q.value === null) return { label: "Not rated", why: "No rating is recorded for this source." };
+  return { label: `${q.value.toFixed(2)}${q.family ? ` (${q.family})` : ""}`, why: q.reason || "No reason was recorded." };
+}

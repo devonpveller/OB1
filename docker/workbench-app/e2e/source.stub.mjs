@@ -66,6 +66,7 @@ http.createServer((req, res) => {
     // saved in this lab), as docs.stub.mjs answers. The owner's private source never asks: the log check above ("only the reader and the
     // source states") is recorded before this answer, so it still sees any such read
     if (p === "/workbench/contract/saved/of-item") return json({ saved: [] });
+    if (p === "/workbench/contract/flags" && req.method === "POST") return json({ id: "f-1", state: "open" }, 201); // rwr-lib-saved-fid: "Flag it" (the request is in /__log; nothing is kept)
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
