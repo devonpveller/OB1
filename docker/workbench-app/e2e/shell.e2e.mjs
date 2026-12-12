@@ -11,12 +11,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MENU = [
   ["/", "Home", 0], ["/research", "Research", null], ["/chat", "Chat", 4], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
-  ["/podcasts", "Podcasts", null], ["/cast", "Cast and voices", null], ["/library", "Library", null], ["/imports", "Imports", null], ["/removals", "Removals and trail", null],
-  ["/cleanup", "Cleanup", null], ["/settings", "Settings", null],
+  ["/podcasts", "Podcasts", null], ["/library", "Library", null], ["/imports", "Imports", null], ["/removals", "What's shifting", null],
+  ["/settings", "Settings", null],
 ];
 const ALL = [...MENU, ["/what-moved-where", "What moved where", null]];
 
 const tgt = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT" })).json();
+import { overflowExpr } from "./overflow.mjs";
 const ws = new WebSocket(tgt.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://${CH}:9222`));
 await new Promise((r) => (ws.onopen = r));
 let id = 0; const waiting = new Map(); const events = [];
@@ -82,7 +83,7 @@ ok((await ev(`!!document.querySelector('[data-testid=document]') && !document.qu
 // ---- 2. counts equal the stub's fixture (alice: 2 sessions, 1 retry job of 3, 3 sources + 1 candidate with evidence)
 await go("/chat"); // a placeholder screen: not Home, Research or Podcasts (those make their own reads; V6 landing fix 8)
 let c = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid^=count-]')].map(e=>[e.dataset.testid,e.textContent]))`));
-ok(JSON.stringify(c) === JSON.stringify([["count-research", "2 running"], ["count-imports", "1 failed"], ["count-cleanup", "4 to review"]]), `counts as the reads: ${JSON.stringify(c)}`);
+ok(JSON.stringify(c) === JSON.stringify([["count-research", "2 running"], ["count-library", "sources, claims"], ["count-imports", "1 failed"]]), `counts as the reads: ${JSON.stringify(c)}`);
 const lg = await stub("/__log");
 const seenPaths = [...new Set(lg.map((x) => x.url.split("?")[0]))].sort();
 const SIX = ["/workbench/auth/me", "/workbench/contract/cleanup/reopen-candidates", "/workbench/contract/cleanup/sources", "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/workspace/whoami"];
@@ -122,7 +123,7 @@ for (let i = 0; i < 40; i++) {
   await key("Tab", "Tab", 9);
   const s = await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||e.textContent.trim().slice(0,30),href:e.getAttribute('href'),ow:parseFloat(cs.outlineWidth),os:cs.outlineStyle,fv:e.matches(':focus-visible')})})()`);
   stops.push(JSON.parse(s));
-  if (stops.at(-1).t === "theme") break;
+  if (stops.at(-1).t === "nav-overview") break;
 }
 const navHrefs = MENU.map((m) => m[0]).concat("/what-moved-where");
 const reached = navHrefs.filter((h) => stops.some((s) => s.href === h));
@@ -133,7 +134,7 @@ await scheme("dark");
 await go("/");
 await ev(`document.activeElement.blur()`);
 let ringDark = 0, n = 0;
-for (let i = 0; i < 40; i++) { await key("Tab", "Tab", 9); const s = JSON.parse(await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||'',os:cs.outlineStyle,ow:parseFloat(cs.outlineWidth),c:cs.outlineColor,bg:getComputedStyle(document.body).backgroundColor})})()`)); n++; if (s.os !== "none" && s.ow >= 2) ringDark++; if (s.t === "theme") break; }
+for (let i = 0; i < 40; i++) { await key("Tab", "Tab", 9); const s = JSON.parse(await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||'',os:cs.outlineStyle,ow:parseFloat(cs.outlineWidth),c:cs.outlineColor,bg:getComputedStyle(document.body).backgroundColor})})()`)); n++; if (s.os !== "none" && s.ow >= 2) ringDark++; if (s.t === "nav-overview") break; }
 ok(ringDark === n, `dark: ${ringDark} of ${n} Tab stops show a focus ring`);
 
 // ---- 5. WCAG AA contrast and the rest of axe, light and dark, on every screen, the overlay and the banner
@@ -176,7 +177,7 @@ const keep = JSON.parse(await ev(`(async()=>JSON.stringify({ls:{...localStorage}
 ok(!/alice|u-alice|Lab/i.test(JSON.stringify(keep)) && keep.caches.length === 0 && keep.idb === 0, `nothing of alice in storage, cookies, Cache API or IndexedDB: ${JSON.stringify(keep)}`);
 await setMode("bob"); await go("/");
 const b = JSON.parse(await ev(`JSON.stringify({av:document.querySelector('[data-testid=avatar]')?.textContent,body:document.body.innerText,c:[...document.querySelectorAll('[data-testid^=count-]')].map(e=>e.textContent)})`));
-ok(b.av === "BB" && !/Alice/.test(b.body) && JSON.stringify(b.c) === JSON.stringify(["0 running", "2 failed", "7 to review"]), `bob sees his own avatar and counts, none of alice's: ${JSON.stringify({ av: b.av, c: b.c })}`);
+ok(b.av === "BB" && !/Alice/.test(b.body) && JSON.stringify(b.c) === JSON.stringify(["0 running", "sources, claims", "2 failed"]), `bob sees his own avatar and counts, none of alice's: ${JSON.stringify({ av: b.av, c: b.c })}`);
 const heads = await stub("/__log");
 ok(heads.every((x) => !/alice|bob|operator|subject|user/i.test(x.url)), "no request URL names a person (the server decides who is asking)");
 // the HTTP cache must not have kept a read
@@ -186,11 +187,9 @@ ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's 
 const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url));
 ok(wbReqs.length === 8, `each page load reads the six shell endpoints, the attention switch and the account (/workbench/settings) fresh (${wbReqs.length})`);
 
-// ---- 8. the theme button cycles
+// ---- 8. the rail has no Colours toggle (rwr-shell-fid): the theme is set in Settings > Appearance
 await scheme("light"); await go("/");
-const t = [];
-for (let i = 0; i < 3; i++) { await ev(`document.querySelector('[data-testid=theme]').click()`); await sleep(100); t.push(await ev(`String(document.documentElement.getAttribute('data-theme'))`)); }
-ok(JSON.stringify(t) === JSON.stringify(["light", "dark", "null"]), `theme cycle: ${t.join(",")}`);
+ok((await ev(`document.querySelector('[data-testid=theme]')`)) == null && !(await ev(`document.querySelector('nav[aria-label=Main]').textContent`)).includes("Colours"), "no Colours toggle in the rail");
 
 // ---- 9. round 2 (tester findings): own sessions only, header-mode banner, click-inside overlay, inert, narrow widths
 const vp = (width, height, dsf = 1) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: dsf, mobile: false });
@@ -237,6 +236,41 @@ await ev(`document.querySelector('[data-testid=toast-undo]').click()`);
 await sleep(600);
 const acc2 = await stub("/__account/alice");
 ok(acc2["ui.locked_document"]?.value === "documents/k-7f3a/plan.md" && acc2["ui.locked_document"].version === 3, `Undo re-locks the same document with the next version: ${JSON.stringify(acc2)}`);
+
+// ---- 11. rwr-shell-fid: the frame matches Main.dc.html (Default) on every screen
+const CANVAS_RAIL = ["Everywhere", "Home", "Research2 running", "Chat", "Documents", "Ideas", "Podcasts", "Librarysources, claims", "Last document", "Housekeeping", "Imports1 failed", "What's shifting", "Settings", "What moved where"];
+await vp(1440, 900); await setMode("alice");
+for (const path of ["/", "/research", "/documents", "/library", "/settings", "/imports", "/removals"]) {
+  await go(path);
+  const strings = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('nav[aria-label=Main] .sec, nav[aria-label=Main] a')].map(e=>e.textContent.trim()))`));
+  const want = CANVAS_RAIL.filter((x) => x !== "Last document");
+  const got = strings.filter((x) => x !== "Last document" && x !== "Locked document").filter((x) => !/^(Alice|Upgrading)/.test(x));
+  const sameRail = want.every((w) => got.includes(w)) && !got.some((g) => /Cast and voices|Your data|Cleanup|Colours/.test(g));
+  ok(sameRail, `${path}: the rail strings are the canvas rail (${got.join(" | ")})`);
+  const top = JSON.parse(await ev(`JSON.stringify({slot:(()=>{const e=document.querySelector('[data-testid=mini-player-slot]');const r=e.getBoundingClientRect();return {w:r.width,h:r.height,t:e.textContent,hidden:getComputedStyle(e).display}})(),start:document.querySelector('[data-testid=start-research]')?.textContent,sel:document.querySelectorAll('select,datalist').length,col:!!document.querySelector('[data-testid=theme]')})`));
+  ok(top.slot.w === 0 && top.slot.h === 0 && top.slot.t === "" && top.slot.hidden === "none" && top.start === "+ Start research" && top.sel === 0 && !top.col, `${path}: mini-player slot empty and taking no space, + Start research present, no select, no Colours toggle (${JSON.stringify(top)})`);
+}
+// the locked amber heading (alice has a locked document in the stub)
+await go("/"); for (let i = 0; i < 20 && !(await ev(`document.querySelector('[data-testid=doc-slot-title]')?.textContent==='Locked document'`)); i++) await sleep(150);
+ok((await ev(`document.querySelector('[data-testid=doc-slot-title]').textContent`)) === "Locked document" && (await ev(`getComputedStyle(document.querySelector('[data-testid=doc-slot-title]')).color`)) !== (await ev(`getComputedStyle(document.querySelector('#sec-everywhere')).color`)), "a locked document: the rail heading says 'Locked document' in the amber colour");
+// Cast and voices and Your data: reached from Settings, old paths open
+await go("/settings"); await sleep(500);
+for (const [tid, h] of [["sec-cast", "Cast and voices"], ["sec-your-data", "Your data"]]) {
+  await go("/settings"); for (let i = 0; i < 20 && !(await ev(`!!document.querySelector('[data-testid=${tid}]')`)); i++) await sleep(150);
+  await ev(`document.querySelector('[data-testid=${tid}]').click()`); await sleep(700);
+  ok((await ev(`document.querySelector('h1')?.textContent`)) === h && (await ev(`document.querySelector('[aria-current=page]')?.textContent`)).startsWith("Settings"), `Settings > ${h} opens it, with Settings the current entry`);
+}
+for (const [p, h] of [["/cast", "Cast and voices"], ["/your-data", "Your data"]]) {
+  await go(p); for (let i = 0; i < 20 && (await ev(`document.querySelector('h1')?.textContent`)) !== h; i++) await sleep(150);
+  ok((await ev(`document.querySelector('h1')?.textContent`)) === h, `the old path ${p} still opens (${await ev(`document.querySelector('h1')?.textContent + ' | ' + document.querySelector('main').innerText.slice(0, 80)`)})`); await axe(`light ${p}`); }
+// 400 px: nothing in main overflows sideways, with the new rail and top bar
+await vp(400, 800, 1);
+for (const path of ["/", "/settings", "/removals", "/cast", "/your-data"]) {
+  await go(path); await sleep(300);
+  const bad = await ev(overflowExpr({ scroll: "scrolling", edge: "both" }));
+  ok(bad.length === 0, `400px ${path}: nothing in main overflows sideways (${JSON.stringify(bad)})`);
+}
+await vp(1440, 900);
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

@@ -50,11 +50,11 @@ describe("every menu entry opens its route (acceptance 1)", () => {
   it("lists Everywhere and Housekeeping in the planned order", () => {
     render(<App load={load()} />);
     const nav = screen.getByRole("navigation", { name: "Main" });
-    const labels = within(nav).getAllByRole("link").map((a) => a.textContent);
-    expect(labels).toEqual(["Home", "Research", "Chat", "Documents", "Ideas", "Podcasts", "Cast and voices", "Library",
-      "Imports", "Removals and trail", "Cleanup", "Your data", "Settings", "What moved where"]);
-    expect(MENU.filter((r) => r.group === "everywhere").map((r) => r.label)).toEqual(["Home", "Research", "Chat", "Documents", "Ideas", "Podcasts", "Cast and voices", "Library"]);
-    expect(MENU.filter((r) => r.group === "housekeeping").map((r) => r.label)).toEqual(["Imports", "Removals and trail", "Cleanup", "Your data", "Settings"]);
+    const labels = within(nav).getAllByRole("link").map((a) => a.querySelector(".nav-label")?.textContent ?? a.textContent);
+    expect(labels).toEqual(["Home", "Research", "Chat", "Documents", "Ideas", "Podcasts", "Library",
+      "Imports", "What's shifting", "Settings", "What moved where"]);
+    expect(MENU.filter((r) => r.group === "everywhere").map((r) => r.label)).toEqual(["Home", "Research", "Chat", "Documents", "Ideas", "Podcasts", "Library"]);
+    expect(MENU.filter((r) => r.group === "housekeeping").map((r) => r.label)).toEqual(["Imports", "What's shifting", "Settings"]);
   });
   for (const r of MENU.filter((m) => !m.screen)) { // a built screen (a `screen` on its route) has its own tests
     it(`${r.label}: click opens ${r.path}, a heading and a plain "coming in phase ${r.phase}" state`, () => {
@@ -109,7 +109,7 @@ describe("the counts match the reads (acceptance 2)", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("2 running"));
     expect(screen.getByTestId("count-imports").textContent).toBe("1 failed");
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("4 to review");
+    expect(screen.queryByTestId("count-cleanup")).toBeNull(); // the canvas draws no count on What's shifting
     // exactly these reads, GET only, all through the one door (rwr-attention-emitters: the shell also reads the person's own attention switch)
     // the counts appear when the three data reads settle; the settings / whoami / me reads are made by other
     // parts of the shell and can land later on a loaded host, so wait for the whole list rather than race it
@@ -123,7 +123,7 @@ describe("the counts match the reads (acceptance 2)", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("count-research").textContent).toBe("0 running"));
     expect(screen.queryByTestId("count-imports")).toBeNull();
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("0 to review");
+    expect(screen.queryByTestId("count-cleanup")).toBeNull();
   });
   it("cleanup needs both of its reads", async () => {
     fixture({ sources: { total: 5 }, fail: ["/reopen-candidates"] });
@@ -179,7 +179,7 @@ describe("keyboard (acceptance 4)", () => {
       expect(a.getAttribute("href")).toMatch(/^\//);
       expect(a.getAttribute("tabindex")).toBeNull();
     }
-    for (const id of ["search-box", "start-research", "theme"]) expect(screen.getByTestId(id).getAttribute("tabindex")).toBeNull();
+    for (const id of ["search-box", "start-research"]) expect(screen.getByTestId(id).getAttribute("tabindex")).toBeNull();
   });
   it("a visible focus ring is defined for links, buttons and inputs (the browser suite checks it renders)", () => {
     const css = readFileSync("src/styles.css", "utf8");

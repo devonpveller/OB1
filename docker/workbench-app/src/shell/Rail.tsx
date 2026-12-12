@@ -2,7 +2,6 @@
 import { ROUTES, OVERVIEW_PATH, activeMenuPath, type Group } from "../routes";
 import type { DocRef } from "../lib/state";
 import { countText, type ShellData } from "../lib/shell-data";
-import type { ThemeChoice } from "../lib/theme";
 import { Link } from "./Link";
 import { docHref } from "../screens/documents/docs-data";
 
@@ -11,7 +10,9 @@ const dot: Record<Group, string> = { everywhere: "dot", housekeeping: "hdot" };
 function countOf(path: string, d: ShellData): string | null {
   if (path === "/research" && d.running !== undefined) return countText(d.running, "running");
   if (path === "/imports" && d.failedJobs !== undefined) return countText(d.failedJobs, "failed");
-  if (path === "/cleanup" && d.cleanup !== undefined) return countText(d.cleanup, "to review");
+  // the canvas draws "sources, claims" under Library: fixed words, not a number
+  if (path === "/library") return "sources, claims";
+  // no count for Podcasts ("1 live" on the canvas): the shell has no read for live episodes, so none is invented
   return null;
 }
 
@@ -27,8 +28,8 @@ function Item({ path, label, group, current, d }: { path: string; label: string;
   );
 }
 
-export function Rail({ path, d, locked, last, theme, onTheme }:
-  { path: string; d: ShellData; locked: DocRef | null; last: DocRef | null; theme: ThemeChoice; onTheme: () => void }) {
+export function Rail({ path, d, locked, last }:
+  { path: string; d: ShellData; locked: DocRef | null; last: DocRef | null }) {
   const current = activeMenuPath(path);
   const slot = locked ?? last;
   const section = (g: Group) => ROUTES.filter((r) => r.inMenu && r.group === g);
@@ -44,7 +45,6 @@ export function Rail({ path, d, locked, last, theme, onTheme }:
       {section("housekeeping").map((r) => <Item key={r.path} path={r.path} label={r.label} group="housekeeping" current={current} d={d} />)}
       <div className="rail-foot">
         <Link to={OVERVIEW_PATH} className={"nav quiet" + (current === OVERVIEW_PATH ? " on" : "")} aria-current={current === OVERVIEW_PATH ? "page" : undefined} data-testid="nav-overview">What moved where</Link>
-        <button type="button" data-testid="theme" onClick={onTheme}>Colours: {theme}</button>
       </div>
     </nav>
   );

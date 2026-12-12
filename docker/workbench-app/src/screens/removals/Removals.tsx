@@ -421,7 +421,7 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   const tabs: [Tab, string][] = [["removed", "Removed"], ["trail", "Trail"]];
   return (
     <section className="screen removals" data-testid="removals">
-      <h1>Removals and trail</h1>
+      <h1>What's shifting</h1>
       <p className="lead">Everything you or the library took out, how to get it back, and a record of what happened.</p>
       <div role="tablist" aria-label="Removals and trail" className="rm-tabs"
         onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = tab === "removed" ? "trail" : "removed"; setTab(n); document.getElementById("tab-" + n)?.focus(); e.preventDefault(); } }}>

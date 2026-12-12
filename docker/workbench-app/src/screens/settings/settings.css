@@ -11,6 +11,8 @@
 .settings .frame-s { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
 .settings .snav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .settings .snav button { width: 100%; text-align: left; border-color: transparent; background: transparent; padding: 6px 10px; }
+.settings .snav a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--fg); text-decoration: none; }
+.settings .snav a:hover { background: var(--sunken); }
 .settings .snav button:hover { background: var(--sunken); }
 .settings .snav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
 .settings .spanel h2 { margin: 0; font-size: 17px; font-weight: 600; }

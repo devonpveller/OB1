@@ -121,7 +121,7 @@ describe("F3 the Ctrl+K overlay", () => {
   });
   it("focus goes back to the opener on close (the control that had focus when Ctrl+K was pressed)", () => {
     render(<App load={async () => ({ loaded: true, who: null, defaultSubject: false })} />);
-    const theme = screen.getByTestId("theme");
+    const theme = screen.getByTestId("nav-library");
     theme.focus();
     open();
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -135,7 +135,7 @@ describe("F4 independent reads, and a read that hit its cap", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("avatar")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("count-imports").textContent).toBe("1 failed"));
-    expect(screen.getByTestId("count-cleanup").textContent).toBe("2 to review");
+    expect(screen.queryByTestId("count-cleanup")).toBeNull(); // rwr-shell-fid: the canvas draws no count on What's shifting; the read stays
     expect(screen.queryByTestId("count-research")).toBeNull();
   });
   it("a read that fails does not hold back the avatar either", async () => {
@@ -156,8 +156,8 @@ describe("F4 independent reads, and a read that hit its cap", () => {
   });
   it("reopen candidates at the cap (500) make the cleanup count a '+' too", async () => {
     lab({ total: 3, candidates: Array.from({ length: 500 }, () => ({ evidence: [{}] })) });
-    render(<App />);
-    await waitFor(() => expect(screen.getByTestId("count-cleanup").textContent).toBe("503+ to review"));
+    const d = await (await import("../src/lib/shell-data")).loadShellData();
+    expect(d.cleanup).toEqual({ n: 503, more: true }); // still read and parsed (rwr-shell-fid: not drawn in the rail)
   });
   it("below the cap the number is exact", async () => {
     lab({ sessions: Array.from({ length: 199 }, () => card(true)) });

@@ -25,6 +25,7 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--sunken)
 .btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 14px; border-radius: 8px; font-weight: 500; font-size: 13px; text-decoration: none; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg); white-space: nowrap; }
 .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.pri:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+.mp-slot[hidden] { display: none; }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--fg); color: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
 .lock { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-radius: 999px; background: var(--lock-bg); color: var(--lock-fg); font-size: 13px; max-width: min(360px, 100%); }
