@@ -6,12 +6,18 @@ export const RETRIED_ALREADY: string;
 export const MB: number;
 export const UPLOAD_LIMITS: { max_file_bytes: number; max_unfinished_bytes: number; max_piece_bytes: number; piece_bytes: number; abandon_hours: number };
 export const NO_SUCH_UPLOAD: string;
+export const WHO_SEES_ASK: string;
+export const NOT_A_LINK: string;
+export const MAX_BATCH_LINES: number;
+export const MAX_BATCH_FILES: number;
 export function actionsOf(status: string): { actions: string[]; primary: string };
 export function createFake(): {
   handle(req: { who: string; method: string; path: string; query?: Record<string, string>; json?: any; form?: any; bytes?: { length: number; head: string } | null }): { status: number; body: any } | null;
   seed(owner: string, fields?: Record<string, any>): any;
   set(id: string, status: string, error?: string | null): any;
   jobs: Map<string, any>;
+  batches: Map<string, { id: string; owner: string; kind: string; who_sees: string }>;
+  attention: Map<string, string>;
   uploads: Map<string, any>;
   busy: { offset: number; times: number }[];
   startFinishing(uploadId: string, polls: number, target?: Record<string, string>): void;

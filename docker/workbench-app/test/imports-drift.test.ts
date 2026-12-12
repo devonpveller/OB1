@@ -125,3 +125,39 @@ describe.skipIf(!haveUploads)("the activity window is above the server's piece w
     expect(UPLOAD_TUNING.activeMs).toBeGreaterThan(Number(m![1].replace(/_/g, "")));
   });
 });
+
+// rwr-imports-fid: the batch routes the screen sends to, and the sentences the fake answers with, are the server's own
+import { MAX_BATCH_FILES as FAKE_FILES, MAX_BATCH_LINES as FAKE_LINES, NOT_A_LINK, WHO_SEES_ASK } from "../e2e/imports-fake.mjs";
+import { MAX_BATCH_FILES, MAX_BATCH_LINES } from "../src/screens/imports/imports-data";
+import { FAILURE_TEXT_KEYS } from "./imports-failure-keys";
+const BATCH = resolve(__dirname, "../../workbench/src/batch");
+describe.skipIf(!existsSync(resolve(BATCH, "service.ts")))("the fake and the screen match the server's batch source", () => {
+  const read = (f: string) => readFileSync(resolve(BATCH, f), "utf8");
+  it("the line and file limits, who_sees' own question, and the not-a-link reason", () => {
+    expect(read("lines.ts")).toMatch(new RegExp(`MAX_BATCH_LINES = ${MAX_BATCH_LINES};`));
+    expect(read("service.ts")).toMatch(new RegExp(`MAX_BATCH_FILES = ${MAX_BATCH_FILES};`));
+    expect([FAKE_LINES, FAKE_FILES]).toEqual([MAX_BATCH_LINES, MAX_BATCH_FILES]);
+    expect(read("repo.ts")).toContain(`WHO_SEES_ASK = "${WHO_SEES_ASK}"`);
+    expect(read("lines.ts")).toContain(`notALink: "${NOT_A_LINK}"`);
+  });
+  it("the routes the screen posts to exist, the files route takes who_sees and `files` parts", () => {
+    const route = readFileSync(resolve(__dirname, "../../workbench/src/contracts/routes/import_batch.ts"), "utf8");
+    expect(route).toContain('path: `${P}/batch`');
+    expect(route).toContain('path: `${P}/batch/files`');
+    expect(route).toContain('const P = "/workbench/intake"');
+    expect(route).toMatch(/form\.fields\["who_sees"\]/);
+  });
+  it("a job's detail carries batch_id and who_sees (what the list reads to say Only me or Everyone)", () => {
+    expect(readFileSync(resolve(SERVER, "repo.ts"), "utf8")).toMatch(/'batch_id', j\.batch_id,\s*'who_sees'/);
+  });
+});
+describe.skipIf(!have)("every failure sentence the pipeline can store is one the screen has a place for", () => {
+  it("each FAILURE_TEXT value is in the screen's table (an unknown one would fall to the generic server card)", () => {
+    const text = src("pipeline.ts");
+    const block = text.slice(text.indexOf("FAILURE_TEXT: Record<string, string> = {"));
+    const values = [...block.slice(0, block.indexOf("};")).matchAll(/:\s*"([^"]+)"/g)].map((m) => m[1]);
+    expect(values.length).toBeGreaterThan(10);
+    const unknown = values.filter((v) => !FAILURE_TEXT_KEYS.includes(v));
+    expect(unknown).toEqual(["the research service is not configured for the workspace (RESEARCH_URL, RESEARCH_WORKSPACE_KEY)"]); // the one that is the generic server case on purpose
+  });
+});

@@ -55,6 +55,8 @@ const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await sc
 const titles = () => ev(`JSON.stringify([...document.querySelectorAll('[data-testid=imp-title]')].map(e=>e.textContent))`).then(JSON.parse);
 const txt = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent||''`);
 const pickRow = (t) => clickText("[data-testid=imp-row]", t);
+const SHOTS = process.env.SHOTS === "1";
+const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png" }); (await import("node:fs")).writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const overflow = () => ev(`JSON.stringify({sw:document.querySelector('main').scrollWidth,cw:document.querySelector('main').clientWidth,doc:document.documentElement.scrollWidth,vw:innerWidth})`).then(JSON.parse);
 
 // ---- 1. alice: the list, counts, filters
@@ -79,17 +81,17 @@ await axeBoth("Imports list");
 
 // ---- 2. a failed fetch: reason, Try again ONCE
 await pickRow("refused");
-ok(/the page answered with an error/.test(await txt("[data-testid=imp-why]")), "a failed fetch shows its reason");
-ok(/Only you/.test(await txt("[data-testid=imp-details]")) && /alpha plan/.test(await txt("[data-testid=imp-details]")), "details name who sees it and where it landed");
+ok(/The link could not be imported/.test(await txt("[data-testid=fc-what]")), "a failed fetch says what happened, in the app's own words (R4)");
+ok(/Only me/.test(await txt("[data-testid=imp-details]")) && /alpha plan/.test(await txt("[data-testid=imp-details]")), "details name who sees it and where it landed");
 await axeBoth("Imports details of a failed item");
-await click("[data-testid=imp-retry]");
+await click("[data-testid=fc-retry]");
 ok(await waitFor(`/Trying again/.test(document.querySelector('[data-testid=imp-note]').textContent)`), "Try again says it is trying again");
-ok(await ev(`!document.querySelector('[data-testid=imp-retry]')`), "Try again is gone while it runs");
+ok(await ev(`!document.querySelector('[data-testid=fc-retry]')`), "Try again is gone while it runs");
 let lg = await stub("/__log");
 ok(lg.filter((x) => /\/retry$/.test(x.url)).length === 1 && lg.filter((x) => /\/retry$/.test(x.url))[0].keyOk, "exactly one retry reached the server, with the door key");
 await stub("/__set/alice/refused/failed?error=the%20page%20answered%20with%20an%20error", "POST");
 ok(await waitFor(`!!document.querySelector('[data-testid=imp-no-retry]')`, 15000), "after the second failure (the page's own poll sees it) the screen says it was already tried twice");
-ok(await ev(`!document.querySelector('[data-testid=imp-retry]')`) && /the page answered with an error/.test(await txt("[data-testid=imp-why]")), "Try again is not offered a third time and the reason is still shown");
+ok(await ev(`!document.querySelector('[data-testid=fc-retry]')`) && /The link could not be imported/.test(await txt("[data-testid=fc-what]")), "Retry is not offered a third time and what happened is still shown");
 lg = await stub("/__log");
 ok(lg.filter((x) => /\/retry$/.test(x.url)).length === 1, "still exactly one retry request in total");
 await axeBoth("Imports after the second failure");
@@ -200,12 +202,12 @@ await setMode("alice");
 await go("/imports");
 await ev(`document.activeElement.blur()`);
 const stops = [];
-for (let i = 0; i < 40; i++) {
+for (let i = 0; i < 60; i++) {
   await key("Tab", "Tab", 9);
   stops.push(JSON.parse(await ev(`(()=>{const e=document.activeElement;const cs=getComputedStyle(e);return JSON.stringify({t:e.dataset.testid||e.textContent.trim().slice(0,24),inMain:!!e.closest('main'),ow:parseFloat(cs.outlineWidth),os:cs.outlineStyle,fv:e.matches(':focus-visible')})})()`)));
 }
 const main = stops.filter((s) => s.inMain);
-for (const need of ["imp-add-toggle", "filter-all", "filter-run", "filter-fail", "filter-mine", "imp-row", "panel-details", "panel-inlets"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
+for (const need of ["imp-add-toggle", "filter-all", "filter-run", "filter-fail", "filter-mine", "imp-row", "panel-details", "panel-inlets", "panel-insights"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
 ok(main.every((s) => s.fv && s.os !== "none" && s.ow >= 2), `all ${main.length} Tab stops on the screen show a focus ring of at least 2px`);
 await ev(`[...document.querySelectorAll('[data-testid=imp-row]')].find(r=>r.textContent.includes('refused')).focus()`);
 await key("Enter", "Enter", 13);
@@ -236,6 +238,71 @@ for (const [w, h] of [[800, 900], [400, 800]]) {
   const o2 = await overflow();
   ok(o2.sw <= o2.cw, `at ${w}px wide the add form does not overflow (${o2.sw}/${o2.cw})`);
   await click("[data-testid=imp-add-toggle]");
+}
+await viewport(1440, 900);
+
+// ---- 9b. rwr-imports-fid: the canvas (v95): panels beside the list, Only me by default, a failed import as an R4 card, See the N items, Insights
+await go("/imports");
+{
+  const geo = JSON.parse(await ev(`JSON.stringify((()=>{const r=(t)=>document.querySelector('[data-testid='+t+']').getBoundingClientRect();const l=r('imp-layout').children?null:null;const lay=document.querySelector('[data-testid=imp-layout]');const a=lay.children[0].getBoundingClientRect(),b=document.querySelector('[data-testid=imp-side]').getBoundingClientRect(),row=r('imp-row'),tog=r('imp-add-toggle'),flt=r('filter-all');return {listR:a.right,sideL:b.left,sideT:b.top,listT:a.top,rowB:row.bottom,tog:tog.top,flt:flt.top,rowT:row.top,sideW:b.width,vw:innerWidth}})())`));
+  ok(geo.sideL >= geo.listR - 1 && Math.abs(geo.sideT - geo.listT) < 4, `R1: the panels column sits beside the list column at 1440 px, top-aligned (list right ${Math.round(geo.listR)}, panels left ${Math.round(geo.sideL)}, tops ${Math.round(geo.listT)}/${Math.round(geo.sideT)})`);
+  ok(geo.tog < geo.flt && geo.flt < geo.rowT, `R1: Add, then the filters, then the list rows, top to bottom (${Math.round(geo.tog)} < ${Math.round(geo.flt)} < ${Math.round(geo.rowT)})`);
+  ok((await ev(`document.querySelector('[data-testid=panel-insights]').getAttribute('aria-pressed')`)) === "true" && /No suggestions yet/.test(await txt("[data-testid=imp-insights]")), "the right panel opens on Insights for your inlets, with an empty state (no suggestion source yet)");
+  ok(await waitFor(`!!document.querySelector('[data-testid=insights-muted]')`) && /Turn on attention tracking in Settings/.test(await txt("[data-testid=insights-muted]")), "attention tracking off: Reading vs inlets is one muted line linking to Settings");
+  ok((await ev(`document.querySelector('[data-testid=insights-muted] a').getAttribute('href')`)) === "/settings?pane=user-attention-tracking&from=imports", "... and the link goes to the attention setting");
+  await shot("imports-normal-default");
+  await axeBoth("Imports Insights panel (default)");
+}
+{
+  await click("[data-testid=panel-inlets]"); await waitFor(`document.querySelectorAll('[data-testid=inlet-row]').length===2`);
+  ok(/Connected/.test(await txt("[data-testid=inlet-status]")) && (await ev(`[...document.querySelectorAll('[data-testid=inlet-manage]')].every(a=>a.textContent==='Manage in Settings'&&a.getAttribute('href')==='/settings')`)) && !/\b(Pause|Resume)\b/.test(await txt("[data-testid=inlets-list]")) && (await ev(`document.querySelectorAll('[data-testid=imp-inlets] button').length`)) === 0, "Inlets panel: status, Manage in Settings, and no Pause or Resume button");
+  await shot("imports-inlets-panel");
+}
+{
+  await pickRow("refused");
+  ok(await ev(`!!document.querySelector('[data-testid=imp-failure]')`) && /Can you fix it\? Yes/.test(await txt("[data-testid=fc-fixable]")) && (await ev(`document.querySelector('[data-testid=fc-fixes] a').getAttribute('href')`)) === "/imports?add=1", "R4: a failed import: what happened, can you fix it, a link to add it again");
+  const fcw = await ev(`document.querySelector('[data-testid=imp-failure] [data-testid=fc-retry]') ? 'retry' : 'none'`);
+  ok(fcw === "retry" || (await ev(`!!document.querySelector('[data-testid=imp-no-retry]')`)), "R4: Retry is there (or the screen says it was already tried twice)");
+  await clickText("[data-testid=imp-failure] button", "Show details");
+  ok(/stopped before anything was changed/.test(await txt("[data-testid=fc-details]")) && !/the page answered with an error/.test(await txt("[data-testid=imp-failure]")), "R4: Show details shows only the fixed lines, never the service's sentence");
+  await shot("imports-details-failed");
+  await axeBoth("Imports failed card with details");
+  await pickRow("held-article");
+  const see = JSON.parse(await ev(`JSON.stringify({t:document.querySelector('[data-testid=imp-see-link]').textContent,h:document.querySelector('[data-testid=imp-see-link]').getAttribute('href')})`));
+  ok(see.t === "See the 1 item this import added" && /^\/library\?import=[0-9a-f-]{36}$/.test(see.h), `Details of a landed import: "${see.t}" -> ${see.h.slice(0, 20)}...`);
+  await shot("imports-details-landed");
+  await click("[data-testid=imp-see-link]");
+  ok(await waitFor(`!!document.querySelector('[data-testid=import-chip]')`) && (await ev(`document.querySelector('[data-testid=import-back]').getAttribute('href')`)) === "/imports" && !/alpha|held-article/i.test(await txt("[data-testid=import-chip-bar]")), "'See the N items' opens Discover with the import chip and Back to Imports (no title in the chip)");
+  await go("/imports");
+}
+{
+  await click("[data-testid=imp-add-toggle]");
+  await waitFor(`!!document.querySelector('[data-testid=who-me]')`);
+  ok((await ev(`document.querySelector('[data-testid=who-me]').getAttribute('aria-pressed')`)) === "true" && /Held private to you/.test(await txt("[data-testid=imp-who]")) && !(await ev(`!!document.querySelector('[data-testid=who-gate]')`)), "Add an import: Who sees it opens on Only me");
+  await shot("imports-add-an-import");
+  await click("[data-testid=who-all]");
+  ok(/same admission gate as research before anyone else can see it/.test(await txt("[data-testid=who-gate]")), "ticking Everyone shows the admission-gate line");
+  await axeBoth("Imports add form with Everyone");
+  await click("[data-testid=who-me]");
+  await click("[data-testid=mode-links]");
+  await ev(`document.querySelector('[data-testid=add-paste]').focus()`);
+  await send("Input.insertText", { text: "https://alpha.example/m1\nnot a link\nhttps://alpha.example/m2" });
+  ok(/3 lines: 2 to import, 1 that is not a web link/.test(await txt("[data-testid=paste-summary]")), "Many links: each line is checked as you paste");
+  await click("[data-testid=add-submit]");
+  ok(await waitFor(`/Added 2 of 3/.test(document.querySelector('[data-testid=imp-note]').textContent)`), "Many links: two made, one left out, said in the note");
+  const bp = (await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/intake/batch").pop();
+  ok(bp && JSON.stringify(bp.keys.sort()) === JSON.stringify(["text", "who_sees"]) && bp.keyOk, "the batch POST carried only text and who_sees, with the door key");
+  ok(await waitFor(`[...document.querySelectorAll('[data-testid=imp-row]')].some(r=>r.textContent.includes('alpha.example/m1')&&/Only me/.test(r.textContent))`), "the batch's jobs are in the list as Only me");
+}
+for (const [w, h] of [[1100, 900], [400, 800]]) {
+  await viewport(w, h); await go("/imports");
+  const o = await overflow();
+  const inner = await ev(`JSON.stringify([...document.querySelectorAll('main *')].filter(e=>{const c=getComputedStyle(e);return e.scrollWidth>e.clientWidth+1&&!/(auto|scroll|hidden)/.test(c.overflowX)&&e.clientWidth>0&&e.tagName!=='INPUT'&&getComputedStyle(e).display!=='inline'}).slice(0,5).map(e=>e.tagName+'.'+e.className))`);
+  ok(o.sw <= o.cw && o.doc <= o.vw && inner === "[]", `at ${w}px the whole screen (panels included) fits: main ${o.sw}/${o.cw}, inner overflow ${inner}`);
+  await click("[data-testid=panel-details]"); await clickText("[data-testid=imp-row]", "refused");
+  const o3 = await overflow();
+  ok(o3.sw <= o3.cw, `at ${w}px a failed import's card fits (${o3.sw}/${o3.cw})`);
+  if (w === 400) await shot("imports-400px");
 }
 await viewport(1440, 900);
 

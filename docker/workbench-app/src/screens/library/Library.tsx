@@ -100,6 +100,9 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
 
   const tab = TABS.find((t) => t.path === route.path) ?? TABS[0];
   const item = parseItem(window.location.search);
+  // rwr-imports-fid: arriving from Imports ("See the N items this import added"): Discover carries the import as a removable chip and a way back.
+  // Only the opaque id of the import is read, and only a well-formed one; the chip names no file or link.
+  const fromImport = (() => { const v = new URLSearchParams(window.location.search).get("import") ?? ""; return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : null; })();
   const openItem = item && item !== "bad" ? item : null;
 
   const sourceIds = useMemo(() => {
@@ -366,6 +369,14 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
             onConfirm={(sel: PickerItem[]) => { const d = sel[0]; if (d) void runAdd(picking.items, picking.skipped, d.id, d.title); }} />
         )}
       </section>
+
+      {fromImport && tab.id === "discover" && !openItem && item !== "bad" && (
+        <div className="card" data-testid="import-chip-bar">
+          <span className="meta">Showing what one import added: </span>
+          <span className="rv-chip" data-testid="import-chip">From an import <Link to="/library" data-testid="import-chip-remove" aria-label="Remove the import filter">x</Link></span>{" "}
+          <Link to="/imports" data-testid="import-back">Back to Imports</Link>
+        </div>
+      )}
 
       {/* ── the tab ── */}
       {item === "bad" && (

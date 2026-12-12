@@ -111,7 +111,7 @@ describe("a big file goes up in pieces and becomes one held job (acceptance 1, 2
     // never the single multipart request
     expect(requestLog().filter((r) => r.url === "/workbench/intake/add")).toHaveLength(0);
     await waitFor(() => expect(screen.getAllByTestId("imp-title").map((e) => e.textContent)).toEqual([MARK]));
-    expect(screen.getByTestId("imp-row").textContent).toMatch(/Only you/);
+    expect(screen.getByTestId("imp-row").textContent).toMatch(/Only me/);
     expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/);
   }, 30000);
 

@@ -40,6 +40,7 @@ export type Job = {
   id: string; kind: JobKind; status: string; created: string; updated: string;
   origin: string; url: string; filename: string; contentType: string;
   refineryId: string; docPath: string; sourceId: string; error: string; attempts: number; actions: string[];
+  batchId: string; whoSees: "only_me" | "everyone" | ""; // from a batch (rwr-import-batch-api): the job detail carries batch_id and the batch's who_sees
 };
 export type JobsRead = { jobs: Job[]; capped: boolean };
 
@@ -57,6 +58,7 @@ function shape(j: any): Job {
     refineryId: str(d.refinery_id), docPath: str(d.doc_path), sourceId: str(d.held_source_id || d.source_id),
     error: str(d.error), attempts: Number.isInteger(d.attempts) ? d.attempts : 1,
     actions: Array.isArray(d.actions) ? d.actions.filter((a: unknown) => a === "retry" || a === "cancel") : [],
+    batchId: str(d.batch_id), whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
   };
 }
 
@@ -85,11 +87,12 @@ export const needsLook = (j: Job) => j.status === "failed";
 // Who sees it. An add is HELD in the person's refinery; a held source is PRIVATE to that user's idea until it is
 // admitted (rw-held-owner-scope; init-research-contract.sql, "held sources"), so "Only you" is the stated rule. An
 // import (the older file / link import) lands in the shared library directly. This is the job's own fact, not a guess.
-export const isPrivate = (j: Job) => j.kind === "add";
+// A job made by a batch carries the batch's own who_sees (the server's word); an add outside a batch is held for the person.
+export const isPrivate = (j: Job) => (j.whoSees ? j.whoSees === "only_me" : j.kind === "add");
 export const whoSees = (j: Job): { short: string; long: string } =>
   isPrivate(j)
-    ? { short: "Only you", long: "Only you. A held source is private to your refinery until it is admitted." }
-    : { short: "Shared library", long: "Everyone on the workbench: an import lands in the shared library." };
+    ? { short: "Only me", long: "Only me. Held private to you until it is admitted." }
+    : { short: "Everyone", long: "Everyone on the workbench: it joins the shared library once it passes the same admission gate as research." };
 
 export const fromOf = (j: Job): string =>
   j.origin === "owui" ? "Open WebUI chat" : j.kind === "add" || j.url || j.filename ? (j.url ? "Link" : "File") : "Import";
@@ -267,3 +270,45 @@ export function reconcileAborted(subject: string, rows: UploadRow[]) {
     else if (seen !== r.updated) ids.delete(id);
   }
 }
+
+
+// ── many at once (rwr-import-batch-api): POST /workbench/intake/batch (links) and /batch/files (multipart). who_sees is required by the
+// server and never defaulted THERE; the screen's default is Only me. Both answer 202 with the batch: totals say what was made, left out, skipped.
+export type WhoSees = "only_me" | "everyone";
+export const MAX_BATCH_LINES = 100; // workbench/src/batch/lines.ts (test/imports-drift.test.ts reads it)
+export const MAX_BATCH_FILES = 20; // workbench/src/batch/service.ts
+export const BATCH_FILE_LIMIT_BYTES = FILE_LIMIT_BYTES; // a batch file is read in one request: the intake's 25 MB
+export type BatchTotals = { lines: number; jobs: number; leftOut: number; skipped: number };
+export type BatchMade = { id: string; totals: BatchTotals; firstLeftOut: string };
+const batchOf = (data: any): BatchMade => {
+  const t = data?.totals;
+  if (!data || typeof data.id !== "string" || !t || typeof t.lines !== "number") throw new Error("unexpected answer: a batch");
+  const out = Array.isArray(data.items) ? data.items.find((i: any) => i && i.outcome === "left_out" && typeof i.reason === "string") : null;
+  return { id: data.id, totals: { lines: t.lines, jobs: Number(t.jobs) || 0, leftOut: Number(t.left_out) || 0, skipped: Number(t.skipped) || 0 }, firstLeftOut: out ? out.reason : "" };
+};
+export async function startLinks(text: string, who: WhoSees): Promise<BatchMade> {
+  return batchOf((await api("POST", "/workbench/intake/batch", { who_sees: who, text })).data);
+}
+export async function startFiles(files: File[], who: WhoSees): Promise<BatchMade> {
+  const form = new FormData();
+  form.append("who_sees", who);
+  for (const f of files) form.append("files", f);
+  return batchOf((await apiForm("/workbench/intake/batch/files", form)).data);
+}
+// the lines of a paste, the way the screen can judge them before sending (the server judges again, and says why a line is left out)
+export function pasteLines(text: string): { n: number; text: string; ok: boolean }[] {
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l, i) => ({ n: i + 1, text: l, ok: linkProblem(l) === null }));
+}
+
+// A failed import in the app's own words (rwr-fix-link's FailureCard takes only fixed sentences). The server's text is one of a fixed set
+// (intake/pipeline.ts FAILURE_TEXT); each is matched WHOLE, and anything else is the generic "server" case. Server text is never printed.
+export type FailureKind = "bad-link" | "bad-file" | "slow" | "server" | "gone";
+const FAILURE_KIND: Record<string, FailureKind> = {
+  "the link was refused: not a public web address": "bad-link", "not a web page, PDF or YouTube video": "bad-link",
+  "the link is not the content type chosen for it": "bad-link", "the link redirects too many times": "bad-link", "the page answered with an error": "bad-link",
+  "the video has no transcript that can be read": "bad-link", "the page or file is too large": "bad-file", "no readable text in it": "bad-file",
+  "the file could not be read": "bad-file", "the file is gone; add it again": "gone",
+  "the page could not be reached": "slow", "the page did not answer in time": "slow", "the page could not be fetched": "slow",
+  "the research service is not answering": "server", "the research service could not fetch it": "server", "it could not be held in the refinery": "server",
+};
+export const failureKind = (j: Job): FailureKind => FAILURE_KIND[j.error] ?? "server";

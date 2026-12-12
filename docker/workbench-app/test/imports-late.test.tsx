@@ -88,7 +88,7 @@ describe("late answers never land on the next person", () => {
     await waitFor(() => expect(titles().length).toBe(2));
     pickRow("refused");
     gate("/retry");
-    fireEvent.click(screen.getByTestId("imp-retry"));
+    fireEvent.click(screen.getByTestId("fc-retry"));
     await settle();
     who = "u-bob";
     rerender(<Imports subject="u-bob" whoAnswered />);
@@ -129,7 +129,7 @@ describe("messages name no document, idea or item", () => {
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
     grab();
-    pickRow("refused"); fireEvent.click(screen.getByTestId("imp-retry"));
+    pickRow("refused"); fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/)); grab();
     pickRow("chat-link"); fireEvent.click(screen.getByTestId("imp-cancel"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Cancelled/)); grab();

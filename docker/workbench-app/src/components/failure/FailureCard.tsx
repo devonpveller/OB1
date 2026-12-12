@@ -78,7 +78,7 @@ export function FailureCard(p: FailureCardProps) {
       {yes && <p className="fc-line meta" data-testid="fc-after">{plainText(p.next)}</p>}
       <p className="fc-acts">
         {p.onRetry && (
-          <button type="button" className="fc-retry" onClick={retry} disabled={retrying} aria-busy={retrying}>
+          <button type="button" className="fc-retry" data-testid="fc-retry" onClick={retry} disabled={retrying} aria-busy={retrying}>
             {retrying ? "Retrying..." : plainText(p.retryLabel, 40) || "Retry"}
           </button>
         )}
