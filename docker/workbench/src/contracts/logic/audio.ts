@@ -65,7 +65,7 @@ export function within(root: string, p: string): boolean {
 }
 
 // An absolute POSIX path with no empty, "." or ".." segment.
-function cleanAbsolute(p: string): boolean {
+export function cleanAbsolute(p: string): boolean {
   const q = WINDOWS ? p.replace(DRIVE, "") : p;
   if (!q.startsWith("/") || q.includes("\0") || q.includes("\\")) return false;
   return trim(q).split("/").slice(1).every((s) => s !== "" && s !== "." && s !== "..");

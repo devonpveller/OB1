@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""run-pod-script-mutants.py - rwr-pod-script-api: each named mutant of the item's code must be KILLED by the unit file
+(src/contracts/pod_script_test.ts). One mutant at a time is applied to the real source, the unit file runs, and the file is
+restored byte for byte (also on Ctrl+C). A mutant whose text is no longer in the source is an ERROR (the runner is stale), never a pass.
+
+    python run-pod-script-mutants.py [--only M1,M5] [--out <file>]
+
+Exit 0 = every mutant killed. The lab-level mutants (a SQL predicate) are run by run-pod-script-tests.ps1 against a mutated image, not here.
+"""
+import argparse
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WB = os.path.dirname(HERE)
+C = os.path.join(WB, "src", "contracts")
+REPO = os.path.join(C, "repo", "pod_script.ts")
+LOGIC = os.path.join(C, "logic", "pod_script.ts")
+AUDIO = os.path.join(C, "logic", "audio.ts")
+ROUTE = os.path.join(C, "routes", "podcasts.ts")
+
+# (id, file, old, new, what it is, the case that must kill it)
+MUTANTS = [
+    ("M1", REPO, "await visibleTo(d, who, input, universe)",
+     "await visibleTo(d, { ...who, sub: ep.owner_sub, key: ep.owner_sub, actor: ep.owner_sub }, input, universe)",
+     "THE NAMED MUTANT: references are resolved as the OWNER, not the viewer", "U5, U5b, U5c, U5d"),
+    ("M2", REPO, "    if (!m) continue;\n", "    if (!m) continue;\n    for (const r of universe) out.set(keyOf(r), r.id);\n",
+     "the viewer can read one thing, so every recorded thing is named (by id)", "U5b"),
+    ("M3", LOGIC, "    if (name === undefined) hidden = true;",
+     "    if (name === undefined) { hidden = true; out.push({ readable: false, type: null, id: null, label: GENERIC_LINE }); }",
+     "one generic line PER hidden thing (the count leaks)", "U5, U5c"),
+    ("M4", LOGIC, "{ readable: false, type: null, id: null, label: GENERIC_LINE });\n  return out;",
+     "{ readable: false, type: refs[0]?.type ?? null, id: null, label: GENERIC_LINE });\n  return out;",
+     "the generic line carries the kind of the first thing", "U5, U5b"),
+    ("M5", LOGIC, "{ readable: false, type: null, id: null, label: GENERIC_LINE });\n  return out;",
+     "{ readable: false, type: null, id: null, label: `${GENERIC_LINE} (${refs.length - out.length})` });\n  return out;",
+     "the generic line says how many are hidden", "U5, U5c"),
+    ("M6", AUDIO, 'return kind !== "service" && kind !== "anonymous";', "return true;",
+     "a service key or an anonymous caller may read a shared script", "U6, U7"),
+    ("M7", LOGIC, "  const times = timesOf(turns.length, i.render);\n", "  const times = timesOf(turns.length, i.render);\n  if (!times) throw new Error(\"untimed\");\n",
+     "an episode with no timed script is an error", "U2"),
+    ("M8", LOGIC, "    at = at + s + PAUSE_SECONDS;", "    at = at + s;", "the renderer's pause between turns is ignored", "U1, U1b"),
+    ("M9", LOGIC, "    line_seeking: times !== null,", "    line_seeking: true,", "line-seeking is always claimed", "U2"),
+    ("M10", LOGIC, "    chapters: segs.map((s) => ({ index: s.index, title: s.title, start: s.start, end: s.end })),",
+     "    chapters: segs.map((s) => ({ index: s.index, title: s.title, start: s.start, end: s.start })),", "a chapter ends where it starts", "U1, U3"),
+    ("M11", ROUTE, 'c.header("cache-control", AUDIO_CACHE_CONTROL);', 'c.header("cache-control", "public, max-age=60");',
+     "the script may be cached by a shared cache", "U7"),
+    ("M12", REPO, "    m = null; // the error may carry the very thing that could not be read: it is neither logged nor answered",
+     "    throw new Error(`read failed ${from.id}`);", "a failed read is an error that names the thing", "U5d"),
+    ("M13", LOGIC, "  if (hidden) out.push(", "  if (hidden && out.length === 0) out.push(",
+     "the generic line is dropped when something readable stands beside the hidden things", "U5b"),
+    ("M14", LOGIC, "  if (cut[0].start_turn !== 0) return whole();\n", "", "a stored cut that does not start at line 0 is trusted", "U3"),
+    ("M15", REPO, "kindEntry(r.type)?.available && !asked.has(keyOf(r))", "false && !asked.has(keyOf(r))",
+     "only the primary thing is read: another recorded thing the viewer CAN read is never named", "U4, U5b"),
+    ("M16", LOGIC, "    if (!named) hidden = true;", "", "(placeholder, never run)", ""),
+    ("M17", LOGIC, "  if (!Array.isArray(turns) || lines < 1 || turns.length !== lines) return null;",
+     "  if (!Array.isArray(turns) || lines < 1) return null;", "a render record with a different turn count is trusted for times", "U2 (EP_BADTIMES), U1b"),
+    ("M18", LOGIC, "typeof s !== \"number\" || !Number.isFinite(s) || s <= 0", "typeof s !== \"number\" || Number.isNaN(s)",
+     "negative, zero and infinite turn lengths are trusted", "U1b"),
+    ("M19", REPO, "const ep = await episodeOf(d.db, who.sub, id, mayHearShared(who.kind));", "const ep = await episodeOf(d.db, who.sub, id, true);",
+     "a service or anonymous caller is treated as a listener of shared episodes (the identity half of the door)", "U6"),
+    ("M20", REPO, "WHERE r.id = $1::uuid AND r.requester_sub = $2`, [requestId, ownerSub]", "WHERE r.id = $1::uuid`, [requestId]",
+     "(SQL shape: the request is found by its id alone, not as the episode owner's)", "U8 (a statement with no owner parameter)"),
+]
+MUTANTS = [m for m in MUTANTS if m[0] != "M16"]
+
+
+def read(p):
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def run_unit():
+    r = subprocess.run(["deno", "test", "-A", "src/contracts/pod_script_test.ts"], cwd=WB, capture_output=True, text=True, timeout=600)
+    return r.returncode, (r.stdout + r.stderr)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", default="")
+    ap.add_argument("--out", default="")
+    a = ap.parse_args()
+    only = {x for x in a.only.split(",") if x}
+    lines = []
+    bad = 0
+    code, out = run_unit()
+    lines.append(f"baseline: {'GREEN' if code == 0 else 'RED'}")
+    if code != 0:
+        print("baseline is red; fix the tests first")
+        print(out[-2000:])
+        return 2
+    for mid, path, old, new, what, killer in MUTANTS:
+        if only and mid not in only:
+            continue
+        orig = read(path)
+        text = orig.decode("utf-8")
+        nl = "\r\n" if "\r\n" in text else "\n"
+        norm = text.replace("\r\n", "\n")
+        if old not in norm:
+            lines.append(f"{mid} ERROR  the mutant's text is not in {os.path.basename(path)}: {what}")
+            bad += 1
+            continue
+        mutated = norm.replace(old, new, 1).replace("\n", nl)
+        try:
+            with open(path, "wb") as f:
+                f.write(mutated.encode("utf-8"))
+            code, out = run_unit()
+        finally:
+            with open(path, "wb") as f:
+                f.write(orig)
+        failed = [ln.strip() for ln in out.splitlines() if "FAILED" in ln or "=> ./src/contracts/pod_script_test.ts" in ln]
+        compiled = "TS2" not in out and "error: Type checking failed" not in out
+        if code != 0 and compiled:
+            who = sorted({ln.split(":")[0].split()[-1] for ln in failed if ln.split(":")[0].split() and ln.split(":")[0].split()[-1].startswith("U")})
+            lines.append(f"{mid} KILLED  by {', '.join(who) or 'a case'}  - {what}")
+        elif code != 0:
+            lines.append(f"{mid} ERROR   the mutant does not compile (not a kill): {what}")
+            bad += 1
+        else:
+            lines.append(f"{mid} SURVIVED  {what}  (expected killer: {killer})")
+            bad += 1
+    summary = f"{len([x for x in lines if ' KILLED ' in x])} killed, {bad} not killed"
+    lines.append(summary)
+    text = "\n".join(lines)
+    print(text)
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
