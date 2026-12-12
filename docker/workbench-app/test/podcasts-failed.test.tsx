@@ -168,7 +168,7 @@ describe("Retry", () => {
     const b = within(rowOf("Team one")).getByRole("button", { name: "Retry" });
     fireEvent.click(b);
     fireEvent.click(b);
-    await waitFor(() => expect(within(screen.getByTestId("failed")).queryByText("Team one")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).not.toContain("Team one"));
     expect(writes()).toEqual([`POST /requests/${ids.team}/retry`]);
     expect(fake.t.requests.get(ids.team).state).toBe("queued");
     expect(fake.state.handedOff.filter((x) => x === ids.team)).toHaveLength(1);
@@ -185,7 +185,7 @@ describe("Retry", () => {
   it("a retried request that fails again comes back with its new class", async () => {
     await open();
     fireEvent.click(within(rowOf("Team one")).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(within(screen.getByTestId("failed")).queryByText("Team one")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).not.toContain("Team one"));
     fake.hook("render", { id: ids.team, to: "failed", error: "Error: boom", stage: "mixing" });
     cleanup(); // the screen looks again on its poll; a fresh open is the same read
     await open();

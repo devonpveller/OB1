@@ -13,6 +13,8 @@ const KEYS: Record<string, Record<string, unknown>> = {
   "refinery.dormancy_days": { key: "refinery.dormancy_days", tier: "user", type: "integer", editable: true, store: "settings", tag: "on_server", default_value: 14, validation: { min: 1, max: 365 } },
   "digest.send_time": { key: "digest.send_time", tier: "user", type: "time", editable: false, store: "settings", default_value: "05:00", validation: {} },
   "ui.kept_query.runs": { key: "ui.kept_query.runs", tier: "user", type: "kept_query", editable: true, store: "settings", tag: "only_you", default_value: null, validation: { max_slots: 4 } },
+  "ui.start_screen": { key: "ui.start_screen", tier: "user", type: "enum", editable: true, store: "settings", tag: "only_you", default_value: null, validation: { enum: ["home", "podcasts"] } },
+  "ui.podcasts_tab": { key: "ui.podcasts_tab", tier: "user", type: "enum", editable: true, store: "settings", tag: "only_you", default_value: null, validation: { enum: ["all", "radios", "episodes", "progress", "failed", "pinned"] } },
   "research.max_fetch": { key: "research.max_fetch", tier: "admin", type: "integer", editable: false, store: "settings", default_value: 24, validation: {} },
   "test.shared_flag": { key: "test.shared_flag", tier: "admin", type: "boolean", editable: true, store: "settings", default_value: false, validation: {} },
 };
@@ -293,3 +295,25 @@ Deno.test("KA3: a person who is not acted as writes and deletes their kept queri
   assertEquals((await a.request(`/s/${KEPT}`, { method: "DELETE", headers: { "x-who": "alice" } })).status, 200);
   assertEquals(rows.has(`alice|${KEPT}`), false);
 });
+
+// rwr-pod-listen (slot 814): ui.podcasts_tab is an ordinary per-user setting. Under act-as it behaves EXACTLY like ui.start_screen (only the kept_query
+// type is withheld): it is read and written for the person acted as, and for nobody else.
+Deno.test("PT1: ui.podcasts_tab is each person's own, and under act-as it behaves like ui.start_screen (read and written for the subject, nobody else)", async () => {
+  const { db, rows } = fakeDb();
+  const a = app(db);
+  const acting = { "x-who": "alice", "x-actor": "admin-1", "x-admin": "1" };
+  for (const [key, mine, other] of [["ui.podcasts_tab", "failed", "pinned"], ["ui.start_screen", "podcasts", "home"]] as const) {
+    assertEquals((await put(a, `/s/${key}`, { value: mine }, { "x-who": "alice" })).status, 200, key);
+    assertEquals((await put(a, `/s/${key}`, { value: other }, { "x-who": "bob" })).status, 200, key);
+    assertEquals(rows.get(`alice|${key}`), mine, key);
+    assertEquals(rows.get(`bob|${key}`), other, key); // bob's write never lands on alice
+    const read = async (h: Record<string, string>) => (await (await a.request("/s", { headers: h })).json()).settings.find((x: { key: string }) => x.key === key);
+    assertEquals((await read({ "x-who": "alice" })).value, mine, key);
+    assertEquals((await read({ "x-who": "bob" })).value, other, key);
+    assertEquals((await read(acting)).value, mine, key + " under act-as: the person's own value, as for start_screen");
+    assertEquals((await put(a, `/s/${key}`, { value: other }, acting)).status, 200, key + " under act-as: written as an ordinary setting");
+    assertEquals(rows.get(`alice|${key}`), other, key);
+    rows.set(`alice|${key}`, mine);
+  }
+});
+

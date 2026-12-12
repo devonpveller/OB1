@@ -22,3 +22,6 @@ check-kept-queries.sql text eol=lf
 init-documents-sort.sql text eol=lf
 revert-documents-sort.sql text eol=lf
 check-documents-sort.sql text eol=lf
+init-podcasts-tab.sql text eol=lf
+revert-podcasts-tab.sql text eol=lf
+check-podcasts-tab.sql text eol=lf

@@ -74,7 +74,8 @@ const groupOf = (s: Setting) =>
 // The Library time strip's remembered span (rwr-lib-timeline, slot 807) is the same: a choice made on the strip itself, kept with the account.
 // The kept search queries (rwr-r3-memory, type kept_query) are app state too: typed text the boxes keep for the person, never a preference.
 // The Documents sort (rwr-docs-fid, ui.documents_sort) is the list's own choice, kept the same way: the Documents screen draws it, Settings does not.
-export const isAppState = (s: Setting) => s.type === "ref_list" || s.type === "kept_query" || s.validation?.ref === "doc_path" || s.validation?.ref === "timeline_span" || s.key === "ui.documents_sort";
+// The chosen Podcasts tab (rwr-pod-listen, ui.podcasts_tab) is the list's own choice, kept the same way: the Podcasts screen draws it, Settings does not.
+export const isAppState = (s: Setting) => s.type === "ref_list" || s.type === "kept_query" || s.validation?.ref === "doc_path" || s.validation?.ref === "timeline_span" || s.key === "ui.documents_sort" || s.key === "ui.podcasts_tab";
 
 // A hidden-suggestions list is app state (its own control below), so the generic form does not draw it.
 export const HIDDEN_SUGGESTIONS = "library.hidden_suggestions";
