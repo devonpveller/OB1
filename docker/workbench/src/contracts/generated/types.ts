@@ -71,6 +71,16 @@ export type AttentionCleared = {
   deleted: number;
 };
 
+export type AttentionDays = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  range: {
+    from: string;
+    to: string;
+  };
+  days: Array<DayRow>;
+};
+
 export type AttentionEvent = {
   topic: string;
   kind: string; /** registry: attention_kinds */
@@ -573,6 +583,12 @@ export type DataExportList = {
   total: number;
 };
 
+export type DayRow = {
+  day: string;
+  points: number;
+  events: number;
+};
+
 export type Dependence = {
   source_id: string;
   lifecycle: string | null; /** registry: source_states */
@@ -669,6 +685,35 @@ export type DocumentSession = {
 
 export type Documents = {
   documents: Array<DocumentListing>;
+};
+
+export type Drifting = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  range: {
+    from: string;
+    to: string;
+  } | null;
+  compared_with: {
+    from: string;
+    to: string;
+  } | null;
+  drifting: Array<DriftingRow>;
+};
+
+export type DriftingRow = {
+  topic: string;
+  kind: string;
+  points: number;
+  prior_points: number;
+  trend: InsightTrend;
+  last: {
+    action: string;
+    at: string;
+    days_ago: number;
+  } | null;
+  new_since: NewSince;
+  place: Place;
 };
 
 export type EraseRequest = {
@@ -807,6 +852,25 @@ export type GraphNode = {
   distance: number;
   lifecycle: string | null; /** registry: source_states */
   contested: boolean;
+};
+
+export type HeatRow = {
+  rank: number;
+  topic: string;
+  tracked: boolean;
+  cells: Array<number | null>;
+};
+
+export type Heatmap = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  range: {
+    from: string;
+    to: string;
+  } | null;
+  weeks: Array<string>;
+  max: number;
+  rows: Array<HeatRow>;
 };
 
 export type HiddenRequest = {
@@ -1076,6 +1140,37 @@ export type InletConnections = {
   connections: Array<InletConnection>;
 };
 
+export type InsightTrend = {
+  direction: string;
+  prior_points: number;
+};
+
+export type InterestRow = {
+  rank: number;
+  topic: string;
+  kind: string;
+  tracked: boolean;
+  points: number;
+  by_kind: Record<string, number>;
+  trend: InsightTrend;
+  last_at: string | null;
+};
+
+export type Interests = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  range: {
+    from: string;
+    to: string;
+  } | null;
+  compared_with: {
+    from: string;
+    to: string;
+  } | null;
+  total: number;
+  interests: Array<InterestRow>;
+};
+
 export type Job = {
   kind: string; /** registry: job_kinds */
   id: string;
@@ -1108,6 +1203,21 @@ export type LeadTrailEntry = {
   counts_as_evidence: boolean;
 };
 
+export type LibraryNumbers = {
+  mine: {
+    documents: number;
+    ideas: number;
+    runs: number;
+    reading_unread: number;
+    favourites: number;
+  };
+  shared: {
+    sources: number;
+    claims: number;
+    claims_on_one_source: number;
+  };
+};
+
 export type LiftRequest = {
   by?: string;
   note?: string;
@@ -1124,6 +1234,17 @@ export type Neighbours = {
   truncated: boolean;
   nodes: Array<GraphNode>;
   links: Array<GraphLink>;
+};
+
+export type NewSince = {
+  available: boolean;
+  reason: string | null;
+  new_sources: number | null;
+  new_claims: number | null;
+  contested_claims: number | null;
+  merged_claims: number | null;
+  updated_sources: number | null;
+  updated_sources_reason: string | null;
 };
 
 export type NotImplemented = {
@@ -1209,6 +1330,11 @@ export type PendingRefs = {
   pending_refs: Array<PendingRef>;
   total: number;
 };
+
+export type Place = {
+  kind: string;
+  id: string;
+} | null;
 
 export type PodcastDisclosureItem = {
   type: string;
@@ -2297,6 +2423,15 @@ export type TombstoneAttempt = {
   session_id: string | null;
   note: string | null;
   attempted_at: string;
+};
+
+export type TrackedState = {
+  state: string; /** registry: attention_states */
+  learning: boolean;
+  asked: boolean;
+  rows: number;
+  oldest_at: string | null;
+  untracked: Array<string>;
 };
 
 export type Trail = {

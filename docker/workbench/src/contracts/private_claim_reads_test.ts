@@ -59,6 +59,9 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["c", "filtered", "waitingClaims: claimNotPrivate (shared library, no caller; a mixed claim stays shared)"],
     ["n", "filtered", "waitingClaims: the newer-claim join of a claim already filtered; a boolean"],
     ["c", "filtered", "recentSources count: claimNotPrivate"],
+    ["c", "filtered", "libraryTotals (rwr-ins-api-a): the count of active claims, claimNotPrivate; a number only"],
+    ["c", "filtered", "claimShownTo (rwr-ins-api-a): is this claim the library's to show the caller: claimVisibleTo and not a hidden synthesis's; a boolean"],
+    ["c", "filtered", "newSinceScope (rwr-ins-api-a): the scope's claims, claimVisibleTo(caller) and not a hidden synthesis's; edges counted only when their own claim is visible (claimIdVisibleTo); numbers only"],
   ],
   "contracts/repo/lifecycle.ts": [
     ["c", "not shared", "scoped dependence: an existence test inside a metadata filter; returns the source's own rows"],

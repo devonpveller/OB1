@@ -8,6 +8,7 @@
 import type { Db } from "../db.ts";
 import { type RegistryReader, requireRegistered, REGISTRY } from "../registry.ts";
 import type { Identity } from "../../middleware/identity.ts";
+import type { TopicKindCounts, BucketCounts } from "../logic/insights.ts";
 
 export const RETENTION_WEEKS = 12;
 
@@ -81,4 +82,71 @@ export async function clearHistory(db: Db, who: Identity): Promise<number> {
 export async function purgeOlderThan(db: Db, weeks = RETENTION_WEEKS): Promise<number> {
   const r = await db.query<{ id: number }>(`DELETE FROM public.attention_events WHERE at < now() - make_interval(weeks => $1) RETURNING id`, [weeks]);
   return r.length;
+}
+
+// ── Library > Insights (rwr-ins-api-a): owner-scoped READS over the caller's own events. No model, no write, no text: the
+// statements return topic slugs and counts. EVERY statement filters by owner_sub = $1 (the seam's subject). The ranking,
+// windows and trend arithmetic are in logic/insights.ts; what a topic points to is resolved in repo/insights.ts (the tables
+// are named only in this file: attention_test.ts A11).
+
+export interface InsightState { state: string; asked: boolean; untracked: string[]; rows: number; oldest_at: string | null }
+
+// The switch, the don't-track list and the oldest held row. Insights show anything only while state is 'on'.
+export async function insightState(db: Db, who: Identity): Promise<InsightState> {
+  const prefs = await db.query<{ state: string }>(`SELECT state FROM public.attention_prefs WHERE owner_sub = $1`, [who.sub]);
+  const untracked = await db.query<{ topic: string }>(`SELECT topic FROM public.attention_untracked WHERE owner_sub = $1 ORDER BY topic`, [who.sub]);
+  const ev = await db.query<{ n: number; oldest: Date | string | null }>(
+    `SELECT count(*)::int AS n, min(at) AS oldest FROM public.attention_events WHERE owner_sub = $1`, [who.sub],
+  );
+  const o = ev[0]?.oldest;
+  return {
+    state: prefs[0]?.state ?? "off", asked: prefs.length > 0, untracked: untracked.map((r) => r.topic), rows: ev[0]?.n ?? 0,
+    oldest_at: o == null ? null : o instanceof Date ? o.toISOString() : String(o),
+  };
+}
+
+// counts per (topic, kind): in the rank window (null = everything held), the trend window and the prior window
+export async function insightCounts(
+  db: Db, who: Identity, w: { rank: { from: number; to: number } | null; trend: { from: number; to: number }; prior: { from: number; to: number } },
+): Promise<TopicKindCounts[]> {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const r = await db.query<{ topic: string; kind: string; rank_n: number | null; trend_n: number | null; prior_n: number | null; last_at: Date | string }>(
+    `SELECT topic, kind,
+            COALESCE(sum(count) FILTER (WHERE at >= COALESCE($2::timestamptz, '-infinity') AND at < COALESCE($3::timestamptz, 'infinity')), 0)::int AS rank_n,
+            COALESCE(sum(count) FILTER (WHERE at >= $4::timestamptz AND at < $5::timestamptz), 0)::int AS trend_n,
+            COALESCE(sum(count) FILTER (WHERE at >= $6::timestamptz AND at < $7::timestamptz), 0)::int AS prior_n,
+            max(at) AS last_at
+       FROM public.attention_events WHERE owner_sub = $1 GROUP BY topic, kind ORDER BY topic, kind LIMIT 5000`,
+    [who.sub, w.rank ? iso(w.rank.from) : null, w.rank ? iso(w.rank.to) : null, iso(w.trend.from), iso(w.trend.to), iso(w.prior.from), iso(w.prior.to)],
+  );
+  return r.map((x) => ({
+    topic: x.topic, kind: x.kind, rank_n: x.rank_n ?? 0, trend_n: x.trend_n ?? 0, prior_n: x.prior_n ?? 0,
+    last_at: x.last_at instanceof Date ? x.last_at.toISOString() : String(x.last_at),
+  }));
+}
+
+// counts per (topic, kind, week or day) inside [from, to), for the given topics only; bucket = 'week' | 'day', UTC
+export async function insightBuckets(
+  db: Db, who: Identity, bucket: "week" | "day", from: number, to: number, topics: string[] | null,
+): Promise<BucketCounts[]> {
+  const r = await db.query<{ topic: string; kind: string; bucket: string; n: number }>(
+    `SELECT topic, kind, to_char(date_trunc($4, at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket, sum(count)::int AS n
+       FROM public.attention_events
+      WHERE owner_sub = $1 AND at >= $2::timestamptz AND at < $3::timestamptz
+        AND ($5::text[] IS NULL OR topic = ANY($5::text[]))
+      GROUP BY 1, 2, 3 ORDER BY 3, 1, 2 LIMIT 20000`,
+    [who.sub, new Date(from).toISOString(), new Date(to).toISOString(), bucket, topics],
+  );
+  return r;
+}
+
+// the person's LAST action on each topic (kind, when, whole days ago by the database's clock); only their own rows
+export async function insightLastActions(db: Db, who: Identity, topics: string[]): Promise<Map<string, { action: string; at: string; days_ago: number }>> {
+  if (topics.length === 0) return new Map();
+  const r = await db.query<{ topic: string; kind: string; at: Date | string; days_ago: number }>(
+    `SELECT DISTINCT ON (topic) topic, kind, at, floor(extract(epoch FROM (now() - at)) / 86400)::int AS days_ago
+       FROM public.attention_events WHERE owner_sub = $1 AND topic = ANY($2::text[]) ORDER BY topic, at DESC, id DESC`,
+    [who.sub, topics],
+  );
+  return new Map(r.map((x) => [x.topic, { action: x.kind, at: x.at instanceof Date ? x.at.toISOString() : String(x.at), days_ago: x.days_ago }]));
 }
