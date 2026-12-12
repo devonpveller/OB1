@@ -183,6 +183,7 @@ await go("/library");
 await menuClick("add-all"); await waitFor(`!!document.querySelector('[data-testid=add-result]')`);
 await click(`document.querySelector('[data-key="${k(2)}"] [data-testid=chip-open]')`); await sleep(500);
 await menuClick("act-close-others");
+await click(T("tab-discover")); await sleep(300); // the page is no longer on alice's open item: bob would open it himself, and that is his own write
 ok(await ev(`!!document.querySelector('[data-testid=confirm-close]') && !!document.querySelector('[data-testid=add-result]')`), "alice has a result and a close confirmation on the page");
 const bobWrites = async () => (await stub("/__log")).filter((x) => x.mode === "bob" && ["PUT", "DELETE"].includes(x.method)).length;
 await setMode("bob");
@@ -263,6 +264,8 @@ d = await db();
 ok(d.accounts.alice["library.recent"].value.length === 2, "clear_on_signout OFF: her list is kept for the next visit");
 await stub("/__signout/0", "POST");
 
+events.length = 0; // the sign-out sections above made the lab answer 401 on purpose (the identity read of a signed-out person)
+await go("/library");
 // ---- 10. no noise
 ok(problems().length === 0, "no console error, warning or exception" + (problems().length ? " " + JSON.stringify(problems().slice(0, 3)) : ""));
 console.log(`\n${passes} passed, ${fails} failed`);
