@@ -19,9 +19,12 @@ import { docHref, resolveRef } from "../documents/docs-data";
 import { ForDocumentBar } from "../../shell/ForDocumentBar";
 import { useToast } from "../../shell/Toast";
 import { Link } from "../../shell/Link";
+import { syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptField } from "../../components/kept/KeptBox";
+import { Failure, type Fix } from "../research/Failure";
 import {
   DEPTHS, MAX_QUESTION, SOURCES, bodyOf, documentFromSearch, limitsText, needsAsk, previewResearch, readMyDocuments, readSourcesOptions,
-  questionFromSource, readSourceForQuestion, readStartDefaults, refusalText, sameBody, sourceFromSearch, sourcesText, startResearch, type Sources, type SourcesOptions,
+  questionFromSource, readSourceForQuestion, readStartDefaults, refusalWords, sameBody, sourceFromSearch, sourcesText, startResearch, type Sources, type SourcesOptions,
   type DocChoice, type Depth, type PreviewOut, type StartBody,
 } from "./start-data";
 import "./start.css";
@@ -46,12 +49,14 @@ export function StartResearch({ subject, whoAnswered, debounceMs = PREVIEW_DEBOU
       </div>
     );
   }
+  syncKeptSubject(known);
   const search = window.location.search;
   return <Dialog key={known + "|" + search} search={search} debounceMs={debounceMs} />;
 }
 
-type Prev = { body: StartBody; res: PreviewOut | null; failed: boolean; gone: boolean } | null;
+type Prev = { body: StartBody; res: PreviewOut | null; failed: boolean; gone: boolean; status?: number } | null;
 type DocState = "none" | "checking" | "gone" | "error";
+type Note = { what: string; fix: Fix | null; next?: string; details: string; retry?: () => void };
 
 function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) {
   const toast = useToast();
@@ -76,7 +81,7 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
   const srcTouched = useRef(false);
   const [prev, setPrev] = useState<Prev>(null);
   const [starting, setStarting] = useState(false);
-  const [note, setNote] = useState<string | null>(null); // the last start's outcome, in words
+  const [note, setNote] = useState<Note | null>(null); // the last start's outcome, in words (what happened, whether the person can fix it, what next)
   const live = useRef(true);
   const qRef = useRef<HTMLTextAreaElement>(null);
 
@@ -146,7 +151,7 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
     const h = setTimeout(() => {
       previewResearch(body).then(
         (res) => { if (on) setPrev({ body, res, failed: false, gone: false }); },
-        (e) => { if (on) setPrev({ body, res: null, failed: true, gone: (e as { status?: number })?.status === 404 }); },
+        (e) => { const status = (e as { status?: number })?.status; if (on) setPrev({ body, res: null, failed: true, gone: status === 404, status }); },
       );
     }, debounceMs);
     return () => { on = false; clearTimeout(h); };
@@ -177,13 +182,16 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
     } else if (out.kind === "refused") {
       setPrev({ body, res: { ok: false, ...out.shown }, failed: false, gone: false });
     } else if (out.kind === "changed") {
-      setNote("What would leave changed while you were looking. Check the text below and press Start again.");
+      setNote({ what: "What would leave changed while you were looking. Nothing was started.", fix: { text: "Check the text below and press Start again." }, details: "The server answered 409: the text it was asked to send is not the text the preview showed." });
       setPrev({ body, res: null, failed: false, gone: false });
       void refresh(body);
-    } else if (out.kind === "gone") setNote("That document is not available.");
-    else if (out.kind === "unavailable") setNote("Research is not available right now. Nothing was started.");
-    else if (out.kind === "community_off") { setSources("credible"); setSrcOpts((o) => (o ? { ...o, community_allowed: false, reason: out.reason } : o)); setNote(out.reason + " Nothing was started."); }
-    else setNote("Could not start the research. Nothing was started. Try again.");
+    } else if (out.kind === "gone") setNote({ what: "That document is not available. Nothing was started.", fix: { text: "Choose another document, or research without one." }, details: "The server answered 404." });
+    else if (out.kind === "unavailable") setNote({ what: "Research is not available right now. Nothing was started.", fix: null, next: "It usually passes: try again in a moment.", details: "The server answered 503.", retry: () => void start() });
+    else if (out.kind === "community_off") {
+      setSources("credible"); setSrcOpts((o) => (o ? { ...o, community_allowed: false, reason: out.reason } : o));
+      setNote({ what: out.reason + " Nothing was started.", fix: { text: "Credible only is chosen for you: press Start to carry on. An admin can switch community sources back on.", link: { to: "/settings?key=research.community_allowed", label: "Open the setting" } }, details: "The server answered 403: community sources are switched off (research.community_allowed)." });
+    }
+    else setNote({ what: "Could not start the research. Nothing was started.", fix: null, next: "Try again; if it keeps failing, the details tell whoever looks after the workbench what happened.", details: "The server did not accept the start.", retry: () => void start() });
   };
 
   return (
@@ -220,8 +228,8 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
             <button type="button" className={"opt" + (attach === "doc" ? " sel" : "")} aria-pressed={attach === "doc"} data-testid="attach-doc"
               onClick={() => setAttach("doc")}><span>A document</span><span className="meta">{doc ? "one of your documents, chosen" : "choose one of yours"}</span></button>
           </div>
-          <p className="meta" data-testid="idea-hint">To research an idea, open the idea and choose Research this there.</p>
-          {attach === "doc" && <DocChooser chosen={doc} onChoose={(d) => { setDoc(d); setDocState("none"); }} />}
+          <p className="meta" data-testid="idea-hint">To research an idea, open the idea and choose Work this idea.</p>
+          {attach === "doc" && <DocFinder chosen={doc} onChoose={(d) => { setDoc(d); setDocState("none"); }} />}
         </div>
 
         <div className="fld" role="group" aria-labelledby={uid + "d"}>
@@ -260,7 +268,7 @@ function Dialog({ search, debounceMs }: { search: string; debounceMs: number }) 
             This run may read up to {current.res.depth.max_fetch} pages, more than the {askOver} you asked to be asked about. Press Start anyway to go ahead.
           </p>
         )}
-        {note && <p className="note" role="alert" data-testid="start-note">{note}</p>}
+        {note && <Failure testid="start-note" what={note.what} fix={note.fix} next={note.next} onRetry={note.retry} details={note.details} />}
         <div className="dlg-foot">
           <span className="meta" data-testid="estimate">{DEPTHS.find((d) => d.id === depth)!.estimate}</span>
           <span className="dlg-actions">
@@ -277,21 +285,14 @@ function Leaves({ body, current, onRetry }: { body: StartBody | null; current: P
   if (!body) return <span className="meta" data-testid="leaves-idle">Write a question to see exactly what would be sent.</span>;
   if (!current || (!current.res && !current.failed)) return <span className="meta" data-testid="leaves-loading">Checking what would be sent...</span>;
   if (current.failed) {
-    return (
-      <span className="meta" data-testid="leaves-failed">
-        {current.gone ? "That document is not available." : "Could not check what would be sent, so Start is off. "}
-        {!current.gone && <button type="button" onClick={onRetry} data-testid="leaves-retry">Check again</button>}
-      </span>
-    );
+    return current.gone
+      ? <Failure testid="leaves-failed" what="That document is not available. Nothing can be sent for it." fix={{ text: "Choose another document, or research without one." }} details="The server answered 404." />
+      : <Failure testid="leaves-failed" what="Could not check what would be sent, so Start is off." fix={null} next="Start stays off until the check works. It usually passes: try again in a moment." onRetry={onRetry} details={current.status ? `The server answered ${current.status}.` : "The check of what would leave did not get an answer this screen could read."} />;
   }
   const r = current.res!;
   if (!r.ok) {
-    return (
-      <span data-testid="leaves-refused">
-        <span className="note">{refusalText(r.refusal)}</span>
-        {r.refusal && <span className="meta"> (reason: <code>{r.refusal.slice(0, 80)}</code>)</span>}
-      </span>
-    );
+    const w = refusalWords(r.refusal);
+    return <Failure testid="leaves-refused" what={"Nothing was prepared to send. " + w.what} fix={{ text: w.fix }} onRetry={onRetry} details={"reason: " + (r.refusal ?? "none given").slice(0, 80)} />;
   }
   return (
     <span className="leaves-body" data-testid="leaves-ok">
@@ -306,9 +307,12 @@ function Leaves({ body, current, onRetry }: { body: StartBody | null; current: P
   );
 }
 
-// Choosing one of the person's own live documents: their listing (the server scopes it to them), as buttons.
-// No search box and no <select>: the one picker component is for the library; a person's documents are a short list.
-function DocChooser({ chosen, onChoose }: { chosen: DocChoice | null; onChoose: (d: DocChoice) => void }) {
+// Choosing one of the person's own live documents: "Find a document" over their listing (the server scopes it to them), a capped list that
+// scrolls, as buttons. No <select>: the one picker component is for the library. The finder keeps its last query for the person, on the
+// server (the Documents box: the same words find the same documents), and nothing in the browser (R3).
+function DocFinder({ chosen, onChoose }: { chosen: DocChoice | null; onChoose: (d: DocChoice) => void }) {
+  const kept = useKeptQuery("documents");
+  const label = useId();
   const [list, setList] = useState<DocChoice[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [n, setN] = useState(0);
@@ -318,17 +322,28 @@ function DocChooser({ chosen, onChoose }: { chosen: DocChoice | null; onChoose: 
     readMyDocuments().then((l) => { if (on) setList(l); }, () => { if (on) setFailed(true); });
     return () => { on = false; };
   }, [n]);
-  if (failed) return <p className="meta" role="alert" data-testid="docs-failed">Could not read your documents. <button type="button" onClick={() => setN(n + 1)}>Try again</button></p>;
+  if (failed) {
+    return <Failure testid="docs-failed" what="Could not read your documents." fix={null} next="Nothing was changed. It usually passes: try again in a moment." onRetry={() => setN(n + 1)} details="The list of your documents did not get an answer this screen could read." />;
+  }
   if (list === null) return <p className="meta" role="status" data-testid="docs-loading">Reading your documents...</p>;
   if (list.length === 0) return <p className="meta" data-testid="docs-empty">You have no documents yet. <Link to="/documents">Go to Documents</Link></p>;
+  const needle = kept.text.trim().toLowerCase();
+  const shown = needle === "" ? list : list.filter((d) => d.title.toLowerCase().includes(needle));
   return (
-    <ul className="docpick" data-testid="doc-chooser" aria-label="Your documents">
-      {list.map((d) => (
-        <li key={d.path}>
-          <button type="button" className={"docpick-row" + (chosen?.path === d.path ? " sel" : "")} aria-pressed={chosen?.path === d.path} data-testid="doc-choice"
-            onClick={() => onChoose(d)}>{d.title}</button>
-        </li>
-      ))}
-    </ul>
+    <div className="docfind">
+      <span className="meta" id={label} aria-hidden="true">Find a document (type to search your documents)</span>
+      <KeptField kept={kept} ariaLabel="Find a document (type to search your documents)" placeholder="Find a document" className="kq-field-docs" testid="docs-find" />
+      {shown.length === 0 && <p className="meta" data-testid="docs-none">No document has that in it.</p>}
+      {shown.length > 0 && (
+        <ul className="docpick" data-testid="doc-chooser" aria-label="Your documents">
+          {shown.map((d) => (
+            <li key={d.path}>
+              <button type="button" className={"docpick-row" + (chosen?.path === d.path ? " sel" : "")} aria-pressed={chosen?.path === d.path} data-testid="doc-choice"
+                onClick={() => onChoose(d)}>{d.title}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

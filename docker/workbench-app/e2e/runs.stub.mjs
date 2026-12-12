@@ -39,11 +39,13 @@ ids.failed = fake.addRun({ owner: SUB.alice, question: "ALPHA failed one", statu
 ids.bob = fake.addRun({ owner: SUB.bob, question: "BRAVO their question", topic: "bravo-topic", status: "done", report: "BRAVO-REPORT", created: recent(3600_000, 1), finished: recent(1800_000, 2) }).id;
 
 let mode = "alice";
+const kept = new Map(); // "<mode>|<key>" -> { value, version }
 const log = [];
 http.createServer((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   if (req.url === "/__log") return json(log);
   if (req.url === "/__ids") return json(ids);
+  if (req.url === "/__kept") return json(Object.fromEntries(kept));
   if (req.url === "/__state") return json({ docs: fake.state.docs, archived: fake.state.runs.map((r) => ({ id: r.id, by: [...r.archivedBy] })) });
   let m = req.url.match(/^\/__mode\/(\w+)$/);
   if (m && SUB[m[1]]) { mode = m[1]; return json({ mode }); }
@@ -60,8 +62,18 @@ http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     const p = u.pathname;
     const sub = SUB[mode];
+    // the account's settings: the kept-query boxes keep what is written (versioned, per person: the real route's rule); the rest read as unset
     if (p === "/workbench/settings" && req.method === "GET") {
-      return json({ admin: false, settings: ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"].map((k) => ({ key: k, value: null, version: 0 })) });
+      const keys = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent", ...["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => "ui.kept_query." + b)];
+      return json({ admin: false, settings: keys.map((k) => { const r = kept.get(mode + "|" + k); return { key: k, value: r?.value ?? null, version: r?.version ?? 0 }; }) });
+    }
+    if (p.startsWith("/workbench/settings/") && req.method === "PUT") {
+      const k = decodeURIComponent(p.slice("/workbench/settings/".length));
+      if (!k.startsWith("ui.kept_query.")) return json({ key: k, value: null, version: 1 });
+      const cur = kept.get(mode + "|" + k)?.version ?? 0;
+      if (body?.version !== undefined && body.version !== cur) return json({ error: "the setting changed since it was read" }, 409);
+      kept.set(mode + "|" + k, { value: body?.value, version: cur + 1 });
+      return json({ key: k, value: body?.value, version: cur + 1 });
     }
     if (p.startsWith("/workbench/settings/")) return json({ key: p, value: null, version: 1 });
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: sub, actor_sub: sub, name: NAME[mode] });

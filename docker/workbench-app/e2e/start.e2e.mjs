@@ -1,7 +1,7 @@
 // Headless-Chromium e2e for the Start research dialog (rwr-start-research), driven over CDP. Run by run-start-e2e.ps1
 // inside an --internal lab network with the stub in start.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY.
 // /axe/axe.min.js is axe-core. Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -62,6 +62,7 @@ const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click(
 const typeInto = async (sel, s) => { await ev(`document.querySelector(${JSON.stringify(sel)}).focus()`); for (const ch of s) await send("Input.insertText", { text: ch }); };
 const setValue = async (sel, s) => { await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.focus();e.select();})()`); await send("Input.insertText", { text: s }); };
 const waitFor = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 100) { if (await ev(cond)) return true; await sleep(100); } return false; };
+const rect = (sel) => ev(`JSON.stringify((()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom}})())`).then(JSON.parse);
 const previewPosts = async () => (await stub("/__log")).filter((x) => x.url === "/workbench/research/preview");
 const startPosts = async () => (await stub("/__log")).filter((x) => x.url === "/workbench/research" && x.method === "POST");
 const q = "Does an X299 board need a BIOS update before a Cascade Lake-X CPU will post?";
@@ -89,7 +90,7 @@ const shown = (await text("[data-testid=leaves-question]")).replace(/[“”]/g,
 ok(shown === cleaned(q), `the dialog shows the cleaned question: ${shown}`);
 ok(/Public pages it will read: https:\/\/example\.org\/public-board/.test(await text("[data-testid=leaves-links]")), "the public link the boundary found is listed");
 ok(/Up to 2 rounds of searching, up to 40 pages read, and it stops after 10 minutes\./.test(await text("[data-testid=leaves-limits]")), "the limits of the depth are shown in words");
-ok((await text("[data-testid=estimate]")) === "Standard: usually under an hour. You can steer it while it runs.", "the estimate text follows the depth");
+ok((await text("[data-testid=estimate]")) === "Standard: usually 10 to 20 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.", "the estimate names the admin limit in human units and follows the depth");
 await axeBoth("Start research with a preview");
 // a change shows a new preview and Start is off meanwhile
 await setValue("[data-testid=start-question]", q + " Please be brief.");
@@ -124,7 +125,7 @@ ok(all.filter((x) => x.url.startsWith("/workbench/")).length === all.length, "ev
 await go("/research/start");
 ok(!(await has("[data-testid=for-document]")) && (await ev(`document.querySelector('[data-testid=attach-none]').getAttribute('aria-pressed')`)) === "true", "from + Start research: attached to nothing, no bar");
 ok(!(await has("[data-testid=attach-idea]")) && !/\bidea\b.*attach|attach.*\bidea\b/i.test(await ev(`[...document.querySelectorAll('[data-testid=start-dialog] button')].map(b=>b.textContent).join(' | ')`)), "no idea is offered as an attachment");
-ok(/open the idea and choose Research this/.test(await text("[data-testid=idea-hint]")), "the dialog says where an idea is researched");
+ok((await text("[data-testid=idea-hint]")) === "To research an idea, open the idea and choose Work this idea.", "the dialog says where an idea is researched (the artboard's sentence)");
 await click("[data-testid=attach-doc]");
 ok(await waitFor(`!!document.querySelector('[data-testid=doc-chooser]')`), "A document opens the list of the person's documents");
 const choices = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=doc-choice]')].map(e=>e.textContent))`));
@@ -137,20 +138,65 @@ await typeInto("[data-testid=start-question]", "Which public pages cover this?")
 ok(await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`), "a preview for attach nothing / quick");
 const pv3 = (await previewPosts()).pop().body;
 ok(pv3.attach.kind === "none" && pv3.depth === "quick" && Object.keys(pv3.attach).join() === "kind", "attach nothing sends no path; depth quick");
-ok((await text("[data-testid=estimate]")) === "Quick: usually a few minutes.", "the Quick estimate");
+ok((await text("[data-testid=estimate]")) === "Quick: usually about 5 minutes. A run never takes longer than the admin limit (1 to 30 minutes).", "the Quick estimate names the admin limit");
 
 // ---- 6. refusal and failure
 await behave("refuse"); await go("/research/start");
 await typeInto("[data-testid=start-question]", "My private thing");
 ok(await waitFor(`!!document.querySelector('[data-testid=leaves-refused]')`), "a refused preview is shown as a refusal");
-ok(/no public page it could use/i.test(await text("[data-testid=leaves-refused]")) && /no_public_evidence/.test(await text("[data-testid=leaves-refused]")), "...in plain words, with the reason code");
+ok(/no public page it could use/i.test(await text("[data-testid=leaves-refused]")) && /You can fix this/.test(await text("[data-testid=leaves-refused]")), "...in plain words: what happened and that I can fix it");
+ok(!(await has("[data-testid=leaves-refused] [data-testid=fail-details]")), "the reason code is behind Show details");
+await ev(`[...document.querySelectorAll('[data-testid=leaves-refused] button')].find(b=>/Show details/.test(b.textContent)).click()`);
+ok(/no_public_evidence/.test(await text("[data-testid=leaves-refused] [data-testid=fail-details]")), "...Show details gives the reason code");
+ok((await ev(`!![...document.querySelectorAll('[data-testid=leaves-refused] button')].find(b=>/Try again/.test(b.textContent))`)) === true, "...and there is a Try again");
+await shot("start-refused");
 ok((await ev(`document.querySelector('[data-testid=start-go]').disabled`)) === true, "...and Start is off");
 await axeBoth("a refused preview");
 await behave("fail"); await go("/research/start");
 await typeInto("[data-testid=start-question]", "q");
 ok(await waitFor(`!!document.querySelector('[data-testid=leaves-failed]')`) && (await ev(`document.querySelector('[data-testid=start-go]').disabled`)) === true, "a failing preview says so and Start stays off");
+ok(/not something you can fix/.test(await text("[data-testid=leaves-failed]")) && /Start stays off/.test(await text("[data-testid=leaves-failed]")), "...that it is not mine to fix, and what happens next");
+await behave("ok");
+await click("[data-testid=leaves-failed-retry]");
+ok(await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`), "Try again makes the preview");
+await behave("fail"); await go("/research/start"); await typeInto("[data-testid=start-question]", "q"); await waitFor(`!!document.querySelector('[data-testid=leaves-failed]')`);
 await axeBoth("a failed preview");
 await behave("ok");
+
+// ---- 6b. fidelity (rwr-research-fid): the finder, the Sources words, the canvas states, R3
+const shot = async (name) => { if (!existsSync("/shots")) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
+await setMode("alice"); await behave("ok"); await go("/research/start");
+await typeInto("[data-testid=start-question]", q);
+await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`);
+ok((await text("[data-testid=sources-credible]")) === "Credible onlypapers, vendors, standards, reference sites" && (await text("[data-testid=sources-community]")) === "Also communityforums and posts, marked as community", "the Sources control reads Credible only / Also community with the artboard's words");
+ok((await ev(`document.querySelector('[data-testid=sources-community]').disabled`)) === true && /switched community sources off/.test(await text("[data-testid=sources-off-reason]")), "community is off while the admin has it off, with the reason");
+await shot("start-normal-1440");
+await click("[data-testid=attach-doc]");
+await waitFor(`!!document.querySelector('[data-testid=doc-chooser]')`);
+ok((await ev(`document.querySelector('[data-testid=docs-find]').getAttribute('aria-label')`)) === "Find a document (type to search your documents)", "A document: a Find a document box");
+const dp = JSON.parse(await ev(`JSON.stringify((()=>{const l=document.querySelector('[data-testid=doc-chooser]');const cs=getComputedStyle(l);return {mh:cs.maxHeight,oy:cs.overflowY}})())`));
+ok(/^\d+(\.\d+)?px$/.test(dp.mh) && dp.oy === "auto", `the document list is capped and scrolls: max-height ${dp.mh}, overflow-y ${dp.oy}`);
+const fr = await rect("[data-testid=docs-find]"), lr = await rect("[data-testid=doc-chooser]");
+ok(fr.b <= lr.t + 1, "R1: the finder sits above the list in the built screen");
+await setValue("[data-testid=docs-find]", "second");
+ok(await waitFor(`document.querySelectorAll('[data-testid=doc-choice]').length===1`), "typing narrows the list");
+await sleep(1200);
+ok((await stub("/__kept"))["alice|ui.kept_query.documents"]?.value?.slots?.general?.q === "second", "the finder's query is kept for alice on the server");
+await go("/research/start"); await click("[data-testid=attach-doc]");
+ok(await waitFor(`document.querySelector('[data-testid=docs-find]')?.value==='second' && document.querySelectorAll('[data-testid=doc-choice]').length===1`), "after a reload the finder still holds its last query and the list is narrowed");
+await setValue("[data-testid=docs-find]", ""); await sleep(1200);
+ok((await ev(`document.querySelectorAll('select, datalist').length`)) === 0, "no <select> or <datalist> in the dialog");
+// the artboard's states
+await stub("/__community/on", "POST");
+await go(`/research/start?document=${ID_A}`);
+await typeInto("[data-testid=start-question]", q);
+await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`);
+await shot("start-from-document-1440");
+await click("[data-testid=depth-deep]"); await click("[data-testid=sources-community]");
+ok((await ev(`document.querySelector('[data-testid=sources-community]').getAttribute('aria-pressed')`)) === "true" && /^Deep: usually 20 to 30 minutes, at most the admin limit \(1 to 30 minutes\)\./.test(await text("[data-testid=estimate]")), "Deep, with community sources: chosen, and the estimate names the admin limit");
+ok(await waitFor(`/It reads credible sources and community posts/.test(document.querySelector('[data-testid=leaves-sources]')?.textContent||'')`), "...and what leaves says community posts are read");
+await shot("start-deep-community-1440");
+await stub("/__community/off", "POST");
 
 // ---- 7. two identities: bob after alice, same browser
 await setMode("bob");

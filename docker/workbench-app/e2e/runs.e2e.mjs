@@ -1,7 +1,7 @@
 // Headless-Chromium e2e for the Research screen (rwr-research-runs), driven over CDP. Run by run-runs-e2e.ps1 inside an --internal
 // lab network with the stub in runs.stub.mjs (the fake back end of the real routes' rules). Env: APP_IP, CH (Chrome host), LAB_KEY.
 // /axe/axe.min.js is axe-core. Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -67,14 +67,15 @@ await go("/research");
 ok((await text("h1")) === "Research", "the heading is Research");
 ok((await ev(`document.title`)) === "Research - Research workbench", "the page title is the screen's, naming no run");
 ok((await count("[data-testid=run-row]")) === 4, "alice sees her four runs");
-const cn = JSON.parse(await ev(`JSON.stringify(Object.fromEntries(['running','queued','done','stopped','archived'].map(k=>[k,document.querySelector('[data-testid=count-n-'+k+']').textContent])))`));
-ok(JSON.stringify(cn) === JSON.stringify({ running: "1", queued: "1", done: "1", stopped: "1", archived: "0" }), `the state counts: ${JSON.stringify(cn)}`);
-ok(JSON.stringify(await heads()) === JSON.stringify(["Today", "Earlier"]), "grouped by date: Today, Earlier");
-await click("[data-testid=by-document]");
-ok(JSON.stringify(await heads()) === JSON.stringify(["alpha sensors note", "Not attached to a document"]), "grouped by document");
+const cn = JSON.parse(await ev(`JSON.stringify(Object.fromEntries(['all','running','queued','done','stopped','archived'].map(k=>[k,document.querySelector('[data-testid=count-n-'+k+']').textContent])))`));
+ok(JSON.stringify(cn) === JSON.stringify({ all: "4", running: "1", queued: "1", done: "1", stopped: "1", archived: "0" }), `the state counts: ${JSON.stringify(cn)}`);
+ok(JSON.stringify(await heads()) === JSON.stringify(["alpha sensors note", "Not attached to anything"]), "grouped by Document by default (the artboard's)");
+ok(JSON.stringify(await ev(`JSON.stringify([...document.querySelectorAll('[aria-label="Group runs by"] button')].map(b=>b.textContent))`).then(JSON.parse)) === JSON.stringify(["Document", "Topic", "Date"]), "the grouping reads Document / Topic / Date");
 await click("[data-testid=by-topic]");
 ok(JSON.stringify(await heads()) === JSON.stringify(["power", "sensors", "No topic"]), "grouped by topic");
 await click("[data-testid=by-date]");
+ok(JSON.stringify(await heads()) === JSON.stringify(["Today", "Earlier"]), "grouped by date: Today, Earlier");
+await click("[data-testid=by-document]");
 await axeBoth("Research list");
 
 // ---- 2. a finished run: the tree, the node details, no private claim, the Discussion tab
@@ -82,11 +83,13 @@ await ev(`[...document.querySelectorAll('[data-testid=run-row]')].find(r=>/two s
 ok(await waitFor(`!!document.querySelector('[data-testid=run]')`), "opening a run shows its tree");
 ok((await ev(`location.search`)) === "?run=" + ids.done, "the address holds the run's id only");
 ok((await count("[data-testid=tree-node]")) === 3, "the tree has the question, a steer and a gap pass");
-ok(/Steer or follow-up/.test(await ev(`document.querySelector('[data-testid=tree]').textContent`)) && /Gap pass/.test(await ev(`document.querySelector('[data-testid=tree]').textContent`)), "the branches are named");
+ok(/Follow-up/.test(await ev(`document.querySelector('[data-testid=tree]').textContent`)) && /Gap pass/.test(await ev(`document.querySelector('[data-testid=tree]').textContent`)), "the branches are named");
 ok(/Page A/.test(await text("[data-testid=sources]")) && (await text("[data-testid=claim-count]")) === "2", "node details: the sources, and two claims (the claim drawn from a private report is neither shown nor counted)");
 ok(!(await ev(`document.body.innerText`)).includes("PRIVATE-CLAIM"), "no private-report claim anywhere on the page");
 await click("[data-testid=tab-discussion]");
-ok(/Nothing here yet/.test(await text("[data-testid=discussion-empty]")), "the Discussion tab is empty and says so");
+ok(/Nothing here yet/.test(await text("[data-testid=discussion-empty]")), "the Discussion view is a stub and says so");
+await click("[data-testid=tab-report]");
+ok(/later update/.test(await text("[data-testid=report-stub]")), "the Report view is a stub and says so");
 await click("[data-testid=tab-tree]");
 await axeBoth("Research run (finished)");
 
@@ -109,14 +112,18 @@ await click("[data-testid=steer-send]");
 ok(await waitFor(`document.querySelectorAll('[data-testid=tree-node]').length===3`, 6000), "Steer creates a child branch that shows in the tree");
 ok(/queued/.test(await ev(`[...document.querySelectorAll('[data-testid=tree-node]')].map(n=>n.textContent).join('|')`)), "the new branch is queued, then runs");
 ok(!/ALPHA/.test(await text("[data-testid=toasts]")), "the toast names no question");
-await click("[data-testid=act-followup]");
+ok((await ev(`[...document.querySelectorAll('button')].filter(b=>/^Steer$/.test(b.textContent.trim())).length`)) === 1 && !/follow-up/i.test(await ev(`[...document.querySelectorAll('[data-testid=research] button')].map(b=>b.textContent).join('|')`)), "there is exactly one Steer button (no separate Add a follow-up)");
+await click("[data-testid=act-steer]");
 await setValue("[data-testid=steer-text]", "ALPHA and what about heat?");
 await click("[data-testid=steer-send]");
-ok(await waitFor(`document.querySelectorAll('[data-testid=tree-node]').length===4`, 6000), "Add a follow-up adds another branch");
+ok(await waitFor(`document.querySelectorAll('[data-testid=tree-node]').length===4`, 6000), "a second Steer adds another branch");
 const steers = (await stub("/__log")).filter((x) => /\/steer$/.test(x.url) && x.method === "POST");
 ok(steers.length === 2 && steers.every((s) => s.keyOk && s.body.step_id === "step-7" && typeof s.body.text === "string"), "both went to the steer route at the run's next steering point");
+ok(/^Stop run/.test(await text("[data-testid=act-stop]")), "the button is Stop run");
 await click("[data-testid=act-stop]");
-ok(await has("[data-testid=stop-confirm]"), "Stop asks first");
+ok(await has("[data-testid=stop-confirm]"), "Stop run asks first");
+ok((await ev(`document.querySelector('[data-testid=act-archive]').disabled`)) === true, "while the question is open the other destructive button (Archive run) is off");
+ok((await stub("/__log")).filter((x) => /\/cancel$/.test(x.url)).length === 0, "nothing was stopped by asking");
 await axeBoth("Research run with the stop confirmation open");
 await click("[data-testid=stop-ok]");
 ok(await waitFor(`document.querySelector('[data-testid=run-state]').textContent==='stopped'`, 6000), "the run is stopped");
@@ -175,7 +182,7 @@ for (let i = 0; i < 40; i++) {
 }
 const main = stops.filter((s) => s.inMain);
 ok(main.length > 5 && main.every((s) => s.fv && s.os !== "none" && s.ow >= 2), `all ${main.length} Tab stops on the screen show a focus ring of at least 2px`);
-for (const need of ["count-running", "by-date", "run-row", "act-archive", "act-report", "tab-tree", "tree-node"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
+for (const need of ["count-running", "by-date", "run-row", "act-archive", "act-report", "tree-node"]) ok(main.some((s) => s.t === need), `Tab reaches ${need}`);
 
 // ---- 8. 400 px: nothing inside main overflows (the long address, the long claim token, the deep tree)
 await go("/research?run=" + ids.done);
@@ -190,6 +197,49 @@ const small = await ev(`[...document.querySelectorAll('[data-testid=research] bu
 ok(small === 0, `at 400px every button is at least 24x24 CSS px (${small} smaller)`);
 await axeBoth("Research at 400px");
 await viewport(1440, 900);
+
+// ---- 8b. fidelity (rwr-research-fid): three columns, the panel BESIDE the tree, R1 above the list, the view switch, no unbuilt piece
+const rect = (sel) => ev(`JSON.stringify((()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height}})())`).then(JSON.parse);
+const shot = async (name) => { if (!existsSync("/shots")) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
+await go("/research?run=" + ids.live);
+await waitFor(`!!document.querySelector('[data-testid=run]')`);
+for (const w of [1440, 1100]) {
+  await viewport(w, 900); await sleep(300);
+  const [list, tree, panel] = [await rect("[data-testid=runs-list]"), await rect("[data-testid=run]"), await rect("[data-testid=node-details]")];
+  ok(list.r <= tree.l + 1 && tree.r <= panel.l + 1, `at ${w}px the run list, the tree and the node panel are three columns left to right (${Math.round(list.r)} <= ${Math.round(tree.l)}, ${Math.round(tree.r)} <= ${Math.round(panel.l)})`);
+  ok(panel.t < tree.b - 40 && Math.abs(panel.t - tree.t) < 8, `at ${w}px the node panel is beside the tree, never under it (panel top ${Math.round(panel.t)}, tree top ${Math.round(tree.t)}, tree bottom ${Math.round(tree.b)})`);
+}
+await viewport(1440, 900); await sleep(300);
+{
+  const [find, counts, by, row, start, sw] = [await rect("[data-testid=runs-find]"), await rect("[data-testid=run-counts]"), await rect("[aria-label='Group runs by']"), await rect("[data-testid=run-row]"), await rect("[data-testid=research] [data-testid=start-research]"), await rect("[aria-label='View of this run']")];
+  ok(find.b <= counts.t + 1 && counts.b <= by.t + 1 && by.b <= row.t + 1, "R1: Find a run, the state filters and the grouping sit above the first run in the built screen (viewport order)");
+  ok(start.b <= row.t + 1 && sw.b <= row.t + 1, "R1: Start research and the Tree / Discussion / Report switch sit above the list");
+  ok(find.t <= counts.t && (await ev(`document.querySelector('[data-testid=runs-list]').querySelector('input,button')===document.querySelector('[data-testid=runs-find]')`)), "Find a run is the first control in the list");
+}
+ok((await ev(`JSON.stringify([...document.querySelectorAll('[aria-label="View of this run"] button')].map(b=>b.textContent))`).then(JSON.parse)).join() === "Tree,Discussion,Report", "the Tree / Discussion / Report switch is on the screen");
+ok(!/Established so far|A choice is waiting|Needs you/.test(await ev(`document.body.innerText`)), "no 'Established so far' (rwr-stance-map) and no 'A choice is waiting' (rwr-choice-point)");
+ok(/attached to nothing yet/.test(await text("[data-testid=run-attached]")), "the 'attached to' line names the document, or nothing yet");
+ok((await ev(`getComputedStyle(document.querySelector('[data-testid=act-archive]')).textDecorationLine`)) === "underline" && (await ev(`getComputedStyle(document.querySelector('[data-testid=act-archive]')).backgroundColor`)) === "rgba(0, 0, 0, 0)", "Archive run is the quiet button (underlined, no fill)");
+await shot("research-running-1440");
+await go("/research?run=" + ids.done);
+await waitFor(`!!document.querySelector('[data-testid=run]')`);
+ok(/attached to alpha sensors note/.test(await text("[data-testid=run-attached]")), "a run attached to a document says which");
+await shot("research-finished-1440");
+// Find a run keeps its last query (on the server, for the person) and its results
+await click("[data-testid=count-all]");
+await setValue("[data-testid=runs-find]", "live question");
+ok(await waitFor(`document.querySelectorAll('[data-testid=run-row]').length===1`), "typing in Find a run narrows the list");
+await sleep(1200);
+const kept = await stub("/__kept");
+ok(JSON.stringify(kept["alice|ui.kept_query.runs"]?.value?.slots?.general?.q) === JSON.stringify("live question"), "the query is kept for alice on the server (ui.kept_query.runs)");
+await go("/research");
+ok(await waitFor(`document.querySelector('[data-testid=runs-find]')?.value==='live question' && document.querySelectorAll('[data-testid=run-row]').length===1`), "after a reload Find a run still holds its last query and the list is narrowed by it");
+await setValue("[data-testid=runs-find]", "");
+await sleep(1200);
+await setMode("bob");
+await go("/research");
+ok((await ev(`document.querySelector('[data-testid=runs-find]')?.value`)) === "", "another person's Find a run does not start from alice's query");
+await setMode("alice");
 
 // ---- 9. quality: no console problems, nothing kept in the browser, nothing from the cache
 ok(problems().length === 0, `no console errors/warnings/exceptions on the run screen (${problems().length})` + JSON.stringify(problems().map((e) => (e.params?.entry?.text || e.params?.exceptionDetails?.text) + " " + (e.params?.entry?.url || ""))));

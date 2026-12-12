@@ -8,10 +8,13 @@ import { api, ApiError } from "../../lib/api";
 import { readDocuments } from "../home/home-data";
 
 export type Depth = "quick" | "standard" | "deep";
+// The admin's limit on one run's wall time is a setting with these bounds (init-settings-defaults.sql: research.max_wall_ms
+// {"min":60000,"max":1800000}); a run never takes longer than what the admin set inside them. Said in human units, as the artboard does.
+export const ADMIN_LIMIT = "(1 to 30 minutes)";
 export const DEPTHS: { id: Depth; label: string; blurb: string; estimate: string }[] = [
-  { id: "quick", label: "Quick", blurb: "one pass, a short answer", estimate: "Quick: usually a few minutes." },
-  { id: "standard", label: "Standard", blurb: "sources, claims and a report", estimate: "Standard: usually under an hour. You can steer it while it runs." },
-  { id: "deep", label: "Deep, with gaps", blurb: "follows up what is missing", estimate: "Deep: longer, and it may ask you to choose between branches." },
+  { id: "quick", label: "Quick", blurb: "one pass, a short answer", estimate: `Quick: usually about 5 minutes. A run never takes longer than the admin limit ${ADMIN_LIMIT}.` },
+  { id: "standard", label: "Standard", blurb: "sources, claims and a report", estimate: `Standard: usually 10 to 20 minutes. It never runs past the admin limit ${ADMIN_LIMIT}. You can steer it while it runs.` },
+  { id: "deep", label: "Deep, with gaps", blurb: "follows up what is missing", estimate: `Deep: usually 20 to 30 minutes, at most the admin limit ${ADMIN_LIMIT}. It follows up what is missing.` },
 ];
 
 // What the run is about. There is no idea here, on purpose (operator decision 2026-11-22): an idea is researched from
@@ -20,8 +23,8 @@ export type Attach = { kind: "none" } | { kind: "document"; path: string };
 // rwr-research-sources: which sources the run reads (the server presets it from the person's own default)
 export type Sources = "credible" | "community";
 export const SOURCES: { id: Sources; label: string; blurb: string }[] = [
-  { id: "credible", label: "Credible only", blurb: "no forums, Q&A sites or social posts" },
-  { id: "community", label: "Also community", blurb: "forums, Q&A and social posts too, labelled; never credible on their own" },
+  { id: "credible", label: "Credible only", blurb: "papers, vendors, standards, reference sites" },
+  { id: "community", label: "Also community", blurb: "forums and posts, marked as community" },
 ];
 export const COMMUNITY_LABEL = "Community only - not a credible rating";
 export const COMMUNITY_CONSENSUS_LABEL = "Community consensus";
@@ -160,14 +163,14 @@ export const questionFromSource = (title: string) => `A second source for: ${tit
 export const startResearchHref = (documentRef?: string | null) =>
   documentRef && REF_SHAPE.test(documentRef) ? `/research/start?document=${encodeURIComponent(documentRef)}` : "/research/start";
 
-// plain words for the boundary's refusal codes; an unknown code is shown as it is, after a plain sentence
-const REFUSALS: Record<string, string> = {
-  no_public_evidence: "There is no public page it could use to back this question. Add a link to a public page that covers it, then try again.",
-  no_candidate_passed: "It could not make a question from this that is safe to send. Try saying it more generally, or add a link to a public page.",
-  community_link_in_credible_run: "A link in this is a forum, Q&A or social page, and this run reads credible sources only. Remove the link, or choose Also community.",
+// plain words for the boundary's refusal codes: what happened and how the person can fix it; an unknown code gets the general words
+const REFUSALS: Record<string, { what: string; fix: string }> = {
+  no_public_evidence: { what: "There is no public page it could use to back this question.", fix: "Add a link to a public page that covers it, then try again." },
+  no_candidate_passed: { what: "It could not make a question from this that is safe to send.", fix: "Try saying it more generally, or add a link to a public page." },
+  community_link_in_credible_run: { what: "A link in this is a forum, Q&A or social page, and this run reads credible sources only.", fix: "Remove the link, or choose Also community." },
 };
-export function refusalText(code: string | null): string {
-  return REFUSALS[(code ?? "").slice(0, 80)] ?? "Nothing can leave the workbench from this as written. Try saying it more generally, or add a link to a public page.";
+export function refusalWords(code: string | null): { what: string; fix: string } {
+  return REFUSALS[(code ?? "").slice(0, 80)] ?? { what: "Nothing can leave the workbench from this as written.", fix: "Try saying it more generally, or add a link to a public page." };
 }
 
 // The person's own defaults for this dialog (rwr-settings-defaults): the depth to offer first, and the number of pages above which a

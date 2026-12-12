@@ -72,7 +72,8 @@ export async function readRun(id: string): Promise<RunDetail | null> {
   }
 }
 
-export type Outcome = { ok: true } | { ok: false; kind: "gone" | "conflict" | "bad" | "unavailable" | "failed" };
+// status: the HTTP status the server answered (0 = no answer), for the failure's "Show details"
+export type Outcome = { ok: true } | { ok: false; kind: "gone" | "conflict" | "bad" | "unavailable" | "failed"; status: number };
 async function post(url: string, body?: unknown): Promise<{ out: Outcome; data: any }> {
   try {
     const { data } = await api("POST", url, body);
@@ -80,9 +81,9 @@ async function post(url: string, body?: unknown): Promise<{ out: Outcome; data: 
   } catch (e) {
     if (e instanceof ApiError) {
       const kind = e.status === 404 ? "gone" : e.status === 409 ? "conflict" : e.status === 400 ? "bad" : e.status === 503 ? "unavailable" : "failed";
-      return { out: { ok: false, kind }, data: null };
+      return { out: { ok: false, kind, status: e.status }, data: null };
     }
-    return { out: { ok: false, kind: "failed" }, data: null };
+    return { out: { ok: false, kind: "failed", status: 0 }, data: null };
   }
 }
 export const archiveRun = async (id: string) => (await post(`${BASE}/${encodeURIComponent(id)}/archive`)).out;
@@ -93,7 +94,7 @@ export const steerRun = async (id: string, stepId: string, text: string) => (awa
 export async function reportAsDocument(id: string): Promise<Outcome & { path?: string }> {
   const { out, data } = await post(`${BASE}/${encodeURIComponent(id)}/document`);
   if (!out.ok) return out;
-  if (!data || typeof data.path !== "string") return { ok: false, kind: "failed" };
+  if (!data || typeof data.path !== "string") return { ok: false, kind: "failed", status: 0 };
   return { ok: true, path: data.path };
 }
 export const documentHref = (path: string) => "/documents/" + encodeURIComponent(path);
@@ -125,7 +126,7 @@ export function groupRuns(runs: RunRow[], by: GroupBy, now = Date.now()): RunGro
   for (const r of runs) {
     let key: string, header: string, order = 0;
     if (by === "date") { const b = dateBucket(r.created_at, now); key = b.key; header = b.header; order = b.order; }
-    else if (by === "document") { key = r.document ?? ""; header = r.document ? documentName(r.document) : "Not attached to a document"; order = r.document ? 0 : 1; }
+    else if (by === "document") { key = r.document ?? ""; header = r.document ? documentName(r.document) : "Not attached to anything"; order = r.document ? 0 : 1; }
     else { key = r.topic ?? ""; header = r.topic ?? "No topic"; order = r.topic ? 0 : 1; }
     const g = map.get(key) ?? { header, order, runs: [] };
     g.runs.push(r);
@@ -135,5 +136,10 @@ export function groupRuns(runs: RunRow[], by: GroupBy, now = Date.now()): RunGro
     .map(([key, g]) => ({ key, header: g.header, runs: g.runs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)) }));
 }
 
-export const GROUP_LABEL: Record<Group | "archived", string> = { running: "Running", queued: "Queued", done: "Finished", stopped: "Stopped", archived: "Archived" };
-export const KIND_LABEL: Record<string, string> = { root: "Question", steer: "Steer or follow-up", gap: "Gap pass", interhub: "Cross-hub pass", idea: "Idea" };
+export const GROUP_LABEL: Record<Group | "archived" | "all", string> = { all: "All", running: "Running", queued: "Queued", done: "Finished", stopped: "Stopped", archived: "Archived" };
+// the artboard's names for a branch (a Choice and From talk wait for rwr-choice-point and the Discussion chain)
+export const KIND_LABEL: Record<string, string> = { root: "Question", steer: "Follow-up", gap: "Gap pass", interhub: "Link", idea: "From idea" };
+// how a node came to be, in the artboard's words, under its question
+export const KIND_SUB: Record<string, string> = { root: "the question you asked", steer: "your steer", gap: "found missing in the first pass", interhub: "waits for the branches above", idea: "started from your idea" };
+// what a failed read says in "Show details": the status line and nothing a person wrote
+export const detailsOf = (e: unknown): string => (e instanceof ApiError ? `The server answered ${e.status}.` : "The server did not give an answer this screen could read.");

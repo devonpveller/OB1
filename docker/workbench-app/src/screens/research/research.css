@@ -1,52 +1,85 @@
-/* The Research screen (rwr-research-runs). Tokens only; every column shrinks (min-width: 0) and a person's words wrap, so nothing
-   inside main pushes the page sideways at 400 px. */
-.research { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.research .rs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.research h1 { margin: 0; font-size: 22px; flex: 1 1 8em; }
-.research .rs-cols { display: grid; grid-template-columns: minmax(240px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
-@media (max-width: 860px) { .research .rs-cols { grid-template-columns: minmax(0, 1fr); } }
-.research .rs-list, .research .rs-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.research .rs-counts { display: flex; flex-wrap: wrap; gap: 6px; }
-.research .rs-chip { display: inline-flex; gap: 6px; align-items: center; border-radius: 999px; min-height: 32px; padding: 2px 12px; }
-.research .rs-chip.sel, .research .opt.sel { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-.research .rs-by { display: flex; gap: 6px; flex-wrap: wrap; }
-.research .rs-by .opt { min-height: 32px; padding: 2px 12px; }
+/* The Research screen (rwr-research-runs, redrawn by rwr-research-fid as the approved canvas v95). Tokens only; every column shrinks
+   (min-width: 0) and a person's words wrap, so nothing inside main pushes the page sideways at 400 px. Three columns - the run list,
+   the tree, the node panel BESIDE the tree - from 1000 px; narrower than that they stack (list, tree, panel), which is the only time
+   the panel is under the tree. */
+.research { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-width: 1480px; }
+.research .rs-head { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.research h1 { margin: 0; font-size: 22px; }
+.research .rs-lede { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+.research .rs-switch { display: inline-flex; flex: none; }
+.research .rs-sw { height: 32px; min-width: 44px; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg-2); border-radius: 0; font-size: 13px; cursor: pointer; }
+.research .rs-sw:first-child { border-radius: 8px 0 0 8px; }
+.research .rs-sw:last-child { border-radius: 0 8px 8px 0; }
+.research .rs-sw + .rs-sw { border-left: 0; }
+.research .rs-sw.on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.research .rs-cols { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(260px, 360px); gap: 16px; align-items: start; min-width: 0; }
+@media (max-width: 1000px) { .research .rs-cols { grid-template-columns: minmax(0, 1fr); } }
+.research .rs-card, .research .rs-list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-sizing: border-box; min-width: 0; }
+.research .rs-span { grid-column: 2 / -1; padding: 16px; }
+@media (max-width: 1000px) { .research .rs-span { grid-column: auto; } }
+.research .rs-list { display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: calc(100vh - 150px); min-height: 260px; }
+@media (max-width: 1000px) { .research .rs-list { max-height: none; min-height: 0; } }
+.research .rs-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.research .rs-foot { margin: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.research .rs-counts { display: flex; flex-wrap: wrap; gap: 4px; }
+.research .rs-chip { display: inline-flex; gap: 6px; align-items: center; border-radius: 999px; min-height: 32px; padding: 2px 10px; font-size: 12px; }
+.research .rs-chip.sel { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.research .rs-by-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.research .rs-segs { display: inline-flex; }
+.research .rs-seg { height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg-2); font-size: 12px; border-radius: 0; cursor: pointer; }
+.research .rs-seg:first-child { border-radius: 6px 0 0 6px; }
+.research .rs-seg:last-child { border-radius: 0 6px 6px 0; }
+.research .rs-seg + .rs-seg { border-left: 0; }
+.research .rs-seg.on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 .research .rs-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .research .rs-gh { margin: 8px 0 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
 .research .rs-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.research .rs-row { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; min-width: 0; min-height: 44px; }
+.research .rs-row { width: 100%; display: flex; align-items: flex-start; gap: 8px; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; min-width: 0; min-height: 44px; }
 .research .rs-row:hover { background: var(--sunken); }
 .research .rs-row.on { background: var(--accent-soft); border-color: var(--accent); }
 .research .rs-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.research .rs-q, .research .rs-nq, .research .rs-run-q, .research .rs-src, .research .rs-url, .research .rs-list2 li { overflow-wrap: anywhere; }
-.research .rs-run { display: flex; flex-direction: column; gap: 12px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-.research .rs-run-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.research .rs-run-q { margin: 0; font-size: 17px; font-weight: 600; flex: 1; min-width: 0; }
+.research .rs-q, .research .rs-nq, .research .rs-run-q, .research .rs-panel-q, .research .rs-src, .research .rs-url, .research .rs-list2 li { overflow-wrap: anywhere; }
+.research .rs-q { font-weight: 500; font-size: 13px; }
+.research .rs-run { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 10px; }
+.research .rs-run-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
+.research .rs-tag { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: var(--sunken); color: var(--fg-2); white-space: nowrap; }
+.research .rs-run-q { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 12em; min-width: 0; }
+.research .rs-view { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.research .rs-stub { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.research .rs-panel { display: flex; flex-direction: column; gap: 10px; padding: 16px; max-height: calc(100vh - 150px); overflow: auto; }
+@media (max-width: 1000px) { .research .rs-panel { max-height: none; } }
+.research .rs-panel-top { display: flex; align-items: center; gap: 8px; }
+.research .rs-panel-top .pill { margin-left: auto; }
+.research .rs-panel-q { font-size: 16px; font-weight: 600; text-wrap: balance; }
+.research .rs-rep { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent-soft); }
+.research .rs-rep-t { flex: 1 1 10em; min-width: 0; display: flex; flex-direction: column; }
+.research .rs-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.research .rs-tile { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.research .rs-tile-n { font-weight: 600; }
+.research .rs-do { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: -16px; background: var(--panel); padding: 8px 0 0; margin-top: auto; border-top: 1px solid var(--line); }
 .research .rs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.research .rs-actions button, .research .rs-form button, .research .rs-tab { min-height: 40px; }
+.research .rs-actions button, .research .rs-form button { min-height: 36px; }
 .research .rs-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
+.research .rs-quiet { margin-left: auto; border-color: transparent; background: transparent; color: var(--muted); text-decoration: underline; }
 .research .rs-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-2); min-width: 0; }
 .research .rs-form p { margin: 0; }
 .research .rs-form textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--fg); width: 100%; box-sizing: border-box; resize: vertical; }
 .research .rs-form-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.research .note { color: var(--danger); background: var(--danger-soft); border-radius: 6px; padding: 6px 10px; margin: 0; overflow-wrap: anywhere; }
-.research .rs-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-.research .rs-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: transparent; padding: 4px 14px; }
-.research .rs-tab.on { border-bottom-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
-.research .rs-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.research .rs-tree, .research .rs-sub { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.research .rs-sub { margin-left: 14px; padding-left: 10px; border-left: 2px solid var(--line); margin-top: 4px; }
-.research .rs-node { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; min-height: 40px; flex-wrap: wrap; }
-.research .rs-node.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
-.research .rs-kind { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); flex: none; }
-.research .rs-nq { flex: 1 1 8em; min-width: 0; }
-.research .rs-nd { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); min-width: 0; }
-.research .rs-nd h3, .research .rs-nd h4 { margin: 0; font-size: 14px; }
-.research .rs-nd h4 { margin-top: 6px; }
+.research .rs-tree, .research .rs-sub { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.research .rs-tree { max-height: calc(100vh - 290px); min-height: 120px; overflow: auto; }
+@media (max-width: 1000px) { .research .rs-tree { max-height: none; } }
+.research .rs-sub { margin-left: 14px; padding-left: 10px; border-left: 1px solid var(--line-strong); margin-top: 2px; }
+.research .rs-node { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 10px 6px 4px; border: 0; border-radius: 8px; background: transparent; min-width: 0; min-height: 44px; }
+.research .rs-node:hover { background: var(--sunken); }
+.research .rs-node.on { background: var(--accent-soft); }
+.research .rs-kind { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); flex: none; width: 64px; overflow-wrap: anywhere; }
+.research .rs-nq { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.research .rs-sub-line { display: block; }
+.research .rs-panel h3 { margin: 6px 0 0; font-size: 14px; }
 .research .rs-list2 { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .research .rs-list2 li { min-width: 0; }
 .research .rs-url { display: block; font-family: var(--font-mono); font-size: 12px; }
-.research button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.research button:focus-visible, .research a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* My private research (rwr-lib-private): one more section under the runs; every rule is under .research .rs-priv. */
 .research .rs-priv { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }

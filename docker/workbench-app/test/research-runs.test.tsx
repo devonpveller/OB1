@@ -118,9 +118,11 @@ describe("the list: state counts and the three groupings", () => {
   it("group by date, by document and by topic put the same runs under their own headers", async () => {
     await openAt();
     const heads = () => screen.queryAllByTestId("group-header").map((h) => h.textContent!.replace(/\d+$/, "").trim());
+    expect(heads()).toEqual(["alpha sensors note", "Not attached to anything"]); // Document is the default (the artboard's)
+    fireEvent.click(screen.getByTestId("by-date"));
     expect(heads()).toEqual(["Today", "Earlier"]);
     fireEvent.click(screen.getByTestId("by-document"));
-    expect(heads()).toEqual(["alpha sensors note", "Not attached to a document"]);
+    expect(heads()).toEqual(["alpha sensors note", "Not attached to anything"]);
     fireEvent.click(screen.getByTestId("by-topic"));
     expect(heads()).toEqual(["power", "sensors", "No topic"]);
     expect(rows().length).toBe(4);
@@ -166,7 +168,7 @@ describe("the list: state counts and the three groupings", () => {
     expect(dateBucket("2026-10-01T10:00:00", now).header).toBe("Earlier");
     expect(documentName("documents/u/the-cpu-note.md")).toBe("the cpu note");
     const r = (id: string, document: string | null) => ({ id, question: "q", topic: null, document, status: "done", group: "done", branches: 0, created_at: "2026-11-25T01:00:00", finished_at: null, archived: false, archived_at: null }) as RunRow;
-    expect(groupRuns([r("1", "documents/a.md"), r("2", null), r("3", "documents/a.md")], "document", now).map((g) => [g.header, g.runs.length])).toEqual([["a", 2], ["Not attached to a document", 1]]);
+    expect(groupRuns([r("1", "documents/a.md"), r("2", null), r("3", "documents/a.md")], "document", now).map((g) => [g.header, g.runs.length])).toEqual([["a", 2], ["Not attached to anything", 1]]);
   });
 });
 
@@ -177,7 +179,7 @@ describe("the tree and the node details (acceptance 1, live)", () => {
     await screen.findByTestId("run");
     expect(window.location.search).toBe("?run=" + RUN);
     const nodes = screen.getAllByTestId("tree-node");
-    expect(nodes.map((n) => n.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Question.*ALPHA how do the sensors compare/), expect.stringMatching(/Steer or follow-up.*focus on noise/), expect.stringMatching(/Gap pass.*calibration/)]));
+    expect(nodes.map((n) => n.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Question.*ALPHA how do the sensors compare/), expect.stringMatching(/Follow-up.*focus on noise/), expect.stringMatching(/Gap pass.*calibration/)]));
     expect(screen.getByTestId("sources").textContent).toMatch(/Page A/);
     expect(screen.getByTestId("claims").textContent).toMatch(/A shared claim about sensors/);
     expect(screen.getByTestId("claim-count").textContent).toBe("1");
@@ -233,16 +235,6 @@ describe("steer, follow-up and stop (acceptance 2)", () => {
     expect(screen.queryByTestId("steer-form")).toBeNull();
     expect(screen.getByTestId("toasts").textContent).toMatch(/Steered/);
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA/);
-  });
-  it("Add a follow-up is the same route with its own words", async () => {
-    await openAt("/research?run=" + LIVE);
-    await screen.findByTestId("run");
-    fireEvent.click(screen.getByTestId("act-followup"));
-    expect(screen.getByTestId("steer-form").textContent).toMatch(/What else should it look into/);
-    fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA and what about heat?" } });
-    fireEvent.click(screen.getByTestId("steer-send"));
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 3000 });
-    expect(screen.getByTestId("toasts").textContent).toMatch(/Follow-up added/);
   });
   it("a finished run offers neither Steer nor Stop; Send stays off until there are words", async () => {
     await openAt("/research?run=" + RUN);
@@ -442,5 +434,226 @@ describe("what the screen keeps and where it looks", () => {
     render(<ToastProvider><Research subject={null} whoAnswered={false} /></ToastProvider>);
     expect(screen.getByTestId("research-waiting")).toBeTruthy();
     expect(requestLog().length).toBe(0);
+  });
+});
+
+// ── rwr-research-fid (V8 fidelity): the screen as the approved canvas (v95) draws it ─────────────────────────────────────────────
+const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+const btn = (name: RegExp) => screen.queryAllByRole("button").filter((b) => name.test((b.textContent ?? "").trim()));
+const heads = () => screen.queryAllByTestId("group-header").map((h) => h.textContent!.replace(/\d+$/, "").trim());
+
+describe("fidelity: the list column", () => {
+  it("groups by Document first and by default; the switch reads Document / Topic / Date", async () => {
+    await openAt();
+    const labels = [...screen.getByLabelText("Group runs by").querySelectorAll("button")].map((b) => b.textContent);
+    expect(labels).toEqual(["Document", "Topic", "Date"]);
+    expect(screen.getByTestId("by-document").getAttribute("aria-pressed")).toBe("true");
+    expect(heads()).toEqual(["alpha sensors note", "Not attached to anything"]);
+    fireEvent.click(screen.getByTestId("by-date"));
+    expect(heads()).toEqual(["Today", "Earlier"]);
+  });
+  it("R1: Find a run, the state filters and the grouping sit above the growing list (DOM order), and the view switch above all of it", async () => {
+    await openAt();
+    const find = screen.getByTestId("runs-find"), counts = screen.getByTestId("run-counts"), by = screen.getByLabelText("Group runs by");
+    const first = screen.getAllByTestId("run-row")[0];
+    expect(find.compareDocumentPosition(counts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(before(find, first) && before(counts, first) && before(by, first)).toBe(true);
+    // Find a run is the first control in the list column
+    const col = screen.getByTestId("runs-list");
+    expect(col.querySelector("input, button")).toBe(find);
+    const sw = screen.getByRole("tablist", { name: /View of this run/ });
+    expect(before(sw, find) && before(within(screen.getByTestId("research")).getByTestId("start-research"), first)).toBe(true);
+  });
+  it("lists a 'All' filter first and keeps the state filters; the run row shows its question and its state", async () => {
+    await openAt();
+    const chips = [...screen.getByTestId("run-counts").querySelectorAll("button")].map((b) => b.textContent!.replace(/\s*\d+$/, ""));
+    expect(chips).toEqual(["All", "Running", "Queued", "Finished", "Stopped", "Archived"]);
+    expect(screen.getByTestId("count-n-all").textContent).toBe("4");
+    expect(document.body.textContent).toMatch(/Archived runs keep their sources and claims in the library/);
+  });
+});
+
+describe("fidelity: three columns, the node panel beside the tree", () => {
+  it("the run list, the tree and the node panel are three siblings in that order; the details are never inside or after-and-below the tree", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    const list = screen.getByTestId("runs-list"), tree = screen.getByTestId("run"), panel = screen.getByTestId("node-details");
+    expect(list.parentElement).toBe(tree.parentElement);
+    expect(panel.parentElement).toBe(tree.parentElement);
+    expect(tree.contains(panel)).toBe(false);
+    expect(before(list, tree) && before(tree, panel)).toBe(true);
+    expect(tree.parentElement!.getAttribute("data-testid")).toBe("run-columns");
+  });
+  it("the panel follows the chosen node: its question, its state, its sources and claims", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    const panel = () => screen.getByTestId("node-details");
+    expect(panel().textContent).toMatch(/Page A/);
+    fireEvent.click(screen.getAllByTestId("tree-node").find((n) => /focus on noise/.test(n.textContent!))!);
+    expect(within(panel()).getByTestId("panel-question").textContent).toMatch(/ALPHA focus on noise/);
+    expect(within(panel()).getByTestId("src-count").textContent).toBe("1");
+  });
+  it("the run's own title, the 'attached to' line and the tree live in the tree card", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    expect(within(screen.getByTestId("run")).getByTestId("run-title").textContent).toMatch(/how do the sensors compare/);
+    expect(screen.getByTestId("run-attached").textContent).toMatch(/attached to alpha sensors note/);
+    cleanup(); stub();
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    expect(screen.getByTestId("run-attached").textContent).toMatch(/attached to nothing yet/);
+  });
+});
+
+describe("fidelity: the Tree / Discussion / Report switch", () => {
+  it("is on every research view, with or without a run open; Discussion and Report are stubs that say so", async () => {
+    await openAt();
+    const sw = screen.getByRole("tablist", { name: /View of this run/ });
+    expect([...sw.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Tree", "Discussion", "Report"]);
+    expect(screen.getByTestId("tab-tree").getAttribute("aria-selected")).toBe("true");
+    cleanup(); stub();
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    fireEvent.click(screen.getByTestId("tab-discussion"));
+    expect(screen.getByTestId("discussion-empty").textContent).toMatch(/Nothing here yet/);
+    fireEvent.click(screen.getByTestId("tab-report"));
+    expect(screen.getByTestId("report-stub").textContent).toMatch(/later update/);
+    expect(screen.getByTestId("tab-report").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByTestId("tab-tree"));
+    expect(screen.getByTestId("tree")).toBeTruthy();
+  });
+  it("the Report stub still offers the report as a document", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    fireEvent.click(screen.getByTestId("tab-report"));
+    expect((within(screen.getByTestId("report-stub")).getByTestId("act-report") as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("fidelity: one Steer, Stop run asks first, a quiet Archive", () => {
+  it("there is exactly one Steer button; no separate 'Add a follow-up'; the send button is named Send", async () => {
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    expect(btn(/^Steer$/).length).toBe(1);
+    expect(btn(/follow-up/i).length).toBe(0);
+    fireEvent.click(btn(/^Steer$/)[0]);
+    expect(btn(/^Steer$/).length, "opening the form adds no second Steer").toBe(1);
+    expect(screen.getByTestId("steer-send").textContent).toBe("Send");
+    fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA look at heat" } });
+    fireEvent.click(screen.getByTestId("steer-send"));
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 3000 });
+  });
+  it("Stop run asks first; while the question is open the other destructive button (Archive) is off; Keep it going turns it back on", async () => {
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    const stop = screen.getByTestId("act-stop");
+    expect(stop.textContent).toMatch(/^Stop run/);
+    fireEvent.click(stop);
+    expect(posts().filter((r) => /cancel/.test(r.url)).length).toBe(0);
+    expect(screen.getByTestId("stop-confirm").getAttribute("data-run")).toBe(LIVE);
+    expect((screen.getByTestId("act-archive") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("act-stop") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("stop-keep"));
+    expect((screen.getByTestId("act-archive") as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("Archive is the quiet button, last in the row", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    const a = screen.getByTestId("act-archive");
+    expect(a.textContent).toBe("Archive run");
+    expect(a.className).toMatch(/rs-quiet/);
+    const all = [...screen.getByRole("group", { name: "This run" }).querySelectorAll("button")];
+    expect(all[all.length - 1]).toBe(a);
+  });
+});
+
+describe("fidelity: the report line of the panel", () => {
+  it("a draft that is still growing, a final report, and a finished run with several reports say so in the artboard's words", async () => {
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    expect(screen.getByTestId("node-details").textContent).toMatch(/No report yet/);
+    cleanup(); stub();
+    fake.find(LIVE).nodes[0].report = "a draft";
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    expect(screen.getByTestId("node-details").textContent).toMatch(/A draft report is growing/);
+    expect(screen.getByTestId("read-report").textContent).toBe("Read the draft");
+    cleanup(); stub();
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    expect(screen.getByTestId("node-details").textContent).toMatch(/The final report is ready/);
+    expect(screen.getByTestId("read-report").textContent).toBe("Read the report");
+    cleanup(); stub();
+    for (const n of fake.find(RUN).nodes.slice(1)) n.report = "branch report";
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    expect(screen.getByTestId("node-details").textContent).toMatch(/2 more reports, one per finished branch/);
+    expect(screen.getByTestId("read-report").textContent).toBe("Read the reports");
+  });
+});
+
+describe("fidelity: what is not built yet is not drawn", () => {
+  it("no 'Established so far' (rwr-stance-map) and no 'A choice is waiting' (rwr-choice-point), whatever the run", async () => {
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    expect(document.body.textContent).not.toMatch(/Established so far|A choice is waiting|Needs you/);
+    cleanup(); stub();
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    expect(document.body.textContent).not.toMatch(/Established so far|A choice is waiting|Needs you/);
+  });
+});
+
+describe("fidelity: R2 / R3 (no select, only workbench.theme in storage) and R4 (failures)", () => {
+  it("no <select> or <datalist>; the storage holds nothing of the run (only workbench.theme may be there)", async () => {
+    await openAt("/research?run=" + RUN);
+    await screen.findByTestId("run");
+    fireEvent.click(screen.getByTestId("tab-report"));
+    expect(document.querySelectorAll("select, datalist").length).toBe(0);
+    const keys = Object.keys(window.localStorage).filter((k) => k !== "workbench.theme");
+    expect(keys).toEqual([]);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(document.title).not.toMatch(/ALPHA|sensors/);
+  });
+  it("a list that cannot be read says what happened, that the person cannot fix it, what happens next, and offers Try again and Show details", async () => {
+    cleanup();
+    setFetcher(async (u) => (u.startsWith("/workbench/contract/research/runs") ? new Response("{}", { status: 500 }) : j({ subject_sub: "u-alice", actor_sub: "u-alice", name: "a", admin: false, settings: [], mode: "forward-auth" })));
+    window.history.pushState({}, "", "/research");
+    render(<App />);
+    const f = await screen.findByTestId("runs-failed");
+    expect(f.textContent).toMatch(/Could not load your runs/);
+    expect(f.textContent).toMatch(/not something you can fix/i);
+    expect(f.textContent).toMatch(/nothing was changed/i);
+    expect(within(f).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(f).queryByTestId("fail-details")).toBeNull();
+    fireEvent.click(within(f).getByRole("button", { name: "Show details" }));
+    expect(within(f).getByTestId("fail-details").textContent).toMatch(/500/);
+  });
+  it("an action the server refuses states what happened and whether the person can fix it, with Show details", async () => {
+    await openAt("/research?run=" + LIVE);
+    await screen.findByTestId("run");
+    fake.find(LIVE).step = "step-8";
+    fireEvent.click(btn(/^Steer$/)[0]);
+    fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "x" } });
+    fireEvent.click(screen.getByTestId("steer-send"));
+    const note = await screen.findByTestId("run-note");
+    expect(note.textContent).toMatch(/Nothing was changed/);
+    expect(within(note).getByRole("button", { name: "Show details" })).toBeTruthy();
+  });
+});
+
+describe("fidelity: a different person drops the view too", () => {
+  it("the Report view chosen for alice is Tree again for bob, with no alice text", async () => {
+    const tree = (s: string) => <ToastProvider><Research subject={s} whoAnswered={true} /></ToastProvider>;
+    window.history.pushState({}, "", "/research?run=" + RUN);
+    const { rerender } = render(tree(SUB.alice));
+    await screen.findByTestId("run");
+    fireEvent.click(screen.getByTestId("tab-report"));
+    who = "bob";
+    act(() => { resetState(); });
+    rerender(tree(SUB.bob));
+    await waitFor(() => expect(screen.getByTestId("run-gone")).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId("tab-tree").getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).not.toMatch(/ALPHA/);
   });
 });

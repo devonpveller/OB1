@@ -25,6 +25,8 @@ const SUB = { alice: "u-alice", bob: "u-bob" };
 const DEPTH = { quick: { name: "quick", rounds: 1, max_fetch: 12, wall_ms: 300000 }, standard: { name: "standard", rounds: 2, max_fetch: 40, wall_ms: 600000 }, deep: { name: "deep", rounds: 3, max_fetch: 80, wall_ms: 900000 } };
 let mode = "alice";
 let behave = "ok";
+let community = false; // /__community/on: the admin allows community sources (the options answer)
+const kept = new Map(); // "<mode>|<key>" -> { value, version }: the kept-query boxes (versioned, per person: the real route's rule)
 const log = [];
 const jobs = [];
 const ACCOUNT = {};
@@ -34,6 +36,9 @@ http.createServer((req, res) => {
   if (req.url === "/__jobs") return json(jobs);
   let m = req.url.match(/^\/__mode\/(\w+)$/);
   if (m && DOCS[m[1]]) { mode = m[1]; return json({ mode }); }
+  m = req.url.match(/^\/__community\/(on|off)$/);
+  if (m) { community = m[1] === "on"; return json({ community }); }
+  if (req.url === "/__kept") return json(Object.fromEntries(kept));
   m = req.url.match(/^\/__behave\/(\w+)$/);
   if (m) { behave = m[1]; return json({ behave }); }
   let raw = "";
@@ -46,7 +51,16 @@ http.createServer((req, res) => {
     const p = u.pathname;
     const mine = DOCS[mode];
     if (p === "/workbench/settings" && req.method === "GET") {
-      return json({ admin: false, settings: ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"].map((k) => ({ key: k, value: ACCOUNT[mode + k] ?? null, version: 0 })) });
+      const keys = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
+      const boxes = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => "ui.kept_query." + b);
+      return json({ admin: false, settings: [...keys.map((k) => ({ key: k, value: ACCOUNT[mode + k] ?? null, version: 0 })), ...boxes.map((k) => { const r = kept.get(mode + "|" + k); return { key: k, value: r?.value ?? null, version: r?.version ?? 0 }; })] });
+    }
+    if (p.startsWith("/workbench/settings/ui.kept_query.") && req.method === "PUT") {
+      const k = decodeURIComponent(p.slice("/workbench/settings/".length));
+      const cur = kept.get(mode + "|" + k)?.version ?? 0;
+      if (body?.version !== undefined && body.version !== cur) return json({ error: "the setting changed since it was read" }, 409);
+      kept.set(mode + "|" + k, { value: body?.value, version: cur + 1 });
+      return json({ key: k, value: body?.value, version: cur + 1 });
     }
     if (p.startsWith("/workbench/settings/")) return json({ key: p, value: null, version: 1 });
     if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
@@ -79,7 +93,7 @@ http.createServer((req, res) => {
     }
     // GET /workbench/research/options (routes/research.ts): the dialog's Sources choice. Community is switched off here, the
     // same answer the app falls back to when the read fails, so no check about the dialog changes (rw-e2e-sronly-404: it was a 404)
-    if (p === "/workbench/research/options" && req.method === "GET") return json({ sources_default: "credible", community_allowed: false, reason: "An admin has switched community sources off, so research reads credible sources only." });
+    if (p === "/workbench/research/options" && req.method === "GET") return json(community ? { sources_default: "credible", community_allowed: true, reason: null } : { sources_default: "credible", community_allowed: false, reason: "An admin has switched community sources off, so research reads credible sources only." });
     if (p === "/workbench/research/preview" || p === "/workbench/research") {
       const isStart = p === "/workbench/research";
       const go = () => {

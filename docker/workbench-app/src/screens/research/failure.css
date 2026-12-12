@@ -1,0 +1,8 @@
+/* The failure box (Failure.tsx, rwr-research-fid): one class family, .fail*, so it reads the same wherever it is drawn. Tokens only. */
+.fail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--danger); background: var(--danger-soft); min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; font-size: 13px; }
+.fail p { margin: 0; }
+.fail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.fail-actions .btn, .fail-link { cursor: pointer; min-height: 36px; }
+.fail-link { align-self: flex-start; }
+.fail-details { margin: 0; padding: 6px 8px; background: var(--sunken); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; max-width: 100%; box-sizing: border-box; }
+.fail button:focus-visible, .fail a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
