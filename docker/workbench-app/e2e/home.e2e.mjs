@@ -67,6 +67,41 @@ const lg = await stub("/__log");
 ok(lg.every((x) => x.keyOk && x.method === "GET"), "the stub saw only GET reads, all with the door key");
 ok(lg.every((x) => !/alice|bob|nobody|u-/i.test(x.url)), "no request URL names a person");
 
+// ---- 1b. rwr-home-fid: the artboard (Main.dc.html, state Default) in the built screen
+const geo = JSON.parse(await ev(`(()=>{const r=(e)=>{const b=e.getBoundingClientRect();return {t:b.top,b:b.bottom,l:b.left,r:b.right}};
+  const q=(s)=>document.querySelector(s); const docs=q('[data-testid=card-docs]');
+  const rows=[...docs.querySelectorAll('[data-testid=row-doc]')]; const nd=[...docs.querySelectorAll('a')].find(a=>a.textContent==='+ New document');
+  const ask=q('[data-testid=ask-go]'); const start=[...q('[data-testid=ask]').querySelectorAll('a')].find(a=>a.textContent==='Start research');
+  const label=q('label[for=ask]'); const chip=q('[data-testid=ask-scope]'); const input=q('[data-testid=ask-input]');
+  const cs=(e)=>getComputedStyle(e).backgroundColor;
+  return JSON.stringify({nd:r(nd),rows:rows.map(r),head:r(docs.querySelector('.ch')),ask:r(ask),start:r(start),askBg:cs(ask),startBg:cs(start),label:label.textContent,chip:chip.textContent,chipLabel:chip.getAttribute('aria-label'),input:r(input),chipR:r(chip),
+    pri:q('[data-testid=ask]').querySelectorAll('.btn.pri').length,
+    revNew:q('[data-testid=review-new]')?.textContent+'|'+q('[data-testid=review-new]')?.getAttribute('href'),
+    revCl:q('[data-testid=review-claims]')?.textContent+'|'+q('[data-testid=review-claims]')?.getAttribute('href')})})()`));
+ok(geo.label === "Ask answers from the library (press Enter). Start research looks further and takes longer. No document needed.", "the box label tells Ask and Start research apart, as the artboard does");
+ok(geo.pri === 1 && geo.askBg !== geo.startBg && geo.start.l < geo.ask.l, "one primary button (Ask), Start research secondary and to its left, as the artboard");
+ok(geo.chip.startsWith("Everything I can see") && geo.chipLabel === "Remove the scope: everything I can see" && geo.chipR.t > geo.input.b, "the 'Looks in' chip sits under the input and is removable");
+ok(geo.nd.t >= geo.head.t && geo.nd.b <= geo.head.b + 1 && geo.rows.every((r) => r.t >= geo.nd.b - 1), "+ New document sits in the Continue writing header, above every row (R1)");
+ok(geo.revNew === "Review new sources|/library?added=week" && geo.revCl === "Review claims with one source|/library?backing=one-source", "the two Review links name their filter: " + geo.revNew + " ; " + geo.revCl);
+const r1 = JSON.parse(await ev(`(()=>{const bad=[];for(const id of ['docs','research','podcasts','ideas']){const c=document.querySelector('[data-testid=card-'+id+']');const rows=[...c.querySelectorAll('[data-testid^=row-]')];if(!rows.length)continue;const last=rows[rows.length-1].getBoundingClientRect().bottom;for(const k of c.querySelectorAll('.btn,button'))if(k.getBoundingClientRect().top>=last-1)bad.push(id);}return JSON.stringify(bad)})()`));
+ok(r1.length === 0, "R1: no card has a button below its rows " + JSON.stringify(r1));
+await ev(`document.querySelector('[data-testid=ask-scope]').click()`); await sleep(100);
+ok(await ev(`document.querySelector('[data-testid=ask-go]').disabled === true && !!document.querySelector('[data-testid=ask-noscope]') && !document.querySelector('[data-testid=ask-scope]')`), "removing the chip disables Ask and says why");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Home with the scope removed`); }
+await scheme("light");
+await ev(`document.querySelector('[data-testid=ask-scope-restore]').click()`); await sleep(100);
+ok(await ev(`!!document.querySelector('[data-testid=ask-scope]')`), "one click restores the chip");
+await go("/");
+await ev(`document.querySelector('[data-testid=review-claims]').click()`); await sleep(200);
+ok((await ev(`location.pathname + location.search`)) === "/library?backing=one-source" && (await ev(`!!document.querySelector('[data-testid=library]')`)), "Review claims with one source opens the Library carrying its filter");
+await go("/");
+await ev(`document.querySelector('[data-testid=review-new]').click()`); await sleep(200);
+ok((await ev(`location.pathname + location.search`)) === "/library?added=week", "Review new sources opens the Library carrying its filter");
+await ev(`history.back()`); await sleep(200);
+await go("/");
+await ev(`[...document.querySelectorAll('[data-testid=card-docs] a')].find(a=>a.textContent==='+ New document').click()`); await sleep(200);
+ok((await ev(`location.pathname`)) === "/documents", "+ New document opens Documents");
+
 // ---- 2. every card title opens its screen
 const TITLES = [["docs", "/documents"], ["research", "/research"], ["podcasts", "/podcasts"], ["ideas", "/ideas"], ["library", "/library"], ["claims", "/library"]];
 for (const [t, path] of TITLES) {
@@ -184,8 +219,9 @@ ok(main.every((s) => s.fv && s.os !== "none" && s.ow >= 2), `all ${main.length} 
 // the Ask button is disabled (not focusable) until two characters are typed; then Tab from the input reaches it
 await ev(`document.querySelector('[data-testid=ask-input]').focus()`);
 await send("Input.insertText", { text: "cpu" });
-await key("Tab", "Tab", 9);
-ok((await ev(`document.activeElement.dataset.testid`)) === "ask-go", "after typing, Tab from the ask box reaches the Ask button");
+let reached = false;
+for (let i = 0; i < 4 && !reached; i++) { await key("Tab", "Tab", 9); reached = (await ev(`document.activeElement.dataset.testid`)) === "ask-go"; }
+ok(reached, "after typing, Tab from the ask box reaches the Ask button (chip, Start research, then Ask)");
 // the page after all this holds nothing
 const after = JSON.parse(await ev(`(async()=>JSON.stringify({ls:Object.keys(localStorage).filter(k=>k!=='workbench.theme').length,ss:sessionStorage.length,ck:document.cookie,caches:(typeof caches!=='undefined'?await caches.keys():[]).length,idb:(indexedDB.databases?await indexedDB.databases():[]).length}))()`));
 ok(after.ls === 0 && after.ss === 0 && after.ck === "" && after.caches === 0 && after.idb === 0, `at the end: storage, cookies, caches, IndexedDB hold nothing: ${JSON.stringify(after)}`);

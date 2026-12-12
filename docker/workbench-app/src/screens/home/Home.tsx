@@ -14,12 +14,12 @@ import {
 
 type Empty = { text: string; to: string; action: string } | null;
 
-function Card({ id, title, to, more, state, retry, empty, children }: {
-  id: string; title: string; to: string; more?: ReactNode; state: CardState<unknown>; retry: () => void; empty?: Empty; children?: ReactNode;
+function Card({ id, title, to, more, action, state, retry, empty, children }: {
+  id: string; title: string; to: string; more?: ReactNode; action?: ReactNode; state: CardState<unknown>; retry: () => void; empty?: Empty; children?: ReactNode;
 }) {
   return (
     <section className="card home-card" data-testid={"card-" + id} aria-labelledby={"h-" + id}>
-      <div className="ch"><h2 id={"h-" + id}><Link to={to} data-testid={"title-" + id}>{title}</Link></h2>{more && <span className="more">{more}</span>}</div>
+      <div className="ch"><h2 id={"h-" + id}><Link to={to} data-testid={"title-" + id}>{title}</Link></h2>{more && <span className="more">{more}</span>}{action}</div>
       {state.state === "loading" && <p className="meta" role="status" data-testid={"loading-" + id}>Loading...</p>}
       {state.state === "failed" && (
         <p className="meta" data-testid={"failed-" + id}>Could not load this card. <button type="button" onClick={retry}>Try again</button></p>
@@ -51,27 +51,34 @@ function AskBox({ subject }: { subject: string }) {
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState("");
   const [n, setN] = useState(0); // every Ask is a fresh read, even of the same words
+  // the "Looks in" scope: today there is one, and Ask refuses to run without it (nothing is searched on a guess). Real, several
+  // chips arrive with rwr-quick-ask. Memory only; a different person gets a new box (the key above).
+  const [scoped, setScoped] = useState(true);
   const go = (e: React.FormEvent) => {
     e.preventDefault();
     const t = q.trim();
-    if (t.length < 2) return;
+    if (t.length < 2 || !scoped) return;
     setAsked(t); setN((x) => x + 1);
   };
   return (
     <section className="card ask-card" aria-labelledby="h-ask" data-testid="ask">
       <h1 id="h-ask">What do you want to know?</h1>
       <form className="ask" onSubmit={go} role="search">
-        <label htmlFor="ask" className="meta">Search the library, or start a new research run. No document needed.</label>
+        <label htmlFor="ask" className="meta">Ask answers from the library (press Enter). Start research looks further and takes longer. No document needed.</label>
         <input id="ask" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Which LGA2066 CPUs are worth it over a 7820X?" autoComplete="off" data-testid="ask-input" />
         <div className="ask-row">
-          <span className="pill">Looks in: the shared library</span>
+          <span className="meta">Looks in:</span>
+          {scoped
+            ? <button type="button" className="pill scope" onClick={() => { setScoped(false); setAsked(""); }} aria-label="Remove the scope: everything I can see" data-testid="ask-scope">Everything I can see <span aria-hidden="true">&times;</span></button>
+            : <button type="button" className="pill scope" onClick={() => setScoped(true)} data-testid="ask-scope-restore">Look in everything I can see</button>}
           <span className="meta">Your own documents are not searched here yet.</span>
           <span className="ask-actions">
-            <button type="submit" className="btn" disabled={q.trim().length < 2} data-testid="ask-go">Ask</button>
-            <Link to="/research/start" className="btn pri">Start research</Link>
+            <Link to="/research/start" className="btn">Start research</Link>
+            <button type="submit" className="btn pri" disabled={q.trim().length < 2 || !scoped} data-testid="ask-go">Ask</button>
           </span>
         </div>
       </form>
+      {!scoped && <p className="meta" data-testid="ask-noscope">Choose where to look before you ask. Start research does not need it.</p>}
       <div role="status" aria-live="polite" data-testid="ask-results">
         {asked && (
           <PickerResults key={n} query={asked} limit={ASK_LIMIT} label={"Results for " + asked} testId="ask"
@@ -129,12 +136,12 @@ function HomeCards({ subject }: { subject: string }) {
       <AskBox subject={subject} />
       <div className="grid3">
         <Card id="docs" title="Continue writing" to="/documents" more={<Link to="/documents">All documents</Link>} state={docs} retry={rDocs}
+          action={<Link to="/documents" className="btn small">+ New document</Link>}
           empty={d && d.length === 0 ? { text: "You have no documents yet.", to: "/documents", action: "New document" } : null}>
           {d?.slice(0, SHOW).map((x) => (
             <Row key={x.path} id="doc" to={x.href} title={x.title}
               meta={["edited " + ago(x.updated), x.refs ? x.refs + (x.refs === 1 ? " reference" : " references") : ""].filter(Boolean).join(" · ")} />
           ))}
-          <Link to="/documents" className="btn start">+ New document</Link>
         </Card>
         <Card id="research" title="Research" to="/research" more={<Link to="/research">See the tree</Link>} state={ses} retry={rSes}
           empty={s && s.rows.length === 0 && !s.capped ? { text: "No research running or finished lately.", to: "/research/start", action: "Start research" } : null}>
@@ -172,7 +179,7 @@ function HomeCards({ subject }: { subject: string }) {
                 {n.sources.slice(0, 3).map((x) => <span key={x.id} className="meta">{x.title || "(untitled)"}</span>)}
                 <span className="meta">open them in the Library to check quality</span>
               </span>
-              <Link to="/library" className="more">Review</Link>
+              <Link to="/library?added=week" className="more" data-testid="review-new">Review new sources</Link>
             </div>
           )}
           <div className="ch sub"><h3><Link to="/library" data-testid="title-claims">Claims waiting for a second source</Link></h3></div>
@@ -185,7 +192,7 @@ function HomeCards({ subject }: { subject: string }) {
                 <span className="row-title">{c.total} {c.total === 1 ? "claim" : "claims"} backed by one source only</span>
                 {c.samples.map((x) => <span key={x.id} className="meta">{x.text}</span>)}
               </span>
-              <Link to="/library" className="more">Review</Link>
+              <Link to="/library?backing=one-source" className="more" data-testid="review-claims">Review claims with one source</Link>
             </div>
           )}
         </section>
