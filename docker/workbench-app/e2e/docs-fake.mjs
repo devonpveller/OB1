@@ -5,6 +5,10 @@
 //   - every document lives under documents/<owner key>/; trash and archive are its .trash / .archive sub-trees;
 //   - another person's document answers EXACTLY like a missing one: 404 {"error":"no such document"};
 //   - a move (archive, unarchive, trash, restore) keeps the document's history and sets its listing date to now;
+//   - POST /documents/move takes { from, to_folder, if_match? } (repo.ts moveDocument, rwr-docs-fid): another person's document is the
+//     same 404; a stale if_match is 409 {"error":"conflict","current_hash"}; the target is <root>/<folder>/<same file name> ("" = the
+//     person's root); the same place is 400 "the document is already in that folder"; a name already taken there is 409 "a document with
+//     that name already exists there" (moveToLocked); a folder with a dot segment is refused; the document keeps its id and history;
 //   - delete-forever and empty-trash need confirm: true (400 otherwise, nothing touched); empty-trash removes only
 //     the caller's own trashed documents; each removal writes one trail line (path, kind, when - never text).
 // rwr-doc-editor adds the writing surface's routes, copied from the same repo code:
@@ -252,6 +256,22 @@ export function createFake(opts = {}) {
       const job = { job_id: `j-${db.research.length + 1}`, owner: who.sub, path: rel(body.path, who), query: String(body.query), kind };
       db.research.push(job);
       return { status: 202, body: { job_id: job.job_id, refinery_id: null, kind } };
+    }
+    if (p === "/workbench/documents/move") {
+      const from = rel(body.from, who);
+      const d = mine(from, who);
+      if (!d) return NO;
+      if (body.if_match != null && sha256(fileText(d)) !== body.if_match) return { status: 409, body: { error: "conflict", current_hash: sha256(fileText(d)) } };
+      const folder = String(body.to_folder ?? "").trim();
+      let dir = r;
+      if (folder && folder !== "documents" && folder !== r) {
+        const f = folder.replace(/^\/+|\/+$/g, "");
+        if (f.split("/").some((x) => x === "" || x.startsWith(".")) || f.startsWith("documents/") && !f.startsWith(r + "/")) return { status: 400, body: { error: "invalid folder name" } };
+        dir = f.startsWith(r + "/") ? f : `${r}/${f}`;
+      }
+      const to = `${dir}/${from.split("/").pop()}`;
+      if (to === from) return { status: 400, body: { error: "the document is already in that folder" } };
+      return move(from, to, "move") ?? { status: 200, body: { from, to, hash: sha256(fileText(db.docs.get(to))) } };
     }
     const path = rel(body.path, who);
     const lifecycle = ["/workbench/documents/delete-forever", "/workbench/documents/empty-trash"];

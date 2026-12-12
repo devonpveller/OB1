@@ -18,7 +18,9 @@ const gaps = createGapsFake({ ownsDocument: ownsDoc, isListed: ownsDoc });
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
-const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
+const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent", "ui.documents_sort", "ui.kept_query.documents"];
+// the registry's rule for the sort (init-documents-sort.sql: an enum), and the version check of user_setting_set (a stale one is 409)
+const SORTS = ["edited", "title", "folder"];
 
 http.createServer((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };
@@ -57,7 +59,11 @@ http.createServer((req, res) => {
       if (!UI_KEYS.includes(k)) return json({ error: "not a setting" }, 404);
       const n = (acct.get(k)?.version ?? 0) + 1;
       if (req.method === "DELETE") { acct.set(k, { value: null, version: n }); return json({ key: k, value: null, version: n }); }
-      if (req.method === "PUT") { acct.set(k, { value: body.value, version: n }); return json({ key: k, value: body.value, version: n }); }
+      if (req.method === "PUT") {
+        if (k === "ui.documents_sort" && !SORTS.includes(body.value)) return json({ error: "must be one of " + JSON.stringify(SORTS) }, 400);
+        if (body.version !== undefined && body.version !== n - 1) return json({ error: "the setting changed since it was read" }, 409);
+        acct.set(k, { value: body.value, version: n }); return json({ key: k, value: body.value, version: n });
+      }
     }
     // the lifecycle routes take JSON only (documents_lifecycle.ts jsonOnly)
     if (["/workbench/documents/unarchive", "/workbench/documents/delete-forever", "/workbench/documents/empty-trash"].includes(p)

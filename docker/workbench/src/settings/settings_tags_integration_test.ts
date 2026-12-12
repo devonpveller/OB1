@@ -151,6 +151,34 @@ t("T5: a value saved on one browser shows on another (the account holds it), and
   assertEquals(find((await call("GET", S, undefined, A)).json.settings, "ui.start_screen").value, null);
 });
 
+t("T5b: ui.documents_sort (slot 813, rwr-docs-fid) through the real door: PUT, GET on another browser, refusals, two identities, DELETE", async () => {
+  const K = "ui.documents_sort";
+  const w = await put(A, K, "title");
+  assertEquals(w.status, 200, w.text);
+  assertEquals(w.json.tag, "only_you");
+  assertEquals(w.json.version, 1);
+  const row = find((await call("GET", S, undefined, A)).json.settings, K); // a second client: only the account
+  assertEquals([row.value, row.type, row.tier, row.section], ["title", "enum", "user", "ui"]);
+  for (const bad of ["size", "Title", "", 3, null]) {
+    const r = await put(A, K, bad as unknown, 1);
+    assertEquals(r.status, 400, `${JSON.stringify(bad)}: ${r.text}`);
+  }
+  assertEquals((await put(A, K, "folder", 7)).status, 409, "a stale version is refused");
+  assertEquals((await put(A, K, "folder", 1)).json.version, 2);
+  // B starts from the default and A's choice is not in what B reads or in B's refusals
+  const b = find((await call("GET", S, undefined, B)).json.settings, K);
+  assertEquals([b.value, b.is_default, b.version], [null, true, 0]);
+  const stale = await put(B, K, "edited", 2);
+  assertEquals(stale.status, 409, stale.text);
+  assert(/version 0, not 2/.test(stale.json.error) && !/folder|title/.test(stale.text), stale.text);
+  assertEquals((await put(B, K, "edited")).status, 200);
+  assertEquals(find((await call("GET", S, undefined, A)).json.settings, K).value, "folder", "B's write does not move A's");
+  const del = await call("DELETE", `${S}/${K}?version=2`, undefined, A);
+  assertEquals(del.json.is_default, true, del.text);
+  assertEquals(find((await call("GET", S, undefined, A)).json.settings, K).value, null);
+  assertEquals(find((await call("GET", S, undefined, B)).json.settings, K).value, "edited");
+});
+
 t("T6: two identities - B never sees A's per-user data from this item: values, versions, counts, totals, error messages", async () => {
   // A writes three versions of two keys
   for (const v of [3, 4, 5]) assertEquals((await put(A, "refinery.dormancy_days", 100 + v)).status, 200);
