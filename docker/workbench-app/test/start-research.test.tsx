@@ -10,6 +10,9 @@ import { ToastProvider } from "../src/shell/Toast";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { startResearchHref } from "../src/screens/research-start/start-data";
+import { fakeServer } from "./kept-fake";
+import { keptKey } from "../src/lib/kept-query";
+import { readFileSync } from "node:fs";
 
 type Id = "alice" | "bob";
 const MARK = "PERSONAL-MARKER-7731"; // planted in alice's document text: must never reach the preview or a request
@@ -45,7 +48,7 @@ function stub() {
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: "u-" + who, actor_sub: "u-" + who, name: who });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [] });
-    if (path === "/workbench/contract/documents") return j({ documents: mine.map((d) => ({ id: d.id, title: d.title, path: d.path, updated: new Date().toISOString(), outbound_links: [] })) });
+    if (path === "/workbench/contract/documents") return j({ documents: mine.map((d, k) => ({ id: d.id, title: d.title, path: d.path, updated: new Date(Date.now() - k * 60000).toISOString(), outbound_links: [] })) /* newest first by construction: two toISOString() calls a millisecond apart flipped the order */ });
     if (path === "/workbench/documents/state") {
       const p = url.searchParams.get("path") ?? "";
       const d = mine.find((x) => x.path === p);
@@ -188,9 +191,9 @@ describe("the preview and what Start sends (acceptance 2)", () => {
     expect(screen.getByTestId("leaves-links").textContent).toMatch(/https:\/\/example\.org\/public/);
     expect(screen.getByTestId("leaves-topic").textContent).toMatch(/topic of standard/);
     expect(screen.getByTestId("leaves-limits").textContent).toBe("Up to 2 rounds of searching, up to 40 pages read, and it stops after 10 minutes.");
-    expect(screen.getByTestId("estimate").textContent).toBe("Standard: usually under an hour. You can steer it while it runs.");
+    expect(screen.getByTestId("estimate").textContent).toMatch(/^Standard: usually 10 to 20 minutes\./);
     fireEvent.click(screen.getByTestId("depth-quick"));
-    expect(screen.getByTestId("estimate").textContent).toBe("Quick: usually a few minutes.");
+    expect(screen.getByTestId("estimate").textContent).toMatch(/^Quick: usually about 5 minutes\./);
     await waitFor(() => expect(screen.getByTestId("leaves-limits").textContent).toMatch(/Up to 1 round of searching, up to 12 pages read, and it stops after 5 minutes\./), { timeout: 2500 });
   });
 });
@@ -303,7 +306,7 @@ describe("an idea is never an attachment (acceptance 8)", () => {
     const dlg = screen.getByTestId("start-dialog");
     const ideaButtons = within(dlg).getAllByRole("button").filter((b) => /\bidea/i.test(b.textContent ?? ""));
     expect(ideaButtons).toEqual([]);
-    expect(screen.getByTestId("idea-hint").textContent).toMatch(/open the idea and choose Research this/);
+    expect(screen.getByTestId("idea-hint").textContent).toMatch(/open the idea and choose Work this idea/);
   });
   it("an address that names an idea does not prefill from it, and no request ever carries kind idea", async () => {
     await openAt("/research/start?idea=i1&document=" + encodeURIComponent("ideas/i1"));
@@ -345,6 +348,7 @@ describe("refusals and failures never start anything", () => {
     type("something personal");
     const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 2500 });
     expect(r.textContent).toMatch(/no public page it could use/i);
+    fireEvent.click(within(r).getByRole("button", { name: "Show details" }));
     expect(r.textContent).toMatch(/no_public_evidence/);
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true);
     expect(starts.length).toBe(0);
@@ -359,7 +363,7 @@ describe("refusals and failures never start anything", () => {
       expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true);
     }
     mode = "ok";
-    fireEvent.click(screen.getByTestId("leaves-retry"));
+    fireEvent.click(screen.getByTestId("leaves-failed-retry"));
     await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
     expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -406,5 +410,139 @@ describe("leaving", () => {
     expect(screen.queryByTestId("for-document")).toBeNull();
     expect(screen.queryByTestId("doc-checking")).toBeNull();
     expect(requestLog().some((r) => /passwd/.test(r.url))).toBe(false);
+  });
+});
+
+// ── rwr-research-fid (V8 fidelity): the dialog as the approved canvas (v95) draws it ─────────────────────────────────────────────
+// the kept-query routes in front of this file's own fake (the document finder keeps its last query for the person, on the server)
+function withKept() {
+  const ks = fakeServer();
+  const inner = handler;
+  setFetcher(async (u, i) => (u.startsWith("/workbench/settings") ? ks.fetcher(u, i) : inner(u, i)));
+  return ks;
+}
+const waitGo = () => waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+
+describe("fidelity: Attach, the finder and the hint", () => {
+  it("the idea hint is the canvas sentence", async () => {
+    await openAt();
+    expect(screen.getByTestId("idea-hint").textContent).toBe("To research an idea, open the idea and choose Work this idea.");
+  });
+  it("A document opens a finder: a labelled box above a capped, scrolling list; typing narrows the list; no <select> or <datalist>", async () => {
+    await openAt();
+    fireEvent.click(screen.getByTestId("attach-doc"));
+    const box = await screen.findByLabelText(/Find a document/);
+    expect((box as HTMLInputElement).tagName).toBe("INPUT");
+    const list = await screen.findByTestId("doc-chooser");
+    expect(box.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByTestId("doc-choice").length).toBe(2);
+    fireEvent.change(box, { target: { value: "older" } });
+    expect(screen.getAllByTestId("doc-choice").map((r) => r.textContent)).toEqual(["ALPHA older note"]);
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(screen.getByTestId("docs-none").textContent).toMatch(/No document has that in it/);
+    expect(document.querySelectorAll("select, datalist").length).toBe(0);
+    const css = readFileSync("src/screens/research-start/start.css", "utf8");
+    expect(css).toMatch(/\.docpick\s*\{[^}]*max-height:\s*\d+px[^}]*overflow(-y)?:\s*auto/);
+  });
+  it("R3: the finder keeps its last query for the person, on the server; reopened, it is back and the list is already narrowed; nothing in the browser", async () => {
+    const ks = withKept();
+    await openAt();
+    fireEvent.click(screen.getByTestId("attach-doc"));
+    const box = (await screen.findByLabelText(/Find a document/)) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "older" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(ks.puts("documents").length).toBeGreaterThan(0), { timeout: 3000 });
+    expect(ks.stored("documents")!.slots.general.q).toBe("older");
+    cleanup();
+    await openAt();
+    fireEvent.click(screen.getByTestId("attach-doc"));
+    const again = (await screen.findByLabelText(/Find a document/)) as HTMLInputElement;
+    await waitFor(() => expect(again.value).toBe("older"));
+    await waitFor(() => expect(screen.getAllByTestId("doc-choice").map((r) => r.textContent)).toEqual(["ALPHA older note"]));
+    expect(Object.keys(window.localStorage).filter((k) => k !== "workbench.theme")).toEqual([]);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(keptKey("documents")).toBe("ui.kept_query.documents");
+  });
+  it("a different person on the page drops the finder's text and the chosen document", async () => {
+    const tree = (s: string) => <ToastProvider><StartResearch subject={s} whoAnswered={true} /></ToastProvider>;
+    window.history.pushState({}, "", "/research/start");
+    const { rerender } = render(tree("u-alice"));
+    await screen.findByTestId("start-dialog");
+    fireEvent.click(screen.getByTestId("attach-doc"));
+    const box = await screen.findByLabelText(/Find a document/);
+    fireEvent.change(box, { target: { value: "ALPHA older" } });
+    fireEvent.click(await screen.findByTestId("doc-choice"));
+    who = "bob";
+    act(() => { resetState(); });
+    rerender(tree("u-bob"));
+    await screen.findByTestId("start-dialog");
+    expect(document.body.textContent).not.toMatch(/ALPHA/);
+    expect(screen.queryByLabelText(/Find a document/)).toBeNull();
+  });
+});
+
+describe("fidelity: Sources and the estimate", () => {
+  it("the Sources control reads Credible only / Also community, with the canvas's words", async () => {
+    await openAt();
+    const g = screen.getByTestId("sources-credible"), c = screen.getByTestId("sources-community");
+    expect(g.textContent).toBe("Credible onlypapers, vendors, standards, reference sites");
+    expect(c.textContent).toBe("Also communityforums and posts, marked as community");
+    expect(g.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("the estimate names the admin limit in human units for each depth", async () => {
+    await openAt();
+    const est = () => screen.getByTestId("estimate").textContent;
+    expect(est()).toBe("Standard: usually 10 to 20 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.");
+    fireEvent.click(screen.getByTestId("depth-quick"));
+    expect(est()).toBe("Quick: usually about 5 minutes. A run never takes longer than the admin limit (1 to 30 minutes).");
+    fireEvent.click(screen.getByTestId("depth-deep"));
+    expect(est()).toBe("Deep: usually 20 to 30 minutes, at most the admin limit (1 to 30 minutes). It follows up what is missing.");
+    expect(document.body.textContent).not.toMatch(/under an hour|a few minutes/);
+  });
+});
+
+describe("fidelity: a refused or failed 'What leaves' (R4)", () => {
+  it("a refused preview says what happened, that the person can fix it and how, and offers Try again and Show details; Start stays off", async () => {
+    mode = "refuse";
+    await openAt();
+    type("something personal");
+    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 2500 });
+    expect(r.textContent).toMatch(/Nothing was prepared to send/);
+    expect(r.textContent).toMatch(/You can fix this/);
+    expect(r.textContent).toMatch(/no public page it could use/i);
+    expect(within(r).queryByTestId("fail-details")).toBeNull();
+    expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(r).getByRole("button", { name: "Show details" }));
+    expect(within(r).getByTestId("fail-details").textContent).toMatch(/no_public_evidence/);
+    const before = previews.length;
+    mode = "ok";
+    fireEvent.click(within(r).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    expect(previews.length).toBeGreaterThan(before);
+    await waitGo();
+  });
+  it("a preview that could not be made says what happened, that it is not the person's to fix, what happens next, Try again and Show details", async () => {
+    mode = "fail";
+    await openAt();
+    type("q");
+    const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 2500 });
+    expect(f.textContent).toMatch(/Could not check what would be sent/);
+    expect(f.textContent).toMatch(/not something you can fix/i);
+    expect(f.textContent).toMatch(/Start stays off/);
+    fireEvent.click(within(f).getByRole("button", { name: "Show details" }));
+    expect(within(f).getByTestId("fail-details").textContent).toMatch(/500/);
+    mode = "ok";
+    fireEvent.click(within(f).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+  });
+  it("a start the community switch refuses links to the admin setting and keeps Start safe", async () => {
+    await openAt();
+    type("q");
+    await waitGo();
+    setFetcher(async (u, i) => (u === "/workbench/research" ? j({ error: "off" }, 403) : handler(u, i)));
+    fireEvent.click(screen.getByTestId("start-go"));
+    const n = await screen.findByTestId("start-note");
+    expect(n.textContent).toMatch(/Nothing was started/);
+    expect(within(n).getByRole("link", { name: /Open the setting/ }).getAttribute("href")).toBe("/settings?key=research.community_allowed");
   });
 });
