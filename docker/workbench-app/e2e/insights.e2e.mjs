@@ -182,11 +182,13 @@ await click(T("ins-tab-you"));
 
 // ---- 8b. part B (rwr-ins-ui-b): Drifting away, Next to your interests, What shifted, Inlets vs interests, Edges warming up, Make a radio
 const DOC = "d0c00000-0000-4000-8000-00000000000a", RUN = "a0a00000-0000-4000-8000-00000000000a", SRC1 = "b3000000-0000-4000-8000-000000000001", SRC2 = "b3000000-0000-4000-8000-000000000002";
+const IDEA2 = "3f2a6c1e-0000-4000-8000-0000000000c1";
+await post("/__ins-ideas", { person: "alice", id: IDEA2, title: "ALPHA-IDEA second wind" });
 const SRC3 = "b3000000-0000-4000-8000-000000000003", SRC4 = "b3000000-0000-4000-8000-000000000004";
-for (const [t, k, n, ago] of [[`doc:${DOC}`, "open", 6, 40], [`doc:${DOC}`, "cite", 1, 12], [`run:${RUN}`, "research", 5, 38], [`run:${RUN}`, "discuss", 1, 3], [`idea:${IDEA}`, "open", 7, 45]]) await post("/__ins-plant/alice", { topic: t, kind: k, n, daysAgo: ago });
+for (const [t, k, n, ago] of [[`doc:${DOC}`, "open", 6, 40], [`doc:${DOC}`, "cite", 1, 12], [`run:${RUN}`, "research", 5, 38], [`run:${RUN}`, "discuss", 1, 3], [`idea:${IDEA2}`, "open", 8, 40], [`idea:${IDEA2}`, "open", 1, 6]]) await post("/__ins-plant/alice", { topic: t, kind: k, n, daysAgo: ago });
 await post("/__ins-place/alice", { topic: `doc:${DOC}`, place: { kind: "doc", id: DOC } });
 await post("/__ins-place/alice", { topic: `run:${RUN}`, place: { kind: "run", id: RUN } });
-await post("/__ins-place/alice", { topic: `idea:${IDEA}`, place: { kind: "idea", id: IDEA } });
+await post("/__ins-place/alice", { topic: `idea:${IDEA2}`, place: { kind: "idea", id: IDEA2 } });
 await post("/__ins-newsince/alice", { topic: `doc:${DOC}`, v: { available: true, reason: null, new_sources: 3, new_claims: 2, contested_claims: 1, merged_claims: 0, updated_sources: null, updated_sources_reason: "not_recorded" } });
 const pairOf = (over) => ({ a: { topic: `idea:${IDEA}`, kind: "idea", rank: 1 }, b: { topic: `source:${SRC2}`, kind: "source", rank: 3 }, new_sources: 3, prior_sources: 1, opened_by_you: 2, saved_by_you: 0, source_ids: [SRC3, SRC4, SRC1], ...over });
 await post("/__ins-warming/alice", { pair: pairOf({}) });
@@ -200,7 +202,7 @@ ok((await count(T2("ins-drift-row"))) >= 2, `Drifting away lists the falling top
 const dr = await text(T2("ins-drift"));
 ok(/Where you left off:/.test(dr) && /New since:/.test(dr) && /Compared with before:/.test(dr) && /3 new sources · 2 new claims · 1 claim contested/.test(dr), "each drifting row says where you left off, what is new since, and the comparison");
 const hrefs = await attr("[data-testid=ins-resume-link]", "href");
-ok(hrefs.includes(`/documents/d/${DOC}`) && hrefs.includes(`/research?run=${RUN}`) && hrefs.includes(`/ideas?idea=${IDEA}`), `Resume where I left off links to the last document, run and idea (${hrefs.join(", ")})`);
+ok(hrefs.includes(`/documents/d/${DOC}`) && hrefs.includes(`/research?run=${RUN}`) && hrefs.includes(`/ideas?idea=${IDEA2}`), `Resume where I left off links to the last document, run and idea (${hrefs.join(", ")})`);
 ok((await attr("[data-testid=ins-drift-discover]", "href")).every((h) => h.startsWith("/library?topic=")) && (await attr("[data-testid=ins-drift-research]", "href")).includes(`/research/start?document=${DOC}`), "See what's new opens the topic in Discover; Research what changed opens Start research with the document");
 ok((await count(T2("ins-next-row"))) === 1 && /SRC-SHARED Source 1/.test(await text(T2("ins-next"))), "Next to your interests: the source, named from the library");
 ok(/0 of 62 items opened in 8 weeks/.test(await text(T2("ins-inlets"))) && /1 of your top interests has no inlet feeding it/.test(await text(T2("ins-inlets"))) && (await ev(`document.querySelector('[data-testid=ins-inlets-link]').getAttribute('href')`)) === "/imports", "Your inlets vs your interests: the figures and the link to Imports");
@@ -216,7 +218,7 @@ await click(`document.querySelector('[data-testid=ins-radio]')`); await sleep(50
 ok(/^\/podcasts\?studio=radio&topic=/.test(await ev("location.pathname+location.search")), "Make a radio opens Podcasts (Studio's radio when built; Listen until then)");
 await go(insUrl); await heatReady(); await waitFor(`document.querySelectorAll('[data-testid=ins-drift-row]').length > 0`, 15000);
 await click(`[...document.querySelectorAll('[data-testid=ins-resume-link]')].find(a=>a.getAttribute('href').startsWith('/ideas'))`); await sleep(600);
-ok((await ev("location.pathname+location.search")) === `/ideas?idea=${IDEA}`, "Resume where I left off opens the idea it names");
+ok((await ev("location.pathname+location.search")) === `/ideas?idea=${IDEA2}`, "Resume where I left off opens the idea it names");
 await go(insUrl); await heatReady(); await waitFor(`document.querySelector('[data-testid=ins-pair]') !== null`, 15000); await sleep(600);
 // Edges warming up: each action
 const savedBefore = (await stub("/__saved")).length;
