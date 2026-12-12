@@ -62,3 +62,6 @@ e2e
 # the shared fake Insights days read is used by the vitest suite too (test/timeline.test.tsx, rwr-lib-timeline)
 !e2e/timeline-fake.mjs
 !e2e/timeline-fake.d.mts
+# the shared fake Insights and attention back end is used by the vitest suite too (test/insights.test.tsx, rwr-ins-ui-a)
+!e2e/insights-fake.mjs
+!e2e/insights-fake.d.mts
