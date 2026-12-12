@@ -20,6 +20,7 @@ export type PickerItem = {
   date?: string | null; // ISO date or datetime
   quality?: "High" | "Medium" | "Low" | null;
   citedBy?: number | null; // how many of the CALLER's own documents cite it (never anyone else's)
+  source?: string | null; // a thought only: the app it was captured from (Claude, an Open WebUI chat), when the search says
   private?: boolean; // true = visible only to its owner (own thoughts, held sources)
 };
 
@@ -152,7 +153,7 @@ export function sortItems(items: PickerItem[], s: SortKey): PickerItem[] {
 export type SearchHit = {
   kind: string; id: string; title: string; snippet: string; state: string; lifecycle: string | null; page_class: string | null;
   // not returned today; read tolerantly so a later route that adds them lights up the matching filters with no picker change
-  author?: unknown; topics?: unknown; date?: unknown; quality?: unknown; cited_by?: unknown;
+  author?: unknown; topics?: unknown; date?: unknown; quality?: unknown; cited_by?: unknown; source?: unknown;
 };
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 // The search returns quality as a 0..1 number (a claim's confidence, a source's stamped admission score). The picker
@@ -172,6 +173,7 @@ export function itemFromHit(h: SearchHit): PickerItem {
     ...(typeof h.author === "string" ? { author: h.author } : {}),
     ...(strs(h.topics) ? { topics: strs(h.topics) } : {}),
     ...(typeof h.date === "string" ? { date: h.date } : {}),
+    ...(typeof h.source === "string" && h.source.trim() ? { source: h.source.trim().slice(0, 60) } : {}),
     ...(q === "High" || q === "Medium" || q === "Low" ? { quality: q } : {}),
     ...(typeof h.cited_by === "number" ? { citedBy: h.cited_by } : {}),
     // a held source belongs to the caller's own idea: the route returns it only to that owner; it is marked private

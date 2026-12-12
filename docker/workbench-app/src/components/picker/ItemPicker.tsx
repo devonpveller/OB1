@@ -12,7 +12,7 @@ import {
   NO_FILTERS, anyFilter, applyFilters, bucketCount, countBy, inScope, keyOf, kindLabel, missingFacets, snippetParts, sortAvailable, sortItems,
   type DateBucket, type Filters, type PickerItem, type PickerScope, type QualityFloor, type SortKey, type Visibility,
 } from "./model";
-import { MIN_QUERY, useLibrarySearch, type MineSearch } from "./search";
+import { MIN_QUERY, useLibrarySearch, type MineSearch, type SearchCache } from "./search";
 import "./picker.css";
 
 export type ItemPickerProps = {
@@ -53,6 +53,31 @@ export type ItemPickerProps = {
   /** a line of its own under the footer controls (the screen's result words) */
   keysHint?: string;
   onQueryChange?: (q: string) => void;
+  // ---- the Ctrl+K overlay's artboard words (rwr-search-fid, Search.dc.html): every one optional, every other screen draws what it always drew ----
+  /** the word before the scope chips ("Looking in"; default "Start from") */
+  scopeWord?: string;
+  /** the chip's words per scope kind (the artboard's "Here: my document's topics"); a kind not named keeps scopeLabel's */
+  scopeNames?: Partial<Record<PickerScope["kind"], string>>;
+  /** one line beside the chips saying what the chosen scope looks in */
+  scopeHints?: Partial<Record<PickerScope["kind"], string>>;
+  /** a note under the chips for the chosen scope (what a thought is) */
+  scopeHelp?: Partial<Record<PickerScope["kind"], ReactNode>>;
+  /** drawn under the search row, before the scope chips (the kept-query line) */
+  belowSearch?: ReactNode;
+  /** drawn at the end of the search row (the x that clears the kept query, the Esc key) */
+  searchExtra?: ReactNode;
+  /** the line shown instead of the result list while the box holds no query */
+  emptyQueryNote?: ReactNode;
+  /** a label and a line above the results ("Results": what ticking does) */
+  resultsNote?: { label: string; text: string };
+  /** kind words start with a capital (Source, Claim, Topic page, Thought) */
+  capKinds?: boolean;
+  /** the confirm button is off, and this says why */
+  confirmOff?: string;
+  /** no title line: the dialog around the picker is already named and says what it is for */
+  bare?: boolean;
+  /** results held in memory for a query and scope (the caller's, dropped with the person): shown at once, then asked again */
+  resultCache?: SearchCache;
   onChange?: (selected: PickerItem[]) => void;
   onConfirm: (selected: PickerItem[]) => void;
   onCancel?: () => void;
@@ -66,6 +91,16 @@ const LIB: PickerScope = { kind: "library" };
 const scopeKeyOf = (s: PickerScope) => s.kind;
 export const scopeLabel = (s: PickerScope) =>
   s.kind === "library" ? "Whole library" : s.kind === "document" ? `From ${s.label}` : "Library and my thoughts";
+
+const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+// "12 Nov" (with the year when it is not this one): a date a person reads, not an ISO string
+export function shortDate(iso: string | null | undefined, now: number = Date.now()): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  const base = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  return d.getUTCFullYear() === new Date(now).getUTCFullYear() ? base : `${base} ${d.getUTCFullYear()}`;
+}
 
 const DATE_OPTS: [DateBucket, string][] = [["any", "Any time"], ["d30", "Last 30 days"], ["year", "This year"], ["older", "Before this year"]];
 const QUALITY_OPTS: [QualityFloor, string][] = [["any", "Any"], ["medium", "Medium or better"], ["high", "High only"]];
@@ -123,7 +158,7 @@ export function ItemPicker(props: ItemPickerProps) {
     if (docScope && docScope.kind === "document") setScopeState((cur) => (cur.kind === "document" && cur.label === docScope.label ? docScope : cur));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docTopicsKey]);
-  const found = useLibrarySearch(query, scope, { mineSearch, ownSearch: props.ownSearch, debounceMs: props.debounceMs });
+  const found = useLibrarySearch(query, scope, { mineSearch, ownSearch: props.ownSearch, debounceMs: props.debounceMs, cache: props.resultCache });
   const ctx = useMemo(() => ({ now: props.now ?? Date.now(), linked: alreadyLinked }), [props.now, alreadyLinked]);
   const onlyKinds = props.onlyKinds;
   const pool = useMemo(() => found.items.filter((i) => inScope(i, scope) && (!onlyKinds || onlyKinds.includes(i.kind))), [found.items, scope, onlyKinds]);
@@ -138,6 +173,7 @@ export function ItemPicker(props: ItemPickerProps) {
   const linkedHere = alreadyLinked ? pool.filter((i) => alreadyLinked.has(keyOf(i))).length : 0;
   const linkedWord = props.linkedWord ?? "already linked";
   const privWord = props.privateLabel ?? "private";
+  const kl = (k: string) => (props.capKinds ? cap(kindLabel(k)) : kindLabel(k));
   const hasDate = !missing.includes("date") && pool.length > 0;
   const hasQuality = !missing.includes("quality") && pool.length > 0;
 
@@ -165,7 +201,7 @@ export function ItemPicker(props: ItemPickerProps) {
     (at >= 0 && btns && btns[at] ? btns[at] : trayHeadRef.current)?.focus();
   }, [sel]);
   const chosen = [...sel.values()];
-  const confirm = () => { if (chosen.length) onConfirm(chosen); };
+  const confirm = () => { if (chosen.length && !props.confirmOff) onConfirm(chosen); };
 
   const listId = `${uid}-list`;
   const optId = (n: number) => `${uid}-opt-${n}`;
@@ -189,11 +225,13 @@ export function ItemPicker(props: ItemPickerProps) {
 
   return (
     <section className="ip" role={props.embedded ? "region" : "dialog"} aria-label={props.title ?? "Find items"} data-testid="picker" data-mode={mode} onKeyDown={(e) => { if (e.key === "Escape" && e.target !== inputRef.current) onCancel?.(); }}>
-      <header className="ip-head">
-        <h2>{props.title ?? "Find items"}</h2>
-        {props.subtitle && <span className="ip-meta">{props.subtitle}</span>}
-        {onCancel && <button type="button" className="ip-btn" onClick={onCancel}>Cancel</button>}
-      </header>
+      {!props.bare && (
+        <header className="ip-head">
+          <h2>{props.title ?? "Find items"}</h2>
+          {props.subtitle && <span className="ip-meta">{props.subtitle}</span>}
+          {onCancel && <button type="button" className="ip-btn" onClick={onCancel}>Cancel</button>}
+        </header>
+      )}
 
       <div className="ip-search">
         <input
@@ -212,20 +250,24 @@ export function ItemPicker(props: ItemPickerProps) {
           onKeyDown={onKey}
           data-testid="picker-q"
         />
+        {props.searchExtra}
       </div>
+      {props.belowSearch}
 
       {(scopes && scopes.length > 0) && (
-        <div className="ip-scopes" role="group" aria-label="Start from">
-          <span className="ip-meta">Start from</span>
+        <div className="ip-scopes" role="group" aria-label={props.scopeWord ?? "Start from"}>
+          <span className="ip-meta">{props.scopeWord ?? "Start from"}</span>
           {scopes.map((s) => {
             const on = scopeKeyOf(s) === scopeKeyOf(scope) && (s.kind !== "document" || (scope.kind === "document" && scope.label === s.label));
             return (
-              <button key={scopeKeyOf(s) + (s.kind === "document" ? s.label : "")} type="button" className={"ip-pill" + (on ? " on" : "")} aria-pressed={on}
-                onClick={() => { setScopeState(s); props.onScopeChange?.(s); setActive(0); }}>{scopeLabel(s)}</button>
+              <button key={scopeKeyOf(s) + (s.kind === "document" ? s.label : "")} type="button" className={"ip-pill" + (on ? " on" : "") + (s.kind === "document" ? " here" : "")} aria-pressed={on}
+                onClick={() => { setScopeState(s); props.onScopeChange?.(s); setActive(0); }}>{props.scopeNames?.[s.kind] ?? scopeLabel(s)}</button>
             );
           })}
+          {props.scopeHints?.[scope.kind] && <span className="ip-meta ip-hint" data-testid="picker-scope-hint">{props.scopeHints[scope.kind]}</span>}
         </div>
       )}
+      {props.scopeHelp?.[scope.kind] && <div className="ip-help" data-testid="picker-scope-help">{props.scopeHelp[scope.kind]}</div>}
       {scope.kind === "document" && scope.topics.length > 0 && (
         <p className="ip-note" data-testid="picker-scope-note">
           Topics: {scope.topics.join(", ")}.{missing.includes("topic") && pool.length > 0 ? " The search does not return topics yet, so this shows the whole library." : ""}
@@ -241,7 +283,7 @@ export function ItemPicker(props: ItemPickerProps) {
         <div className="ip-filters" role="group" aria-label="Filters">
           <FilterGroup name="Kind">
             {kindOpts.length === 0 && <span className="ip-meta">Search first.</span>}
-            {kindOpts.map((o) => <Opt key={o.value} on={filters.kinds.includes(o.value)} label={kindLabel(o.value)} count={o.count} onClick={() => setF({ kinds: toggle(filters.kinds, o.value) })} />)}
+            {kindOpts.map((o) => <Opt key={o.value} on={filters.kinds.includes(o.value)} label={kl(o.value)} count={o.count} onClick={() => setF({ kinds: toggle(filters.kinds, o.value) })} />)}
           </FilterGroup>
           {typeOpts.length > 0 && (
             <FilterGroup name="Type">
@@ -294,6 +336,10 @@ export function ItemPicker(props: ItemPickerProps) {
         </div>
 
         <div className="ip-results">
+          {props.resultsNote && !tooShort && (
+            <div className="ip-rn"><span className="ip-lab">{props.resultsNote.label}</span><span className="ip-meta">{props.resultsNote.text}</span></div>
+          )}
+          {props.emptyQueryNote && q === "" && <div className="ip-note ip-eq" data-testid="picker-empty-query">{props.emptyQueryNote}</div>}
           <div className="ip-bar">
             <strong aria-live="polite" data-testid="picker-count">{tooShort ? "Type at least two letters" : found.loading ? "Searching" : `${shown.length} ${shown.length === 1 ? "match" : "matches"}`}</strong>
             {!tooShort && !found.loading && pool.length !== shown.length && <span className="ip-meta">of {pool.length} found</span>}
@@ -318,12 +364,14 @@ export function ItemPicker(props: ItemPickerProps) {
                   <span className="ip-main">
                     <span className="ip-line">
                       <span className="ip-title">{i.title}</span>
-                      <span className="ip-tag">{kindLabel(i.kind)}</span>
+                      <span className="ip-tag ip-kind">{kl(i.kind)}</span>
                       {i.type && <span className="ip-meta">{i.type}</span>}
-                      <PrivateTag item={i} testId="private-tag" label={privWord} />
+                      {i.kind !== "thought" && <PrivateTag item={i} testId="private-tag" label={privWord} />}
                       {linked && <span className="ip-tag linked">{linkedWord}</span>}
                     </span>
-                    {(i.author || i.date) && <span className="ip-meta ip-blk">{[i.author, i.date?.slice(0, 10)].filter(Boolean).join(" · ")}</span>}
+                    {i.kind === "thought"
+                      ? <span className="ip-meta ip-blk" data-testid="thought-line">{`captured${i.source ? " from " + i.source : ""}${i.date ? " \u00b7 " + shortDate(i.date, ctx.now) : ""} \u00b7 `}<PrivateTag item={i} testId="private-tag" label={privWord} /></span>
+                      : (i.author || i.date) && <span className="ip-meta ip-blk">{[i.author, i.date?.slice(0, 10)].filter(Boolean).join(" · ")}</span>}
                     {i.topics && i.topics.length > 0 && <span className="ip-chips">{i.topics.map((t) => <span className="ip-chip" key={t}>{t}</span>)}</span>}
                     {i.snippet && <span className="ip-snip">{snippetParts(i.snippet).map((p, n) => (p.hl ? <mark key={n}>{p.text}</mark> : <span key={n}>{p.text}</span>))}</span>}
                   </span>
@@ -363,7 +411,7 @@ export function ItemPicker(props: ItemPickerProps) {
         <span className="ip-meta ip-kbd" data-testid="picker-keys">{props.keysHint ?? "Up/Down move \u00b7 Enter picks \u00b7 Ctrl+Enter confirms \u00b7 Esc cancels"}</span>
         {onCancel && <button type="button" className="ip-btn" onClick={onCancel}>Cancel</button>}
         {props.footerExtra?.(chosen)}
-        <button type="button" className="ip-btn pri" disabled={n === 0} onClick={confirm} data-testid="picker-ok">{label}</button>
+        <button type="button" className="ip-btn pri" disabled={n === 0 || !!props.confirmOff} title={props.confirmOff} onClick={confirm} data-testid="picker-ok">{label}</button>
       </footer>
     </section>
   );

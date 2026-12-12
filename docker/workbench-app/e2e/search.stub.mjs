@@ -11,6 +11,7 @@
 //   POST /__held                          body {sources:[ids], claims:[ids]}: what the locked document already cites / has waiting (alice)
 //   POST /__topics                        body {topics:[names]}: the locked document's topics
 //   GET  /__thoughts                      every thought (all owners)
+//   GET  /__kept/<alice|bob>              that person's stored kept-query rows (rwr-search-fid: Ctrl K keeps its last query on the server)
 //   GET  /__db                            the to-place rows (all owners), both accounts, and the planted ids
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
@@ -34,6 +35,25 @@ const plantThoughts = () => {
 plantThoughts();
 let mode = "alice";
 let log = [];
+// the kept-query settings (ui.kept_query.<box>, slot 808), one store per person: versioned PUT and the registry's own caps as 400s - the same rules
+// as test/kept-fake.ts (the vitest suite's), so the two cannot drift
+const kept = { alice: new Map(), bob: new Map() };
+const BAD = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+const CRED = /(^|[^A-Za-z0-9])(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|AIza|ya29\.|eyJ)|(^|[^a-z0-9])bearer\s/i;
+const KEPT_KEYS = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"].map((b) => `ui.kept_query.${b}`);
+function keptProblem(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => k !== "slots") || !v.slots || typeof v.slots !== "object" || Array.isArray(v.slots)) return "must be {slots}";
+  const ids = Object.keys(v.slots);
+  if (ids.length > 4) return "at most 4 slots";
+  for (const id of ids) {
+    const x = v.slots[id];
+    if (id !== "general" && (!id.startsWith("documents/") || id.length > 200 || BAD.test(id) || id.includes("\\"))) return "slot id";
+    if (!x || typeof x !== "object" || Object.keys(x).some((k) => k !== "q" && k !== "recent") || typeof x.q !== "string" || !Array.isArray(x.recent)) return "slot shape";
+    if (x.recent.length > 5) return "at most 5 recent";
+    for (const t of [x.q, ...x.recent]) if (typeof t !== "string" || t.length > 80 || BAD.test(t) || CRED.test(t)) return "query";
+  }
+  return null;
+}
 
 http.createServer((req, res) => {
   const json = (o, s = 200, h = {}) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "no-store", ...h }); res.end(JSON.stringify(o)); };
@@ -49,11 +69,12 @@ http.createServer((req, res) => {
       return json({ pending: lib.pendingRows(), accounts: { alice: lib.account("alice"), bob: lib.account("bob") },
         ids: { SRC: Array.from({ length: 12 }, (_, i) => SRC(i + 1)), SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } });
     }
+    { const km = /^\/__kept\/(\w+)$/.exec(p); if (km && kept[km[1]]) return json(Object.fromEntries(kept[km[1]])); }
     if (p === "/__saved") return json(saved.rows());
     if (p === "/__thoughts") return json(thoughts.rows());
     if (p === "/__held") { held = { sources: body.sources ?? [], claims: body.claims ?? [] }; return json({ ok: true }); }
     if (p === "/__topics") { topics = body.topics ?? []; return json({ ok: true }); }
-    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); plantThoughts(); held = { sources: [], claims: [] }; topics = []; log = []; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { kept.alice.clear(); kept.bob.clear(); docs.reset(); lib.reset(); saved.reset(); plantThoughts(); held = { sources: [], claims: [] }; topics = []; log = []; mode = "alice"; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -80,6 +101,20 @@ http.createServer((req, res) => {
       return json({ path: u.searchParams.get("path"), pending_refs: [...held.claims.map((id, i) => ({ id: "p" + i, source_id: null, claim_id: id, section: "", quote: "", added_from: "x", created_at: "" })),
         ...mine.map((x) => ({ id: x.id, source_id: x.source_id, claim_id: x.claim_id, section: "", quote: "", added_from: x.added_from, created_at: x.created_at }))], total: 0 });
     }
+    const mineKept = kept[mode];
+    if (p === "/workbench/settings" && req.method === "GET") {
+      const base = lib.handle(mode, req.method, req.url, body);
+      return json({ ...base.body, settings: [...base.body.settings, ...KEPT_KEYS.map((k) => ({ key: k, value: mineKept.get(k)?.value ?? null, version: mineKept.get(k)?.version ?? 0 }))] });
+    }
+    { const sm = /^\/workbench\/settings\/(ui\.kept_query\.[a-z_]+)$/.exec(p);
+      if (sm && req.method === "PUT") {
+        const why = KEPT_KEYS.includes(sm[1]) ? keptProblem(body?.value) : "not a kept-query key";
+        if (why) return json({ error: `${sm[1]}: ${why}` }, 400);
+        const cur = mineKept.get(sm[1])?.version ?? 0;
+        if (body.version !== undefined && body.version !== cur) return json({ error: `the setting changed since it was read (version ${cur}, not ${body.version})` }, 409);
+        mineKept.set(sm[1], { value: body.value, version: cur + 1 });
+        return json({ key: sm[1], value: body.value, version: cur + 1 });
+      } }
     const r = thoughts.handle(me, req.method, req.url) ?? lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status, r.headers);
     json({ error: "not found" }, 404);

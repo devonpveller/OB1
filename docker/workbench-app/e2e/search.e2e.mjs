@@ -85,8 +85,8 @@ const settled = async () => { await sleep(500); for (let i = 0; i < 40; i++) { i
 const text = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? null`);
 const T2 = (id) => `[data-testid=${id}]`;
 const press = (id) => click(T(id));
-const chip = (re) => click(`[...document.querySelectorAll('[role=group][aria-label="Start from"] button')].find(b=>${re}.test(b.textContent))`);
-const pressed = (re) => ev(`[...document.querySelectorAll('[role=group][aria-label="Start from"] button')].find(b=>${re}.test(b.textContent))?.getAttribute('aria-pressed')`);
+const chip = (re) => click(`[...document.querySelectorAll('[role=group][aria-label="Looking in"] button')].find(b=>${re}.test(b.textContent))`);
+const pressed = (re) => ev(`[...document.querySelectorAll('[role=group][aria-label="Looking in"] button')].find(b=>${re}.test(b.textContent))?.getAttribute('aria-pressed')`);
 const open = async () => { await ctrlK(); ok(await waitFor(`!!document.querySelector('[role=dialog][aria-label=Search]')`), "the overlay is open"); };
 const lockDoc = async () => { await stub("/__plant/alice/ui.locked_document", "POST", { value: CPU }); };
 const reads = async (needle) => (await stub("/__log")).filter((x) => x.method === "GET" && x.url.includes(needle));
@@ -114,13 +114,13 @@ ok(!(await ev(`!!document.querySelector('[role=dialog]')`)), "Close closes it");
 // ---- 2. the default scope
 await go("/library");
 await open();
-ok((await pressed("/^Whole library/")) === "true" && (await ev(`document.querySelectorAll('[role=group][aria-label="Start from"] button').length`)) === 2, "no document locked: the default scope is the whole library (two chips)");
+ok((await pressed("/^Whole library/")) === "true" && (await ev(`document.querySelectorAll('[role=group][aria-label="Looking in"] button').length`)) === 2, "no document locked: the default scope is the whole library (two chips)");
 await esc();
 await lockDoc(); await stub("/__topics", "POST", { topics: ["Workstation hardware", "Cooling"] });
 await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock-chip]')`);
 await open();
 await waitFor(`/Topics: Workstation hardware, Cooling/.test(document.querySelector('[data-testid=picker-scope-note]')?.textContent||'')`);
-ok((await pressed("/^From ALPHA Upgrading the CPU/")) === "true", "a document is locked: the default scope is its topics (the chip is pressed)");
+ok((await pressed("/^Here: my document/")) === "true", "a document is locked: the default scope is its topics (the chip is pressed)");
 ok(/Topics: Workstation hardware, Cooling\./.test(await text(T2("picker-scope-note"))), "its topics are named");
 await esc();
 
@@ -223,6 +223,83 @@ const bobAsks = (await stub("/__log")).filter((x) => x.mode === "bob");
 ok(bobAsks.length > 0 && bobAsks.every((x) => x.keyOk), "every request bob's page made carried the door key and no subject (the server decides who he is)");
 ok(!bobAsks.some((x) => /[?&](sub|owner|user_id|subject)=/.test(x.url)), "no request names a subject");
 await setMode("alice");
+
+// ---- 9b. fidelity to Search.dc.html (rwr-search-fid): the states 'Normal (last query kept)', 'Whole library', 'Library and my thoughts', 'Cleared (recent searches)'
+const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); console.log("SHOT " + name + " " + r.result.data); };
+const kept = async (who) => (await stub(`/__kept/${who}`))["ui.kept_query.ctrl_k"]?.value?.slots;
+const val = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.value ?? null`);
+const REST = 1300; // a typed query is kept 700 ms after it stops changing
+await stub("/__reset", "POST"); await setMode("alice"); await scheme("light"); await lockDoc(); await stub("/__topics", "POST", { topics: ["Workstation hardware", "Cooling"] });
+await send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock-chip]')`);
+await open();
+await waitFor(`/Topics: Workstation hardware/.test(document.querySelector('[data-testid=picker-scope-note]')?.textContent||'')`);
+ok(JSON.stringify(await read('[role=group][aria-label="Looking in"] button')) === JSON.stringify(["Here: my document\u2019s topics", "Whole library", "Library and my thoughts"]), "Looking in: the artboard's three chips, in its words");
+ok((await text('[role=group][aria-label="Looking in"] > span')) === "Looking in", "the chips are introduced by 'Looking in'");
+ok((await text(T2("picker-scope-hint"))) === "Default on this screen: the topics your locked document touches", "the chosen scope says what it looks in");
+await typeIn("THOUGHT-ALICE"); await sleep(REST);
+await chip("/^Library and my thoughts/"); await rowsReady(1); await settled();
+ok((await text(T2("picker-scope-hint"))) === "Adds your thoughts (only yours)" && /^What are thoughts\?/.test(await text(T2("picker-scope-help"))), "'Library and my thoughts' says what a thought is (the 'What are thoughts?' note) and what the scope adds");
+k = await optionKeys();
+const tl = await text(`[data-key="${k[0]}"] ${T2("thought-line")}`);
+ok(/^captured \u00b7 \d{1,2} [A-Z][a-z]{2}( \d{4})? \u00b7 private to you$/.test(tl) && (await text(`[data-key="${k[0]}"] .ip-kind`)) === "Thought", `the thought row: the Thought label, then '${tl}'`);
+ok((await ev(`document.querySelectorAll('[data-key="${k[0]}"] [data-testid=private-tag]').length`)) === 1, "'private to you' is on the row once");
+await shot("search-library-and-my-thoughts");
+await esc();
+// the same query and scope when it is opened again, shown at once; and the server holds only the query
+await open();
+ok((await val(T2("picker-q"))) === "THOUGHT-ALICE" && (await pressed("/^Library and my thoughts/")) === "true", "opened again in the same page: the same query and the same scope");
+ok((await optionKeys()).length === 1, "and its results are on the page");
+const srv = await kept("alice");
+ok(srv && srv[CPU] && srv[CPU].q === "THOUGHT-ALICE" && JSON.stringify(Object.keys(srv[CPU]).sort()) === JSON.stringify(["q", "recent"]), `the server holds the query for the locked document's slot, and only the query and its recent ones: ${JSON.stringify(srv)}`);
+ok(/^Kept from last time for your locked document, .*: the same search and results, refreshed in the background\./.test(await text(T2("search-kept-line"))), "the kept line says what is kept and for which document");
+ok((await ev(`!!document.querySelector('.ip-search [data-testid=search-kept-x]') && /Esc/.test(document.querySelector('.ip-search').textContent)`)), "the x and the Esc key are in the search row");
+await esc();
+// a reload, and a second browser with every browser store emptied: the same query and results come from the server
+await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock-chip]')`); await open();
+await waitFor(`document.querySelector('[data-testid=picker-q]')?.value === 'THOUGHT-ALICE'`);
+ok((await val(T2("picker-q"))) === "THOUGHT-ALICE", "after a reload the same query is in the box");
+await chip("/^Library and my thoughts/"); await rowsReady(1);
+ok((await optionKeys()).length === 1, "and the same results come back");
+await esc();
+await send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock-chip]')`); await open();
+ok(await waitFor(`document.querySelector('[data-testid=picker-q]')?.value === 'THOUGHT-ALICE'`), "a second browser (every browser store emptied): the same query, from the server");
+// cleared: the x, the chips, the line
+await click(T("search-kept-x")); await sleep(500);
+ok((await val(T2("picker-q"))) === "" && (await optionKeys()).length === 0, "the x empties the box and the results");
+ok(JSON.stringify(await read(T2("search-kept-chip"))) === JSON.stringify(["THOUGHT-ALICE"]), "'Recent here:' offers the search as a chip");
+ok((await text(T2("search-kept-line"))) === "Cleared. Searches are kept per locked document, and one set for when no document is locked." && (await text(T2("picker-empty-query"))) === "Type to search. Your recent searches for this document stay above; pick one to bring back its results.", "the cleared lines are the artboard's");
+await shot("search-cleared-recent-searches");
+await click(T("search-kept-chip")); await rowsReady(1);
+ok((await val(T2("picker-q"))) === "THOUGHT-ALICE" && (await optionKeys()).length >= 1, "a chip brings the search and its results back");
+await chip("/^Whole library/"); await settled();
+await typeIn("SRC-SHARED"); await rowsReady(1); await settled();
+ok((await text(T2("picker-scope-hint"))) === "Every shared source, claim and topic page, plus your private sources" && (await ev(`!document.querySelector('[data-testid=picker-scope-help]')`)), "Whole library: its line, and no thoughts note");
+await shot("search-whole-library");
+// no document locked: Add to references is off and says why
+await esc(); await stub("/__plant/alice/ui.locked_document", "POST", { value: null });
+await go("/library"); await open(); await typeIn("SRC-SHARED"); await rowsReady(1); await settled(); await down(); await space();
+ok((await ev(`document.querySelector('[data-testid=picker-ok]').disabled`)) === true && /^With no document locked, Add to references is disabled: lock a document first\./.test(await text(T2("search-nodoc"))), "no document locked: Add to references is off, and the artboard's line says why");
+// 400 px with a long unbroken query, then with it cleared and its chip
+await esc(); await view(400, 900); await go("/library"); await open();
+await chip("/^Library and my thoughts/"); await typeIn("u".repeat(80)); await sleep(REST); await settled();
+await inner("Ctrl K with an 80 character unbroken query (400 px)");
+await ev(`(()=>{const d=document.querySelector('[role=dialog][aria-label=Search]');const r=d.getBoundingClientRect();window.__bad=[...d.querySelectorAll('*')].filter(e=>{const q=e.getBoundingClientRect();return (q.width||q.height)&&(q.right>r.right+0.5||q.left<r.left-0.5)}).map(e=>e.tagName+'.'+String(e.className).slice(0,30)).slice(0,5);window.__sw=d.scrollWidth-d.clientWidth;})()`);
+ok((await ev(`JSON.stringify(window.__bad)`)) === "[]" && (await ev(`window.__sw`)) <= 1, "400 px: nothing inside the dialog reaches past it (the query, the chips, the scope line, the note)");
+await click(T("search-kept-x")); await sleep(500);
+ok((await ev(`JSON.stringify([...document.querySelectorAll('[role=dialog] *')].filter(e=>{const r=document.querySelector('[role=dialog]').getBoundingClientRect();const q=e.getBoundingClientRect();return (q.width||q.height)&&q.right>r.right+0.5}).length)`)) === "0", "400 px, cleared with its chip: nothing reaches past the dialog");
+await axe("the Ctrl+K overlay, cleared (400 px, light)");
+await scheme("dark"); await axe("the Ctrl+K overlay, cleared (400 px, dark)"); await scheme("light");
+await esc(); await view(1440);
+// another person on the page: none of it
+await setMode("bob"); await go("/library"); await open();
+ok((await val(T2("picker-q"))) === "" && !/THOUGHT-ALICE/.test(await ev(`document.documentElement.outerHTML`)) && (await pressed("/^Whole library/")) === "true", "bob's Ctrl K: empty box, the whole library, nothing of alice's search or scope in the page");
+await esc();
+ok(Object.keys((await stub("/__kept/bob"))).length === 0, "nothing was written for bob");
+await setMode("alice");
+const dump9 = JSON.parse(await ev(`(async()=>JSON.stringify({local:Object.keys(localStorage),session:Object.keys(sessionStorage),cookie:document.cookie,idb:(await indexedDB.databases()).map(d=>d.name)}))()`));
+ok(dump9.local.every((x) => x === "workbench.theme") && dump9.session.length === 0 && dump9.cookie === "" && dump9.idb.length === 0, `a storage dump holds only workbench.theme ${JSON.stringify(dump9)}`);
 
 // ---- 10. retrieval only; nothing kept in the browser; no select
 const lg = await stub("/__log");

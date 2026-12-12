@@ -13,10 +13,10 @@
 // DOCUMENT while it is open (a click on its own text drops focus to <body>, and a handler on the dialog would never hear Esc then).
 import { attentionSubject, topicId, track } from "../lib/attention";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ItemPicker, type PickerItem, type PickerScope } from "../components/picker";
+import { ItemPicker, type PickerItem, type PickerScope, type SearchCache } from "../components/picker";
 import { getLockedDocument, stateEpoch, subscribeState } from "../lib/state";
 import { navigate } from "../lib/router";
-import { currentSlot, isKeptLoaded, keptOf, useKeptQuery } from "../lib/kept-query";
+import { currentSlot, isKeptLoaded, keptOf, peekCached, rememberCached, useKeptQuery } from "../lib/kept-query";
 import { KeptClear, KeptLine } from "../components/kept/KeptBox";
 import { titles } from "../lib/recent";
 import { searchMyDocuments } from "../screens/library/library-data";
@@ -25,7 +25,26 @@ import {
   type AddSummary, type SaveSummary,
 } from "./search-data";
 
-const KEYS = "Up/Down move \u00b7 Space ticks \u00b7 Enter opens \u00b7 Ctrl+Enter adds the ticked \u00b7 Esc closes";
+const KEYS = "Up/Down move · Enter opens · Space ticks · Ctrl+Enter adds the ticked · Esc closes. Opens over whatever screen you are on, and closes back to it";
+// the words of Search.dc.html (canvas v95): the scope chips, what each one looks in, and what a thought is
+const SCOPE_NAMES = { document: "Here: my document’s topics", library: "Whole library", "library+mine": "Library and my thoughts" } as const;
+const SCOPE_HINTS = {
+  document: "Default on this screen: the topics your locked document touches",
+  library: "Every shared source, claim and topic page, plus your private sources",
+  "library+mine": "Adds your thoughts (only yours)",
+} as const;
+const THOUGHTS_HELP = (
+  <><b>What are thoughts?</b> Thoughts are the short notes you’ve saved to your memory (Open Brain) from your assistants: Open WebUI chats, Claude and other connected AI apps. Only yours; never shown to anyone else.</>
+);
+const NO_DOC_ADD = "With no document locked, Add to references is disabled: lock a document first.";
+// the last scope and the last results for a query, held in MEMORY for this person and slot (dropped with the person, never written anywhere):
+// reopening Ctrl K brings back the same scope and shows the same results at once, refreshed in the background
+const SCOPES = ["document", "library", "library+mine"] as const;
+const lastScope = (): PickerScope["kind"] | null => { const k = peekCached<string>("ctrl_k", "scope"); return SCOPES.find((x) => x === k) ?? null; };
+const resultCache: SearchCache = {
+  get: (key) => peekCached<PickerItem[]>("ctrl_k", "r:" + key),
+  set: (key, items) => rememberCached("ctrl_k", "r:" + key, items),
+};
 const FOCUSABLE = "button:not([disabled]), input:not([disabled]), a[href]";
 const LIB: PickerScope = { kind: "library" };
 const MINE: PickerScope = { kind: "library+mine" };
@@ -45,7 +64,10 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   const [doc] = useState(() => getLockedDocument());
   const [topics, setTopics] = useState<string[]>([]);
   const [held, setHeld] = useState<Set<string> | null>(null);
-  const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(doc ? "document" : "library");
+  const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(() => {
+    const was = lastScope();
+    return was === "document" && !doc ? "library" : was ?? (doc ? "document" : "library");
+  });
   // the box keeps its last query and recent ones for me on the server (rwr-r3-memory): the locked document's, else the general one
   const kept = useKeptQuery("ctrl_k");
   const [query, setQuery] = useState(() => keptOf("ctrl_k", currentSlot()).q);
@@ -164,19 +186,33 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
           <span className="meta" data-testid="search-for">{doc ? `Locked document: ${doc.title}` : "No document is locked"}</span>
           <button type="button" className="btn" onClick={onClose} data-testid="search-close">Close</button>
         </div>
-        <div className="kq-row kq-overlay" data-testid="search-kept-bar">
-          <KeptLine kept={kept} testid="search-kept" onPick={(q) => { setQuery(q); setRound((n) => n + 1); }} />
-          <KeptClear kept={kept} testid="search-kept" onClear={() => { setQuery(""); setRound((n) => n + 1); }} />
-        </div>
         <ItemPicker
           key={round}
           embedded
+          bare
+          capKinds
           mode="multi"
           title="Search"
-          subtitle="documents, sources, claims, topics and, when you choose, your own thoughts"
+          resultCache={resultCache}
+          scopeWord="Looking in"
+          scopeNames={SCOPE_NAMES}
+          scopeHints={SCOPE_HINTS}
+          scopeHelp={{ "library+mine": THOUGHTS_HELP }}
+          searchExtra={<>
+            <KeptClear kept={kept} testid="search-kept" onClear={() => { setQuery(""); setRound((n) => n + 1); }} />
+            <span className="kbd" aria-hidden="true">Esc</span>
+          </>}
+          belowSearch={<div className="kq-row kq-overlay" data-testid="search-kept-bar">
+            <KeptLine kept={kept} testid="search-kept" onPick={(q) => { setQuery(q); setRound((n) => n + 1); }} />
+          </div>}
+          emptyQueryNote={kept.recent.length > 0
+            ? `Type to search. Your recent searches ${doc ? "for this document " : ""}stay above; pick one to bring back its results.`
+            : "Type to search."}
+          resultsNote={{ label: "Results", text: "Tick results, then act on them in the bar below. Favourite lives on the source itself." }}
+          confirmOff={doc ? undefined : NO_DOC_ADD}
           scope={start}
           scopes={scopes}
-          onScopeChange={(s) => setScopeNow(s.kind)}
+          onScopeChange={(s) => { setScopeNow(s.kind); rememberCached("ctrl_k", "scope", s.kind); }}
           initialQuery={query}
           onQueryChange={(q) => { setQuery(q); kept.setText(q); }}
           alreadyLinked={doc ? held ?? undefined : undefined}
@@ -195,7 +231,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
             </button>
           )}
         />
-        {!doc && <p className="meta" data-testid="search-nodoc">No document is locked, so Add to references asks you to lock one first. Open and Save for reading work without one.</p>}
+        {!doc && <p className="meta" data-testid="search-nodoc">{NO_DOC_ADD} Open and Save for reading work without one.</p>}
         <div className="overlay-said" role="status" aria-live="polite" data-testid="search-said">
           {said?.kind === "note" && <p>{said.text}</p>}
           {said?.kind === "add" && <AddLine s={said.s} title={said.title} />}
