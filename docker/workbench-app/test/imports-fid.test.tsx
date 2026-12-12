@@ -347,3 +347,18 @@ describe("one person's state never reaches the next (imports are private per per
     for (const m of ["mode-one", "mode-links", "mode-files"]) { fireEvent.click(screen.getByTestId(m)); expect(screen.getByTestId("imports").querySelector("select, datalist")).toBeNull(); }
   });
 });
+
+describe("a destructive confirmation is keyed to its own target", () => {
+  it("with Remove open for one paused upload, the other upload's Remove is disabled, and the question names the file", async () => {
+    const mk = (name: string) => { const r = fake.handle({ who: "u-alice", method: "POST", path: "/workbench/contract/uploads", json: { filename: name, size: 40 * 1024 * 1024, sha256: "a".repeat(64) } })!; fake.uploads.get(r.body.id).updated -= 10 * 60 * 1000; return r.body.id; };
+    mk("one.pdf"); mk("two.pdf");
+    await open();
+    await waitFor(() => expect(screen.getAllByTestId("imp-upload-other")).toHaveLength(2));
+    const rowOf = (n: string) => screen.getAllByTestId("imp-upload-other").find((r) => r.textContent!.includes(n))!;
+    fireEvent.click(within(rowOf("one.pdf")).getByTestId("imp-upload-remove"));
+    expect(within(rowOf("one.pdf")).getByTestId("imp-upload-confirm").textContent).toMatch(/one\.pdf/);
+    expect((within(rowOf("two.pdf")).getByTestId("imp-upload-remove") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(rowOf("one.pdf")).getByTestId("imp-upload-remove-no"));
+    expect((within(rowOf("two.pdf")).getByTestId("imp-upload-remove") as HTMLButtonElement).disabled).toBe(false);
+  });
+});
