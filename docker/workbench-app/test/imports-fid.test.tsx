@@ -13,6 +13,7 @@ const H = 3600 * 1000;
 let fake = createFake();
 let who: "alice" | "bob" = "alice";
 let attention = "off";
+let bodies: { path: string; json: any; form: any }[] = [];
 
 function seedAll() {
   fake = createFake();
@@ -39,6 +40,7 @@ function stub() {
       form = {};
       for (const [k, v] of init.body.entries()) { const val = v instanceof File ? { name: v.name, head: await v.text().then((t) => t.slice(0, 512)) } : v; form[k] = k in form ? ([] as any[]).concat(form[k], val) : val; }
     } else if (init?.body) json = JSON.parse(String(init.body));
+    if (init?.method === "POST") bodies.push({ path, json, form });
     const r = fake.handle({ who: sub, method: init?.method ?? "GET", path, query: Object.fromEntries(x.searchParams), json, form });
     return r ? j(r.body, r.status) : new Response("{}", { status: 404 });
   });
@@ -53,7 +55,7 @@ const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").
 const openAdd = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0)); };
 const posts = () => requestLog().filter((r) => r.method === "POST").map((r) => r.url);
 
-beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; attention = "off"; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
+beforeEach(() => { cleanup(); clearRequestLog(); resetState(); who = "alice"; attention = "off"; bodies = []; window.localStorage.clear(); window.sessionStorage.clear(); seedAll(); stub(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("Who sees it: Only me until Everyone is ticked (acceptance: the default visibility)", () => {
@@ -360,5 +362,111 @@ describe("a destructive confirmation is keyed to its own target", () => {
     expect((within(rowOf("two.pdf")).getByTestId("imp-upload-remove") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(rowOf("one.pdf")).getByTestId("imp-upload-remove-no"));
     expect((within(rowOf("two.pdf")).getByTestId("imp-upload-remove") as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// fix round 1 (review F1 and follow-ups): the person's Who sees it choice is in the REQUEST of every batch, and the caps are pinned
+describe("many links and many files carry the person's choice in the request", () => {
+  for (const [label, btn, expected] of [["Everyone", "who-all", "everyone"], ["Only me", "who-me", "only_me"]] as const) {
+    it(`many links on ${label}: POST /intake/batch has who_sees ${expected}, and the batch is stored so`, async () => {
+      await openAdd();
+      fireEvent.click(screen.getByTestId(btn));
+      fireEvent.click(screen.getByTestId("mode-links"));
+      fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://e.example/1\nhttps://e.example/2" } });
+      fireEvent.click(screen.getByTestId("add-submit"));
+      await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 2 of 2/));
+      const sent = bodies.filter((b) => b.path === "/workbench/intake/batch");
+      expect(sent).toHaveLength(1);
+      expect(sent[0].json.who_sees).toBe(expected);
+      expect([...fake.batches.values()].map((b) => b.who_sees)).toEqual([expected]);
+    });
+    it(`many files on ${label}: the multipart body has who_sees ${expected} and every file`, async () => {
+      await openAdd();
+      fireEvent.click(screen.getByTestId(btn));
+      fireEvent.click(screen.getByTestId("mode-files"));
+      const a = new File(["%PDF-1.7 a"], "a.pdf", { type: "application/pdf" }), b = new File(["%PDF-1.7 b"], "b.pdf", { type: "application/pdf" });
+      fireEvent.change(screen.getByTestId("add-files"), { target: { files: [a, b] } });
+      fireEvent.click(screen.getByTestId("add-submit"));
+      await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 2 of 2/));
+      const sent = bodies.filter((x) => x.path === "/workbench/intake/batch/files");
+      expect(sent).toHaveLength(1);
+      expect(sent[0].form.who_sees).toBe(expected);
+      expect(sent[0].form.files.map((f: any) => f.name)).toEqual(["a.pdf", "b.pdf"]);
+      expect([...fake.batches.values()].map((x) => x.who_sees)).toEqual([expected]);
+    });
+  }
+});
+
+describe("the caps are pinned", () => {
+  it("a single file shared with Everyone over 25 MB is refused on the page, nothing is sent", async () => {
+    await openAdd();
+    fireEvent.click(screen.getByTestId("who-all"));
+    fireEvent.click(screen.getByTestId("mode-file"));
+    const f = Object.defineProperty(new File(["%PDF-1.7"], "big.pdf", { type: "application/pdf" }), "size", { value: 26 * 1024 * 1024 });
+    fireEvent.change(screen.getByTestId("add-file"), { target: { files: [f] } });
+    fireEvent.click(screen.getByTestId("add-submit"));
+    expect(screen.getByTestId("add-problem").textContent).toMatch(/at most 25 MB/);
+    expect(bodies.filter((b) => /intake\/(add|batch)/.test(b.path))).toHaveLength(0);
+  });
+  it("a paste of 101 links is refused with the limit, nothing is sent; 100 are sent", async () => {
+    const links = (n: number) => Array.from({ length: n }, (_, i) => `https://e.example/${i}`).join("\n");
+    await openAdd();
+    fireEvent.click(screen.getByTestId("mode-links"));
+    fireEvent.change(screen.getByTestId("add-paste"), { target: { value: links(101) } });
+    fireEvent.click(screen.getByTestId("add-submit"));
+    expect(screen.getByTestId("add-problem").textContent).toMatch(/At most 100 links/);
+    expect(bodies.filter((b) => /intake\/batch/.test(b.path))).toHaveLength(0);
+    fireEvent.change(screen.getByTestId("add-paste"), { target: { value: links(100) } });
+    fireEvent.click(screen.getByTestId("add-submit"));
+    await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added 100 of 100/));
+  });
+});
+
+describe("the Library chip", () => {
+  it("needs a WHOLE uuid: a suffix, markup or a script gives no chip and echoes nothing", async () => {
+    for (const v of ['5e1d0c00-0000-4000-8000-0000000000a1"><b id=x>', "5e1d0c00-0000-4000-8000-0000000000a1extra", "<script>alert(1)</script>"]) {
+      cleanup();
+      window.history.pushState({}, "", "/library?import=" + encodeURIComponent(v));
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId("library")).toBeTruthy());
+      expect(screen.queryByTestId("import-chip")).toBeNull();
+      expect(document.body.innerHTML).not.toMatch(/<script>alert|id="x"/);
+    }
+  });
+  it("is drawn on Discover only, not on another Library tab", async () => {
+    const id = "5e1d0c00-0000-4000-8000-0000000000a1";
+    window.history.pushState({}, "", "/library/saved?import=" + id);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("library")).toBeTruthy());
+    expect(screen.queryByTestId("import-chip")).toBeNull();
+    cleanup();
+    window.history.pushState({}, "", "/library?import=" + id);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("import-chip")).toBeTruthy());
+  });
+});
+
+describe("Who sees it for a job outside a batch, and a sentence that only contains a known one", () => {
+  it("an add made outside a batch (the older route) is Only me; an import is Everyone", async () => {
+    fake.seed("u-alice", { mode: "import", url: "https://alpha.example/legacy-import", status: "done", source_id: "aaaaaaaa-0000-4000-8000-000000000009", created: Date.now() - 1000 });
+    await open();
+    const row = (t: string) => screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!.textContent;
+    expect(row("alpha.example/held-article")).toMatch(/Only me/);
+    expect(row("alpha.example/held-article")).not.toMatch(/Everyone/);
+    expect(row("alpha.example/legacy-import")).toMatch(/Everyone/);
+  });
+  it("hostile server text, even one that starts with a known sentence, is never printed and lands on the generic card", async () => {
+    const HOSTILE = ["boom at http://10.250.97.5:8080/internal token=sk-live-SECRETTOKEN user u-bob-secret", "the page did not answer in time; host=intranet.corp.local token=sk-live-SECRETTOKEN id=u-bob-secret"];
+    HOSTILE.forEach((err, i) => fake.seed("u-alice", { url: "https://alpha.example/hostile" + i, status: "failed", error: err, doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 1000 * (i + 1) }));
+    await open();
+    for (let i = 0; i < HOSTILE.length; i++) {
+      pickRow("alpha.example/hostile" + i);
+      const card = screen.getByTestId("imp-failure");
+      const more = within(card).queryByRole("button", { name: "Show details" });
+      if (more) fireEvent.click(more);
+      expect(within(card).getByTestId("fc-what").textContent).toMatch(/research service could not finish/);
+      expect(card.textContent).not.toMatch(/10\.250|intranet|SECRETTOKEN|u-bob|sk-live|boom|internal/);
+      expect(document.body.innerHTML).not.toMatch(/SECRETTOKEN|u-bob-secret|intranet\.corp|10\.250\.97/);
+    }
   });
 });
