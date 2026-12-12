@@ -558,7 +558,7 @@ describe("the reads", () => {
   });
   it("the other tabs still say they are not built yet", async () => {
     await boot();
-    act(() => navigate("/library/insights"));
+    act(() => navigate("/library/for-document")); // V8 integration: Insights is built (rwr-ins-ui-a); For my document is the tab still not built
     await waitFor(() => expect(screen.getByTestId("panel-coming")).toBeTruthy());
   });
 });

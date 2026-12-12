@@ -76,7 +76,7 @@ afterEach(() => { cleanup(); });
 
 describe("the strip is one slim row with one menu", () => {
   it("the row holds the chips, the count and ONE menu button; Add all, Save all, the closes and Unpin all are NOT always visible", async () => {
-    await boot("/library", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }]));
+    await boot("/library/for-document", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }])); // V8 integration: Discover is built (rwr-lib-discover); For my document still shows the not-built panel
     await waitFor(() => expect(chips()).toHaveLength(2));
     const strip = screen.getByTestId("strip");
     for (const id of ["add-all", "save-all", "close-all", "unpin-all", "act-close-left", "act-close-right", "act-close-others"]) expect(screen.queryByTestId(id)).toBeNull();
