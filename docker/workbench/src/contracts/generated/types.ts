@@ -1201,6 +1201,35 @@ export type PendingRefs = {
   total: number;
 };
 
+export type PodPin = {
+  id: string;
+  episode_id: string;
+  episode_title: string;
+  episode_seconds: number | null;
+  position: number;
+  note: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PodPinCreate = {
+  position: number;
+  note?: string;
+};
+
+export type PodPinList = {
+  pins: Array<PodPin>;
+  total: number;
+};
+
+export type PodPinPatch = {
+  note: string;
+};
+
+export type PodPinRemoved = {
+  id: string;
+};
+
 export type PodcastDisclosureItem = {
   type: string;
   id: string;
@@ -1290,6 +1319,50 @@ export type PodcastRenderRequestBody = {
 
 export type PodcastRenderRequests = {
   requests: Array<PodcastRenderRequest>;
+};
+
+export type PodcastScript = {
+  episode_id: string;
+  title: string;
+  seconds: number | null;
+  line_seeking: boolean;
+  note: string | null;
+  lines: Array<PodcastScriptLine>;
+  segments: Array<PodcastScriptSegment>;
+  chapters: Array<PodcastScriptChapter>;
+};
+
+export type PodcastScriptChapter = {
+  index: number;
+  title: string;
+  start: number | null;
+  end: number | null;
+};
+
+export type PodcastScriptDrawnFrom = {
+  readable: boolean;
+  type: string | null;
+  id: string | null;
+  label: string;
+};
+
+export type PodcastScriptLine = {
+  index: number;
+  speaker: string;
+  text: string;
+  start: number | null;
+  end: number | null;
+  segment: number;
+};
+
+export type PodcastScriptSegment = {
+  index: number;
+  title: string;
+  first_line: number;
+  last_line: number;
+  start: number | null;
+  end: number | null;
+  drawn_from: Array<PodcastScriptDrawnFrom>;
 };
 
 export type PodcastShareDisclosure = {

@@ -147,5 +147,15 @@ export const EX = {
     share_digest: "0000000000000000000000000000000000000000000000000000000000000000",
   },
   podcastPatchBody: { shared: false },
+  // rwr-pod-script-api: the fixture episode's own script (the Dredd caller owns it; its request is a room transcript, so nothing is drawn from)
+  podcastScript: {
+    episode_id: "e7000000-0000-4000-8000-000000000001", title: "Fixture episode", seconds: 12.5, line_seeking: true, note: null,
+    lines: [
+      { index: 0, speaker: "Fixture Alex", text: "Hello.", start: 0, end: 1.5, segment: 0 },
+      { index: 1, speaker: "Fixture Jamie", text: "Hi.", start: 1.85, end: 2.85, segment: 0 },
+    ],
+    segments: [{ index: 0, title: "Fixture episode", first_line: 0, last_line: 1, start: 0, end: 2.85, drawn_from: [] }],
+    chapters: [{ index: 0, title: "Fixture episode", start: 0, end: 2.85 }],
+  },
   podcastPatchResult: { episode_id: "e7000000-0000-4000-8000-000000000001", shared: false, disclosed: 0, cloud_tagged: 0, cloud_untagged: 0 },
 };

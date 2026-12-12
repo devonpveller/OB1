@@ -17,9 +17,10 @@ import { identityOf } from "../../middleware/identity.ts";
 import * as pod from "../repo/podcasts.ts";
 import { parseLimit } from "../logic/scope.ts";
 import { AUDIO_CACHE_CONTROL, AudioUnavailable, type ByteRange, mayHearShared, mediaTypeOf, parseRange, resolveEpisodeAudio } from "../logic/audio.ts";
+import { podScript } from "../repo/pod_script.ts";
 import { ErrorBody, limit, pathParam, UUID_RE } from "../schemas/common.ts";
 import {
-  Podcasts, Presenters, RenderRequest, RenderRequestBody, RenderRequests, PodcastPatchBody, PodcastPatchResult, ShareDisclosure, Teams,
+  Podcasts, PodScript, Presenters, RenderRequest, RenderRequestBody, RenderRequests, PodcastPatchBody, PodcastPatchResult, ShareDisclosure, Teams,
 } from "../schemas/podcasts.ts";
 import { EX } from "../schemas/examples.ts";
 import { FX } from "../schemas/fixtures.ts";
@@ -270,6 +271,35 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
       // reads would hold its file open (the framework drops the unread stream without cancelling it).
       if (c.req.method === "HEAD" || file.size === 0) return new Response(null, { status, headers });
       return new Response(fileStream(file.path, start, end), { status, headers });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rwr-pod-script-api: the timed script. Same door as the audio (the owner, or any signed-in user when shared; everything else is
+  // the one 404 of a missing episode). Every drawn-from reference is resolved for THE CALLER (repo/pod_script.ts): what the caller
+  // cannot read is one generic line, with no title, id, kind, count or position.
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/podcasts/{id}/script`, operationId: "podcastScript", tags: T,
+    summary: "an episode's script for a player: lines with speaker and start time, chapters, and per segment what it was drawn from, resolved for the caller",
+    description: "To the episode's owner, or to any signed-in user when it is shared. Line times are derived from the archive's render record; an episode " +
+      "without a timed script answers 200 with the transcript untimed (line_seeking false, a note says why). Each segment's drawn_from names only what the " +
+      "CALLER may read (read as the caller, never as the owner); what the caller may not read is ONE generic line after the readable ones, with no count. " +
+      "Another user's unshared episode, an id that is no row, a malformed id and a row whose stored path leaves the archive are the same 404 with the same body. " +
+      "Cache-Control is always `private, no-store`.",
+    request: { params: z.object({ id: pathParam("id", FX.podcastEpisode, "episode id") }) },
+    responses: { 200: json(PodScript, EX.podcastScript, "the script"), ...errors },
+  }), async (c) => {
+    try {
+      const id = c.req.valid("param").id;
+      const who = await identityOf(c);
+      const noStore = { "cache-control": AUDIO_CACHE_CONTROL };
+      const missing = () => c.json({ error: NO_SUCH_EPISODE }, 404, noStore);
+      if (!UUID_RE.test(id)) return missing();
+      const s = await podScript({ db: deps.db, mountsRoot: deps.mountsRoot, readOwnDocument: deps.readOwnDocument, log: deps.log }, who, id);
+      if (!s) return missing();
+      c.header("cache-control", AUDIO_CACHE_CONTROL);
+      return send(c, PodScript, s);
     } catch (e) {
       return fail(c, e);
     }

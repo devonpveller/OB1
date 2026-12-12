@@ -190,6 +190,17 @@ export const EXPORT_KINDS: ExportKind[] = [
     },
   },
   {
+    kind: "podcast_pins", label: "podcast pins (moments I pinned, with my notes)", scope: "private",
+    async collect(ctx) {
+      // rwr-pod-pins-api (slot 810): the person's OWN pins and their notes, all of them (also on an episode no longer shared to them: it is
+      // their own text); by owner_sub in SQL, never filtered afterwards. rwr-data-delete finds the table here.
+      const rows = await guarded(() => ctx.db.query<Record<string, unknown>>(
+        `SELECT p.id::text AS id, p.episode_id::text AS episode_id, p.position_ms::float8 / 1000 AS position_seconds, p.note, p.created_at, p.updated_at
+           FROM public.podcast_pins p WHERE p.owner_sub = $1 ORDER BY p.created_at, p.id`, [ctx.sub]));
+      return { rows: rows.map((r) => ({ ...r, created_at: iso(r.created_at), updated_at: iso(r.updated_at) })) };
+    },
+  },
+  {
     kind: "notifications", label: "notification history", scope: "private",
     async collect(ctx) {
       // what this person was told or has read: an event about their own documents or ideas, or one they acknowledged. The

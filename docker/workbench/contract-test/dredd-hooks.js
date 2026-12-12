@@ -66,7 +66,7 @@ const GAPS_LIST = /\/workbench\/contract\/gaps(\?[^/]*)?$/;
 const isGapSkipped = (t) => !!(t && t.request && GAPS_URI.test(String(t.request.uri || '')) &&
   !(String(t.request.method || '').toUpperCase() === 'GET' && GAPS_LIST.test(String(t.request.uri || ''))));
 
-const PODCAST_MODEL = /\/(podcasts|presenters|teams)(\/|$| )/;
+const PODCAST_MODEL = /\/(podcasts|presenters|teams|podcast-pins)(\/|$| )/;
 
 // 8. rwr-cast-edit-api (slot 560): the cast routes' fixtures (schemas/cast.ts CX) belong to their own lab subject,
 //    lab-caster-0001 (lab-caster-0002 owns the shared pool's rows the copy examples use); every /cast/ operation is
@@ -225,6 +225,21 @@ const notSelected = (transaction) => ONLY_NAMES.length > 0 && !ONLY_NAMES.includ
 hooks.beforeEach((transaction, done) => {
   if (transaction.skip || notSelected(transaction) || !UPLOAD_OP.test(String(transaction.name || ''))) return done();
   seedUploadTransaction(transaction).then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
+});
+
+// rwr-pod-pins-api (slot 810): a pin is a per-user row, so PATCH and DELETE /podcast-pins/{id} are CHECKED on a pin the hook SEEDS through the real
+// API as the transaction's own caller (lab-podcaster-0001, who owns the fixture episode) and points the transaction at; a seed that fails FAILS the
+// transaction, it is never skipped. After the skip rule above, so a skipped one is never seeded.
+const PIN_EXAMPLE_ID = '7a000000-0000-4000-8000-000000000001';
+const PIN_OP = /^\/workbench\/contract\/podcast-pins\/\{id\} > /;
+const PIN_EPISODE = 'e7000000-0000-4000-8000-000000000001';
+hooks.beforeEach((transaction, done) => {
+  if (transaction.skip || notSelected(transaction) || !PIN_OP.test(String(transaction.name || ''))) return done();
+  seedCall(transaction, 'POST', `/workbench/contract/podcasts/${PIN_EPISODE}/pins`, { position: 1.5, note: 'dredd seed' }).then((r) => {
+    if (r.status !== 201) throw new Error(`seed: pin answered ${r.status}: ${r.text.slice(0, 200)}`);
+    transaction.fullPath = String(transaction.fullPath || '').replace(PIN_EXAMPLE_ID, r.json.id);
+    transaction.request.uri = String(transaction.request.uri || '').replace(PIN_EXAMPLE_ID, r.json.id);
+  }).then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
 });
 
 // seeds the batch operations that run (2xx); after the skip rule above, so a skipped one is never seeded

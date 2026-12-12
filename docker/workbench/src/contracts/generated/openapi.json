@@ -5042,6 +5042,192 @@
         ],
         "additionalProperties": false
       },
+      "PodcastScript": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "e7000000-0000-4000-8000-000000000001",
+            "description": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number",
+            "nullable": true
+          },
+          "line_seeking": {
+            "type": "boolean",
+            "description": "true when every line has a start time; false = an untimed transcript (read it, but a line cannot be jumped to)"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "why line-seeking is unavailable (null when it is available)"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodcastScriptLine"
+            }
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodcastScriptSegment"
+            }
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodcastScriptChapter"
+            },
+            "description": "the chapter strip: the segments' own cut, with the same times"
+          }
+        },
+        "required": [
+          "episode_id",
+          "title",
+          "seconds",
+          "line_seeking",
+          "note",
+          "lines",
+          "segments",
+          "chapters"
+        ]
+      },
+      "PodcastScriptLine": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "speaker": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number",
+            "nullable": true,
+            "description": "seconds from the start of the audio; null when the episode has no timed script"
+          },
+          "end": {
+            "type": "number",
+            "nullable": true
+          },
+          "segment": {
+            "type": "integer",
+            "description": "index into segments"
+          }
+        },
+        "required": [
+          "index",
+          "speaker",
+          "text",
+          "start",
+          "end",
+          "segment"
+        ]
+      },
+      "PodcastScriptSegment": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "first_line": {
+            "type": "integer"
+          },
+          "last_line": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "number",
+            "nullable": true
+          },
+          "end": {
+            "type": "number",
+            "nullable": true
+          },
+          "drawn_from": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodcastScriptDrawnFrom"
+            },
+            "description": "what this part was drawn from, resolved for the CALLER: the things the caller may read, named, in order; then, when anything was left out, ONE generic line (no count, no kind, no position)"
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "first_line",
+          "last_line",
+          "start",
+          "end",
+          "drawn_from"
+        ]
+      },
+      "PodcastScriptDrawnFrom": {
+        "type": "object",
+        "properties": {
+          "readable": {
+            "type": "boolean",
+            "description": "false = a thing the caller cannot read: one generic line, never named"
+          },
+          "type": {
+            "type": "string",
+            "nullable": true,
+            "description": "idea | run | report | document | topic | claim ...; null when not readable"
+          },
+          "id": {
+            "type": "string",
+            "nullable": true,
+            "description": "the id to link to; null when not readable"
+          },
+          "label": {
+            "type": "string",
+            "description": "the thing's title AS THE CALLER READS IT (never the label stored on the request); the fixed generic line when not readable"
+          }
+        },
+        "required": [
+          "readable",
+          "type",
+          "id",
+          "label"
+        ]
+      },
+      "PodcastScriptChapter": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number",
+            "nullable": true
+          },
+          "end": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "start",
+          "end"
+        ]
+      },
       "Sessions": {
         "type": "object",
         "properties": {
@@ -7641,6 +7827,129 @@
           "resolved",
           "watching",
           "skipped"
+        ]
+      },
+      "PodPin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "7a000000-0000-4000-8000-000000000001",
+            "description": "pin id"
+          },
+          "episode_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "e7000000-0000-4000-8000-000000000001",
+            "description": "the episode the pin is on"
+          },
+          "episode_title": {
+            "type": "string",
+            "description": "the episode's title (read now, for the Pinned tab's row)"
+          },
+          "episode_seconds": {
+            "type": "number",
+            "nullable": true,
+            "description": "the episode's length in seconds; null when it is not known"
+          },
+          "position": {
+            "type": "number",
+            "description": "the pinned moment, in seconds from the start (millisecond precision)"
+          },
+          "note": {
+            "type": "string",
+            "description": "the owner's note, '' when none; private text"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "episode_id",
+          "episode_title",
+          "episode_seconds",
+          "position",
+          "note",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "PodPinCreate": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "number",
+            "minimum": 0,
+            "example": 12.5,
+            "description": "the moment to pin, in seconds from the start; past the end of the episode is refused"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "check this against the report",
+            "description": "an optional note (at most 500 characters); private"
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "PodPinList": {
+        "type": "object",
+        "properties": {
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodPin"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "the caller's own pins in this list (not only this page); never a count that includes anyone else's"
+          }
+        },
+        "required": [
+          "pins",
+          "total"
+        ]
+      },
+      "PodPinPatch": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "check this against the report",
+            "description": "the new note ('' clears it); only the note can be edited"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "PodPinRemoved": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "7a000000-0000-4000-8000-000000000001",
+            "description": "the pin that was taken away"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "SavedList": {
@@ -17338,6 +17647,136 @@
         }
       }
     },
+    "/workbench/contract/podcasts/{id}/script": {
+      "get": {
+        "operationId": "podcastScript",
+        "tags": [
+          "podcasts (P7a)"
+        ],
+        "summary": "an episode's script for a player: lines with speaker and start time, chapters, and per segment what it was drawn from, resolved for the caller",
+        "description": "To the episode's owner, or to any signed-in user when it is shared. Line times are derived from the archive's render record; an episode without a timed script answers 200 with the transcript untimed (line_seeking false, a note says why). Each segment's drawn_from names only what the CALLER may read (read as the caller, never as the owner); what the caller may not read is ONE generic line after the readable ones, with no count. Another user's unshared episode, an id that is no row, a malformed id and a row whose stored path leaves the archive are the same 404 with the same body. Cache-Control is always `private, no-store`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "episode id"
+            },
+            "required": true,
+            "description": "episode id",
+            "name": "id",
+            "in": "path",
+            "example": "e7000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the script",
+            "content": {
+              "application/json": {
+                "example": {
+                  "episode_id": "e7000000-0000-4000-8000-000000000001",
+                  "title": "Fixture episode",
+                  "seconds": 12.5,
+                  "line_seeking": true,
+                  "note": null,
+                  "lines": [
+                    {
+                      "index": 0,
+                      "speaker": "Fixture Alex",
+                      "text": "Hello.",
+                      "start": 0,
+                      "end": 1.5,
+                      "segment": 0
+                    },
+                    {
+                      "index": 1,
+                      "speaker": "Fixture Jamie",
+                      "text": "Hi.",
+                      "start": 1.85,
+                      "end": 2.85,
+                      "segment": 0
+                    }
+                  ],
+                  "segments": [
+                    {
+                      "index": 0,
+                      "title": "Fixture episode",
+                      "first_line": 0,
+                      "last_line": 1,
+                      "start": 0,
+                      "end": 2.85,
+                      "drawn_from": []
+                    }
+                  ],
+                  "chapters": [
+                    {
+                      "index": 0,
+                      "title": "Fixture episode",
+                      "start": 0,
+                      "end": 2.85
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastScript"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workbench/contract/sessions": {
       "get": {
         "operationId": "sessions",
@@ -21614,6 +22053,521 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ScanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/podcasts/{id}/pins": {
+      "post": {
+        "operationId": "podcastPinCreate",
+        "tags": [
+          "podcast pins"
+        ],
+        "summary": "pin a moment of an episode the caller can open (their own, or a shared one), with an optional note; the pin is the caller's alone",
+        "description": "A position past the end of the episode is refused (400, a plain message). An episode that is not the caller's to open, no such episode and a malformed id are the same 404 with the same body. The pin belongs to the caller also on someone else's shared episode, and the episode's owner never sees it. Every answer is `Cache-Control: private, no-store`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "episode id"
+            },
+            "required": true,
+            "description": "episode id",
+            "name": "id",
+            "in": "path",
+            "example": "e7000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "position": 1.5,
+                "note": "check this against the report"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PodPinCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "the pin, recorded as the caller's",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "7a000000-0000-4000-8000-000000000001",
+                  "episode_id": "e7000000-0000-4000-8000-000000000001",
+                  "episode_title": "Fixture episode",
+                  "episode_seconds": 12.5,
+                  "position": 1.5,
+                  "note": "check this against the report",
+                  "created_at": "2026-12-01T12:00:00.000Z",
+                  "updated_at": "2026-12-01T12:00:00.000Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodPin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "podcastPinsOfEpisode",
+        "tags": [
+          "podcast pins"
+        ],
+        "summary": "the caller's own pins on one episode, by moment (the markers on the scrubber and the per-episode list)",
+        "description": "Only the caller's own: nobody else's pin, count or total is in the answer, also on a shared episode. An episode the caller cannot open is the same 404 as a missing one.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "episode id"
+            },
+            "required": true,
+            "description": "episode id",
+            "name": "id",
+            "in": "path",
+            "example": "e7000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the caller's pins on the episode",
+            "content": {
+              "application/json": {
+                "example": {
+                  "pins": [
+                    {
+                      "id": "7a000000-0000-4000-8000-000000000001",
+                      "episode_id": "e7000000-0000-4000-8000-000000000001",
+                      "episode_title": "Fixture episode",
+                      "episode_seconds": 12.5,
+                      "position": 1.5,
+                      "note": "check this against the report",
+                      "created_at": "2026-12-01T12:00:00.000Z",
+                      "updated_at": "2026-12-01T12:00:00.000Z"
+                    }
+                  ],
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodPinList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/podcast-pins": {
+      "get": {
+        "operationId": "podcastPinsList",
+        "tags": [
+          "podcast pins"
+        ],
+        "summary": "the caller's own pins across episodes, newest first (the Pinned tab)",
+        "description": "Only pins on episodes the caller can open now (their own, or shared now): an episode unshared later stops being returned. `total` is the caller's own, not only this page.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$",
+              "description": "1-500, default 200"
+            },
+            "required": false,
+            "description": "1-500, default 200",
+            "name": "limit",
+            "in": "query",
+            "example": "200"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "pins to skip"
+            },
+            "required": false,
+            "description": "pins to skip",
+            "name": "offset",
+            "in": "query",
+            "example": "0"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the caller's pins",
+            "content": {
+              "application/json": {
+                "example": {
+                  "pins": [
+                    {
+                      "id": "7a000000-0000-4000-8000-000000000001",
+                      "episode_id": "e7000000-0000-4000-8000-000000000001",
+                      "episode_title": "Fixture episode",
+                      "episode_seconds": 12.5,
+                      "position": 1.5,
+                      "note": "check this against the report",
+                      "created_at": "2026-12-01T12:00:00.000Z",
+                      "updated_at": "2026-12-01T12:00:00.000Z"
+                    }
+                  ],
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodPinList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/podcast-pins/{id}": {
+      "patch": {
+        "operationId": "podcastPinEdit",
+        "tags": [
+          "podcast pins"
+        ],
+        "summary": "change the note of one of the caller's own pins; another person's pin is not found, exactly as a missing one is",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "pin id"
+            },
+            "required": true,
+            "description": "pin id",
+            "name": "id",
+            "in": "path",
+            "example": "7a000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "note": "a better note"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PodPinPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the pin, updated",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "7a000000-0000-4000-8000-000000000001",
+                  "episode_id": "e7000000-0000-4000-8000-000000000001",
+                  "episode_title": "Fixture episode",
+                  "episode_seconds": 12.5,
+                  "position": 1.5,
+                  "note": "a better note",
+                  "created_at": "2026-12-01T12:00:00.000Z",
+                  "updated_at": "2026-12-01T12:00:00.000Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodPin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "podcastPinRemove",
+        "tags": [
+          "podcast pins"
+        ],
+        "summary": "take one of the caller's own pins away; another person's pin is not found, exactly as a missing one is",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "pin id"
+            },
+            "required": true,
+            "description": "pin id",
+            "name": "id",
+            "in": "path",
+            "example": "7a000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the pin is gone; the episode is untouched",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "7a000000-0000-4000-8000-000000000001"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodPinRemoved"
                 }
               }
             }
