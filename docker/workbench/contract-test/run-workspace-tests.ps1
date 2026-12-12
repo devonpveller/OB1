@@ -668,15 +668,30 @@ try {
   $rpc = { (Dk run --rm --label $label --network $net --entrypoint node $viewerTag -e "fetch('$legacyRest/rest/v1/rpc/setting_get',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({p_owner:'g2-probe',p_key:'refinery.dormancy_days'})}).then(async r=>{const j=await r.json().catch(()=>({}));console.log('rpc',r.status,j&&j.code?j.code:'')}).catch(e=>console.log('rpc ERR',e.message))") -replace '[^0-9A-Za-z ]', '' }
   $waitRpc = { param($want) $last = ''; for ($i = 0; $i -lt 15; $i++) { $last = & $rpc; if ($last -match "rpc $want") { break }; Start-Sleep -Seconds 1 }; $last }
   $g2 = @("before: $(& $rpc)")
+  if (-not $Red) {   # V8 landing R6: slot 814 (rwr-pod-listen) registers ui.podcasts_tab in section 'ui' (490's): revert-ui-state.sql narrows the section CHECK, so it is refused while the row exists; 814 reverts first (reverse slot order 814, 813, 811, 808, 807)
+    $null = Dk cp (Join-Path $chainDir 'revert-podcasts-tab.sql') "${db}:/tmp/g2-revert-pt.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-pt.sql
+    Check ($script:rc -eq 0) '[5n] revert-podcasts-tab.sql (slot 814) runs in strict reverse slot order, before 490''s revert (its key sits in section ui)'
+  }
+  if (-not $Red) {   # V8 landing R6: slot 813 (rwr-docs-fid) registers ui.documents_sort in section 'ui' (490's): it reverts before 490 (and, in reverse slot order, after 814)
+    $null = Dk cp (Join-Path $chainDir 'revert-documents-sort.sql') "${db}:/tmp/g2-revert-ds.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ds.sql
+    Check ($script:rc -eq 0) '[5n] revert-documents-sort.sql (slot 813) runs in strict reverse slot order, before 490''s revert (its key sits in section ui)'
+  }
   if (-not $Red) {   # rwr-set-labels-api: slot 811 sits on 730's keys (and adds columns to the registry): its revert goes first
     $null = Dk cp (Join-Path $chainDir 'revert-settings-labels.sql') "${db}:/tmp/g2-revert-labels.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-labels.sql
     Check ($script:rc -eq 0) '[5n] revert-settings-labels.sql (slot 811) runs before revert-settings-defaults.sql'
   }
+  if (-not $Red) {   # V8 landing R6: slot 808 (rwr-r3-memory) adds seven section-'ui' kept_query keys, the kept_query type and a setting_problem branch on slot 700's text; its own header: revert BEFORE revert-appearance / revert-settings-tags / revert-ui-state (after 811, before 807)
+    $null = Dk cp (Join-Path $chainDir 'revert-kept-queries.sql') "${db}:/tmp/g2-revert-kq.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-kq.sql
+    Check ($script:rc -eq 0) '[5n] revert-kept-queries.sql (slot 808) runs in strict reverse slot order, before 490''s revert (its key sits in section ui)'
+  }
   if (-not $Red) {   # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts first of all, and is applied again after slot 730
     $null = Dk cp (Join-Path $chainDir 'revert-timeline-span.sql') "${db}:/tmp/g2-revert-ts.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-revert-ts.sql
-    Check ($script:rc -eq 0) '[5n] revert-timeline-span.sql (slot 807) runs before the rest of the reverse chain (its key sits in 490''s section)'
+    Check ($script:rc -eq 0) '[5n] revert-timeline-span.sql (slot 807) runs after 814, 813, 811 and 808 and before the rest of the reverse chain (its key sits in 490''s section)'
   }
   if (-not $Red) {   # rwr-settings-defaults: slot 730 sits on the keys and tables of 400 / 490 / 550; its revert goes before all of them
     $null = Dk cp (Join-Path $chainDir 'revert-settings-defaults.sql') "${db}:/tmp/g2-revert-defaults.sql"
@@ -746,9 +761,18 @@ try {
     $null = Dk cp (Join-Path $chainDir 'init-timeline-span.sql') "${db}:/tmp/g2-init-ts.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ts.sql
     Check ($script:rc -eq 0) '[5n] init-timeline-span.sql (slot 807) applies again after slot 730'
+    $null = Dk cp (Join-Path $chainDir 'init-kept-queries.sql') "${db}:/tmp/g2-init-kq.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-kq.sql
+    Check ($script:rc -eq 0) '[5n] init-kept-queries.sql (slot 808) applies again after slot 730, in forward slot order'
     $null = Dk cp (Join-Path $chainDir 'init-settings-labels.sql') "${db}:/tmp/g2-init-labels.sql"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-labels.sql
     Check ($script:rc -eq 0) '[5n] init-settings-labels.sql (slot 811) applies again after slot 730'
+    $null = Dk cp (Join-Path $chainDir 'init-documents-sort.sql') "${db}:/tmp/g2-init-ds.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-ds.sql
+    Check ($script:rc -eq 0) '[5n] init-documents-sort.sql (slot 813) applies again after slot 730, in forward slot order'
+    $null = Dk cp (Join-Path $chainDir 'init-podcasts-tab.sql') "${db}:/tmp/g2-init-pt.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/g2-init-pt.sql
+    Check ($script:rc -eq 0) '[5n] init-podcasts-tab.sql (slot 814) applies again after slot 730, in forward slot order'
   }
   Save 'postgrest-reload.log' ($g2 -join "`n")
   foreach ($l in $g2) { Write-Host "    $l" }
@@ -1533,10 +1557,22 @@ try {
     $kept = "SELECT (SELECT coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || ' / ' || (SELECT count(*)::text || ':' || coalesce(md5(string_agg(owner_sub || mode || coalesce(at_time::text, '') || tz, ',' ORDER BY owner_sub)), '-') FROM public.idea_schedule)"
     # rwr-settings-defaults: slot 730 sits on all of them, so its revert goes before everything (it is cycled and applied again in [5m4])
     $fp730 = { & $q "SELECT md5(coalesce((SELECT string_agg(k::text, '|' ORDER BY k.key) FROM public.settings_keys k), '') || '#' || coalesce((SELECT string_agg(tgrelid::regclass::text || ':' || tgname, ',' ORDER BY tgrelid::regclass::text, tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.user_settings'::regclass, 'public.contract_settings'::regclass)), '') || '#' || (SELECT count(*)::text FROM pg_proc WHERE proname IN ('settings_limits_apply','settings_limits_reset','settings_limits_current','settings_user_ceiling','admin_setting_clear','admin_setting_write','trg_contract_settings_no_truncate','trg_user_settings_rules','trg_contract_settings_bounds','trg_contract_settings_audit','settings_admin_audit_no_edit')) || '#' || (SELECT count(*)::text FROM pg_class WHERE relname IN ('settings_admin_audit','settings_limit_groups','settings_limit_presets','settings_limit_preset_values','settings_user_ceilings','settings_audit_context') AND relnamespace = 'public'::regnamespace) || '#' || (SELECT count(*)::text || coalesce(md5(string_agg(key || value::text || version, ',' ORDER BY key)), '-') FROM public.contract_settings) || '#' || (SELECT count(*)::text FROM public.user_settings))" }
+    # V8 landing R6: slot 814 (rwr-pod-listen) registers ui.podcasts_tab in section 'ui' (490's): revert-ui-state.sql narrows the section CHECK, so it is refused while the row exists; 814 reverts first (reverse slot order 814, 813, 811, 808, 807)
+    $null = Dk cp (Join-Path $dockerDir 'revert-podcasts-tab.sql') "${db}:/tmp/rv814.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv814.sql
+    Check ($script:rc -eq 0) '[5m] revert-podcasts-tab.sql (slot 814) runs in strict reverse slot order, before 730 and 490 are reverted'
+    # V8 landing R6: slot 813 (rwr-docs-fid) registers ui.documents_sort in section 'ui' (490's): it reverts before 490 (and, in reverse slot order, after 814)
+    $null = Dk cp (Join-Path $dockerDir 'revert-documents-sort.sql') "${db}:/tmp/rv813.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv813.sql
+    Check ($script:rc -eq 0) '[5m] revert-documents-sort.sql (slot 813) runs in strict reverse slot order, before 730 and 490 are reverted'
     # rwr-set-labels-api: slot 811 sits on 730's keys, so its revert goes before 730's (it is applied again after [5m4d])
     $null = Dk cp (Join-Path $dockerDir 'revert-settings-labels.sql') "${db}:/tmp/rv811.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv811.sql
     Check ($script:rc -eq 0) '[5m] revert-settings-labels.sql (slot 811) runs before 730 is reverted'
+    # V8 landing R6: slot 808 (rwr-r3-memory) adds seven section-'ui' kept_query keys, the kept_query type and a setting_problem branch on slot 700's text; its own header: revert BEFORE revert-appearance / revert-settings-tags / revert-ui-state (after 811, before 807)
+    $null = Dk cp (Join-Path $dockerDir 'revert-kept-queries.sql') "${db}:/tmp/rv808.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv808.sql
+    Check ($script:rc -eq 0) '[5m] revert-kept-queries.sql (slot 808) runs in strict reverse slot order, before 730 and 490 are reverted'
     # rwr-lib-timeline: slot 807's key sits in section 'ui' (490's): it reverts before everything (applied again right after slot 720 below)
     $null = Dk cp (Join-Path $dockerDir 'revert-timeline-span.sql') "${db}:/tmp/rv807.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv807.sql
@@ -1723,10 +1759,21 @@ try {
     $o = Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/chk730.sql
     Save 'check-settings-defaults.log' ($o -join "`n")
     Check ($script:rc -eq 0 -and ($o -join "`n") -match 'check: OK' -and ($o -join "`n") -notmatch 'FAIL') '[5m4d] check-settings-defaults.sql prints check: OK after the cycle'
+    # V8 landing R6: slot 808 goes back on after 730's cycle (it sits on 400 + 490 + 550 + 700 and re-runs after any of them), before 811, as in the fresh chain
+    $null = Dk cp (Join-Path $dockerDir 'init-kept-queries.sql') "${db}:/tmp/rv808b.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv808b.sql
+    Check ($script:rc -eq 0) '[5m4d] init-kept-queries.sql (slot 808) applies again after slot 730, in forward slot order'
     # rwr-set-labels-api: slot 811 goes back on top of 730 (cycled with its own lab, run-settings-labels-tests.ps1)
     $null = Dk cp (Join-Path $dockerDir 'init-settings-labels.sql') "${db}:/tmp/rv811b.sql"
     $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv811b.sql
     Check ($script:rc -eq 0) '[5m4d] init-settings-labels.sql (slot 811) applies again after slot 730'
+    # V8 landing R6: slots 813 and 814 go back on last, in forward slot order (each one section-'ui' row on 400 + 490 + 550)
+    $null = Dk cp (Join-Path $dockerDir 'init-documents-sort.sql') "${db}:/tmp/rv813b.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv813b.sql
+    Check ($script:rc -eq 0) '[5m4d] init-documents-sort.sql (slot 813) applies again after slot 730, in forward slot order'
+    $null = Dk cp (Join-Path $dockerDir 'init-podcasts-tab.sql') "${db}:/tmp/rv814b.sql"
+    $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv814b.sql
+    Check ($script:rc -eq 0) '[5m4d] init-podcasts-tab.sql (slot 814) applies again after slot 730, in forward slot order'
   }
   if (-not $Red) {
     # rw-p8a4-ideas: the slot-370 revert runs cleanly twice and leaves the slot-230 notification trigger as it was
