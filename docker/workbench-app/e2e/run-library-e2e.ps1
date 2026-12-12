@@ -10,7 +10,8 @@ param(
   [string]$Tag = "wt-rwr-lib-shell",
   [string]$Owner = $Tag,  # the harness owner label on everything the lab creates (a tester passes their own id)
   [int]$TimeoutSec = 600,
-  [ValidateRange(1,254)][int]$Octet = 91   # the lab is 10.250.<Octet>.0/24: pick a free one (docker network ls first)
+  [ValidateRange(1,254)][int]$Octet = 91,  # the lab is 10.250.<Octet>.0/24: pick a free one (docker network ls first)
+  [string]$ShotDir = ""                   # optional: a folder the e2e writes its screenshots (PNG) to
 )
 $ErrorActionPreference = "Stop"
 if ($Image -notmatch ':wt-') { throw "refusing: the image must be a :wt-<id> test tag, got $Image" }
@@ -22,9 +23,11 @@ $labKey = -join ((1..48) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) 
 function Clean { $e = $ErrorActionPreference; $ErrorActionPreference = "Continue"; foreach ($n in $names) { docker rm -f $n 2>$null | Out-Null }; docker network rm $net 2>$null | Out-Null; $ErrorActionPreference = $e }
 Clean
 $code = 1
+$shotMount = @()
+if ($ShotDir) { New-Item -ItemType Directory -Force $ShotDir | Out-Null; $shotMount = @("-v", ((Resolve-Path $ShotDir).Path + ":/shots")) }
 try {
   docker network create --label "ai-stack.harness.owner=$Owner" --internal --subnet "10.250.${Octet}.0/24" $net | Out-Null
-  docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-stub" --network $net --ip 10.250.${Octet}.20 --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" node:22-slim node /lab/library.stub.mjs | Out-Null
+  docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-stub" --network $net --ip 10.250.${Octet}.20 --network-alias stub -e LAB_KEY=$labKey -v "${here}:/lab:ro" @shotMount node:22-slim node /lab/library.stub.mjs | Out-Null
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-app" --network $net --ip 10.250.${Octet}.10 -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e WIKI_VIEWER_ALLOWED_HOSTS=10.250.${Octet}.10 $Image | Out-Null
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-chrome" --network $net --ip 10.250.${Octet}.30 chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6

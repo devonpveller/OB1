@@ -54,7 +54,14 @@ const chips = () => Array.from(document.querySelectorAll<HTMLElement>('[data-tes
 const keys = () => chips().map((c) => c.getAttribute("data-key"));
 const chip = (key: string) => chips().find((c) => c.getAttribute("data-key") === key)!;
 const stored = (p: Person = "alice") => (lib.account(p)["library.recent"]?.value ?? []) as { kind: string; id: string; locked?: boolean }[];
-const menu = (key: string) => { fireEvent.click(within(chip(key)).getByTestId("chip-menu")); return screen.getByTestId("chip-actions"); };
+// the strip's ONE menu (rwr-lib-strip-pin): opened if it is not, then the item inside it
+const mb = (id: string) => { if (!screen.queryByTestId("strip-menu-panel")) fireEvent.click(screen.getByTestId("strip-menu")); return screen.getByTestId(id); };
+// a bulk close is judged from the OPEN chip: make `key` the open one (its tab), then the menu's item
+const closeBy = (key: string, scope: "left" | "right" | "others") => {
+  const [kind, ...id] = key.split(":");
+  act(() => navigate(`/library?${kind}=${id.join(":")}`));
+  return mb("act-close-" + scope);
+};
 const open = async (kind: "source" | "claim", id: string) => {
   act(() => navigate(`/library?${kind}=${id}`));
   await waitFor(() => expect(keys()).toContain(`${kind}:${id}`));
@@ -72,8 +79,8 @@ describe("T1 two browsers: queued writes after a stale refusal", () => {
     lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(9), locked: true }, ...[1, 2, 3].map((n) => ({ kind: "source", id: SRC(n) }))]);
     // hold this page's PUTs so two closes queue
     let release!: () => void; gate = new Promise<void>((r) => { release = r; });
-    fireEvent.click(within(menu(k(3))).getByTestId("act-close"));
-    fireEvent.click(within(menu(k(2))).getByTestId("act-close"));
+    fireEvent.click(within(chip(k(3))).getByTestId("chip-close"));
+    fireEvent.click(within(chip(k(2))).getByTestId("chip-close"));
     release(); gate = null;
     await waitFor(() => expect(seen.filter((r) => r.method === "PUT" && r.url.includes("library.recent")).length).toBeGreaterThanOrEqual(2));
     await new Promise((r) => setTimeout(r, 300));
@@ -133,7 +140,7 @@ describe("T3 confirmation vs. a list that changes under it", () => {
   it("the close executed is the one confirmed: a new open while the confirmation is up does not widen it", async () => {
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [1, 2, 3].map((n) => ({ kind: "source", id: SRC(n) }))));
     await waitFor(() => expect(keys()).toEqual([k(1), k(2), k(3)]));
-    fireEvent.click(within(menu(k(2))).getByTestId("act-close-left"));
+    fireEvent.click(closeBy(k(2), "left"));
     expect(screen.getByTestId("confirm-close").textContent).toMatch(/Close 1 chip\?/);
     await open("source", SRC(7)); // the chip links / address bar are still live
     fireEvent.click(screen.getByTestId("confirm-yes"));
@@ -162,7 +169,7 @@ describe("T4 crafted library.recent values", () => {
     act(() => navigate(`/library?source=${SRC(1)}`));
     await new Promise((r) => setTimeout(r, 400));
     const inList = stored().some((x) => x.id === SRC(1));
-    const said = /not kept|locked|full|unlock/i.test(document.querySelector('[data-testid="strip"]')!.textContent ?? "");
+    const said = /not kept|pinned|full|unpin/i.test(document.querySelector('[data-testid="strip"]')!.textContent ?? "");
     expect(inList || said).toBe(true);
   });
   it("a value that is not a list (another client) shows an empty strip and a later open writes a well-formed list", async () => {
@@ -177,15 +184,11 @@ describe("T5 lock limit and boundaries", () => {
     const v = Array.from({ length: 16 }, (_, i) => ({ kind: "topic", id: "t" + i, locked: true }));
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, ...v, { kind: "source", id: SRC(2) }]));
     await waitFor(() => expect(chips().length).toBe(18));
-    fireEvent.click(within(menu(k(1))).getByTestId("act-lock"));
-    expect(screen.getByTestId("strip-lock-note").textContent).toMatch(/At most 16/);
+    fireEvent.click(within(chip(k(1))).getByTestId("chip-pin"));
+    expect(screen.getByTestId("strip-pin-note").textContent).toMatch(/At most 16/);
     expect(stored().find((x) => x.id === SRC(1))?.locked).toBeUndefined();
-    const m1 = menu(k(1)); // still open from the click above? reopen
-    void m1;
     const first = chips()[0].getAttribute("data-key")!;
-    fireEvent.click(within(chip(first)).getByTestId("chip-menu"));
-    if (!screen.queryByTestId("chip-actions")) fireEvent.click(within(chip(first)).getByTestId("chip-menu"));
-    expect((within(screen.getByTestId("chip-actions")).getByTestId("act-close-left") as HTMLButtonElement).disabled).toBe(true);
+    expect((closeBy(first, "left") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -196,7 +199,7 @@ describe("T6 claim guard", () => {
     lib.plantAccount("bob", "ui.locked_document", "documents/k-b/x.md");
     expect(document.body.textContent).not.toContain(PRIVATE_MARKER);
     expect((screen.getByTestId("item-add") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(true);
+    expect((mb("add-all") as HTMLButtonElement).disabled).toBe(true);
     expect(seen.filter((r) => r.url.includes("pending-refs"))).toEqual([]);
   });
   it("Home: a claim hit does not open as a tab nor put its words in memory", async () => {
@@ -239,9 +242,9 @@ describe("T7 person switch mid add-all", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await boot("/library", () => { lib.plantAccount("alice", "ui.locked_document", CPU); lib.plantAccount("alice", "library.recent", [1, 2, 3, 4, 5, 6].map((n) => ({ kind: "source", id: SRC(n) }))); });
-      await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-      await waitFor(() => expect(screen.getByTestId("add-all").textContent).toMatch(/ALPHA/));
-      fireEvent.click(screen.getByTestId("add-all"));
+      await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(mb("add-all").textContent).toMatch(/ALPHA/));
+      fireEvent.click(mb("add-all"));
       who = "bob";
       await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
@@ -257,8 +260,8 @@ describe("T7 person switch mid add-all", () => {
 describe("M12 add all stops at a person change", () => {
   it("once another person is on the page no further cite goes out", async () => {
     await boot("/library", () => { lib.plantAccount("alice", "ui.locked_document", CPU); lib.plantAccount("alice", "library.recent", [1, 2, 3].map((n) => ({ kind: "source", id: SRC(n) }))); });
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-    await waitFor(() => expect(screen.getByTestId("add-all").textContent).toMatch(/ALPHA/));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(mb("add-all").textContent).toMatch(/ALPHA/));
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     let posts = 0;
@@ -269,7 +272,7 @@ describe("M12 add all stops at a person change", () => {
       const r = lib.handle(who, method, url, body) ?? docs.handle(who, method, url, body);
       return new Response(JSON.stringify(r?.body ?? {}), { status: r?.status ?? 404 });
     });
-    fireEvent.click(screen.getByTestId("add-all"));
+    fireEvent.click(mb("add-all"));
     await waitFor(() => expect(posts).toBe(1));
     act(() => resetState()); // another person arrives (the shell does exactly this)
     release();
@@ -301,8 +304,8 @@ describe("M8 an id that is not in the shared library is never recorded", () => {
 describe("M11 the document picker offers documents only", () => {
   it("a search word that matches shared sources lists none of them", async () => {
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }]));
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("add-all"));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(mb("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "SRC-SHARED" } });
     await waitFor(() => expect(screen.getByTestId("picker-empty")).toBeTruthy());
@@ -313,8 +316,8 @@ describe("M11 the document picker offers documents only", () => {
 describe("D4 the picker is not a complementary landmark inside main", () => {
   it("the tray is a labelled group, not an aside", async () => {
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }]));
-    await waitFor(() => expect((screen.getByTestId("add-all") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("add-all"));
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(mb("add-all"));
     const picker = await screen.findByTestId("picker");
     expect(picker.querySelector("aside")).toBeNull();
     expect(within(picker).getByRole("group", { name: "Selected" })).toBeTruthy();
@@ -327,7 +330,7 @@ describe("T8 sign out mid-session", () => {
     await waitFor(() => expect(keys()).toEqual([k(1), k(2)]));
     who = undefined as any; // the fake answers 401 "sign in" for every route of its own
     const before = JSON.stringify(stored());
-    fireEvent.click(within(menu(k(2))).getByTestId("act-close"));
+    fireEvent.click(within(chip(k(2))).getByTestId("chip-close"));
     await waitFor(() => expect(screen.getByTestId("strip-note").textContent).toMatch(/not saved/));
     who = "alice";
     expect(JSON.stringify(stored())).toBe(before);
@@ -339,8 +342,8 @@ describe("review 1: the notes say what happened (F1)", () => {
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }]));
     await waitFor(() => expect(keys()).toEqual([k(1)]));
     lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, ...Array.from({ length: 16 }, (_, i) => ({ kind: "topic", id: "t" + i, locked: true }))]);
-    fireEvent.click(within(menu(k(1))).getByTestId("act-lock"));
-    await waitFor(() => expect(screen.getByTestId("strip-lock-note").textContent).toMatch(/At most 16/));
+    fireEvent.click(within(chip(k(1))).getByTestId("chip-pin"));
+    await waitFor(() => expect(screen.getByTestId("strip-pin-note").textContent).toMatch(/At most 16/));
     expect(document.querySelector('[data-testid="strip-note"]')?.textContent ?? "").not.toMatch(/applied on top/);
     expect(stored().find((x) => x.id === SRC(1))?.locked).toBeUndefined();
   });
@@ -348,7 +351,7 @@ describe("review 1: the notes say what happened (F1)", () => {
     await boot("/library", () => lib.plantAccount("alice", "library.recent", [1, 2].map((n) => ({ kind: "source", id: SRC(n) }))));
     await waitFor(() => expect(keys()).toEqual([k(1), k(2)]));
     lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }]); // the other browser closed S2
-    fireEvent.click(within(menu(k(2))).getByTestId("act-close"));
+    fireEvent.click(within(chip(k(2))).getByTestId("chip-close"));
     await waitFor(() => expect(screen.getByTestId("strip-note").textContent).toMatch(/nothing left/));
     expect(screen.getByTestId("strip-note").textContent).not.toMatch(/applied on top/);
     expect(stored().map((x) => x.id)).toEqual([SRC(1)]);

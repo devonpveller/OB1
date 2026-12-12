@@ -2,8 +2,10 @@
 // source or claim opening as its own tab. Only the SHELL is built here. Each tab's content is another item's, so each says plainly that
 // it is not built yet and offers nothing to press: it must never look like it works.
 //
-// The strip is the person's own list kept in the ACCOUNT (state.ts, key library.recent): the last 8 chips plus any locked ones, in any
-// browser. A chip holds {kind, id[, locked]} and nothing else; titles live in memory for the person on the page (lib/recent.ts) and are
+// The strip (rwr-lib-strip-pin) is ONE slim row: the chips (each with a pin and an x), the count and ONE menu "Recently viewed" that holds
+// Add all / Save all / the closes / Unpin all. It is the person's own list kept in the ACCOUNT (state.ts, key library.recent): the last N
+// chips (N is their setting library.recent_size: 5, 8, 10 or 15) plus any pinned ones, in any browser. "Lock" is the word for a DOCUMENT;
+// a chip is pinned (stored as the registry's `locked` field). A chip holds {kind, id[, locked]} and nothing else; titles live in memory for the person on the page (lib/recent.ts) and are
 // never stored, logged or put in the page title. A chip whose item cannot be read (hidden, cut loose, erased, no longer available) shows
 // that STATE and not the title. Everything below is keyed by the signed-in subject, so when another person arrives on the page (no reload)
 // every dialog, confirmation, result and draft of the previous person is gone with the old tree.
@@ -17,10 +19,10 @@ import { Link } from "../../shell/Link";
 import { navigate } from "../../lib/router";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import {
-  getAccountError, getLockedDocument, getRecent, isAccountLoaded, isLoadingState, loadAccountState, recentItemProblem, updateRecentSaved,
-  stateEpoch, subscribeState, type RecentItem,
+  getAccountError, getLockedDocument, getRecent, getStripSize, isAccountLoaded, isLoadingState, loadAccountState, recentItemProblem,
+  refreshStripPrefs, updateRecentSaved, stateEpoch, subscribeState, type RecentItem,
 } from "../../lib/state";
-import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type CloseScope } from "../../lib/recent";
+import { closeKeys, closeOne, closeSet, keyOf, openIn, pinIn, titles, unpinAll, type CloseScope } from "../../lib/recent";
 import { PrivateTab } from "./PrivateTab";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
@@ -95,6 +97,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const loading = useSyncExternalStore(subscribeState, isLoadingState);
   const accountError = useSyncExternalStore(subscribeState, getAccountError);
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
+  const size = useSyncExternalStore(subscribeState, getStripSize);
 
   const tab = TABS.find((t) => t.path === route.path) ?? TABS[0];
   const item = parseItem(window.location.search);
@@ -109,17 +112,18 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const stateFor = (x: { kind: string; id: string }): ChipState => stateOf(x, checked.map, checked.failed);
 
   const [note, setNote] = useState<string | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [picking, setPicking] = useState<{ items: Item[]; skipped: Skipped } | null>(null);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
-  const [lockNote, setLockNote] = useState<string | null>(null);
+  const [pinNote, setPinNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const inflight = useRef(0);
   const head = useRef<HTMLHeadingElement>(null);
   const cancelBtn = useRef<HTMLButtonElement>(null);
+  const menuBtn = useRef<HTMLButtonElement>(null);
 
   // the account's list is changed only through here: a refusal (another browser wrote first, or the write failed) is said, not hidden
   // `fn` is a CHANGE, applied to the latest list the server holds when the write runs (never to this page's old copy)
@@ -149,14 +153,21 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
     recorded.current = itemKey;
     const now = getRecent();
     if (now.some((x) => keyOf(x) === itemKey)) return;
-    void commit((l) => openIn(l, openItem)).then(() => {
-      if (!getRecent().some((x) => keyOf(x) === itemKey)) setNote(`It was not kept in Recently viewed: ${getRecent().length} chips are held and the list is full. Unlock one.`);
+    // the size is the person's setting AS IT IS NOW (the Settings screen may have changed it since this page read it); a different
+    // person arriving while it is read gets nothing written under them
+    const ep = stateEpoch();
+    void refreshStripPrefs().then(() => {
+      if (ep !== stateEpoch()) return;
+      const n = getStripSize();
+      return commit((l) => openIn(l, openItem, n)).then(() => {
+        if (!getRecent().some((x) => keyOf(x) === itemKey)) setNote(`It was not kept in Recently viewed: ${getRecent().length} chips are held and the list is full. Unpin one.`);
+      });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemKey, loaded, itemSettled]);
 
-  const lockedCount = recent.filter((r) => r.locked).length;
-  const unlockedCount = recent.length - lockedCount;
+  const pinnedCount = recent.filter((r) => r.locked).length;
+  const unpinnedCount = recent.length - pinnedCount;
   const busy = confirm !== null;
 
   const lockedTitle = locked?.title ?? null;
@@ -188,6 +199,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
     setResult(out);
   };
   const addAll = () => {
+    setMenu(false);
     const rows: Item[] = [];
     const skipped: Skipped = [];
     for (const r of recent) {
@@ -199,17 +211,23 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   };
 
   // ── closes ──
+  // left / right / others are judged from the chip that is OPEN (the one whose tab is showing)
+  const openKey = openItem ? keyOf(openItem) : "";
   const ask = (scope: CloseScope, target: string) => {
-    setMenu(null);
+    setMenu(false);
     const keys = closeSet(recent, scope, scope === "all" ? undefined : target).map(keyOf);
     if (keys.length === 0) return;
     setConfirm({ scope, target, keys, n: keys.length });
     setTimeout(() => cancelBtn.current?.focus(), 0);
   };
   const doClose = async (keys: string[]) => {
-    const viewed = openItem ? keyOf(openItem) : "";
     const ok = await commit((l) => closeKeys(l, keys));
-    if (ok && viewed && keys.includes(viewed) && !getRecent().some((x) => keyOf(x) === viewed)) navigate("/library");
+    if (ok && openKey && keys.includes(openKey) && !getRecent().some((x) => keyOf(x) === openKey)) navigate("/library");
+  };
+  // the x on one chip: it goes, pinned or not
+  const closeChip = async (key: string) => {
+    const ok = await commit((l) => closeOne(l, key));
+    if (ok && openKey === key && !getRecent().some((x) => keyOf(x) === key)) navigate("/library");
   };
   const confirmYes = async () => {
     if (!confirm) return;
@@ -219,23 +237,24 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
     head.current?.focus();
   };
 
-  const toggleLock = (key: string) => {
-    setMenu(null);
+  const togglePin = (key: string) => {
     const was = recent.find((x) => keyOf(x) === key);
     // the rule is judged on the list the write is made against (the server's latest), not only on this page's copy: the last time the
     // change is applied decides whether it was refused
     let refused: string | undefined;
-    setLockNote(null);
-    const done = commit((l) => { const r = lockIn(l, key, !was?.locked); refused = r.refused; return r.list; });
-    if (refused) setLockNote(refused); // the page's own copy already refuses it
-    void done.then(() => setLockNote(refused ?? null)); // and the last time it was applied (to the server's list) decides
+    setPinNote(null);
+    const done = commit((l) => { const r = pinIn(l, key, !was?.locked, size); refused = r.refused; return r.list; });
+    if (refused) setPinNote(refused); // the page's own copy already refuses it
+    void done.then(() => setPinNote(refused ?? null)); // and the last time it was applied (to the server's list) decides
   };
+  const doUnpinAll = () => { setMenu(false); setPinNote(null); void commit((l) => unpinAll(l)); };
 
   // ── Save all: every source and claim in the strip goes to the reading list (one save each; a refusal is counted, not shown) ──
   const savable = recent.filter((r) => r.kind === "source" || r.kind === "claim");
   const saveAll = async () => {
     if (saving || savable.length === 0) return;
     const epoch = stateEpoch();
+    setMenu(false);
     setSaving(true); setSaveMsg(null);
     let ok = 0, no = 0;
     for (const r of savable) {
@@ -277,13 +296,55 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         </ul>
       </nav>
 
-      {/* ── Recently viewed: on every tab ── */}
+      {/* ── Recently viewed: on every tab. ONE slim row (the canvas's trail): label, chips, count, ONE menu. ── */}
       <section className="strip card" aria-labelledby="h-strip" data-testid="strip" data-ready={loaded ? "true" : "false"}>
-        <div className="strip-head">
-          <h2 id="h-strip" ref={head} tabIndex={-1}>Recently viewed</h2>
-          <span className="meta" data-testid="strip-count">{unlockedCount} of {STRIP_N}{lockedCount ? `, ${lockedCount} locked` : ""}</span>
+        <div className="trail">
+          <h2 id="h-strip" className="trail-lab" ref={head} tabIndex={-1} title="The last things you looked at. Temporary: nothing here is saved or added to a document until you choose to.">Recently viewed</h2>
+          <ul className="strip-chips" aria-labelledby="h-strip">
+            {recent.map((r) => {
+              const key = keyOf(r);
+              const st = stateFor(r);
+              const text = label(r);
+              const isPinned = r.locked === true;
+              const pinWhy = isPinned ? "Pinned in Recently viewed: click to let it drop off" : "Pin in Recently viewed so it does not drop off";
+              return (
+                <li key={key} className={"rv-chip" + (openItem && keyOf(openItem) === key ? " cur" : "")} data-testid="chip" data-key={key} data-state={st} data-pinned={isPinned ? "true" : "false"}>
+                  {isOpenable(r.kind)
+                    ? <Link to={itemUrl(r.kind, r.id)} className="rv-open" data-testid="chip-open" title={text}>{text}</Link>
+                    : <span className="rv-open" data-testid="chip-open" title={text}>{text}</span>}
+                  <button type="button" className="rv-ico" data-testid="chip-pin" aria-pressed={isPinned} aria-label={(isPinned ? "Unpin " : "Pin ") + text} title={pinWhy}
+                    disabled={busy} onClick={() => togglePin(key)}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 17v5M8 3h8l-1.5 6.5L17 13H7l2.5-3.5z" /></svg>
+                  </button>
+                  <button type="button" className="rv-ico" data-testid="chip-close" aria-label={`Remove ${text} from Recently viewed`} title="Remove from Recently viewed"
+                    disabled={busy} onClick={() => void closeChip(key)}>{"×"}</button>
+                </li>
+              );
+            })}
+          </ul>
+          {loaded && recent.length === 0 && <span className="meta trail-empty" data-testid="strip-empty">Empty. Anything you open lands here for a while, so you can jump back.</span>}
+          <span className="meta trail-count" data-testid="strip-count">{unpinnedCount} of {size} · {pinnedCount} pinned</span>
+          <button type="button" className="trail-btn" ref={menuBtn} data-testid="strip-menu" aria-haspopup="true" aria-expanded={menu} aria-label="Recently viewed actions"
+            disabled={busy} onClick={() => setMenu(!menu)}>Recently viewed {"▾"}</button>
+          {menu && (
+            <div className="trail-menu" role="group" aria-label="Recently viewed actions" data-testid="strip-menu-panel"
+              onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setMenu(false); menuBtn.current?.focus(); } }}>
+              <p className="meta">Your last {size} looks, gathered on their own. Temporary and non-committal: it is not your Saved list. Pin a chip to keep it while new things push older ones off. It follows you to any browser you sign in on.</p>
+              <button type="button" className="mi" data-testid="add-all" disabled={busy || adding || addDisabledWhy !== null} aria-describedby={addDisabledWhy ? "why-add" : undefined} onClick={addAll}>
+                {adding ? "Adding" : lockedTitle ? `Add all to ${lockedTitle}` : "Add all to a document"}
+              </button>
+              <button type="button" className="mi" data-testid="save-all" disabled={busy || saving || savable.length === 0} aria-describedby={savable.length === 0 ? "why-save" : undefined} onClick={() => void saveAll()}>{saving ? "Saving" : "Save all for reading"}</button>
+              <button type="button" className="mi" data-testid="act-close-left" disabled={busy || !openKey || closeSet(recent, "left", openKey).length === 0} title={!openKey ? "Open a chip first" : closeSet(recent, "left", openKey).length === 0 ? "Nothing to close to the left" : undefined} onClick={() => ask("left", openKey)}>Close to the left of the open one</button>
+              <button type="button" className="mi" data-testid="act-close-right" disabled={busy || !openKey || closeSet(recent, "right", openKey).length === 0} title={!openKey ? "Open a chip first" : closeSet(recent, "right", openKey).length === 0 ? "Nothing to close to the right" : undefined} onClick={() => ask("right", openKey)}>Close to the right of the open one</button>
+              <button type="button" className="mi" data-testid="act-close-others" disabled={busy || !openKey || closeSet(recent, "others", openKey).length === 0} title={!openKey ? "Open a chip first" : closeSet(recent, "others", openKey).length === 0 ? "Nothing else to close" : undefined} onClick={() => ask("others", openKey)}>Close others (pinned ones stay)</button>
+              <button type="button" className="mi" data-testid="close-all" disabled={busy || closeSet(recent, "all").length === 0} onClick={() => ask("all", "all")}>Close all (pinned ones stay)</button>
+              <button type="button" className="mi" data-testid="unpin-all" disabled={busy || pinnedCount === 0} onClick={doUnpinAll}>Unpin all</button>
+              {addDisabledWhy && <p className="meta" id="why-add" data-testid="add-all-why">{addDisabledWhy}</p>}
+              {savable.length === 0 && <p className="meta" id="why-save" data-testid="save-all-why">Nothing in Recently viewed can be saved yet. Open a source or a claim to put it here.</p>}
+              {!lockedTitle && !addDisabledWhy && <p className="meta">No document is locked, so Add all asks which one.</p>}
+            </div>
+          )}
         </div>
-        <p className="meta">The last {STRIP_N} things you opened, and any you lock. It follows you to any browser you sign in on.</p>
         {!loaded && !loading && accountError && (
           <p className="err" role="alert" data-testid="strip-error">
             Your Recently viewed list could not be read. Nothing will be written over it.{" "}
@@ -292,60 +353,12 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         )}
         {!loaded && !accountError && <p className="meta" role="status">Reading your Recently viewed list.</p>}
         {note && <p className="note" role="status" data-testid="strip-note">{note}</p>}
-        {lockNote && <p className="note" role="status" data-testid="strip-lock-note">{lockNote}</p>}
-
-        {loaded && recent.length === 0 && <p className="empty" data-testid="strip-empty">Nothing here yet. A source you open is kept here.</p>}
-        <ul className="strip-chips">
-          {recent.map((r) => {
-            const key = keyOf(r);
-            const st = stateFor(r);
-            const text = label(r);
-            const isLocked = r.locked === true;
-            const isOpen = menu === key;
-            const cannotClose = closeSet(recent, "one", key).length === 0;
-            const cnt = (s: CloseScope) => closeSet(recent, s, key).length;
-            const act = (s: CloseScope, name: string, nothing: string) => (
-              <button type="button" disabled={busy || cnt(s) === 0} title={cnt(s) === 0 ? nothing : undefined} data-testid={"act-close-" + s} onClick={() => ask(s, key)}>{name}</button>
-            );
-            return (
-              <li key={key} className={"rv-chip" + (openItem && keyOf(openItem) === key ? " cur" : "")} data-testid="chip" data-key={key} data-state={st} data-locked={isLocked ? "true" : "false"}>
-                {isOpenable(r.kind)
-                  ? <Link to={itemUrl(r.kind, r.id)} className="rv-open" data-testid="chip-open">{text}</Link>
-                  : <span className="rv-open" data-testid="chip-open">{text}</span>}
-                {isLocked && <span className="rv-lock" data-testid="chip-lock">locked</span>}
-                <button type="button" className="rv-menu" aria-label={`Actions for ${text}`} aria-expanded={isOpen} disabled={busy} data-testid="chip-menu"
-                  onClick={() => setMenu(isOpen ? null : key)}>{"⋯"}</button>
-                {isOpen && (
-                  <div className="rv-actions" role="group" aria-label={`Actions for ${text}`} data-testid="chip-actions">
-                    <button type="button" data-testid="act-lock" disabled={busy} onClick={() => toggleLock(key)}>{isLocked ? "Unlock this chip" : "Lock this chip"}</button>
-                    <button type="button" data-testid="act-close" disabled={busy || cannotClose} title={cannotClose ? "Unlock it to close it" : undefined}
-                      onClick={() => { setMenu(null); void doClose([key]); }}>Close</button>
-                    {cannotClose && <span className="meta">Locked: unlock it to close it.</span>}
-                    {act("left", "Close left", "Nothing to close to the left")}
-                    {act("right", "Close right", "Nothing to close to the right")}
-                    {act("others", "Close others", "Nothing else to close")}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-
-        <div className="strip-actions">
-          <button type="button" data-testid="add-all" disabled={busy || adding || addDisabledWhy !== null} aria-describedby={addDisabledWhy ? "why-add" : undefined} onClick={addAll}>
-            {adding ? "Adding" : lockedTitle ? `Add all to ${lockedTitle}` : "Add all to a document"}
-          </button>
-          <button type="button" data-testid="save-all" disabled={busy || saving || savable.length === 0} aria-describedby={savable.length === 0 ? "why-save" : undefined} onClick={() => void saveAll()}>{saving ? "Saving" : "Save all for reading"}</button>
-          <button type="button" className="danger-line" data-testid="close-all" disabled={busy || closeSet(recent, "all").length === 0} onClick={() => ask("all", "all")}>Close all</button>
-        </div>
-        {addDisabledWhy && <p className="meta" id="why-add" data-testid="add-all-why">{addDisabledWhy}</p>}
-        {savable.length === 0 && <p className="meta" id="why-save" data-testid="save-all-why">Nothing in Recently viewed can be saved yet. Open a source or a claim to put it here.</p>}
+        {pinNote && <p className="note" role="status" data-testid="strip-pin-note">{pinNote}</p>}
         <div role="status" aria-live="polite" data-testid="save-all-status">{saveMsg && <p className="meta">{saveMsg} <Link to="/library/saved">See Saved</Link></p>}</div>
-        {!lockedTitle && !addDisabledWhy && <p className="meta">No document is locked, so Add all asks which one.</p>}
 
         {confirm && (
           <div key={confirm.scope + ":" + confirm.target} className="confirm" role="group" aria-label="Confirm closing" data-testid="confirm-close" data-action={confirm.scope} data-target={confirm.target}>
-            <p>Close {confirm.n} {confirm.n === 1 ? "chip" : "chips"}? Locked chips stay.</p>
+            <p>Close {confirm.n} {confirm.n === 1 ? "chip" : "chips"}? Pinned chips stay.</p>
             <div className="confirm-actions">
               <button type="button" className="danger" data-testid="confirm-yes" onClick={() => void confirmYes()}>Close {confirm.n} {confirm.n === 1 ? "chip" : "chips"}</button>
               <button type="button" ref={cancelBtn} data-testid="confirm-no" onClick={() => { setConfirm(null); head.current?.focus(); }}>Cancel</button>
@@ -382,8 +395,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
                   onClick={() => startAdd([{ ...openItem, from: openItem.kind === "source" ? "source" : "library" }])}>{lockedTitle ? `Add to ${lockedTitle}` : "Add to a document"}</button>
                 {/* V6 landing fix 2 (review F1): a source's Save buttons wait for the reader's answer (seen for THIS item) and never show for a private one */}
                 {(openItem.kind !== "source" || (seen?.key === itemKey && !privateSeen)) && <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />}
-                <button type="button" data-testid="item-close" disabled={busy || recent.find((x) => keyOf(x) === itemKey)?.locked === true}
-                  onClick={() => { void doClose([itemKey]); navigate("/library"); }}>Close this tab</button>
+                <button type="button" data-testid="item-close" disabled={busy}
+                  onClick={() => { void closeChip(itemKey); navigate("/library"); }}>Close this tab</button>
               </>
             );
             return (

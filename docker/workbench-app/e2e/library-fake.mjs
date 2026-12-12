@@ -41,6 +41,11 @@ import { chunkText, sectionsFor, placeClaim } from "./source-logic.mjs";
 
 export const KINDS = ["source", "claim", "topic", "gap", "document", "idea", "run"];
 export const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
+// rwr-lib-strip-pin: the person's two Recently viewed settings, as GET /settings returns them (settings/store.ts keyOut: `value` is what
+// the person stored, else null, and `default` is the registry's, init-settings-labels.sql): library.recent_size accepts ONLY 5, 8, 10 or
+// 15 (validation.options, setting_limits_problem; default 8), library.clear_on_signout a boolean (default false).
+export const PREF_KEYS = { "library.recent_size": 8, "library.clear_on_signout": false };
+export const RECENT_SIZE_OPTIONS = [5, 8, 10, 15];
 export const START_SCREENS = ["home", "research", "chat", "documents", "ideas", "podcasts", "library"];
 export const MAX_PER_DOCUMENT = 200;
 
@@ -101,8 +106,10 @@ function jsonbText(v) {
 
 // init-ui-state.sql setting_problem, for the four keys: null = fine, else the refusal's words
 export function settingProblem(key, value) {
-  if (!UI_KEYS.includes(key)) return `${key} is not a setting`;
+  if (!UI_KEYS.includes(key) && !(key in PREF_KEYS)) return `${key} is not a setting`;
   if (value === null || value === undefined) return "a value is required (delete the setting to go back to the default)";
+  if (key === "library.recent_size") return typeof value === "number" && RECENT_SIZE_OPTIONS.includes(value) ? null : `${key}: must be one of 5, 8, 10 or 15 items`;
+  if (key === "library.clear_on_signout") return typeof value === "boolean" ? null : "must be true or false";
   if (jsonbText(value).length > 4096) return "the value is too large";
   if (key === "ui.start_screen") return typeof value === "string" && START_SCREENS.includes(value) ? null : `must be one of ${JSON.stringify(START_SCREENS)}`;
   if (key === "ui.locked_document" || key === "ui.last_document") {
@@ -188,12 +195,15 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
 
   function settings(person, who, method, p, u, body) {
     if (p === "/workbench/settings" && method === "GET") {
-      return { status: 200, body: { admin: false, settings: UI_KEYS.map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })) } };
+      return { status: 200, body: { admin: false, settings: [
+        ...UI_KEYS.map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })),
+        ...Object.entries(PREF_KEYS).map(([k, d]) => ({ key: k, value: accounts[person].get(k)?.value ?? null, default: d, is_default: !accounts[person].has(k), version: cur(person, k) })),
+      ] } };
     }
     const m = /^\/workbench\/settings\/(.+)$/.exec(p);
     if (!m) return null;
     const key = decodeURIComponent(m[1]);
-    if (!UI_KEYS.includes(key)) return err(404, `${key} is not a setting`);
+    if (!UI_KEYS.includes(key) && !(key in PREF_KEYS)) return err(404, `${key} is not a setting`);
     if (method === "PUT") {
       if (!body || typeof body !== "object" || !("value" in body)) return err(400, "a JSON body {value, version?} is required");
       if (body.version !== undefined && (!Number.isInteger(body.version) || body.version < 0)) return err(400, "version must be a whole number");

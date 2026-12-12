@@ -54,6 +54,11 @@ const inner = async (label) => { await sleep(300); return ev(`(()=>{const m=docu
   const r = JSON.parse(j);
   ok(r.bad.length === 0 && r.page <= r.vw, `no overflow inside main at ${r.vw} px (${label}): ${r.bad.length ? r.bad.join("; ") : "ok"}, page ${r.page}`);
 }); };
+// the strip's ONE menu (rwr-lib-strip-pin): open it when it is not, then press / read an item in it
+const menuOpen = async () => { if (await ev(`${T("strip-menu-panel")} === null`)) await click(T("strip-menu")); await sleep(100); };
+const menuClick = async (id) => { await menuOpen(); return click(T(id)); };
+const menuRead = async (id) => { await menuOpen(); return read(`[data-testid=${id}]`); };
+const shots = async (name) => { try { const r = await send("Page.captureScreenshot", { format: "png" }); if (r.result?.data) await fetch(`http://stub:9000/__shot/${name}`, { method: "POST", body: r.result.data }); } catch { /* the lab has no shot folder */ } };
 const db = () => stub("/__db");
 const posts = async (needle) => (await stub("/__log")).filter((x) => x.method === "POST" && x.url.includes(needle)).length;
 const waitFor = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(f)) return true; await sleep(150); } return false; };
@@ -84,13 +89,13 @@ ok(JSON.stringify(got) === JSON.stringify([9, 8, 7, 6, 5, 4, 3, 2].map(k)), `9 o
 ok((await ev(`document.title`)) === "Library - Research workbench", "the page title names the screen, not the item");
 let d = await db();
 ok(d.accounts.alice["library.recent"].value.length === 8 && JSON.stringify(d.accounts.alice["library.recent"].value[0]) === JSON.stringify({ kind: "source", id: S(9) }), "the account holds the 8 as {kind, id} only");
-// lock the oldest and open more: it stays, the oldest UNLOCKED goes instead
-await click(`document.querySelector('[data-key="${k(2)}"] [data-testid=chip-menu]')`);
-await click(T("act-lock")); await sleep(500);
+// pin the oldest and open more: it stays, the oldest UNPINNED goes instead
+await click(`document.querySelector('[data-key="${k(2)}"] [data-testid=chip-pin]')`); await sleep(500);
 for (const id of [S(1), S(10), S(11), S(12), D.SRC_HIDDEN, D.SRC_CUT]) await go(`/library?source=${id}`);
 got = await keys();
-ok(JSON.stringify(got) === JSON.stringify([D.SRC_CUT, D.SRC_HIDDEN, S(12), S(11), S(10), S(1), S(9), S(8)].map((x) => (x.startsWith("source:") ? x : "source:" + x)).concat([k(2)])), `a locked chip is never evicted: ${got.length} chips, the locked one still there`);
-ok((await attr(`[data-key="${k(2)}"]`, "data-locked"))[0] === "true", "the locked chip is marked locked");
+ok(JSON.stringify(got) === JSON.stringify([D.SRC_CUT, D.SRC_HIDDEN, S(12), S(11), S(10), S(1), S(9), S(8)].map((x) => (x.startsWith("source:") ? x : "source:" + x)).concat([k(2)])), `a pinned chip is never evicted: ${got.length} chips, the pinned one still there`);
+ok((await attr(`[data-key="${k(2)}"]`, "data-pinned"))[0] === "true", "the pinned chip is marked pinned");
+await shots("strip-pinned-1440");
 
 // ---- 3. acceptance 3: the strip is the account's, not the browser's
 await send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
@@ -112,13 +117,13 @@ ok((await st(k(10))) === "erased" && /Erased source/.test((await read(`[data-key
 await stub(`/__plant/alice/ui.locked_document`, "POST", { value: CPU });
 await go("/library");
 const want = (await keys()).filter((x) => x.startsWith("source:")).map((x) => x.slice(7)).filter((i) => ![D.SRC_HIDDEN, D.SRC_CUT, S(10)].includes(i)).sort();
-ok(/ALPHA Upgrading the CPU/.test((await read("[data-testid=add-all]"))[0]), "Add all names the locked document");
-await click(T("add-all"));
+ok(/ALPHA Upgrading the CPU/.test((await menuRead("add-all"))[0]), "Add all names the locked document");
+await menuClick("add-all");
 ok(await waitFor(`!!document.querySelector('[data-testid=add-result]')`), "Add all answers");
 d = await db();
 ok(JSON.stringify(d.pending.map((r) => r.source_id).sort()) === JSON.stringify(want) && d.pending.every((r) => r.path === CPU && r.added_from === "library"), `the cites that can be cited went to the locked document's to-place list (${d.pending.length}: ${want.length} wanted)`);
 ok(/Added \d+ to ALPHA Upgrading the CPU/.test((await read("[data-testid=add-result]"))[0]) && (await read("[data-testid=add-not-added] li")).length === 3, "the result says what was added and lists the 3 that were not, with reasons");
-await click(T("add-all")); await waitFor(`/already waiting/.test(document.querySelector('[data-testid=add-result]')?.textContent||'')`);
+await menuClick("add-all"); await waitFor(`/already waiting/.test(document.querySelector('[data-testid=add-result]')?.textContent||'')`);
 ok((await db()).pending.length === d.pending.length, "adding again repeats nothing (already waiting)");
 
 // ---- 6. add all with no locked document asks which one
@@ -126,7 +131,7 @@ await stub(`/__plant/alice/ui.locked_document`, "POST", { value: null });
 await stub(`/__plant/alice/library.recent`, "POST", { value: [{ kind: "source", id: S(5) }, { kind: "source", id: S(6) }] });
 await go("/library");
 const before = await posts("pending-refs");
-await click(T("add-all"));
+await menuClick("add-all");
 ok(await waitFor(`!!document.querySelector('[data-testid=picker]')`), "with no locked document, Add all opens the shared picker");
 ok((await posts("pending-refs")) === before, "nothing is added while no document is chosen");
 await ev(`(()=>{const i=${T("picker-q")};const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(i,'ALPHA');i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -142,10 +147,10 @@ ok((await ev(`document.querySelector('[data-testid=picker]')`)) === null && (awa
 // ---- 7. closes, with a confirmation per target
 await stub(`/__plant/alice/library.recent`, "POST", { value: [1, 2, 3, 4, 5, 6].map((n) => ({ kind: "source", id: S(n), ...(n === 3 ? { locked: true } : {}) })) });
 await go("/library");
-await click(`document.querySelector('[data-key="${k(4)}"] [data-testid=chip-menu]')`);
-await click(T("act-close-others"));
+await click(`document.querySelector('[data-key="${k(4)}"] [data-testid=chip-open]')`); await sleep(500); // chip 4 is the OPEN one: the bulk closes are judged from it
+await menuClick("act-close-others");
 const c = await attr("[data-testid=confirm-close]", "data-target");
-ok(c[0] === k(4) && (await ev(`${T("close-all")}.disabled`)) === true && (await ev(`[...document.querySelectorAll('[data-testid=chip-menu]')].every(b=>b.disabled)`)), "the confirmation names its target; every other destructive button is off while it is open");
+ok(c[0] === k(4) && (await ev(`${T("strip-menu")}.disabled`)) === true && (await ev(`[...document.querySelectorAll('[data-testid=chip-pin],[data-testid=chip-close]')].every(b=>b.disabled)`)), "the confirmation names its target; every other destructive button is off while it is open");
 await view(400); await inner("a close confirmation open"); await view(1440);
 await click(T("confirm-yes")); await sleep(600);
 ok(JSON.stringify(await keys()) === JSON.stringify([k(3), k(4)]), "close others keeps this chip and the locked one");
@@ -162,8 +167,9 @@ ok((await ev(`location.pathname+location.search`)) === `/library?source=${S(11)}
 ok(/LONGWORD/.test((await read(`[data-key="${k(11)}"] [data-testid=chip-open]`))[0]) && /LONGWORD/.test((await read("[data-testid=tab-item]"))[0]), "the chip and the tab carry the title the search returned");
 for (const w of [400, 760, 1440]) { await view(w); await inner("a chip with a very long title"); }
 await view(400);
-await click(`document.querySelector('[data-key="${k(11)}"] [data-testid=chip-menu]')`);
-await inner("a chip menu open");
+await click(T("strip-menu"));
+await inner("the Recently viewed menu open");
+await shots("strip-menu-400");
 await ev(`document.activeElement.blur()`);
 await view(1440);
 await axe("Library with an item tab, light"); await scheme("dark"); await axe("Library with an item tab, dark"); await scheme("light");
@@ -174,9 +180,9 @@ await stub("/__reset", "POST"); await setMode("alice");
 await stub(`/__plant/alice/ui.locked_document`, "POST", { value: CPU });
 await stub(`/__plant/alice/library.recent`, "POST", { value: [{ kind: "source", id: S(1) }, { kind: "source", id: S(2) }, { kind: "source", id: S(3) }] });
 await go("/library");
-await click(T("add-all")); await waitFor(`!!document.querySelector('[data-testid=add-result]')`);
-await click(`document.querySelector('[data-key="${k(2)}"] [data-testid=chip-menu]')`);
-await click(T("act-close-others"));
+await menuClick("add-all"); await waitFor(`!!document.querySelector('[data-testid=add-result]')`);
+await click(`document.querySelector('[data-key="${k(2)}"] [data-testid=chip-open]')`); await sleep(500);
+await menuClick("act-close-others");
 ok(await ev(`!!document.querySelector('[data-testid=confirm-close]') && !!document.querySelector('[data-testid=add-result]')`), "alice has a result and a close confirmation on the page");
 const bobWrites = async () => (await stub("/__log")).filter((x) => x.mode === "bob" && ["PUT", "DELETE"].includes(x.method)).length;
 await setMode("bob");
@@ -190,6 +196,72 @@ await go(`/library?claim=${D.CLAIM_PRIVATE_A}`);
 const bobBody = await ev(`document.body.innerText`);
 ok(!bobBody.includes(D.PRIVATE_MARKER) && (await ev(`${T("item-add")}?.disabled === true`)) && (await keys()).length === 0, "bob opening alice's private-report claim sees none of its words, cannot cite it and it is not in his strip");
 ok((await bobWrites()) === 0, "bob's visit wrote nothing");
+
+// ---- 9b. rwr-lib-strip-pin: one slim row, one menu, Pin wording, no sideways overflow at 400 px with the biggest strip
+await stub("/__reset", "POST"); await setMode("alice");
+await stub(`/__plant/alice/library.recent_size`, "POST", { value: 15 });
+await stub(`/__plant/alice/library.recent`, "POST", { value: Array.from({ length: 12 }, (_, i) => ({ kind: "source", id: S(i + 1), ...(i < 2 ? { locked: true } : {}) })) });
+await stub(`/__rename/${S(3)}`, "POST", { title: "SRC-SHARED " + "LONGWORD".repeat(14) });
+await go("/library");
+ok((await ev(`[...document.querySelectorAll('[data-testid=strip] button')].filter(b=>!b.closest('[data-testid=strip-menu-panel]')).every(b=>['chip-pin','chip-close','strip-menu'].includes(b.dataset.testid))`)), "the strip row has only a pin and an x on each chip and ONE menu button; Add all, Save all and the closes are not on the screen");
+ok((await ev(`['add-all','save-all','close-all'].every(id=>document.querySelector('[data-testid='+id+']')===null)`)), "Add all / Save all / Close all are not always-visible buttons");
+ok((await read("[data-testid=strip-count]"))[0] === "10 of 15 · 2 pinned", "the count says how many of the size and how many are pinned");
+const rowH = async () => ev(`document.querySelector('.library .trail').getBoundingClientRect().height`);
+console.log(`INFO the strip row with 12 chips at 1440 px is ${Math.round(await rowH())} px tall (it wraps onto a second line inside its own box rather than hide a chip)`);
+ok(!/lock/i.test(await ev(`[...document.querySelectorAll('[data-testid=chip]')].map(c=>c.innerText+' '+[...c.querySelectorAll('*')].map(e=>(e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')).join(' ')).join(' ')+' '+document.querySelector('[data-testid=strip-count]').innerText`)), "no 'lock' wording on a chip");
+await axe("the strip row, light");
+await menuOpen(); await shots("strip-menu-1440");
+await axe("the Recently viewed menu open, light");
+await scheme("dark"); await axe("the Recently viewed menu open, dark"); await scheme("light");
+const items = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=strip-menu-panel] button')].map(b=>b.textContent.trim()))`).then(JSON.parse);
+ok(JSON.stringify(items) === JSON.stringify(["Add all to a document", "Save all for reading", "Close to the left of the open one", "Close to the right of the open one", "Close others (pinned ones stay)", "Close all (pinned ones stay)", "Unpin all"]), `the menu holds the seven actions (${items.join(" | ")})`);
+for (const w of [400, 520, 760, 1440]) { await view(w); await menuOpen(); await inner(`the strip with 12 chips and the menu open`); }
+await view(400); await shots("strip-menu-open-400");
+await ev(`document.activeElement.blur()`);
+await click(T("strip-menu")); await sleep(200);
+await inner("the strip with 12 chips, menu closed");
+await shots("strip-400");
+await view(1440);
+ok(!(await ev(`!!document.querySelector('select, datalist')`)), "no <select> or <datalist> in the strip");
+await stub(`/__plant/alice/library.recent`, "POST", { value: [1, 2, 3, 4, 5].map((n) => ({ kind: "source", id: S(n) })) });
+await go("/library");
+const h5 = await rowH();
+ok(h5 <= 40, `the strip is one slim row at 1440 px with 5 chips (${Math.round(h5)} px tall)`);
+await shots("strip-5-chips-1440");
+await stub(`/__plant/alice/library.recent`, "POST", { value: Array.from({ length: 12 }, (_, i) => ({ kind: "source", id: S(i + 1), ...(i < 2 ? { locked: true } : {}) })) });
+await go("/library");
+// the setting works: size 15 -> 5 changes the next open; the account holds identifiers only
+await stub(`/__plant/alice/library.recent_size`, "POST", { value: 5 });
+await go(`/library?source=${S(12)}`); await go(`/library?source=${D.SRC_HIDDEN}`);
+ok((await ev(`[...document.querySelectorAll('[data-testid=chip]')].filter(c=>c.dataset.pinned!=='true').length`)) === 5, "library.recent_size 5: the next open trims the strip to 5 unpinned chips plus the pinned ones");
+await ev(`1`);
+d = await db();
+ok(d.accounts.alice["library.recent"].value.every((x) => Object.keys(x).every((kk) => ["kind", "id", "locked"].includes(kk))) && d.accounts.alice["library.recent"].value.filter((x) => x.locked).length === 2, "the account holds {kind, id[, locked]} only, and the 2 pinned chips are still pinned");
+ok((await stub("/__log")).filter((x) => ["PUT", "DELETE"].includes(x.method) && /recent_size|clear_on_signout/.test(x.url)).length === 0, "the Library never wrote either setting");
+const stor9 = JSON.parse(await ev(`JSON.stringify({l:Object.keys(localStorage),s:Object.keys(sessionStorage),t:document.title})`));
+ok(stor9.l.length === 0 && stor9.s.length === 0 && stor9.t === "Library - Research workbench", `no private title in the page title or the browser's storage (${JSON.stringify(stor9)})`);
+
+// ---- 9c. library.clear_on_signout: the person signs out (the identity answers "not signed in"), no reload
+await stub("/__reset", "POST"); await setMode("alice");
+await stub(`/__plant/alice/library.clear_on_signout`, "POST", { value: true });
+await stub(`/__plant/alice/library.recent`, "POST", { value: [{ kind: "source", id: S(1) }, { kind: "source", id: S(2) }] });
+await go("/library");
+ok((await keys()).length === 2, "alice has two chips");
+await stub("/__signout/1", "POST");
+ok(await waitFor(`document.querySelectorAll('[data-testid=chip]').length===0`, 45000), "after she signs out her chips are not on the page");
+await sleep(500);
+d = await db();
+ok(d.accounts.alice["library.recent"] === undefined && (await stub("/__log")).some((x) => x.method === "DELETE" && x.url.includes("library.recent")), "clear_on_signout ON: her list was cleared in the account");
+await stub("/__signout/0", "POST");
+await stub("/__reset", "POST"); await setMode("alice");
+await stub(`/__plant/alice/library.recent`, "POST", { value: [{ kind: "source", id: S(1) }, { kind: "source", id: S(2) }] });
+await go("/library");
+await stub("/__signout/1", "POST");
+ok(await waitFor(`document.querySelectorAll('[data-testid=chip]').length===0`, 45000), "OFF: after she signs out the chips are not on the page either");
+await sleep(500);
+d = await db();
+ok(d.accounts.alice["library.recent"].value.length === 2, "clear_on_signout OFF: her list is kept for the next visit");
+await stub("/__signout/0", "POST");
 
 // ---- 10. no noise
 ok(problems().length === 0, "no console error, warning or exception" + (problems().length ? " " + JSON.stringify(problems().slice(0, 3)) : ""));

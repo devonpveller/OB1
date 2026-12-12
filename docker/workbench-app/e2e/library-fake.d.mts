@@ -2,6 +2,8 @@
 import type { createFake } from "./docs-fake.mjs";
 export const KINDS: string[];
 export const UI_KEYS: string[];
+export const PREF_KEYS: Record<string, number | boolean>;
+export const RECENT_SIZE_OPTIONS: number[];
 export const START_SCREENS: string[];
 export const MAX_PER_DOCUMENT: number;
 export const SRC: (n: number) => string;

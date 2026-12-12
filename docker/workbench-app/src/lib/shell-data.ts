@@ -9,7 +9,7 @@
 // a number that is not a finite non-negative whole number, is unknown and shows nothing.
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { resetState } from "./state";
+import { applySignOut, resetState } from "./state";
 
 export type Count = { n: number; more: boolean };
 export type ShellData = {
@@ -17,6 +17,7 @@ export type ShellData = {
   who: { subject: string; name: string } | null;
   whoDone?: boolean;    // the whoami read has ANSWERED (with a person or without): until then who is unknown, not failed
   defaultSubject: boolean;
+  signedOut?: boolean;  // /auth/me ANSWERED "not signed in" (an answer that failed says nothing: it is not a sign-out)
   running?: Count;      // MY research sessions queued or running (cards I own, not everyone's)
   failedJobs?: Count;   // intake jobs that offer a retry
   cleanup?: Count;      // suppressed or unlinked sources + reopen candidates
@@ -72,6 +73,7 @@ export async function loadShellData(emit: (p: Patch) => void = () => {}): Promis
     // /auth/me: the identity KIND of this request ("default" = no identity at all, whatever the server's mode)
     ok(api("GET", "/workbench/auth/me")).then((m: any) => {
       meKnown = !!m && typeof m.kind === "string"; meDefault = meKnown && m.kind === KIND_DEFAULT; banner();
+      if (m && typeof m.signed_in === "boolean") put({ signedOut: m.signed_in === false });
     }),
     ok(api("GET", `/workbench/contract/sessions?state=running&limit=${SESSIONS_LIMIT}`)).then((r) => put({ running: parseSessions(r) })),
     ok(api("GET", `/workbench/intake/jobs?limit=${JOBS_LIMIT}`)).then((r) => put({ failedJobs: parseJobs(r) })),
@@ -95,6 +97,13 @@ export function useShellData(load: Load = loadShellData): ShellData {
       if (!live) return;
       const prev = latest.current;
       let next: ShellData = { ...prev, ...p, loaded: true };
+      if (p.signedOut === true && lastSubject.current !== null) {
+        // the person signed out: their strip leaves the page now (and, if they asked, their account's list is cleared: Recently viewed
+        // "starts empty the next time you sign in"); nobody is on the page until someone signs in
+        lastSubject.current = null;
+        void applySignOut();
+        next = { ...next, who: null, running: undefined, failedJobs: undefined, cleanup: undefined };
+      }
       if (p.who) {
         const was = lastSubject.current;
         lastSubject.current = p.who.subject;
