@@ -73,10 +73,26 @@ await setMode("alice"); await scheme("light"); await go("/library");
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Library", "the heading is Library");
 // rwr-lib-saved-fid: the Only me tab is the "Who can see it" chip on Saved now
 ok(JSON.stringify(await read("[data-testid=library-tabs] a")) === JSON.stringify(["Discover", "For my document", "Saved", "Insights"]), "four tabs in order");
-for (const [p, t, re] of [["/library/for-document", "fordoc", /For my document is not built yet/], ["/library/insights", "insights", /Insights is not built yet.*phase 8/]]) {
+// V8 landing R7: For my document is the one tab still not built (Discover: rwr-lib-discover; Insights: rwr-ins-ui-a/b)
+for (const [p, t, re] of [["/library/for-document", "fordoc", /For my document is not built yet/]]) {
   await go(p);
   const txt = (await read("[data-testid=panel-coming]"))[0] ?? "";
   ok(re.test(txt) && (await ev(`document.querySelectorAll('[data-testid=panel-coming] button, [data-testid=panel-coming] a, [data-testid=panel-coming] input').length`)) === 0, `${t}: says plainly it is not built yet and has nothing to press`);
+}
+// V8 landing R7: Insights is built. The stub answers GET contract/attention with state off and asked false, the first-run state:
+// the opt-in card (what is counted, what is never kept, Switch on / Keep off), no not-built panel, and nothing about interests, days or
+// numbers read before the person answers (the same rule as insights.e2e.mjs case 1).
+{
+  const before = (await stub("/__log")).length;
+  await go("/library/insights");
+  const shown = await waitFor(`${T("ins-optin")} !== null`, 15000);
+  const optin = (await read("[data-testid=ins-optin]"))[0] ?? "";
+  ok(shown && /Switch on attention tracking\?/.test(optin) && /Counted:/.test(optin) && /Never kept:/.test(optin) && (await ev(`${T("ins-switch-on")} !== null && ${T("ins-keep-off")} !== null`)) === true,
+    "insights: the first run shows the opt-in card (what is counted, never kept) with Switch on and Keep off");
+  ok((await ev(`document.querySelectorAll('[data-testid=panel-coming]').length`)) === 0, "insights: no 'not built yet' panel");
+  const seen = (await stub("/__log")).slice(before);
+  ok(seen.some((c) => /\/contract\/attention/.test(c.url)) && !seen.some((c) => /\/insights\/(interests|heatmap|days|library|drifting|warming|shifted|inlets|adjacent)/.test(c.url)),
+    "insights: the switch was read, and nothing about interests, days or numbers before the answer");
 }
 await go("/library");
 await axe("Library, light, empty strip");
