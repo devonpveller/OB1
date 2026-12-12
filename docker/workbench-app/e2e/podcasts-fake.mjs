@@ -10,6 +10,10 @@
 //                              one 404 "no such request" (a non-uuid too); the requester's own request in another state is a 409
 //   GET  /podcasts/{id}/audio  routes/podcasts.ts + logic/audio.ts: the owner's, or a shared one for any signed-in user; else the one 404
 //                              "no such episode"; one byte range answers 206 with Content-Range, a range past the end 416; private, no-store
+//   (rwr-pod-progress-api) a request in progress carries stage / stage_step / stage_of / progress / ready_in_min / kind_line: logic/pod_progress.ts stageView(), copied below
+//   GET  /podcast-pins         routes/pod_pins.ts + repo/pod_pins.ts allPins(): the caller's OWN pins (owner_sub = the pinner) on an episode the caller can open now
+//                              (own or shared), newest first, with the episode's title and length, and the caller's own total
+//   GET  /settings, PUT /settings/ui.podcasts_tab   (rwr-pod-listen, slot 814) the per-person versioned store of settings/store.ts for the one enum key
 //   (rwr-pod-failed) a FAILED request also carries `failure` {class, fixable, fix, step, next}: logic/pod_failure.ts failureView(), copied below; null otherwise
 // The shell's own reads (whoami, auth/me, the menu counts) answer here too, for the e2e lab. Test hooks (never on the real server): hook().
 
@@ -47,6 +51,26 @@ export function failureView(row) {
   return { class: "server", fixable: false, fix: null, step, next: FAILURE_NEXT.server };
 }
 
+// logic/pod_progress.ts, as the server has it (the estimate's median arithmetic is the server's own; the fake takes a seeded ready_in_min)
+export const STAGES = [
+  { key: "script", step: 1, label: "Writing the script - step 1 of 3" },
+  { key: "voices", step: 2, label: "Recording voices - step 2 of 3" },
+  { key: "mixing", step: 3, label: "Mixing the audio - step 3 of 3" },
+];
+export const GENERIC_STAGE = "Working on it";
+const NO_STAGE = { stage: null, stage_step: null, stage_of: null, progress: null, ready_in_min: null };
+export function stageView(row) {
+  if (row.state !== "rendering") return NO_STAGE;
+  const known = STAGES.find((s) => s.key === row.stage);
+  if (!known) return row.stage == null ? NO_STAGE : { ...NO_STAGE, stage: GENERIC_STAGE };
+  const within = Math.min(1, Math.max(0, typeof row.stage_progress === "number" ? row.stage_progress : 0));
+  const progress = Math.round(((known.step - 1 + within) / STAGES.length) * 1000) / 1000;
+  return { stage: known.label, stage_step: known.step, stage_of: STAGES.length, progress, ready_in_min: Number.isInteger(row.ready_in_min) && row.ready_in_min >= 1 ? row.ready_in_min : null };
+}
+export const TAB_KEY = "ui.podcasts_tab";
+export const TABS = ["all", "radios", "episodes", "progress", "failed", "pinned"];
+export const NO_SUCH_PIN_ROUTE = "not found";
+
 // logic/audio.ts parseRange, as the server has it
 export function parseRange(header, size) {
   if (!header) return { kind: "full" };
@@ -76,9 +100,9 @@ export function createFake({ now = () => Date.now() } = {}) {
   };
   let seq = 0;
   const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
-  const t = { teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
+  const t = { pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
   const log = [];
-  const state = { mode: "alice", failList: false, failRequests: false, retryFail: false, audioBytes: 4096, handedOff: [] };
+  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, audioBytes: 4096, handedOff: [] };
   const mine = (m, sub, key = "owner_sub") => [...m.values()].filter((r) => r[key] === sub);
 
   const seed = {
@@ -96,6 +120,8 @@ export function createFake({ now = () => Date.now() } = {}) {
     idea: (sub, x = {}) => { const r = { id: uid("b1"), owner_sub: sub, title: "An idea", status: "researched", summary: "", ...x }; t.ideas.set(r.id, r); return r.id; },
     document: (sub, x = {}) => { const r = { id: uid("d1"), owner_sub: sub, path: "documents/k-1/Note.md", title: "A note", ...x }; t.documents.set(r.id, r); return r.id; },
     page: (slug, title) => { t.pages.set(slug, { slug, title }); return slug; },
+    // a pin: owner = the pinner (never the episode's owner); position in seconds
+    pin: (sub, x = {}) => { const r = { id: uid("7a"), owner_sub: sub, episode_id: "", position: 1.5, note: "", created_at: iso(), updated_at: iso(), ...x }; t.pins.set(r.id, r); return r.id; },
     report: (sub, x = {}) => { const r = { id: uid("c1"), owner_sub: sub, ...x }; t.reports.set(r.id, r); return r.id; },
   };
 
@@ -105,8 +131,12 @@ export function createFake({ now = () => Date.now() } = {}) {
     id: e.id, title: e.title, team_id: e.owner_sub === sub ? e.team_id : null, audio_format: e.audio_format, seconds: e.seconds, shared: e.shared, mine: e.owner_sub === sub, created_at: e.created_at,
   });
   const requestView = (r) => ({
-    id: r.id, team_id: r.team_id, title: r.title, state: r.state, episode_id: r.episode_id, error: r.error, turns: 0, failure: failureView(r), created_at: r.created_at, updated_at: r.updated_at,
+    id: r.id, team_id: r.team_id, title: r.title, state: r.state, episode_id: r.episode_id, error: r.error, turns: 0, ...stageView(r),
+    kind_line: r.state === "queued" || r.state === "rendering" ? (typeof r.kind_line === "string" ? r.kind_line : "New episode") : null, failure: failureView(r), created_at: r.created_at, updated_at: r.updated_at,
   });
+  // repo/pod_pins.ts allPins(): the caller's own pins on an episode the caller can open NOW (own, or shared), newest first, the total of the caller's own
+  const pinView = (p) => { const e = t.episodes.get(p.episode_id); return { id: p.id, episode_id: p.episode_id, episode_title: e.title, episode_seconds: e.seconds, position: p.position, note: p.note, created_at: p.created_at, updated_at: p.updated_at }; };
+  const openable = (p, sub) => { const e = t.episodes.get(p.episode_id); return !!e && e.origin === "render" && (e.owner_sub === sub || e.shared); };
   const limitOf = (q) => Math.min(Math.max(parseInt(q.get("limit") ?? "50", 10) || 50, 1), 200);
 
   // the thing a `from` names, as the caller's own (repo/episode_inputs.ts: every resolver filters by the subject)
@@ -159,7 +189,24 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (path === "/workbench/intake/jobs") return { status: 200, body: { jobs: [] } };
     if (path === "/workbench/contract/cleanup/sources") return { status: 200, body: { total: 0, sources: [] } };
     if (path === "/workbench/contract/cleanup/reopen-candidates") return { status: 200, body: { candidates: [] } };
-    if (path === "/workbench/settings") return { status: 200, body: { settings: [], admin: false } };
+    if (path === "/workbench/settings") {
+      const k = t.settings.get(sub + "|" + TAB_KEY);
+      return { status: 200, body: { settings: [{ key: TAB_KEY, type: "enum", value: k ? k.value : null, is_default: !k, version: k ? k.version : 0 }], admin: false } };
+    }
+    if (method === "PUT" && path === "/workbench/settings/" + TAB_KEY) {
+      if (!body || !TABS.includes(body.value)) return err(400, `must be one of ${JSON.stringify(TABS).replace(/,/g, ", ")}`);
+      const cur = t.settings.get(sub + "|" + TAB_KEY);
+      const have = cur ? cur.version : 0;
+      if (body.version !== undefined && body.version !== have) return { status: 409, body: { error: `this setting changed since it was read (it is at version ${have}, not ${body.version})` } };
+      t.settings.set(sub + "|" + TAB_KEY, { value: body.value, version: have + 1 });
+      return { status: 200, body: { key: TAB_KEY, value: body.value, version: have + 1, tag: "only_you" } };
+    }
+    if (method === "GET" && path === "/workbench/contract/podcast-pins") {
+      if (state.failPins) return err(500, "internal");
+      const off = Math.max(0, parseInt(q.get("offset") ?? "0", 10) || 0);
+      const mineAll = [...t.pins.values()].filter((p) => p.owner_sub === sub && openable(p, sub)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return { status: 200, body: { pins: mineAll.slice(off, off + Math.min(Math.max(parseInt(q.get("limit") ?? "200", 10) || 200, 1), 500)).map(pinView), total: mineAll.length } };
+    }
     if (method === "GET" && path === "/workbench/contract/teams") {
       return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: [], formats: [] })) } };
     }
@@ -224,6 +271,9 @@ export function createFake({ now = () => Date.now() } = {}) {
       r.updated_at = iso();
       return { state: r.state };
     }
+    if (name === "fail-pins") { state.failPins = !!arg.on; return { failPins: state.failPins }; }
+    if (name === "unshare-all") { for (const e of t.episodes.values()) e.shared = false; return { ok: true }; }
+    if (name === "stage") { const r = t.requests.get(arg.id); Object.assign(r, arg.set ?? {}); return { ok: true }; }
     if (name === "share") { const e = t.episodes.get(arg.id); e.shared = !!arg.on; return { shared: e.shared }; }
     throw new Error("no such hook " + name);
   }

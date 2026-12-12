@@ -11,6 +11,7 @@
 //   GET  /podcasts/{id}/audio the episode's audio (206 for a byte range); another person's unshared episode is the one 404
 // Nothing here calls a model: the screen asks for a render and the existing local pipeline does the rest.
 import { api, ApiError, isWorkbenchUrl } from "../../lib/api";
+import { readSettings } from "../../lib/settings-read";
 import { readIdeas } from "../ideas/ideas-data";
 import { readRuns } from "../research/runs-data";
 import { readMyDocuments } from "../research-start/start-data";
@@ -24,7 +25,11 @@ export type Episode = { id: string; title: string; shared: boolean; mine: boolea
 export type RequestState = "queued" | "rendering" | "done" | "failed";
 // A failed request's class (rwr-pod-failed): team and sections the person can fix, server they cannot; the step it stopped at (1-3) or null.
 export type Failure = { cls: "team" | "team_gone" | "sections" | "server"; step: 1 | 2 | 3 | null };
-export type RenderRequest = { id: string; teamId: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null };
+// rwr-pod-progress-api: what a request in progress says about itself (all null for a queued, done or failed one); rwr-pod-listen shows them.
+export type Progress = { stage: string | null; step: 1 | 2 | 3 | null; progress: number | null; readyInMin: number | null; kindLine: string | null };
+export type RenderRequest = { id: string; teamId: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null; prog: Progress };
+// rwr-pod-pins-api: one of the caller's own pins (GET /podcast-pins), with its episode's title and length read now
+export type Pin = { id: string; episodeId: string; episodeTitle: string; episodeSeconds: number | null; position: number; note: string; createdAt: string };
 export type Team = { id: string; name: string };
 
 const STATES: RequestState[] = ["queued", "rendering", "done", "failed"];
@@ -49,9 +54,30 @@ export const mapFailure = (state: RequestState, f: any): Failure | null => {
   const step = f?.step === 1 || f?.step === 2 || f?.step === 3 ? f.step : null;
   return { cls, step };
 };
+// The progress words are the server's fixed sentences (logic/pod_progress.ts STAGES / GENERIC_STAGE / kindLine): the step number picks a sentence
+// from the table below, so no text the service wrote can reach the page by way of the stage; a stage with no known step reads "Working on it".
+// The kind line is kept only in the two shapes the server writes ("New episode", "New episode for '<title>'", "Radio '<name>', this week's
+// episode"); anything else is the neutral "New episode". A number outside its range is no number.
+export const STAGE_LINES = ["", "Writing the script - step 1 of 3", "Recording voices - step 2 of 3", "Mixing the audio - step 3 of 3"] as const;
+export const GENERIC_STAGE = "Working on it";
+const KIND_LINE = /^(New episode|New episode for '[^\n]{1,300}'|Radio '[^\n]{1,300}', this week's episode)$/;
+export const mapProgress = (state: RequestState, r: any): Progress => {
+  const inProgress = state === "queued" || state === "rendering";
+  if (!inProgress) return { stage: null, step: null, progress: null, readyInMin: null, kindLine: null };
+  const step = r?.stage_step === 1 || r?.stage_step === 2 || r?.stage_step === 3 ? (r.stage_step as 1 | 2 | 3) : null;
+  const p = typeof r?.progress === "number" && Number.isFinite(r.progress) && r.progress >= 0 && r.progress <= 1 ? r.progress : null;
+  const m = Number.isInteger(r?.ready_in_min) && r.ready_in_min >= 1 ? (r.ready_in_min as number) : null;
+  const named = typeof r?.stage === "string" && r.stage.trim() !== "";
+  return {
+    stage: state === "rendering" && (step !== null || named) ? (step !== null ? STAGE_LINES[step] : GENERIC_STAGE) : null, step: state === "rendering" ? step : null,
+    progress: state === "rendering" && step !== null ? p : null, readyInMin: state === "rendering" && step !== null ? m : null,
+    kindLine: typeof r?.kind_line === "string" ? (KIND_LINE.test(r.kind_line) ? r.kind_line : "New episode") : null,
+  };
+};
 export const mapRequest = (r: any): RenderRequest => {
   const state: RequestState = STATES.includes(r?.state) ? r.state : "queued";
   return {
+    prog: mapProgress(state, r),
     id: str(r?.id), teamId: str(r?.team_id), title: str(r?.title), state, episodeId: typeof r?.episode_id === "string" ? r.episode_id : null, createdAt: str(r?.created_at), updatedAt: str(r?.updated_at),
     error: typeof r?.error === "string" ? r.error : null, failure: mapFailure(state, r?.failure),
   };
@@ -70,15 +96,89 @@ export async function readTeams(): Promise<Team[]> {
   return listOf(data, "teams").map((t: any) => ({ id: str(t?.id), name: str(t?.name) })).filter((t) => t.id);
 }
 
-// ---- the three groups the screen shows (pure, so they are unit-tested)
-export type Tab = "all" | "mine" | "shared";
-export const TABS: { key: Tab; label: string }[] = [{ key: "all", label: "All" }, { key: "mine", label: "Mine" }, { key: "shared", label: "Shared" }];
-
-// Mine = the caller's own (the server marks them); Shared = every shared one, anyone's, the caller's own shared ones too; All = what the server sent.
-export function inTab(e: Episode, tab: Tab): boolean {
-  return tab === "all" ? true : tab === "mine" ? e.mine : e.shared;
+// ---- the pins (rwr-pod-pins-api): the caller's own, newest first; each carries its episode's title and length, so no second call is needed
+export const PINS_LIMIT = 500;
+export const mapPin = (p: any): Pin => ({
+  id: str(p?.id), episodeId: str(p?.episode_id), episodeTitle: str(p?.episode_title),
+  episodeSeconds: typeof p?.episode_seconds === "number" && Number.isFinite(p.episode_seconds) ? p.episode_seconds : null,
+  position: typeof p?.position === "number" && Number.isFinite(p.position) && p.position >= 0 ? p.position : 0, note: str(p?.note), createdAt: str(p?.created_at),
+});
+export async function readPins(): Promise<Pin[]> {
+  const { data } = await api("GET", `/workbench/contract/podcast-pins?limit=${PINS_LIMIT}`);
+  return listOf(data, "pins").map(mapPin).filter((p) => p.id && p.episodeId);
 }
+/** how many of the caller's own pins each episode has (the pin icon and count on a row) */
+export function pinCounts(pins: Pin[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const p of pins) m.set(p.episodeId, (m.get(p.episodeId) ?? 0) + 1);
+  return m;
+}
+
+// ---- the tabs and the one timeline (pure, so they are unit-tested)
+// All / Radios / Episodes / In progress / Failed / Pinned. Mine / Shared is a label on each row, not a tab.
+export const TAB_KEYS = ["all", "radios", "episodes", "progress", "failed", "pinned"] as const;
+export type Tab = (typeof TAB_KEYS)[number];
+export const TABS: { key: Tab; label: string }[] = [
+  { key: "all", label: "All" }, { key: "radios", label: "Radios" }, { key: "episodes", label: "Episodes" },
+  { key: "progress", label: "In progress" }, { key: "failed", label: "Failed" }, { key: "pinned", label: "Pinned" },
+];
+export const isTab = (x: unknown): x is Tab => TAB_KEYS.some((k) => k === x);
+/** the label a row wears: whose it is (the server marks the caller's own) */
+export const ownerLabel = (e: Episode): string => (e.mine ? (e.shared ? "Mine, shared" : "Mine") : "Shared");
 export const matches = (e: Episode, q: string) => !q.trim() || e.title.toLowerCase().includes(q.trim().toLowerCase());
+export const titleMatches = (title: string, q: string) => !q.trim() || title.toLowerCase().includes(q.trim().toLowerCase());
+
+export type Row =
+  | { kind: "episode"; at: string; e: Episode }
+  | { kind: "making"; at: string; r: RenderRequest }
+  | { kind: "failed"; at: string; r: RenderRequest }
+  | { kind: "pin"; at: string; p: Pin };
+export type Item = Row | { kind: "sep"; label: string; day: string };
+const dayOf = (iso: string) => (Number.isFinite(Date.parse(iso)) ? new Date(iso).toISOString().slice(0, 10) : "");
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Thursday · 13 Nov" (UTC, the same day the list dates a row with); "Earlier" for a row with no date */
+export function dayLabel(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "Earlier";
+  const d = new Date(t);
+  return `${DAYS[d.getUTCDay()]} \u00b7 ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+export type Counts = Record<Tab, number>;
+export function tabCounts(episodes: Episode[], requests: RenderRequest[], pins: Pin[]): Counts {
+  const making = beingMade(requests).length, bad = failed(requests).length;
+  return { all: episodes.length + making + bad, radios: 0, episodes: episodes.length, progress: making, failed: bad, pinned: pins.length };
+}
+/** One list, newest first, with a date separator before each new day. The title search narrows every row (a pin by its episode's title). */
+export function timeline(tab: Tab, episodes: Episode[], requests: RenderRequest[], pins: Pin[], q: string): Item[] {
+  const rows: Row[] = [];
+  if (tab === "all" || tab === "episodes") for (const e of episodes) if (matches(e, q)) rows.push({ kind: "episode", at: e.createdAt, e });
+  if (tab === "all" || tab === "progress") for (const r of beingMade(requests)) if (titleMatches(r.title, q)) rows.push({ kind: "making", at: r.createdAt, r });
+  if (tab === "all" || tab === "failed") for (const r of failed(requests)) if (titleMatches(r.title, q)) rows.push({ kind: "failed", at: r.createdAt, r });
+  if (tab === "pinned") for (const p of pins) if (titleMatches(p.episodeTitle, q)) rows.push({ kind: "pin", at: p.createdAt, p });
+  const ts = (x: string) => { const t = Date.parse(x); return Number.isFinite(t) ? t : -Infinity; };
+  rows.sort((a, b) => ts(b.at) - ts(a.at));
+  const out: Item[] = [];
+  let last: string | null = null;
+  for (const r of rows) {
+    const day = dayOf(r.at);
+    if (last === null || day !== last) { out.push({ kind: "sep", label: dayLabel(r.at), day }); last = day; }
+    out.push(r);
+  }
+  return out;
+}
+
+// ---- the chosen tab, kept for the person ON THE SERVER (ui.podcasts_tab, slot 814), nowhere in the browser
+export const TAB_KEY = "ui.podcasts_tab";
+export async function readTab(): Promise<{ tab: Tab | null; version: number }> {
+  const data = (await readSettings()) as { settings?: { key: string; value: unknown; version: number }[] };
+  const row = (Array.isArray(data.settings) ? data.settings : []).find((x) => x?.key === TAB_KEY);
+  return { tab: isTab(row?.value) ? row!.value as Tab : null, version: typeof row?.version === "number" ? row.version : 0 };
+}
+/** the new version; a stale one is a 409 (the caller reads again and tries once more) */
+export async function writeTab(tab: Tab, version: number): Promise<number> {
+  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(TAB_KEY)}`, { value: tab, version });
+  return typeof data?.version === "number" ? data.version : version + 1;
+}
 export const beingMade = (rs: RenderRequest[]) => rs.filter((r) => r.state === "queued" || r.state === "rendering");
 export const failed = (rs: RenderRequest[]) => rs.filter((r) => r.state === "failed");
 

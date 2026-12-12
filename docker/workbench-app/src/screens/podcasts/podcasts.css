@@ -7,7 +7,7 @@
 .podcasts .pc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .podcasts .pc-head h1 { margin: 0; }
 .podcasts .pc-head .meta { flex: 1 1 240px; min-width: 0; }
-.podcasts .pc-make { margin-left: auto; cursor: pointer; }
+.podcasts .pc-make { cursor: pointer; align-self: flex-start; }
 .podcasts ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .podcasts .pc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
 .podcasts .pc-title { font-weight: 500; overflow-wrap: anywhere; flex: 1 1 200px; min-width: 0; }
@@ -34,9 +34,38 @@
 .podcasts .pc-player audio { width: 100%; max-width: 100%; display: block; }
 .podcasts .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
 .podcasts .pill.wait { white-space: normal; }
-@media (max-width: 760px) {
-  .podcasts .pc-make { margin-left: 0; }
-}
+
 /* rwr-pod-failed: a failed row is its title, then the R4 card at full width */
 .podcasts .pc-failed .fcard { flex: 1 1 100%; }
 .podcasts .pc-failed .fcard .fc-fix { cursor: pointer; }
+
+/* rwr-pod-listen: the Listen view. The side panel comes FIRST in the DOM (never below the growing list) and sits to its right on a wide screen. */
+.podcasts .pc-switch { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.podcasts .pc-switch-on, .podcasts .pc-switch-link { padding: 6px 16px; font-weight: 600; font-size: 13px; text-decoration: none; }
+.podcasts .pc-switch-on { background: var(--accent-soft); color: var(--accent-strong); }
+.podcasts .pc-note { overflow-wrap: anywhere; }
+.podcasts .pc-saved { overflow-wrap: anywhere; }
+.podcasts .pc-body { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-start; min-width: 0; }
+.podcasts .pc-side { order: 2; flex: 0 1 300px; min-width: 0; max-width: 100%; padding: 12px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
+.podcasts .pc-side .meta { margin: 0; overflow-wrap: anywhere; }
+.podcasts .pc-main { order: 1; flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.podcasts .pc-cards { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.podcasts .pc-card { flex: 1 1 200px; min-width: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; }
+.podcasts .pc-card p { margin: 0; overflow-wrap: anywhere; }
+.podcasts .pc-timeline { padding: 10px 12px; min-width: 0; box-sizing: border-box; }
+.podcasts .pc-list { gap: 6px; }
+.podcasts .pc-dsep { display: flex; align-items: center; gap: 10px; padding: 8px 2px 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
+.podcasts .pc-dsep::after { content: ""; flex: 1 1 24px; height: 1px; background: var(--line); }
+.podcasts .pc-tile { flex: none; min-width: 52px; padding: 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; text-align: center; box-sizing: border-box; }
+.podcasts .pc-owner { flex: none; font-size: 12px; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; }
+.podcasts .pc-pins { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.podcasts .pc-making, .podcasts .pc-pin { align-items: center; }
+.podcasts .pc-kind { flex: 1 1 100%; overflow-wrap: anywhere; }
+.podcasts .pc-bar-line { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.podcasts .pc-bar { flex: 1 1 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; min-width: 0; }
+.podcasts .pc-bar span { display: block; height: 6px; background: var(--accent); }
+.podcasts .pc-eta { overflow-wrap: anywhere; }
+.podcasts .pc-pinnote { flex: 1 1 100%; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .podcasts .pc-side { order: 0; flex: 1 1 100%; }
+}

@@ -1,6 +1,8 @@
-// Podcasts (rwr-podcasts): the signed-in person's episodes and the shared ones (All / Mine / Shared), what is being made, what
-// failed (with Try again), a player, and "Make an episode" from a run, report, document, idea or topic. "Live now" is the place the
-// live discussions will show: it stays empty until the discussion items land (rwr-disc-ui).
+// Podcasts, Listen (rwr-podcasts, rwr-pod-listen): ONE timeline of everything the signed-in person can hear or is waiting for, newest first, with
+// date separators; tabs All / Radios / Episodes / In progress / Failed / Pinned (the chosen one kept on the server, ui.podcasts_tab); the player
+// and the status cards (Live now, In progress, Failed) sit above it. Mine / Shared is a label on each row. "Make an episode" is the dialog the
+// Studio switch and Open Studio open until Studio has its own screen. "Live now" stays empty until the discussion items land (rwr-disc-ui);
+// the Radios tab is a plain empty state until radios exist.
 //
 // Everything is for ONE known subject: the screen lives under a key made of the last known subject (and the address), so a different
 // person on the page drops the lists, the open player, the open dialog and its draft. An episode's or request's title is shown here
@@ -12,9 +14,13 @@ import { Link } from "../../shell/Link";
 import { MAX_LEN, peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
 import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
+import { ApiError } from "../../lib/api";
+import { forgetSettingsRead } from "../../lib/settings-read";
+import { stateEpoch } from "../../lib/state";
+import { isSamePerson } from "../document-editor/editor-data";
 import {
-  audioUrl, beingMade, failed, fromSearch, inTab, KINDS, lengthText, makeBody, makeEpisode, makeRequested, matches, readEpisodes, readRequests, readSources, readTeams,
-  retryRequest, TABS, TITLE_MAX, when, type Episode, type Kind, type RenderRequest, type Source, type Tab, type Team,
+  audioUrl, beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
+  retryRequest, TABS, tabCounts, timeline, TITLE_MAX, when, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
 import { FailedCard } from "./FailedCard";
 import "./podcasts.css";
@@ -38,7 +44,7 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
   }
   syncKeptSubject(known);
   const search = window.location.search;
-  return <PodcastsScreen key={known + "|" + search} search={search} />;
+  return <PodcastsScreen key={known + "|" + search} search={search} subject={known} />;
 }
 
 // One list: loads on mount and on reload(); a failed RE-read keeps what is on screen (never an empty list).
@@ -56,19 +62,23 @@ function useList<T>(read: () => Promise<T>, cached?: string): [Load<T>, () => vo
   return [s, go];
 }
 
-function PodcastsScreen({ search }: { search: string }) {
+function PodcastsScreen({ search, subject }: { search: string; subject: string }) {
   const [eps, reloadEps] = useList(readEpisodes, "episodes");
   const [reqs, reloadReqs] = useList(readRequests);
-  const [tab, setTab] = useState<Tab>("all");
+  const [pins, reloadPins] = useList(readPins);
+  const [tab, setTab] = useTab(subject);
   const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const q = kept.text;
   const [playing, setPlaying] = useState<string | null>(null);
   const [making, setMaking] = useState(() => fromSearch(search) !== null || makeRequested(search));
   const [note, setNote] = useState<string | null>(null);
   const [retryMsg, setRetryMsg] = useState<{ id: string; text: string } | null>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const episodes = eps.state === "ok" ? eps.data : [];
   const requests = reqs.state === "ok" ? reqs.data : [];
+  const pinList = pins.state === "ok" ? pins.data : [];
   const making_ = beingMade(requests);
   const bad = failed(requests);
   const reloadAll = useCallback(() => { reloadEps(); reloadReqs(); }, [reloadEps, reloadReqs]);
@@ -81,129 +91,247 @@ function PodcastsScreen({ search }: { search: string }) {
     return () => clearInterval(t);
   }, [busyCount, reloadAll]);
 
-  const shown = episodes.filter((e) => inTab(e, tab) && matches(e, q));
-  const count = (t: Tab) => episodes.filter((e) => inTab(e, t)).length;
+  const counts = tabCounts(episodes, requests, pinList);
+  const pinsBy = pinCounts(pinList);
+  const items = timeline(tab, episodes, requests, pinList, q);
   const playingEp = playing ? episodes.find((e) => e.id === playing) ?? null : null;
+  const playingTitle = playingEp?.title ?? pinList.find((p) => p.episodeId === playing)?.episodeTitle ?? null;
 
-  // the card locks its own Retry until this settles; a failed retry says so in the screen's words, under that row only
+  // The card locks its own Retry until this settles; a failed retry says so in the screen's words, under that row only. The write follows an
+  // await, so the click's epoch and subject are captured first and BOTH are checked again just before the write: a different person on the
+  // page (with or without the shell's reset) gets no retry of this person's request.
   async function tryAgain(r: RenderRequest) {
+    const epoch = stateEpoch();
     setRetryMsg(null);
+    if (!(await isSamePerson(subject)) || epoch !== stateEpoch() || !live.current) return;
     const out = await retryRequest(r.id);
+    if (!live.current || epoch !== stateEpoch()) return;
     if (!out.ok) setRetryMsg({ id: r.id, text: out.message });
     reloadReqs();
   }
+
+  const empty = (() => {
+    if (q.trim()) return "No episode has that in its title.";
+    return ({
+      all: "There is nothing to listen to yet. Episodes you make, and the ones shared with you, show here.",
+      radios: "You have no radios yet. Radios are standing series that make a new episode on a schedule; they are set up in Studio once it opens.",
+      episodes: "There are no episodes yet.",
+      progress: "Nothing is being made right now.",
+      failed: "Nothing has failed.",
+      pinned: "Nothing pinned yet. While you listen, press Pin this moment and it will be listed here.",
+    } as Record<Tab, string>)[tab];
+  })();
+  const listFailed = (tab === "all" || tab === "episodes") && eps.state === "failed" ? "eps" : (tab === "all" || tab === "progress" || tab === "failed") && reqs.state === "failed" ? "reqs" : tab === "pinned" && pins.state === "failed" ? "pins" : null;
+  const listLoading = (tab === "all" ? (eps.state === "loading" || reqs.state === "loading") : tab === "episodes" ? eps.state === "loading" : tab === "pinned" ? pins.state === "loading" : tab === "radios" ? false : reqs.state === "loading");
 
   return (
     <div className="screen podcasts" data-testid="podcasts">
       <div className="pc-head">
         <h1>Podcasts</h1>
-        <span className="meta">Your episodes and the ones shared with everyone. Episodes you make start private to you.</span>
-        <button type="button" className="btn pri sm pc-make" data-testid="make-open" aria-expanded={making} aria-controls="pc-make" disabled={making} onClick={() => { setNote(null); setMaking(true); }}>Make an episode</button>
+        <nav className="pc-switch" aria-label="Listen or Studio" data-testid="listen-studio">
+          <span className="pc-switch-on" aria-current="page" data-testid="switch-listen">Listen</span>
+          <Link to="/podcasts?make=1" className="pc-switch-link" data-testid="switch-studio">Studio</Link>
+        </nav>
+        <span className="meta pc-note" data-testid="pc-hint">Radios are standing series that make a new episode on a schedule. Episodes are one-off podcasts you made. Private until you share. Episodes made earlier in Open Notebook stay in the Notebook archive.</span>
+      </div>
+
+      <div role="tablist" aria-label="Filter the timeline" className="pc-tabs" data-testid="tabs">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" role="tab" id={"tab-" + t.key} aria-selected={tab === t.key} aria-controls="pc-panel" data-testid={"tab-" + t.key}
+            className={"pc-tab" + (tab === t.key ? " on" : "")} onClick={() => setTab(t.key)}>
+            {t.label}{(t.key === "pinned" ? pins.state === "ok" : t.key === "all" || t.key === "episodes" ? eps.state === "ok" && reqs.state === "ok" : t.key === "radios" || reqs.state === "ok") ? ` ${counts[t.key]}` : ""}
+          </button>
+        ))}
+      </div>
+      <span className="meta pc-saved" data-testid="tab-saved-note">Your chosen tab is kept in your account, the same on every device.</span>
+      <div className="pc-search">
+        <label htmlFor="pc-q" className="pc-label">Search the titles</label>
+        <div className="kq-row">
+          <input id="pc-q" type="text" data-testid="search" value={q} maxLength={MAX_LEN} autoComplete="off" onChange={(e) => kept.setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); kept.submit(); } }} onBlur={kept.submit} />
+          <KeptClear kept={kept} testid="pc-kept" />
+        </div>
+        <KeptLine kept={kept} testid="pc-kept" />
       </div>
 
       {note && <p className="meta" role="status" data-testid="make-note">{note}</p>}
       {making && (
         <MakeDialog search={search} onClose={() => setMaking(false)}
-          onMade={(title) => { setMaking(false); setNote(`Asked for "${title}". It is listed under Being made until it is ready.`); reloadReqs(); }} />
+          onMade={(title) => { setMaking(false); setNote(`Asked for "${title}". It is listed under In progress until it is ready.`); reloadReqs(); }} />
       )}
 
-      <section className="card pc-live" aria-labelledby="pc-live-h" data-testid="live-now">
-        <h2 id="pc-live-h">Live now</h2>
-        <p className="empty" data-testid="live-empty">No live discussions are running. They will show here once discussions are available.</p>
-      </section>
+      <div className="pc-body">
+        <aside className="card pc-side" aria-labelledby="pc-side-h" data-testid="side-panel">
+          <h2 id="pc-side-h">Studio</h2>
+          <p className="meta">New episodes and radios are made in Studio, where you choose the subject, who speaks and how long.</p>
+          <button type="button" className="btn pri sm pc-make" data-testid="open-studio" aria-expanded={making} aria-controls="pc-make" disabled={making} onClick={() => { setNote(null); setMaking(true); }}>Open Studio</button>
+          <p className="meta">Pick any episode in the list to play it.</p>
+        </aside>
 
-      <section className="card" aria-labelledby="pc-making-h" data-testid="being-made">
-        <h2 id="pc-making-h">Being made{reqs.state === "ok" ? ` (${making_.length})` : ""}</h2>
-        {reqs.state === "loading" && <p className="meta" role="status" data-testid="podcasts-loading">Loading...</p>}
-        {reqs.state === "failed" && <p className="meta" data-testid="reqs-failed">Could not load what is being made. <button type="button" onClick={reloadReqs}>Try again</button></p>}
-        {reqs.state === "ok" && making_.length === 0 && <p className="empty" data-testid="making-empty">Nothing is being made right now.</p>}
-        <ul className="plain">
-          {making_.map((r) => (
-            <li key={r.id} className="pc-row" data-testid="making-row" data-id={r.id}>
-              <span className="pc-title">{r.title}</span>
-              <span className="pill wait">{r.state === "rendering" ? "Rendering" : "Waiting its turn"}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+        <div className="pc-main">
+          {playing && <Player key={playing} title={playingTitle} id={playing} onGone={() => { setPlaying(null); reloadEps(); }} />}
 
-      {bad.length > 0 && (
-        <section className="card" aria-labelledby="pc-failed-h" data-testid="failed">
-          <h2 id="pc-failed-h">Failed ({bad.length})</h2>
-          <ul className="plain">
-            {bad.map((r) => (
-              <li key={r.id} className="pc-row pc-failed" data-testid="failed-row" data-id={r.id}>
-                <span className="pc-title">{r.title}</span>
-                <FailedCard r={r} onRetry={() => tryAgain(r)} />
-                {retryMsg?.id === r.id && <span className="note-err" role="alert" data-testid="retry-msg">{retryMsg.text}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="card" aria-labelledby="pc-eps-h" data-testid="episodes">
-        <h2 id="pc-eps-h">Episodes</h2>
-        <div role="tablist" aria-label="Which episodes" className="pc-tabs">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" role="tab" id={"tab-" + t.key} aria-selected={tab === t.key} aria-controls="pc-panel" data-testid={"tab-" + t.key}
-              className={"pc-tab" + (tab === t.key ? " on" : "")} onClick={() => setTab(t.key)}>
-              {t.label}{eps.state === "ok" ? ` ${count(t.key)}` : ""}
-            </button>
-          ))}
-        </div>
-        <div className="pc-search">
-          <label htmlFor="pc-q" className="pc-label">Search the titles</label>
-          <div className="kq-row">
-            <input id="pc-q" type="text" data-testid="search" value={q} maxLength={MAX_LEN} autoComplete="off" onChange={(e) => kept.setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); kept.submit(); } }} onBlur={kept.submit} />
-            <KeptClear kept={kept} testid="pc-kept" />
+          <div className="pc-cards" data-testid="status-cards">
+            <section className="card pc-card pc-live" aria-labelledby="pc-live-h" data-testid="live-now">
+              <h2 id="pc-live-h">Live now</h2>
+              <p className="empty" data-testid="live-empty">No live discussions are running. They will show here once discussions are available.</p>
+            </section>
+            <section className="card pc-card" aria-labelledby="pc-making-h" data-testid="being-made">
+              <h2 id="pc-making-h">In progress{reqs.state === "ok" ? ` (${making_.length})` : ""}</h2>
+              {reqs.state === "loading" && <p className="meta" role="status" data-testid="podcasts-loading">Loading...</p>}
+              {reqs.state === "failed" && <p className="meta" data-testid="reqs-failed">Could not load what is being made. <button type="button" onClick={reloadReqs}>Try again</button></p>}
+              {reqs.state === "ok" && making_.length === 0 && <p className="empty" data-testid="making-empty">Nothing is being made right now.</p>}
+              {making_.length > 0 && <p className="meta">{making_.length === 1 ? "One episode is" : `${making_.length} episodes are`} being made. <button type="button" data-testid="cards-show-progress" onClick={() => setTab("progress")}>Show them</button></p>}
+            </section>
+            <section className="card pc-card" aria-labelledby="pc-failed-h" data-testid="failed">
+              <h2 id="pc-failed-h">Failed{reqs.state === "ok" ? ` (${bad.length})` : ""}</h2>
+              {reqs.state === "ok" && bad.length === 0 && <p className="empty" data-testid="failed-empty">Nothing has failed.</p>}
+              {bad.length > 0 && <p className="meta">{bad.length === 1 ? "One episode did not finish." : `${bad.length} episodes did not finish.`} <button type="button" data-testid="cards-show-failed" onClick={() => setTab("failed")}>Show them</button></p>}
+            </section>
           </div>
-          <KeptLine kept={kept} testid="pc-kept" />
-        </div>
-        <div id="pc-panel" role="tabpanel" aria-labelledby={"tab-" + tab}>
-          {eps.state === "loading" && <p className="meta" role="status">Loading the episodes...</p>}
-          {eps.state === "failed" && <p className="meta" data-testid="eps-failed">Could not load the episodes. <button type="button" onClick={reloadEps}>Try again</button></p>}
-          {eps.state === "ok" && shown.length === 0 && (
-            <p className="empty" data-testid="eps-empty">
-              {q.trim() ? "No episode has that in its title." : tab === "mine" ? "You have no episodes yet. Make one with Make an episode." : tab === "shared" ? "Nothing is shared yet." : "There are no episodes yet."}
-            </p>
-          )}
-          <ul className="plain">
-            {shown.map((e) => <EpisodeRow key={e.id} e={e} on={e.id === playing} onPlay={() => setPlaying(e.id)} />)}
-          </ul>
-        </div>
-      </section>
 
-      {playing && <Player key={playing} ep={playingEp} id={playing} onGone={() => { setPlaying(null); reloadEps(); }} />}
+          <section className="card pc-timeline" aria-labelledby="pc-eps-h" data-testid="episodes">
+            <h2 id="pc-eps-h" className="sr-only">Timeline</h2>
+            <div id="pc-panel" role="tabpanel" aria-labelledby={"tab-" + tab}>
+              {listLoading && <p className="meta" role="status">Loading...</p>}
+              {listFailed === "eps" && <p className="meta" data-testid="eps-failed">Could not load the episodes. <button type="button" onClick={reloadEps}>Try again</button></p>}
+              {listFailed === "reqs" && <p className="meta" data-testid="reqs-failed-list">Could not load what is being made. <button type="button" onClick={reloadReqs}>Try again</button></p>}
+              {listFailed === "pins" && <p className="meta" data-testid="pins-failed">Could not load your pins. <button type="button" onClick={reloadPins}>Try again</button></p>}
+              {!listLoading && !listFailed && items.length === 0 && <p className="empty" data-testid="eps-empty">{empty}</p>}
+              <ul className="plain pc-list" data-testid="timeline">
+                {items.map((it, i) => {
+                  if (it.kind === "sep") return <li key={"s" + i + it.day} className="pc-dsep" data-testid="day-sep">{it.label}</li>;
+                  if (it.kind === "episode") return <EpisodeRow key={"e" + it.e.id} e={it.e} pins={pinsBy.get(it.e.id) ?? 0} on={it.e.id === playing} onPlay={() => setPlaying(it.e.id)} />;
+                  if (it.kind === "making") return <MakingRow key={"m" + it.r.id} r={it.r} />;
+                  if (it.kind === "failed") {
+                    return (
+                      <li key={"f" + it.r.id} className="pc-row pc-failed" data-testid="failed-row" data-id={it.r.id}>
+                        <span className="pc-title">{it.r.title}</span>
+                        <span className="pill fail">failed</span>
+                        <span className="pc-owner" data-testid="owner-label">Mine</span>
+                        <FailedCard r={it.r} onRetry={() => tryAgain(it.r)} />
+                        {retryMsg?.id === it.r.id && <span className="note-err" role="alert" data-testid="retry-msg">{retryMsg.text}</span>}
+                      </li>
+                    );
+                  }
+                  return <PinRow key={"p" + it.p.id} p={it.p} on={it.p.episodeId === playing} onPlay={() => setPlaying(it.p.episodeId)} />;
+                })}
+              </ul>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   );
 }
 
-function EpisodeRow({ e, on, onPlay }: { e: Episode; on: boolean; onPlay: () => void }) {
+// The chosen tab, kept for the person on the server (ui.podcasts_tab). It shows All until the read answers; a click before that wins over the
+// stored one. Every write follows an await (the version read, the whoami check), so the click's epoch and subject are captured at the click
+// and BOTH are checked again before each write: a different person on the page (with or without the shell's reset) gets none of it.
+function useTab(subject: string): [Tab, (t: Tab) => void] {
+  const [tab, setTabState] = useState<Tab>("all");
+  const touched = useRef(false);
+  const live = useRef(true);
+  const version = useRef<number | null>(null);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    live.current = true;
+    const epoch = stateEpoch();
+    readTab().then((r) => {
+      if (!live.current || epoch !== stateEpoch()) return;
+      version.current = r.version;
+      if (r.tab && !touched.current) setTabState(r.tab);
+    }, () => { /* no stored tab: All */ });
+    return () => { live.current = false; };
+  }, []);
+  const set = useCallback((t: Tab) => {
+    touched.current = true;
+    setTabState(t);
+    const epoch = stateEpoch();
+    const same = async () => live.current && epoch === stateEpoch() && (await isSamePerson(subject)) && live.current && epoch === stateEpoch();
+    chain.current = chain.current.then(async () => {
+      try {
+        if (!(await same())) return;
+        if (version.current === null) { forgetSettingsRead(); const r = await readTab(); if (!(await same())) return; version.current = r.version; }
+        try { version.current = await writeTab(t, version.current); }
+        catch (e) {
+          if (!(e instanceof ApiError && e.status === 409)) return;
+          forgetSettingsRead();
+          const r = await readTab(); // someone else wrote first: read the version again, once, and write once more
+          if (!(await same())) return;
+          version.current = await writeTab(t, r.version);
+        }
+      } catch { /* the tab is only a convenience: the next open shows the last one that was kept */ }
+    });
+  }, [subject]);
+  return [tab, set];
+}
+
+function Owner({ label }: { label: string }) {
+  return <span className="pc-owner" data-testid="owner-label">{label}</span>;
+}
+function PinIcon() {
+  return <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 17v5" /><path d="M9 3h6l-1 7 3 3H7l3-3z" /></svg>;
+}
+
+function EpisodeRow({ e, pins, on, onPlay }: { e: Episode; pins: number; on: boolean; onPlay: () => void }) {
   const len = lengthText(e.seconds);
   return (
     <li className="pc-row" data-testid="episode" data-id={e.id}>
+      <span className="pc-tile" aria-hidden="true">{len || "audio"}</span>
       <span className="pc-title">{e.title}</span>
+      <Owner label={ownerLabel(e)} />
       <span className="meta">
-        {e.mine ? "Yours" : "Shared with everyone"}
-        {e.mine && (e.shared ? " · shared" : " · private to you")}
+        {e.mine && !e.shared ? "private to you" : "shared with everyone"}
         {len ? ` · ${len}` : ""}{when(e.createdAt) ? ` · ${when(e.createdAt)}` : ""}
       </span>
+      {pins > 0 && <span className="pill pc-pins" data-testid="pin-count" title={`${pins} pinned`}><PinIcon />{pins}<span className="sr-only"> pinned</span></span>}
       <button type="button" className="btn sm" data-testid="play" aria-pressed={on} onClick={onPlay}>{on ? "Playing" : "Play"}</button>
+    </li>
+  );
+}
+
+// An episode in progress: what it is for, the step, a bar and "ready in about N min" - every word is from the server's fixed sentences (never a service's text)
+function MakingRow({ r }: { r: RenderRequest }) {
+  const p = r.prog;
+  const pct = p.progress === null ? null : Math.round(p.progress * 100);
+  return (
+    <li className="pc-row pc-making" data-testid="making-row" data-id={r.id}>
+      <span className="pc-title">{r.title}</span>
+      <Owner label="Mine" />
+      <span className="pill wait" data-testid="making-stage">{r.state === "queued" ? "Waiting its turn" : p.stage ?? "Rendering"}</span>
+      {p.kindLine && <span className="meta pc-kind" data-testid="making-kind">{p.kindLine}</span>}
+      {pct !== null && (
+        <div className="pc-bar-line">
+          <div role="progressbar" aria-label="Progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="pc-bar" data-testid="making-bar"><span style={{ width: pct + "%" }} /></div>
+          <span className="meta pc-eta" data-testid="making-eta">{p.readyInMin !== null ? `Ready in about ${p.readyInMin} min` : "No estimate yet"}</span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function PinRow({ p, on, onPlay }: { p: Pin; on: boolean; onPlay: () => void }) {
+  const at = lengthText(p.position);
+  return (
+    <li className="pc-row pc-pin" data-testid="pin-row" data-id={p.id}>
+      <button type="button" className="btn xs pri" data-testid="pin-play" aria-pressed={on} onClick={onPlay}>{on ? "Playing" : `Play ${at}`}</button>
+      <span className="pc-title">{p.episodeTitle || "An episode"} <span className="pill">{at}</span></span>
+      {p.note && <span className="meta pc-pinnote" data-testid="pin-note">Your note: {p.note}</span>}
+      <span className="meta">Play opens this episode.</span>
     </li>
   );
 }
 
 // The player: the browser's own audio element on the audio route, so seeking is byte ranges. When the server will not give the
 // audio (the one 404: missing, not shared with you, or the file is gone) the player says so and goes away: it never says why.
-function Player({ ep, id, onGone }: { ep: Episode | null; id: string; onGone: () => void }) {
+function Player({ title, id, onGone }: { title: string | null; id: string; onGone: () => void }) {
   const [err, setErr] = useState(false);
   const url = audioUrl(id);
   return (
     <section className="card pc-player" aria-labelledby="pc-player-h" data-testid="player">
       <h2 id="pc-player-h">Now playing</h2>
-      {ep && <p className="pc-title" data-testid="player-title">{ep.title}</p>}
+      {title && <p className="pc-title" data-testid="player-title">{title}</p>}
       {url && !err
         ? <audio controls preload="metadata" src={url} data-testid="audio" onError={() => setErr(true)} />
         : (

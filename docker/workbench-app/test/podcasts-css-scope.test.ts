@@ -28,12 +28,14 @@ describe("voices.css is scoped to the Podcasts screen", () => {
   it("the shipped stylesheet has no way out of .podcasts", () => expect(violations(css)).toEqual([]));
   it("every inner flex row wraps and the player never outgrows its card (no sideways scroll inside main at 400 px)", () => {
     const rules = strip(css).split("}");
-    for (const sel of [".podcasts .pc-head", ".podcasts .pc-row", ".podcasts .pc-tabs", ".podcasts .pc-foot", ".podcasts .pc-teamlist"]) {
+    for (const sel of [".podcasts .pc-head", ".podcasts .pc-row", ".podcasts .pc-tabs", ".podcasts .pc-foot", ".podcasts .pc-teamlist", ".podcasts .pc-switch", ".podcasts .pc-body", ".podcasts .pc-cards", ".podcasts .pc-bar-line"]) {
       const rule = rules.find((r) => r.trim().startsWith(sel + " {")) ?? "";
       expect(rule, sel).toMatch(/flex-wrap:\s*wrap/);
     }
     expect(css).toMatch(/\.podcasts \.pc-player audio \{[^}]*max-width: 100%/);
     expect(css).toMatch(/\.podcasts \.pc-title \{[^}]*overflow-wrap: anywhere/);
+    // rwr-pod-listen: the side panel, the main column and the cards can shrink to the screen (min-width: 0), and the bar is as wide as its row at most
+    for (const sel of [".podcasts .pc-side", ".podcasts .pc-main", ".podcasts .pc-card", ".podcasts .pc-timeline", ".podcasts .pc-bar"]) expect(css, sel).toMatch(new RegExp(sel.replace(/\./g, "\.") + " \{[^}]*min-width: 0"));
   });
   describe("mutants: each of these added to the stylesheet is caught", () => {
     const base = ".podcasts .ok { color: red; }\n";

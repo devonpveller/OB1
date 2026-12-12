@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Podcasts, POLL_MS } from "../src/screens/podcasts/Podcasts";
-import { audioUrl, fromSearch, makeBody, mapRequest, makeEpisode, retryRequest, readEpisodes, readRequests, inTab, matches, beingMade, failed as failedOf, lengthText, type Episode } from "../src/screens/podcasts/podcasts-data";
+import { audioUrl, fromSearch, makeBody, mapRequest, makeEpisode, retryRequest, readEpisodes, readRequests, matches, beingMade, failed as failedOf, lengthText, tabCounts, timeline, dayLabel, type Episode, type Tab } from "../src/screens/podcasts/podcasts-data";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -62,29 +62,56 @@ const open = async (subject = "u-alice") => {
   return r;
 };
 const titles = () => screen.queryAllByTestId("episode").map((r) => r.querySelector(".pc-title")!.textContent);
-const tab = async (k: "all" | "mine" | "shared") => { fireEvent.click(screen.getByTestId("tab-" + k)); await waitFor(() => expect(screen.getByTestId("tab-" + k).getAttribute("aria-selected")).toBe("true")); };
+const tab = async (k: Tab) => { fireEvent.click(screen.getByTestId("tab-" + k)); await waitFor(() => expect(screen.getByTestId("tab-" + k).getAttribute("aria-selected")).toBe("true")); };
 const writes = () => requestLog().filter((r) => r.method !== "GET").map((r) => r.method + " " + r.url.replace("/workbench/contract/podcasts", ""));
 const page = () => document.body.innerHTML;
-const retryBtn = () => within(screen.getByTestId("failed")).getByRole("button", { name: "Retry" });
+const retryBtn = () => within(screen.getAllByTestId("failed-row")[0]).getByRole("button", { name: "Retry" });
 // a control that offers to share something (the Shared tab is a filter, not an offer)
 const shareControls = () => [...document.querySelectorAll("button, a, input")].filter((b) => b.getAttribute("role") !== "tab" && /share/i.test((b.textContent ?? "") + (b.getAttribute("aria-label") ?? ""))).map((b) => b.textContent);
 
-describe("the tabs", () => {
-  it("Mine lists only the caller's episodes; Shared lists every shared one, anyone's; All lists what the server sent; none lists another person's unshared one", async () => {
+describe("the tabs and the timeline", () => {
+  it("the six tabs, in the canvas's order, with a count each; Mine and Shared are labels on the rows, not tabs", async () => {
     await open();
-    await tab("mine");
-    expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`].sort());
-    await tab("shared");
-    expect(titles().sort()).toEqual([`${MARK_A} shared two`, `${MARK_B} shared`].sort());
-    await tab("all");
+    expect([...screen.getByTestId("tabs").querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(["All 6", "Radios 0", "Episodes 3", "In progress 2", "Failed 1", "Pinned 0"]);
+    expect(screen.queryByTestId("tab-mine")).toBeNull();
+    expect(screen.queryByTestId("tab-shared")).toBeNull();
+  });
+  it("All is one list of what can be heard and what is waited for; Episodes only episodes; In progress and Failed their own; none lists another person's unshared episode", async () => {
+    await open();
+    const all = () => [...screen.getByTestId("timeline").querySelectorAll("[data-testid=episode], [data-testid=making-row], [data-testid=failed-row]")].map((r) => r.querySelector(".pc-title")!.textContent);
+    expect(all().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`, `${MARK_B} shared`, `${MARK_A} waiting`, `${MARK_A} rendering`, `${MARK_A} broke`].sort());
+    await tab("episodes");
     expect(titles().sort()).toEqual([`${MARK_A} private one`, `${MARK_A} shared two`, `${MARK_B} shared`].sort());
+    expect(screen.queryAllByTestId("making-row")).toHaveLength(0);
+    await tab("progress");
+    expect(screen.getAllByTestId("making-row").map((r) => r.querySelector(".pc-title")!.textContent).sort()).toEqual([`${MARK_A} rendering`, `${MARK_A} waiting`].sort());
+    expect(titles()).toEqual([]);
+    await tab("failed");
+    expect(screen.getAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).toEqual([`${MARK_A} broke`]);
     expect(page()).not.toContain(`${MARK_B} private`); // bob's unshared one: in no tab, no count, no search
+    expect(page()).not.toContain(`${MARK_B} broke`);
+  });
+  it("one vertical timeline, newest first, with a date separator before each new day", async () => {
+    fake = createFake({ now: () => Date.parse("2026-11-01T00:00:00Z") });
+    const A1 = fake.people.alice.sub;
+    const day = (n: number) => new Date(Date.parse("2026-11-13T09:00:00Z") - n * 86400_000).toISOString();
+    fake.seed.episode(A1, { title: "Old one", created_at: day(2) });
+    fake.seed.episode(A1, { title: "Newer one", created_at: day(0) });
+    fake.seed.request(A1, { title: "Waiting thing", state: "queued", created_at: day(0), team_id: "t" });
+    fake.seed.episode(A1, { title: "Middle one", created_at: day(1) });
+    stub();
+    await open();
+    const lis = [...screen.getByTestId("timeline").children].map((li) => li.getAttribute("data-testid") === "day-sep" ? "SEP " + li.textContent : li.querySelector(".pc-title")!.textContent);
+    expect(lis[0]).toBe("SEP Friday \u00b7 13 Nov");
+    expect(lis.indexOf("Newer one")).toBeLessThan(lis.indexOf("SEP Thursday \u00b7 12 Nov"));
+    expect(lis.indexOf("Waiting thing")).toBeLessThan(lis.indexOf("SEP Thursday \u00b7 12 Nov"));
+    expect(lis.filter((x) => x.startsWith("SEP "))).toEqual(["SEP Friday \u00b7 13 Nov", "SEP Thursday \u00b7 12 Nov", "SEP Wednesday \u00b7 11 Nov"]);
+    expect(lis.indexOf("Middle one")).toBeLessThan(lis.indexOf("Old one"));
+    expect(dayLabel("")).toBe("Earlier");
   });
   it("the tab counts and the search count only what the server sent the caller", async () => {
     await open();
-    expect(screen.getByTestId("tab-all").textContent).toBe("All 3");
-    expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2");
-    expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2");
+    expect(screen.getByTestId("tab-all").textContent).toBe("All 6");
     fireEvent.change(screen.getByTestId("search"), { target: { value: "private" } });
     expect(titles()).toEqual([`${MARK_A} private one`]); // bob's "private" episode is not in the list to be found
     fireEvent.change(screen.getByTestId("search"), { target: { value: MARK_B } });
@@ -92,20 +119,36 @@ describe("the tabs", () => {
     fireEvent.change(screen.getByTestId("search"), { target: { value: "nothing like this" } });
     expect(screen.getByTestId("eps-empty").textContent).toMatch(/No episode has that/);
   });
-  it("a row says whose it is and whether it is private, without naming anyone", async () => {
+  it("a row says whose it is as a label (Mine, Mine shared, Shared) and whether it is private, without naming anyone", async () => {
     await open();
     const rows = screen.getAllByTestId("episode");
-    const mineRow = rows.find((r) => r.textContent!.includes("private one"))!;
-    expect(mineRow.textContent).toMatch(/Yours · private to you · 1:05/);
-    expect(rows.find((r) => r.textContent!.includes(MARK_B))!.textContent).toMatch(/Shared with everyone/);
+    const row = (t: string) => rows.find((r) => r.textContent!.includes(t))!;
+    expect(row("private one").querySelector("[data-testid=owner-label]")!.textContent).toBe("Mine");
+    expect(row("private one").textContent).toMatch(/private to you · 1:05/);
+    expect(row("shared two").querySelector("[data-testid=owner-label]")!.textContent).toBe("Mine, shared");
+    expect(row(MARK_B).querySelector("[data-testid=owner-label]")!.textContent).toBe("Shared");
+    expect(row(MARK_B).textContent).toMatch(/shared with everyone/);
     expect(page()).not.toMatch(/Bob|u-bob/);
   });
-  it("pure rules: inTab / matches / lengthText", () => {
-    const e = (o: Partial<Episode>): Episode => ({ id: "x", title: "T", shared: false, mine: false, seconds: null, format: "mp3", createdAt: "", ...o });
-    expect(inTab(e({ mine: true }), "mine")).toBe(true);
-    expect(inTab(e({ mine: false, shared: true }), "mine")).toBe(false);
-    expect(inTab(e({ mine: false, shared: false }), "shared")).toBe(false);
-    expect(inTab(e({ mine: true, shared: true }), "shared")).toBe(true);
+  it("Radios is a plain empty state (no radio exists yet), and the Studio switch and Open Studio are the only way to make anything", async () => {
+    await open();
+    await tab("radios");
+    expect(screen.getByTestId("eps-empty").textContent).toMatch(/no radios yet/i);
+    expect(screen.queryAllByTestId("episode")).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /pause|resume|steer|edit/i })).toHaveLength(0);
+    expect(screen.getByTestId("switch-studio").getAttribute("href")).toBe("/podcasts?make=1");
+    expect(screen.getByTestId("switch-listen").getAttribute("aria-current")).toBe("page");
+    expect(screen.getByTestId("open-studio").textContent).toBe("Open Studio");
+  });
+  it("the Notebook-archive hint is in the header", async () => {
+    await open();
+    expect(screen.getByTestId("pc-hint").textContent).toMatch(/Notebook archive/);
+  });
+  it("pure rules: tabCounts / timeline / matches / lengthText", () => {
+    const e = (o: Partial<Episode>): Episode => ({ id: "x", title: "T", shared: false, mine: false, seconds: null, format: "mp3", createdAt: "2026-11-13T00:00:00Z", ...o });
+    expect(tabCounts([e({})], [mapRequest({ id: "1", state: "queued" }), mapRequest({ id: "2", state: "failed" })], [])).toEqual({ all: 3, radios: 0, episodes: 1, progress: 1, failed: 1, pinned: 0 });
+    expect(timeline("radios", [e({})], [], [], "")).toEqual([]);
+    expect(timeline("pinned", [e({})], [], [], "")).toEqual([]);
     expect(matches(e({ title: "Hello World" }), " world ")).toBe(true);
     expect(lengthText(65)).toBe("1:05");
     expect(lengthText(null)).toBe("");
@@ -121,7 +164,7 @@ describe("live now, being made, failed", () => {
     await open();
     const rows = screen.getAllByTestId("making-row");
     expect(rows.map((r) => r.querySelector(".pc-title")!.textContent).sort()).toEqual([`${MARK_A} rendering`, `${MARK_A} waiting`].sort());
-    expect(within(screen.getByTestId("being-made")).getByRole("heading").textContent).toBe("Being made (2)");
+    expect(within(screen.getByTestId("being-made")).getByRole("heading").textContent).toBe("In progress (2)");
     expect(page()).not.toContain(`${MARK_B} broke`);
     expect(beingMade([mapRequest({ id: "1", state: "done" })])).toEqual([]);
     expect(failedOf([mapRequest({ id: "1", state: "failed" })])).toHaveLength(1);
@@ -172,7 +215,7 @@ describe("Try again", () => {
     const btn = retryBtn();
     fireEvent.click(btn);
     fireEvent.click(btn); // a second tap while the first is in flight
-    await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("failed-row")).toHaveLength(0));
     expect(writes()).toEqual([`POST /requests/${ids.reqF}/retry`]);
     expect(fake.t.requests.get(ids.reqF).state).toBe("queued");
     expect(fake.state.handedOff.filter((x) => x === ids.reqF)).toHaveLength(1);
@@ -182,7 +225,7 @@ describe("Try again", () => {
     await open();
     fake.t.requests.get(ids.reqF).state = "queued"; // another tab got there first
     fireEvent.click(retryBtn());
-    await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("failed-row")).toHaveLength(0));
     expect(page()).not.toMatch(/only a failed request/);
   });
   it("a refusal for another person's request looks the same as for one that does not exist", async () => {
@@ -255,7 +298,7 @@ describe("the player", () => {
 });
 
 describe("Make an episode", () => {
-  const openDialog = async () => { await open(); fireEvent.click(screen.getByTestId("make-open")); await screen.findByTestId("make-dialog"); await waitFor(() => expect(screen.queryAllByTestId("make-team").length).toBeGreaterThan(0)); };
+  const openDialog = async () => { await open(); fireEvent.click(screen.getByTestId("open-studio")); await screen.findByTestId("make-dialog"); await waitFor(() => expect(screen.queryAllByTestId("make-team").length).toBeGreaterThan(0)); };
   const lastRequest = () => [...fake.t.requests.values()].at(-1)!;
 
   it("from a run: a render request of kind run, queued, for the caller's team; the episode it makes is private and nothing offers to share it", async () => {
@@ -324,7 +367,7 @@ describe("Make an episode", () => {
     cleanup();
     window.history.pushState({}, "", "/podcasts");
     await open();
-    fireEvent.click(screen.getByTestId("make-open"));
+    fireEvent.click(screen.getByTestId("open-studio"));
     await screen.findByTestId("make-dialog");
     expect(screen.queryByLabelText("A report")).toBeNull(); // no address, no report choice
   });
@@ -352,7 +395,7 @@ describe("Make an episode", () => {
     expect(await makeEpisode(makeBody("a1000000-0000-4000-8000-0000000000ff", "x", "run", ids.runA))).toMatchObject({ ok: false, kind: "gone" });
     expect(await makeEpisode({ team_id: ids.teamA, title: "x", from: { kind: "discussion" as never, id: "d1" } })).toMatchObject({ ok: false, kind: "unavailable" });
     await open();
-    fireEvent.click(screen.getByTestId("make-open"));
+    fireEvent.click(screen.getByTestId("open-studio"));
     await screen.findByTestId("make-dialog");
     expect(screen.queryByLabelText(/discussion/i)).toBeNull();
   });
@@ -374,7 +417,7 @@ describe("Make an episode", () => {
   it("with no team it says to set one up in Cast and voices, and cannot ask", async () => {
     for (const k of [...fake.t.teams.keys()]) if (fake.t.teams.get(k).owner_sub === A()) fake.t.teams.delete(k);
     await open();
-    fireEvent.click(screen.getByTestId("make-open"));
+    fireEvent.click(screen.getByTestId("open-studio"));
     await screen.findByTestId("make-no-team");
     expect(screen.getByTestId("make-no-team").querySelector("a")!.getAttribute("href")).toBe("/cast");
     expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true);
@@ -416,8 +459,7 @@ describe("two identities, and a switch of person", () => {
     expect(page()).not.toContain(`${MARK_A} private one`);
     expect(page()).not.toContain(`${MARK_A} waiting`);
     expect(page()).not.toContain(`${MARK_A} broke`);
-    expect(screen.getByTestId("tab-mine").textContent).toBe("Mine 2");
-    expect(screen.getByTestId("tab-shared").textContent).toBe("Shared 2");
+    expect([...screen.getByTestId("timeline").querySelectorAll("[data-testid=episode]")].map((r) => r.querySelector("[data-testid=owner-label]")!.textContent).sort()).toEqual(["Mine", "Mine, shared", "Shared"]);
     expect(screen.getAllByTestId("failed-row").map((r) => r.querySelector(".pc-title")!.textContent)).toEqual([`${MARK_B} broke`]);
   });
   it("the shared row of someone else's carries no team id and the screen shows none", async () => {
@@ -432,13 +474,13 @@ describe("two identities, and a switch of person", () => {
     await waitFor(() => expect(titles().length).toBe(3));
     fireEvent.click(screen.getAllByTestId("play")[0]);
     await screen.findByTestId("audio");
-    fireEvent.click(screen.getByTestId("make-open"));
+    fireEvent.click(screen.getByTestId("open-studio"));
     await screen.findByTestId("make-dialog");
     fireEvent.change(screen.getByTestId("make-title"), { target: { value: `${MARK_A} my draft title` } });
     fireEvent.change(screen.getByTestId("search"), { target: { value: MARK_A } });
     who = "bob";
     r.rerender(<Podcasts subject="u-bob" whoAnswered />);
-    await waitFor(() => expect(screen.getByTestId("tab-all").textContent).toBe("All 3"));
+    await waitFor(() => expect(screen.getByTestId("tab-all").textContent).toBe("All 4"));
     expect(screen.queryByTestId("make-dialog")).toBeNull();
     expect(screen.queryByTestId("player")).toBeNull();
     expect((screen.getByTestId("search") as HTMLInputElement).value).toBe("");
@@ -460,7 +502,7 @@ describe("what it asks for and keeps", () => {
   it("every request is a same-origin /workbench/contract read, except the two writes; no model, no sharing, no other person", async () => {
     await open();
     fireEvent.click(retryBtn());
-    await waitFor(() => expect(screen.queryByTestId("failed")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("failed-row")).toHaveLength(0));
     const log = requestLog();
     expect(log.every((r) => r.url.startsWith("/workbench/"))).toBe(true);
     expect(log.some((r) => /llm|\/v1\/|chat\/completions|embedding|litellm|llama/i.test(r.url))).toBe(false);
@@ -473,7 +515,7 @@ describe("what it asks for and keeps", () => {
     render(<App />);
     await waitFor(() => expect(screen.queryAllByTestId("episode").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByTestId("play")[0]);
-    fireEvent.click(screen.getByTestId("make-open"));
+    fireEvent.click(screen.getByTestId("open-studio"));
     fireEvent.change(await screen.findByTestId("make-title"), { target: { value: `${MARK_A} typed` } });
     fireEvent.change(screen.getByTestId("search"), { target: { value: `${MARK_A} searched` } });
     fireEvent.change(screen.getByTestId("make-filter"), { target: { value: `${MARK_A} filtered` } });

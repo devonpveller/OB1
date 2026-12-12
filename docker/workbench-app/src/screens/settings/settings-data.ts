@@ -72,7 +72,8 @@ const groupOf = (s: Setting) =>
 // Keys the app keeps for itself (the locked / last document, Recently viewed): identifiers it writes as you work, not
 // preferences, so the frame does not offer them as a form.
 // The kept search queries (rwr-r3-memory, type kept_query) are app state too: typed text the boxes keep for the person, never a preference.
-export const isAppState = (s: Setting) => s.type === "ref_list" || s.type === "kept_query" || s.validation?.ref === "doc_path";
+// The chosen Podcasts tab (rwr-pod-listen, ui.podcasts_tab) is the list's own choice, kept the same way: the Podcasts screen draws it, Settings does not.
+export const isAppState = (s: Setting) => s.type === "ref_list" || s.type === "kept_query" || s.validation?.ref === "doc_path" || s.key === "ui.podcasts_tab";
 
 // A hidden-suggestions list is app state (its own control below), so the generic form does not draw it.
 export const HIDDEN_SUGGESTIONS = "library.hidden_suggestions";

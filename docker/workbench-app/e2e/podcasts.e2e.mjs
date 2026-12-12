@@ -1,4 +1,4 @@
-// Headless-Chromium e2e for the Podcasts screen (rwr-podcasts), driven over CDP. Run by run-podcasts-e2e.ps1 inside an --internal
+// Headless-Chromium e2e for the Podcasts screen (rwr-podcasts, rwr-pod-listen: the Listen view), driven over CDP. Run by run-podcasts-e2e.ps1 inside an --internal
 // lab network with the stub in podcasts.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
 import { readFileSync } from "node:fs";
@@ -80,18 +80,30 @@ await scheme("light"); await setMode("alice"); await go("/podcasts"); await sett
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Podcasts" && (await ev(`document.title`)) === "Podcasts - Research workbench", "the screen opens with its heading and a title that names no episode");
 const allT = (await titles()).sort();
 ok(allT.length === 4 && allT.every((n) => /^ALPHA|^BRAVO shared$/.test(n)) && !allT.includes("BRAVO private"), `All lists alice's three and bob's one shared: ${JSON.stringify(allT).slice(0, 200)}`);
-await tab("mine");
-ok((await titles()).every((n) => /^ALPHA/.test(n)) && (await titles()).length === 3, "Mine lists only alice's own three");
-await tab("shared");
-ok(JSON.stringify((await titles()).sort()) === JSON.stringify(["ALPHA shared two", "BRAVO shared"]), "Shared lists the shared ones, anyone's: alice's own and bob's");
+const tabsTxt = await read("[data-testid=tabs] [role=tab]");
+ok(JSON.stringify(tabsTxt) === JSON.stringify(["All 10", "Radios 0", "Episodes 4", "In progress 2", "Failed 4", "Pinned 3"]), `the six tabs in order with a count each: ${JSON.stringify(tabsTxt)}`);
+const lbls = await read("[data-testid=episode] [data-testid=owner-label]");
+ok(JSON.stringify(lbls.slice().sort()) === JSON.stringify(["Mine", "Mine", "Mine, shared", "Shared"]), `Mine / Shared is a label on each row: ${JSON.stringify(lbls)}`);
+await tab("episodes");
+ok((await titles()).length === 4 && (await read("[data-testid=making-row]")).length === 0, "Episodes lists only episodes");
+await tab("radios");
+ok(/no radios yet/i.test(await ev(`document.querySelector('[data-testid=eps-empty]')?.textContent||''`)) && (await titles()).length === 0, "Radios is a plain empty state");
+await tab("progress");
+ok(JSON.stringify((await read("[data-testid=making-row] .pc-title")).sort()) === JSON.stringify(["ALPHA recording", "ALPHA waiting"]), "In progress lists alice's two requests being made");
+const rec = JSON.parse(await ev(`(()=>{const r=[...document.querySelectorAll('[data-testid=making-row]')].find(r=>r.textContent.includes('ALPHA recording'));return JSON.stringify({stage:r.querySelector('[data-testid=making-stage]')?.textContent,pct:r.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow'),eta:r.querySelector('[data-testid=making-eta]')?.textContent,kind:r.querySelector('[data-testid=making-kind]')?.textContent})})()`));
+ok(rec.stage === "Recording voices - step 2 of 3" && rec.pct === "50" && rec.eta === "Ready in about 7 min" && rec.kind === "New episode for 'ALPHA plan'", `an in-progress row shows stage, bar and 'ready in about N min' from the API: ${JSON.stringify(rec)}`);
+await tab("pinned");
+ok((await read("[data-testid=pin-row] [data-testid=pin-play]")).length === 3 && /ALPHA-PIN-NOTE/.test(await ev(`document.body.innerText`)) && !/BRAVO-PIN-NOTE/.test(await ev(`document.documentElement.outerHTML`)), "Pinned lists alice's own three pins with her note, and none of bob's");
 await tab("all");
+ok((await ev(`[...document.querySelectorAll('[data-testid=episode]')].find(r=>r.textContent.includes('ALPHA private one')).querySelector('[data-testid=pin-count]')?.textContent.trim()`)).startsWith("2"), "an episode with two pins wears the pin icon and a count of 2");
+ok(!(await ev(`!![...document.querySelectorAll('[data-testid=episode]')].find(r=>r.textContent.includes('ALPHA shared two')).querySelector('[data-testid=pin-count]')`)), "bob's pin on alice's shared episode is no pin count for alice");
 ok(!/BRAVO private|BRAVO broke|BRAVO Bob|u-bob/.test(await ev(`document.documentElement.outerHTML`)), "bob's unshared episode, his failed request and his team are nowhere in the page (any tab, count or search)");
 await setText("[data-testid=search]", "private");
 await sleep(150);
 ok(JSON.stringify(await titles()) === JSON.stringify(["ALPHA private one"]), "searching 'private' finds alice's, never bob's unshared episode");
 await setText("[data-testid=search]", "");
 ok((await ev(`document.querySelector('[data-testid=live-empty]')?.textContent`)).startsWith("No live discussions"), "Live now is present and empty");
-ok(JSON.stringify(await read("[data-testid=making-row] .pc-title")) === JSON.stringify(["ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA gone broke", "ALPHA sections broke", "ALPHA team broke"]), "Being made and Failed hold alice's own request each");
+ok(JSON.stringify((await read("[data-testid=making-row] .pc-title")).sort()) === JSON.stringify(["ALPHA recording", "ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA gone broke", "ALPHA sections broke", "ALPHA team broke"]), "In progress and Failed hold alice's own requests");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
@@ -123,14 +135,37 @@ await go("/podcasts"); await settle();
 // the screenshot of the Failed section (light and dark) for the artboard comparison
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) {
-  const clip = JSON.parse(await ev(`(()=>{const e=document.querySelector('[data-testid=failed]');e.scrollIntoView({block:'start'});const b=e.getBoundingClientRect();return JSON.stringify({x:Math.max(0,b.x-8),y:Math.max(0,b.y-8),width:b.width+16,height:Math.min(b.height+16,1400),scale:1})})()`));
-  for (const sch of ["light", "dark"]) {
-    await scheme(sch); await sleep(250);
-    const shot = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
-    (await import("node:fs")).writeFileSync(`${SHOTS}/podcasts-failed-${sch}.png`, Buffer.from(shot.result.data, "base64"));
+  const clipOf = async (sel) => JSON.parse(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:'start'});const b=e.getBoundingClientRect();return JSON.stringify({x:Math.max(0,b.x-8),y:Math.max(0,b.y-8),width:b.width+16,height:Math.min(b.height+16,1400),scale:1})})()`));
+  const fsw = await import("node:fs");
+  for (const [state, tabKey] of [["listen-default", "all"], ["failed-episodes", "failed"]]) {
+    await tab(tabKey); await sleep(300);
+    const clip = await clipOf("[data-testid=podcasts]");
+    for (const sch of ["light", "dark"]) {
+      await scheme(sch); await sleep(250);
+      const shot = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
+      fsw.writeFileSync(`${SHOTS}/podcasts-${state}-${sch}.png`, Buffer.from(shot.result.data, "base64"));
+    }
   }
-  await scheme("light");
+  await scheme("light"); await tab("all");
 }
+
+// ---- 1c. the chosen tab is kept on the server: it survives a reload and a second browser (nothing in the browser holds it)
+await tab("failed");
+await sleep(700);
+const kept1 = (await stub("/__state")).settings;
+ok(Object.keys(kept1).join() === "u-alice|ui.podcasts_tab" && kept1["u-alice|ui.podcasts_tab"].value === "failed" && kept1["u-alice|ui.podcasts_tab"].version >= 1, `choosing Failed wrote ui.podcasts_tab to the account, for alice only: ${JSON.stringify(kept1)}`);
+await go("/podcasts"); await settle();
+ok(await waitFor(`document.querySelector('[data-testid=tab-failed]')?.getAttribute('aria-selected')==='true'`), "after a reload the Failed tab is open");
+await send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }); await send("Network.clearBrowserCookies");
+const second = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT" })).json(); // a second browser tab with no shared page state
+await go("/podcasts"); await settle();
+ok(await waitFor(`document.querySelector('[data-testid=tab-failed]')?.getAttribute('aria-selected')==='true'`), "with the browser's own storage cleared, the Failed tab is still the one open (kept on the server, not in the browser)");
+await fetch(`http://${CH}:9222/json/close/${second.id}`);
+await tab("all");
+// R1: every always-present control, the player and the status cards come before the timeline in the DOM
+const order = JSON.parse(await ev(`(()=>{const tl=document.querySelector('[data-testid=timeline]');const r={};for(const id of ['tabs','search','open-studio','listen-studio','live-now','being-made','failed','status-cards','side-panel']){const e=document.querySelector('[data-testid='+id+']');r[id]=!!e&&!!(e.compareDocumentPosition(tl)&Node.DOCUMENT_POSITION_FOLLOWING)}return JSON.stringify(r)})()`));
+ok(Object.values(order).every(Boolean), `R1: the controls and the three status cards are above the timeline in the DOM: ${JSON.stringify(order)}`);
+ok((await ev(`getComputedStyle(document.querySelector('[data-testid=side-panel]')).order`)) === "2" && (await ev(`document.querySelector('[data-testid=side-panel]').getBoundingClientRect().left > document.querySelector('[data-testid=timeline]').getBoundingClientRect().left`)), "on a wide screen the side panel sits beside the timeline (to its right)");
 
 // ---- 2. the player: plays through the audio route, HTTP 206 observed, a seek is a new range
 events.length = 0;
@@ -151,6 +186,7 @@ ok(got.every((g) => (g.h["cache-control"] ?? "") === "private, no-store"), "the 
 const au = (await stub("/__log")).filter((x) => /\/audio$/.test(x.url));
 const starts = au.map((x) => Number((/bytes=(\d+)-/.exec(x.range ?? "") ?? [])[1] ?? -1));
 ok(au.every((x) => x.keyOk && x.who === "alice") && starts.some((s) => s === 0) && starts.some((s) => s > 0), `the stub saw a range from the start and, after the seek, a range past it: ${JSON.stringify(au.map((x) => x.range))}`);
+ok(await ev(`!!document.querySelector('[data-testid=player]').compareDocumentPosition(document.querySelector('[data-testid=timeline]'))&&!!(document.querySelector('[data-testid=player]').compareDocumentPosition(document.querySelector('[data-testid=timeline]'))&Node.DOCUMENT_POSITION_FOLLOWING)&&!!(document.querySelector('[data-testid=player]').compareDocumentPosition(document.querySelector('[data-testid=status-cards]'))&Node.DOCUMENT_POSITION_FOLLOWING)`), "the player is above the status cards and the timeline");
 await ev(`document.querySelector('audio').pause()`);
 // another person's unshared episode: the same 404 as a missing one, no bytes
 const other = await browserJson("GET", `/workbench/contract/podcasts/${ids.epB1}/audio`);
@@ -171,7 +207,7 @@ st = await state();
 ok(st.requests.find((r) => r.id === ids.reqF).state === "queued" && st.handedOff.filter((x) => x === ids.reqF).length === 1, "the server moved it failed -> queued, and handed it to the renderer once");
 const retries = (await stub("/__log")).filter((x) => /\/retry$/.test(x.url));
 ok(retries.length === 1 && retries[0].method === "POST" && retries[0].status === 200, `exactly one retry call, answered 200: ${JSON.stringify(retries.map((r) => r.status))}`);
-ok(JSON.stringify((await read("[data-testid=making-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA waiting"]), "it is now listed under Being made");
+ok(JSON.stringify((await read("[data-testid=making-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA recording", "ALPHA waiting"]), "it is now listed under In progress");
 const nonOwner = await browserJson("POST", `/workbench/contract/podcasts/requests/${ids.reqBF}/retry`);
 const noSuch = await browserJson("POST", `/workbench/contract/podcasts/requests/e8000000-0000-4000-8000-0000000000ff/retry`);
 ok(nonOwner.status === 404 && JSON.stringify(nonOwner) === JSON.stringify(noSuch), `a non-owner's retry is the same 404 as a missing request: ${JSON.stringify(nonOwner)}`);
@@ -181,7 +217,7 @@ ok(st.requests.find((r) => r.id === ids.reqBF).state === "failed" && !st.handedO
 // ---- 4. Make an episode from each kind: a render request of that kind, queued, private
 await go("/podcasts"); await settle();
 const make = async (kindLabel, choose, want, title) => {
-  await click("[data-testid=make-open]");
+  await click("[data-testid=open-studio]");
   await waitFor(`!!document.querySelector('[data-testid=make-dialog]') && document.querySelectorAll('[data-testid=make-team]').length>0`);
   ok(/private to you/.test(await ev(`document.querySelector('[data-testid=make-private]').textContent`)), `${kindLabel}: the dialog says the episode starts private and nothing here shares it`);
   await pickRadio("pc-kind", kindLabel);
@@ -198,10 +234,10 @@ const make = async (kindLabel, choose, want, title) => {
 };
 const listPick = (label) => async () => { await waitFor(`document.querySelectorAll('[data-testid=make-source]').length>0`); await ev(`[...document.querySelectorAll('[data-testid=make-source]')].find(i=>i.parentElement.textContent.trim()===${JSON.stringify(label)}).click()`); };
 const run = await make("A research run", listPick("ALPHA run question"), { kind: "run", id: ids.runA });
-ok(await ev(`document.querySelector('[data-testid=make-note]')?.textContent.startsWith('Asked for')`) && (await read("[data-testid=making-row] .pc-title")).includes("ALPHA run question"), "the new request is listed under Being made");
+ok(await ev(`document.querySelector('[data-testid=make-note]')?.textContent.startsWith('Asked for')`) && (await read("[data-testid=making-row] .pc-title")).includes("ALPHA run question"), "the new request is listed under In progress");
 await make("A document", listPick("ALPHA plan"), { kind: "document", id: "documents/k-a/Plan.md" });
 await make("An idea", listPick("ALPHA idea"), { kind: "idea", id: ids.ideaA });
-await click("[data-testid=make-open]");
+await click("[data-testid=open-studio]");
 await waitFor(`!!document.querySelector('[data-testid=make-dialog]')`);
 ok(!(await ev(`!!document.querySelector('[data-testid=make-sources]')?.textContent.includes('BRAVO')`)) && !(await ev(`document.querySelector('[data-testid=make-dialog]').innerText.includes('BRAVO')`)), "the dialog offers none of bob's runs, ideas, documents or teams");
 await pickRadio("pc-kind", "A topic");
@@ -256,7 +292,7 @@ await go("/podcasts"); await settle();
 await overflow("the list");
 await ev(`document.querySelectorAll('[data-testid=failed-row] .fc-more').forEach((b)=>{if(b.getAttribute('aria-expanded')!=='true')b.click()})`); await sleep(200);
 await overflow("the failed cards with their details open");
-await click("[data-testid=make-open]"); await waitFor(`!!document.querySelector('[data-testid=make-dialog]')`); await sleep(400);
+await click("[data-testid=open-studio]"); await waitFor(`!!document.querySelector('[data-testid=make-dialog]')`); await sleep(400);
 await overflow("with the dialog open");
 await click("[data-testid=make-cancel]");
 await ev(`[...document.querySelectorAll('[data-testid=episode]')].find(r=>r.querySelector('.pc-title').textContent.includes('Unbroken')).querySelector('[data-testid=play]').click()`);
@@ -268,8 +304,9 @@ await viewport(1440, 900);
 await setMode("bob"); await go("/podcasts"); await settle();
 const bT = (await titles()).sort();
 ok(JSON.stringify(bT) === JSON.stringify(["ALPHA shared two", "BRAVO private", "BRAVO shared"]), `bob sees his two and alice's one shared: ${JSON.stringify(bT)}`);
-ok(!/ALPHA (private|waiting|broke|run|plan|idea|Morning)|ALPHA Unbroken|Unbrokenx|u-alice/.test(await ev(`document.documentElement.outerHTML`)), "none of alice's private episodes, requests, sources or team is in bob's page");
-ok(JSON.stringify(await read("[data-testid=failed-row] .pc-title")) === JSON.stringify(["BRAVO broke"]) && (await ev(`document.querySelector('[data-testid=tab-mine]').textContent`)) === "Mine 2", "bob's Failed list and Mine count are his own");
+ok(!/ALPHA-PIN-NOTE/.test(await ev(`document.documentElement.outerHTML`)) && (await ev(`document.querySelector('[data-testid=tab-failed]').getAttribute('aria-selected')`)) === "false", "bob opens on All (his own tab choice, never alice's) and none of alice's pin notes is in his page");
+ok(!/ALPHA (private|waiting|broke|run|plan|idea|Morning|recording)|ALPHA Unbroken|Unbrokenx|u-alice/.test(await ev(`document.documentElement.outerHTML`)), "none of alice's private episodes, requests, sources or team is in bob's page");
+ok(JSON.stringify(await read("[data-testid=failed-row] .pc-title")) === JSON.stringify(["BRAVO broke"]) && (await ev(`document.querySelector('[data-testid=tab-pinned]').textContent`)) === "Pinned 2", "bob's Failed list and his tab counts are his own");
 const aEp = await browserJson("GET", `/workbench/contract/podcasts/${ids.epA1}/audio`);
 ok(aEp.status === 404 && aEp.body === '{"error":"no such episode"}', "bob cannot hear alice's unshared episode (the one 404)");
 const aRetry = await browserJson("POST", `/workbench/contract/podcasts/requests/${ids.reqF}/retry`);

@@ -5,8 +5,8 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, KINDS, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
-import { KINDS as APP_KINDS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
+import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
+import { GENERIC_STAGE, KINDS as APP_KINDS, PINS_LIMIT, STAGE_LINES, TAB_KEY, TAB_KEYS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
 const have = existsSync(resolve(BASE, "routes/podcasts.ts"));
@@ -90,5 +90,48 @@ describe.skipIf(!have)("the fake matches the server's podcasts source", () => {
     expect(src("schemas/podcasts.ts")).toContain("failure: z.object({");
     const card = readFileSync(resolve(__dirname, "../src/screens/podcasts/FailedCard.tsx"), "utf8");
     for (const v of Object.values(FAILURE_NEXT)) expect(card).toContain(`words("${v}")`);
+  });
+
+  // rwr-pod-progress-api: the fixed sentences of a request in progress
+  it("the stage sentences, the generic one and the kind-line shapes are the server's (logic/pod_progress.ts); the fake's stageView is its arithmetic", () => {
+    const f = src("logic/pod_progress.ts");
+    for (const st of FAKE_STAGES) expect(f, st.key).toContain(`{ key: "${st.key}", step: ${st.step}, label: "${st.label}" }`);
+    expect(STAGE_LINES.slice(1)).toEqual(FAKE_STAGES.map((st) => st.label));
+    expect(f).toContain(`GENERIC_STAGE = "${GENERIC_STAGE}"`);
+    expect(FAKE_GENERIC).toBe(GENERIC_STAGE);
+    expect(f).toContain("`Radio '${labelOf(i.radio.name)}', this week's episode`");
+    expect(f).toContain("`New episode for '${labelOf(title)}'`");
+    expect(f).toContain('return "New episode";');
+    expect(f).toContain("Math.round(((known.step - 1 + within) / STAGE_COUNT) * 1000) / 1000");
+    expect(src("schemas/podcasts.ts")).toContain("ready_in_min: z.number().int().min(1).nullable()");
+    expect(src("repo/podcasts.ts")).toContain("...stageView(e, medians, nowMs), kind_line: kindLine(input, title)");
+  });
+  // rwr-pod-pins-api: the Pinned tab and the pin count come from the caller's own pins
+  it("the pins list: the caller's own, on an episode the caller can open now, newest first, with its episode's title; the app's page size is the route's maximum", () => {
+    const p = src("repo/pod_pins.ts");
+    expect(p).toContain("const OPENABLE = `e.id = p.episode_id AND e.origin = 'render' AND (e.owner_sub = $1 OR e.shared)`;");
+    expect(p).toContain("WHERE p.owner_sub = $1 ORDER BY p.created_at DESC, p.id DESC LIMIT $2::int OFFSET $3::int");
+    expect(FAKE).toContain("p.owner_sub === sub && openable(p, sub)");
+    const r = src("routes/pod_pins.ts");
+    expect(r).toContain("`${PREFIX}/podcast-pins`");
+    expect(r).toContain("limit(200, 500)");
+    expect(PINS_LIMIT).toBe(500);
+    const sch = src("schemas/pod_pins.ts");
+    for (const k of ["episode_id", "episode_title", "episode_seconds", "position", "note", "created_at"]) expect(sch, k).toContain(`${k}:`);
+    expect(sch).toContain("pins: z.array(PodPin)");
+  });
+  // rwr-pod-listen, slot 814: the chosen tab
+  it("ui.podcasts_tab: the key, its six words and its tag are the migration's, and the fake and the app offer the same six", () => {
+    const sql = readFileSync(resolve(BASE, "../../../init-podcasts-tab.sql"), "utf8").split(String.fromCharCode(13)).join("");
+    expect(sql).toContain(`('${TAB_KEY}', 'user', 'enum', 'ui', 67,`);
+    expect(sql).toContain(`'{"enum":${JSON.stringify([...TAB_KEYS])}}'`);
+    expect(sql).toContain("'settings', 'only_you')");
+    expect(FAKE_TAB_KEY).toBe(TAB_KEY);
+    expect(FAKE_TABS).toEqual([...TAB_KEYS]);
+    const chk = readFileSync(resolve(BASE, "../../../check-podcasts-tab.sql"), "utf8");
+    expect(chk).toContain(JSON.stringify([...TAB_KEYS]));
+    // the store the fake copies: a stale version is a 409 naming both versions, and the PUT body is {value, version}
+    expect(readFileSync(resolve(BASE, "../settings/settings_test.ts"), "utf8")).toContain("changed since it was read");
+    expect(readFileSync(resolve(BASE, "../settings/routes.ts"), "utf8")).toContain("PUT    /:key {value, version?}");
   });
 });
