@@ -226,8 +226,11 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
   function settings(person, who, method, p, u, body) {
     if (p === "/workbench/settings" && method === "GET") {
       const keys = noSpanKey ? UI_KEYS : [...UI_KEYS, SPAN_KEY]; // noSpanKey: a server where slot 807 is not applied
+      // a key a test planted (a registry key another item adds, e.g. library.show_suggestions) is listed once it is planted: a server without it does not list it
+      // (the PREF_KEYS are listed below with their defaults, so a stored one is not listed twice)
+      const planted = [...accounts[person].keys()].filter((k) => !keys.includes(k) && !(k in PREF_KEYS));
       return { status: 200, body: { admin: false, settings: [
-        ...keys.map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })),
+        ...[...keys, ...planted].map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })),
         ...Object.entries(PREF_KEYS).map(([k, d]) => ({ key: k, value: accounts[person].get(k)?.value ?? null, default: d, is_default: !accounts[person].has(k), version: cur(person, k) })),
       ] } };
     }

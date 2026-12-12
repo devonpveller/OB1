@@ -6,57 +6,30 @@
 //   paused / off  the tab says so and shows no learning (the server sends none either).
 // Everything shown is the caller's own (the server's seam, no id in any path). Nothing is stored in the browser; the whole tree is keyed by the
 // signed-in person, so another person arriving takes every note, panel and highlight of the last one with it.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
-import { FailureCard, settingsHref, words } from "../../components/failure";
+import { settingsHref } from "../../components/failure";
 import { isoToDay, rangeLabel, type Range } from "../../lib/timeline";
 import {
   KIND_WORD, dontTrack, failureLines, nameOf, openHref, points, readHeatmap, readInterests, readLibrary, readNames, readNotice, readTracked,
   setAttention, trackAgain, whatYouDid, TREND, weekInRange, shadePct,
   type HeatView, type InterestsView, type LibraryView, type Notice, type TrackedView,
 } from "./insights-data";
+import { Failed, useSlot } from "./slot";
+import { MiddleColumn, RightColumn, useSuggestions } from "./InsightsMore";
+import { radioHref, checkPerson, whoNow, type Who } from "./insights-b-data";
 import "./insights.css";
 
 const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library" });
-type Slot<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "failed"; lines: string[] };
-const loading = { state: "loading" } as const;
-
 // What the tab tells the Library: whether the person has answered the question (the strip reads their days only after that) and whether
 // a ranking is on screen (the strip says "Ranked for ..." only then). null = not known yet.
 export type InsightsStatus = { asked: boolean | null; ranking: boolean };
 export function Insights({ subject, range, onChanged, onStatus }: { subject: string | null; range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   if (subject === null) return <p className="card meta" role="status" data-testid="ins-waiting">Checking who you are...</p>;
-  return <InsightsFor key={subject} range={range} onChanged={onChanged} onStatus={onStatus} />;
+  return <InsightsFor key={subject} subject={subject} range={range} onChanged={onChanged} onStatus={onStatus} />;
 }
 
-function useSlot<T>(read: () => Promise<T>, deps: unknown[], enabled = true): [Slot<T>, () => Promise<void>] {
-  const [slot, setSlot] = useState<Slot<T>>(loading);
-  const [tries, setTries] = useState(0);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    read().then((data) => { if (live && alive.current) setSlot({ state: "ready", data }); }, (e) => { if (live && alive.current) setSlot({ state: "failed", lines: failureLines(e) }); });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tries, enabled]);
-  const retry = useCallback(async () => { setSlot(loading); setTries((n) => n + 1); }, []);
-  return [slot, retry];
-}
-
-// every sentence is a literal in words(...) (test/fixlink.test.tsx scans for a variable); the server's own text is only ever in `details`
-type Which = "tracked" | "read" | "lib" | "change" | "optin";
-function Failed({ which, lines, onRetry, id }: { which: Which; lines: string[]; onRetry: () => Promise<void>; id: string }) {
-  const next = words("Nothing was changed. Try again; if it keeps failing the server is not answering and an admin can see why.");
-  if (which === "tracked") return <FailureCard testid={id} what={words("Your Insights could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
-  if (which === "read") return <FailureCard testid={id} what={words("Your interests could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
-  if (which === "lib") return <FailureCard testid={id} what={words("The library's numbers could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
-  if (which === "optin") return <FailureCard testid={id} what={words("Your choice was not saved, so tracking is still off.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
-  return <FailureCard testid={id} what={words("That change was not saved.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
-}
-
-function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
+function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string; range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   const [version, setVersion] = useState(0); // bumps after a switch or a don't-track change: everything is read again
   const [tracked, retryTracked] = useSlot<TrackedView>(readTracked, [version]);
   const [notice] = useSlot<Notice>(() => readNotice().then((s) => s.notice), [version]);
@@ -66,6 +39,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [fail, setFail] = useState<string[] | null>(null);
+  const [failWho, setFailWho] = useState(false); // the failure is 'could not confirm who is signed in' (nothing was sent)
   const [nameTick, setNameTick] = useState(0);
   useEffect(() => { void readNames().then(() => setNameTick((n) => n + 1)); }, []);
 
@@ -74,13 +48,23 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
   const [interests, retryInterests] = useSlot<InterestsView>(() => readInterests(range), [rkey, version], on);
   const [heat, retryHeat] = useSlot<HeatView>(() => readHeatmap(range), [rkey, version], on);
   const [lib, retryLib] = useSlot<LibraryView>(readLibrary, [version], tab === "lib");
+  // Settings > Library "Show suggestions": read only once tracking is on; until it is known (or if it cannot be read) no suggestion is drawn or read
+  const [sug, retrySug] = useSuggestions(on && tab === "you", version);
+  const suggestions = sug.state === "ready" ? sug.data : null;
 
-  const change = async (run: () => Promise<unknown>, said: string) => {
+  // the last write that was tried: the failure card's Retry repeats exactly it (it does not just dismiss the card)
+  const lastTry = useRef<{ run: () => Promise<unknown>; said: string; who: Who } | null>(null);
+  const change = async (run: () => Promise<unknown>, said: string, who: Who = whoNow(subject)) => {
     if (busy) return;
-    setBusy(true); setNote(null); setFail(null);
+    lastTry.current = { run, said, who };
+    setBusy(true); setNote(null); setFail(null); setFailWho(false);
+    const c = await checkPerson(who).catch(() => "unknown" as const);
+    if (c === "other") { setBusy(false); return; } // another person is on the page: nothing is written for the last one, and that tree is gone
+    if (c === "unknown") { setFail(failureLines(new Error("whoami"))); setFailWho(true); setBusy(false); return; } // R4: nothing was sent, say so, Retry
     try { await run(); setNote(said); setVersion((n) => n + 1); onChanged?.(); } catch (e) { setFail(failureLines(e)); }
     setBusy(false);
   };
+  const retryChange = async () => { const l = lastTry.current; if (l) await change(l.run, l.said, l.who); else setFail(null); };
   const name = useMemo(() => (t: string) => nameOf(t), [nameTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const asked = tracked.state === "ready" ? tracked.data.asked : null;
@@ -108,7 +92,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
             <button type="button" data-testid="ins-keep-off" disabled={busy} onClick={() => void change(() => setAttention("off"), "Attention tracking stays off.")}>Keep off</button>
           </div>
           <p className="meta">You can change this any time in <Link to={SETTINGS}>Settings &gt; Attention</Link>.</p>
-          {fail && <Failed id="ins-change-failed" which="optin" lines={fail} onRetry={async () => setFail(null)} />}
+          {fail && <Failed id="ins-change-failed" which={failWho ? "who" : "optin"} lines={fail} onRetry={retryChange} />}
         </section>
       </div>
     );
@@ -133,7 +117,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
 
       {panel && <TrackedPanel t={t} busy={busy} change={change} name={name} close={() => setPanel(false)} />}
       {note && <p className="note" role="status" data-testid="ins-note">{note}</p>}
-      {fail && <Failed id="ins-change-failed" which="change" lines={fail} onRetry={async () => setFail(null)} />}
+      {fail && <Failed id="ins-change-failed" which={failWho ? "who" : "change"} lines={fail} onRetry={retryChange} />}
 
       {tab === "lib" && (
         lib.state === "loading" ? <p className="meta" role="status">Reading the numbers.</p>
@@ -150,6 +134,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
           <div className="ins-acts">
             <button type="button" className="pri" data-testid="ins-resume" disabled={busy} onClick={() => void change(() => setAttention("on"), "Attention tracking is on.")}>{t.state === "paused" ? "Resume" : "Switch on"}</button>
           </div>
+          <p className="meta" data-testid="ins-inlets-off">Your inlets are not compared with your interests while tracking is {t.state === "paused" ? "paused" : "off"}. <Link to={SETTINGS}>Settings &gt; Attention</Link></p>
         </section>
       )}
 
@@ -161,7 +146,11 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
           : !interests.data.learning ? (
             <section className="card ins-off" data-testid="ins-off" data-state="off"><h2>Attention tracking is off</h2><p className="meta">No interests are shown.</p></section>
           ) : (
-            <Learned iv={interests.data} hv={heat.data} range={range} hl={hl} setHl={setHl} name={name} busy={busy} change={change} />
+            <Learned iv={interests.data} hv={heat.data} range={range} hl={hl} setHl={setHl} name={name} busy={busy} change={change}
+              others={<>
+                <MiddleColumn range={range} version={version} suggestions={suggestions} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
+                <RightColumn subject={subject} version={version} suggestions={suggestions} suggestionsFailed={sug.state === "failed" ? sug.lines : null} retrySuggestions={retrySug} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
+              </>} />
           )
       )}
       <span hidden data-testid="ins-state-word">{stateWord}</span>
@@ -200,17 +189,20 @@ function TrackedPanel({ t, busy, change, name, close }: { t: TrackedView; busy: 
 
 const weekLabel = (iso: string) => { const d = isoToDay(iso); return d === null ? iso : new Date(d * 86_400_000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }); };
 
-function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
+function Learned({ iv, hv, range, hl: hlIn, setHl, name, busy, change, others }: {
   iv: InterestsView; hv: HeatView; range: Range | null; hl: string | null; setHl: (t: string | null) => void; name: (t: string) => string;
-  busy: boolean; change: (r: () => Promise<unknown>, s: string) => Promise<void>;
+  busy: boolean; change: (r: () => Promise<unknown>, s: string) => Promise<void>; others: ReactNode;
 }) {
-  const pick = (t: string) => setHl(hl === t ? null : t);
   const order = iv.interests; // the heatmap draws the same topics in the same order (the server gives both from one ranking)
+  // a highlight on a topic that is no longer listed (the range changed and dropped it) is no highlight: nothing dims, and the state is cleared
+  const hl = hlIn !== null && order.some((i) => i.topic === hlIn) ? hlIn : null;
+  useEffect(() => { if (hlIn !== null && hl === null) setHl(null); }, [hlIn, hl, setHl]);
+  const pick = (t: string) => setHl(hl === t ? null : t);
   const rows = order.map((i) => hv.rows.find((r) => r.topic === i.topic) ?? { rank: i.rank, topic: i.topic, tracked: i.tracked, cells: hv.weeks.map(() => null) });
   const cols = hv.weeks.length;
   return (
     <div className="ins-grid">
-      <section className="card ins-card" aria-labelledby="ins-heat-h" data-testid="ins-heat">
+      <section className="card ins-card ins-main" aria-labelledby="ins-heat-h" data-testid="ins-heat">
         <h2 id="ins-heat-h" className="lab">Attention by week</h2>
         <p className="meta">The same topics as Your interests below, in the same order and with the same names. Darker = more of your time that week, last 8 weeks. Click a row to find that topic in the list.</p>
         {rows.length === 0 ? <p className="meta" data-testid="ins-heat-empty">Nothing yet. Topics show up here as you work.</p> : (
@@ -247,6 +239,7 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
                   <span className={"pill " + (i.tracked ? tr.tone : "")} data-testid="ins-trend">{i.tracked ? tr.text : "not tracked"}</span>
                   <div className="ins-btns">
                     {href && <Link to={href} className="btn sm" data-testid="ins-open">Open topic</Link>}
+                    {i.tracked && <Link to={radioHref(i.topic)} className="btn sm" data-testid="ins-radio" title="Start a standing series about this interest: opens Podcasts, Studio, a new radio on it">Make a radio</Link>}
                     <button type="button" disabled={busy} data-testid="ins-dont-track" aria-label={`${i.tracked ? "Don't track this" : "Track again"}: ${label}`}
                       title={i.tracked ? "Stop counting this topic and leave it out of suggestions" : "Start counting this topic again"}
                       onClick={() => void change(() => (i.tracked ? dontTrack(i.topic) : trackAgain(i.topic)), i.tracked ? `Not tracking ${label}. What was already counted is kept, and is no longer shown here.` : `${label} is tracked again.`)}>{i.tracked ? "Don't track this" : "Track again"}</button>
@@ -258,6 +251,7 @@ function Learned({ iv, hv, range, hl, setHl, name, busy, change }: {
         </ul>
         {iv.total > order.length && <p className="meta" data-testid="ins-more">Showing the top {order.length} of {iv.total}.</p>}
       </section>
+      {others}
     </div>
   );
 }

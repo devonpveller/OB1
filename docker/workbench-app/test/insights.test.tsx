@@ -449,3 +449,44 @@ describe("fix round 1: the strip says Ranked for only when a ranking is shown; n
     expect(asked("/insights/days").length).toBeGreaterThan(0);
   });
 });
+
+describe("fold-ins from part A's review (red first)", () => {
+  it("F1: a highlight on a topic that a range change drops does not leave every row dimmed", async () => {
+    start(); plantAlice();
+    const t = today();
+    const view = mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-pick")); // the idea, the best ranked
+    expect(screen.getAllByTestId("ins-row").some((r) => r.getAttribute("data-dim") === "true")).toBe(true);
+    view.rerender(<Insights subject={SUB("alice")} range={{ from: t - 25, to: t - 15 }} />); // only "Old topic" is inside; the idea drops out
+    await waitFor(() => expect(screen.getAllByTestId("ins-row").length).toBe(1));
+    expect(screen.getAllByTestId("ins-row").every((r) => r.getAttribute("data-dim") === "false")).toBe(true);
+    expect(screen.getAllByTestId("ins-heat-label").every((r) => r.getAttribute("data-dim") === "false")).toBe(true);
+    expect(screen.getAllByTestId("ins-cell").every((c) => c.getAttribute("data-dim") === "false")).toBe(true);
+    // and the highlight is truly gone: the topic coming back is not still highlighted
+    view.rerender(<Insights subject={SUB("alice")} range={null} />);
+    await waitFor(() => expect(screen.getAllByTestId("ins-row").length).toBeGreaterThan(1));
+    expect(screen.getAllByTestId("ins-row").every((r) => r.getAttribute("data-hl") === "false" && r.getAttribute("data-dim") === "false")).toBe(true);
+  });
+  it("F2: Retry on a failed change repeats the write (the first-run Switch on, and a don't-track)", async () => {
+    start(); plantAlice(); ins.setState("alice", "off", false);
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-optin");
+    failWrite = true;
+    fireEvent.click(screen.getByTestId("ins-switch-on"));
+    const card = await screen.findByTestId("ins-change-failed");
+    failWrite = false; clearRequestLog();
+    fireEvent.click(within(card).getByRole("button", { name: /Retry/ }));
+    await screen.findByTestId("ins-heat"); // the write was repeated: tracking is on now
+    expect(requestLog().filter((r) => r.method === "PUT" && r.url.endsWith("/attention/state")).length).toBe(1);
+    expect(screen.queryByTestId("ins-change-failed")).toBeNull();
+    // a change on the screen
+    failWrite = true;
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[1]).getByTestId("ins-dont-track"));
+    const card2 = await screen.findByTestId("ins-change-failed");
+    failWrite = false; clearRequestLog();
+    fireEvent.click(within(card2).getByRole("button", { name: /Retry/ }));
+    await waitFor(() => expect(ins.untracked("alice")).toEqual(["scope:workstation-hardware"]));
+    expect(requestLog().filter((r) => r.method === "PUT" && r.url.endsWith("/untracked")).length).toBe(1);
+  });
+});

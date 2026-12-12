@@ -1,13 +1,13 @@
-# Headless-Chromium e2e for the workbench app Library > Insights (rwr-ins-ui-a), in an isolated lab: an --internal docker network (no
+# Headless-Chromium e2e for the workbench app Library > Insights (rwr-ins-ui-a, part B rwr-ins-ui-b), in an isolated lab: an --internal docker network (no
 # route out, no ai-stack_* network, no live container), a stub workbench, the app image under test, a headless Chrome and a node
 # driver. It needs no plane lease (it mutates nothing outside its own lab).
-#   .\e2e\run-insights-e2e.ps1 -Image openbrain-workbench-app:wt-rwr-ins-ui-a -AxeJs <path to axe.min.js> -Octet <free /24 of 10.250.x.0/24>
+#   .\e2e\run-insights-e2e.ps1 -Image openbrain-workbench-app:wt-rwr-ins-ui-b -AxeJs <path to axe.min.js> -Octet <free /24 of 10.250.x.0/24>
 # axe-core is not part of the app: pass the file (npm pack axe-core, extract package/axe.min.js).
 # Every container and the network are removed on the way out, pass or fail.
 param(
   [Parameter(Mandatory = $true)][string]$Image,
   [Parameter(Mandatory = $true)][string]$AxeJs,
-  [string]$Tag = "wt-rwr-ins-ui-a",
+  [string]$Tag = "wt-rwr-ins-ui-b",
   [string]$Owner = $Tag,  # the harness owner label on everything the lab creates (a tester passes their own id)
   [int]$TimeoutSec = 600,
   [string]$Shots = "",  # a directory the driver writes its screenshots to (the built screens, for the artboard comparison)

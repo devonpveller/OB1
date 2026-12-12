@@ -101,6 +101,24 @@ describe("the list, by state", () => {
   });
 });
 
+describe("an address that names an idea (Insights > Resume where I left off, rwr-ins-ui-b)", () => {
+  it("/ideas?idea=<id> opens that idea, not the first of the list; an id that is not listed (or not an id) opens the first", async () => {
+    window.history.pushState({}, "", "/ideas?idea=" + ids.old);
+    render(<App />);
+    await waitFor(() => expect(screen.queryByTestId("ideas-loading")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("idea-title").textContent).toBe("A weekly podcast of what changed"));
+    cleanup();
+    for (const bad of [ids.bob, "not-an-id", "../../x"]) {
+      window.history.pushState({}, "", "/ideas?idea=" + encodeURIComponent(bad));
+      render(<App />);
+      await waitFor(() => expect(screen.queryByTestId("ideas-loading")).toBeNull());
+      await screen.findByTestId("idea-view");
+      expect(screen.getByTestId("idea-title").textContent).not.toBe("Bob's idea");
+      cleanup();
+    }
+  });
+});
+
 describe("the open idea", () => {
   it("shows wording, where it came from, when, what belongs to it and how it changed", async () => {
     await renderApp();
