@@ -246,13 +246,13 @@ try {
   $rowsOf = { param($c) (Dk exec $c psql -U postgres -d openbrain -tAc $rowsSql).Trim() }
   $aclSql = @"
 select x from (
-  select 'rel ' || c.relname || ' ' || c.relkind || ' ' || coalesce(c.relacl::text, '-') || ' rls=' || c.relrowsecurity::text || '/' || c.relforcerowsecurity::text as x
+  select 'rel ' || c.relname || ' ' || c.relkind::text || ' ' || coalesce(c.relacl::text, '-') || ' rls=' || c.relrowsecurity::text || '/' || c.relforcerowsecurity::text as x
     from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','v','m','S','p')
   union all select 'col ' || c.relname || '.' || a.attname || ' ' || a.attacl::text from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and a.attacl is not null
   union all select 'fn ' || p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-') || ' secdef=' || p.prosecdef::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
   union all select 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || roles::text || ' ' || cmd from pg_policies where schemaname = 'public'
-  union all select 'defacl ' || pg_get_userbyid(defaclrole) || ' ' || defaclobjtype || ' ' || defaclacl::text from pg_default_acl
+  union all select 'defacl ' || pg_get_userbyid(defaclrole) || ' ' || defaclobjtype::text || ' ' || defaclacl::text from pg_default_acl
   union all select 'member ' || r.rolname || ' in ' || g.rolname from pg_auth_members m join pg_roles r on r.oid = m.member join pg_roles g on g.oid = m.roleid
   union all select 'role ' || rolname || ' super=' || rolsuper::text || ' login=' || rolcanlogin::text || ' bypassrls=' || rolbypassrls::text from pg_roles where rolname !~ '^pg_'
 ) t order by x
@@ -336,7 +336,9 @@ select x from (
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-settings-labels.sql
     Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'revert twice: no error, nothing changes'
     # existing values: planted on the pre-811 registry (1 to 24; 1 to 3), moved by init, put back by revert
-    $plant = "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('lbl-24-$rand', 'library.recent_size', '24'), ('lbl-12-$rand', 'library.recent_size', '12'), ('lbl-1-$rand', 'library.recent_size', '1'), ('lbl-7-$rand', 'library.recent_size', '7'), ('lbl-8-$rand', 'library.recent_size', '8'), ('lbl-10-$rand', 'library.recent_size', '10'), ('lbl-3-$rand', 'library.how_far_out', '3'), ('lbl-2-$rand', 'library.how_far_out', '2'), ('lbl-chg-$rand', 'library.recent_size', '20'), ('lbl-team-$rand', 'podcast.team', '""Kept team""')"
+    $q = { param($x) (Dk exec $db psql -U postgres -d openbrain -X -tAc $x).Trim() }
+    $null = & $q "INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ('lbl-t-$rand', 'lbl-team-$rand', 'Kept team $rand')"
+    $plant = "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('lbl-24-$rand', 'library.recent_size', '24'), ('lbl-12-$rand', 'library.recent_size', '12'), ('lbl-1-$rand', 'library.recent_size', '1'), ('lbl-7-$rand', 'library.recent_size', '7'), ('lbl-8-$rand', 'library.recent_size', '8'), ('lbl-10-$rand', 'library.recent_size', '10'), ('lbl-3-$rand', 'library.how_far_out', '3'), ('lbl-2-$rand', 'library.how_far_out', '2'), ('lbl-chg-$rand', 'library.recent_size', '20'), ('lbl-team-$rand', 'podcast.team', '""lbl-t-$rand""')"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant
     Check ($script:rc -eq 0) 'ten values planted on the pre-811 registry (24, 12, 1, 7, 8, 10; how-far-out 3 and 2; 20 to be changed later; a podcast team)'
     $vals = { (& $q "SELECT string_agg(split_part(owner_sub, '-', 2) || '=' || value::text || '@' || version::text, ' ' ORDER BY owner_sub) FROM public.user_settings WHERE owner_sub LIKE 'lbl-%-$rand'") }
@@ -344,14 +346,14 @@ select x from (
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-settings-labels.sql
     $after = & $vals
     Save 'values-mapping.log' "before 811: $before`nafter init:  $after"
-    Check ($after -match '(^| )24=15@2' -and $after -match '(^| )12=10@2' -and $after -match '(^| )1=5@2' -and $after -match '(^| )7=8@2' -and $after -match '(^| )3=2@2' -and $after -match '(^| )8=8@1' -and $after -match '(^| )10=10@1' -and $after -match '(^| )2=2@1' -and $after -match '(^| )chg=15@2' -and $after -match 'team="Kept team"@1') "the stored values after init: $after"
+    Check ($after -match '(^| )24=15@2' -and $after -match '(^| )12=10@2' -and $after -match '(^| )1=5@2' -and $after -match '(^| )7=8@2' -and $after -match '(^| )3=2@2' -and $after -match '(^| )8=8@1' -and $after -match '(^| )10=10@1' -and $after -match '(^| )2=2@1' -and $after -match '(^| )chg=15@2' -and $after -match ('team="lbl-t-' + $rand + '"@1')) "the stored values after init: $after"
     $null = & $q "UPDATE public.user_settings SET value = '10', version = version + 1 WHERE owner_sub = 'lbl-chg-$rand' AND key = 'library.recent_size'"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-settings-labels.sql
     Check ((& $vals) -match 'chg=10@3' -and (& $vals) -match '(^| )24=15@2') 'init again: the moved values stay, a value changed since is untouched'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-settings-labels.sql
     $reverted = & $vals
     Save 'values-mapping.log' "before 811: $before`nafter init:  $after`nafter revert: $reverted"
-    Check ($reverted -match '(^| )24=24@3' -and $reverted -match '(^| )12=12@3' -and $reverted -match '(^| )1=1@3' -and $reverted -match '(^| )7=7@3' -and $reverted -match '(^| )3=3@3' -and $reverted -match '(^| )8=8@1' -and $reverted -match '(^| )chg=10@3' -and $reverted -match 'team="Kept team"@1') "the revert puts each moved value back and leaves a value changed since: $reverted"
+    Check ($reverted -match '(^| )24=24@3' -and $reverted -match '(^| )12=12@3' -and $reverted -match '(^| )1=1@3' -and $reverted -match '(^| )7=7@3' -and $reverted -match '(^| )3=3@3' -and $reverted -match '(^| )8=8@1' -and $reverted -match '(^| )chg=10@3' -and $reverted -match ('team="lbl-t-' + $rand + '"@1')) "the revert puts each moved value back and leaves a value changed since: $reverted"
     Check ((& $q "SELECT count(*) FROM public.user_settings WHERE key = 'research.strictness'") -eq '0') 'the revert removes the strictness key and any value of it'
     Check ((& $rowsOf $db) -eq $rPre -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'with values planted, the revert still leaves registry rows and schema equal to the chain without 811'
     $null = & $q "DELETE FROM public.user_settings WHERE owner_sub LIKE 'lbl-%-$rand'"

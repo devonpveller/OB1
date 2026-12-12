@@ -124,18 +124,24 @@ t("L2: the two retired rows are gone - not listed, not writable, not readable by
   // the database refuses a write too (whoever writes), but a value a person already stored is still read by setting_get
   const d = await raised(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, 'podcast.team', '"x"')`, [`lb-a-${RUN}`]);
   assertEquals(d.code, "42501", d.message);
+  const team = `lb-team-${RUN}`;
+  await sql(`INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ($1, $2, $3)`, [team, `lb-a-${RUN}`, `Old team ${RUN}`]);
   const c = await pool!.connect();
   try {
     await c.queryObject("BEGIN");
     await c.queryObject(`UPDATE public.settings_keys SET retired = false WHERE key = 'podcast.team'`);
-    await c.queryObject(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, 'podcast.team', '"Old team"')`, [`lb-a-${RUN}`]);
+    await c.queryObject(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, 'podcast.team', to_jsonb($2::text))`, [`lb-a-${RUN}`, team]);
     await c.queryObject(`UPDATE public.settings_keys SET retired = true WHERE key = 'podcast.team'`);
     await c.queryObject("COMMIT");
+  } catch (e) {
+    try { await c.queryObject("ROLLBACK"); } catch { /* broken */ }
+    throw e;
   } finally {
     c.release();
   }
   const got = await sql<{ v: unknown }>(`SELECT public.setting_get($1, 'podcast.team') AS v`, [`lb-a-${RUN}`]);
-  assertEquals(got[0].v, "Old team", "a stored value of a retired key is still read by the service that reads it");
+  assertEquals(got[0].v, team, "a stored value of a retired key is still read by the service that reads it");
+  await sql(`DELETE FROM public.podcast_teams WHERE id = $1`, [team]);
   const still = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.settings_keys WHERE key = 'podcast.team' AND retired`);
   assertEquals(still[0].n, 1);
 });
