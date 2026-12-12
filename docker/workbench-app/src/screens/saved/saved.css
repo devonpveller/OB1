@@ -14,8 +14,10 @@
 .saved .sv-why, .saved .sv-snippet { margin: 0; overflow-wrap: anywhere; }
 .saved .sv-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .saved .sv-actions .btn { min-width: 0; max-width: 100%; white-space: normal; text-align: center; }
-.saved .sv-confirm { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-soft); }
-.saved .sv-confirm p { margin: 0; overflow-wrap: anywhere; }
+.saved .sv-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.saved .sv-who .sv-chip { min-width: 0; max-width: 100%; min-height: 32px; padding: 2px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.saved .sv-who .sv-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.saved .sv-who .sv-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .saved .sv-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .saved .sv-group h3 { margin: 8px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .saved .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }

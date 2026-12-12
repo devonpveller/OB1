@@ -72,11 +72,12 @@ beforeEach(() => { override = null; });
 afterEach(() => { cleanup(); override = null; });
 
 describe("the tab", () => {
-  it("is the Library's fifth tab at its own address, named Only me, with the heading 'Who can see it: only me'", async () => {
+  it("is the 'Only me' chip of Saved (the tab is gone, rwr-lib-saved-fid; its old address opens it), with the heading 'Who can see it: only me'", async () => {
     await bootTab();
     const tabs = within(T("library-tabs")).getAllByRole("link").map((a) => a.textContent);
-    expect(tabs[tabs.length - 1]).toBe("Only me");
-    expect(T("tab-private").getAttribute("aria-current")).toBe("page");
+    expect(tabs).toEqual(["Discover", "For my document", "Saved", "Insights"]);
+    expect(T("tab-saved").getAttribute("aria-current")).toBe("page");
+    expect(T("saved-who-me").getAttribute("aria-pressed")).toBe("true");
     expect(T("priv-title").textContent).toBe("Who can see it: only me");
     expect(Q("panel-coming")).toBeNull();
     expect(document.title).toBe("Library - Research workbench");
@@ -84,7 +85,7 @@ describe("the tab", () => {
   it("uses a radio group and a search box, never a <select> or <datalist> (that is the picker's alone)", async () => {
     await bootTab();
     expect(document.querySelector("select, datalist")).toBeNull();
-    expect(screen.getAllByRole("radiogroup").length).toBe(2);
+    expect(within(T("private-tab")).getAllByRole("radiogroup").length).toBe(2); // the time strip above has its own (This week / This month / Custom)
   });
 });
 

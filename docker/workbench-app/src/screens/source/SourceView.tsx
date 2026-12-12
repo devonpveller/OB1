@@ -22,7 +22,7 @@ import {
   type Head, type Near, type Reader, type UsedIn,
 } from "./source-data";
 import {
-  edgeWords, occurrences, overlapLen, pieces, sectionCites, selectionCite, validSpan,
+  credibilityOf, currencyOf, edgeWords, occurrences, overlapLen, pieces, sectionCites, selectionCite, validSpan,
   type ReaderChunk, type ReaderClaim,
 } from "./source-model";
 import { startResearchBuilt } from "../../lib/features";
@@ -129,10 +129,25 @@ export function SourceView(p: Props) {
 
       {reader && shown && (
         <>
+          {(() => {
+            const cred = credibilityOf(qual.s === "ready" ? qual.v : null, { isPrivate, loading: qual.s === "loading", failed: qual.s === "failed" });
+            const cur = currencyOf(reader.state, reader.reason);
+            return (
+              <div className="badges-box">
+                <div className="badges" data-testid="source-badges">
+                  <span className="pill" data-testid="badge-credibility" title={cred.why}>Credibility: {cred.label}</span>
+                  <span className="pill" data-testid="badge-currency" title={cur.why}>Currency: {cur.label}</span>
+                  
+                </div>
+                <p className="meta" data-testid="badges-note">
+                  Credibility is about the source ({cred.why.replace(/\.$/, "")}). Currency is whether what it says still stands: {cur.label}. {cur.why} A newer finding never lowers credibility.
+                </p>
+              </div>
+            );
+          })()}
           <dl className="head" data-testid="source-head">
             <div><dt>Kind</dt><dd data-testid="head-kind">{isPrivate ? "Source (private: yours alone)" : "Source"}</dd></div>
             <div><dt>Type</dt><dd data-testid="head-type">{isPrivate ? "Not recorded" : head.s === "ready" && head.v ? [head.v.type, head.v.family].filter(Boolean).join(", ") || "Not recorded" : head.s === "failed" ? "Could not be read" : "Reading"}</dd></div>
-            <div><dt>Quality</dt><dd data-testid="head-quality">{isPrivate ? "Not rated: it is not in the shared library" : quality(qual)}</dd></div>
             <div><dt>Byline</dt><dd data-testid="head-byline">{isPrivate ? host(reader.url) ?? "Not recorded" : head.s === "ready" && head.v?.domain ? head.v.domain : "Not recorded"}</dd></div>
             <div><dt>Origin</dt><dd data-testid="head-origin">{host(reader.url) ?? (head.s === "ready" && head.v?.domain) ?? "Not recorded"}{head.s === "ready" && head.v?.added ? `, added ${head.v.added.slice(0, 10)}` : ""}</dd></div>
             <div><dt>Opened from</dt><dd data-testid="head-opened">{p.opened.label}</dd></div>
@@ -167,6 +182,7 @@ export function SourceView(p: Props) {
           <section className="reader-col" aria-label="The text" data-testid="reader">
             <h3 className="sec">The text</h3>
             {chunks.length === 0 && <p className="meta" data-testid="reader-empty">This source has no saved text to read.</p>}
+            <p className="meta underline-legend" data-testid="underline-legend"><span className="sr-claim sr-sample" aria-hidden="true">dotted underline</span> = a claim the library pulled out of this text; click it.</p>
             <ClaimsNote reader={reader} />
             {chunks.map((c, i) => (
               <Chunk key={c.idx} chunk={c} ov={i > 0 ? overlapLen(chunks[i - 1].content, c.content) : 0} onOpen={setClaimId} />
@@ -225,13 +241,6 @@ export function SourceView(p: Props) {
 
 const connLabel = (n: { id: string; title: string | null; state: string }) =>
   n.title ?? (n.state === "suppressed" ? "Hidden source" : n.state === "unlinked" ? "Cut-loose source" : "A source that is no longer available") + ` (${n.id.slice(0, 8)})`;
-
-function quality(q: Load<Quality | null>): string {
-  if (q.s === "loading") return "Reading";
-  if (q.s === "failed") return "Could not be read";
-  if (!q.v || q.v.value === null) return "Not rated";
-  return `${q.v.value.toFixed(2)}${q.v.family ? ` (${q.v.family})` : ""}${q.v.reason ? `: ${q.v.reason}` : ""}`;
-}
 
 function Panel<T>({ title, testid, st, retry, children }: { title: string; testid: string; st: Load<T>; retry: () => void; children: (v: T) => ReactNode }) {
   return (

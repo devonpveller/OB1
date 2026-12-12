@@ -7,17 +7,20 @@
 //   POST /__rename/<source id>            body {title}: the shared source's title (a long one, to try the layout)
 //   POST /__plant/<person>/<key>          body {value}: set one of that person's account keys, as another browser would
 //   GET  /__log                           every request seen (method, url, mode, whether the door key was present)
+//   POST /__plant-saved                   body {person, item_kind, item_id, kind}: that person saves an item (e.g. alice's own private source)
 //   GET  /__saved                         every saved row (all owners), for the driver's checks
 //   GET  /__db                            the to-place rows (all owners), both accounts, and the planted ids
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createSavedFake } from "./saved-fake.mjs";
+import { createPrivateFake } from "./private-fake.mjs";
 import { createLibraryFake, SRC, SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } from "./library-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const docs = createFake();
 const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
+const priv = createPrivateFake(); // the "Only me" chip also shows the owner's private material (rwr-lib-saved-fid): the same fake the private lab drives
 let mode = "alice";
 let log = [];
 
@@ -36,7 +39,7 @@ http.createServer((req, res) => {
         ids: { SRC: Array.from({ length: 12 }, (_, i) => SRC(i + 1)), SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } });
     }
     if (p === "/__saved") return json(saved.rows());
-    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); priv.reset(); log = []; mode = "alice"; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -56,6 +59,9 @@ http.createServer((req, res) => {
     if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
     if (p === "/workbench/contract/library/recent") return json({ sources: [], total: 0 });
     if (p === "/workbench/contract/library/waiting-claims") return json({ claims: [], total: 0 });
+    const pv = priv.handle(mode, req.method, req.url);
+    if (pv) return json(pv.body, pv.status, pv.headers);
+    if (p === "/__plant-saved") { const w = PEOPLE[body.person]; const o = w ? saved.handle(w, "POST", "/workbench/contract/saved", { item_kind: body.item_kind, item_id: body.item_id, kind: body.kind }) : null; return json(o ? o.body : { error: "no" }, o ? o.status : 400); }
     const r = lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status, r.headers);
     json({ error: "not found" }, 404);

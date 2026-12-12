@@ -125,15 +125,12 @@ describe("two identities: another person's saved items are invisible", () => {
     expect(document.body.textContent).not.toMatch(/SAVED-|SAVED-PRIVATE|Private mail/);
     expect(seen.every((r) => r.who === "bob")).toBe(true);
   });
-  it("the person changes on the page (no reload): the old person's list, confirmation and notes are gone with the old tree, and the new person's is read afresh", async () => {
-    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+  it("the person changes on the page (no reload): the old person's list and notes are gone with the old tree, and the new person's is read afresh", async () => {
+    post(alice, "source", SRC(1)); post(alice, "source", SRC(2));
     const view = render(ui(alice.sub)); await ready();
-    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
-    expect(screen.getByTestId("saved-confirm").getAttribute("data-target")).toBe(a);
     who = "bob"; post(bob, "source", SRC(3));
     view.rerender(ui(bob.sub));
     await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("1 unread of 1"));
-    expect(screen.queryByTestId("saved-confirm")).toBeNull();
     expect(document.body.textContent).not.toMatch(/SAVED-SRC Alpha|SAVED-SRC Beta/);
     expect(document.body.textContent).toMatch(/SAVED-SRC Gamma/);
   });
@@ -169,19 +166,10 @@ describe("mark read and take off Saved", () => {
     fireEvent.click(within(rowFor(a)).getByTestId("saved-mark"));
     await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("2 unread of 2"));
   });
-  it("the confirmation is keyed to ITS row: asking about another row moves it, Cancel sends nothing, Yes takes off exactly that one", async () => {
+  it("Take off Saved takes off exactly that row and sends one DELETE for it (no confirmation: the undo toast is in saved-fid.test.tsx)", async () => {
     const a = post(alice, "source", SRC(1)).body.id, b = post(alice, "source", SRC(2)).body.id;
     render(ui(alice.sub)); await ready();
-    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
-    expect(within(rowFor(a)).getByTestId("saved-confirm").getAttribute("data-target")).toBe(a);
-    expect(within(rowFor(b)).queryByTestId("saved-confirm")).toBeNull();
-    expect((within(rowFor(b)).getByTestId("saved-remove") as HTMLButtonElement).disabled).toBe(true); // one question at a time
-    fireEvent.click(within(rowFor(a)).getByTestId("saved-confirm-no"));
-    expect(screen.queryByTestId("saved-confirm")).toBeNull();
-    expect(seen.filter((r) => r.method === "DELETE")).toEqual([]);
     fireEvent.click(within(rowFor(b)).getByTestId("saved-remove"));
-    expect(within(rowFor(b)).getByTestId("saved-confirm").getAttribute("data-target")).toBe(b);
-    fireEvent.click(within(rowFor(b)).getByTestId("saved-confirm-yes"));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0].getAttribute("data-saved-id")).toBe(a);
     expect(seen.filter((r) => r.method === "DELETE").map((r) => r.url)).toEqual([`/workbench/contract/saved/${b}`]);
@@ -207,7 +195,8 @@ describe("mark read and take off Saved", () => {
 describe("the Save buttons", () => {
   const btns = (item: { kind: "source" | "claim" | "reference"; id: string }, subject: string | null = alice.sub) =>
     <ToastProvider><SaveButtons item={item} subject={subject} /></ToastProvider>;
-  const on = (t: string) => screen.getByTestId(t).getAttribute("aria-pressed");
+  // the star is a pressed toggle; the reading button reads "Take off Saved" once saved (rwr-lib-saved-fid), so its state is data-saved
+  const on = (t: string) => screen.getByTestId(t).getAttribute(t === "save-reading" ? "data-saved" : "aria-pressed");
   it("offer nothing until the shell knows who is signed in", () => {
     render(btns({ kind: "source", id: SRC(1) }, null));
     expect(screen.queryByTestId("save-buttons")).toBeNull();

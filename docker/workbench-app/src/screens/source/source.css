@@ -25,7 +25,7 @@
 .library .source .sr-text { margin: 0; overflow-wrap: anywhere; white-space: normal; line-height: 1.55; }
 .library .source .sr-dim { color: var(--fg-2); }
 .library .source .sr-shared { font-size: 12px; }
-.library .source .sr-claim { background: var(--accent-soft); color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; border-radius: 3px; cursor: pointer; }
+.library .source .sr-claim { background: var(--accent-soft); color: var(--fg); text-decoration: underline dotted; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; border-radius: 3px; cursor: pointer; }
 .library .source .sr-claim.sr-dim { color: var(--fg-2); }
 .library .source .sr-claim:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .library .source .chunk-claims { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -50,3 +50,8 @@
   .library .source .body { grid-template-columns: minmax(0, 1fr); }
 }
 .library .source .priv-marker { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); white-space: normal; }
+.library .source .sr-sample { cursor: default; }
+/* the two badges (rwr-lib-saved-fid): Credibility and Currency, each a pill of its own; they wrap at 400 px */
+.library .source .badges-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.library .source .badges { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.library .source .badges .pill { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }

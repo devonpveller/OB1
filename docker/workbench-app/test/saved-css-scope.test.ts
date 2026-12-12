@@ -39,7 +39,7 @@ describe("saved.css and saved-buttons.css are scoped", () => {
     expect(saved).toMatch(/\.saved \.sv-main\s*\{[^}]*flex-wrap:\s*wrap/);
     expect(saved).toMatch(/\.saved \.sv-actions\s*\{[^}]*flex-wrap:\s*wrap/);
     expect(saved).toMatch(/\.saved \.sv-title\s*\{[^}]*overflow-wrap:\s*anywhere/);
-    expect(saved).toMatch(/\.saved \.sv-confirm p\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(saved).toMatch(/\.saved \.sv-who\s*\{[^}]*flex-wrap:\s*wrap/);
     expect(svb).toMatch(/\.svb\s*\{[^}]*flex-wrap:\s*wrap/);
     expect(svb).toMatch(/\.svb \.btn\s*\{[^}]*white-space:\s*normal/);
   });

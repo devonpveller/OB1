@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isSamePerson } from "../../screens/document-editor/editor-data";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { Link } from "../../shell/Link";
+import { useToast } from "../../shell/Toast";
 import { readOfItem, saveItem, unsaveItem, type SavedKind, type SavedRef } from "../../screens/saved/saved-data";
 import "./saved-buttons.css";
 
@@ -43,6 +44,7 @@ export function SaveButtons(p: SaveButtonsProps) {
 type Saved = { reading: string | null; favourite: string | null };
 
 function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
+  const toast = useToast();
   const [saved, setSaved] = useState<Saved | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -73,7 +75,20 @@ function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
       if (!live.current) return;
       setBusy(null);
       if (r === "failed") setProblem(MSG.takeFailed);
-      else { setSaved({ ...saved, [how]: null }); setSaid(how === "reading" ? "Taken off your reading list." : "Taken off your favourites."); }
+      else {
+        setSaved({ ...saved, [how]: null });
+        // no confirmation: it is taken off at once and a toast offers Undo (a new save of the same item, the same way)
+        const epoch = stateEpoch();
+        toast({ message: "Taken off Saved.", undoLabel: "Undo", onUndo: () => {
+          if (epoch !== stateEpoch()) return; // another person is on the page: nothing goes out under them
+          void saveItem(item, how).then((o) => {
+            if (epoch !== stateEpoch()) return;
+            if (o.kind === "saved") { if (live.current) setSaved((cur) => (cur ? { ...cur, [how]: o.id } : cur)); }
+            else if (live.current) setProblem("It could not be put back just now. Save it again.");
+            else toast({ message: "It could not be put back just now. Save it again." });
+          });
+        } });
+      }
       return;
     }
     const r = await saveItem(item, how);
@@ -95,8 +110,8 @@ function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
     <div className="svb" data-testid="save-buttons" data-ready={ready ? "true" : "false"} data-item-kind={item.kind}>
       <button type="button" className="btn sm" data-testid="save-fav" aria-pressed={saved?.favourite ? true : false} disabled={!ready || busy !== null}
         onClick={() => void press("favourite")}>{saved?.favourite ? "★ Favourite" : "☆ Favourite"}</button>
-      <button type="button" className="btn sm" data-testid="save-reading" aria-pressed={saved?.reading ? true : false} disabled={!ready || busy !== null}
-        onClick={() => void press("reading")}>{saved?.reading ? "Saved for reading" : "Save for reading"}</button>
+      <button type="button" className="btn sm" data-testid="save-reading" data-saved={saved?.reading ? "true" : "false"} disabled={!ready || busy !== null}
+        onClick={() => void press("reading")}>{saved?.reading ? "Take off Saved" : "Save for reading"}</button>
       {(saved?.reading || saved?.favourite) && <Link to="/library/saved" data-testid="save-see">See Saved</Link>}
       {said && <p className="meta svb-line" role="status" data-testid="save-said">{said}</p>}
       {problem && <p className="svb-problem" role="alert" data-testid="save-problem">{problem}</p>}

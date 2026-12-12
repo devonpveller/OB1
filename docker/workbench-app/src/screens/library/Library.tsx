@@ -21,7 +21,6 @@ import {
   stateEpoch, subscribeState, type RecentItem,
 } from "../../lib/state";
 import { STRIP_N, closeKeys, closeSet, keyOf, lockIn, openIn, titles, type CloseScope } from "../../lib/recent";
-import { PrivateTab } from "./PrivateTab";
 import { TimeStrip } from "../../components/timeline/TimeStrip";
 import { useRememberedSpan } from "../../lib/timeline-span";
 import { ITEMS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
@@ -35,15 +34,16 @@ import {
 import { Saved } from "../saved/Saved";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
+import { AddToReferences } from "../../components/references/AddToReferences";
+import { FlagForCleanup } from "../../components/flag/FlagForCleanup";
 import "./library.css";
 
-type TabId = "discover" | "fordoc" | "saved" | "insights" | "private";
+type TabId = "discover" | "fordoc" | "saved" | "insights";
 const TABS: { id: TabId; path: string; label: string; phase: number; will: string }[] = [
   { id: "discover", path: "/library", label: "Discover", phase: 2, will: "Browse the shared library: how far out to look, what is new, and what sits next to what you have." },
   { id: "fordoc", path: "/library/for-document", label: "For my document", phase: 2, will: "Sources and claims chosen for the document you have locked." },
   { id: "saved", path: "/library/saved", label: "Saved", phase: 2, will: "Your reading list and favourites." },
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
-  { id: "private", path: "/library/private", label: "Only me", phase: 2, will: "Your private claims, and your email and podcast sources: only you can see them." },
 ];
 
 // What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover and For my document wire
@@ -53,8 +53,10 @@ const TIME_MEANING: Record<TabId, { meaning: string; verb: string }> = {
   fordoc: { meaning: "When it joined", verb: "Joined" },
   saved: { meaning: "When you saved it", verb: "Saved" },
   insights: { meaning: "Attention in this period", verb: "Attention" },
-  private: { meaning: "", verb: "" },
 };
+// The old "Only me" tab (rwr-lib-private) is the "Who can see it: Only me" chip on Saved now (rwr-lib-saved-fid, D6): its address still
+// opens Saved with that chip on, so a bookmark or a link from Your data keeps working.
+const PRIVATE_PATH = "/library/private";
 
 // `section` / `quote` are what a cite from the source screen carries (the part cited); `from` says where the cite was gathered
 type Item = { kind: "source" | "claim"; id: string; section?: string; quote?: string; from?: string };
@@ -110,7 +112,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const accountError = useSyncExternalStore(subscribeState, getAccountError);
   const locked = useSyncExternalStore(subscribeState, getLockedDocument);
 
-  const tab = TABS.find((t) => t.path === route.path) ?? TABS[0];
+  const tab = TABS.find((t) => t.path === (route.path === PRIVATE_PATH ? "/library/saved" : route.path)) ?? TABS[0];
   const item = parseItem(window.location.search);
   const openItem = item && item !== "bad" ? item : null;
 
@@ -173,7 +175,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemKey, loaded, itemSettled]);
 
-  const showStrip = !openItem && item !== "bad" && tab.id !== "private";
+  const showStrip = !openItem && item !== "bad";
   const stripAxis = axisOf(spanStore.remembered.span, todayNum());
   const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights");
   const feed: FeedView = useMemo(() => (
@@ -411,10 +413,20 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
             const why = privateSeen ? "it is private to you, and a private source is not cited in a document" : whyNotCitable(openItem, itemState);
             const buttons = (
               <>
-                <button type="button" data-testid="item-add" disabled={adding || why !== null} aria-describedby={why ? "why-item" : undefined}
-                  onClick={() => startAdd([{ ...openItem, from: openItem.kind === "source" ? "source" : "library" }])}>{lockedTitle ? `Add to ${lockedTitle}` : "Add to a document"}</button>
+                <AddToReferences lockedTitle={lockedTitle} disabled={adding || why !== null} whyId={why ? "why-item" : undefined}
+                  onPress={() => startAdd([{ ...openItem, from: openItem.kind === "source" ? "source" : "library" }])} />
+                {/* Pin: the chip's own pin in Recently viewed (the account's list), so this item does not drop off; it waits for the chip to exist */}
+                {(() => {
+                  const chipNow = recent.find((x) => keyOf(x) === itemKey);
+                  return <button type="button" data-testid="item-pin" aria-pressed={chipNow?.locked === true} disabled={busy || !chipNow}
+                    title="Pin in Recently viewed so it does not drop off" onClick={() => toggleLock(itemKey)}>{chipNow?.locked ? "Unpin" : "Pin"}</button>;
+                })()}
                 {/* V6 landing fix 2 (review F1): a source's Save buttons wait for the reader's answer (seen for THIS item) and never show for a private one */}
                 {(openItem.kind !== "source" || (seen?.key === itemKey && !privateSeen)) && <SaveButtons item={{ kind: openItem.kind, id: openItem.id }} subject={subject} />}
+                {/* Flag it: a source only (a flag names where it was made from, and a claim has no screen of its own yet); never for a private one */}
+                {openItem.kind === "source" && seen?.key === itemKey && !privateSeen && seen.seen !== null && (
+                  <FlagForCleanup item={{ kind: "source", id: openItem.id }} from={{ kind: "source", ref: openItem.id }} subject={subject} what="this source" label="Flag it" />
+                )}
                 <button type="button" data-testid="item-close" disabled={busy || recent.find((x) => keyOf(x) === itemKey)?.locked === true}
                   onClick={() => { void doClose([itemKey]); navigate("/library"); }}>Close this tab</button>
               </>
@@ -438,13 +450,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
           })()}
         </section>
       )}
-      {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} range={range} onDates={setSavedDates} />}
-      {!openItem && item !== "bad" && tab.id === "private" && (subject
-        ? <PrivateTab key={subject} />
-        : whoAnswered
-          ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
-          : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>)}
-      {!openItem && item !== "bad" && tab.id !== "private" && tab.id !== "saved" && (
+      {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} whoAnswered={whoAnswered} onlyMe={route.path === PRIVATE_PATH} range={range} onDates={setSavedDates} />}
+      {!openItem && item !== "bad" && tab.id !== "saved" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>

@@ -75,14 +75,14 @@ const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).len
 await go(`/library?source=${SRC(1)}`);
 await buttonsReady();
 ok((await count(T2("save-buttons"))) === 1, "the source's tab carries the Save buttons");
-await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.getAttribute('aria-pressed')==='true'`);
+await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.getAttribute('data-saved')==='true'`);
 await press("save-fav"); await waitFor(`document.querySelector('[data-testid=save-fav]')?.getAttribute('aria-pressed')==='true'`);
 let r = await rows();
 ok(r.length === 2 && r.every((x) => x.owner_sub === "u-alice" && x.item_id === SRC(1)) && JSON.stringify(r.map((x) => x.kind).sort()) === '["favourite","reading"]', `two rows, alice's, for the source: ${JSON.stringify(r.map((x) => x.kind))}`);
 ok(!JSON.stringify(r).includes("SAVED-SRC"), "the stored rows hold a reference and no title");
 ok(!(await ev(`document.title`)).includes("SAVED") && !(await ev(`location.href`)).includes("SAVED"), "no title in the page title or the address");
 await go(`/library?claim=${CLAIM1}`); await buttonsReady();
-await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.getAttribute('aria-pressed')==='true'`);
+await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.getAttribute('data-saved')==='true'`);
 ok((await rows()).length === 3, "a claim is saved the same way");
 ok(problems().length === 0, "no console error on the buttons" + (problems().length ? " " + JSON.stringify(problems().slice(0, 2)) : ""));
 
@@ -109,23 +109,57 @@ const hidden = await ev(`JSON.stringify([...document.querySelectorAll('[data-tes
 ok(hidden.length === 2 && hidden.every((h) => h.state === "suppressed" && /Reason: wrong source/.test(h.text) && !/SAVED-SRC Alpha/.test(h.text)), `hidden: state and reason shown, title not (${hidden.length} rows)`);
 ok((await count(T2("saved-row"))) === 3, "it was not removed");
 
-// ---- 6. the confirmation is keyed to its own row; Cancel sends nothing; Yes takes that one off
+// ---- 6. Take off Saved: removed at once, an undo toast, no confirm; Undo restores it
 await press("saved-remove");
-ok((await count(T2("saved-confirm"))) === 1, "one confirmation, under the row it asks about");
-const target = await ev(`document.querySelector('[data-testid=saved-confirm]').getAttribute('data-target')`);
-ok(await ev(`document.querySelector('[data-testid=saved-confirm]').closest('[data-testid=saved-row]').getAttribute('data-saved-id')`) === target, "the confirmation sits in its target's row");
-await press("saved-confirm-no");
-ok((await count(T2("saved-confirm"))) === 0 && (await rows()).length === 3, "Cancel closes it and sends nothing");
-await press("saved-remove"); await press("saved-confirm-yes");
 await waitFor(`document.querySelectorAll('[data-testid=saved-row]').length===2`);
-ok((await rows()).length === 2, "Yes took exactly one off");
+ok((await rows()).length === 2 && (await count(T2("saved-confirm"))) === 0, "one press took it off, and no confirmation was asked");
+ok(/Taken off Saved/.test((await text(T2("toast"))) ?? "") && (await count(T2("toast-undo"))) === 1, "a toast says so and offers Undo");
+ok((await ev(`document.querySelectorAll('[role=dialog], dialog').length`)) === 0, "no dialog");
+await view(400); await inner("Saved tab with the undo toast"); await view(1440);
+await press("toast-undo");
+await waitFor(`document.querySelectorAll('[data-testid=saved-row]').length===3`);
+ok((await rows()).length === 3 && (await count(T2("toast-undo"))) === 0, "Undo put the item back (three saved items again)");
+// ---- 6b. the Source tab's button reads Take off Saved once saved, with the same toast
+await go(`/library?source=${SRC(3)}`); await buttonsReady();
+await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.textContent==='Take off Saved'`);
+ok(true, "the Save button became Take off Saved");
+await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.textContent==='Save for reading'`);
+ok(/Taken off Saved/.test((await text(T2("toast"))) ?? "") && (await count(T2("toast-undo"))) === 1, "taking it off from the source shows the same Undo toast");
+await press("toast-undo"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.textContent==='Take off Saved'`);
+ok(true, "Undo from the source brought it back");
+await press("save-reading"); await waitFor(`document.querySelector('[data-testid=save-reading]')?.textContent==='Save for reading'`); // leave it off: three saved items stay
+
+// ---- 6c. Who can see it: Everyone / Only me (alice's own private source and claim are saved; bob has none)
+await stub("/__plant-saved", "POST", { person: "alice", item_kind: "claim", item_id: "c3000000-0000-4000-8000-0000000000f1", kind: "favourite" });
+await stub("/__plant-saved", "POST", { person: "alice", item_kind: "source", item_id: "b3000000-0000-4000-8000-0000000000e1", kind: "reading" });
+await go("/library/saved"); await savedReady();
+ok(await ev(`(()=>{const g=document.querySelector('[data-testid=saved-who]');const l=document.querySelector('[data-testid=saved-reading]');return !!g&&!!l&&!!(g.compareDocumentPosition(l)&Node.DOCUMENT_POSITION_FOLLOWING)})()`), "R1: the Who can see it chips sit above the lists");
+ok((await read("[data-testid=saved-who] button")).join("|") === "Everyone|Only me", "two chips: Everyone and Only me");
+ok((await count("[data-testid=tab-private]")) === 0 && JSON.stringify(await read("[data-testid=library-tabs] a")) === JSON.stringify(["Discover", "For my document", "Saved", "Insights"]), "the Only me TAB is gone");
+const everyone = await count(T2("saved-row"));
+await press("saved-who-me"); await waitFor(`document.querySelector('[data-testid=saved-who-me]')?.getAttribute('aria-pressed')==='true'`);
+await sleep(600);
+const mineRows = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=saved-row]')].map(e=>e.querySelector('[data-testid=saved-private]')!==null))`).then(JSON.parse);
+ok(everyone === 5 && mineRows.length === 2 && mineRows.every(Boolean), `Only me lists only the private items (${mineRows.length} of ${everyone}), each marked private`);
+ok(await waitFor(`document.querySelector('[data-testid=private-tab]') !== null`), "and shows the owner's private material under them");
+await axe("Saved, Only me (light)"); await view(400); await inner("Saved, Only me"); await view(1440);
+ok(!(await ev(`location.href`)).includes("only") && !/Private|SAVED/.test(await ev(`JSON.stringify({...localStorage, ...sessionStorage})`)), "the filter is in no address and no storage");
+await press("saved-who-everyone"); await waitFor(`document.querySelectorAll('[data-testid=saved-row]').length===5`);
+await go("/library/private"); await savedReady();
+ok((await ev(`document.querySelector('[data-testid=saved-who-me]')?.getAttribute('aria-pressed')`)) === "true" && (await ev(`document.querySelector('[data-testid=tab-saved]')?.getAttribute('aria-current')`)) === "page", "the old /library/private address opens Saved with Only me on");
+await setMode("bob"); await go("/library/saved"); await savedReady();
+await press("saved-who-me"); await waitFor(`document.querySelector('[data-testid=saved-private-none]') !== null`);
+ok((await count(T2("saved-row"))) === 0 && !/SAVED-|Private mail|CLAIM-PRIVATE/.test(await ev(`document.body.innerText`)), "two identities: bob's Only me shows none of alice's private items");
+await setMode("alice");
+// remove the two private plants so the later checks see three items
+for (const x of (await rows()).filter((x) => x.owner_sub === "u-alice" && /e1$|f1$/.test(x.item_id))) await fetch(`http://stub:9000/workbench/contract/saved/${x.id}`, { method: "DELETE" });
 
 // ---- 7. bob sees none of it, and no title of alice's is on his page
 await setMode("bob"); await go("/library/saved"); await savedReady();
 ok((await count(T2("saved-row"))) === 0 && (await text(T2("saved-unread"))) === "0 unread of 0", "bob's list is empty, count 0");
 ok(!/SAVED-/.test(await ev(`document.body.innerText`)), "nothing of alice's is on bob's page");
 await go(`/library?source=${SRC(2)}`); await buttonsReady();
-ok((await ev(`document.querySelector('[data-testid=save-reading]')?.getAttribute('aria-pressed')`)) === "false", "a source alice saved is not saved for bob");
+ok((await ev(`document.querySelector('[data-testid=save-reading]')?.getAttribute('data-saved')`)) === "false", "a source alice saved is not saved for bob");
 await setMode("alice");
 
 // ---- 8. nothing is kept in the browser; nothing select-like on the screen
