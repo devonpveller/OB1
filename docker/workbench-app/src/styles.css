@@ -140,6 +140,7 @@ a.row:hover { background: var(--bg); }
   .body { flex-direction: column; }
   .rail { width: auto; border-right: 0; border-bottom: 1px solid var(--line); overflow-y: visible; }
   .main { overflow-x: auto; overflow-y: visible; padding: 12px; }
+  .main:has(> [data-sticky-bar]) { overflow: visible; } /* the Review screen's bar is sticky to the page: a scrolling main would hold it still (rwr-review-fid) */
 }
 
 /* Ideas (rwr-ideas) */

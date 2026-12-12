@@ -130,3 +130,27 @@ export function summaryText(k: Counts): string {
 }
 // what the next version of the document is called when the change is merged now (null when not known)
 export const nextVersion = (c: Summary): number | null => { const v = c.recheckedAgainst ?? c.base; return v == null ? null : v + 1; };
+
+// "How you got here": the way the person reached the change, by where it came from (the canvas's wording; the change itself does not
+// carry the request text, so these say the way in, not the words).
+export function howText(kind: string): string {
+  if (kind === "chat") return "Document > Chat about it > a request to change this document.";
+  if (kind === "research") return "Document > Coverage > a gap > Draft an addition.";
+  if (kind === "refine") return "Document > highlight a passage > Refine > Propose a change.";
+  return "another tool proposed it for this document.";
+}
+// The link back to where it came from (null when there is nowhere to go): a chat opens Chat, a research run opens that run, Refine goes back to the document.
+export function originLink(o: Origin, docRef: string): { href: string; label: string } | null {
+  if (o.kind === "research" && o.ref) return { href: "/research?run=" + encodeURIComponent(o.ref), label: "Open the research run" };
+  if (o.kind === "chat") return { href: "/chat", label: "Open that chat" };
+  if (o.kind === "refine") return { href: docRef ? "/documents/d/" + encodeURIComponent(docRef) : "/documents", label: "Back to the passage" };
+  return null;
+}
+// Why Merge waits, or what it will do. This screen is stricter than the server: a part that is only commented (undecided) still needs a choice.
+export function mergeReason(c: Change): string {
+  const k = c.parts;
+  if (k.undecided > 0) return `Decide every part (accept, reject or send back) before merging: ${k.undecided === 1 ? "1 part is" : `${k.undecided} parts are`} still undecided.`;
+  if (k.accepted === 0) return "Nothing accepted: merging would change nothing. Discard instead, or accept a part.";
+  if (!c.canMerge) return c.blockers.join(" ") || "The server will not merge this change yet.";
+  return `Ready: merging makes v${nextVersion(c) ?? "?"} from the ${plural(k.accepted, "accepted part", "accepted parts")}.`;
+}

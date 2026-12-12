@@ -15,11 +15,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
-import { ago, docHref, NOT_FOUND, problem, resolveRef } from "../documents/docs-data";
+import { ago, docHref, NOT_FOUND, problem, readFile, resolveRef } from "../documents/docs-data";
 import { isSamePerson } from "../document-editor/editor-data";
 import { diffLines, DIFF_LINES, historyProblem, readCompare, readVersions, whatChanged, type Compare, type VersionRow } from "../document-editor/history-data";
 import {
-  COMMENT_MAX, decideAll, decidePart, discardChange, mergeChange, nextVersion, NO_CHANGE, originText, plural, readChange, readChanges, reviewProblem,
+  COMMENT_MAX, decideAll, decidePart, discardChange, howText, mergeChange, mergeReason, nextVersion, NO_CHANGE, ORIGIN_WORDS, originLink, originText, plural, readChange, readChanges, reviewProblem,
   summaryText, type Change, type Decision, type Listing, type Merged, type Part, type Summary,
 } from "./review-data";
 import "./review.css";
@@ -280,6 +280,7 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const [draft, setDraft] = useState<Draft | null>(null);
   const [asking, setAsking] = useState(false);     // "Discard this change?" is open (for THIS change)
   const [merged, setMerged] = useState<Merged | null>(null);
+  const [docTitle, setDocTitle] = useState("");     // the document's own name, for the breadcrumb and the headline (kept in this component only)
   const alive = useRef(true);
   const gen = useRef(0);
   const working = useRef(false);
@@ -298,6 +299,19 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
     }
   }, [id]);
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; gen.current++; }; }, [load, subject]);
+
+  useEffect(() => {
+    let on = true;
+    (async () => {
+      try {
+        const st = await resolveRef(docRef);
+        if (!on || !st.listed) return;
+        const f = await readFile(st.path);
+        if (on) setDocTitle(f.title);
+      } catch { /* the breadcrumb falls back to a plain word */ }
+    })();
+    return () => { on = false; };
+  }, [docRef, subject]);
 
   // the frame of every write: one at a time, for the same person only; the answer is the server's new truth. A refusal says why and the
   // change is read again, so what is on screen is what the server holds.
@@ -324,22 +338,22 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
 
   const decide = (p: Part, decision: Decision) => {
     if (!change || change.state !== "open") return;
-    void write(() => decidePart(id, p.id, { decision }), adopt, "The decision was not saved. Nothing was changed.");
+    void write(() => decidePart(id, p.id, { decision }), (c) => { adopt(c); setDraft((d) => (d?.part === p.id ? null : d)); }, "The decision was not saved. Nothing was changed.");
   };
   const all = (how: "accepted" | "rejected") => {
     if (!change || change.state !== "open") return;
     void write(() => decideAll(id, how), adopt, "The decisions were not saved. Nothing was changed.");
   };
-  const saveComment = (sendBack: boolean) => {
+  const saveComment = () => {
     if (!draft || !change) return;
     const text = draft.text.trim();
     if (!text || Array.from(text).length > COMMENT_MAX) return;
     const part = draft.part;
-    void write(() => decidePart(id, part, sendBack ? { decision: "sent_back", comment: text } : { comment: text }), (c) => { adopt(c); setDraft(null); },
+    void write(() => decidePart(id, part, { decision: "sent_back", comment: text }), (c) => { adopt(c); setDraft(null); },
       "The comment was not saved. Nothing was changed.");
   };
   const merge = () => {
-    if (!change || asking) return; // the button is disabled unless the server says it can merge; the server refuses anyway
+    if (!change || asking || change.parts.undecided > 0) return; // the button is disabled unless every part is decided and the server says it can merge; the server refuses anyway
     void write(() => mergeChange(id), (m) => {
       adopt(m.change); setMerged(m); setDraft(null);
       toastRef.current({ message: `Merged as v${m.version}.` });
@@ -376,132 +390,153 @@ function ChangeView({ docRef, id, subject }: { docRef: string; id: string; subje
   const next = nextVersion(change);
   const undecided = k.undecided;
   const partName = (p: Part) => `part ${p.index + 1}`;
+  const why = mergeReason(change);
+  const mergeReady = open && change.canMerge && undecided === 0 && k.accepted > 0;
+  const origin = originLink(change.origin, docRef);
   return (
-    <section className="screen rev" data-testid="review" data-change-state={change.state}>
-      <div className="rev-head"><h1 data-testid="rev-title">{change.title || "Untitled change"}</h1>{back}</div>
+    <section className="screen rev" data-testid="review" data-sticky-bar="" data-change-state={change.state}>
+      <div className="rev-head">
+        <nav className="crumbs" aria-label="Breadcrumb" data-testid="rev-crumbs">
+          <Link to={docHref(docRef)}>{docTitle || "The document"}</Link><span aria-hidden="true"> / </span><Link to={reviewHref(docRef)} data-testid="rev-back">Review</Link>
+        </nav>
+        <h1 data-testid="rev-title">{change.title || "Untitled change"}</h1>
+      </div>
+
+      <div className="rev-bar" data-testid="rev-bar" role="region" aria-label="Merge or discard this change">
+        <div className="rev-bar-row">
+          <span className={"pill " + (open ? "wait" : "done")} data-testid="rev-count">{open ? plural(k.total, "part", "parts") : change.state === "merged" ? `merged as v${change.mergedVersion ?? "?"}` : change.state}</span>
+          <div className="rev-acts rev-bar-acts">
+            {open && <button type="button" className="btn pri" data-testid="rev-merge" disabled={busy || asking || !mergeReady} onClick={merge}>{next ? `Merge ${k.accepted} accepted as v${next}` : `Merge ${k.accepted} accepted`}</button>}
+            {open && !asking && <button type="button" className="btn danger-line" data-testid="rev-discard" disabled={busy} onClick={() => setAsking(true)}>Discard this change</button>}
+            <Link to={docHref(docRef)} className="btn" data-testid="rev-back-doc">Back to the document</Link>
+          </div>
+        </div>
+        {open && <p className="meta" data-testid="rev-merge-why" role="status">{why}</p>}
+        {open && asking && (
+          <div className="rev-confirm" role="group" aria-label="Discard this change?" data-testid="rev-discard-ask" data-target={change.id}>
+            <p><strong>Discard this change?</strong> It closes and nothing is merged. It stays readable in History.</p>
+            <div className="rev-acts">
+              <button type="button" className="btn sm danger-line" data-testid="rev-discard-ok" disabled={busy} onClick={discard}>Discard it</button>
+              <button type="button" className="btn sm" data-testid="rev-discard-cancel" disabled={busy} onClick={() => setAsking(false)}>Keep reviewing</button>
+            </div>
+          </div>
+        )}
+      </div>
       {err && <p className="docs-err" role="alert" data-testid="rev-err">{err}</p>}
 
-      <section aria-labelledby="rev-h-from" className="card rev-sec" data-testid="rev-from">
-        <h2 id="rev-h-from" className="rev-h">Where this came from</h2>
-        <p>{originText(change.origin)}</p>
-        <OriginLink o={change.origin} />
-        <p className="meta" data-testid="rev-base">
-          Written against v{change.base ?? "?"}.
-          {open && change.movedOn ? ` The document is now v${change.recheckedAgainst ?? "?"}, so each part was re-checked against it.` : ""}
-          {open && !change.movedOn ? " The document has not changed since." : ""}
-        </p>
-        {open && change.overlapWith.length > 0 && (
-          <div data-testid="rev-overlaps">
-            {change.overlapWith.map((o) => (
-              <p key={o.changeId} className="meta">
-                Some parts overlap another open change: <Link to={reviewHref(docRef, o.changeId)}>{o.title || "Untitled change"}</Link> ({plural(o.partIds.length, "part", "parts")} here). Merge one first; the other is then checked against the result.
-              </p>
-            ))}
+      <div className="rev-cols">
+        <section aria-labelledby="rev-h-sum" className="card rev-sec rev-side" data-testid="rev-decisions">
+          <h2 id="rev-h-sum" className="rev-h">Your decisions</h2>
+          <div className="rev-line" data-testid="rev-pills">
+            <span className="pill run">{k.accepted} accepted</span>
+            <span className="pill bad">{k.rejected} rejected</span>
+            <span className="pill done">{k.undecided} undecided</span>
+            <span className="pill wait">{k.sent_back} sent back</span>
           </div>
-        )}
-      </section>
+          <p className="meta" data-testid="rev-summary">{summaryText(k)}</p>
+          {open && (
+            <div className="rev-acts">
+              <button type="button" className="btn sm" data-testid="rev-accept-all" disabled={busy || undecided === 0} onClick={() => all("accepted")}>Accept all</button>
+              <button type="button" className="btn sm" data-testid="rev-reject-all" disabled={busy || undecided === 0} onClick={() => all("rejected")}>Reject all</button>
+              <span className="meta">These two touch only the parts you have not decided yet.</span>
+            </div>
+          )}
+        </section>
 
-      {change.state === "merged" && (
-        <div className="card rev-note" data-testid="rev-merged">
-          <p><strong>{merged ? `Merged as v${merged.version}.` : `Merged as v${change.mergedVersion ?? "?"}.`}</strong> The accepted parts are in the document{merged ? ` (${plural(merged.applied, "part", "parts")} applied)` : ""}; History shows the merge.</p>
-          {merged && merged.citesToPlace > 0 && <p className="meta" data-testid="rev-cites">{plural(merged.citesToPlace, "cite", "cites")} that lost {merged.citesToPlace === 1 ? "its" : "their"} sentence moved to the document&apos;s &quot;to place&quot; list.</p>}
-          <div className="rev-acts"><Link to={docHref(docRef)} className="btn sm pri" data-testid="rev-open-doc">Open the document</Link></div>
+        <div className="rev-main">
+          <section className="rev-how" data-testid="rev-howcard">
+            <p className="rev-headline" data-testid="rev-headline">A proposed change to &quot;{docTitle || "this document"}&quot;, from {ORIGIN_WORDS[change.origin.kind] ?? "another tool"} - nothing in the document changes until you accept parts and merge.</p>
+            <p className="meta" data-testid="rev-how">How you got here: {howText(change.origin.kind)}{origin && <> <Link to={origin.href} data-testid="rev-origin-link">{origin.label}</Link></>}</p>
+            <p className="meta" data-testid="rev-reached">You reach this screen from a document, not from the main menu: History &rsaquo; Changes, Refine on a highlighted passage, or Draft an addition on a Coverage gap.</p>
+          </section>
+
+          {change.state === "merged" && (
+            <div className="card rev-note" data-testid="rev-merged">
+              <p><strong>{merged ? `Merged as v${merged.version}.` : `Merged as v${change.mergedVersion ?? "?"}.`}</strong> The accepted parts are in the document{merged ? ` (${plural(merged.applied, "part", "parts")} applied)` : ""}; History shows the merge.</p>
+              {merged && merged.citesToPlace > 0 && <p className="meta" data-testid="rev-cites">{plural(merged.citesToPlace, "cite", "cites")} that lost {merged.citesToPlace === 1 ? "its" : "their"} sentence moved to the document&apos;s &quot;to place&quot; list.</p>}
+              <div className="rev-acts"><Link to={docHref(docRef)} className="btn sm pri" data-testid="rev-open-doc">Open the document</Link></div>
+            </div>
+          )}
+          {change.state === "discarded" && (
+            <div className="card rev-note" data-testid="rev-discarded"><p><strong>Discarded.</strong> Nothing was merged. The change stays readable here and in History.</p></div>
+          )}
+          {open && change.overlapWith.length > 0 && (
+            <div className="rev-warn" data-testid="rev-overlaps">
+              {change.overlapWith.map((o) => (
+                <p key={o.changeId}>
+                  Some parts overlap another open change: <Link to={reviewHref(docRef, o.changeId)}>{o.title || "Untitled change"}</Link> ({plural(o.partIds.length, "part", "parts")} here). Merge one first; the other is then checked against the result.
+                </p>
+              ))}
+            </div>
+          )}
+
+          <section aria-labelledby="rev-h-parts" className="rev-sec">
+            <h2 id="rev-h-parts" className="rev-h">The parts <span className="meta">Choose Accept, Reject or Send back for each part. Send back asks for a comment.</span></h2>
+            <ol className="rev-parts" data-testid="rev-parts">
+              {change.partsList.map((p) => {
+                const editing = draft?.part === p.id;
+                return (
+                  <li key={p.id} className="card rev-part" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
+                    <div className="rev-line rev-part-head">
+                      <strong>Part {p.index + 1}</strong>
+                      <span className="meta">near line {p.line}</span>
+                      <span className={"pill " + (p.decision === "accepted" ? "run" : "")} data-testid="rev-decision">{p.decision === "sent_back" ? "sent back" : p.decision}</span>
+                      {open && p.fit === "no_longer_fits" && <span className="pill" data-testid="rev-nofit">no longer fits the document</span>}
+                      {open && (
+                        <div className="rev-seg" role="group" aria-label={`Decision for ${partName(p)}`}>
+                          <button type="button" className="rev-seg-b" data-pick="accepted" aria-pressed={p.decision === "accepted"} aria-label={`Accept ${partName(p)}`} data-testid={`rev-accept-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "accepted" ? "undecided" : "accepted")}>Accept</button>
+                          <button type="button" className="rev-seg-b" data-pick="rejected" aria-pressed={p.decision === "rejected"} aria-label={`Reject ${partName(p)}`} data-testid={`rev-reject-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "rejected" ? "undecided" : "rejected")}>Reject</button>
+                          <button type="button" className="rev-seg-b" data-pick="sent_back" aria-pressed={p.decision === "sent_back"} aria-label={`Send back ${partName(p)} with a comment`} title="Send back with a comment" data-testid={`rev-sendback-${p.index}`} disabled={busy || (!!draft && !editing)} onClick={() => setDraft({ part: p.id, text: p.comment })}>Send back</button>
+                        </div>
+                      )}
+                    </div>
+                    <PartDiff p={p} />
+                    {p.fit === "no_longer_fits" && open && <p className="meta">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
+                    {p.comment && !editing && (
+                      <p className="rev-comment" data-testid="rev-comment">
+                        <span className="meta">{p.decision === "sent_back" ? `Sent back to ${change.origin.kind === "research" ? "the research run as a note" : change.origin.kind === "chat" ? "the chat as a request" : "where it came from"}:` : "Your comment:"}</span> {p.comment}
+                      </p>
+                    )}
+                    {open && editing && draft && (
+                      <CommentBox index={p.index} text={draft.text} busy={busy} onText={(t) => setDraft({ part: p.id, text: t })}
+                        onSend={() => saveComment()} onCancel={() => setDraft(null)} />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
         </div>
-      )}
-      {change.state === "discarded" && (
-        <div className="card rev-note" data-testid="rev-discarded"><p><strong>Discarded.</strong> Nothing was merged. The change stays readable here and in History.</p></div>
-      )}
 
-      <section aria-labelledby="rev-h-sum" className="card rev-sec">
-        <h2 id="rev-h-sum" className="rev-h">Your decisions</h2>
-        <p data-testid="rev-summary">{summaryText(k)}</p>
-        {open && (
-          <div className="rev-acts">
-            <button type="button" className="btn sm" data-testid="rev-accept-all" disabled={busy || undecided === 0} onClick={() => all("accepted")}>Accept all</button>
-            <button type="button" className="btn sm" data-testid="rev-reject-all" disabled={busy || undecided === 0} onClick={() => all("rejected")}>Reject all</button>
-            <span className="meta">These two touch only the parts you have not decided yet.</span>
-          </div>
-        )}
-      </section>
-
-      <section aria-labelledby="rev-h-parts" className="rev-sec">
-        <h2 id="rev-h-parts" className="rev-h">The parts</h2>
-        <ol className="rev-parts" data-testid="rev-parts">
-          {change.partsList.map((p) => {
-            const editing = draft?.part === p.id;
-            return (
-              <li key={p.id} className="card rev-part" data-testid={"rev-part-" + p.index} data-decision={p.decision}>
-                <div className="rev-line">
-                  <strong>Part {p.index + 1}</strong>
-                  <span className="meta">near line {p.line}</span>
-                  <span className={"pill " + (p.decision === "accepted" ? "run" : "")} data-testid="rev-decision">{p.decision === "sent_back" ? "sent back" : p.decision}</span>
-                  {open && p.fit === "no_longer_fits" && <span className="pill" data-testid="rev-nofit">no longer fits the document</span>}
-                </div>
-                <PartDiff p={p} />
-                {p.fit === "no_longer_fits" && open && <p className="meta">The document changed here since this was written. Accepting it cannot be merged; reject it or send it back.</p>}
-                {p.comment && !editing && (
-                  <p className="rev-comment" data-testid="rev-comment">
-                    <span className="meta">{p.decision === "sent_back" ? `Sent back to ${change.origin.kind === "research" ? "the research run as a note" : change.origin.kind === "chat" ? "the chat as a request" : "where it came from"}:` : "Your comment:"}</span> {p.comment}
-                  </p>
-                )}
-                {open && !editing && (
-                  <div className="rev-acts">
-                    <button type="button" className="btn sm" aria-pressed={p.decision === "accepted"} aria-label={`Accept ${partName(p)}`} data-testid={`rev-accept-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "accepted" ? "undecided" : "accepted")}>Accept</button>
-                    <button type="button" className="btn sm" aria-pressed={p.decision === "rejected"} aria-label={`Reject ${partName(p)}`} data-testid={`rev-reject-${p.index}`} disabled={busy} onClick={() => decide(p, p.decision === "rejected" ? "undecided" : "rejected")}>Reject</button>
-                    <button type="button" className="btn sm" aria-label={`${p.comment ? "Edit the comment on" : "Comment on"} ${partName(p)}`} data-testid={`rev-comment-${p.index}`} disabled={busy || !!draft} onClick={() => setDraft({ part: p.id, text: p.comment })}>{p.comment ? "Edit comment" : "Comment"}</button>
-                  </div>
-                )}
-                {open && editing && draft && (
-                  <CommentBox index={p.index} text={draft.text} busy={busy} onText={(t) => setDraft({ part: p.id, text: t })}
-                    onSave={() => saveComment(false)} onSend={() => saveComment(true)} onCancel={() => setDraft(null)} />
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </section>
-
-      <section aria-labelledby="rev-h-does" className="card rev-sec" data-testid="rev-does">
-        <h2 id="rev-h-does" className="rev-h">What merging does</h2>
-        <ul className="rev-steps">
-          <li>The accepted parts are written into the document as a new version{next ? `, v${next}` : ""}. If the document has text that is not a version yet, that is saved as a version first.</li>
-          <li>Rejected parts, and parts you sent back, are not applied. They stay with this change.</li>
-          <li>A part that no longer fits the document is never forced in: the merge is refused and nothing is written.</li>
-          <li>A cite whose sentence goes away moves to the document&apos;s &quot;to place&quot; list; it never disappears{open ? ` (${plural(change.citesToPlace, "cite would move", "cites would move")} with the parts accepted now)` : ""}.</li>
-        </ul>
-        {open && (
-          <>
-            {!change.canMerge && (
+        <div className="rev-info">
+          <section aria-labelledby="rev-h-from" className="card rev-sec" data-testid="rev-from">
+            <h2 id="rev-h-from" className="rev-h">Where this came from</h2>
+            <p>{originText(change.origin)}</p>
+            <p className="meta" data-testid="rev-base">
+              Written against v{change.base ?? "?"}.
+              {open && change.movedOn ? ` The document is now v${change.recheckedAgainst ?? "?"}, so each part was re-checked against it.` : ""}
+              {open && !change.movedOn ? " The document has not changed since." : ""}
+            </p>
+          </section>
+          <section aria-labelledby="rev-h-does" className="card rev-sec" data-testid="rev-does">
+            <h2 id="rev-h-does" className="rev-h">What merging does</h2>
+            <ul className="rev-steps">
+              <li>The accepted parts are written into the document as a new version{next ? `, v${next}` : ""}. If the document has text that is not a version yet, that is saved as a version first.</li>
+              <li>Rejected parts, and parts you sent back, are not applied. They stay with this change.</li>
+              <li>A part that no longer fits the document is never forced in: the merge is refused and nothing is written.</li>
+              <li>A cite whose sentence goes away moves to the document&apos;s &quot;to place&quot; list; it never disappears{open ? ` (${plural(change.citesToPlace, "cite would move", "cites would move")} with the parts accepted now)` : ""}.</li>
+            </ul>
+            {open && !change.canMerge && (
               <div data-testid="rev-blockers" role="status">
-                <p className="meta">Merge is not available yet:</p>
+                <p className="meta">The server will not merge yet:</p>
                 <ul className="rev-steps">{change.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
               </div>
             )}
-            {!asking && (
-              <div className="rev-acts">
-                <button type="button" className="btn pri" data-testid="rev-merge" disabled={busy || !change.canMerge} onClick={merge}>{next ? `Merge as v${next}` : "Merge"}</button>
-                <button type="button" className="btn danger-line" data-testid="rev-discard" disabled={busy} onClick={() => setAsking(true)}>Discard</button>
-              </div>
-            )}
-            {asking && (
-              <div className="rev-confirm" role="group" aria-label="Discard this change?" data-testid="rev-discard-ask" data-target={change.id}>
-                <p><strong>Discard this change?</strong> It closes and nothing is merged. It stays readable in History.</p>
-                <div className="rev-acts">
-                  <button type="button" className="btn sm danger-line" data-testid="rev-discard-ok" disabled={busy} onClick={discard}>Discard it</button>
-                  <button type="button" className="btn sm" data-testid="rev-discard-cancel" disabled={busy} onClick={() => setAsking(false)}>Keep reviewing</button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </section>
+          </section>
+        </div>
+      </div>
     </section>
   );
-}
-
-function OriginLink({ o }: { o: Change["origin"] }) {
-  if (o.kind === "research" && o.ref) return <p><Link to={"/research?run=" + encodeURIComponent(o.ref)} data-testid="rev-origin-link">Open the research run</Link></p>;
-  return null;
 }
 
 function PartDiff({ p }: { p: Part }) {
@@ -518,8 +553,8 @@ function PartDiff({ p }: { p: Part }) {
   );
 }
 
-function CommentBox({ index, text, busy, onText, onSave, onSend, onCancel }: {
-  index: number; text: string; busy: boolean; onText: (t: string) => void; onSave: () => void; onSend: () => void; onCancel: () => void;
+function CommentBox({ index, text, busy, onText, onSend, onCancel }: {
+  index: number; text: string; busy: boolean; onText: (t: string) => void; onSend: () => void; onCancel: () => void;
 }) {
   const uid = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -530,10 +565,9 @@ function CommentBox({ index, text, busy, onText, onSave, onSend, onCancel }: {
     <div className="rev-cbox" data-testid={"rev-cbox-" + index}>
       <label htmlFor={uid} className="meta">Your comment on part {index + 1}</label>
       <textarea id={uid} ref={ref} rows={3} autoComplete="off" value={text} disabled={busy} aria-describedby={uid + "n"} data-testid="rev-comment-text" onChange={(e) => onText(e.target.value)} />
-      <p id={uid + "n"} className={"meta" + (over ? " rev-over" : "")}>{over ? `${Array.from(clean).length} characters: at most ${COMMENT_MAX}.` : `At most ${COMMENT_MAX} characters. A comment counts as dealt with for Merge. Sending it back marks the part as sent back and keeps your comment with the change; nothing is sent anywhere from here.`}</p>
+      <p id={uid + "n"} className={"meta" + (over ? " rev-over" : "")}>{over ? `${Array.from(clean).length} characters: at most ${COMMENT_MAX}.` : `Send back needs a comment, at most ${COMMENT_MAX} characters. It marks the part as sent back and keeps your comment with the change; nothing is sent anywhere from here.`}</p>
       <div className="rev-acts">
-        <button type="button" className="btn sm pri" data-testid="rev-comment-save" disabled={busy || !clean || over} onClick={onSave}>Save comment</button>
-        <button type="button" className="btn sm" data-testid="rev-comment-send" disabled={busy || !clean || over} onClick={onSend}>Send back with this comment</button>
+        <button type="button" className="btn sm pri" data-testid="rev-comment-send" disabled={busy || !clean || over} onClick={onSend}>Send back</button>
         <button type="button" className="btn sm" data-testid="rev-comment-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </div>

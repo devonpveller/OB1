@@ -36,3 +36,39 @@
 .rev .danger-line { border-color: var(--danger); color: var(--danger); }
 .rev .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
 .rev .meta, .rev p { overflow-wrap: anywhere; }
+
+/* rwr-review-fid: the canvas's Review (v95). One segmented choice per part; Merge and Discard in a bar that stays in view above the parts;
+   Your decisions beside (wide) or above (narrow) the parts; the way the change came in. Every flex row wraps, so nothing is wider than main at 400 px. */
+.rev { max-width: 1200px; }
+.rev .rev-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border: 1px solid var(--amber-line); border-radius: 10px; background: var(--panel); box-shadow: 0 -24px 0 0 var(--bg), 0 2px 6px rgba(0, 0, 0, 0.08); }
+.rev .rev-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rev .rev-bar-acts { margin-left: auto; justify-content: flex-end; }
+.rev .rev-bar .meta { margin: 0; }
+.rev .rev-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+.rev .rev-side, .rev .rev-main, .rev .rev-info { min-width: 0; }
+.rev .rev-main, .rev .rev-info { display: flex; flex-direction: column; gap: 14px; }
+.rev .rev-how { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border: 1px solid var(--amber-line); border-radius: 10px; background: var(--amber-soft); color: var(--amber-text); }
+.rev .rev-how p { margin: 0; overflow-wrap: anywhere; }
+.rev .rev-how .meta { color: var(--amber-text); }
+.rev .rev-headline { font-weight: 600; font-size: 15px; }
+.rev .rev-warn { padding: 10px 14px; border: 1px solid var(--amber-line); border-radius: 10px; background: var(--amber-soft); color: var(--amber-text); font-size: 13px; }
+.rev .rev-warn p { margin: 0; overflow-wrap: anywhere; }
+.rev .rev-part-head { gap: 6px 10px; }
+.rev .rev-seg { margin-left: auto; display: inline-flex; flex-wrap: wrap; }
+.rev .rev-seg-b { height: 28px; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg); font-size: 12px; border-radius: 0; margin-left: -1px; }
+.rev .rev-seg-b:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.rev .rev-seg-b:last-child { border-radius: 0 6px 6px 0; }
+.rev .rev-seg-b[aria-pressed="true"] { color: var(--on-accent); font-weight: 600; }
+.rev .rev-seg-b[data-pick="accepted"][aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.rev .rev-seg-b[data-pick="rejected"][aria-pressed="true"] { background: var(--danger); border-color: var(--danger); }
+.rev .rev-seg-b[data-pick="sent_back"][aria-pressed="true"] { background: var(--amber-text); border-color: var(--amber-text); }
+.rev .rev-part[data-decision="accepted"] { border-color: var(--accent); }
+.rev .rev-part[data-decision="rejected"] { border-color: var(--danger); }
+.rev .rev-part[data-decision="sent_back"] { border-color: var(--amber); }
+.rev .pill.bad { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+@media (min-width: 1000px) {
+  .rev .rev-cols { grid-template-columns: minmax(0, 1fr) 300px; }
+  .rev .rev-main { grid-column: 1; grid-row: 1 / span 2; }
+  .rev .rev-side { grid-column: 2; grid-row: 1; }
+  .rev .rev-info { grid-column: 2; grid-row: 2; }
+}

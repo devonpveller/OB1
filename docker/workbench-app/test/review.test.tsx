@@ -96,27 +96,27 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe("acceptance 1: Merge is disabled until every part is decided or commented, and the reason is shown", () => {
+describe("acceptance 1: Merge is disabled until every part is decided, and the reason is shown", () => {
   it("starts disabled with the server's reason; each decision or comment moves it; the last one enables it", async () => {
     const c = plantChange();
     renderReview(c.id);
     await ready();
     const merge = screen.getByTestId("rev-merge") as HTMLButtonElement;
     expect(merge.disabled).toBe(true);
-    expect(merge.textContent).toBe("Merge as v3");
+    expect(merge.textContent).toBe("Merge 0 accepted as v3");
     expect(screen.getByTestId("rev-blockers").textContent).toMatch(/3 parts are undecided and have no comment/);
     fireEvent.click(screen.getByTestId("rev-accept-0"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/2 parts are undecided and have no comment/));
     expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("rev-reject-1"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/1 part is undecided and has no comment/));
-    // a comment alone counts as dealt with
-    fireEvent.click(screen.getByTestId("rev-comment-2"));
+    // sending the last part back (with its comment) decides it
+    fireEvent.click(screen.getByTestId("rev-sendback-2"));
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "ask me again later" } });
-    fireEvent.click(screen.getByTestId("rev-comment-save"));
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
     await waitFor(() => expect(screen.queryByTestId("rev-blockers")).toBeNull());
     expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByTestId("rev-summary").textContent).toMatch(/1 accepted, 1 rejected, 1 undecided \(1 of them with a comment\)/);
+    expect(screen.getByTestId("rev-summary").textContent).toMatch(/1 accepted, 1 rejected, 1 sent back/);
     expect(posts(/\/merge$/).length).toBe(0);
   });
   it("with nothing accepted Merge stays disabled and says so (discard is the way out)", async () => {
@@ -161,7 +161,7 @@ describe("acceptance 1: Merge is disabled until every part is decided or comment
     fireEvent.click(screen.getByTestId("rev-accept-all"));
     await waitFor(() => expect(screen.getByTestId("rev-blockers").textContent).toMatch(/1 accepted part no longer fits/));
     expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("rev-merge").textContent).toBe("Merge as v4");
+    expect(screen.getByTestId("rev-merge").textContent).toBe("Merge 3 accepted as v4");
   });
 });
 
@@ -218,7 +218,7 @@ describe("acceptance 3: a part sent back is recorded for its origin", () => {
       const c = plantChange({ origin_kind: kind, origin_ref: "run-7" });
       renderReview(c.id);
       await ready();
-      fireEvent.click(screen.getByTestId("rev-comment-1"));
+      fireEvent.click(screen.getByTestId("rev-sendback-1"));
       expect((screen.getByTestId("rev-comment-send") as HTMLButtonElement).disabled).toBe(true); // nothing to send yet
       fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "keep this line, say why instead" } });
       fireEvent.click(screen.getByTestId("rev-comment-send"));
@@ -275,7 +275,7 @@ describe("the change view: diff, overlaps, discard", () => {
     fireEvent.click(screen.getByTestId("rev-discard"));
     const ask = screen.getByTestId("rev-discard-ask");
     expect(ask.getAttribute("data-target")).toBe(c.id);
-    expect(screen.queryByTestId("rev-merge")).toBeNull(); // the other buttons wait while the question is open
+    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true); // the other buttons wait while the question is open
     expect(posts(/discard$/).length).toBe(0);
     fireEvent.click(screen.getByTestId("rev-discard-cancel"));
     expect(screen.queryByTestId("rev-discard-ask")).toBeNull();
@@ -301,9 +301,9 @@ describe("the change view: diff, overlaps, discard", () => {
     const c = plantChange();
     renderReview(c.id);
     await ready();
-    fireEvent.click(screen.getByTestId("rev-comment-0"));
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "x".repeat(2001) } });
-    expect((screen.getByTestId("rev-comment-save") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("rev-comment-send") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("rev-cbox-0").textContent).toMatch(/2001 characters: at most 2000/);
   });
 });
@@ -424,7 +424,7 @@ describe("acceptance 4: the two-identity test", () => {
     const c = plantChange();
     const r = renderReview(c.id);
     await ready();
-    fireEvent.click(screen.getByTestId("rev-comment-0"));
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: `a private thought ${MARK}` } });
     who = "bob";
     r.as("u-bob");
@@ -458,9 +458,9 @@ describe("acceptance 5: nothing private is kept in the browser or on a shared su
     window.history.pushState({}, "", `/documents/d/${ref}/review/${c.id}`);
     render(<App />);
     await ready();
-    fireEvent.click(screen.getByTestId("rev-comment-0"));
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: `note ${MARK}` } });
-    fireEvent.click(screen.getByTestId("rev-comment-save"));
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
     await waitFor(() => expect(within(part(0)).getByTestId("rev-comment").textContent).toContain(MARK));
     fireEvent.click(screen.getByTestId("rev-accept-all"));
     await waitFor(() => expect(screen.getByTestId("rev-summary").textContent).toMatch(/accepted/));
@@ -523,7 +523,7 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     const c = plantChange({ origin_kind: "chat" });
     renderReview(c.id);
     await ready();
-    fireEvent.click(screen.getByTestId("rev-comment-1"));
+    fireEvent.click(screen.getByTestId("rev-sendback-1"));
     expect(screen.getByTestId("rev-cbox-1").textContent).not.toMatch(/deliver|hands it|handed|is sent to|sent to the/i);
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "why" } });
     fireEvent.click(screen.getByTestId("rev-comment-send"));
@@ -538,7 +538,7 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     await ready();
     fireEvent.click(screen.getByTestId("rev-accept-0"));
     await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
-    fireEvent.click(screen.getByTestId("rev-comment-1"));
+    fireEvent.click(screen.getByTestId("rev-sendback-1"));
     fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "c" } });
     fireEvent.click(screen.getByTestId("rev-comment-send"));
     await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
@@ -607,5 +607,195 @@ describe("fix round 1: the server's text shape, the words, the list guard, ?chan
     render(<App />);
     await ready();
     expect(screen.getByTestId("rev-title").textContent).toBe("ALPHA via the shell");
+  });
+});
+
+// ─────────────────────────────── rwr-review-fid: Review matches the approved canvas (v95) ───────────────────────────────
+describe("rwr-review-fid: one segmented choice per part", () => {
+  it("each part has Accept / Reject / Send back in one group, never more than one pressed, and no separate Comment button", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    for (let i = 0; i < 3; i++) {
+      const g = within(part(i)).getByRole("group", { name: `Decision for part ${i + 1}` });
+      expect([...g.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Accept", "Reject", "Send back"]);
+      expect(g.querySelectorAll("[aria-pressed=true]").length).toBe(0);
+      expect(screen.queryByTestId("rev-comment-" + i)).toBeNull();
+    }
+  });
+  it("Send back opens the comment box and writes nothing until a comment is sent; then one write holds the decision and the comment", async () => {
+    const c = plantChange({ origin_kind: "chat" });
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-sendback-1"));
+    expect(screen.getByTestId("rev-cbox-1")).toBeTruthy();
+    expect(posts(/decide$/).length).toBe(0);
+    expect((screen.getByTestId("rev-comment-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "   " } });
+    expect((screen.getByTestId("rev-comment-send") as HTMLButtonElement).disabled).toBe(true); // blanks are no comment
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "which line, and why?" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("sent_back"));
+    expect(posts(/decide$/).length).toBe(1);
+    expect(posts(/decide$/)[0].body).toEqual({ part_id: chg.all()[0].parts[1].id, decision: "sent_back", comment: "which line, and why?" });
+    expect(screen.queryByTestId("rev-cbox-1")).toBeNull();
+    expect(screen.getByTestId("rev-sendback-1").getAttribute("aria-pressed")).toBe("true");
+  });
+  it("cancelling Send back leaves the part as it was", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "x" } });
+    fireEvent.click(screen.getByTestId("rev-comment-cancel"));
+    expect(screen.queryByTestId("rev-cbox-0")).toBeNull();
+    expect(part(0).getAttribute("data-decision")).toBe("undecided");
+    expect(posts(/decide$/).length).toBe(0);
+  });
+  it("a part cannot be both Accepted and sent back: choosing one replaces the other, and exactly one button is pressed", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "ask first" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("sent_back"));
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(part(0).getAttribute("data-decision")).toBe("accepted"));
+    const g = within(part(0)).getByRole("group", { name: "Decision for part 1" });
+    expect([...g.querySelectorAll("[aria-pressed=true]")].map((b) => b.textContent)).toEqual(["Accept"]);
+    expect(chg.all()[0].parts[0].decision).toBe("accepted");
+    fireEvent.click(screen.getByTestId("rev-sendback-0")); // and back again: the box reopens with the earlier comment
+    expect((screen.getByTestId("rev-comment-text") as HTMLTextAreaElement).value).toBe("ask first");
+  });
+  it("another part's Send back waits while a comment box is open (one draft at a time)", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-sendback-0"));
+    expect((screen.getByTestId("rev-sendback-1") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("rwr-review-fid: the sticky bar and Your decisions", () => {
+  it("Merge N accepted as vN and Discard sit in a bar that comes before the parts in the page and is sticky", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    const bar = screen.getByTestId("rev-bar");
+    expect(bar.contains(screen.getByTestId("rev-merge"))).toBe(true);
+    expect(bar.contains(screen.getByTestId("rev-discard"))).toBe(true);
+    expect(bar.contains(screen.getByTestId("rev-merge-why"))).toBe(true);
+    expect(bar.compareDocumentPosition(screen.getByTestId("rev-parts")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("rev-discard").textContent).toBe("Discard this change");
+    expect(readFileSync("src/screens/review/review.css", "utf8")).toMatch(/\.rev \.rev-bar \{[^}]*position: sticky;[^}]*top: 0/);
+  });
+  it("Accept all and Reject all live in the Your decisions card (before the parts), not in the bar", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    const card = screen.getByTestId("rev-decisions");
+    expect(card.contains(screen.getByTestId("rev-accept-all"))).toBe(true);
+    expect(card.contains(screen.getByTestId("rev-reject-all"))).toBe(true);
+    expect(screen.getByTestId("rev-bar").contains(screen.getByTestId("rev-accept-all"))).toBe(false);
+    expect(card.compareDocumentPosition(screen.getByTestId("rev-parts")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.textContent).toMatch(/0 accepted/);
+    expect(card.textContent).toMatch(/3 undecided/);
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(card.textContent).toMatch(/1 accepted/));
+    expect(card.textContent).toMatch(/2 undecided/);
+  });
+  it("Merge says how many parts it takes, stays disabled while any part is undecided and says why, then enables", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    const merge = () => screen.getByTestId("rev-merge") as HTMLButtonElement;
+    expect(merge().textContent).toBe("Merge 0 accepted as v3");
+    expect(merge().disabled).toBe(true);
+    expect(screen.getByTestId("rev-merge-why").textContent).toMatch(/Decide every part \(accept, reject or send back\) before merging/);
+    fireEvent.click(screen.getByTestId("rev-accept-0"));
+    await waitFor(() => expect(merge().textContent).toBe("Merge 1 accepted as v3"));
+    fireEvent.click(screen.getByTestId("rev-reject-1"));
+    await waitFor(() => expect(part(1).getAttribute("data-decision")).toBe("rejected"));
+    expect(merge().disabled).toBe(true);
+    expect(screen.getByTestId("rev-merge-why").textContent).toMatch(/1 part is still undecided/);
+    fireEvent.click(screen.getByTestId("rev-sendback-2"));
+    fireEvent.change(screen.getByTestId("rev-comment-text"), { target: { value: "needs a source" } });
+    fireEvent.click(screen.getByTestId("rev-comment-send"));
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    expect(screen.getByTestId("rev-merge-why").textContent).toMatch(/Ready: merging makes v3 from the 1 accepted part/);
+  });
+  it("a part that only has a comment (older data) is still undecided for this screen: Merge waits and says so", async () => {
+    const c = plantChange();
+    const pid = (i: number) => chg.all()[0].parts[i].id;
+    for (const [i, how] of [[0, { decision: "accepted" }], [1, { decision: "rejected" }], [2, { comment: "just a note" }]] as const) {
+      const r = chg.handle("alice", "POST", `/workbench/documents/changes/${c.id}/decide`, { part_id: pid(i), ...how })!;
+      expect(r.status).toBe(200);
+    }
+    renderReview(c.id);
+    await ready();
+    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("rev-merge-why").textContent).toMatch(/1 part is still undecided/);
+  });
+  it("with nothing accepted the reason says to discard or accept a part", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-reject-all"));
+    await waitFor(() => expect(screen.getByTestId("rev-merge-why").textContent).toMatch(/Nothing accepted: merging would change nothing/));
+    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("while the Discard question is open the Merge and Discard buttons are disabled, and the question is keyed to this change", async () => {
+    const c = plantChange();
+    renderReview(c.id);
+    await ready();
+    fireEvent.click(screen.getByTestId("rev-accept-all"));
+    await waitFor(() => expect(screen.getByTestId("rev-merge")).toBeTruthy());
+    await waitFor(() => expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("rev-discard"));
+    expect(screen.getByTestId("rev-discard-ask").getAttribute("data-target")).toBe(c.id);
+    expect(screen.getByTestId("rev-bar").contains(screen.getByTestId("rev-discard-ask"))).toBe(true);
+    expect((screen.getByTestId("rev-merge") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("rev-discard")).toBeNull();
+  });
+});
+
+describe("rwr-review-fid: where the change came from", () => {
+  it("shows the breadcrumb '<document> / Review', the headline, and the 'reached from a document' line", async () => {
+    const c = plantChange({ origin_kind: "chat" });
+    renderReview(c.id);
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("rev-crumbs").textContent).toMatch(/^ALPHA Upgrading the CPU\s*\/\s*Review/));
+    expect(within(screen.getByTestId("rev-crumbs")).getByRole("link", { name: "ALPHA Upgrading the CPU" }).getAttribute("href")).toBe(`/documents/d/${ref}`);
+    expect(screen.getByTestId("rev-headline").textContent).toBe('A proposed change to "ALPHA Upgrading the CPU", from a chat - nothing in the document changes until you accept parts and merge.');
+    expect(screen.getByTestId("rev-reached").textContent).toMatch(/You reach this screen from a document, not from the main menu/);
+  });
+  it("How you got here names the way in for each origin and links to it", async () => {
+    const want: Record<string, [RegExp, string, string]> = {
+      chat: [/Chat about it/, "/chat", "Open that chat"],
+      refine: [/Refine/, `/documents/d/${ref}`, "Back to the passage"],
+      research: [/Draft an addition/, "/research?run=run-7", "Open the research run"],
+    };
+    for (const kind of Object.keys(want)) {
+      cleanup(); chg.reset(); stub();
+      const c = plantChange({ origin_kind: kind, origin_ref: "run-7" });
+      renderReview(c.id);
+      await ready();
+      expect(screen.getByTestId("rev-how").textContent, kind).toMatch(/How you got here:/);
+      expect(screen.getByTestId("rev-how").textContent, kind).toMatch(want[kind][0]);
+      const link = screen.getByTestId("rev-origin-link");
+      expect(link.getAttribute("href"), kind).toBe(want[kind][1]);
+      expect(link.textContent, kind).toBe(want[kind][2]);
+    }
+  });
+  it("no select or datalist anywhere on the change view or the list", async () => {
+    const c = plantChange();
+    const r = renderReview(c.id);
+    await ready();
+    expect(document.querySelectorAll("select, datalist").length).toBe(0);
+    r.unmount();
+    renderReview();
+    await waitFor(() => expect(screen.getByTestId("rev-compare")).toBeTruthy());
+    expect(document.querySelectorAll("select, datalist").length).toBe(0);
   });
 });

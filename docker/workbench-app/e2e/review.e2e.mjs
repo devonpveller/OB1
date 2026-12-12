@@ -117,16 +117,18 @@ ok(await until(`document.querySelector('[data-testid=rev-part-0]').dataset.decis
 await click("[data-testid=rev-reject-1]");
 await until(`document.querySelector('[data-testid=rev-part-1]').dataset.decision==='rejected'`);
 ok(await ev(`document.querySelector('[data-testid=rev-merge]').disabled`) && /1 part is undecided and has no comment/.test(await text("[data-testid=rev-blockers]")), "still disabled with one part left");
-await click("[data-testid=rev-comment-2]");
-ok(await until(`document.activeElement?.getAttribute('data-testid')==='rev-comment-text'`), "the comment box takes focus");
+await click("[data-testid=rev-sendback-2]");
+ok(await until(`document.activeElement?.getAttribute('data-testid')==='rev-comment-text'`), "Send back opens the comment box and it takes focus");
+ok(await ev(`document.querySelector('[data-testid=rev-merge]').disabled`) && /still undecided/.test(await text("[data-testid=rev-merge-why]")), "Merge still waits while the box is open");
 await typeInto("[data-testid=rev-comment-text]", "ask me about this one later");
-await click("[data-testid=rev-comment-save]");
-ok(await until(`!document.querySelector('[data-testid=rev-blockers]') && !document.querySelector('[data-testid=rev-merge]').disabled`), "a comment on the last part enables Merge");
-ok(JSON.stringify(await decisionsOf(A)) === JSON.stringify(["accepted", "rejected", "undecided"]), "the server holds accepted, rejected, undecided (with a comment)");
+await click("[data-testid=rev-comment-send]");
+ok(await until(`!document.querySelector('[data-testid=rev-blockers]') && !document.querySelector('[data-testid=rev-merge]').disabled`), "sending the last part back enables Merge");
+ok(JSON.stringify(await decisionsOf(A)) === JSON.stringify(["accepted", "rejected", "sent_back"]), "the server holds accepted, rejected, sent_back (with the comment)");
+ok(/^Ready: merging makes v3 from the 1 accepted part/.test(await text("[data-testid=rev-merge-why]")), "the bar says what Merge will do");
 await axeBoth("change view");
 
 // ---- 3. acceptance 2: merge, then the document and History
-ok((await text("[data-testid=rev-merge]")) === "Merge as v3", "the button says Merge as v3");
+ok((await text("[data-testid=rev-merge]")) === "Merge 1 accepted as v3", "the button says Merge 1 accepted as v3");
 await click("[data-testid=rev-merge]");
 ok(await until(`!!document.querySelector('[data-testid=rev-merged]')`) && /Merged as v3/.test(await text("[data-testid=rev-merged]")), "the screen says Merged as v3");
 const t = await docText();
@@ -139,7 +141,7 @@ ok(await until(`!!document.querySelector('[data-testid=hist-list]')`) && /Merged
 // ---- 4. acceptance 3: send back; discard keeps the change readable
 await stub("/__reset", "POST"); await setMode("alice");
 await openChange(A);
-await click("[data-testid=rev-comment-1]");
+await click("[data-testid=rev-sendback-1]");
 ok(await ev(`document.querySelector('[data-testid=rev-comment-send]').disabled`), "Send back waits for a comment");
 await typeInto("[data-testid=rev-comment-text]", "keep this line and say why");
 await click("[data-testid=rev-comment-send]");
@@ -149,12 +151,61 @@ ok(JSON.stringify(await decisionsOf(A)) === JSON.stringify(["undecided", "sent_b
 await reload();
 ok(await until(`document.querySelector('[data-testid=rev-part-1]')?.dataset.decision==='sent_back'`), "it is still sent back after a reload");
 await click("[data-testid=rev-discard]");
-ok(await has("[data-testid=rev-discard-ask]") && !(await has("[data-testid=rev-merge]")), "Discard asks first and Merge waits");
+ok(await has("[data-testid=rev-discard-ask]") && (await ev(`document.querySelector('[data-testid=rev-merge]').disabled`)) && !(await has("[data-testid=rev-discard]")), "Discard asks first (in the bar) and Merge is disabled while it is open");
 ok((await writesOf((u) => /discard$/.test(u))).length === 0, "asking wrote nothing");
 await click("[data-testid=rev-discard-ok]");
 ok(await until(`!!document.querySelector('[data-testid=rev-discarded]')`) && (await changesOf()).find((c) => c.id === A).state === "discarded", "Discard closes the change");
 await go(R());
 ok(await until(`!!document.querySelector('[data-testid=rev-closed]')`) && /discarded/.test(await text("[data-testid=rev-closed]")), "the list still shows it, closed");
+
+// ---- 4b. rwr-review-fid: the canvas's Review (v95): one choice per part, the sticky bar, Your decisions, how you got here
+await stub("/__reset", "POST"); await setMode("alice");
+await viewport(1440, 900);
+await openChange(A);
+await until(`/ALPHA Upgrading the CPU/.test(document.querySelector('[data-testid=rev-crumbs]')?.textContent||'')`);
+ok(/^ALPHA Upgrading the CPU\s*\/\s*Review/.test(await text("[data-testid=rev-crumbs]")), "the breadcrumb reads '<document> / Review'");
+ok(/from a research run - nothing in the document changes until you accept parts and merge/.test(await text("[data-testid=rev-headline]")), "the headline says where it is from and that nothing changes until merge");
+ok(/How you got here: .*Draft an addition/.test(await text("[data-testid=rev-how]")) && (await ev(`document.querySelector('[data-testid=rev-origin-link]')?.getAttribute('href')`)) === "/research?run=run-7", "How you got here names the way in and links to the research run");
+ok(/You reach this screen from a document, not from the main menu/.test(await text("[data-testid=rev-reached]")), "the 'reached from a document' line is there");
+ok(await ev(`[0,1,2].every((i)=>{const g=document.querySelector('[data-testid=rev-part-'+i+'] [role=group]'); return g && [...g.querySelectorAll('button')].map(b=>b.textContent).join('|')==='Accept|Reject|Send back'})`), "each part has one Accept / Reject / Send back group");
+ok(!(await has("[data-testid=rev-comment-0], [data-testid=rev-comment-save]")), "there is no separate Comment control");
+ok(await ev(`(()=>{const b=document.querySelector('[data-testid=rev-bar]'), p=document.querySelector('[data-testid=rev-parts]'), d=document.querySelector('[data-testid=rev-decisions]'); return !!(b.compareDocumentPosition(p)&4) && !!(d.compareDocumentPosition(p)&4) && b.contains(document.querySelector('[data-testid=rev-merge]')) && b.contains(document.querySelector('[data-testid=rev-discard]')) && d.contains(document.querySelector('[data-testid=rev-accept-all]')) && !b.contains(document.querySelector('[data-testid=rev-accept-all]'))})()`), "R1: the bar (Merge, Discard) and Your decisions (Accept all, Reject all) come before the parts in the page");
+ok(!(await has("select, datalist, [role=listbox], [role=combobox]")), "no select, datalist or listbox on the change view");
+ok(/0 accepted/.test(await text("[data-testid=rev-pills]")) && /3 undecided/.test(await text("[data-testid=rev-pills]")), "Your decisions counts accepted / rejected / undecided / sent back");
+// a part is one thing: send back, then Accept replaces it
+await click("[data-testid=rev-sendback-0]");
+await typeInto("[data-testid=rev-comment-text]", "which board?");
+await click("[data-testid=rev-comment-send]");
+await until(`document.querySelector('[data-testid=rev-part-0]').dataset.decision==='sent_back'`);
+await click("[data-testid=rev-accept-0]");
+await until(`document.querySelector('[data-testid=rev-part-0]').dataset.decision==='accepted'`);
+ok(JSON.stringify(await ev(`[...document.querySelectorAll('[data-testid=rev-part-0] [aria-pressed=true]')].map(b=>b.textContent)`)) === '["Accept"]' && JSON.stringify(await decisionsOf(A)) === JSON.stringify(["accepted", "undecided", "undecided"]), "a part is Accepted or sent back, never both");
+// Merge and Discard stay in view while the parts scroll (a short window so the parts list is longer than the screen)
+for (const [w, h] of [[1440, 420], [800, 420], [400, 600]]) {
+  await viewport(w, h);
+  await go(R(CPU, A));
+  await until(`!!document.querySelector('[data-testid=rev-parts]')`);
+  const inView = `(()=>{const m=document.querySelector('[data-testid=rev-merge]').getBoundingClientRect(), d=document.querySelector('[data-testid=rev-discard]').getBoundingClientRect(); return [m,d].every(r=>r.top>=0 && r.bottom<=innerHeight && r.width>0)})()`;
+  if (w >= 800) ok(await ev(inView), `at ${w}x${h} Merge and Discard are in view at the top`); // (at 400 px the menu stacks above the page, so the bar starts lower)
+  await ev(`(()=>{const m=document.querySelector('main'); m.scrollTop=m.scrollHeight; window.scrollTo(0, document.documentElement.scrollHeight)})()`);
+  await sleep(250);
+  const far = await ev(`(()=>{const m=document.querySelector('main'); const sc = (m.scrollHeight>m.clientHeight+50 ? m.scrollTop : window.scrollY); const last=document.querySelector('[data-testid=rev-part-2]').getBoundingClientRect(); return {sc, lastTop:last.top}})()`);
+  ok(far.sc > 100, `at ${w}x${h} the page really scrolled (${Math.round(far.sc)} px), so the next check means something`);
+  ok(await ev(inView), `at ${w}x${h} Merge and Discard are still in view after scrolling past the parts`);
+  const o = await overflowing();
+  ok(o.length === 0, `at ${w}x${h} nothing overflows inside main with the bar` + (o.length ? " " + JSON.stringify(o) : ""));
+}
+await viewport(1440, 900);
+if (process.env.SHOTS) {
+  const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); await (await import("node:fs/promises")).writeFile(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
+  await stub("/__reset", "POST"); await setMode("alice");
+  await openChange(A); await sleep(300); await shot("review-default");
+  await click("[data-testid=rev-accept-0]"); await click("[data-testid=rev-reject-1]"); await sleep(300);
+  await click("[data-testid=rev-sendback-2]"); await typeInto("[data-testid=rev-comment-text]", "needs a source"); await click("[data-testid=rev-comment-send]"); await sleep(400); await shot("review-decided");
+  await scheme("dark"); await sleep(200); await shot("review-decided-dark"); await scheme("light");
+  await go(R()); await sleep(300); await shot("review-list");
+  await viewport(400, 800); await openChange(A); await sleep(300); await shot("review-400"); await viewport(1440, 900);
+}
 
 // ---- 5. acceptance 4: two identities
 await stub("/__reset", "POST");
@@ -192,9 +243,9 @@ await setMode("alice");
 // ---- 6. acceptance 5: nothing private in the browser
 await stub("/__reset", "POST"); await setMode("alice");
 await openChange(A);
-await click("[data-testid=rev-comment-0]");
+await click("[data-testid=rev-sendback-0]");
 await typeInto("[data-testid=rev-comment-text]", "a private note " + MARK);
-await click("[data-testid=rev-comment-save]");
+await click("[data-testid=rev-comment-send]");
 await until(`document.querySelector('[data-testid=rev-part-0]').innerText.includes(${JSON.stringify(MARK)})`);
 await click("[data-testid=rev-accept-all]");
 await sleep(400);
@@ -208,7 +259,7 @@ for (const w of [1440, 800, 400]) {
   await viewport(w, 900);
   await stub("/__reset", "POST"); await setMode("alice");
   await openChange(A);
-  await click("[data-testid=rev-comment-2]");
+  await click("[data-testid=rev-sendback-2]");
   await typeInto("[data-testid=rev-comment-text]", "a long unbroken comment word " + "z".repeat(120));
   let o = await overflowing();
   ok(o.length === 0, `at ${w}px nothing overflows inside main (long title, long diff line, the comment box)` + (o.length ? " " + JSON.stringify(o) : ""));
