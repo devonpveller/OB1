@@ -72,3 +72,9 @@
 .settings .np-on, .settings .np-mail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .settings .np-mail input[type="checkbox"], .settings .np-on input[type="checkbox"] { width: 18px; height: 18px; }
 .settings .np-mail { color: var(--muted); }
+
+/* Arrival from a fix link (rwr-fix-link): the banner and the highlighted row; tokens only, wraps at 400 px. */
+.settings .arrival { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; margin-bottom: 10px; border: 1px solid var(--amber-line); background: var(--amber-soft); border-radius: 8px; color: var(--amber-text); min-width: 0; }
+.settings .arrival .arrival-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.settings .arrival a { color: var(--amber-text); font-weight: 500; overflow-wrap: anywhere; }
+.settings .srow[data-arrive="true"] { background: var(--amber-soft); outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
