@@ -1376,6 +1376,35 @@ export type Place = {
   id: string;
 } | null;
 
+export type PodPin = {
+  id: string;
+  episode_id: string;
+  episode_title: string;
+  episode_seconds: number | null;
+  position: number;
+  note: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PodPinCreate = {
+  position: number;
+  note?: string;
+};
+
+export type PodPinList = {
+  pins: Array<PodPin>;
+  total: number;
+};
+
+export type PodPinPatch = {
+  note: string;
+};
+
+export type PodPinRemoved = {
+  id: string;
+};
+
 export type PodcastDisclosureItem = {
   type: string;
   id: string;
