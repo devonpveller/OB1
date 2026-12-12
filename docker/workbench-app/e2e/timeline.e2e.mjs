@@ -106,7 +106,7 @@ for (const [path, meaning] of tabs) {
 }
 await go("/library"); await stripReady(); await sleep(400); await shot("discover");
 await go("/library/private"); await sleep(500);
-ok((await count(T2("timeline"))) === 0, "Only me has no strip");
+ok((await count(T2("timeline"))) === 1, "the old Only me address is Saved with its chip, so it has the Saved strip (rwr-lib-saved-fid)");
 
 // ---- 2. Saved: bars are saves per day, the default span, the presets
 await go("/library/saved"); await stripReady();

@@ -4,7 +4,7 @@
 // is gone with the old tree (the "Who can see it" chip too: it goes back to Everyone). A saved item never drops off: nothing here trims a list, and a source that was later hidden, cut loose or
 // erased stays listed and shows its STATE and the reason, never its (stale) title. Titles live on the page only: never in the page
 // title, the address or the browser's storage. Sends nothing to any model.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { ApiError } from "../../lib/api";
@@ -102,22 +102,23 @@ function SavedFor({ subject, whoAnswered, onlyMe, range, onDates }: { subject: s
   // Who can see it: a chip filter above the lists (R1). Everyone = all of what was saved; Only me = what is private to this person.
   // The chips and the private material under "Only me" do not wait for the Saved list: a failed Saved read never hides them.
   const chips = (
-    <div className="sv-who" role="group" aria-label="Who can see it" data-testid="saved-who">
+    <div key="who" className="sv-who" role="group" aria-label="Who can see it" data-testid="saved-who">
       <span className="meta">Who can see it:</span>
       <button type="button" className="sv-chip" aria-pressed={!mineOnly} data-testid="saved-who-everyone" onClick={() => setWho("everyone")}>Everyone</button>
       <button type="button" className="sv-chip" aria-pressed={mineOnly} data-testid="saved-who-me" onClick={() => setWho("me")}>Only me</button>
     </div>
   );
   // Only me also holds the person's private material (private claims, moved email and podcast sources): it is not "saved", so the time strip does not filter it
+  // keyed, so the private material is the SAME element while the Saved list loads, fails or is ready (never read twice)
   const material = mineOnly ? (
-    <>
+    <Fragment key="material">
       <p className="meta" data-testid="saved-private-material-note">Your private material is below. The time strip above does not filter it.</p>
       {subject
         ? <PrivateTab key={subject} />
         : whoAnswered
           ? <p className="card meta" data-testid="private-nobody">Could not tell who you are, so nothing is shown.</p>
           : <p className="card meta" role="status" data-testid="private-waiting">Checking who you are...</p>}
-    </>
+    </Fragment>
   ) : null;
   if (view.s === "loading") return <section className="saved" data-testid="saved" data-ready="false">{chips}<p className="card meta" role="status">Reading your Saved list.</p>{material}</section>;
   if (view.s === "failed") {

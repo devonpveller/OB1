@@ -198,3 +198,15 @@ describe("a failure to read says what happened, whether the person can fix it, R
     await ready();
   });
 });
+
+describe("the private material under Only me is read once, whatever the Saved list is doing", () => {
+  it("one first-page read of the private claims for one visit (the material is not remounted when the Saved list finishes loading)", async () => {
+    post(alice, "source", SRC(1));
+    render(ui(alice.sub));
+    fireEvent.click(screen.getByRole("button", { name: "Only me" })); // pressed while the Saved list is still loading
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("private-tab")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.filter((r) => /\/private\/claims\?/.test(r.url) && !/before=/.test(r.url))).toHaveLength(1);
+  });
+});

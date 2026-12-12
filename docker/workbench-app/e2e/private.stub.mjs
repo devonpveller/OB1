@@ -55,6 +55,8 @@ http.createServer((req, res) => {
     if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
     if (p === "/workbench/contract/library/recent") return json({ sources: [], total: 0 });
     if (p === "/workbench/contract/library/waiting-claims") return json({ claims: [], total: 0 });
+    if (p === "/workbench/contract/saved") return json({ items: [], total: 0, unread: 0 }); // Saved sits above the private material (rwr-lib-saved-fid): nothing saved in this lab
+    if (p === "/workbench/contract/saved/favourites-by-topic") return json({ groups: [], total: 0 });
     const pv = priv.handle(mode, req.method, req.url);
     if (pv) return json(pv.body, pv.status, pv.headers);
     const r = lib.handle(mode, req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body) ?? runs.handle(req.method, req.url, body, me.sub);
