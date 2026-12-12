@@ -233,7 +233,7 @@ export function ItemPicker(props: ItemPickerProps) {
         </header>
       )}
 
-      <div className="ip-search">
+      <div className={"ip-search" + (props.searchExtra ? " has-x" : "")}>
         <input
           ref={inputRef}
           autoFocus

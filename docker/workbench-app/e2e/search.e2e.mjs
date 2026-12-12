@@ -249,7 +249,7 @@ await esc();
 // the same query and scope when it is opened again, shown at once; and the server holds only the query
 await open();
 ok((await val(T2("picker-q"))) === "THOUGHT-ALICE" && (await pressed("/^Library and my thoughts/")) === "true", "opened again in the same page: the same query and the same scope");
-ok((await optionKeys()).length === 1, "and its results are on the page");
+ok((await optionKeys()).length === 2, "and its results (alice's two thoughts) are on the page");
 const srv = await kept("alice");
 ok(srv && srv[CPU] && srv[CPU].q === "THOUGHT-ALICE" && JSON.stringify(Object.keys(srv[CPU]).sort()) === JSON.stringify(["q", "recent"]), `the server holds the query for the locked document's slot, and only the query and its recent ones: ${JSON.stringify(srv)}`);
 ok(/^Kept from last time for your locked document, .*: the same search and results, refreshed in the background\./.test(await text(T2("search-kept-line"))), "the kept line says what is kept and for which document");
@@ -260,7 +260,7 @@ await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock
 await waitFor(`document.querySelector('[data-testid=picker-q]')?.value === 'THOUGHT-ALICE'`);
 ok((await val(T2("picker-q"))) === "THOUGHT-ALICE", "after a reload the same query is in the box");
 await chip("/^Library and my thoughts/"); await rowsReady(1);
-ok((await optionKeys()).length === 1, "and the same results come back");
+ok((await optionKeys()).length === 2, "and the same results come back");
 await esc();
 await send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
 await go("/library"); await waitFor(`!!document.querySelector('[data-testid=lock-chip]')`); await open();
@@ -271,8 +271,10 @@ ok((await val(T2("picker-q"))) === "" && (await optionKeys()).length === 0, "the
 ok(JSON.stringify(await read(T2("search-kept-chip"))) === JSON.stringify(["THOUGHT-ALICE"]), "'Recent here:' offers the search as a chip");
 ok((await text(T2("search-kept-line"))) === "Cleared. Searches are kept per locked document, and one set for when no document is locked." && (await text(T2("picker-empty-query"))) === "Type to search. Your recent searches for this document stay above; pick one to bring back its results.", "the cleared lines are the artboard's");
 await shot("search-cleared-recent-searches");
-await click(T("search-kept-chip")); await rowsReady(1);
-ok((await val(T2("picker-q"))) === "THOUGHT-ALICE" && (await optionKeys()).length >= 1, "a chip brings the search and its results back");
+await click(T("search-kept-chip")); await sleep(300);
+ok((await val(T2("picker-q"))) === "THOUGHT-ALICE", "a chip brings the search back (a fresh page opens on the document's scope: the thoughts are not in it)");
+await chip("/^Library and my thoughts/"); await rowsReady(2);
+ok((await optionKeys()).length === 2, "and its results come back in 'Library and my thoughts'");
 await chip("/^Whole library/"); await settled();
 await typeIn("SRC-SHARED"); await rowsReady(1); await settled();
 ok((await text(T2("picker-scope-hint"))) === "Every shared source, claim and topic page, plus your private sources" && (await ev(`!document.querySelector('[data-testid=picker-scope-help]')`)), "Whole library: its line, and no thoughts note");

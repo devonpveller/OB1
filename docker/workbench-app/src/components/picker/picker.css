@@ -71,3 +71,4 @@
 .ip-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .ip-eq { margin-bottom: 6px; overflow-wrap: anywhere; }
 .ip-kind { font-family: var(--font-mono); letter-spacing: .04em; }
+.ip-search.has-x input[type="search"]::-webkit-search-cancel-button { display: none; } /* the one x is the kept search's, beside the box */
