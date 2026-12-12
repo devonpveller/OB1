@@ -37,3 +37,6 @@
 @media (max-width: 760px) {
   .podcasts .pc-make { margin-left: 0; }
 }
+/* rwr-pod-failed: a failed row is its title, then the R4 card at full width */
+.podcasts .pc-failed .fcard { flex: 1 1 100%; }
+.podcasts .pc-failed .fcard .fc-fix { cursor: pointer; }
