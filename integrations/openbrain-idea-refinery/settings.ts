@@ -34,11 +34,13 @@ export function settingBool(v: unknown, fallback: boolean): boolean {
 }
 
 // The dormancy pass, per owner: a researched idea with no engagement goes dormant after its OWNER's
-// refinery.dormancy_days (the env IDEA_DORMANCY_DAYS when the owner stored none). Falls back to the
+// refinery.dormancy_days (the env IDEA_DORMANCY_DAYS when the owner stored none). An owner who stored 0 chose NEVER
+// (rwr-set-labels-api, slot 811): their ideas are skipped, not rested at once. Falls back to the
 // pre-settings statement (one horizon for all) on a database without setting_get (slot 400 not applied).
 export const AGE_PER_OWNER =
   `UPDATE ideas SET status='dormant', dormant_at=now()
     WHERE status='researched' AND engaged_at IS NULL
+      AND (public.setting_get(owner_sub, 'refinery.dormancy_days') #>> '{}')::int IS DISTINCT FROM 0
       AND updated_at < now() - make_interval(days => COALESCE((public.setting_get(owner_sub, 'refinery.dormancy_days') #>> '{}')::int, $1))
     RETURNING id`;
 export const AGE_ONE_HORIZON =

@@ -366,11 +366,13 @@ ${chMk.text}
   await setupCall("B comments on the change's part", 200, "POST", `/workbench/documents/changes/${bChange}/decide`, { part_id: bChangePart, comment: chMk.comment });
   const bChangeBefore = await sql(`SELECT c.state, c.title, c.part_count, p.decision, p.comment, p.new_text FROM public.document_changes c JOIN public.document_change_parts p ON p.change_id = c.id WHERE c.id = $1::uuid ORDER BY p.idx`, [bChange]);
   console.log("sweep: B's proposed change planted (a title, a proposed text, a comment on its part)");
-  // rw-settings-store: B's own settings - B's team as B's podcast.team (so the podTeam marker covers it) and a
-  // refinery dormancy. No route names an owner: A must never read them, and A's calls must not change them.
-  const bSet = await wb("PUT", "/workbench/settings/podcast.team", { value: pod.team }, B);
+  // rw-settings-store: B's own settings - B's podcast format as B's podcast.default_format (its id starts with the podTeam marker, so
+  // the marker covers it; podcast.team itself is retired by rwr-set-labels-api, slot 811) and a refinery dormancy. No route names an
+  // owner: A must never read them, and A's calls must not change them.
+  await sql(`INSERT INTO public.podcast_formats (id, owner_sub, name, team_id) VALUES ($1, $2, $3, $4)`, [`${pod.team}-fmt`, bSub, `${pod.presenter}-format`, pod.team]);
+  const bSet = await wb("PUT", "/workbench/settings/podcast.default_format", { value: `${pod.team}-fmt` }, B);
   const settingsPlanted = bSet.status === 200 && (await wb("PUT", "/workbench/settings/refinery.dormancy_days", { value: 7 }, B)).status === 200;
-  console.log(`sweep: B's settings ${settingsPlanted ? "planted (podcast.team, refinery.dormancy_days)" : `not planted (${bSet.status})`}`);
+  console.log(`sweep: B's settings ${settingsPlanted ? "planted (podcast.default_format, refinery.dormancy_days)" : `not planted (${bSet.status})`}`);
   const bSettingsBefore = settingsPlanted ? await sql(`SELECT key, value, version FROM public.user_settings WHERE owner_sub = $1 ORDER BY key`, [bSub]) : [];
   // rw-p8a3-room: B's research room on B's refinery and B's own room on B's session - a transcript entry
   // (B's question through the scoped chat where the lab turns chat on, and one planted), B's chat scope and the
@@ -997,7 +999,7 @@ ${batchMk.left} is not a link`, who_sees: "only_me" }, B);
   if (settingsPlanted) {
     assertEquals(await sql(`SELECT key, value, version FROM public.user_settings WHERE owner_sub = $1 ORDER BY key`, [bSub]), bSettingsBefore,
       "user A's calls left B's settings unchanged");
-    assertEquals((await sql<{ v: unknown }>(`SELECT public.setting_get($1, 'podcast.team') AS v`, [bSub]))[0].v, pod.team);
+    assertEquals((await sql<{ v: unknown }>(`SELECT public.setting_get($1, 'podcast.default_format') AS v`, [bSub]))[0].v, `${pod.team}-fmt`);
     const bMine = await wb("GET", "/workbench/settings", undefined, B);
     assert(bMine.text.includes(pod.team), `B reads B's own settings: ${bMine.status}`);
     console.log(`sweep: B's settings unchanged by A; B still reads them`);

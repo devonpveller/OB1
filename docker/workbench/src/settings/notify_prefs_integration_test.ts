@@ -87,7 +87,7 @@ t("N1: the catalog - four keys, user tier, section ui, tag only_you; three boole
   // the row is honest: it does not promise a delivered alert (nothing detects a new device or can post that class yet)
   const h = (await sql<{ help: string }>(`SELECT help FROM public.settings_keys WHERE key = 'notify.sign_in_new_device'`))[0].help;
   assert(/^Not detected yet/.test(h) && !/always shows/i.test(h), `the sign-in row's help must not claim delivery: ${h}`);
-  assertEquals([s.type, s.default_value, s.validation], ["enum", "on", { enum: ["on"] }]);
+  assertEquals([s.type, s.default_value, s.validation], ["enum", "on", { enum: ["on"], labels: { on: "Always on" } }]); // slot 811 adds the words for the one choice
   const cls = await sql<{ key: string }>(`SELECT key FROM public.contract_registry_entries WHERE registry = 'notification_classes' ORDER BY key`);
   assertEquals(cls.map((c) => c.key), ["informational", "structural", "transient"], "no new notification class was created");
 });
@@ -176,16 +176,16 @@ t("N5: GUARD for a future producer (no producer can post this class today): a si
     await seed("informational");
     assertEquals(classes((await bell(A)).mine), ["informational", "sign_in_new_device"]);
     // forge what the trigger forbids (a superuser with the trigger off), then read
-    await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_guard`);
+    await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_guard`); await sql(`ALTER TABLE public.user_settings DISABLE TRIGGER trg_user_settings_0_limits`); // slot 811's words-for-limits trigger judges the same values
     try {
       await sql(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, $2, 'false'::jsonb)`, [`np-a-${RUN}`, k]);
       await sql(`INSERT INTO public.user_settings (owner_sub, key, value) VALUES ($1, 'notify.informational', 'false'::jsonb)`, [`np-a-${RUN}`]);
     } finally {
-      await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`);
+      await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`); await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_0_limits`);
     }
     assertEquals(classes((await bell(A)).mine), ["sign_in_new_device"], "the forged off hides nothing of the sign-in key; the real class key still hides");
   } finally {
-    await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`);
+    await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_guard`); await sql(`ALTER TABLE public.user_settings ENABLE TRIGGER trg_user_settings_0_limits`);
     await cleanup();
   }
 });

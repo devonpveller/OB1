@@ -24,6 +24,11 @@ export interface KeyRow {
   store: "settings" | "contract";
   // who can see the value (rwr-settings-shell, slot 550): only_you | on_server | admin_all; null = the row has no tag (a catalog-test failure)
   tag: "only_you" | "on_server" | "admin_all" | null;
+  // rwr-set-labels-api (slot 811): what a number is counted in ("pages", "minutes"), what a stored number is divided by to show it in that
+  // unit (wall time is stored in ms and shown in minutes: 60000), and the limits as one phrase in that unit ("3 to 30 minutes")
+  unit?: string | null;
+  unit_divisor?: number | string | null;
+  limits?: string | null;
 }
 
 interface Stored {
@@ -42,14 +47,16 @@ export function keyOut(k: KeyRow, s: Stored | undefined, gone = 0) {
   return {
     key: k.key, tier: k.tier, type: k.type, section: k.section, position: k.position, label: k.label, help: k.help,
     default: k.default_value ?? null, env: k.env_name, read_by: k.read_by, validation: k.validation ?? {}, editable: k.editable, tag: k.tag ?? null,
+    // validation.labels = the words for each value (an enum token; a special number such as 0 = Never); validation.options = the only numbers a choice accepts
+    unit: k.unit ?? null, unit_divisor: Number(k.unit_divisor ?? 1) || 1, limits: k.limits ?? null,
     value: s ? s.value : null, is_default: !s, version: s?.version ?? gone, updated_at: s?.updated_at ?? null,
   };
 }
 
-const KEY_COLS = `key, tier, type, section, position, label, help, default_value, env_name, read_by, validation, editable, store, tag`;
+const KEY_COLS = `key, tier, type, section, position, label, help, default_value, env_name, read_by, validation, editable, store, tag, unit, unit_divisor, public.setting_limits_phrase(key) AS limits`;
 
 export async function keyRow(db: Db, key: string): Promise<KeyRow | null> {
-  return (await db.query<KeyRow>(`SELECT ${KEY_COLS} FROM public.settings_keys WHERE key = $1`, [key]))[0] ?? null;
+  return (await db.query<KeyRow>(`SELECT ${KEY_COLS} FROM public.settings_keys WHERE key = $1 AND NOT retired`, [key]))[0] ?? null;
 }
 
 // rwr-settings-defaults (slot 730): the ceiling in force for a user key, as a number, for the keys that have one (a default may not
@@ -64,7 +71,7 @@ const withCeiling = <T extends object>(row: T, key: string, cap: Map<string, { c
 
 // The caller's own user-tier settings (owner = the seam's subject; never anyone else's).
 export async function userSettings(db: Db, owner: string) {
-  const keys = await db.query<KeyRow>(`SELECT ${KEY_COLS} FROM public.settings_keys WHERE tier = 'user' ORDER BY section, position, key`);
+  const keys = await db.query<KeyRow>(`SELECT ${KEY_COLS} FROM public.settings_keys WHERE tier = 'user' AND NOT retired ORDER BY section, position, key`);
   const rows = await db.query<Stored & { key: string }>(
     `SELECT key, value, version, updated_at::text AS updated_at, updated_by FROM public.user_settings WHERE owner_sub = $1`, [owner],
   );
@@ -97,7 +104,9 @@ const pgMessage = (e: unknown) => String((e as { fields?: { message?: string } }
 
 // Writes one of the owner's user settings through the database's own guard (user_setting_set + the trigger).
 export async function setUserSetting(db: Db, owner: string, actor: string, k: KeyRow, value: unknown, version: number | null) {
-  const why = (await db.query<{ p: string | null }>(`SELECT public.setting_problem($1, $2, $3::jsonb) AS p`, [owner, k.key, JSON.stringify(value)]))[0].p;
+  // the limits in words first (rwr-set-labels-api: "must be 5, 8, 10 or 15 items (24 items is not allowed)"), then the registry's other rules
+  const why = (await db.query<{ p: string | null }>(
+    `SELECT COALESCE(public.setting_limits_problem($2, $3::jsonb), public.setting_problem($1, $2, $3::jsonb)) AS p`, [owner, k.key, JSON.stringify(value)]))[0].p;
   if (why) throw new SettingRefused(400, `${k.key}: ${why}`);
   try {
     await db.query(`SELECT public.user_setting_set($1, $2, $3::jsonb, $4, $5)`, [owner, k.key, JSON.stringify(value), actor, version]);
@@ -150,7 +159,8 @@ export async function setAdminSetting(db: Db, reg: RegistryReader, mountsRoot: s
     await sys.writeSetting(db, reg, k.key, value, actor, mountsRoot);
     return await adminSetting(db, reg, mountsRoot, k);
   }
-  const why = (await db.query<{ p: string | null }>(`SELECT public.setting_problem(NULL, $1, $2::jsonb) AS p`, [k.key, JSON.stringify(value)]))[0].p;
+  const why = (await db.query<{ p: string | null }>(
+    `SELECT COALESCE(public.setting_limits_problem($1, $2::jsonb), public.setting_problem(NULL, $1, $2::jsonb)) AS p`, [k.key, JSON.stringify(value)]))[0].p;
   if (why) throw new SettingRefused(400, `${k.key}: ${why}`);
   await db.query(`SELECT public.admin_setting_write($1, $2, $3::jsonb)`, [actor, k.key, JSON.stringify(value)]);
   return await adminSetting(db, reg, mountsRoot, k);
@@ -163,7 +173,11 @@ export async function clearAdminSetting(db: Db, reg: RegistryReader, mountsRoot:
 }
 
 // ── the admin research limits: presets inside fixed ranges, never raw numbers (rwr-settings-defaults, slot 730) ──────────
-export interface LimitValue { key: string; label: string; value: unknown; is_default: boolean; min: number | null; max: number | null }
+export interface LimitValue {
+  key: string; label: string; value: unknown; is_default: boolean; min: number | null; max: number | null;
+  // rwr-set-labels-api: the unit, the divisor a stored number is shown through, and the limits as one phrase ("1 to 30 minutes")
+  unit: string | null; unit_divisor: number; limits: string | null;
+}
 export interface LimitPreset { preset: string; label: string; help: string; values: { key: string; label: string; value: unknown }[] }
 export interface LimitGroup {
   group: string; label: string; help: string;
@@ -179,9 +193,9 @@ export async function limitGroups(db: Db): Promise<LimitGroup[]> {
   const pv = await db.query<{ grp: string; preset: string; key: string; label: string; value: unknown }>(
     `SELECT v.grp, v.preset, v.key, k.label, v.value FROM public.settings_limit_preset_values v JOIN public.settings_keys k ON k.key = v.key
       ORDER BY v.grp, v.preset, k.position, v.key`);
-  const live = await db.query<{ grp: string; key: string; label: string; value: unknown; stored: boolean; lo: string | null; hi: string | null }>(
+  const live = await db.query<{ grp: string; key: string; label: string; value: unknown; stored: boolean; lo: string | null; hi: string | null; unit?: string | null; unit_divisor?: string | number | null; limits?: string | null }>(
     `SELECT DISTINCT g.grp, k.key, k.label, k.position, COALESCE(c.value, k.default_value) AS value, (c.key IS NOT NULL) AS stored,
-            k.validation->>'min' AS lo, k.validation->>'max' AS hi
+            k.validation->>'min' AS lo, k.validation->>'max' AS hi, k.unit, k.unit_divisor, public.setting_limits_phrase(k.key) AS limits
        FROM public.settings_limit_groups g
        JOIN public.settings_limit_preset_values v ON v.grp = g.grp
        JOIN public.settings_keys k ON k.key = v.key
@@ -195,6 +209,7 @@ export async function limitGroups(db: Db): Promise<LimitGroup[]> {
     })),
     values: live.filter((l) => l.grp === g.grp).map((l) => ({
       key: l.key, label: l.label, value: l.value, is_default: !l.stored, min: l.lo === null ? null : Number(l.lo), max: l.hi === null ? null : Number(l.hi),
+      unit: l.unit ?? null, unit_divisor: Number(l.unit_divisor ?? 1) || 1, limits: l.limits ?? null,
     })),
   }));
 }

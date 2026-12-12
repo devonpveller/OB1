@@ -89,7 +89,7 @@ Deno.test("L2: the admin reads the groups; presets carry their values; the prese
   assertEquals(j.groups[0].group, "run_size");
   assertEquals(j.groups[0].current, "standard");
   assertEquals(j.groups[0].presets.map((p: { preset: string }) => p.preset), ["small", "standard"]);
-  assertEquals(j.groups[0].values[0], { key: "research.max_fetch", label: "Pages", value: 24, is_default: true, min: 6, max: 60 });
+  assertEquals(j.groups[0].values[0], { key: "research.max_fetch", label: "Pages", value: 24, is_default: true, min: 6, max: 60, unit: null, unit_divisor: 1, limits: null });  // the fake database sends no unit (rwr-set-labels-api adds the three fields)
 });
 
 Deno.test("L3: a preset is the only way in - the body is {preset} and nothing else; raw numbers are refused", async () => {
