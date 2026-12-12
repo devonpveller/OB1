@@ -32,13 +32,19 @@ export async function searchLibrary(spec: SearchSpec): Promise<PickerItem[]> {
   return (results as SearchHit[]).map(itemFromHit);
 }
 
+// Results held in MEMORY for a query and scope by the caller (the overlay: kept-query's per-person cache, dropped with the person): the hook shows
+// them at once and asks again (stale-while-revalidate). Never written anywhere.
+export type SearchCache = { get(key: string): PickerItem[] | undefined; set(key: string, items: PickerItem[]): void };
+
 export type SearchState = { items: PickerItem[]; loading: boolean; error: string | null; query: string; mineUnavailable: boolean; ownUnavailable: boolean };
 
-export function useLibrarySearch(q: string, scope: PickerScope, opts: { mineSearch?: MineSearch; ownSearch?: MineSearch; debounceMs?: number; limit?: number } = {}): SearchState {
+export function useLibrarySearch(q: string, scope: PickerScope, opts: { mineSearch?: MineSearch; ownSearch?: MineSearch; debounceMs?: number; limit?: number; cache?: SearchCache } = {}): SearchState {
   // `mineSearch` is asked ONLY in the "library and my thoughts" scope (the own thoughts); `ownSearch` is asked in EVERY scope (the
   // person's own documents, rwr-search): its rows are marked private only if the search itself says so, and a failure of it
   // costs only its own rows (said by ownUnavailable), never the library's.
-  const { mineSearch, ownSearch, debounceMs = 250, limit } = opts;
+  const { mineSearch, ownSearch, debounceMs = 250, limit, cache } = opts;
+  const cacheRef = useRef(cache);
+  cacheRef.current = cache;
   const [state, setState] = useState<SearchState>({ items: [], loading: false, error: null, query: "", mineUnavailable: false, ownUnavailable: false });
   const seq = useRef(0);
   const scopeRef = useRef(scope);
@@ -53,7 +59,9 @@ export function useLibrarySearch(q: string, scope: PickerScope, opts: { mineSear
       return;
     }
     const ctl = new AbortController();
-    setState((s) => ({ ...s, loading: true, error: null }));
+    const ck = `${scopeKey}${query.toLowerCase()}`;
+    const held = cacheRef.current?.get(ck);
+    setState((s) => (held ? { items: held, loading: true, error: null, query, mineUnavailable: false, ownUnavailable: false } : { ...s, loading: true, error: null }));
     const t = setTimeout(async () => {
       try {
         const sc = scopeRef.current;
@@ -66,7 +74,9 @@ export function useLibrarySearch(q: string, scope: PickerScope, opts: { mineSear
         if (my !== seq.current) return;
         // an item the own-thoughts search returns is private by definition; the library's own keep their flag
         const mineMarked = (mine ?? []).map((i) => ({ ...i, private: true }));
-        setState({ items: [...lib, ...(own ?? []), ...mineMarked], loading: false, error: null, query, mineUnavailable: wantMine && (!mineSearch || mine === null), ownUnavailable: own === null });
+        const items = [...lib, ...(own ?? []), ...mineMarked];
+        cacheRef.current?.set(ck, items);
+        setState({ items, loading: false, error: null, query, mineUnavailable: wantMine && (!mineSearch || mine === null), ownUnavailable: own === null });
       } catch (e) {
         if (my !== seq.current) return;
         setState({ items: [], loading: false, error: e instanceof Error ? e.message : "search failed", query, mineUnavailable: false, ownUnavailable: false });

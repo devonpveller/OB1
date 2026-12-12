@@ -85,7 +85,7 @@ const keys = () => [...document.querySelectorAll("[data-testid=picker-list] [rol
 const row = (k: string) => document.querySelector(`[data-key="${k}"]`) as HTMLElement;
 const search = async (q: string, expectKeys = true) => { ctrlK(); await waitFor(() => dialog()); type(q); if (expectKeys) await waitFor(() => expect(keys().length).toBeGreaterThan(0)); };
 const idle = () => waitFor(() => expect(screen.getByTestId("picker-count").textContent).not.toMatch(/Searching/));
-const chipOn = (name: RegExp) => within(screen.getByRole("group", { name: "Start from" })).getByRole("button", { name });
+const chipOn = (name: RegExp) => within(screen.getByRole("group", { name: "Looking in" })).getByRole("button", { name });
 const scopeChip = (name: RegExp) => fireEvent.click(chipOn(name));
 const urls = (needle: string) => seen.filter((r) => r.url.includes(needle));
 const MENU = ["/", "/research", "/chat", "/documents", "/ideas", "/podcasts", "/cast", "/library", "/imports", "/removals", "/cleanup", "/settings", "/library/saved", "/what-moved-where"];
@@ -141,7 +141,7 @@ describe("acceptance 2: the default scope", () => {
     hubs = ["Workstation hardware", "Cooling"];
     ctrlK();
     await waitFor(() => expect(screen.getByTestId("picker-scope-note").textContent).toMatch(/Topics: Workstation hardware, Cooling/));
-    expect(chipOn(/^From ALPHA Upgrading the CPU/).getAttribute("aria-pressed")).toBe("true");
+    expect(chipOn(/^Here: my document/).getAttribute("aria-pressed")).toBe("true");
     expect(chipOn(/^Whole library/).getAttribute("aria-pressed")).toBe("false");
     expect(chipOn(/^Library and my thoughts/).getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByTestId("search-for").textContent).toMatch(/ALPHA Upgrading the CPU/);
@@ -149,7 +149,7 @@ describe("acceptance 2: the default scope", () => {
     await boot("/");
     ctrlK();
     expect(chipOn(/^Whole library/).getAttribute("aria-pressed")).toBe("true");
-    expect(within(screen.getByRole("group", { name: "Start from" })).queryAllByRole("button")).toHaveLength(2); // no document scope offered when none is locked
+    expect(within(screen.getByRole("group", { name: "Looking in" })).queryAllByRole("button")).toHaveLength(2); // no document scope offered when none is locked
   });
   it("a locked document with no topics says it shows the whole library rather than pretend to narrow", async () => {
     await boot("/", { lock: true });
@@ -351,9 +351,9 @@ describe("tick several: Add all to references, Save for reading", () => {
     await boot("/");
     await search("Source 1");
     fireEvent.click(row(keys()[0]));
-    fireEvent.click(screen.getByTestId("picker-ok"));
-    await waitFor(() => expect(screen.getByTestId("search-said").textContent).toMatch(/No document is locked/));
-    expect(screen.getByTestId("search-nodoc")).toBeTruthy();
+    // rwr-search-fid: with no document locked the button is off and says why (Search.dc.html), instead of answering a press
+    expect((screen.getByTestId("picker-ok") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("search-nodoc").textContent).toMatch(/Add to references is disabled: lock a document first/);
     expect(seen.filter((r) => r.method === "POST")).toHaveLength(0);
   });
   it("Save for reading saves the ticked sources to the person's own reading list, and nobody else's", async () => {
@@ -404,7 +404,7 @@ describe("tick several: Add all to references, Save for reading", () => {
     type("SRC-SHARED");
     await waitFor(() => expect(keys().some((k) => k.startsWith("source:"))).toBe(true));
     const kinds = within(screen.getByRole("group", { name: "Kind" })).getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(kinds.some((t) => /^source/.test(t))).toBe(true);
+    expect(kinds.some((t) => /^source/i.test(t))).toBe(true); // the artboard writes kind words with a capital
   });
 });
 
