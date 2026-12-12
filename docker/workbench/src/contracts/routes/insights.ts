@@ -4,7 +4,8 @@
 // No model is called and no text the caller did not already own is returned. Paused or off: the state, and no ranked rows.
 import { createRoute, z } from "../deps.ts";
 import * as ins from "../repo/insights.ts";
-import { INX, AttentionDays, Drifting, Heatmap, Interests, LibraryNumbers, TrackedState } from "../schemas/insights.ts";
+import * as insb from "../repo/insights_b.ts";
+import { INX, AdjacentTopics, AttentionDays, Drifting, Heatmap, InletsVsInterests, Interests, LibraryNumbers, Shifted, TrackedState, Warming } from "../schemas/insights.ts";
 import { limit, queryParam } from "../schemas/common.ts";
 import { parseLimit } from "../logic/scope.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
@@ -99,6 +100,67 @@ export function registerInsights(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       return send(c, LibraryNumbers, await ins.libraryNumbers(deps.db, await identityOf(c)));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rwr-ins-api-b: four more reads, the same rules (the caller's own seam subject; no id in the path; no model; no text)
+  op(app, createRoute({
+    method: "get", path: `${P}/warming`, operationId: "insightsWarming", tags: T,
+    summary: "edges warming up: pairs of the caller's interests that new sources connect, at least one in their top interests",
+    description: "Counts only rows the caller may see (a private claim, a held or hidden source of anyone's never raises one). 'opened_by_you' and 'saved_by_you' are the caller's own. Paused or off: the state and no pairs.",
+    request: { query: z.object({ days: queryParam("days", "7", "1-28, default 7"), limit: limit(5, insb.MAX_ROWS) }) },
+    responses: { 200: json(Warming, INX.warming, "pairs, most connecting sources first"), ...errors },
+  }), async (c) => {
+    try {
+      const q = c.req.valid("query");
+      return send(c, Warming, await insb.warming(deps.db, await identityOf(c), { days: insb.parseSpan(q.days, "days", insb.WARM), limit: parseLimit(q.limit, 5, insb.MAX_ROWS) }));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "get", path: `${P}/shifted`, operationId: "insightsShifted", tags: T,
+    summary: "what shifted in the caller's interests: contradicted claims, newer versions, removed sources, the caller's own flags and proposals",
+    description: "From what exists today. The stored currency states are not built yet: shift_states says so. Paused or off: the state and no topics.",
+    request: { query: z.object({ days: queryParam("days", "30", "1-90, default 30"), limit: limit(5, insb.MAX_ROWS) }) },
+    responses: { 200: json(Shifted, INX.shifted, "topics that shifted, in interest order"), ...errors },
+  }), async (c) => {
+    try {
+      const q = c.req.valid("query");
+      return send(c, Shifted, await insb.shifted(deps.db, await identityOf(c), { days: insb.parseSpan(q.days, "days", insb.SHIFT), limit: parseLimit(q.limit, 5, insb.MAX_ROWS) }));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "get", path: `${P}/inlets`, operationId: "insightsInlets", tags: T,
+    summary: "the caller's inlets against what they actually open, and which top interests no inlet feeds",
+    description: "Only with attention tracking on: paused or off answers the state alone, with no inlet reading and no per-topic data (the gate is here, on the server). 'N of M' is the caller's own items and own events.",
+    request: { query: z.object({ weeks: queryParam("weeks", "8", "1-12, default 8") }) },
+    responses: { 200: json(InletsVsInterests, INX.inlets, "one reading per connected inlet, and the top interests with what feeds them"), ...errors },
+  }), async (c) => {
+    try {
+      const q = c.req.valid("query");
+      return send(c, InletsVsInterests, await insb.inletsVsInterests(deps.db, await identityOf(c), { weeks: insb.parseSpan(q.weeks, "weeks", insb.INLET_WEEKS) }));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "get", path: `${P}/adjacent`, operationId: "insightsAdjacent", tags: T,
+    summary: "next to your interests: library sources beside the caller's top interests that they have not touched",
+    description: "Shared active sources only. Judged against the caller's own events, documents and saved items; the order never depends on anyone's events. Paused or off: the state and no suggestions.",
+    request: { query: z.object({ limit: limit(5, insb.MAX_ROWS) }) },
+    responses: { 200: json(AdjacentTopics, INX.adjacent, "sources next to the interests, most connected first"), ...errors },
+  }), async (c) => {
+    try {
+      const q = c.req.valid("query");
+      return send(c, AdjacentTopics, await insb.adjacent(deps.db, await identityOf(c), { limit: parseLimit(q.limit, 5, insb.MAX_ROWS) }));
     } catch (e) {
       return fail(c, e);
     }
