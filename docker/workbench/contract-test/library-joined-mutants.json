@@ -4,8 +4,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "`SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${CLAIM_SHARED}`",
-        "replace": "`SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[])`"
+        "find": "\n          AND ${claimNotPrivate(\"c\")}`, [ids]),",
+        "replace": "`, [ids]),"
       }
     ]
   },
@@ -44,8 +44,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${CLAIM_SHARED}",
-        "replace": "WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND c.status = 'active'"
+        "find": "\n          AND ${claimNotPrivate(\"c\")}\n        GROUP BY 1`",
+        "replace": "\n        GROUP BY 1`"
       }
     ]
   },
@@ -54,8 +54,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${SRC_ACTIVE}",
-        "replace": "WHERE (s.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date"
+        "find": "BETWEEN $1::date AND $2::date AND ${SRC_ACTIVE}",
+        "replace": "BETWEEN $1::date AND $2::date"
       }
     ]
   },

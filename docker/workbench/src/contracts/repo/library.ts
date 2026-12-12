@@ -111,9 +111,8 @@ export async function topics(db: Db, limit: number) {
 // is left out for EVERYONE, its owner included (claimNotPrivate), so no shared count or date ever carries a private item. A hidden,
 // cut-loose or erased source and the claims of a hidden synthesis are left out as in waitingClaims. Days are UTC days.
 const SRC_ACTIVE = `public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'active'`;
-const CLAIM_SHARED = `c.status = 'active'
-        AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
-        AND ${claimNotPrivate("c")}`;
+// (a shared claim, in each claims read below: active, not of a hidden synthesis, and claimNotPrivate - written out in each statement so the
+// ledger of private_claim_reads_test.ts can see the marker test in the statement itself)
 
 // per UTC day, how many active sources and claims joined; `from` and `to` are 'YYYY-MM-DD' (validated by the route), both inclusive
 export async function joinedDays(db: Db, from: string, to: string) {
@@ -128,7 +127,9 @@ export async function joinedDays(db: Db, from: string, to: string) {
     db.query<{ day: string; n: number | bigint }>(
       `SELECT to_char((c.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day, count(*) AS n
          FROM public.claims c
-        WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND ${CLAIM_SHARED}
+        WHERE (c.created_at AT TIME ZONE 'UTC')::date BETWEEN $1::date AND $2::date AND c.status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
+          AND ${claimNotPrivate("c")}
         GROUP BY 1`,
       [from, to],
     ),
@@ -149,7 +150,9 @@ export async function joinedOf(db: Db, ids: string[]) {
     db.query<{ id: string; created_at: string }>(
       `SELECT s.id, s.created_at FROM public.sources s WHERE s.id = ANY($1::uuid[]) AND ${SRC_ACTIVE}`, [ids]),
     db.query<{ id: string; created_at: string }>(
-      `SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND ${CLAIM_SHARED}`, [ids]),
+      `SELECT c.id, c.created_at FROM public.claims c WHERE c.id = ANY($1::uuid[]) AND c.status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM public.sources hsy WHERE hsy.id = c.synthesis_id AND hsy.retraction_committed_at IS NOT NULL)
+          AND ${claimNotPrivate("c")}`, [ids]),
   ]);
   const items = [
     ...src.map((r) => ({ id: r.id, kind: "source", joined_at: r.created_at })),
