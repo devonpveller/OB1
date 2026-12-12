@@ -2,6 +2,8 @@
 // (insights-fake.mjs: the real attention and Insights routes of rwr-ins-api-a). Test hooks:
 //   POST /__ins-plant/<person>   body {topic, kind, n, daysAgo}: attention for one topic     POST /__ins-state/<person>   body {state, asked}
 //   POST /__ins-library/<person> body {documents, ...}   POST /__ins-ideas   body {person, id, title}: a title the Ideas list answers with
+//   (rwr-ins-ui-b) POST /__ins-place/<person> {topic, place}   /__ins-newsince/<person> {topic, v}   /__ins-warming/<person> {pair}   /__ins-shifted/<person> {topic}
+//                  /__ins-inlets/<person> {inlets, interests}   /__ins-adjacent/<person> {row}   /__ins-ideas-made: the ideas captured through POST /workbench/ideas
 //   POST /__fail                 body {what: "interests"|"tracked"|null}: that read answers 500 until cleared
 // (the Saved stub:) Stub workbench for the Saved e2e lab (rwr-saved), the library stub (rwr-lib-shell) with the saved back end in front of it: the shell's reads and the two shared fakes the vitest suite
 // (test/library.test.tsx) drives - the documents back end (docs-fake.mjs) and the Library's own routes (library-fake.mjs:
@@ -61,6 +63,17 @@ http.createServer((req, res) => {
     if (m && PEOPLE[m[1]]) { ins.setState(m[1], String(body.state), body.asked !== false); return json({ ok: true }); }
     m = /^\/__ins-library\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { ins.setLibrary(m[1], body); return json({ ok: true }); }
+    m = /^\/__ins-(place|newsince|warming|shifted|inlets|adjacent)\/(\w+)$/.exec(p);
+    if (m && PEOPLE[m[2]]) {
+      if (m[1] === "place") ins.setPlace(m[2], String(body.topic), body.place);
+      else if (m[1] === "newsince") ins.setNewSince(m[2], String(body.topic), body.v);
+      else if (m[1] === "warming") ins.plantWarming(m[2], body.pair);
+      else if (m[1] === "shifted") ins.plantShifted(m[2], body.topic);
+      else if (m[1] === "inlets") ins.setInlets(m[2], body);
+      else ins.plantAdjacent(m[2], body.row);
+      return json({ ok: true });
+    }
+    if (p === "/__ins-ideas-made") return json(ins.ideasMade());
     if (p === "/__ins-ideas") { ideas[body.person].push({ id: body.id, title: body.title }); return json({ ok: true }); }
     if (p === "/__ins-calls") return json(ins.calls());
     m = /^\/__ins-untracked\/(\w+)$/.exec(p);

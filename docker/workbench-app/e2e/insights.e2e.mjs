@@ -83,7 +83,7 @@ await go(insUrl); await insReady(); await sleep(400);
 ok((await count(T2("ins-optin"))) === 1, "first run: the opt-in card is shown");
 const optin = await text(T2("ins-optin"));
 ok(/Counted:/.test(optin) && /Never kept:/.test(optin) && /How it is used:/.test(optin) && /private to you/.test(optin) && /Switch on/.test(optin) && /Keep off/.test(optin), "the card says what is counted, never kept, how it is used and that it is private, with Switch on and Keep off");
-ok(!(await calls()).some((c) => /\/insights\/(interests|heatmap|days|library|drifting)/.test(c.url)), "nothing about interests, days or numbers was read before the answer (only the tracking state and the notice)");
+ok(!(await calls()).some((c) => /\/insights\/(interests|heatmap|days|library|drifting|warming|shifted|inlets|adjacent)/.test(c.url)), "nothing about interests, days, numbers, drifting, suggestions, shifts or inlets was read before the answer (only the tracking state and the notice)");
 ok((await count(T2("tl-ranked"))) === 0, "the strip does not say 'Ranked for' while nothing is ranked");
 await shot("insights-optin");
 await axe("opt-in light"); await scheme("dark"); await sleep(300); await axe("opt-in dark"); await scheme("light");
@@ -179,6 +179,85 @@ ok((await count(T2("tl-ranked"))) === 0, "the numbers tab: no 'Ranked for' in th
 await shot("insights-numbers"); await axe("numbers");
 await click(T("ins-tab-you"));
 
+
+// ---- 8b. part B (rwr-ins-ui-b): Drifting away, Next to your interests, What shifted, Inlets vs interests, Edges warming up, Make a radio
+const DOC = "d0c00000-0000-4000-8000-00000000000a", RUN = "a0a00000-0000-4000-8000-00000000000a", SRC1 = "b3000000-0000-4000-8000-000000000001", SRC2 = "b3000000-0000-4000-8000-000000000002";
+const SRC3 = "b3000000-0000-4000-8000-000000000003", SRC4 = "b3000000-0000-4000-8000-000000000004";
+for (const [t, k, n, ago] of [[`doc:${DOC}`, "open", 6, 40], [`doc:${DOC}`, "cite", 1, 12], [`run:${RUN}`, "research", 5, 38], [`run:${RUN}`, "discuss", 1, 3], [`idea:${IDEA}`, "open", 7, 45]]) await post("/__ins-plant/alice", { topic: t, kind: k, n, daysAgo: ago });
+await post("/__ins-place/alice", { topic: `doc:${DOC}`, place: { kind: "doc", id: DOC } });
+await post("/__ins-place/alice", { topic: `run:${RUN}`, place: { kind: "run", id: RUN } });
+await post("/__ins-place/alice", { topic: `idea:${IDEA}`, place: { kind: "idea", id: IDEA } });
+await post("/__ins-newsince/alice", { topic: `doc:${DOC}`, v: { available: true, reason: null, new_sources: 3, new_claims: 2, contested_claims: 1, merged_claims: 0, updated_sources: null, updated_sources_reason: "not_recorded" } });
+const pairOf = (over) => ({ a: { topic: `idea:${IDEA}`, kind: "idea", rank: 1 }, b: { topic: `source:${SRC2}`, kind: "source", rank: 3 }, new_sources: 3, prior_sources: 1, opened_by_you: 2, saved_by_you: 0, source_ids: [SRC3, SRC4, SRC1], ...over });
+await post("/__ins-warming/alice", { pair: pairOf({}) });
+await post("/__ins-warming/alice", { pair: pairOf({ a: { topic: `doc:${DOC}`, kind: "doc", rank: 2 }, b: { topic: `source:${SRC1}`, kind: "source", rank: 4 }, new_sources: 2, source_ids: [SRC4] }) });
+await post("/__ins-adjacent/alice", { row: { topic: `source:${SRC1}`, place: { kind: "source", id: SRC1 }, interests: [`idea:${IDEA}`, `doc:${DOC}`], shared_claims: 3 } });
+await post("/__ins-shifted/alice", { topic: { rank: 1, topic: `idea:${IDEA}`, kind: "idea", overturned_claims: 3, updated_sources: 1, removed_sources: 0, flagged_by_you: 0, below_the_bar: 0, total: 4 } });
+await post("/__ins-inlets/alice", { inlets: [{ kind: "vault", connected_at: "2026-10-01T09:00:00.000Z", items: 62, opened: 0, rarely_opened: true, reason: null }, { kind: "gmail", connected_at: "2026-10-01T09:00:00.000Z", items: null, opened: null, rarely_opened: null, reason: "not_countable" }],
+  interests: [{ rank: 1, topic: `idea:${IDEA}`, kind: "idea", fed_by: [], reason: null }, { rank: 2, topic: `doc:${DOC}`, kind: "doc", fed_by: ["vault"], reason: null }] });
+await go(insUrl); await heatReady(); await waitFor(`document.querySelectorAll('[data-testid=ins-drift-row]').length > 0 && document.querySelector('[data-testid=ins-pair]') !== null`, 15000); await sleep(800);
+ok((await count(T2("ins-drift-row"))) >= 2, `Drifting away lists the falling topics (${await count(T2("ins-drift-row"))})`);
+const dr = await text(T2("ins-drift"));
+ok(/Where you left off:/.test(dr) && /New since:/.test(dr) && /Compared with before:/.test(dr) && /3 new sources · 2 new claims · 1 claim contested/.test(dr), "each drifting row says where you left off, what is new since, and the comparison");
+const hrefs = await attr("[data-testid=ins-resume-link]", "href");
+ok(hrefs.includes(`/documents/d/${DOC}`) && hrefs.includes(`/research?run=${RUN}`) && hrefs.includes(`/ideas?idea=${IDEA}`), `Resume where I left off links to the last document, run and idea (${hrefs.join(", ")})`);
+ok((await attr("[data-testid=ins-drift-discover]", "href")).every((h) => h.startsWith("/library?topic=")) && (await attr("[data-testid=ins-drift-research]", "href")).includes(`/research/start?document=${DOC}`), "See what's new opens the topic in Discover; Research what changed opens Start research with the document");
+ok((await count(T2("ins-next-row"))) === 1 && /SRC-SHARED Source 1/.test(await text(T2("ins-next"))), "Next to your interests: the source, named from the library");
+ok(/0 of 62 items opened in 8 weeks/.test(await text(T2("ins-inlets"))) && /1 of your top interests has no inlet feeding it/.test(await text(T2("ins-inlets"))) && (await ev(`document.querySelector('[data-testid=ins-inlets-link]').getAttribute('href')`)) === "/imports", "Your inlets vs your interests: the figures and the link to Imports");
+ok(/3 claims overturned, 1 source has a newer version/.test(await text(T2("ins-shifted"))) && (await ev(`document.querySelector('[data-testid=ins-shifted-link]').getAttribute('href')`)) === "/removals", "What shifted: the counts and the link to What's shifting");
+const radios = await attr("[data-testid=ins-radio]", "href");
+ok(radios.length >= 4 && radios.every((h) => /^\/podcasts\?studio=radio&topic=[^&]+$/.test(h) && !/ALPHA|cooling|document/i.test(h)), `Make a radio on each interest carries only the topic reference (${radios.length} rows)`);
+ok(/Turn suggestions off in/.test(await text(T2("ins-suggest-line"))), "the line 'Turn suggestions off in Settings > Library' is there");
+ok((await rect(T2("ins-tracked-btn"))).b <= (await rect(T2("ins-drift"))).t + 1 && (await rect(T2("ins-tracked-btn"))).b <= (await rect(T2("ins-warming"))).t, "R1: the head sits above the cards (real layout)");
+await shot("insights-b"); await axe("insights part B light"); await scheme("dark"); await sleep(300); await shot("insights-b-dark"); await axe("insights part B dark"); await scheme("light");
+await view(400); await inner("insights part B"); await shot("insights-b-400"); await view(1440);
+// the buttons go where they say
+await click(`document.querySelector('[data-testid=ins-radio]')`); await sleep(500);
+ok(/^\/podcasts\?studio=radio&topic=/.test(await ev("location.pathname+location.search")), "Make a radio opens Podcasts (Studio's radio when built; Listen until then)");
+await go(insUrl); await heatReady(); await waitFor(`document.querySelectorAll('[data-testid=ins-drift-row]').length > 0`, 15000);
+await click(`[...document.querySelectorAll('[data-testid=ins-resume-link]')].find(a=>a.getAttribute('href').startsWith('/ideas'))`); await sleep(600);
+ok((await ev("location.pathname+location.search")) === `/ideas?idea=${IDEA}`, "Resume where I left off opens the idea it names");
+await go(insUrl); await heatReady(); await waitFor(`document.querySelector('[data-testid=ins-pair]') !== null`, 15000); await sleep(600);
+// Edges warming up: each action
+const savedBefore = (await stub("/__saved")).length;
+await click(`document.querySelectorAll('[data-testid=ins-pair-idea]')[0]`); await sleep(900);
+const made = await stub("/__ins-ideas-made");
+ok(made.length === 1 && made[0].person === "alice" && /ALPHA-IDEA cooling and thermals and SRC-SHARED Source 2/.test(made[0].summary) && /An idea was started/.test(await text(T2("ins-pair-note"))), "Start an idea captures a private idea and says so");
+ok((await count(T2("ins-pair-note"))) === 1, "only that pair carries the note (per-target)");
+await click(`document.querySelectorAll('[data-testid=ins-pair-save]')[0]`); await sleep(1200);
+const savedRows = await stub("/__saved");
+ok(savedRows.length - savedBefore === 3 && savedRows.slice(-3).every((r) => r.kind === "reading" && r.item_kind === "source"), "Save for reading puts the 3 connecting sources on the reading list");
+ok((await attr("[data-testid=ins-pair-research]", "href")).includes(`/research/start?source=${SRC2}`) && (await attr("[data-testid=ins-pair-research]", "href")).includes(`/research/start?document=${DOC}`), "Research it opens Start research with the pair's source or document");
+await shot("insights-b-actions");
+// a failed read is its own R4 card
+await post("/__fail", { what: "warming" });
+await go(insUrl); await waitFor(`document.querySelector('[data-testid=ins-warming-failed]') !== null`, 15000);
+const wf = await text(T2("ins-warming-failed"));
+ok(/What happened:/.test(wf) && /Retry/.test(wf) && /Show details/.test(wf) && !/relation|database says/.test(wf), "a failed Edges read is the R4 card");
+await axe("part B failure card");
+await post("/__fail", { what: null });
+await click(`[...document.querySelectorAll('[data-testid=ins-warming-failed] button')].find(b=>/Retry/.test(b.textContent))`); await waitFor(`document.querySelector('[data-testid=ins-pair]') !== null`, 8000);
+ok((await count(T2("ins-pair"))) === 2, "Retry reads again and the pairs appear");
+// suggestions off (Settings > Library): both cards go, entirely, and are not read
+await post("/__plant/alice/library.show_suggestions", { value: false });
+const callsBefore = (await calls()).length;
+await go(insUrl); await heatReady(); await waitFor(`/Suggestions are off/.test(document.querySelector('[data-testid=ins-suggest-line]')?.textContent ?? '')`, 15000); await sleep(600);
+const bodyOff = await ev("document.body.innerText");
+ok(!/Edges warming up|Next to your interests|not explored yet/.test(bodyOff) && (await count(T2("ins-warming"))) === 0 && (await count(T2("ins-next"))) === 0, "suggestions off: Next to your interests and Edges warming up are gone entirely");
+ok(!(await calls()).slice(callsBefore).some((c) => /\/insights\/(warming|adjacent)/.test(c.url)), "suggestions off: neither is even read");
+ok((await count(T2("ins-drift"))) === 1 && (await count(T2("ins-shifted"))) === 1, "the rest of the screen stays");
+await shot("insights-b-suggestions-off"); await view(400); await inner("suggestions off"); await view(1440);
+await post("/__plant/alice/library.show_suggestions", { value: true });
+// attention paused: the inlets card is replaced by the muted line and a Settings link, and none of the cards is read
+await post("/__ins-state/alice", { state: "paused" });
+const callsPaused = (await calls()).length;
+await go(insUrl); await waitFor(`document.querySelector('[data-testid=ins-inlets-off]') !== null`, 15000); await sleep(500);
+ok((await count(T2("ins-inlets"))) === 0 && /not compared with your interests while tracking is paused/.test(await text(T2("ins-inlets-off"))) && (await ev(`document.querySelector('[data-testid=ins-inlets-off] a').getAttribute('href')`)).includes("pane=user-attention-tracking"), "attention paused: the inlets card is replaced by the muted line and a Settings link");
+ok(!(await calls()).slice(callsPaused).some((c) => /\/insights\/(drifting|warming|shifted|inlets|adjacent)/.test(c.url)) && !/ALPHA-IDEA/.test(await ev("document.body.innerText")), "paused: no card is read and nothing of the interests is shown");
+await shot("insights-b-paused");
+await post("/__ins-state/alice", { state: "on" });
+await go(insUrl); await heatReady();
+
 // ---- 9. two identities
 await post("/__ins-state/bob", { state: "on" });
 await post("/__ins-plant/bob", { topic: `idea:${IDEA_B}`, kind: "open", n: 4, daysAgo: 1 });
@@ -192,6 +271,7 @@ const bodyB = await ev("document.body.innerText");
 ok(!/ALPHA-IDEA|Workstation hardware|Pcie lanes/.test(bodyB), "none of alice's interests or names are on bob's page");
 ok((await count(T2("ins-tracked"))) === 0, "alice's open What's tracked panel is gone");
 ok(/BRAVO-IDEA/.test(bodyB) && (await count(T2("ins-row"))) === 1, "bob sees only his own interest");
+ok((await count(T2("ins-pair"))) === 0 && (await count(T2("ins-pair-note"))) === 0 && (await count(T2("ins-next-row"))) === 0 && (await count(T2("ins-shifted-list"))) === 0 && !/SRC-SHARED|Drifting/.test(bodyB.replace(/Drifting away/g, "")), "none of alice's pairs, notes, suggestions or shifts are on bob's page");
 await click(T("ins-tab-lib")); await sleep(600);
 ok((await text(T2("n-documents"))) === "99", "bob's numbers are bob's");
 await go(insUrl); await insReady(); await sleep(600);
