@@ -297,6 +297,23 @@ select x from (
   if ($Red) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 6) "RED: the labels / limits cases fail on the base $BaseSha over the chain without 811 ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 9) "the settings labels integration test ($($sum.Value))" }
 
+  if (-not $Red) {
+    # the suites that share the registry, over this same lab (the ones this item had to change, and their neighbours): settings store (I1-I7),
+    # defaults and limits (D1-D8), tags and the registry catalog, appearance, UI state, notification preferences
+    Write-Host '[5a2] the neighbouring settings suites over the same lab (store, defaults + limits, tags, appearance, ui state, notify prefs)'
+    $o = Lab-Docker 2400 @('run', '--rm', '--label', $label, '--network', $net,
+      '-e', "DOCS_TEST_BASE=http://$P-wb:8000", '-e', "DOCS_TEST_KEY=$key",
+      '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw", '-e', "IDEAS_TEST_APP_ROLE=ob_app_memory",
+      $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--no-prompt',
+      'src/settings/settings_integration_test.ts', 'src/settings/settings_defaults_integration_test.ts', 'src/settings/settings_tags_integration_test.ts',
+      'src/settings/appearance_integration_test.ts', 'src/settings/ui_state_integration_test.ts', 'src/settings/notify_prefs_integration_test.ts')
+    $clean = ($o -replace '\[[0-9;]*m', '')
+    Save 'settings-neighbours-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||error:|Assertion|=> |^\s+[-+] ' }) -join "`n")
+    foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' }) { Write-Host "    $l" }
+    $sum2 = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+    Check ($sum2.Success -and $sum2.Groups[1].Value -eq 'ok' -and [int]$sum2.Groups[3].Value -eq 0 -and [int]$sum2.Groups[2].Value -ge 40) "the neighbouring settings suites pass over the labelled registry ($($sum2.Value))"
+  }
+
   if (-not $Red -and -not $Quick) {
     Write-Host '[5b] the migration round trip (revert = the pre-811 catalog; forward x2; revert x2; forward; schema, rows, grants compare)'
     # a FRESH volume (the whole chain with 811 in its place, as compose mounts it): no ERROR, and its registry rows equal the live-applied ones
