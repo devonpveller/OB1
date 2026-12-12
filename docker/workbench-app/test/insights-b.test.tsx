@@ -32,6 +32,7 @@ function wire() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     const p = url.split("?")[0];
+    if (failPath && failPath.count > 0 && p.includes(failPath.frag) && (!failPath.method || failPath.method === method)) { failPath.count--; return j(500, { error: "database says: relation attention_events does not exist" }); }
     const me = PEOPLE[who];
     if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
@@ -40,7 +41,6 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (p === "/workbench/contract/ideas") return j(200, { ideas: ideas[who].map((i) => ({ ...i, status: "new", summary: "", current_revision: 1, updated_at: "2026-12-01T00:00:00Z" })) });
-    if (failPath && failPath.count > 0 && p.includes(failPath.frag) && (!failPath.method || failPath.method === method)) { failPath.count--; return j(500, { error: "database says: relation attention_events does not exist" }); }
     const r = ins.handle(who, method, url, body) ?? lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     if (afterFirst && method === afterFirst.method && p.includes(afterFirst.frag)) { const f = afterFirst.fn; afterFirst = null; f(); }
@@ -572,5 +572,98 @@ describe("fix round 2: the SUBJECT is checked too - another person signed in wit
     fireEvent.click(within(fail2).getByRole("button", { name: /Retry/ }));
     await new Promise((r) => setTimeout(r, 300));
     expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("fix round 3: a check that cannot be made is not a person change (R4: the card, usable buttons, Retry)", () => {
+  const savedOf = (p: Person) => saved.rows().filter((r) => r.owner_sub === SUB(p)).map((r) => r.item_id);
+  const WHOAMI = "/workbench/workspace/whoami";
+  const down = () => { failPath = { frag: WHOAMI, method: "GET", count: 999 }; };
+  const up = () => { failPath = null; };
+  const CARD = /We could not confirm who is signed in, so nothing was changed/;
+  beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
+  it("Start an idea: whoami 500 -> the card (Retry, Show details, no server text), the button is usable, nothing written; Retry after it recovers succeeds", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    down();
+    fireEvent.click(within(card).getByTestId("ins-pair-idea"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    expect(fail.textContent).toMatch(CARD);
+    expect(fail.textContent).toMatch(/Retry/); expect(fail.textContent).toMatch(/Show details/);
+    expect(fail.textContent).not.toMatch(/relation|database says/);
+    expect((within(card).getByTestId("ins-pair-idea") as HTMLButtonElement).disabled).toBe(false);
+    expect((within(card).getByTestId("ins-pair-save") as HTMLButtonElement).disabled).toBe(false);
+    expect(ins.ideasMade()).toEqual([]);
+    up();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await within(card).findByTestId("ins-pair-note");
+    expect(ins.ideasMade().length).toBe(1);
+  });
+  it("Save for reading: whoami 500 -> the card, buttons usable, no POST; Retry after recovery saves all three for the same person", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    down(); clearRequestLog();
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    expect(fail.textContent).toMatch(CARD);
+    expect((within(card).getByTestId("ins-pair-save") as HTMLButtonElement).disabled).toBe(false);
+    expect(requestLog().filter((r) => r.method === "POST")).toEqual([]);
+    expect(savedOf("alice")).toEqual([]);
+    up();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await within(card).findByTestId("ins-pair-note", {}, { timeout: 4000 });
+    expect(savedOf("alice").length).toBe(3);
+    expect(savedOf("bob")).toEqual([]);
+  });
+  it("Save for reading: whoami fails AFTER the first save -> the loop stops with the card (1 saved), Retry finishes for the same person", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    afterFirst = { frag: "/contract/saved", method: "POST", fn: down };
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    const fail = await within(card).findByTestId("ins-pair-failed", {}, { timeout: 4000 });
+    expect(fail.textContent).toMatch(CARD);
+    expect(savedOf("alice").length).toBe(1);
+    up();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await within(card).findByTestId("ins-pair-note", {}, { timeout: 4000 });
+    expect(savedOf("alice").length).toBeGreaterThanOrEqual(3);
+  });
+  it("Don't track and the first-run Switch on: whoami 500 -> the card, the buttons usable, nothing written; Retry after recovery writes", async () => {
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    down(); clearRequestLog();
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-dont-track"));
+    const fail = await screen.findByTestId("ins-change-failed");
+    expect(fail.textContent).toMatch(CARD); expect(fail.textContent).toMatch(/Show details/);
+    expect((within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-dont-track") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("ins-head-pause") as HTMLButtonElement).disabled).toBe(false);
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+    up();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await waitFor(() => expect(ins.untracked("alice").length).toBe(1));
+    cleanup(); start(); ins.setState("alice", "off", false);
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-optin");
+    down(); clearRequestLog();
+    fireEvent.click(screen.getByTestId("ins-switch-on"));
+    const fail2 = await screen.findByTestId("ins-change-failed");
+    expect(fail2.textContent).toMatch(CARD);
+    expect((screen.getByTestId("ins-switch-on") as HTMLButtonElement).disabled).toBe(false);
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+    up();
+    fireEvent.click(within(fail2).getByRole("button", { name: /Retry/ }));
+    await screen.findByTestId("ins-heat");
+  });
+  it("the epoch moves while the SUBJECT stays the same (resetState for the same person): the loop stops, and a Retry sends nothing", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    afterFirst = { frag: "/contract/saved", method: "POST", fn: () => resetState() };
+    clearRequestLog();
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    await waitFor(() => expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBe(1);
+    expect(savedOf("alice").length).toBe(1);
+    expect(within(card).queryByTestId("ins-pair-note")).toBeNull();
   });
 });

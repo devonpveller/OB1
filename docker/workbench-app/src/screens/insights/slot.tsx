@@ -23,7 +23,7 @@ export function useSlot<T>(read: () => Promise<T>, deps: unknown[], enabled = tr
   return [slot, retry];
 }
 
-export type Which = "tracked" | "read" | "lib" | "change" | "optin" | "drifting" | "adjacent" | "shifted" | "inlets" | "warming" | "act";
+export type Which = "tracked" | "read" | "lib" | "change" | "optin" | "drifting" | "adjacent" | "shifted" | "inlets" | "warming" | "act" | "who";
 export function Failed({ which, lines, onRetry, id }: { which: Which; lines: string[]; onRetry: () => Promise<unknown>; id: string }) {
   const next = words("Nothing was changed. Try again; if it keeps failing the server is not answering and an admin can see why.");
   if (which === "tracked") return <FailureCard testid={id} what={words("Your Insights could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
@@ -35,6 +35,7 @@ export function Failed({ which, lines, onRetry, id }: { which: Which; lines: str
   if (which === "shifted") return <FailureCard testid={id} what={words("What shifted in your interests could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
   if (which === "inlets") return <FailureCard testid={id} what={words("Your inlets could not be compared with your interests.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
   if (which === "warming") return <FailureCard testid={id} what={words("The edges warming up could not be read.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
+  if (which === "who") return <FailureCard testid={id} what={words("We could not confirm who is signed in, so nothing was changed.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
   if (which === "act") return <FailureCard testid={id} what={words("That did not go through.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
   return <FailureCard testid={id} what={words("That change was not saved.")} fixable={false} next={next} onRetry={onRetry} details={lines} />;
 }

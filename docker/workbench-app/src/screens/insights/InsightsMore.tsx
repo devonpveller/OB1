@@ -10,7 +10,7 @@ import { FailureCard, settingsHref, words } from "../../components/failure";
 import type { Range } from "../../lib/timeline";
 import { failureLines, nameSources, points } from "./insights-data";
 import {
-  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea, PersonChanged, whoNow, type Who,
+  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea, PersonChanged, CheckFailed, whoNow, type Who,
   type Drift, type NewSinceView, type Pair,
 } from "./insights-b-data";
 import { Failed, useSlot } from "./slot";
@@ -183,7 +183,7 @@ function InletsCard({ version, name }: { version: number; name: Name }) {
   );
 }
 
-type Act = { busy: boolean; note?: string; to?: { to: string; label: string }; fail?: string[]; run?: () => Promise<unknown> };
+type Act = { busy: boolean; note?: string; to?: { to: string; label: string }; fail?: string[]; who?: boolean; run?: () => Promise<unknown> };
 function WarmingCard({ version, name, refreshNames, subject }: { version: number; name: Name; refreshNames: () => void; subject: string }) {
   const [slot, retry] = useSlot(readWarming, [version]);
   const ids = slot.state === "ready" ? [...new Set(slot.data.pairs.flatMap((p) => [p.a, p.b]).filter((s) => s.kind === "source").map((s) => s.topic.slice(7)))].join(",") : "";
@@ -200,7 +200,7 @@ function WarmingCard({ version, name, refreshNames, subject }: { version: number
       if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, note: r.note, to: r.to } }));
     } catch (e) {
       if (e instanceof PersonChanged) return;
-      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e), run: () => act(key, run, who) } }));
+      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e instanceof CheckFailed ? e.cause : e), who: e instanceof CheckFailed, run: () => act(key, run, who) } }));
     }
   };
   return (
@@ -232,7 +232,7 @@ function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name
         )}
       </div>
       {a?.note && <p className="note" role="status" data-testid="ins-pair-note">{a.note} {a.to && <Link to={a.to.to}>{a.to.label}</Link>}</p>}
-      {a?.fail && <Failed id="ins-pair-failed" which="act" lines={a.fail} onRetry={async () => { await a.run?.(); }} />}
+      {a?.fail && <Failed id="ins-pair-failed" which={a.who ? "who" : "act"} lines={a.fail} onRetry={async () => { await a.run?.(); }} />}
     </div>
   );
 }

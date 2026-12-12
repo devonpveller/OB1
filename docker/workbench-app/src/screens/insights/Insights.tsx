@@ -17,7 +17,7 @@ import {
 } from "./insights-data";
 import { Failed, useSlot } from "./slot";
 import { MiddleColumn, RightColumn, useSuggestions } from "./InsightsMore";
-import { radioHref, stillThem, whoNow, type Who } from "./insights-b-data";
+import { radioHref, checkPerson, whoNow, type Who } from "./insights-b-data";
 import "./insights.css";
 
 const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library" });
@@ -39,6 +39,7 @@ function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string;
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [fail, setFail] = useState<string[] | null>(null);
+  const [failWho, setFailWho] = useState(false); // the failure is 'could not confirm who is signed in' (nothing was sent)
   const [nameTick, setNameTick] = useState(0);
   useEffect(() => { void readNames().then(() => setNameTick((n) => n + 1)); }, []);
 
@@ -56,8 +57,10 @@ function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string;
   const change = async (run: () => Promise<unknown>, said: string, who: Who = whoNow(subject)) => {
     if (busy) return;
     lastTry.current = { run, said, who };
-    setBusy(true); setNote(null); setFail(null);
-    if (!(await stillThem(who))) { setBusy(false); return; } // another person is on the page: nothing is written for the last one
+    setBusy(true); setNote(null); setFail(null); setFailWho(false);
+    const c = await checkPerson(who).catch(() => "unknown" as const);
+    if (c === "other") { setBusy(false); return; } // another person is on the page: nothing is written for the last one, and that tree is gone
+    if (c === "unknown") { setFail(failureLines(new Error("whoami"))); setFailWho(true); setBusy(false); return; } // R4: nothing was sent, say so, Retry
     try { await run(); setNote(said); setVersion((n) => n + 1); onChanged?.(); } catch (e) { setFail(failureLines(e)); }
     setBusy(false);
   };
@@ -89,7 +92,7 @@ function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string;
             <button type="button" data-testid="ins-keep-off" disabled={busy} onClick={() => void change(() => setAttention("off"), "Attention tracking stays off.")}>Keep off</button>
           </div>
           <p className="meta">You can change this any time in <Link to={SETTINGS}>Settings &gt; Attention</Link>.</p>
-          {fail && <Failed id="ins-change-failed" which="optin" lines={fail} onRetry={retryChange} />}
+          {fail && <Failed id="ins-change-failed" which={failWho ? "who" : "optin"} lines={fail} onRetry={retryChange} />}
         </section>
       </div>
     );
@@ -114,7 +117,7 @@ function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string;
 
       {panel && <TrackedPanel t={t} busy={busy} change={change} name={name} close={() => setPanel(false)} />}
       {note && <p className="note" role="status" data-testid="ins-note">{note}</p>}
-      {fail && <Failed id="ins-change-failed" which="change" lines={fail} onRetry={retryChange} />}
+      {fail && <Failed id="ins-change-failed" which={failWho ? "who" : "change"} lines={fail} onRetry={retryChange} />}
 
       {tab === "lib" && (
         lib.state === "loading" ? <p className="meta" role="status">Reading the numbers.</p>

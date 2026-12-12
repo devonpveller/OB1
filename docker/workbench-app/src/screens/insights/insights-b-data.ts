@@ -10,7 +10,6 @@ import { DOC_PREFIX } from "../documents/docs-data";
 import { startResearchHref } from "../research-start/start-data";
 import { saveItem } from "../saved/saved-data";
 import { stateEpoch } from "../../lib/state";
-import { isSamePerson } from "../document-editor/editor-data";
 
 const P = "/workbench/contract/attention/insights";
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
@@ -131,8 +130,24 @@ export const radioHref = (topic: string) => "/podcasts?studio=radio&topic=" + en
 export type Who = { epoch: number; subject: string };
 export const whoNow = (subject: string): Who => ({ epoch: stateEpoch(), subject });
 export class PersonChanged extends Error { constructor() { super("another person is on the page"); } }
-export async function stillThem(w: Who): Promise<boolean> { return stateEpoch() === w.epoch && (await isSamePerson(w.subject)) && stateEpoch() === w.epoch; }
-const same = async (w: Who) => { if (!(await stillThem(w))) throw new PersonChanged(); };
+/** The check could not be made (whoami failed): NOT a person change. The action stops, says so (R4), and can be retried. */
+export class CheckFailed extends Error { constructor(public cause?: unknown) { super("could not confirm who is signed in"); } }
+export type Check = "same" | "other" | "unknown";
+/** "same" = the epoch is unchanged and the server says this person is signed in; "other" = a real change (silent: that tree is gone); "unknown" = whoami could not be read. */
+export async function checkPerson(w: Who): Promise<Check> {
+  if (stateEpoch() !== w.epoch) return "other";
+  let sub: unknown;
+  try { sub = (await api<any>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { return stateEpoch() !== w.epoch ? "other" : "unknown"; }
+  if (stateEpoch() !== w.epoch) return "other";
+  if (typeof sub !== "string") return "unknown";
+  return sub === w.subject ? "same" : "other";
+}
+const same = async (w: Who) => {
+  let cause: unknown;
+  const c = await checkPerson(w).catch((e) => { cause = e; return "unknown" as Check; });
+  if (c === "other") throw new PersonChanged();
+  if (c === "unknown") throw new CheckFailed(cause);
+};
 /** Start an idea: captured private to the caller (POST /workbench/ideas), from the two names. */
 export async function startIdea(a: string, b: string, w: Who): Promise<void> {
   await same(w);
