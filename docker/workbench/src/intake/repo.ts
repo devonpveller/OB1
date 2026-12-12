@@ -93,7 +93,7 @@ export function seesOwnerless(who: Who): boolean {
   return o === null ? adminSeesOwnerless(who) : who.sub === o;
 }
 // SQL: import job `j` is the subject's ($sub, $own = seesOwnerless)
-const MINE = (j: string, sub: string, own: string) => `(${j}.owner_sub = ${sub} OR (${j}.owner_sub IS NULL AND ${own}::boolean))`;
+export const MINE = (j: string, sub: string, own: string) => `(${j}.owner_sub = ${sub} OR (${j}.owner_sub IS NULL AND ${own}::boolean))`;
 // SQL: source `s` (an id expression) is the subject's: an import of theirs made it, or no import did
 const SOURCE_MINE = (s: string, sub: string, own: string) =>
   `(EXISTS (SELECT 1 FROM public.import_jobs own_j WHERE own_j.source_id = ${s} AND ${MINE("own_j", sub, own)})

@@ -11,7 +11,7 @@ import { logChange } from "../util/changeslog.ts";
 import { logRefusal } from "../identity/refusal_log.ts";
 import { gateClient, gateErrorBody, type GatePage, isGateError } from "../fetch-gate/client.ts";
 import { type Identity, identityOf } from "../middleware/identity.ts";
-import { importRows } from "../intake/repo.ts";
+import { importRows, seesOwnerless } from "../intake/repo.ts";
 import type { Db } from "../contracts/db.ts";
 
 export const imports = new Hono();
@@ -206,8 +206,8 @@ export function jobsRouter(db: Db) {
   // GET /workbench/jobs — recent history (the subject's own).
   jobs.get("/", async (c) => {
     const who = await identityOf(c);
-    const ids = new Set([...(await importRows(db, who, "import", null, 50)), ...(await importRows(db, who, "add", null, 50))].map((j) => j.id));
-    return c.json({ jobs: (await repo.recentJobs(200)).filter((j) => ids.has(String(j.id))).slice(0, 50) });
+    // rw-jobs-owner-scope (F7): the subject's own newest 50, selected in SQL (never the 200 newest of everyone, filtered afterwards)
+    return c.json({ jobs: await repo.ownRecentJobs(who.sub, seesOwnerless(who), 50) });
   });
   return jobs;
 }

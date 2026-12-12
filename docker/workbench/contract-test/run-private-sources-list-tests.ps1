@@ -122,8 +122,8 @@ try {
   Check ($psl.Count -eq 1 -and $psl[0][1] -eq '801-init-private-sources-list.sql') "the chain mounts init-private-sources-list.sql exactly once, as 801-init-private-sources-list.sql ($($chain.Count) migrations)"
   $slots = @($chain | ForEach-Object { [int]($_[1].Substring(0, 3)) })
   # V7 landing fix 7: the point of the check is that no slot this item did not know about sits after 801 and changes what 801 depends on. Slots assigned AFTER
-  # 801 are named here (802 = rwr-cleanup-scan, which only adds its own table and registries); a slot between 801 and 990 that is not named still fails.
-  $knownLater = @{ 802 = 'init-cleanup-suggestions.sql' }
+  # 801 are named here (802 = rwr-cleanup-scan, which only adds its own table and registries; 804 = rw-jobs-owner-scope, which changes only the RLS flags, policies and grants of import_jobs and import_job_payloads); a slot between 801 and 990 that is not named still fails.
+  $knownLater = @{ 802 = 'init-cleanup-suggestions.sql'; 804 = 'init-jobs-owner-scope.sql' }
   $unknownLater = @($chain | Where-Object { $n = [int]($_[1].Substring(0, 3)); $n -gt 801 -and $n -lt 990 -and -not ($knownLater.ContainsKey($n) -and $_[0] -match [regex]::Escape($knownLater[$n])) })
   Check (@($slots | Where-Object { $_ -eq 801 }).Count -eq 1 -and (@($chain | Where-Object { $_[1] -like '480-*' }).Count -ge 1) -and $unknownLater.Count -eq 0) "slot 801 is unique, 480 (ob_workbench) is in the chain before it, and no slot other than the named later ones ($($knownLater.Keys -join ', ')) sits between 801 and the final 990$(if ($unknownLater.Count) { '; unnamed: ' + (($unknownLater | ForEach-Object { $_[1] }) -join ', ') })"
   Save 'chain.txt' (($chain | ForEach-Object { $_[1] }) -join "`n")
