@@ -1,0 +1,47 @@
+/* The Discover tab (rwr-lib-discover). It lives inside the Library, so every rule is under .library .discover
+   (test/discover-css-scope.test.ts); colour only through the tokens whose AA contrast pairs the app already tests. Nothing here may be
+   wider than main at 400 px: the map is as wide as its box and no wider, and every row wraps and shrinks. */
+.library .discover { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.library .discover h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.library .discover .meta { margin: 0; overflow-wrap: anywhere; }
+.library .discover .err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.library .discover .empty { margin: 0; color: var(--fg-2); }
+.library .discover .note { margin: 0; color: var(--amber-text); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+
+.library .discover .dv-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.library .discover .dv-crumbs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.library .discover .dv-crumbs li { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.library .discover .dv-crumbs li:not(:first-child)::before { content: "\203A"; margin-right: 6px; color: var(--fg-2); }
+.library .discover .dv-crumb { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+
+.library .discover .dv-canvas { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.library .discover .dv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.library .discover .dv-svg { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1000 / 640; max-height: 70vh; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); touch-action: none; cursor: grab; }
+.library .discover .dv-hint { font-size: 12px; }
+.library .discover .dv-bubble { cursor: pointer; }
+.library .discover .dv-bubble:focus-visible .dv-bubble-ring { stroke: var(--accent-strong); stroke-width: 4; }
+.library .discover .dv-bubble-ring { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.library .discover .dv-bubble:hover .dv-bubble-ring { stroke-width: 3; }
+.library .discover .dv-dot { fill: var(--accent); fill-opacity: 0.7; }
+.library .discover .dv-bubble-label { fill: var(--fg); font-size: 12px; }
+.library .discover .dv-node { cursor: pointer; fill: var(--accent); stroke: var(--panel); stroke-width: 1; }
+.library .discover .dv-entity, .library .discover .dv-notebook { fill: var(--fg-2); }
+.library .discover .dv-off { fill: none; stroke: var(--fg-2); stroke-dasharray: 3 2; stroke-width: 1.5; }
+.library .discover .dv-contested { stroke: var(--amber-text); stroke-width: 2.5; }
+
+.library .discover .dv-hoods { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.library .discover .dv-members { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.library .discover .dv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.library .discover .dv-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.library .discover .dv-row button { min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.library .discover .dv-text { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.library .discover .dv-h { margin: 0; font-size: 16px; font-weight: 600; }
+.library .discover .dv-sub { margin: 6px 0 0; font-size: 14px; font-weight: 600; }
+.library .discover .dv-hood, .library .discover .dv-centre { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.library .discover .dv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.library .discover .dv-actions .btn, .library .discover .dv-actions button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.library .discover .result { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); }
+.library .discover .dv-types { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.library .discover .dv-type { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); }
+.library .discover .dv-type-ok { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
+.library .discover .dv-type-no { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }

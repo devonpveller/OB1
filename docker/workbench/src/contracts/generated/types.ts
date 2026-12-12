@@ -1251,6 +1251,19 @@ export type LibraryNumbers = {
   };
 };
 
+export type LibraryTopic = {
+  slug: string;
+  title: string;
+  page_class: string; /** registry: page_classes */
+  sources: number;
+  not_active: number;
+};
+
+export type LibraryTopics = {
+  total: number;
+  topics: Array<LibraryTopic>;
+};
+
 export type LiftRequest = {
   by?: string;
   note?: string;

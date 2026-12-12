@@ -88,9 +88,8 @@ describe("the tabs", () => {
     expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library");
   });
-  it("each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
+  it("(Discover is built by rwr-lib-discover: test/discover.test.tsx) each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
     const want: [string, string, RegExp][] = [
-      ["/library", "discover", /Discover is not built yet/],
       ["/library/for-document", "fordoc", /For my document is not built yet/],
     ];
     for (const [path, tab, re] of want) {
@@ -610,8 +609,8 @@ describe("cloud and local: this item sends nothing to any model", () => {
     await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(mb("add-all"));
     await waitFor(() => expect(screen.getByTestId("add-result")).toBeTruthy());
-    // rwr-source adds the source screen's own reads of the library: the reader, the reference's type, the quality, the neighbours and "used in"; rwr-saved adds saved/
-    const ok = /^\/workbench\/(settings(\/|$)|contract\/(attention$|source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours)|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;
+    // rwr-source adds the source screen's own reads of the library: the reader, the reference's type, the quality, the neighbours and "used in"; rwr-saved adds saved/ rwr-lib-discover adds the Discover tab's reads: library/topics (the map), neighbours and claims (a neighbourhood, a centre)
+    const ok = /^\/workbench\/(settings(\/|$)|contract\/(attention$|source-states|documents|search|sessions|cleanup\/|saved\/|sources\/[0-9a-f-]{36}\/(reader|quality)|references\/[0-9a-f-]{36}$|neighbours|claims|library\/topics(\?|$))|documents\/(state|file|citations)|sources\/[0-9a-f-]{36}$|workspace\/whoami|auth\/me|intake\/jobs)/;
     for (const r of seen) expect(r.url, r.method + " " + r.url).toMatch(ok);
     expect(seen.some((r) => /chat|completion|model|llm|v1\//.test(r.url))).toBe(false);
   });

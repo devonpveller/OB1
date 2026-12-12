@@ -35,6 +35,7 @@ import {
 } from "./library-data";
 import { Saved } from "../saved/Saved";
 import { Insights, type InsightsStatus } from "../insights/Insights";
+import { Discover } from "../discover/Discover";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 import { AddToReferences } from "../../components/references/AddToReferences";
@@ -44,7 +45,7 @@ import "./library.css";
 
 type TabId = "discover" | "fordoc" | "saved" | "insights";
 const TABS: { id: TabId; path: string; label: string; phase: number; will: string }[] = [
-  { id: "discover", path: "/library", label: "Discover", phase: 2, will: "Browse the shared library: how far out to look, what is new, and what sits next to what you have." },
+  { id: "discover", path: "/library", label: "Discover", phase: 2, will: "Browse the shared library as a map of topics: step inside, see how items connect." },
   { id: "fordoc", path: "/library/for-document", label: "For my document", phase: 2, will: "Sources and claims chosen for the document you have locked." },
   { id: "saved", path: "/library/saved", label: "Saved", phase: 2, will: "Your reading list and favourites." },
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
@@ -482,8 +483,9 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         </section>
       )}
       {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} whoAnswered={whoAnswered} onlyMe={route.path === PRIVATE_PATH} range={range} onDates={setSavedDates} />}
+      {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} />}
       {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} onStatus={setInsStatus} />}
-      {!openItem && item !== "bad" && tab.id !== "saved" && tab.id !== "insights" && (
+      {!openItem && item !== "bad" && tab.id !== "saved" && tab.id !== "insights" && tab.id !== "discover" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>

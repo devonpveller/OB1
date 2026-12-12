@@ -2,7 +2,7 @@
 import { createRoute, z } from "../deps.ts";
 import * as lib from "../repo/library.ts";
 import { limit, queryParam } from "../schemas/common.ts";
-import { LX, RecentSources, WaitingClaims } from "../schemas/library.ts";
+import { LibraryTopics, LX, RecentSources, WaitingClaims } from "../schemas/library.ts";
 import { parseLimit } from "../logic/scope.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
@@ -36,6 +36,19 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
     try {
       const q = c.req.valid("query");
       return send(c, RecentSources, await lib.recentSources(deps.db, parseLimit(q.days, 7, 90), parseLimit(q.limit, 5, 50)));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/library/topics`, operationId: "libraryTopics", tags: T,
+    summary: "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
+    request: { query: z.object({ limit: limit(100, 300) }) },
+    responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
+  }), async (c) => {
+    try {
+      return send(c, LibraryTopics, await lib.topics(deps.db, parseLimit(c.req.valid("query").limit, 100, 300)));
     } catch (e) {
       return fail(c, e);
     }
