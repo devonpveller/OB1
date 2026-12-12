@@ -31,6 +31,7 @@ import {
 import { Saved } from "../saved/Saved";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
+import { syncKeptSubject } from "../../lib/kept-query";
 import "./library.css";
 
 type TabId = "discover" | "fordoc" | "saved" | "insights" | "private";
@@ -81,6 +82,7 @@ function useSourceStates(ids: string[], enabled: boolean) {
 
 export function Library(props: ScreenProps) {
   // everything below belongs to ONE person: a different person gets a new tree, with no dialog, result or draft of the last
+  syncKeptSubject(props.subject);
   return <LibraryFor key={props.subject ?? "(not known yet)"} {...props} />;
 }
 

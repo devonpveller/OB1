@@ -12,6 +12,7 @@ import { settingsAdmin } from "../contracts/routes/system.ts";
 const KEYS: Record<string, Record<string, unknown>> = {
   "refinery.dormancy_days": { key: "refinery.dormancy_days", tier: "user", type: "integer", editable: true, store: "settings", tag: "on_server", default_value: 14, validation: { min: 1, max: 365 } },
   "digest.send_time": { key: "digest.send_time", tier: "user", type: "time", editable: false, store: "settings", default_value: "05:00", validation: {} },
+  "ui.kept_query.runs": { key: "ui.kept_query.runs", tier: "user", type: "kept_query", editable: true, store: "settings", tag: "only_you", default_value: null, validation: { max_slots: 4 } },
   "research.max_fetch": { key: "research.max_fetch", tier: "admin", type: "integer", editable: false, store: "settings", default_value: 24, validation: {} },
   "test.shared_flag": { key: "test.shared_flag", tier: "admin", type: "boolean", editable: true, store: "settings", default_value: false, validation: {} },
 };
@@ -65,7 +66,10 @@ function app(db: Db) {
   const a = new Hono();
   a.use("*", async (c, next) => {
     const sub = c.req.header("x-who") ?? "operator";
-    const who: Identity = { sub, actor: sub, name: sub, key: sub, kind: (c.req.header("x-kind") ?? "default") as Identity["kind"], admin: c.req.header("x-admin") === "1", impersonating: null };
+    // x-actor: the admin acting as `sub` (actor differs from sub), with the seam's impersonating record
+    const actor = c.req.header("x-actor") ?? sub;
+    const who: Identity = { sub, actor, name: sub, key: sub, kind: (c.req.header("x-kind") ?? "default") as Identity["kind"], admin: c.req.header("x-admin") === "1",
+      impersonating: actor !== sub ? { reason: "test", since: "t" } : null };
     c.set("identity" as never, who as never);
     await next();
   });
@@ -238,4 +242,54 @@ Deno.test("UI-2: DELETE ?version=N reaches user_setting_clear with the seam's su
   assertEquals((await del("")).status, 200);
   assertEquals(calls.at(-1), ["alice", "ui.locked_document", null]);
   assertEquals(calls.length, 3, "a refused (400) delete never reached the database");
+});
+
+// rwr-r3-memory, fix round 1 (Case 11): while an admin ACTS AS a person (the seam: actor != sub, impersonating set) the person's kept search
+// queries (type kept_query) are neither read nor written: the list answers them as never stored, a write or a delete is refused "not kept"
+// with a fixed message (never the text), and nothing reaches the store. The labs sign in by header and cannot impersonate, so this is proven
+// here over the routes with the seam's identity injected (the same identity shape identityOf returns), not over forward-auth.
+const KEPT = "ui.kept_query.runs";
+const keptValue = { slots: { general: { q: "ALPHA-PRIVATE-QUERY", recent: ["ALPHA-PRIVATE-QUERY"] } } };
+const keptRow = (j: { settings: { key: string }[] }) => j.settings.find((s) => s.key === KEPT) as unknown as { value: unknown; is_default: boolean; version: number; updated_at: unknown };
+
+Deno.test("KA1: a person reads their own kept queries; an admin acting as them is told there are none", async () => {
+  const { db } = fakeDb();
+  const a = app(db);
+  assertEquals((await put(a, `/s/${KEPT}`, { value: keptValue }, { "x-who": "alice" })).status, 200);
+  const own = keptRow(await (await a.request("/s", { headers: { "x-who": "alice" } })).json());
+  assertEquals(own.value, keptValue);
+  const acting = await a.request("/s", { headers: { "x-who": "alice", "x-actor": "admin-1", "x-admin": "1" } });
+  const text = await acting.text();
+  assert(!text.includes("ALPHA-PRIVATE-QUERY"), "the acting admin's list holds none of alice's query text");
+  const row = keptRow(JSON.parse(text));
+  assertEquals([row.value, row.is_default, row.version, row.updated_at], [null, true, 0, null]);
+  // the person's other settings are unchanged for the acting admin (only the kept queries are withheld)
+  assertEquals((JSON.parse(text).settings as { key: string }[]).map((s) => s.key).includes("refinery.dormancy_days"), true);
+});
+
+Deno.test("KA2: under act-as a write or a delete of a kept-query key is refused 'not kept', stores nothing and says nothing of the text", async () => {
+  const { db, seen, rows } = fakeDb();
+  const a = app(db);
+  assertEquals((await put(a, `/s/${KEPT}`, { value: keptValue }, { "x-who": "alice" })).status, 200);
+  const before = seen.length;
+  const w = await put(a, `/s/${KEPT}`, { value: { slots: { general: { q: "ADMIN-TYPED-THIS", recent: [] } } } }, { "x-who": "alice", "x-actor": "admin-1", "x-admin": "1" });
+  assertEquals(w.status, 403);
+  const wt = await w.text();
+  assert(!wt.includes("ADMIN-TYPED-THIS") && !wt.includes("ALPHA-PRIVATE-QUERY"), wt);
+  const d = await a.request(`/s/${KEPT}?version=1`, { method: "DELETE", headers: { "x-who": "alice", "x-actor": "admin-1", "x-admin": "1" } });
+  assertEquals(d.status, 403);
+  assert(!(await d.text()).includes("ALPHA-PRIVATE-QUERY"));
+  // nothing reached the store: no statement after the refusals names user_setting_set / _clear, and alice's row is as she left it
+  assertEquals(seen.slice(before).filter((x) => /user_setting_set|user_setting_clear|setting_problem/.test(x.sql)).length, 0);
+  assertEquals(rows.get(`alice|${KEPT}`), keptValue);
+  // an ordinary setting is still written under act-as exactly as before (the withholding is for kept queries only)
+  assertEquals((await put(a, "/s/refinery.dormancy_days", { value: 5 }, { "x-who": "alice", "x-actor": "admin-1", "x-admin": "1" })).status, 200);
+});
+
+Deno.test("KA3: a person who is not acted as writes and deletes their kept queries as before", async () => {
+  const { db, rows } = fakeDb();
+  const a = app(db);
+  assertEquals((await put(a, `/s/${KEPT}`, { value: keptValue }, { "x-who": "alice" })).status, 200);
+  assertEquals((await a.request(`/s/${KEPT}`, { method: "DELETE", headers: { "x-who": "alice" } })).status, 200);
+  assertEquals(rows.has(`alice|${KEPT}`), false);
 });

@@ -15,6 +15,8 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "../../shell/Link";
 import { stateEpoch, subscribeState } from "../../lib/state";
+import { MAX_LEN, useKeptQuery } from "../../lib/kept-query";
+import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import {
   day, readAllClaims, searchSources, snippetParts, sourceHref, sourceKind, sourcesPage, MIN_QUERY, HITS_MAX,
   type PrivClaim, type PrivListed, type SourceMatch, type SourceSearch,
@@ -165,7 +167,10 @@ const LIST_NONE: Listed = { state: "loading", rows: [], next: null, stuck: false
 
 function SourcesSection() {
   const [kind, setKind] = useState<SKind>("all");
-  const [draft, setDraft] = useState("");
+  // the box's last query and recent ones are kept for me on the server, not in the browser (rwr-r3-memory); the words stay the person's own
+  const kept = useKeptQuery("library");
+  const draft = kept.text;
+  const setDraft = kept.setText;
   const [asked, setAsked] = useState<{ q: string; n: number } | null>(null);
   const [found, setFound] = useState<Found>({ state: "idle" });
   const [list, setList] = useState<Listed>(LIST_NONE);
@@ -177,6 +182,14 @@ function SourcesSection() {
   const short = draft.trim().length > 0 && draft.trim().length < MIN_QUERY;
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // the kept query comes back with its results: once the account has answered, a kept query is searched again (the list's own read refreshes it)
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (seeded.current || !kept.ready) return;
+    seeded.current = true;
+    const w = kept.query.trim();
+    if (w.length >= MIN_QUERY) setAsked((a) => a ?? { q: w, n: 1 });
+  }, [kept.ready, kept.query]);
   // the list: the first page of this kind (a new kind, or "Try again", starts over; the rows of the old kind are gone at once)
   useEffect(() => {
     const t = ++listToken.current;
@@ -222,6 +235,7 @@ function SourcesSection() {
     const w = draft.trim();
     if (w.length < MIN_QUERY) return;
     setAsked((a) => ({ q: w, n: (a?.n ?? 0) + 1 }));
+    kept.submit();
   };
   const searching = asked !== null;
 
@@ -231,10 +245,12 @@ function SourcesSection() {
       <p className="meta">These were moved out of the shared library and are yours alone. They are listed here, newest first; search to find the words inside them.</p>
       <form className="priv-find" onSubmit={submit} role="search" aria-label="Search my moved sources">
         <label htmlFor={inputId} className="sr-only">Words in my emails and podcasts</label>
-        <input id={inputId} type="search" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={200} placeholder="Words in my emails and podcasts" data-testid="priv-src-q" autoComplete="off" />
+        <input id={inputId} type="search" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={MAX_LEN} placeholder="Words in my emails and podcasts" data-testid="priv-src-q" autoComplete="off" />
+        <KeptClear kept={kept} testid="priv-kept" onClear={() => setAsked(null)} />
         <button type="submit" disabled={draft.trim().length < MIN_QUERY} data-testid="priv-src-go">Search</button>
-        {searching && <button type="button" data-testid="priv-src-clear" onClick={() => { setDraft(""); setAsked(null); }}>Back to my list</button>}
+        {searching && <button type="button" data-testid="priv-src-clear" onClick={() => { kept.clear(); setAsked(null); }}>Back to my list</button>}
       </form>
+      <KeptLine kept={kept} testid="priv-kept" onPick={(q) => setAsked((a) => ({ q, n: (a?.n ?? 0) + 1 }))} />
       <div role="radiogroup" aria-label="Which sources" className="priv-radios" data-testid="priv-src-kind">
         {SKINDS.map((k) => (
           <label key={k.id} className={"priv-radio" + (kind === k.id ? " on" : "")}>

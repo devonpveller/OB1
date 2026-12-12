@@ -15,6 +15,8 @@ import { TypedConfirm } from "../../shell/TypedConfirm";
 import { useToast } from "../../shell/Toast";
 import { navigate } from "../../lib/router";
 import { getLastDocument, getLockedDocument, setLastDocument, setLockedDocument, stateEpoch } from "../../lib/state";
+import { peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { KeptField } from "../../components/kept/KeptBox";
 import {
   ago, archive, createDocument, createFolder, deleteForever, docHref, emptyTrash, foldersFor, goesText, hrefOfPath, linkedText, LIST_LIMIT,
   problem, readListing, restore, trash, unarchive, type DocRow, type Listing, type Tab,
@@ -56,11 +58,13 @@ export function Documents({ subject, whoAnswered }: ScreenProps) {
       </section>
     );
   }
+  syncKeptSubject(subject);
   return <DocumentsFor key={subject} />;
 }
 
 function DocumentsFor() {
-  const [load, setLoad] = useState<Load>({ state: "loading" });
+  // the last list of this person's documents (memory only) shows at once and is read again in the background (rwr-r3-memory)
+  const [load, setLoad] = useState<Load>(() => { const c = peekCached<Listing>("documents", "list"); return c ? { state: "ok", data: c } : { state: "loading" }; });
   const [tab, setTab] = useState<Tab>("active");
   const [folder, setFolder] = useState<string | null>(null); // null = All documents
   const [busy, setBusy] = useState(false);
@@ -76,7 +80,7 @@ function DocumentsFor() {
 
   const reload = useCallback(() => {
     const my = ++seq.current;
-    readListing().then((data) => { if (live.current && my === seq.current) setLoad({ state: "ok", data }); },
+    readListing().then((data) => { if (live.current && my === seq.current) { rememberCached("documents", "list", data); setLoad({ state: "ok", data }); } },
       () => { if (live.current && my === seq.current) setLoad({ state: "failed" }); });
   }, []);
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, [reload]);
@@ -148,6 +152,7 @@ function DocumentsFor() {
     }, "Nothing was deleted: the request did not go through.");
   };
 
+  const kept = useKeptQuery("documents"); // the filter box: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const data = load.state === "ok" ? load.data : null;
   // a one-document confirmation whose document is no longer in the trash (moved or removed meanwhile) closes
   useEffect(() => {
@@ -156,7 +161,9 @@ function DocumentsFor() {
   }, [data, closeAsk]);
   const off = busy || ask !== null; // one action at a time; nothing else while a destructive confirmation is open
   const inTab = data ? data.docs.filter((d) => d.tab === tab) : [];
-  const shown = folder === null ? inTab : inTab.filter((d) => d.folder === folder);
+  const inFolder = folder === null ? inTab : inTab.filter((d) => d.folder === folder);
+  const needle = kept.text.trim().toLowerCase();
+  const shown = needle === "" ? inFolder : inFolder.filter((d) => d.title.toLowerCase().includes(needle));
   const fols = data ? foldersFor(data, tab) : [];
   const trashCount = data ? data.docs.filter((d) => d.tab === "trash").length : 0;
 
@@ -212,6 +219,8 @@ function DocumentsFor() {
           </nav>
           <div className="card docs-table">
             <div className="docs-tabs" role="group" aria-label="Show">
+              {/* the artboard's box: right of the tabs, 220 px, no label, no line (Documents.dc.html) */}
+              <KeptField kept={kept} ariaLabel="Filter documents" placeholder="Filter by title" className="kq-field-docs" testid="docs-filter" />
               {TABS.map(([t, label]) => (
                 <button type="button" key={t} className={"tab" + (tab === t ? " tabon" : "")} aria-pressed={tab === t} data-testid={"tab-" + t}
                   onClick={() => { setTab(t); closeAsk(); }}>{label}</button>
@@ -220,7 +229,7 @@ function DocumentsFor() {
             {/* keyed per confirmation: a word typed for one never carries over to another (review R1) */}
             {ask && <KeyedDeleteAsk ask={ask} onConfirm={confirmDelete} onCancel={closeAsk} />}
             {shown.length === 0
-              ? <p className="empty docs-empty" data-testid="docs-empty">{emptyText(tab, folder, data.docs.length === 0)}</p>
+              ? <p className="empty docs-empty" data-testid="docs-empty">{needle !== "" && inFolder.length > 0 ? "No document has that in its title." : emptyText(tab, folder, data.docs.length === 0)}</p>
               : (
                 // focusable so a keyboard user can scroll it sideways even when every button in it is disabled (a confirmation is open)
                 <div className="docs-scroll" tabIndex={0} role="region" aria-label="Documents table" data-testid="docs-scroll">
