@@ -4,6 +4,7 @@ import {
   adminSeesOwnerless, FOREIGN_DOC, FOREIGN_HELD_TARGET, FOREIGN_LEAD, HIDDEN_RUN_SETS_CTE, type Viewer,
 } from "../../documents/ownership.ts";
 import { claimIdVisibleTo } from "./private_claims.ts";
+import { DEPENDENCE_OF_SET, noJit } from "./dependence_set.ts";
 
 export type Caller = Viewer & { admin?: boolean; impersonating?: unknown };
 
@@ -35,7 +36,8 @@ export const FOREIGN_CONNECTION = (d: string, sub: string, key: string, claimOwn
 //     negative id cannot collide with a stored one).
 // Nothing is ever written; the real unlinked_at stays NULL. Accepted residual R2: the null world can differ when the caller's last visible
 // link went without a settle, when a settle left no 'severed' event, or when other people's 'severed' events for their own links exist.
-// A source nothing holds (real blocking 0) is not derived: it reads as stored. ONE query for any number of ids.
+// A source nothing holds (real blocking 0) is not derived: it reads as stored. ONE query for any number of ids, and the connections of all of
+// them are read once (rw-cleanup-sources-speed), so the work does not grow with the number of ids.
 export interface DerivedUnlinked {
   at: Date;
   at_json: string;
@@ -47,11 +49,18 @@ export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | 
   const out = new Map<string, DerivedUnlinked>();
   if (!want.length) return out;
   const adminSees = adminSeesOwnerless(who);
-  const rows = await db.query<{ id: string; at: Date; at_json: string; anchor_id: string | null }>(
+  const rows = await noJit(db, (d0) => d0.query<{ id: string; at: Date; at_json: string; anchor_id: string | null }>(
+    // rw-cleanup-sources-speed: the connections of ALL the ids are read once (dependence_set.ts), then the blocking test and the foreign test run
+    // over that set - before, source_blocking_dependence() and source_dependence() ran again for every id. `dep` is MATERIALIZED (inlined it would be
+    // evaluated again for every candidate). The two tests keep their own registry join (the blocking count joins INNER, so an unregistered kind is not
+    // counted there; the foreign test joins LEFT and counts it, as before).
     `WITH ${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
-     cand AS (SELECT s.id, s.retraction_committed_at AS rc FROM public.sources s
-               WHERE s.id = ANY($4::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'suppressed'
-                 AND public.source_blocking_dependence(s.id) > 0)
+     sus AS (SELECT s.id, s.retraction_committed_at AS rc FROM public.sources s
+              WHERE s.id = ANY($4::uuid[]) AND public.source_lifecycle_state(s.retraction_committed_at, s.unlinked_at) = 'suppressed'),
+     dep AS MATERIALIZED (${DEPENDENCE_OF_SET("(SELECT array_agg(x.id) FROM sus x)")}),
+     cand AS (SELECT c.id, c.rc FROM sus c
+               WHERE EXISTS (SELECT 1 FROM dep d JOIN public.contract_registry_entries k ON k.registry = 'dependence_kinds' AND k.key = d.kind
+                              WHERE d.source_id = c.id AND COALESCE((k.definition ->> 'blocks_erase')::boolean, true)))
      SELECT c.id::text AS id, a.at, to_jsonb(a.at) #>> '{}' AS at_json, a.anchor_id::text AS anchor_id
        FROM cand c
       CROSS JOIN LATERAL (
@@ -59,14 +68,15 @@ export async function derivedUnlinked(db: Db, who: Caller, claimOwner: string | 
                (SELECT e2.id FROM public.source_trail_events e2 WHERE e2.source_id = c.id AND e2.kind IN ('suppressed', 'severed')
                  ORDER BY e2.created_at DESC, e2.id DESC LIMIT 1) AS anchor_id) a
       WHERE NOT EXISTS (
-        SELECT 1 FROM public.source_dependence(c.id) d
+        SELECT 1 FROM dep d
           LEFT JOIN public.contract_registry_entries k ON k.registry = 'dependence_kinds' AND k.key = d.kind
-         WHERE COALESCE((k.definition ->> 'blocks_erase')::boolean, true)
+         WHERE d.source_id = c.id
+           AND COALESCE((k.definition ->> 'blocks_erase')::boolean, true)
            AND NOT ${FOREIGN_CONNECTION("d", "$1", "$2", "$3", adminSees)}
            AND NOT (d.kind = 'document_link' AND EXISTS (
                  SELECT 1 FROM public.user_document_listings hl WHERE hl.path = d.ref AND ${FOREIGN_HELD_TARGET("c.id", "hl.owner_sub")})))`,
     [who.sub, who.key, claimOwner, want],
-  );
+  ));
   for (const r of rows) {
     out.set(r.id, {
       at: r.at, at_json: r.at_json, anchor_id: r.anchor_id,

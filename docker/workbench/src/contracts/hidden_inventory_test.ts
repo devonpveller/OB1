@@ -64,6 +64,7 @@ const EXEMPT: Record<string, string> = {
   "util/notes-parse.ts": "a comment",
   "util/structured-note-check.ts": "a comment",
   // V6 integration: files from items built beside rw-hidden-source-reads
+  "contracts/repo/dependence_set.ts": "rw-cleanup-sources-speed: public.source_dependence() for many sources at once (the SQL fragment only); its callers (cleanup.ts listSources, derived_unlinked.ts) keep the kind of each connection and count it, and return no field of any source it names (a report or lead's title sits in the row's detail, which neither caller returns)",
   "contracts/repo/derived_unlinked.ts": "rw-cleanup-doors-scope (T7): the lifecycle and trail times of a suppressed source, for the derived unlinked state; no field of the source is returned (the callers reduce after it)",
   "util/legacy-note-owner.ts": "rw-note-legacy-owner: the operator migration tool over notes/ files and their wiki_pages rows (a note is not a source leaf); no read route",
 };
@@ -172,9 +173,9 @@ const CLAIM_GUARDED: Record<string, string> = {
 const CLAIM_NOT_TEXT: Record<string, string> = {
   "contracts/logic/hidden.ts": "the predicates themselves (CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN): existence tests, no text returned",
   "contracts/logic/dependence.ts": "pure aggregation of the rows lifecycle.ts already blanked",
+  "contracts/repo/dependence_set.ts": "rw-cleanup-sources-speed: source_dependence() for many sources in one statement (a SQL fragment); a claim edge's text rides in the row's detail, which its two callers never return: the listing counts kinds, the derived-unlinked read tests existence",
   "contracts/repo/derived_unlinked.ts": "rw-cleanup-doors-scope (T7): source_dependence() rows read for their kind and the claim id's visibility (claimIdVisibleTo); no claim text returned",
   "contracts/logic/source_reader.ts": "pure placement of claims the repo already filtered",
-  "contracts/repo/cleanup.ts": "counts of dependence kinds only",
   "contracts/repo/episode_inputs.ts": "the owner's own private report (owner_sub bound)",
   "data_export/catalog.ts": "rwr-data-export (V7 integration): claim text only from the caller's OWN private store (repo/private.ts owner-scoped reads) and research_private_reports (owner_sub bound); no shared claim, so no hidden synthesis's claim, is exported",
   "contracts/repo/flags.ts": "a table-name map for an existence check; nothing returned",
