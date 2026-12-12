@@ -10,10 +10,9 @@ import { FailureCard, settingsHref, words } from "../../components/failure";
 import type { Range } from "../../lib/timeline";
 import { failureLines, nameSources, points } from "./insights-data";
 import {
-  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea, PersonChanged,
+  SUGGESTIONS_KEY, discoverHref, pairKey, readAdjacent, readDrifting, readInlets, readShifted, readSuggestionsOn, readWarming, researchHref, resumeHref, saveForReading, startIdea, PersonChanged, whoNow, type Who,
   type Drift, type NewSinceView, type Pair,
 } from "./insights-b-data";
-import { stateEpoch } from "../../lib/state";
 import { Failed, useSlot } from "./slot";
 
 type Name = (topic: string) => string;
@@ -113,14 +112,14 @@ function DriftRow({ d, name }: { d: Drift; name: Name }) {
 }
 
 // ── right column ──
-export function RightColumn({ version, suggestions, suggestionsFailed, retrySuggestions, name, refreshNames }: {
-  version: number; suggestions: boolean | null; suggestionsFailed: string[] | null; retrySuggestions: () => Promise<void>; name: Name; refreshNames: () => void;
+export function RightColumn({ subject, version, suggestions, suggestionsFailed, retrySuggestions, name, refreshNames }: {
+  subject: string; version: number; suggestions: boolean | null; suggestionsFailed: string[] | null; retrySuggestions: () => Promise<void>; name: Name; refreshNames: () => void;
 }) {
   return (
     <div className="ins-right" data-testid="ins-right">
       <ShiftedCard version={version} name={name} />
       <InletsCard version={version} name={name} />
-      {suggestions === true && <WarmingCard version={version} name={name} refreshNames={refreshNames} />}
+      {suggestions === true && <WarmingCard version={version} name={name} refreshNames={refreshNames} subject={subject} />}
       {suggestionsFailed && (
         <FailureCard testid="ins-suggestions-failed" what={words("Your suggestions setting could not be read, so suggestions are hidden.")} fixable={false}
           next={words("Nothing was changed. Try again; if it keeps failing the server is not answering and an admin can see why.")} onRetry={retrySuggestions} details={suggestionsFailed} />
@@ -185,7 +184,7 @@ function InletsCard({ version, name }: { version: number; name: Name }) {
 }
 
 type Act = { busy: boolean; note?: string; to?: { to: string; label: string }; fail?: string[]; run?: () => Promise<unknown> };
-function WarmingCard({ version, name, refreshNames }: { version: number; name: Name; refreshNames: () => void }) {
+function WarmingCard({ version, name, refreshNames, subject }: { version: number; name: Name; refreshNames: () => void; subject: string }) {
   const [slot, retry] = useSlot(readWarming, [version]);
   const ids = slot.state === "ready" ? [...new Set(slot.data.pairs.flatMap((p) => [p.a, p.b]).filter((s) => s.kind === "source").map((s) => s.topic.slice(7)))].join(",") : "";
   useEffect(() => { if (ids) void nameSources(ids.split(",")).then(refreshNames); }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -193,15 +192,15 @@ function WarmingCard({ version, name, refreshNames }: { version: number; name: N
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // one action per pair at a time; each pair keeps its own note and failure (a confirmation never reaches another pair)
-  // `epoch` is the person's at the FIRST click: a Retry (or a chain of writes) after another person arrived writes nothing
-  const act = async (key: string, run: (epoch: number) => Promise<{ note: string; to?: { to: string; label: string } }>, epoch = stateEpoch()): Promise<void> => {
+  // `who` (epoch + signed-in subject) is the person's at the FIRST click: a Retry (or a chain of writes) after another person arrived writes nothing
+  const act = async (key: string, run: (w: Who) => Promise<{ note: string; to?: { to: string; label: string } }>, who: Who = whoNow(subject)): Promise<void> => {
     setActs((s) => ({ ...s, [key]: { busy: true } }));
     try {
-      const r = await run(epoch);
-      if (alive.current && stateEpoch() === epoch) setActs((s) => ({ ...s, [key]: { busy: false, note: r.note, to: r.to } }));
+      const r = await run(who);
+      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, note: r.note, to: r.to } }));
     } catch (e) {
       if (e instanceof PersonChanged) return;
-      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e), run: () => act(key, run, epoch) } }));
+      if (alive.current) setActs((s) => ({ ...s, [key]: { busy: false, fail: failureLines(e), run: () => act(key, run, who) } }));
     }
   };
   return (
@@ -215,7 +214,7 @@ function WarmingCard({ version, name, refreshNames }: { version: number; name: N
   );
 }
 
-function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name; a: Act | undefined; act: (run: (epoch: number) => Promise<{ note: string; to?: { to: string; label: string } }>) => Promise<void> }) {
+function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name; a: Act | undefined; act: (run: (w: Who) => Promise<{ note: string; to?: { to: string; label: string } }>) => Promise<void> }) {
   const A = name(p.a.topic), B = name(p.b.topic);
   const busy = a?.busy === true;
   const research = researchHref(["doc", "source"].includes(p.a.kind) ? p.a.topic : ["doc", "source"].includes(p.b.kind) ? p.b.topic : p.a.topic);
@@ -225,11 +224,11 @@ function PairView({ p, days, name, a, act }: { p: Pair; days: number; name: Name
       <span className="meta" data-testid="ins-pair-why"><b>Why:</b> each connecting source touches a claim of both. You have opened {p.opened} of the {p.newSources} so far{p.saved ? ` and saved ${p.saved}` : ""}.</span>
       <div className="ins-btns">
         <button type="button" className="btn sm pri" disabled={busy} data-testid="ins-pair-idea"
-          onClick={() => void act(async (ep) => { await startIdea(A, B, ep); return { note: "An idea was started from these two.", to: { to: "/ideas", label: "Open Ideas" } }; })}>Start an idea</button>
+          onClick={() => void act(async (w) => { await startIdea(A, B, w); return { note: "An idea was started from these two.", to: { to: "/ideas", label: "Open Ideas" } }; })}>Start an idea</button>
         <Link to={research} className="btn sm" data-testid="ins-pair-research">Research it</Link>
         {p.sourceIds.length > 0 && (
           <button type="button" className="btn sm" disabled={busy} data-testid="ins-pair-save"
-            onClick={() => void act(async (ep) => { const n = await saveForReading(p.sourceIds, ep); return { note: n === 0 ? "None of them could be saved (they are no longer available)." : `${plural(n, "source", "sources")} saved for reading.`, to: { to: "/library/saved", label: "Open Saved" } }; })}>Save for reading</button>
+            onClick={() => void act(async (w) => { const n = await saveForReading(p.sourceIds, w); return { note: n === 0 ? "None of them could be saved (they are no longer available)." : `${plural(n, "source", "sources")} saved for reading.`, to: { to: "/library/saved", label: "Open Saved" } }; })}>Save for reading</button>
         )}
       </div>
       {a?.note && <p className="note" role="status" data-testid="ins-pair-note">{a.note} {a.to && <Link to={a.to.to}>{a.to.label}</Link>}</p>}

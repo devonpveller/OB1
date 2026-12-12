@@ -507,3 +507,70 @@ describe("fix round 1: a write never lands under the next person (the person cha
     expect([n("limit=0"), n("limit=-3"), n("limit=2.9"), n("limit=99"), n("")]).toEqual([5, 5, 2, 7, 5]);
   });
 });
+
+describe("fix round 2: the SUBJECT is checked too - another person signed in with NO resetState (the epoch does not move)", () => {
+  const savedOf = (p: Person) => saved.rows().filter((r) => r.owner_sub === SUB(p)).map((r) => r.item_id);
+  const bobArrives = () => { who = "bob"; }; // the server now answers bob; nothing resets the shell state
+  beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
+  it("Save for reading: the person changes after the first of three saves -> no further request, nothing on bob's list", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    afterFirst = { frag: "/contract/saved", method: "POST", fn: bobArrives };
+    clearRequestLog();
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    await waitFor(() => expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 400)); // the loop would have sent the other two by now
+    expect(requestLog().filter((r) => r.method === "POST" && r.url.includes("/contract/saved")).length).toBe(1);
+    expect(savedOf("alice").length).toBe(1);
+    expect(savedOf("bob")).toEqual([]);
+    expect(within(card).queryByTestId("ins-pair-note")).toBeNull(); // no "3 sources saved" for a person who is gone
+  });
+  it("Start an idea: a Retry after the person changed sends nothing (no idea under bob, none further under alice)", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    failPath = { frag: "/workbench/ideas", method: "POST", count: 1 };
+    fireEvent.click(within(card).getByTestId("ins-pair-idea"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method === "POST")).toEqual([]);
+    expect(ins.ideasMade()).toEqual([]);
+  });
+  it("Save for reading: a Retry after the person changed sends nothing", async () => {
+    mount(SUB("alice"));
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    failPath = { frag: "/contract/saved", method: "POST", count: 1 };
+    fireEvent.click(within(card).getByTestId("ins-pair-save"));
+    const fail = await within(card).findByTestId("ins-pair-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method === "POST")).toEqual([]);
+    expect(savedOf("alice")).toEqual([]);
+    expect(savedOf("bob")).toEqual([]);
+  });
+  it("Don't track (and the first-run Switch on): a Retry after the person changed writes nothing", async () => {
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-heat");
+    failPath = { frag: "/attention/untracked", method: "PUT", count: 1 };
+    fireEvent.click(within(screen.getAllByTestId("ins-row")[0]).getByTestId("ins-dont-track"));
+    const fail = await screen.findByTestId("ins-change-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+    expect(ins.untracked("alice")).toEqual([]);
+    expect(ins.untracked("bob")).toEqual([]);
+    cleanup(); start(); ins.setState("alice", "off", false);
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-optin");
+    failPath = { frag: "/attention/state", method: "PUT", count: 1 };
+    fireEvent.click(screen.getByTestId("ins-switch-on"));
+    const fail2 = await screen.findByTestId("ins-change-failed");
+    bobArrives(); clearRequestLog();
+    fireEvent.click(within(fail2).getByRole("button", { name: /Retry/ }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
+  });
+});

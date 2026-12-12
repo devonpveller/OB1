@@ -10,6 +10,7 @@ import { DOC_PREFIX } from "../documents/docs-data";
 import { startResearchHref } from "../research-start/start-data";
 import { saveItem } from "../saved/saved-data";
 import { stateEpoch } from "../../lib/state";
+import { isSamePerson } from "../document-editor/editor-data";
 
 const P = "/workbench/contract/attention/insights";
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
@@ -124,20 +125,24 @@ export function researchHref(topic: string): string {
 export const radioHref = (topic: string) => "/podcasts?studio=radio&topic=" + encodeURIComponent(topic);
 
 // ── the actions of "Edges warming up" ──
-// Every write checks that the SAME person is still on the page (stateEpoch, bumped when another person arrives without a reload) before it is
-// sent, so a chain of requests started by one person stops at the first change and nothing more is written under the next person.
+// Every write checks that the SAME person is still on the page before it is sent, by two independent tests: the shell's epoch (bumped when another
+// person arrives) AND the server's own answer to "who is signed in now" (isSamePerson), so the guard does not lean on another layer having reset
+// anything first. A chain of requests started by one person stops at the first change; nothing more is written under the next. Unknown = no.
+export type Who = { epoch: number; subject: string };
+export const whoNow = (subject: string): Who => ({ epoch: stateEpoch(), subject });
 export class PersonChanged extends Error { constructor() { super("another person is on the page"); } }
-const same = (epoch: number) => { if (stateEpoch() !== epoch) throw new PersonChanged(); };
+export async function stillThem(w: Who): Promise<boolean> { return stateEpoch() === w.epoch && (await isSamePerson(w.subject)) && stateEpoch() === w.epoch; }
+const same = async (w: Who) => { if (!(await stillThem(w))) throw new PersonChanged(); };
 /** Start an idea: captured private to the caller (POST /workbench/ideas), from the two names. */
-export async function startIdea(a: string, b: string, epoch: number): Promise<void> {
-  same(epoch);
+export async function startIdea(a: string, b: string, w: Who): Promise<void> {
+  await same(w);
   await api("POST", "/workbench/ideas", { title: `${a} and ${b}`.slice(0, 120), summary: `How do ${a} and ${b} connect? New sources have started to link them.`.slice(0, 2000) });
 }
 /** Save for reading: each connecting source goes on the reading list, one request at a time; the person is checked before EACH one. Returns how many were saved. */
-export async function saveForReading(ids: string[], epoch: number): Promise<number> {
+export async function saveForReading(ids: string[], w: Who): Promise<number> {
   let n = 0;
   for (const id of ids) {
-    same(epoch);
+    await same(w);
     const r = await saveItem({ kind: "source", id }, "reading");
     if (r.kind === "saved") n++;
     else if (r.kind !== "gone") throw new Error("not saved");

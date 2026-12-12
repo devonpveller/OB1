@@ -8,7 +8,6 @@
 // signed-in person, so another person arriving takes every note, panel and highlight of the last one with it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "../../shell/Link";
-import { stateEpoch } from "../../lib/state";
 import { settingsHref } from "../../components/failure";
 import { isoToDay, rangeLabel, type Range } from "../../lib/timeline";
 import {
@@ -18,7 +17,7 @@ import {
 } from "./insights-data";
 import { Failed, useSlot } from "./slot";
 import { MiddleColumn, RightColumn, useSuggestions } from "./InsightsMore";
-import { radioHref } from "./insights-b-data";
+import { radioHref, stillThem, whoNow, type Who } from "./insights-b-data";
 import "./insights.css";
 
 const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library" });
@@ -27,10 +26,10 @@ const SETTINGS = settingsHref({ pane: "user-attention-tracking", from: "library"
 export type InsightsStatus = { asked: boolean | null; ranking: boolean };
 export function Insights({ subject, range, onChanged, onStatus }: { subject: string | null; range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   if (subject === null) return <p className="card meta" role="status" data-testid="ins-waiting">Checking who you are...</p>;
-  return <InsightsFor key={subject} range={range} onChanged={onChanged} onStatus={onStatus} />;
+  return <InsightsFor key={subject} subject={subject} range={range} onChanged={onChanged} onStatus={onStatus} />;
 }
 
-function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
+function InsightsFor({ subject, range, onChanged, onStatus }: { subject: string; range: Range | null; onChanged?: () => void; onStatus?: (s: InsightsStatus) => void }) {
   const [version, setVersion] = useState(0); // bumps after a switch or a don't-track change: everything is read again
   const [tracked, retryTracked] = useSlot<TrackedView>(readTracked, [version]);
   const [notice] = useSlot<Notice>(() => readNotice().then((s) => s.notice), [version]);
@@ -53,15 +52,16 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
   const suggestions = sug.state === "ready" ? sug.data : null;
 
   // the last write that was tried: the failure card's Retry repeats exactly it (it does not just dismiss the card)
-  const lastTry = useRef<{ run: () => Promise<unknown>; said: string; epoch: number } | null>(null);
-  const change = async (run: () => Promise<unknown>, said: string, epoch = stateEpoch()) => {
-    if (busy || stateEpoch() !== epoch) return; // another person is on the page: nothing is written for the last one
-    lastTry.current = { run, said, epoch };
+  const lastTry = useRef<{ run: () => Promise<unknown>; said: string; who: Who } | null>(null);
+  const change = async (run: () => Promise<unknown>, said: string, who: Who = whoNow(subject)) => {
+    if (busy) return;
+    lastTry.current = { run, said, who };
     setBusy(true); setNote(null); setFail(null);
+    if (!(await stillThem(who))) { setBusy(false); return; } // another person is on the page: nothing is written for the last one
     try { await run(); setNote(said); setVersion((n) => n + 1); onChanged?.(); } catch (e) { setFail(failureLines(e)); }
     setBusy(false);
   };
-  const retryChange = async () => { const l = lastTry.current; if (l) await change(l.run, l.said, l.epoch); else setFail(null); };
+  const retryChange = async () => { const l = lastTry.current; if (l) await change(l.run, l.said, l.who); else setFail(null); };
   const name = useMemo(() => (t: string) => nameOf(t), [nameTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const asked = tracked.state === "ready" ? tracked.data.asked : null;
@@ -146,7 +146,7 @@ function InsightsFor({ range, onChanged, onStatus }: { range: Range | null; onCh
             <Learned iv={interests.data} hv={heat.data} range={range} hl={hl} setHl={setHl} name={name} busy={busy} change={change}
               others={<>
                 <MiddleColumn range={range} version={version} suggestions={suggestions} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
-                <RightColumn version={version} suggestions={suggestions} suggestionsFailed={sug.state === "failed" ? sug.lines : null} retrySuggestions={retrySug} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
+                <RightColumn subject={subject} version={version} suggestions={suggestions} suggestionsFailed={sug.state === "failed" ? sug.lines : null} retrySuggestions={retrySug} name={name} refreshNames={() => setNameTick((n) => n + 1)} />
               </>} />
           )
       )}
