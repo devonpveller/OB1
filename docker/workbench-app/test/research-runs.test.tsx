@@ -462,7 +462,7 @@ describe("fidelity: the list column", () => {
     const col = screen.getByTestId("runs-list");
     expect(col.querySelector("input, button")).toBe(find);
     const sw = screen.getByRole("tablist", { name: /View of this run/ });
-    expect(before(sw, find) && before(within(screen.getByTestId("research")).getByTestId("start-research"), first)).toBe(true);
+    expect(before(sw, find) && before(screen.getByTestId("start-research"), first)).toBe(true);
   });
   it("lists a 'All' filter first and keeps the state filters; the run row shows its question and its state", async () => {
     await openAt();

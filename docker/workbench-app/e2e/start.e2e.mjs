@@ -63,6 +63,7 @@ const typeInto = async (sel, s) => { await ev(`document.querySelector(${JSON.str
 const setValue = async (sel, s) => { await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.focus();e.select();})()`); await send("Input.insertText", { text: s }); };
 const waitFor = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 100) { if (await ev(cond)) return true; await sleep(100); } return false; };
 const rect = (sel) => ev(`JSON.stringify((()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom}})())`).then(JSON.parse);
+const shot = async (name) => { if (!existsSync("/shots")) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const previewPosts = async () => (await stub("/__log")).filter((x) => x.url === "/workbench/research/preview");
 const startPosts = async () => (await stub("/__log")).filter((x) => x.url === "/workbench/research" && x.method === "POST");
 const q = "Does an X299 board need a BIOS update before a Cascade Lake-X CPU will post?";
@@ -164,7 +165,6 @@ await axeBoth("a failed preview");
 await behave("ok");
 
 // ---- 6b. fidelity (rwr-research-fid): the finder, the Sources words, the canvas states, R3
-const shot = async (name) => { if (!existsSync("/shots")) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 await setMode("alice"); await behave("ok"); await go("/research/start");
 await typeInto("[data-testid=start-question]", q);
 await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`);

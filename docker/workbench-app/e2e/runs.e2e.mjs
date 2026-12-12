@@ -112,7 +112,7 @@ await click("[data-testid=steer-send]");
 ok(await waitFor(`document.querySelectorAll('[data-testid=tree-node]').length===3`, 6000), "Steer creates a child branch that shows in the tree");
 ok(/queued/.test(await ev(`[...document.querySelectorAll('[data-testid=tree-node]')].map(n=>n.textContent).join('|')`)), "the new branch is queued, then runs");
 ok(!/ALPHA/.test(await text("[data-testid=toasts]")), "the toast names no question");
-ok((await ev(`[...document.querySelectorAll('button')].filter(b=>/^Steer$/.test(b.textContent.trim())).length`)) === 1 && !/follow-up/i.test(await ev(`[...document.querySelectorAll('[data-testid=research] button')].map(b=>b.textContent).join('|')`)), "there is exactly one Steer button (no separate Add a follow-up)");
+ok((await ev(`[...document.querySelectorAll('button')].filter(b=>/^Steer$/.test(b.textContent.trim())).length`)) === 1 && !/add a follow-up/i.test(await ev(`[...document.querySelectorAll('[data-testid=research] button')].map(b=>b.textContent).join('|')`)), "there is exactly one Steer button (no separate Add a follow-up)");
 await click("[data-testid=act-steer]");
 await setValue("[data-testid=steer-text]", "ALPHA and what about heat?");
 await click("[data-testid=steer-send]");
@@ -174,7 +174,7 @@ await key("ArrowRight", "ArrowRight", 39);
 ok((await ev(`document.querySelector('[data-testid=tab-discussion]').getAttribute('aria-selected')`)) === "true" && (await ev(`document.activeElement.dataset.testid`)) === "tab-discussion", "ArrowRight moves to the Discussion tab and focuses it");
 await key("ArrowLeft", "ArrowLeft", 37);
 ok((await ev(`document.querySelector('[data-testid=tab-tree]').getAttribute('aria-selected')`)) === "true", "ArrowLeft moves back to the Tree tab");
-await ev(`document.querySelector('[data-testid=start-research]').focus()`);
+await ev(`document.querySelector('[data-testid=tab-tree]').focus()`);
 const stops = [];
 for (let i = 0; i < 40; i++) {
   await tab();
@@ -211,9 +211,9 @@ for (const w of [1440, 1100]) {
 }
 await viewport(1440, 900); await sleep(300);
 {
-  const [find, counts, by, row, start, sw] = [await rect("[data-testid=runs-find]"), await rect("[data-testid=run-counts]"), await rect("[aria-label='Group runs by']"), await rect("[data-testid=run-row]"), await rect("[data-testid=research] [data-testid=start-research]"), await rect("[aria-label='View of this run']")];
+  const [find, counts, by, row, start, sw] = [await rect("[data-testid=runs-find]"), await rect("[data-testid=run-counts]"), await rect("[aria-label='Group runs by']"), await rect("[data-testid=run-row]"), await rect("[data-testid=start-research]"), await rect("[aria-label='View of this run']")];
   ok(find.b <= counts.t + 1 && counts.b <= by.t + 1 && by.b <= row.t + 1, "R1: Find a run, the state filters and the grouping sit above the first run in the built screen (viewport order)");
-  ok(start.b <= row.t + 1 && sw.b <= row.t + 1, "R1: Start research and the Tree / Discussion / Report switch sit above the list");
+  ok(start.b <= row.t + 1 && sw.b <= row.t + 1, "R1: + Start research (the top bar's) and the Tree / Discussion / Report switch sit above the list");
   ok(find.t <= counts.t && (await ev(`document.querySelector('[data-testid=runs-list]').querySelector('input,button')===document.querySelector('[data-testid=runs-find]')`)), "Find a run is the first control in the list");
 }
 ok((await ev(`JSON.stringify([...document.querySelectorAll('[aria-label="View of this run"] button')].map(b=>b.textContent))`).then(JSON.parse)).join() === "Tree,Discussion,Report", "the Tree / Discussion / Report switch is on the screen");

@@ -2,11 +2,11 @@
    (min-width: 0) and a person's words wrap, so nothing inside main pushes the page sideways at 400 px. Three columns - the run list,
    the tree, the node panel BESIDE the tree - from 1000 px; narrower than that they stack (list, tree, panel), which is the only time
    the panel is under the tree. */
-.research { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-width: 1480px; }
+.screen.research { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-width: 1480px; }
 .research .rs-head { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .research h1 { margin: 0; font-size: 22px; }
 .research .rs-lede { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
-.research .rs-switch { display: inline-flex; flex: none; }
+.research .rs-switch { display: inline-flex; flex: none; margin-left: auto; }
 .research .rs-sw { height: 32px; min-width: 44px; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--fg-2); border-radius: 0; font-size: 13px; cursor: pointer; }
 .research .rs-sw:first-child { border-radius: 8px 0 0 8px; }
 .research .rs-sw:last-child { border-radius: 0 8px 8px 0; }

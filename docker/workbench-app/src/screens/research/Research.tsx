@@ -102,7 +102,6 @@ function ResearchFor() {
         <h1>Research</h1>
         <span className="meta rs-lede">Each run is a tree: the question is the root, follow-ups and gap passes hang off it.</span>
         <ViewSwitch view={view} onView={setView} />
-        <Link to="/research/start" className="btn pri" data-testid="start-research">+ Start research</Link>
       </div>
       {list.state === "loading" && <p className="meta" role="status" data-testid="runs-loading">Loading your runs...</p>}
       {list.state === "failed" && (

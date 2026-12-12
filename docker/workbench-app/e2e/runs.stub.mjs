@@ -9,11 +9,15 @@
 //   GET  /__state                        archive marks and the documents made
 import http from "node:http";
 import { createRunsFake } from "./runs-fake.mjs";
+import { createPrivateFake } from "./private-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const NAME = { alice: "Alice Lab", bob: "Bob Builder" };
 const SUB = { alice: "u-alice", bob: "u-bob" };
 const fake = createRunsFake();
+// the screen's "My private research" section reads the owner-private routes: the shared fake of the real routes' rules, with nothing planted (an empty list, not a 404 the console would report)
+const priv = createPrivateFake();
+priv.dropAll("alice");
 const ago = (ms) => Date.now() - ms;
 // "Today" must not depend on the time of day: a run made "an hour ago" at 00:30Z belongs to yesterday. A recent run is stamped
 // `ms` ago but never before the start of the current UTC day (plus k seconds, which keeps the order of the recent runs); the lab's
@@ -87,6 +91,8 @@ http.createServer((req, res) => {
       const d = fake.state.docs.find((x) => x.owner === sub && x.id === u.searchParams.get("id"));
       return d ? json({ id: d.id, path: d.path, listed: true, trashed: false, archived: false }) : json({ error: "no such document" }, 404);
     }
+    const pv = priv.handle(mode, req.method, req.url);
+    if (pv) return json(pv.body, pv.status);
     const a = fake.handle(req.method, req.url, body, sub);
     if (a && a.stream) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });

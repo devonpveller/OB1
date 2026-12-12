@@ -103,7 +103,7 @@ http.createServer((req, res) => {
         const doc = body?.attach?.kind === "document" ? mine.find((d) => d.path === body.attach.path) : null;
         const shown = behave === "refuse"
           ? { question: null, topic: null, links: [], depth: null, refusal: "no_public_evidence" }
-          : { question: "clean: " + String(body.question).toLowerCase().replace(/\s+/g, " ").trim(), topic: "topic " + body.depth, links: (doc && /public-board/.test(doc.text) ? ["https://example.org/public-board"] : []).concat(/long link/.test(body.question) ? ["https://example.org/" + "a".repeat(300)] : []), depth: DEPTH[body.depth], refusal: null };
+          : { question: "clean: " + String(body.question).toLowerCase().replace(/\s+/g, " ").trim(), topic: "topic " + body.depth, links: (doc && /public-board/.test(doc.text) ? ["https://example.org/public-board"] : []).concat(/long link/.test(body.question) ? ["https://example.org/" + "a".repeat(300)] : []), depth: DEPTH[body.depth], refusal: null, sources: body.sources === "community" ? "community" : "credible" };
         if (!isStart) return json({ ok: behave !== "refuse", ...shown });
         if (behave === "refuse") return json({ started: false, job_id: null, ...shown });
         if (body.approved_question !== shown.question) return json({ error: "the request changed since the preview" }, 409);
