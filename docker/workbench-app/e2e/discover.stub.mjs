@@ -99,8 +99,7 @@ http.createServer((req, res) => {
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });
-    if (p === "/workbench/contract/library/recent") return json({ sources: [], total: 0 });
-    if (p === "/workbench/contract/library/waiting-claims") return json({ claims: [], total: 0 });
+    // library/recent and library/waiting-claims are answered by the shared fake (rwr-lib-discover-fid reads both)
     const r = lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status, r.headers);
     json({ error: "not found" }, 404);
