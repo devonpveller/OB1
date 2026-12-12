@@ -124,6 +124,17 @@ const BATCH_BY_ID = /^\/workbench\/intake\/batches\/\{id\} > /;
 const BATCH_FILES = /^\/workbench\/intake\/batch\/files > /;
 // rw-import-file-score: the rescore needs a FILE kept as Only me (an Everyone file the lab's file-score stub scores 0.2), seeded the same way
 const BATCH_RESCORE = /^\/workbench\/intake\/batches\/\{id\}\/items\/\{position\}\/rescore > /;
+// rw-import-admin-override (slot 806): the uploader's accept and decline need a file kept as Only me WITH an administrator's request waiting. The
+// request is an admin act (a signed-in administrator), so it is only seedable against a SIGN-IN workbench: the hooks mint the lab's HS256 tokens
+// (DREDD_FA_SECRET / _ISSUER / _CLIENT, set by run-import-batch-tests.ps1 step 5e2 alone). Without them (the contract lab's header-mode workbench has
+// no administrator) the two transactions are SKIPPED, never faked.
+const BATCH_OVERRIDE = /^\/workbench\/intake\/batches\/\{id\}\/items\/\{position\}\/override\/(accept|decline) > /;
+const b64u = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function mintToken(sub, name, groups) {
+  const nowS = Math.floor(Date.now() / 1000);
+  const data = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' })) + '.' + b64u(JSON.stringify({ iss: process.env.DREDD_FA_ISSUER, aud: process.env.DREDD_FA_CLIENT, sub, iat: nowS, exp: nowS + 3600, name, preferred_username: sub, email: sub + '@lab.invalid', groups }));
+  return data + '.' + b64u(require('crypto').createHmac('sha256', process.env.DREDD_FA_SECRET).update(data).digest());
+}
 
 const headerOf = (t, n) => {
   const h = (t.request && t.request.headers) || {};
@@ -260,6 +271,35 @@ hooks.beforeEach((transaction, done) => {
       }
       if (!kept) throw new Error('seed: the file was not kept as Only me in time');
       transaction.fullPath = String(transaction.fullPath || '').replace(BATCH_EXAMPLE_ID, j.id).replace('/items/{position}/', '/items/1/').replace(/\/items\/1\/|\/items\/\d+\//, '/items/1/');
+      transaction.request.uri = String(transaction.request.uri || '').replace(BATCH_EXAMPLE_ID, j.id);
+    })().then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
+    return;
+  }
+  if (BATCH_OVERRIDE.test(name)) {
+    if (!process.env.DREDD_FA_SECRET) { transaction.skip = true; return done(); }
+    const origin = `${transaction.protocol || 'http:'}//${transaction.host}${transaction.port ? ':' + transaction.port : ''}`;
+    const door = { 'x-brain-key': headerOf(transaction, 'x-brain-key') || '' };
+    const tokA = mintToken('dredd-uploader-' + Date.now(), 'Dredd Uploader', []);
+    const tokC = mintToken('dredd-admin-' + Date.now(), 'Dredd Admin', ['research-admins']);
+    (async () => {
+      const fd = new FormData();
+      fd.append('who_sees', 'everyone');
+      fd.append('files', new Blob([seedPdf(64)], { type: 'application/pdf' }), 'dredd-override-' + Date.now() + '.pdf');
+      const r = await fetch(origin + '/workbench/intake/batch/files', { method: 'POST', headers: { ...door, 'x-authentik-jwt': tokA }, body: fd });
+      const j = await r.json();
+      if (r.status !== 202) throw new Error(`seed: file batch answered ${r.status}`);
+      let kept = false;
+      for (let i = 0; i < 60 && !kept; i++) {
+        const g = await (await fetch(origin + '/workbench/intake/batches/' + j.id, { headers: { ...door, 'x-authentik-jwt': tokA } })).json();
+        const it = (g.items || [])[0];
+        kept = !!(it && it.decision && it.decision.outcome === 'kept_private');
+        if (!kept) await new Promise((ok) => setTimeout(ok, 1000));
+      }
+      if (!kept) throw new Error('seed: the file was not kept as Only me in time');
+      const ask = await fetch(origin + '/workbench/auth/import-override', { method: 'POST', headers: { ...door, 'x-authentik-jwt': tokC, 'content-type': 'application/json' }, body: JSON.stringify({ batch_id: j.id, position: 1 }) });
+      if (ask.status !== 200) throw new Error(`seed: the administrator's request answered ${ask.status}`);
+      transaction.request.headers['x-authentik-jwt'] = tokA;
+      transaction.fullPath = String(transaction.fullPath || '').replace(BATCH_EXAMPLE_ID, j.id);
       transaction.request.uri = String(transaction.request.uri || '').replace(BATCH_EXAMPLE_ID, j.id);
     })().then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
     return;

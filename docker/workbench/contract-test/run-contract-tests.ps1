@@ -581,7 +581,8 @@ try {
     @{ re = '/saved/\{id\}$' },  # rwr-saved: PATCH and DELETE /saved/{id} (SAVED_BY_ID in dredd-hooks.js)
     @{ re = '/data-exports/\{id\}(/file)?$' },  # rwr-data-export: GET /data-exports/{id} and /{id}/file (EXPORT_BY_ID in dredd-hooks.js)
     @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
-    @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
+    @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') },  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
+    @{ re = '/items/\{position\}/override/(accept|decline)$' }  # rw-import-admin-override: the uploader's answer needs an administrator's request, which this header-mode workbench cannot seed; run-import-batch-tests.ps1 step 5e2 checks both on a sign-in workbench (BATCH_OVERRIDE in dredd-hooks.js)
   )
   $expected = 0; $hookSkipped = 0
   foreach ($p in $docJson.paths.PSObject.Properties) {

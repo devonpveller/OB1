@@ -259,6 +259,7 @@ app.route("/workbench/settings", settingsRouter({ db: cdeps.db, reg: cdeps.regis
 app.route("/workbench/auth", authRouter({ // rw-identity — who am I, impersonation, the audit log
   db: cdeps.db, fa: seam.fa, mode: seam.fa ? "forward-auth" : seam.cfg.header ? "header" : "default",
   privateViews: cdeps.privateView ? privateViewsMode(cdeps.privateView) : "off",
+  importBatch, // rw-import-admin-override — an admin's request to share a kept-private file (the uploader answers it)
 }));
 app.get("/workbench/openapi.json", (c) => c.json(contractDoc)); // research-workbench P0
 app.route("/", contract); // research-workbench P0 — /workbench/contract/* (paths are absolute)

@@ -16,7 +16,7 @@ foreach ($ln in (Get-Content (Join-Path $PSScriptRoot 'import-batch-mutants.txt'
   $rows += , @{ name = $c[0]; file = $c[1]; from = $c[2].Replace('\n', "`n"); to = $c[3].Replace('\n', "`n"); by = $c[4] }
 }
 if ($Only) { $rows = @($rows | Where-Object { $_.name -eq $Only }) }
-$tests = @('src/batch/batch_test.ts', 'src/batch/file_score_test.ts', 'src/middleware/body_limit_test.ts')
+$tests = @('src/batch/batch_test.ts', 'src/batch/file_score_test.ts', 'src/batch/override_test.ts', 'src/middleware/body_limit_test.ts')
 # rw-import-file-score: rows whose file starts with rs/ mutate the research service's copy and run its file-score.test.ts
 $rsTests = @('file-score.test.ts')
 $work = Join-Path $env:TEMP "rwibx-mut-$(Get-Random)"
@@ -40,7 +40,7 @@ try {
   New-Item -ItemType Directory -Force $tree | Out-Null
   Copy-Item -Recurse -Force (Join-Path $wb 'src') (Join-Path $tree 'src')
   Copy-Item -Force (Join-Path $wb 'deno.json'), (Join-Path $wb 'deno.lock') $tree
-  foreach ($f in @('docker-compose.yml', 'init-import-batch.sql', 'revert-import-batch.sql', 'check-import-batch.sql', 'init-file-score.sql', 'revert-file-score.sql', 'check-file-score.sql', 'init-intake-queue.sql', 'init-research-contract.sql', 'init-references.sql', 'init-research-credibility.sql', 'init-flags.sql', 'init-cast.sql', 'init-document-gaps.sql', 'init-cleanup-dismissals.sql')) {
+  foreach ($f in @('docker-compose.yml', 'init-import-batch.sql', 'revert-import-batch.sql', 'check-import-batch.sql', 'init-file-score.sql', 'revert-file-score.sql', 'check-file-score.sql', 'init-import-override.sql', 'revert-import-override.sql', 'check-import-override.sql', 'init-intake-queue.sql', 'init-research-contract.sql', 'init-references.sql', 'init-research-credibility.sql', 'init-flags.sql', 'init-cast.sql', 'init-document-gaps.sql', 'init-cleanup-dismissals.sql')) {
     $p = Join-Path $docker $f
     if (Test-Path $p) { Copy-Item -Force $p (Join-Path $work "docker/$f") }
   }

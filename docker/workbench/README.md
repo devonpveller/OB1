@@ -367,6 +367,25 @@ as before, except that a link under the floor is now kept as Only me instead of 
 marker on `library_private_items`, the match function. Deploy: back up, `psql -f init-file-score.sql`, `check-file-score.sql`, then the
 research-service and workbench images.
 
+#### Admin override request (rw-import-admin-override, slot 806)
+
+A file kept as Only me for a **low score** (`reason_code kept_private`; never one kept after the checks, `kept_checks`) may be put to its
+uploader by an **administrator**: `POST /workbench/auth/import-override {batch_id, position}` (`src/routes/auth.ts`; admin-only like
+`/impersonate`: a non-admin user, the default subject, a header user and a service key get that route's refusal, anonymous 401; an admin who is
+impersonating gets 409; the admin's own file is refused). It is a **request**: it writes only five columns of `import_batch_items`
+(`override_requested_by/_at`, `override_requests`, `override_answer`, `override_answered_at`) and one `admin_audit` row (action `request`, route
+`/workbench/auth/import-override`, in one transaction), and changes no score, floor, registry, screen result or file. At most 2 requests per item
+(one more after a decline); a new upload is a new item. The **uploader** alone sees it, on that item (`override_request`: a fixed sentence, the title,
+the file name and the whole text that would become findable; **never the administrator**) and answers with
+`POST /workbench/intake/batches/{id}/items/{n}/override/accept|decline`. Accept re-runs the safety screen and the cross-owner match, then lands
+that one item through the same shared landing as a re-judged file with `reason_code override` (score, floor, version and factors untouched,
+requester and both times kept); a flagged file, another person's text, an empty file and a request that is not pending are **one** 409 answer (no
+tell). Decline leaves it Only me. An admin acting as the uploader cannot answer (403). Both answers are audited (actor = subject = the uploader).
+Another person's batch answers as a missing one (404). Slot 806 (`init-import-override.sql`, `revert-import-override.sql`,
+`check-import-override.sql`): the five columns, the request CHECK and the `override` reason code; the revert drops them and turns an
+override-shared item back into `cleared`. Deploy: back up, `psql -f init-import-override.sql`, `check-import-override.sql`, then the workbench image.
+Tests: `src/batch/override_test.ts` (unit), `override_integration_test.ts` (`run-import-batch-tests.ps1` step 5e).
+
 
 ### Upload sessions (rwr-upload-sessions, slot 610)
 

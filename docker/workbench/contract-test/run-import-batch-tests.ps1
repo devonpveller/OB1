@@ -75,6 +75,8 @@ $evStage = Join-Path $env:TEMP "$P-evstage"; New-Item -ItemType Directory -Force
 $stage = Join-Path $env:TEMP "$P-initdb"
 $stage0 = Join-Path $env:TEMP "$P-initdb-pre794"
 $stage1 = Join-Path $env:TEMP "$P-initdb-pre799"
+$stage2 = Join-Path $env:TEMP "$P-initdb-pre806"
+$ovMutant = $Mutant -like 'lab-ov-*'
 $vault = Join-Path $env:TEMP "$P-vault"; New-Item -ItemType Directory -Force $vault | Out-Null
 foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page about contract retrieval fixtures.'),
     @('content/source/11111111-1111-4111-8111-111111111111', 'Active fixture source', 'Leaf.'),
@@ -86,7 +88,7 @@ foreach ($fx in @(@('content/tool/tool-fixture', 'Tool Fixture', 'An entity page
 . (Join-Path $PSScriptRoot 'evidence-gate.ps1')
 
 $script:fail = 0
-$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($evStage, $stage, $stage0, $vault) }
+$script:made = @{ net = $false; containers = @(); images = @(); dirs = @($evStage, $stage, $stage0, $stage1, $stage2, $vault) }
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
@@ -212,20 +214,24 @@ try {
   New-Item -ItemType Directory -Force $stage | Out-Null
   New-Item -ItemType Directory -Force $stage0 | Out-Null
   New-Item -ItemType Directory -Force $stage1 | Out-Null
+  New-Item -ItemType Directory -Force $stage2 | Out-Null
   $chain = @($rx.Matches($compose) | ForEach-Object { , @($_.Groups[1].Value, $_.Groups[2].Value) })
   foreach ($m in $chain) {
     Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage $m[1])
-    if ($m[1] -ne '794-init-import-batch.sql' -and $m[1] -ne '799-init-file-score.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage0 $m[1]) }
-    if ($m[1] -ne '799-init-file-score.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage1 $m[1]) }
+    if ($m[1] -ne '794-init-import-batch.sql' -and $m[1] -ne '799-init-file-score.sql' -and $m[1] -ne '806-init-import-override.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage0 $m[1]) }
+    if ($m[1] -ne '799-init-file-score.sql' -and $m[1] -ne '806-init-import-override.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage1 $m[1]) }
+    if ($m[1] -ne '806-init-import-override.sql') { Copy-Item (Join-Path $dockerDir $m[0]) (Join-Path $stage2 $m[1]) }
   }
   if ($Mutant -and $labMutants[$Mutant].file -like 'init-*') {
-    $sf = Join-Path $stage $(if ($labMutants[$Mutant].file -eq 'init-file-score.sql') { '799-init-file-score.sql' } else { '794-init-import-batch.sql' })
+    $sf = Join-Path $stage $(if ($labMutants[$Mutant].file -eq 'init-file-score.sql') { '799-init-file-score.sql' } elseif ($labMutants[$Mutant].file -eq 'init-import-override.sql') { '806-init-import-override.sql' } else { '794-init-import-batch.sql' })
     $t = (Get-Content -Raw $sf) -replace "`r`n", "`n"
     [System.IO.File]::WriteAllText($sf, $t.Replace($labMutants[$Mutant].from, $labMutants[$Mutant].to), (New-Object System.Text.UTF8Encoding $false))
     Write-Host "  the staged 794 init carries the mutant"
   }
   Check (@($chain | Where-Object { $_[1] -eq '799-init-file-score.sql' }).Count -eq 1) 'the chain mounts 799-init-file-score.sql once'
   Check (([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '799-init-file-score.sql')) -gt ([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '794-init-import-batch.sql'))) 'and 799 runs after 794'
+  Check (@($chain | Where-Object { $_[1] -eq '806-init-import-override.sql' }).Count -eq 1) 'the chain mounts 806-init-import-override.sql once'
+  Check (([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '806-init-import-override.sql')) -gt ([array]::IndexOf(@($chain | ForEach-Object { $_[1] }), '799-init-file-score.sql'))) 'and 806 runs after 799'
   Check (@($chain | Where-Object { $_[1] -eq '794-init-import-batch.sql' }).Count -eq 1) "the chain mounts 794-init-import-batch.sql ($($chain.Count) migrations)"
   $order = @($chain | ForEach-Object { $_[1] })
   foreach ($dep in @('360-init-intake-queue.sql', '480-init-owner-private-view.sql', '610-init-upload-sessions.sql')) {
@@ -323,7 +329,8 @@ try {
   $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + @($wbTag))
   Check (Wait-Http "http://$P-wb:8000/health" 90) "$P-wb is up"
 
-  Write-Host '[5a] the integration test (B1-B10, F1-F8)'
+  if (-not $Red -and -not $ovMutant) {
+  Write-Host '[5a] the integration test (B1-B10, F1-F9)'
   # the working tree's test file is mounted over the image's copy, so a test-only change needs no rebuild (a landing builds the committed tree)
   $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/batch/import_batch_integration_test.ts'):/app/src/batch/import_batch_integration_test.ts:ro",
     '-e', "IBX_TEST_BASE=http://$P-wb:8000", '-e', "IBX_TEST_KEY=$key", '-e', "IBX_TEST_SERVICE_KEY=$svcKey",
@@ -336,6 +343,49 @@ try {
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Red -or $Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "$(if ($Red) { "RED: the cases fail on the base $BaseSha" } else { "MUTANT $Mutant is killed" }) ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 10) "the integration test ($($sum.Value))" }
+  }
+
+  if (-not $Mutant -or $ovMutant) {
+    Write-Host '[5e] the override integration test (O0-O9, src/batch/override_integration_test.ts): a SIGN-IN workbench (forward-auth), uploader A, user B, admin C, the service key, the default subject, anonymous'
+    $door = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+    $faSecret = -join ((48..57 + 97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+    $faIssuer = 'https://authentik.lab.invalid/application/o/import-override/'; $faClient = "ov-client-$rand"
+    $wbs = "$P-wbs"
+    $wbsArgs = @()
+    for ($i = 0; $i -lt $wbArgs.Count; $i++) {
+      if ($wbArgs[$i] -eq '-e' -and $wbArgs[$i + 1] -like 'WORKSPACE_IDENTITY_HEADER=*') { $i++; continue }
+      $wbsArgs += $wbArgs[$i]
+    }
+    $wbsArgs += @('-e', "WORKSPACE_DOOR_KEY=$door", '-e', "WORKSPACE_FORWARD_AUTH_ISSUER=$faIssuer", '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_ID=$faClient",
+      '-e', "WORKSPACE_FORWARD_AUTH_CLIENT_SECRET=$faSecret", '-e', 'WORKSPACE_FORWARD_AUTH_ADMIN_GROUP=research-admins', '-e', "WORKSPACE_DEFAULT_SUB=ovdefault-$rand")
+    $null = Run-Detached $wbs (@('--network-alias', $wbs) + $wbsArgs + @($wbTag))
+    $sUp = Wait-Http "http://${wbs}:8000/health" 90
+    Check $sUp "$wbs (sign-in, forward-auth, the same database and stubs) is up"
+    if ($sUp) {
+      $o = Lab-Docker 1800 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/batch/override_integration_test.ts'):/app/src/batch/override_integration_test.ts:ro",
+        '-e', "OVR_WB=http://${wbs}:8000", '-e', "OVR_DOOR=$door", '-e', "OVR_SVC=$svcKey", '-e', "OVR_PLAIN=http://$P-wb:8000", '-e', "OVR_PLAIN_KEY=$key",
+        '-e', "OVR_FA_ISSUER=$faIssuer", '-e', "OVR_FA_CLIENT=$faClient", '-e', "OVR_FA_SECRET=$faSecret",
+        '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+        $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/batch/override_integration_test.ts')
+      $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+      foreach ($x in @($key, $door, $svcKey, $wsKey, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
+      Save 'override-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^O\d|error:|Assertion|=> ' }) -join "`n")
+      foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
+      $osum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
+      if ($Red) { Check ($osum.Success -and [int]$osum.Groups[3].Value -ge 8) "RED: the override cases fail on the base $BaseSha ($($osum.Value))" }
+      elseif ($ovMutant) { Check ($osum.Success -and [int]$osum.Groups[3].Value -ge 1) "MUTANT $Mutant is killed ($($osum.Value))" }
+      else { Check ($osum.Success -and $osum.Groups[1].Value -eq 'ok' -and [int]$osum.Groups[3].Value -eq 0 -and [int]$osum.Groups[2].Value -ge 10) "the override integration test ($($osum.Value))" }
+      if (-not $Red -and -not $Mutant) {
+        $slog = Dk logs --tail 4000 $wbs
+        Save 'workbench-signin.log' ($slog -replace [regex]::Escape($door), '<door>' -replace [regex]::Escape($faSecret), '<fa>')
+        Check ($slog -notmatch 'OVRMARK|OVRPLANT') 'the sign-in workbench log names no planted marker (no override text reaches a log)'
+        Check ($slog -notmatch 'low-[0-9a-f]{10}') "nor a file's name"
+        $wlog2 = Dk logs --tail 4000 "$P-wb"
+        Check ($wlog2 -notmatch 'OVRMARK|OVRPLANT') 'the header-mode workbench log names none either'
+      }
+    }
+  }
+
 
   if (-not $Red -and -not $Mutant) {
     Write-Host '[5b] the workbench log names no planted marker; the gate logged every link'
@@ -450,6 +500,57 @@ try {
   }
 
   if (-not $Red -and -not $Mutant) {
+    Write-Host '[5c3] slot 806: the check, then the two-cycle rehearsal on a database whose chain stops before 806 (799 applied)'
+    $null = Dk cp (Join-Path $dockerDir 'check-import-override.sql') "${db}:/tmp/c806.sql"
+    $chk6 = (Dk exec $db psql -U postgres -d openbrain -X -A -t -v ON_ERROR_STOP=1 -f /tmp/c806.sql | Out-String).Trim()
+    Save 'check-806.log' $chk6
+    Check ($chk6 -match 'import override check: PASS' -and $chk6 -notmatch '(?m)^FAIL') 'check-import-override.sql: PASS on the lab chain'
+    $db2 = "$P-db2"
+    if (-not (Start-Db $db2 $stage2 '')) { throw 'db2' }
+    $errs2 = @(((Dk logs $db2) -split "`n") | Where-Object { $_ -match 'ERROR:' })
+    Check ($errs2.Count -eq 0) "the pre-806 chain ran with no ERROR ($($errs2.Count))"
+    $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
+    $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
+    foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-import-override.sql") "${db2}:/tmp/$f.sql" }
+    $pre6 = & $dumpF (Dk exec $db2 sh -c "$dump")
+    Check ($pre6 -notmatch 'override_requested_by') 'the pre-806 schema has no request columns'
+    $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.import_batches (owner_sub, actor_sub, kind, who_sees) VALUES ('rehearsal', 'rehearsal', 'files', 'everyone')"
+    $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.import_batch_items (batch_id, position, outcome, input, reason) SELECT id, p, 'left_out', 'x' || p || '.pdf', 'r' FROM public.import_batches, generate_series(1, 2) p WHERE owner_sub = 'rehearsal'"
+    $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', score_value = 0.3 WHERE input = 'x1.pdf'"
+    $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', score_value = 0.3 WHERE input = 'x2.pdf'"
+    $plant6a = "UPDATE public.import_batch_items SET override_requested_by = 'admin-x', override_requested_at = now(), override_requests = 1 WHERE input = 'x1.pdf'"
+    $plant6b = "UPDATE public.import_batch_items SET decision = 'shared', reason_code = 'override', promoted_at = now(), override_requested_by = 'admin-x', override_requested_at = now(), override_requests = 1, override_answer = 'accepted', override_answered_at = now() WHERE input = 'x2.pdf'"
+    $d1 = $null
+    for ($cycle = 1; $cycle -le 2; $cycle++) {
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
+      Check ($script:rc -eq 0) "cycle ${cycle}: init-import-override.sql forward: no error"
+      $dF = & $dumpF (Dk exec $db2 sh -c "$dump")
+      if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
+      Check ((& $dumpF (Dk exec $db2 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      $c2 = (Dk exec $db2 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
+      Check ($c2 -match 'import override check: PASS') "cycle ${cycle}: check-import-override.sql PASS after the forward"
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant6a
+      Check ($script:rc -eq 0) "cycle ${cycle}: a pending request planted"
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant6b
+      Check ($script:rc -eq 0) "cycle ${cycle}: an accepted request (reason code override) planted"
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
+      Check ($script:rc -eq 0) "cycle ${cycle}: revert-import-override.sql applied (with request rows present)"
+      $r1 = & $dumpF (Dk exec $db2 sh -c "$dump")
+      if ($r1 -ne $pre6) { Save "revert806-diff-$cycle.log" ((Compare-Object ($pre6 -split "`n") ($r1 -split "`n") | Out-String)) }
+      Check ($r1 -eq $pre6) "cycle ${cycle}: the revert restores the pre-806 schema byte for byte (dump with grants identical)"
+      $kept = (Dk exec $db2 psql -U postgres -d openbrain -tAc "select string_agg(input || ':' || decision || ':' || reason_code, ',' order by input) from public.import_batch_items where input in ('x1.pdf', 'x2.pdf')" | Out-String).Trim()
+      Check ($kept -eq 'x1.pdf:kept_private:kept_private,x2.pdf:shared:cleared') "cycle ${cycle}: both items are kept; the override-shared one reads cleared again ($kept)"
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
+      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db2 sh -c "$dump")) -eq $pre6)) "cycle ${cycle}: revert twice: no error, the pre-806 schema byte for byte"
+      $cR = (Dk exec $db2 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
+      Check ($cR -match 'import override check: FAIL') "cycle ${cycle}: after the revert the check says FAIL"
+      $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -c "UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', promoted_at = NULL WHERE input = 'x2.pdf'"
+    }
+    Save 'schema-roundtrip-806.log' "two cycles; forward schema identical across cycles; revert byte for byte the pre-806 schema`n$chk6"
+  }
+
+  if (-not $Red -and -not $Mutant) {
     Write-Host '[5d] Dredd over the four batch operations (generated/openapi.json against the lab workbench; hooks as the contract run)'
     $dreddTag = "rw-dredd:wt-$short"
     $null = Dk image inspect $dreddTag
@@ -477,6 +578,27 @@ try {
         @('GET', 200, 'list', '^/workbench/intake/batches(\?\S*)?(\s|$)'), @('GET', 200, 'by id', '^/workbench/intake/batches/[0-9a-f-]{36}(\s|$)'), @('POST', 200, 'rescore', '^/workbench/intake/batches/[0-9a-f-]{36}/items/\d+/rescore'))) {
       $hit = @($pl | Where-Object { $_ -match "^pass: $($e[0]) \($($e[1])\) " } | Where-Object { ($_ -replace '^pass: \S+ \(\d+\) ', '') -match $e[3] })
       Check ($hit.Count -ge 1) "Dredd passed the $($e[2]) transaction ($($e[0]) $($e[1]))"
+    }
+  }
+  if (-not $Red -and -not $Mutant -and $sUp) {
+    Write-Host '[5e2] Dredd over the uploader accept / decline operations (generated/openapi.json against the SIGN-IN workbench; the hooks seed a file kept as Only me and an administrator request with lab tokens)'
+    $gen = Join-Path $wb 'src\contracts\generated'
+    $names = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", $dreddTag, '/spec/openapi.json', "http://${wbs}:8000", '--names')
+    $oNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split '\r?\n') | Where-Object { $_ -match '^info: (/workbench/intake/batches/\{id\}/items/\{position\}/override/(?:accept|decline) .*)$' } | ForEach-Object { $Matches[1].Trim() })
+    Save 'dredd-override-names.log' ($oNames -join "`n")
+    Check ($oNames.Count -ge 2) "Dredd names: $($oNames.Count) transactions of the accept and decline operations selected (--only)"
+    $onlyO = @(); foreach ($n in $oNames) { $onlyO += @('--only', $n) }
+    $o = Lab-Docker 600 (@('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", '-v', "${ct}:/ct:ro",
+        '-e', "DREDD_FA_SECRET=$faSecret", '-e', "DREDD_FA_ISSUER=$faIssuer", '-e', "DREDD_FA_CLIENT=$faClient", $dreddTag,
+        '/spec/openapi.json', "http://${wbs}:8000", '--header', "X-Brain-Key: $door", '--hookfiles=/ct/dredd-hooks.js') + $onlyO)
+    $clean = (($o -replace [regex]::Escape($door), '***') -replace [regex]::Escape($faSecret), '***') -replace '\x1b\[[0-9;]*m', ''
+    Save 'dredd-override.log' $clean
+    foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '^(fail|error):|^\s+(expected|real|body)' } | Select-Object -First 40) { Write-Host "    $l" }
+    $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
+    Check ($dm.Success -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0' -and [int]$dm.Groups[1].Value -ge 2) "Dredd over accept and decline: $($dm.Value) (both passing; none failing or erroring)"
+    $pl = @(($clean -split '\r?\n') | Where-Object { $_ -match '^pass: ' })
+    foreach ($w in @('accept', 'decline')) {
+      Check (@($pl | Where-Object { $_ -match "^pass: POST \(200\) /workbench/intake/batches/[0-9a-f-]{36}/items/\d+/override/$w" }).Count -ge 1) "Dredd passed the $w transaction (POST 200)"
     }
   }
   if (-not (Test-Path (Join-Path $evStage 'workbench.log'))) { Save 'workbench.log' (Dk logs --tail 200 "$P-wb") }

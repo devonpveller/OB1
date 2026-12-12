@@ -8360,6 +8360,9 @@
           },
           "decision": {
             "$ref": "#/components/schemas/ImportBatchDecision"
+          },
+          "override_request": {
+            "$ref": "#/components/schemas/ImportBatchOverrideRequest"
           }
         },
         "required": [
@@ -8370,7 +8373,8 @@
           "job",
           "existing",
           "landed",
-          "decision"
+          "decision",
+          "override_request"
         ]
       },
       "ImportBatchItemJob": {
@@ -8432,7 +8436,7 @@
           "reason_code": {
             "type": "string",
             "example": "kept_private",
-            "description": "cleared | kept_private | kept_checks (a fixed set)"
+            "description": "cleared | kept_private | kept_checks | override (a file shared because you agreed to an administrator's request) - a fixed set"
           },
           "reason": {
             "type": "string",
@@ -8517,6 +8521,45 @@
           "value",
           "weight"
         ]
+      },
+      "ImportBatchOverrideRequest": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "state": {
+            "type": "string",
+            "example": "pending",
+            "description": "pending (the only state shown: once answered it is gone from the item)"
+          },
+          "sentence": {
+            "type": "string",
+            "example": "An administrator asks to share this file with Everyone. It stays Only me unless you agree.",
+            "description": "the fixed sentence; it never names the administrator"
+          },
+          "title": {
+            "type": "string",
+            "example": "manual",
+            "description": "the title that would be shared"
+          },
+          "file_name": {
+            "type": "string",
+            "example": "manual.pdf",
+            "description": "the file name that would be shared"
+          },
+          "text": {
+            "type": "string",
+            "example": "Operating the machine: step one.",
+            "description": "the whole text that would become findable by everyone if you accept"
+          }
+        },
+        "required": [
+          "state",
+          "sentence",
+          "title",
+          "file_name",
+          "text"
+        ],
+        "description": "an administrator's request to share this file with Everyone, while it waits for your answer (accept or decline); null otherwise. Yours alone."
       },
       "ImportBatchLinks": {
         "type": "object",
@@ -23594,7 +23637,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 2,
@@ -23604,7 +23648,8 @@
                       "job": null,
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 3,
@@ -23618,7 +23663,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     }
                   ]
                 },
@@ -23638,6 +23684,16 @@
               }
             }
           },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not found",
             "content": {
@@ -23649,7 +23705,7 @@
             }
           },
           "409": {
-            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23770,7 +23826,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 2,
@@ -23780,7 +23837,8 @@
                       "job": null,
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 3,
@@ -23794,7 +23852,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     }
                   ]
                 },
@@ -23814,6 +23873,16 @@
               }
             }
           },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not found",
             "content": {
@@ -23825,7 +23894,7 @@
             }
           },
           "409": {
-            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23927,6 +23996,16 @@
               }
             }
           },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not found",
             "content": {
@@ -23938,7 +24017,7 @@
             }
           },
           "409": {
-            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
             "content": {
               "application/json": {
                 "schema": {
@@ -24046,7 +24125,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 2,
@@ -24056,7 +24136,8 @@
                       "job": null,
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     },
                     {
                       "position": 3,
@@ -24070,7 +24151,8 @@
                       },
                       "existing": null,
                       "landed": null,
-                      "decision": null
+                      "decision": null,
+                      "override_request": null
                     }
                   ]
                 },
@@ -24090,6 +24172,16 @@
               }
             }
           },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "not found",
             "content": {
@@ -24101,7 +24193,7 @@
             }
           },
           "409": {
-            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
             "content": {
               "application/json": {
                 "schema": {
@@ -24238,7 +24330,8 @@
                     ],
                     "rescored": 1,
                     "can_rescore": true
-                  }
+                  },
+                  "override_request": null
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ImportBatchItem"
@@ -24248,6 +24341,16 @@
           },
           "400": {
             "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
             "content": {
               "application/json": {
                 "schema": {
@@ -24267,7 +24370,335 @@
             }
           },
           "409": {
-            "description": "the item cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left)",
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "a file over the intake's file limit, or the body over its cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "batches are not configured on this workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/batches/{id}/items/{position}/override/accept": {
+      "post": {
+        "operationId": "acceptImportBatchOverride",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "accept an administrator's request: the file is shared with Everyone (this one item, nothing else)",
+        "description": "Only the person who added the file can answer, and only while a request waits on the item (override_request). The safety screen and the cross-owner match are checked again now; a file that fails either, or that cannot be shared for any other reason, is refused with one answer (409, the same words), so nothing tells why. The score and the floor are not consulted and not changed. The item lands in the shared library with reason code override. An administrator acting as you cannot accept (403). Another person's batch answers exactly as a missing one (404).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "batch id"
+            },
+            "required": true,
+            "description": "batch id",
+            "name": "id",
+            "in": "path",
+            "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "example": 1,
+              "description": "the item's number in the batch, from 1"
+            },
+            "required": true,
+            "description": "the item's number in the batch, from 1",
+            "name": "position",
+            "in": "path",
+            "example": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the item, now shared",
+            "content": {
+              "application/json": {
+                "example": {
+                  "position": 1,
+                  "input": "manual.pdf",
+                  "outcome": "job",
+                  "reason": null,
+                  "job": {
+                    "id": "5e1d0c00-0000-4000-8000-0000000000b1",
+                    "status": "done",
+                    "error": null
+                  },
+                  "existing": null,
+                  "landed": {
+                    "kind": "shared",
+                    "id": "5e1d0c00-0000-4000-8000-0000000000c2"
+                  },
+                  "decision": {
+                    "outcome": "shared",
+                    "reason_code": "override",
+                    "reason": "shared with Everyone: you agreed to a request to share it",
+                    "score": 0.31,
+                    "floor": 0.6,
+                    "version": "file-score v7.1",
+                    "factors": [
+                      {
+                        "term": "readable",
+                        "label": "how much readable text it holds",
+                        "value": 0.9,
+                        "weight": 0.3
+                      }
+                    ],
+                    "rescored": 1,
+                    "can_rescore": false
+                  },
+                  "override_request": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "a file over the intake's file limit, or the body over its cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request could not be processed (a flagged reason or file is answered 200, kept after checks)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "batches are not configured on this workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/batches/{id}/items/{position}/override/decline": {
+      "post": {
+        "operationId": "declineImportBatchOverride",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "decline an administrator's request: the file stays Only me",
+        "description": "Only the person who added the file can answer, and only while a request waits. The file stays Only me, nothing else changes, and the answer is recorded. An administrator may ask once more after a decline (at most 2 requests for an item). Another person's batch answers exactly as a missing one (404).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "batch id"
+            },
+            "required": true,
+            "description": "batch id",
+            "name": "id",
+            "in": "path",
+            "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "example": 1,
+              "description": "the item's number in the batch, from 1"
+            },
+            "required": true,
+            "description": "the item's number in the batch, from 1",
+            "name": "position",
+            "in": "path",
+            "example": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the item, still Only me",
+            "content": {
+              "application/json": {
+                "example": {
+                  "position": 1,
+                  "input": "manual.pdf",
+                  "outcome": "job",
+                  "reason": null,
+                  "job": {
+                    "id": "5e1d0c00-0000-4000-8000-0000000000b1",
+                    "status": "done",
+                    "error": null
+                  },
+                  "existing": null,
+                  "landed": {
+                    "kind": "own_private",
+                    "id": "5e1d0c00-0000-4000-8000-0000000000c1"
+                  },
+                  "decision": {
+                    "outcome": "kept_private",
+                    "reason_code": "kept_private",
+                    "reason": "kept as Only me: it did not clear the bar for Everyone",
+                    "score": 0.31,
+                    "floor": 0.6,
+                    "version": "file-score v7.1",
+                    "factors": [
+                      {
+                        "term": "readable",
+                        "label": "how much readable text it holds",
+                        "value": 0.9,
+                        "weight": 0.3
+                      }
+                    ],
+                    "rescored": 1,
+                    "can_rescore": true
+                  },
+                  "override_request": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "an administrator acting as the uploader (a request is answered by the person who added the file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "nothing to do on this item: it cannot be re-judged (not a file kept as Only me, already promoted, or no re-judgements left), or no request waits for an answer, or it cannot be shared (always the same words)",
             "content": {
               "application/json": {
                 "schema": {

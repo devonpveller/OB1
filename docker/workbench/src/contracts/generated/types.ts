@@ -1016,6 +1016,7 @@ export type ImportBatchItem = {
     id: string;
   } | null;
   decision: ImportBatchDecision;
+  override_request: ImportBatchOverrideRequest;
 };
 
 export type ImportBatchItemJob = {
@@ -1032,6 +1033,14 @@ export type ImportBatchLinks = {
 export type ImportBatchList = {
   batches: Array<ImportBatchSummary>;
 };
+
+export type ImportBatchOverrideRequest = {
+  state: string;
+  sentence: string;
+  title: string;
+  file_name: string;
+  text: string;
+} | null;
 
 export type ImportBatchRescore = {
   reason: string;
