@@ -3,7 +3,7 @@
 // acceptance item of the anchor.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { DocumentScreen } from "../src/screens/documents/DocumentScreen";
 import { ToastProvider } from "../src/shell/Toast";
@@ -13,7 +13,6 @@ import { resetState } from "../src/lib/state";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createGapsFake } from "../e2e/gaps-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub, isListed: (_w, p) => docs.db().docs.has(p), now: () => NOW });
@@ -150,7 +149,7 @@ describe("a topic reached through a reference names that reference", () => {
     gaps.plantSourceTitle(SRC1, "Someone else's source", B.sub);
     await openDoc();
     await ready();
-    expect(within(screen.getByTestId("tpc-hubs")).getAllByTestId("tpc-via")[0].textContent).toMatch(/a source you cannot open/);
+    await waitFor(() => expect(within(screen.getByTestId("tpc-hubs")).getAllByTestId("tpc-via")[0].textContent).toMatch(/a source you cannot open/));
   });
 });
 
@@ -161,13 +160,13 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     await ready();
     fireEvent.click(within(panel()).getByTestId("tpc-add"));
     await waitFor(() => expect(screen.getByTestId("tpc-on-list")).toBeTruthy());
-    expect(gapPosts().length).toBe(1);
-    expect(gapPosts()[0].body).toEqual({ path: CPU, text: PAIR, origin: "topic" });
+    await waitFor(() => expect(gapPosts().length).toBe(1));
+    await waitFor(() => expect(gapPosts()[0].body).toEqual({ path: CPU, text: PAIR, origin: "topic" }));
     expect(gaps.rows().filter((r) => r.owner_sub === A.sub).map((r) => r.origin)).toEqual(["topic"]);
     // and Coverage lists it
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(screen.getByTestId("cov-mine").textContent).toContain(PAIR));
-    expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1");
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
   });
   it("a text already on the Coverage list is shown as that gap and nothing is sent (even worded with other case and marks)", async () => {
     plant();
@@ -175,7 +174,7 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     await openDoc();
     await ready();
     await waitFor(() => expect(screen.queryByTestId("tpc-add")).toBeNull()); // the Coverage list has it: no button
-    expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already on your list/i);
+    await waitFor(() => expect(screen.getByTestId("tpc-on-list").textContent).toMatch(/already on your list/i));
     expect(gapPosts()).toEqual([]);
     expect(gaps.rows().length).toBe(1);
   });
@@ -186,7 +185,7 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
     gaps.plantGap(A, { path: CPU, text: `  ${PAIR} `, origin: "user" }); // added behind the page's back (a second tab)
     fireEvent.click(within(panel()).getByTestId("tpc-add"));
     await waitFor(() => expect(screen.getByTestId("tpc-note").textContent).toMatch(/already a gap/i));
-    expect(screen.getByTestId("tpc-note").textContent).toContain(PAIR);
+    await waitFor(() => expect(screen.getByTestId("tpc-note").textContent).toContain(PAIR));
     expect(gaps.rows().length).toBe(1);
   });
   it("a gap dismissed earlier from a topic is named as dismissed, not added again", async () => {
@@ -222,8 +221,8 @@ describe("two identities: bob never sees alice's topics, hubs, pages, gaps, coun
     who = "bob";
     await openDoc(BRAVO);
     await waitFor(() => expect(within(panel()).getAllByTestId("tpc-gap").length).toBe(1));
-    expect(panel().textContent).toMatch(/BRAVO Brakes/);
-    expect(panel().textContent).toMatch(/BRAVO a/);
+    await waitFor(() => expect(panel().textContent).toMatch(/BRAVO Brakes/));
+    await waitFor(() => expect(panel().textContent).toMatch(/BRAVO a/));
     expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|ALPHA|ZETA`));
     expect(JSON.stringify(bodies.filter((b) => b.who === "bob").map((b) => b.url))).not.toContain("k-a");
   });

@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { Saved } from "../src/screens/saved/Saved";
 import { SaveButtons } from "../src/components/saved/SaveButtons";
 import { ToastProvider } from "../src/shell/Toast";
@@ -12,7 +12,6 @@ import { resetState } from "../src/lib/state";
 import { PEOPLE } from "../e2e/docs-fake.mjs";
 import { createSavedFake, SRC, SRC_HIDDEN, SRC_PRIVATE_A, CLAIM, CLAIM_PRIVATE_A, REF, PRIVATE_MARKER } from "../e2e/saved-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 type Person = "alice" | "bob";
 let who: Person = "alice";
 const fake = createSavedFake();
@@ -49,21 +48,21 @@ describe("the Saved tab: the reading list with its unread count, favourites grou
     const r = post(alice, "reference", REF(1)).body;
     fake.handle(alice, "PATCH", `/workbench/contract/saved/${r.id}`, { read: true });
     render(ui(alice.sub)); await ready();
-    expect(screen.getByTestId("saved-unread").textContent).toBe("2 unread of 3");
+    await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("2 unread of 3"));
     const reading = within(screen.getByTestId("saved-reading-list")).getAllByTestId("saved-row");
     expect(reading.map((x) => x.getAttribute("data-read"))).toEqual(["false", "false", "true"]); // unread first
-    expect(screen.getByTestId("saved-reading").textContent).toMatch(/SAVED-SRC Alpha source/);
-    expect(screen.getByTestId("saved-reading").textContent).toMatch(/SAVED-CLAIM Alpha claim text/);
+    await waitFor(() => expect(screen.getByTestId("saved-reading").textContent).toMatch(/SAVED-SRC Alpha source/));
+    await waitFor(() => expect(screen.getByTestId("saved-reading").textContent).toMatch(/SAVED-CLAIM Alpha claim text/));
     const groups = screen.getAllByTestId("saved-group").map((g) => g.getAttribute("data-topic"));
     expect(groups).toEqual(["Topic A", "Topic B", ""]); // alphabetical, the group with no topic last
-    expect(within(screen.getAllByTestId("saved-group")[0]).getByRole("heading", { level: 3 }).textContent).toBe("Topic A");
-    expect(within(screen.getAllByTestId("saved-group")[2]).getByRole("heading", { level: 3 }).textContent).toBe("No topic");
-    expect(screen.getByTestId("saved-favs-count").textContent).toBe("2 favourites");
+    await waitFor(() => expect(within(screen.getAllByTestId("saved-group")[0]).getByRole("heading", { level: 3 }).textContent).toBe("Topic A"));
+    await waitFor(() => expect(within(screen.getAllByTestId("saved-group")[2]).getByRole("heading", { level: 3 }).textContent).toBe("No topic"));
+    await waitFor(() => expect(screen.getByTestId("saved-favs-count").textContent).toBe("2 favourites"));
   });
   it("says plainly when there is nothing, and when the list cannot be read (a fixed sentence, never the server's text)", async () => {
     render(ui(alice.sub)); await ready();
-    expect(screen.getByTestId("saved-reading-empty")).toBeTruthy();
-    expect(screen.getByTestId("saved-favs-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("saved-reading-empty")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("saved-favs-empty")).toBeTruthy());
     cleanup(); down = true;
     render(ui(alice.sub));
     await screen.findByTestId("saved-error");
@@ -80,27 +79,27 @@ describe("saved items never drop off", () => {
     for (let i = 1; i <= 14; i++) mine.push(post(alice, "source", SRC(i)).body.id);
     for (let i = 0; i < 30; i++) { post(bob, "source", SRC(1 + (i % 12))); fake.handle(alice, "GET", "/workbench/contract/saved/of-item?item_kind=source&item_id=" + SRC(1), undefined); }
     render(ui(alice.sub)); await ready();
-    expect(rows().map((r) => r.getAttribute("data-saved-id")).sort()).toEqual([...mine].sort());
-    expect(screen.getByTestId("saved-unread").textContent).toBe("14 unread of 14");
+    await waitFor(() => expect(rows().map((r) => r.getAttribute("data-saved-id")).sort()).toEqual([...mine].sort()));
+    await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("14 unread of 14"));
   });
   it("a source that was later hidden, and one that was erased, stay listed and show their state and reason, never their title", async () => {
     const h = post(alice, "source", SRC_HIDDEN).body.id, e = post(alice, "source", SRC(1)).body.id, ok = post(alice, "source", SRC(2)).body.id;
     fake.erase(SRC(1));
     render(ui(alice.sub)); await ready();
-    expect(rows()).toHaveLength(3);
+    await waitFor(() => expect(rows()).toHaveLength(3));
     const hr = rowFor(h), er = rowFor(e);
     expect(hr.getAttribute("data-state")).toBe("suppressed");
-    expect(within(hr).getByTestId("saved-state").textContent).toMatch(/hidden/);
-    expect(within(hr).getByTestId("saved-state").textContent).toMatch(/Reason: wrong source/);
+    await waitFor(() => expect(within(hr).getByTestId("saved-state").textContent).toMatch(/hidden/));
+    await waitFor(() => expect(within(hr).getByTestId("saved-state").textContent).toMatch(/Reason: wrong source/));
     expect(hr.textContent).not.toMatch(/SAVED-SRC Hidden/);
     expect(er.getAttribute("data-state")).toBe("erased");
-    expect(within(er).getByTestId("saved-state").textContent).toMatch(/erased.*Reason: debunked/);
+    await waitFor(() => expect(within(er).getByTestId("saved-state").textContent).toMatch(/erased.*Reason: debunked/));
     expect(er.textContent).not.toMatch(/SAVED-SRC Alpha/);
     expect(rowFor(ok).textContent).toMatch(/SAVED-SRC Beta/);
     // later still: an active one is hidden under the open page; the next read shows it, it does not vanish
     fake.hide(SRC(2), "retracted later");
     cleanup(); render(ui(alice.sub)); await ready();
-    expect(rows()).toHaveLength(3);
+    await waitFor(() => expect(rows()).toHaveLength(3));
     expect(rowFor(ok).getAttribute("data-state")).toBe("suppressed");
     expect(rowFor(ok).textContent).not.toMatch(/SAVED-SRC Beta/);
     expect(rowFor(ok).textContent).toMatch(/retracted later/);
@@ -120,8 +119,8 @@ describe("two identities: another person's saved items are invisible", () => {
     who = "bob";
     render(ui(bob.sub)); await ready();
     expect(rows()).toEqual([]);
-    expect(screen.getByTestId("saved-unread").textContent).toBe("0 unread of 0");
-    expect(screen.getByTestId("saved-favs-count").textContent).toBe("0 favourites");
+    await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("0 unread of 0"));
+    await waitFor(() => expect(screen.getByTestId("saved-favs-count").textContent).toBe("0 favourites"));
     expect(document.body.textContent).not.toMatch(/SAVED-|SAVED-PRIVATE|Private mail/);
     expect(seen.every((r) => r.who === "bob")).toBe(true);
   });
@@ -132,13 +131,13 @@ describe("two identities: another person's saved items are invisible", () => {
     view.rerender(ui(bob.sub));
     await waitFor(() => expect(screen.getByTestId("saved-unread").textContent).toBe("1 unread of 1"));
     expect(document.body.textContent).not.toMatch(/SAVED-SRC Alpha|SAVED-SRC Beta/);
-    expect(document.body.textContent).toMatch(/SAVED-SRC Gamma/);
+    await waitFor(() => expect(document.body.textContent).toMatch(/SAVED-SRC Gamma/));
   });
   it("a claim from alice's PRIVATE report: alice sees it marked private to her; bob cannot save it, and is told the same as for a missing item", async () => {
     post(alice, "claim", CLAIM_PRIVATE_A, "favourite");
     render(ui(alice.sub)); await ready();
-    expect(screen.getByTestId("saved-private").textContent).toBe("private to you");
-    expect(document.body.textContent).toContain(PRIVATE_MARKER);
+    await waitFor(() => expect(screen.getByTestId("saved-private").textContent).toBe("private to you"));
+    await waitFor(() => expect(document.body.textContent).toContain(PRIVATE_MARKER));
     cleanup(); who = "bob";
     render(<ToastProvider><SaveButtons item={{ kind: "claim", id: CLAIM_PRIVATE_A }} subject={bob.sub} /></ToastProvider>);
     await waitFor(() => expect((screen.getByTestId("save-fav") as HTMLButtonElement).disabled).toBe(false));
@@ -150,7 +149,7 @@ describe("two identities: another person's saved items are invisible", () => {
     await waitFor(() => expect((screen.getByTestId("save-fav") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("save-fav"));
     await screen.findByTestId("save-problem");
-    expect(screen.getByTestId("save-problem").textContent).toBe(same);
+    await waitFor(() => expect(screen.getByTestId("save-problem").textContent).toBe(same));
     expect(document.body.textContent).not.toContain(PRIVATE_MARKER);
     expect(fake.rows().filter((r) => r.owner_sub === bob.sub)).toEqual([]);
   });
@@ -171,14 +170,14 @@ describe("mark read and take off Saved", () => {
     render(ui(alice.sub)); await ready();
     fireEvent.click(within(rowFor(b)).getByTestId("saved-remove"));
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(rows()[0].getAttribute("data-saved-id")).toBe(a);
+    await waitFor(() => expect(rows()[0].getAttribute("data-saved-id")).toBe(a));
     expect(seen.filter((r) => r.method === "DELETE").map((r) => r.url)).toEqual([`/workbench/contract/saved/${b}`]);
   });
   it("a title is on the page only: not in the page title, the address or the browser's storage", async () => {
     const before = document.title;
     post(alice, "source", SRC(1)); post(alice, "claim", CLAIM(1), "favourite");
     render(ui(alice.sub)); await ready();
-    expect(document.title).toBe(before);
+    await waitFor(() => expect(document.title).toBe(before));
     expect(window.location.href).not.toMatch(/SAVED/);
     expect(JSON.stringify({ ...localStorage })).not.toMatch(/SAVED/);
     expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/SAVED/);
@@ -208,12 +207,12 @@ describe("the Save buttons", () => {
     expect([on("save-fav"), on("save-reading")]).toEqual(["true", "false"]);
     fireEvent.click(screen.getByTestId("save-reading"));
     await waitFor(() => expect(on("save-reading")).toBe("true"));
-    expect(screen.getByTestId("save-said").textContent).toBe("Saved for reading.");
+    await waitFor(() => expect(screen.getByTestId("save-said").textContent).toBe("Saved for reading."));
     expect(fake.rows().filter((r) => r.owner_sub === alice.sub).map((r) => r.kind).sort()).toEqual(["favourite", "reading"]);
     fireEvent.click(screen.getByTestId("save-fav"));
     await waitFor(() => expect(on("save-fav")).toBe("false"));
     expect(fake.rows().map((r) => r.kind)).toEqual(["reading"]);
-    expect(screen.getByTestId("save-see").getAttribute("href")).toBe("/library/saved");
+    await waitFor(() => expect(screen.getByTestId("save-see").getAttribute("href")).toBe("/library/saved"));
   });
   it("work for a claim and a reference too, and sends only the reference (kind and id), never a title", async () => {
     render(btns({ kind: "reference", id: REF(1) }));

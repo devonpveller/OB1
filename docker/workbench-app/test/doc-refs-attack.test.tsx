@@ -4,15 +4,15 @@
 // one the e2e stub runs; it copies the workbench's pending-refs, references, candidates, diff-check and quality routes).
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { holdAutosave } from "./hold-autosave";
 import { uid } from "../e2e/docs-fake.mjs";
 import { CPU, createRefsFake, PEOPLE, REF_COOL, REF_POWER, REF_SOCKET, S_BARE, S_NEW, S_SOCKET } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
@@ -116,8 +116,8 @@ describe("ATTACK", () => {
     await wait(600);
     expect(!!screen.queryByTestId("doc-conflict") && /^Placed/.test(screen.queryByTestId("refs-msg")?.textContent ?? "")).toBe(false);
     // D2: nothing was placed: the message says so, the citation is out of the text again and the cite is back in To place
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/^Not placed/);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/back in To place/);
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/^Not placed/));
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/back in To place/));
     expect(text()).not.toMatch(/The board fits it\.\[@ref:/);
     await waitFor(() => expect(pendingIds().some((r) => r.source_id === S_NEW)).toBe(true));
     await waitFor(() => expect(queued().length).toBe(2));
@@ -143,34 +143,40 @@ describe("ATTACK", () => {
     await wait(50);
     typeAt("## Power", "## Newhead\nfiller\n\n");
     await wait(100);
-    expect(screen.getByTestId(`cited-section-${REF_POWER}`).textContent).toMatch(/In: Power/);
+    await waitFor(() => expect(screen.getByTestId(`cited-section-${REF_POWER}`).textContent).toMatch(/In: Power/));
   });
   it("A4b (D4) Re-pin on a citation deleted from the text while dirty sends no repin and makes no record", async () => {
-    await openRefs();
-    typeAt("The board fits it.", "x");
-    await wait(50);
-    act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
-    await wait(50);
-    const records = fake.state().records.size;
-    const btn = screen.queryByTestId(`repin-${REF_SOCKET}`);
-    if (btn) fireEvent.click(btn);
-    await wait(400);
-    expect(sent(/\/repin/).length).toBe(0);
-    expect(screen.queryByTestId(`repin-move-${REF_SOCKET}`)).toBeNull();
-    expect(fake.state().records.size).toBe(records);
-    if (btn) expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    const releaseAutosave = holdAutosave(); // the scenario is DIRTY text: the 1.5 s autosave must not land between the steps
+    try {
+      await openRefs();
+      typeAt("The board fits it.", "x");
+      await wait(50);
+      act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
+      await wait(50);
+      const records = fake.state().records.size;
+      const btn = screen.queryByTestId(`repin-${REF_SOCKET}`);
+      if (btn) fireEvent.click(btn);
+      await wait(400);
+      expect(sent(/\/repin/).length).toBe(0);
+      expect(screen.queryByTestId(`repin-move-${REF_SOCKET}`)).toBeNull();
+      expect(fake.state().records.size).toBe(records);
+      if (btn) expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    } finally { releaseAutosave(); }
   });
   it("D4 a pin view opened on a live citation, whose citation is then deleted from the text, moves nothing", async () => {
-    await openRefs();
-    fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
-    const mv = await screen.findByTestId(`repin-move-${REF_SOCKET}`);
-    act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
-    const records = fake.state().records.size;
-    fireEvent.click(mv);
-    await wait(500);
-    expect(sent(/\/repin/).length).toBe(0);
-    expect(fake.state().records.size).toBe(records);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/);
+    const releaseAutosave = holdAutosave(); // dirty text: the 1.5 s autosave must not land between the steps
+    try {
+      await openRefs();
+      fireEvent.click(screen.getByTestId(`repin-${REF_SOCKET}`));
+      const mv = await screen.findByTestId(`repin-move-${REF_SOCKET}`);
+      act(() => { const v = view(); const s = text(); const at = s.indexOf(`[@ref:${REF_SOCKET}]`); v.dispatch({ changes: { from: at, to: at + `[@ref:${REF_SOCKET}]`.length, insert: "" } }); });
+      const records = fake.state().records.size;
+      fireEvent.click(mv);
+      await wait(500);
+      expect(sent(/\/repin/).length).toBe(0);
+      expect(fake.state().records.size).toBe(records);
+      await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/not in the text any more/));
+    } finally { releaseAutosave(); }
   });
   it("A5 (D6) the source moved on between the view and the click: nothing moves, the view is drawn again for the newest revision", async () => {
     await openRefs();
@@ -181,9 +187,9 @@ describe("ATTACK", () => {
     fireEvent.click(mv);
     await waitFor(() => expect(screen.getByTestId("repin-revisions").textContent).toMatch(/revision 4/));
     expect(sent(/\/repin/).length).toBe(0);
-    expect(text()).toContain(REF_SOCKET);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/changed since you looked/);
-    expect(screen.getByTestId("repin-after").textContent).toContain("Rev four.");
+    await waitFor(() => expect(text()).toContain(REF_SOCKET));
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/changed since you looked/));
+    await waitFor(() => expect(screen.getByTestId("repin-after").textContent).toContain("Rev four."));
     // the person now sees revision 4 and may move to it knowingly
     fireEvent.click(await screen.findByTestId(`repin-move-${REF_SOCKET}`));
     await waitFor(() => expect(text()).not.toContain(REF_SOCKET));
@@ -200,7 +206,7 @@ describe("ATTACK", () => {
     await waitFor(() => expect(queued().length).toBe(3));
     await wait(300);
     expect(screen.queryByText("ALPHA Memory timings")).toBeNull();
-    expect(screen.getByTestId(`toplace-title-${row.id}`).textContent).toMatch(/not available any more/);
+    await waitFor(() => expect(screen.getByTestId(`toplace-title-${row.id}`).textContent).toMatch(/not available any more/));
   });
   it("A7 Find sources after another browser attached a source: still never lists a cited source", async () => {
     await openRefs();
@@ -248,10 +254,10 @@ describe("surviving mutants and the notes", () => {
     await openRefs();
     const [a, b] = queued();
     fireEvent.click(screen.getByTestId(`toplace-remove-${a}`));
-    expect((screen.getByTestId(`place-${a}`) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId(`place-${b}`) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((screen.getByTestId(`place-${a}`) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByTestId(`place-${b}`) as HTMLButtonElement).disabled).toBe(true));
     fireEvent.click(within(screen.getByTestId(`confirm-${a}`)).getByTestId("confirm-no"));
-    expect((screen.getByTestId(`place-${a}`) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByTestId(`place-${a}`) as HTMLButtonElement).disabled).toBe(false));
   });
   it("M9 when the list of what the document cites cannot be read, open results are held back (never shown)", async () => {
     await openRefs();
@@ -262,7 +268,7 @@ describe("surviving mutants and the notes", () => {
     fireEvent.click(within(screen.getByTestId(`confirm-${REF_COOL}`)).getByTestId("confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("cited-failed")).toBeTruthy());
     expect(screen.queryAllByTestId("find-row").length).toBe(0);
-    expect(screen.getByTestId("find-wait")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("find-wait")).toBeTruthy());
   });
   it("M9b a search made while the cited list cannot be read shows no results", async () => {
     await openRefs();
@@ -289,14 +295,13 @@ describe("surviving mutants and the notes", () => {
     searchFor("unrated"); // a read of the holders
     await screen.findByTestId("find-results");
     await waitFor(() => expect(screen.queryByTestId(`confirm-${REF_COOL}`)).toBeNull());
-    const [a] = queued();
-    expect((screen.getByTestId(`toplace-remove-${a}`) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => { const [a] = queued(); expect((screen.getByTestId(`toplace-remove-${a}`) as HTMLButtonElement).disabled).toBe(false); });
   });
   it("a hidden-in-session source is listed WITH its tag (the server's tag is shown, not dropped)", async () => {
     fake.state().sources.get(S_BARE)!.hidden = true;
     await openRefs();
     searchFor("unrated");
     await screen.findByTestId(`find-row-${S_BARE}`);
-    expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toMatch(/hidden in this session/);
+    await waitFor(() => expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toMatch(/hidden in this session/));
   });
 });

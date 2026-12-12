@@ -6,7 +6,7 @@
 // one the e2e stub runs; it copies the workbench's pending-refs, references, candidates, diff-check and quality routes).
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { App } from "../src/App";
@@ -15,7 +15,6 @@ import { resetState } from "../src/lib/state";
 import { uid } from "../e2e/docs-fake.mjs";
 import { CPU, createRefsFake, PEOPLE, REF_SOCKET, S_NEW } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
@@ -144,7 +143,7 @@ describe("ATTEMPT3 ATTACKS: mapPos", () => {
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await wait(100);
     act(() => { undo(view()); });
-    expect(text().startsWith("ZZZ")).toBe(false);
+    await waitFor(() => expect(text().startsWith("ZZZ")).toBe(false));
     open();
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(400);
@@ -161,7 +160,7 @@ describe("ATTEMPT3 ATTACKS: mapPos", () => {
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await wait(100);
     act(() => { redo(view()); });
-    expect(text().startsWith("ZZZ")).toBe(true);
+    await waitFor(() => expect(text().startsWith("ZZZ")).toBe(true));
     open();
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(400);
@@ -232,7 +231,7 @@ describe("ATTEMPT3 ATTACKS: token revert", () => {
     const n = pendingIds().filter((r) => r.source_id === S_NEW).length;
     expect(newTokens().length).toBe(0);
     expect(n).toBe(1);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/back in To place/);
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/back in To place/));
   });
   it("T2 the token is edited (typing inside it)", async () => {
     await fail(() => { const t = text(); const at = t.indexOf("[@ref:", t.indexOf(BOARD)); view().dispatch({ changes: { from: at + 8, insert: "Q" } }); });
@@ -244,7 +243,7 @@ describe("ATTEMPT3 ATTACKS: token revert", () => {
   it("T2b the token is deleted by the person while the save is in flight", async () => {
     await fail(() => { const t = text(); const at = t.indexOf("[@ref:", t.indexOf(BOARD)); view().dispatch({ changes: { from: at, to: at + 43 } }); });
     const msg = screen.queryByTestId("refs-msg")?.textContent ?? "";
-    expect(citeAfterBoard()).toBe(false);
+    await waitFor(() => expect(citeAfterBoard()).toBe(false));
     expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(0); // the token is gone: NOT requeued (kills M36 / M38)
     expect(msg).toMatch(/no longer in the text/);
   });
@@ -263,7 +262,7 @@ describe("ATTEMPT3 ATTACKS: token revert", () => {
     expect(newTokens().length).toBe(0);
     expect(msg).toMatch(/^Not placed/);
     expect(msg).not.toMatch(/at the cursor/);
-    expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1);
+    await waitFor(() => expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1));
   });
   it("T4 reloaded while the failing save is in flight: revert still finds the token", async () => {
     await openRefs();
@@ -301,6 +300,6 @@ describe("requeue 409: already waiting vs the queue is full", () => {
     const msg = screen.getByTestId("refs-msg").textContent ?? "";
     expect(msg).toMatch(/queue for this document is full/);
     expect(msg).not.toMatch(/already waiting/);
-    expect(citeAfterBoard()).toBe(false);
+    await waitFor(() => expect(citeAfterBoard()).toBe(false));
   });
 });

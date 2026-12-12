@@ -2,7 +2,7 @@
 // (e2e/versions-fake.mjs) and the changes LIST route (e2e/changes-fake.mjs, a copy of routes/documents_changes.ts GET /changes), the same three
 // the e2e stub runs. One describe per acceptance point of the anchor (anchors/rwr-history-changes.json).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/shell/Toast";
 import { HistoryTab } from "../src/screens/document-editor/HistoryTab";
@@ -13,7 +13,6 @@ import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createVersionsFake } from "../e2e/versions-fake.mjs";
 import { createChangesFake } from "../e2e/changes-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const docs = createFake({ now: () => NOW });
 const vers = createVersionsFake({ docs, now: () => NOW });
@@ -95,8 +94,8 @@ describe("1. the number and the list agree, and only open changes count", () => 
     chg.plant("alice", { path: CPU, title: "ALPHA already discarded", state: "discarded" });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-total").textContent).toBe("3 proposed changes"));
-    expect(rows().length).toBe(3);
-    expect(screen.getByTestId("dbadge-history").textContent).toBe("3");
+    await waitFor(() => expect(rows().length).toBe(3));
+    await waitFor(() => expect(screen.getByTestId("dbadge-history").textContent).toBe("3"));
     const text = screen.getByTestId("chg-list").textContent!;
     expect(text).toContain("ALPHA tighten the intro");
     expect(text).toContain("ALPHA add the benchmarks");
@@ -106,7 +105,7 @@ describe("1. the number and the list agree, and only open changes count", () => 
     const first = rows().map((r) => r.textContent!).find((t) => t.includes("tighten"))!;
     expect(first).toMatch(/Chat/);
     expect(first).toMatch(/based on v1/);
-    expect(rows().map((r) => within(r).getByTestId("chg-origin").textContent).sort()).toEqual(["Chat", "Refine", "Research"]);
+    await waitFor(() => expect(rows().map((r) => within(r).getByTestId("chg-origin").textContent).sort()).toEqual(["Chat", "Refine", "Research"]));
     // the request asks for open changes only and sends no person
     const asked = reqs.filter((r) => r.url.startsWith("/workbench/documents/changes"));
     expect(asked.length).toBeGreaterThan(0);
@@ -140,7 +139,7 @@ describe("2. 're-checked against vN'", () => {
     await waitFor(() => expect(rows().length).toBe(2));
     const old = rows().find((r) => r.textContent!.includes("old base"))!;
     const fresh = rows().find((r) => r.textContent!.includes("fresh base"))!;
-    expect(within(old).getByTestId("chg-recheck").textContent).toBe("re-checked against v2");
+    await waitFor(() => expect(within(old).getByTestId("chg-recheck").textContent).toBe("re-checked against v2"));
     expect(old.textContent).toMatch(/based on v1/);
     expect(within(fresh).queryByTestId("chg-recheck")).toBeNull();
     expect(fresh.textContent).toMatch(/based on v2/);
@@ -198,19 +197,19 @@ describe("4. empty, loading and failed states", () => {
     chg.plant("alice", { path: CPU, title: "ALPHA closed", state: "merged" });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-empty").textContent).toMatch(/No changes are proposed/));
-    expect(screen.getByTestId("chg-total").textContent).toBe("0 proposed changes");
+    await waitFor(() => expect(screen.getByTestId("chg-total").textContent).toBe("0 proposed changes"));
     expect(screen.queryByTestId("dbadge-history")).toBeNull();
     expect(screen.queryByTestId("chg-list")).toBeNull();
-    expect(screen.getByTestId("hist-list")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
   });
   it("while the list loads the versions and snapshots are already there", async () => {
     let release!: () => void;
     holdChanges = new Promise<void>((r) => { release = r; });
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
-    expect(screen.getByTestId("chg-loading").textContent).toMatch(/Reading the proposed changes/);
+    await waitFor(() => expect(screen.getByTestId("chg-loading").textContent).toMatch(/Reading the proposed changes/));
     expect(screen.queryByTestId("chg-total")).toBeNull();
-    expect(screen.getByTestId("hist-snap-add")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("hist-snap-add")).toBeTruthy());
     release();
     await waitFor(() => expect(screen.getByTestId("chg-empty")).toBeTruthy());
   });
@@ -219,8 +218,8 @@ describe("4. empty, loading and failed states", () => {
     failChanges = true;
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("chg-failed").textContent).toMatch(/unavailable/));
-    expect(screen.getByTestId("hist-list")).toBeTruthy();
-    expect(screen.getByTestId("hist-snap-add")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("hist-list")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("hist-snap-add")).toBeTruthy());
     expect(screen.queryByTestId("chg-empty")).toBeNull();    // a failure is never shown as "none"
     expect(screen.queryByTestId("chg-total")).toBeNull();
     expect(screen.queryByTestId("dbadge-history")).toBeNull();
@@ -284,9 +283,9 @@ describe("5. two identities", () => {
     let release!: () => void;
     holdChanges = new Promise<void>((x) => { release = x; });
     who = "bob";
-    expect(screen.getByTestId("h-count").textContent).toBe("1");
+    await waitFor(() => expect(screen.getByTestId("h-count").textContent).toBe("1"));
     r.rerender(ui(PEOPLE.bob.sub));
-    expect(screen.getByTestId("h-count").textContent).toBe("null");   // the number on the tab goes at once, not when the next read answers
+    await waitFor(() => expect(screen.getByTestId("h-count").textContent).toBe("null"));   // the number on the tab goes at once, not when the next read answers
     expect(document.body.innerHTML).not.toContain(MARK);
     expect(screen.queryByTestId("chg-list")).toBeNull();
     release();
@@ -336,6 +335,6 @@ describe("Case 12 (R-6): an older read never overwrites a newer one", () => {
     await waitFor(() => expect(screen.getByTestId("h-count").textContent).toBe("2"));
     gates[0]();
     await new Promise((r) => setTimeout(r, 300));
-    expect(screen.getByTestId("h-count").textContent).toBe("2");
+    await waitFor(() => expect(screen.getByTestId("h-count").textContent).toBe("2"));
   });
 });

@@ -87,8 +87,8 @@ beforeEach(() => {
 describe("the Notifications section", () => {
   it("is a section of Yours beside the start screen, with a row per kind: the three classes switchable, sign-in always on", async () => {
     await open("u-alice");
-    expect(within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "Notifications", "Attention"]);
-    expect(screen.getByTestId("section-title").textContent).toBe("Notifications");
+    await waitFor(() => expect(within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Start screen", "Notifications", "Attention"]));
+    await waitFor(() => expect(screen.getByTestId("section-title").textContent).toBe("Notifications"));
     const rows = within(screen.getByTestId("notifications")).getAllByTestId(/^setting-/).map((r) => r.getAttribute("data-key"));
     expect(rows).toEqual(["notify.informational", "notify.structural", "notify.transient", "notify.sign_in_new_device"]);
     for (const k of ["notify.informational", "notify.structural", "notify.transient"]) {
@@ -103,8 +103,8 @@ describe("the Notifications section", () => {
     const mails = screen.getAllByTestId("email-control") as HTMLInputElement[];
     expect(mails).toHaveLength(4);
     for (const m of mails) { expect(m.disabled).toBe(true); expect(m.checked).toBe(false); fireEvent.click(m); expect(m.checked).toBe(false); }
-    expect(screen.getAllByTestId("email-note").map((n) => n.textContent)).toEqual(Array(4).fill("Needs a mail service"));
-    expect(screen.getAllByText("Email")).toHaveLength(4);
+    await waitFor(() => expect(screen.getAllByTestId("email-note").map((n) => n.textContent)).toEqual(Array(4).fill("Needs a mail service")));
+    await waitFor(() => expect(screen.getAllByText("Email")).toHaveLength(4));
     expect(SRV.puts).toEqual([]); // no click on it reached the server
   });
 
@@ -113,7 +113,7 @@ describe("the Notifications section", () => {
     const s = cb("notify.sign_in_new_device");
     expect(s.checked).toBe(true);
     expect(s.disabled).toBe(true);
-    expect(screen.getByTestId("always-on").textContent).toBe("Always on");
+    await waitFor(() => expect(screen.getByTestId("always-on").textContent).toBe("Always on"));
     fireEvent.click(s);
     await new Promise((r) => setTimeout(r, 20));
     expect(SRV.puts).toEqual([]);
@@ -127,14 +127,14 @@ describe("the Notifications section", () => {
   it("the sign-in row says it is not detected yet (reserved, always on) and nothing on the screen claims the alert is delivered", async () => {
     await open("u-alice");
     const r = screen.getByTestId("setting-notify.sign_in_new_device");
-    expect(within(r).getByTestId("not-detected").textContent).toMatch(/^Not detected yet/);
-    expect(within(r).getByTestId("not-detected").textContent).toMatch(/sign-in tracking/);
-    expect(within(r).getByTestId("always-on").textContent).toBe("Always on");
+    await waitFor(() => expect(within(r).getByTestId("not-detected").textContent).toMatch(/^Not detected yet/));
+    await waitFor(() => expect(within(r).getByTestId("not-detected").textContent).toMatch(/sign-in tracking/));
+    await waitFor(() => expect(within(r).getByTestId("always-on").textContent).toBe("Always on"));
     const panel = screen.getByTestId("notifications").textContent ?? "";
     expect(panel).toMatch(/not detected yet/i);
     expect(panel).not.toMatch(/always shows|will show|you will be told|alerts you/i);
     // the other three rows do not carry the note
-    expect(screen.getAllByTestId("not-detected")).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("not-detected")).toHaveLength(1));
   });
 
   it("no native select or datalist, and no text or number field: a switch per kind", async () => {

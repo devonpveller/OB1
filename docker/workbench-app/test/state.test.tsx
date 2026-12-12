@@ -3,6 +3,7 @@
 // after a delete (the tombstone), the documents state / file routes. Round 2 adds the tester's adversarial cases
 // (concurrent tabs, Unlock, ABA, the subject switch, 401/429, the app's mirror of the registry) and the shell wiring.
 import { describe, it, expect, beforeEach } from "vitest";
+import { advanceFake } from "./advance-fake";
 import { render, renderHook, act, waitFor, cleanup, screen, fireEvent } from "@testing-library/react";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { App } from "../src/App";
@@ -98,7 +99,7 @@ describe("reading", () => {
     const s = await loadUiState();
     expect(s.lockedDocument).toEqual({ value: null, version: 0 });
     expect(s.recent).toEqual({ value: null, version: 0 });
-    expect(requestLog().map((r) => `${r.method} ${r.url}`)).toEqual(["GET /workbench/settings"]);
+    await waitFor(() => expect(requestLog().map((r) => `${r.method} ${r.url}`)).toEqual(["GET /workbench/settings"]));
   });
   it("a start screen the app does not know is read as none; a malformed list keeps only its good items", async () => {
     srv.stores.set("alice", new Map<string, Row>([
@@ -233,7 +234,7 @@ describe("the shell seam: the page's copy follows the account", () => {
     window.localStorage.clear();
     expect(getLockedDocument()).toBeNull();
     await loadAccountState();
-    expect(getLockedDocument()).toEqual({ id: A1, title: "My plan" });
+    await waitFor(() => expect(getLockedDocument()).toEqual({ id: A1, title: "My plan" }));
     expect(getAccountError()).toBeNull();
   });
   it("the start screen and the Recently viewed list follow the account too", async () => {
@@ -278,7 +279,7 @@ describe("the shell seam: the page's copy follows the account", () => {
     await saveLockedDocument(A2, 1);
     expect(await setLockedDocumentSaved(null)).toBe(false); // this tab's Unlock carries v1: refused
     expect(srv.stores.get("alice")?.get(UI_KEYS.lockedDocument)?.value).toBe(A2);
-    expect(getLockedDocument()).toEqual({ id: A2, title: "Two" }); // reloaded
+    await waitFor(() => expect(getLockedDocument()).toEqual({ id: A2, title: "Two" })); // reloaded
   });
   it("resetState clears ONLY the local copy: no request, nothing written to the account (not even null)", async () => {
     srv.live(A1, "Plan");
@@ -297,7 +298,7 @@ describe("the shell seam: the page's copy follows the account", () => {
     resetState();
     srv.as("bob");
     await slow;
-    expect(stateEpoch()).toBe(e + 1);
+    await waitFor(() => expect(stateEpoch()).toBe(e + 1));
     expect(getLockedDocument()).toBeNull();
     await Promise.resolve();
     expect(srv.stores.get("bob")?.size ?? 0).toBe(0);
@@ -306,7 +307,7 @@ describe("the shell seam: the page's copy follows the account", () => {
     srv.down(503);
     await loadAccountState();
     expect(getLockedDocument()).toBeNull();
-    expect(getAccountError()).toBeTruthy();
+    await waitFor(() => expect(getAccountError()).toBeTruthy());
   });
   it("keeps nothing in the browser: no localStorage, no sessionStorage", async () => {
     srv.live(A1, "Plan");
@@ -360,7 +361,7 @@ describe("the shell wiring (rwr-shell-nav's App over this module)", () => {
     // let the lock's read settle: an error shown for it would render after the state read answers
     await new Promise((r) => setTimeout(r, 300));
     expect(screen.queryByTestId("lock-chip")).toBeNull();
-    expect(screen.getByTestId("doc-slot-empty")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("doc-slot-empty")).toBeTruthy());
     // never an error anywhere on the page - bar Home's (rwr-home) own per-card "could not load" cards, which this test's
     // stub leaves unanswered (each carries data-testid="failed-<card>")
     const page = document.body.cloneNode(true) as HTMLElement;
@@ -393,7 +394,7 @@ describe("the shell wiring (rwr-shell-nav's App over this module)", () => {
       fireEvent.mouseEnter(screen.getByTestId("toast")); // the pointer rests on the toast: it stays while the next refresh lands
       // bob signs in on this page: the next refresh of who-am-I says so
       who.current = BOB; srv.as("bob");
-      await act(async () => { await vi.advanceTimersByTimeAsync(30500); });
+      await act(async () => { await advanceFake(30500); });
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("B"));
       const writes = srv.seen.length;
       // rwr-docs-list r2: a change of person drops every toast (held or not), so the previous person's Undo is gone

@@ -1,6 +1,6 @@
 // C1 / C2 / C3 (editor half): a transclusion is protected - atomic, and an in-place edit is refused;
 // the deliberate break leaves the text and a chip on THE SAME record; stale flags come from ids only.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { breakTransclusionAt, createEditor, insertAtCursor, markStale } from "../src/editor";
 import { protectedSpans, spansOf } from "../src/editor/protected";
@@ -9,11 +9,17 @@ import { R1, R2 } from "./helpers";
 
 const DOC = `Intro {{ref:${R1}}}quoted words here{{/ref}} and a chip [@ref:${R2}] end.`;
 
+// every view made here is destroyed after its test: a live EditorView keeps a language ParseWorker timer that, on a starved machine, fires after
+// the test environment is torn down and then calls requestAnimationFrame on a window that no longer has it (an unhandled error that fails the run)
+const made: { view: EditorView; host: HTMLElement }[] = [];
+afterEach(() => { for (const m of made.splice(0)) { m.view.destroy(); m.host.remove(); } });
+
 function editor(doc = DOC) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const changes: string[] = [];
   const view = createEditor(host, { doc, onChange: (t) => changes.push(t), candidates: async () => [] });
+  made.push({ view, host });
   return { view, changes };
 }
 

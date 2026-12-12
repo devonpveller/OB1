@@ -8,7 +8,7 @@
 // The fake back end is e2e/docs-fake.mjs (the shared one): its ids are kept through every move, as the server's listing
 // row's is, and its resolve read answers the owner only.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -17,7 +17,6 @@ import { startResearchHref } from "../src/screens/research-start/start-data";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createFake as createIdeasFake } from "../e2e/ideas-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const NOW = Date.now();
 const fake = createFake({ now: () => NOW });
 // the Ideas screen's own back end (rwr-ideas); it also answers state / resolve for the documents of an idea
@@ -116,12 +115,12 @@ describe("every document link builder, walked as alice", () => {
     expect(window.location.pathname).toBe(H(CPU));
     await waitFor(() => expect(edText()).toMatch(/ALPHA body of the CPU plan/));
     await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU)));
-    expect(screen.getByTestId("doc-slot").textContent).toBe("ALPHA Upgrading the CPU"); // the title is shown, never addressed
+    await waitFor(() => expect(screen.getByTestId("doc-slot").textContent).toBe("ALPHA Upgrading the CPU")); // the title is shown, never addressed
     none();
     // Lock: the Locked slot is the id too
     fireEvent.click(screen.getByTestId("doc-lock"));
     await waitFor(() => expect(screen.getByTestId("doc-lock").textContent).toBe("Unlock"));
-    expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(CPU)));
     none();
     // Close goes back to the list; Open (the button) opens another document at its id
     fireEvent.click(screen.getByTestId("doc-close"));
@@ -147,7 +146,7 @@ describe("every document link builder, walked as alice", () => {
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(3));
     fireEvent.click(within(row("ALPHA One gateway")).getByTestId("act-archive"));
     await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBe(2));
-    expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(GATEWAY)); // the path moved under .archive; the id did not
+    await waitFor(() => expect(screen.getByTestId("doc-slot").getAttribute("href")).toBe(H(GATEWAY))); // the path moved under .archive; the id did not
     fireEvent.click(screen.getByTestId("doc-slot"));
     await waitFor(() => expect(screen.getByTestId("document").dataset.docState).toBe("archived"));
     expect(window.location.pathname).toBe(H(GATEWAY));
@@ -193,15 +192,15 @@ describe("every document link builder, walked as alice", () => {
     window.history.pushState({}, "", href);
     render(<App />);
     const bar = await screen.findByTestId("for-document");
-    expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA Upgrading the CPU");
-    expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(within(bar).getByTestId("for-document-title").textContent).toBe("ALPHA Upgrading the CPU"));
+    await waitFor(() => expect(within(bar).getByTestId("for-document-back").getAttribute("href")).toBe(H(CPU)));
     none();
     // choosing a document in the dialog: the way back is that document's id as well
     fireEvent.click(screen.getByTestId("attach-none"));
     fireEvent.click(screen.getByTestId("attach-doc"));
     const picks = await screen.findAllByTestId("doc-choice");
     fireEvent.click(picks.find((p) => p.textContent === "ALPHA One gateway")!);
-    expect(screen.getByTestId("for-document-back").getAttribute("href")).toBe(H(GATEWAY));
+    await waitFor(() => expect(screen.getByTestId("for-document-back").getAttribute("href")).toBe(H(GATEWAY)));
     none();
     fireEvent.keyDown(screen.getByTestId("start-question"), { key: "Escape" }); // Esc goes back to the document the dialog was opened for
     expect(window.location.pathname).toBe(H(CPU));
@@ -264,7 +263,7 @@ describe("two identities", () => {
     watchHistory();
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("doc-gone")).toBeTruthy());
-    expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND);
+    await waitFor(() => expect(screen.getByTestId("doc-gone").textContent).toBe(NOT_FOUND));
     expect(screen.getByTestId("main").textContent).not.toMatch(/ALPHA/);
     return screen.getByTestId("main").innerHTML;
   };
@@ -313,7 +312,7 @@ describe("the page title and storage", () => {
     window.history.pushState({}, "", H(CPU));
     render(<App />);
     await waitFor(() => expect(edText()).toMatch(/ALPHA body/));
-    expect(document.title).toBe("Document - Research workbench");
+    await waitFor(() => expect(document.title).toBe("Document - Research workbench"));
     for (const s of [window.localStorage, window.sessionStorage]) for (let i = 0; i < s.length; i++) expect(String(s.getItem(s.key(i)!))).not.toMatch(/ALPHA|k-a/);
     // the account keys keep the PATH (account-side, never an address): that is allowed; nothing else is stored
     expect(JSON.stringify([...settings])).not.toMatch(/ALPHA/);
@@ -343,7 +342,7 @@ describe("the Ideas screen's document links (rwr-ideas)", () => {
     await pickIdea("ALPHA Plan the CPU upgrade");
     const link = await screen.findByTestId("act-document");
     await waitFor(() => expect(screen.getByTestId("act-document").tagName).toBe("A"));
-    expect(screen.getByTestId("act-document").getAttribute("href")).toBe(H(CPU));
+    await waitFor(() => expect(screen.getByTestId("act-document").getAttribute("href")).toBe(H(CPU)));
     const mem = screen.getAllByTestId("mem").find((m) => m.textContent?.includes("Document"))!;
     await waitFor(() => expect(mem.tagName).toBe("A"));
     expect(mem.getAttribute("href")).toBe(H(CPU));

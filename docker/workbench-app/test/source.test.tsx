@@ -128,8 +128,8 @@ describe("claims in the text", () => {
   it("one claim that reaches the source as both 'states' and 'corroborates' is one claim, with both relations said", async () => {
     await boot(`/library?source=${SRC(1)}`);
     await loaded();
-    expect(screen.getAllByTestId("underline")).toHaveLength(1);
-    expect(screen.getAllByTestId("underline")[0].getAttribute("data-claims")).toBe(CLAIM_TORQUE);
+    await waitFor(() => expect(screen.getAllByTestId("underline")).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByTestId("underline")[0].getAttribute("data-claims")).toBe(CLAIM_TORQUE));
     fireEvent.click(screen.getAllByTestId("underline")[0]);
     expect(T("claim-edge").textContent).toMatch(/states it; this source backs it up/);
     expect(T("underline-note").textContent).toMatch(/^1 underlined where.*, 1 marked/);
@@ -140,9 +140,9 @@ describe("claims in the text", () => {
     fireEvent.click(screen.getAllByTestId("underline")[0]);
     const v = T("claim-view");
     expect(v.getAttribute("data-claim-id")).toBe(CLAIM_TORQUE);
-    expect(within(v).getByTestId("claim-text").textContent).toBe("The flange needs 12 Nm of torque at assembly.");
-    expect(within(v).getByTestId("claim-edge").textContent).toMatch(/states/i);
-    expect(within(v).getByTestId("claim-words").textContent).toBe("The flange needs 12 Nm of torque at assembly.");
+    await waitFor(() => expect(within(v).getByTestId("claim-text").textContent).toBe("The flange needs 12 Nm of torque at assembly."));
+    await waitFor(() => expect(within(v).getByTestId("claim-edge").textContent).toMatch(/states/i));
+    await waitFor(() => expect(within(v).getByTestId("claim-words").textContent).toBe("The flange needs 12 Nm of torque at assembly."));
     fireEvent.click(within(v).getByTestId("claim-close"));
     expect(Q("claim-view")).toBeNull();
   });
@@ -152,8 +152,8 @@ describe("claims in the text", () => {
     fireEvent.click(screen.getAllByTestId("chunk-mark")[0]);
     const v = T("claim-view");
     expect(v.getAttribute("data-claim-id")).toBe(CLAIM_CREEP);
-    expect(within(v).getByTestId("claim-edge").textContent).toMatch(/backs/i);
-    expect(within(v).getByTestId("claim-words").textContent).toMatch(/not found word for word/i);
+    await waitFor(() => expect(within(v).getByTestId("claim-edge").textContent).toMatch(/backs/i));
+    await waitFor(() => expect(within(v).getByTestId("claim-words").textContent).toMatch(/not found word for word/i));
   });
   it("a claim drawn from a private idea report is the owner's only: alice sees it (and can open it), bob sees none and no count of it", async () => {
     await boot(`/library?source=${SRC(1)}`);
@@ -164,7 +164,7 @@ describe("claims in the text", () => {
     await boot(`/library?source=${SRC(1)}`, undefined, "bob");
     await loaded();
     expect(pageText()).not.toContain(PRIVATE_MARKER);
-    expect(screen.getAllByTestId("unplaced-claim").length).toBe(aliceClaims - 1);
+    await waitFor(() => expect(screen.getAllByTestId("unplaced-claim").length).toBe(aliceClaims - 1));
     expect(T("claims-count").textContent).toMatch(/^3 claims/);
   });
 });
@@ -174,7 +174,7 @@ describe("cite exactly the part you mean", () => {
     await boot(`/library?source=${SRC(1)}`, () => lockDoc());
     await loaded();
     const row = screen.getAllByTestId("section").find((s) => s.getAttribute("data-section") === "Gasket")!;
-    expect(within(row).getByTestId("section-quote").textContent).toContain("Seat the gasket dry.");
+    await waitFor(() => expect(within(row).getByTestId("section-quote").textContent).toContain("Seat the gasket dry."));
     fireEvent.click(within(row).getByTestId("cite-section"));
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
     const p = lib.pendingRows()[0];
@@ -221,7 +221,7 @@ describe("cite exactly the part you mean", () => {
     sel.setBaseAndExtent(node, at, node, at + WORDS.length);
     act(() => { document.dispatchEvent(new Event("selectionchange")); });
     const bar = await screen.findByTestId("sel-cite");
-    expect(within(bar).getByTestId("sel-words").textContent).toBe(WORDS);
+    await waitFor(() => expect(within(bar).getByTestId("sel-words").textContent).toBe(WORDS));
     await waitFor(() => expect(within(bar).getByTestId("sel-cite-go")).toBeTruthy());
     fireEvent.click(within(bar).getByTestId("sel-cite-go"));
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
@@ -265,6 +265,8 @@ describe("cite exactly the part you mean", () => {
     fireEvent.click(within(rows[3]).getByTestId("cite-section")); // the SECOND Notes
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(1));
     expect(lib.pendingRows()[0]).toMatchObject({ section: "Notes", quote: "Second notes sentence." });
+    // the button is off while the first cite is being added (`adding`), which clears a commit after the server has the row: wait for it
+    await waitFor(() => expect((within(rows[5]).getByTestId("cite-section") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(rows[5]).getByTestId("cite-section")); // Gasket, after Gasket removal
     await waitFor(() => expect(lib.pendingRows()).toHaveLength(2));
     expect(lib.pendingRows()[1]).toMatchObject({ section: "Gasket", quote: "Seat the gasket dry." });
@@ -284,7 +286,7 @@ describe("cite exactly the part you mean", () => {
     await boot(`/library?source=${SRC(1)}`, () => lockDoc());
     await loaded();
     await waitFor(() => expect(screen.getAllByTestId("section-wait")).toHaveLength(3));
-    expect(screen.getAllByTestId("section-wait")[0].textContent).toMatch(/could not be read/i);
+    await waitFor(() => expect(screen.getAllByTestId("section-wait")[0].textContent).toMatch(/could not be read/i));
     expect(Q("cite-section")).toBeNull();
     failText = false;
     fireEvent.click(within(screen.getAllByTestId("section-wait")[0]).getByRole("button", { name: /try again/i }));
@@ -499,7 +501,7 @@ describe("a different person on the page", () => {
   it("clears what the first one was reading, and a late answer for them is dropped", async () => {
     await boot(`/library?source=${SRC(1)}`);
     await loaded();
-    expect(pageText()).toContain("The flange needs 12 Nm");
+    await waitFor(() => expect(pageText()).toContain("The flange needs 12 Nm"));
     who = "bob";
     act(() => resetState()); // the shell does exactly this when another person is signed in
     act(() => navigate(`/library?source=${SRC_PRIVATE_A}`));

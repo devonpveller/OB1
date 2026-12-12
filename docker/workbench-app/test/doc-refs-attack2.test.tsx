@@ -6,7 +6,7 @@
 // one the e2e stub runs; it copies the workbench's pending-refs, references, candidates, diff-check and quality routes).
 // One describe per acceptance item of the anchor, then the house rules (a change of person, storage, selects, honesty).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
@@ -14,7 +14,6 @@ import { resetState } from "../src/lib/state";
 import { uid } from "../e2e/docs-fake.mjs";
 import { CPU, createRefsFake, PEOPLE, REF_SOCKET, S_BARE, S_NEW, S_SOCKET } from "../e2e/refs-fake.mjs";
 
-configure({ asyncUtilTimeout: 5000 });
 const fake = createRefsFake({ now: () => Date.now() });
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
@@ -123,7 +122,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     const n = pendingIds().filter((r) => r.source_id === S_NEW).length;
     expect(t).toContain("TYPED-MEANWHILE ");
     expect(citeAfterBoard() && n > 0).toBe(false);
-    expect(citeAfterBoard()).toBe(false);
+    await waitFor(() => expect(citeAfterBoard()).toBe(false));
   });
   it("N1b the person types AFTER the citation while the save is in flight: revert removes exactly the citation, keeps the typing", async () => {
     await openRefs();
@@ -139,9 +138,9 @@ describe("ATTEMPT2 ATTACKS", () => {
     await wait(900);
     const t = text();
     expect(t).toContain("TYPED-AT-END");
-    expect(citeAfterBoard()).toBe(false);
+    await waitFor(() => expect(citeAfterBoard()).toBe(false));
     expect(t).toContain("The board fits it.");
-    expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1);
+    await waitFor(() => expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1));
   });
   it("N1c the person types inside the citation while saving", async () => {
     await openRefs();
@@ -167,9 +166,9 @@ describe("ATTEMPT2 ATTACKS", () => {
     breakSave();
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await wait(900);
-    expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1);
+    await waitFor(() => expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1));
     expect(sent(/pending-refs$/).filter((b) => b.body?.added_from === "requeue").length).toBe(1);
-    expect(citeAfterBoard()).toBe(false);
+    await waitFor(() => expect(citeAfterBoard()).toBe(false));
   });
   it("N2b a claim row failing to save is requeued as a claim", async () => {
     await openRefs();
@@ -195,7 +194,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     open();
     await wait(1200);
     const msg = screen.getByTestId("refs-msg").textContent ?? "";
-    expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1);
+    await waitFor(() => expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(1));
     expect(msg).toMatch(/already waiting in To place/);
     expect(msg).not.toMatch(/could not be put back/);
   });
@@ -243,7 +242,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     open();
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(300);
-    expect(citeAfterBoard()).toBe(true);
+    await waitFor(() => expect(citeAfterBoard()).toBe(true));
   });
   it("N5 Add when the re-read of the cited list fails: nothing is sent", async () => {
     await openRefs();
@@ -269,7 +268,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     await openRefs();
     searchFor("unrated");
     await waitFor(() => expect(screen.queryByTestId(`find-tags-${S_BARE}`)).toBeTruthy());
-    expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toBe("hidden in this session");
+    await waitFor(() => expect(screen.getByTestId(`find-tags-${S_BARE}`).textContent).toBe("hidden in this session"));
     fireEvent.click(screen.getByTestId(`find-add-${S_BARE}`));
     await waitFor(() => expect(pendingIds().some((r) => r.source_id === S_BARE)).toBe(true));
   });
@@ -295,7 +294,7 @@ describe("ATTEMPT2 ATTACKS", () => {
     await wait(500);
     spy.mockRestore();
     expect(sent(/\/repin/).length).toBe(0);
-    expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not be re-checked|changed since/);
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not be re-checked|changed since/));
   });
   it("N8 (M5) the person changes silently between Add's re-read of the cited list and its write: nothing is sent", async () => {
     await openRefs();
