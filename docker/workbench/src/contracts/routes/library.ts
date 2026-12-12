@@ -1,12 +1,22 @@
 // The two shared-library reads Home's library cards use (rwr-home round 4). Additive, read-only, shared knowledge only.
 import { createRoute, z } from "../deps.ts";
+import { FX } from "../schemas/fixtures.ts";
 import * as lib from "../repo/library.ts";
 import { limit, queryParam } from "../schemas/common.ts";
-import { LibraryTopics, LX, RecentSources, WaitingClaims } from "../schemas/library.ts";
-import { parseLimit } from "../logic/scope.ts";
+import { Joined, JoinedDays, LibraryTopics, LX, LXJ, RecentSources, WaitingClaims } from "../schemas/library.ts";
+import { BadRequest, parseLimit } from "../logic/scope.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
 const T = ["library (shared knowledge)"];
+const MAX_JOINED_DAYS = 400;
+const MAX_JOINED_IDS = 200;
+const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 'YYYY-MM-DD' that is a real calendar day -> its UTC day start in ms, else null
+const dayOf = (s: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? t : null;
+};
 
 export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
@@ -49,6 +59,41 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   }), async (c) => {
     try {
       return send(c, LibraryTopics, await lib.topics(deps.db, parseLimit(c.req.valid("query").limit, 100, 300)));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rwr-lib-discover-fid: when things joined (the Library time strip; the Discover map's join dates). Shared knowledge, no identity read.
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/library/joined-days`, operationId: "libraryJoinedDays", tags: T,
+    summary: "per UTC day, how many active shared sources and claims joined the library (created_at), from..to inclusive, at most 400 days",
+    request: { query: z.object({ from: queryParam("from", "2026-01-01", "YYYY-MM-DD"), to: queryParam("to", "2026-12-31", "YYYY-MM-DD") }) },
+    responses: { 200: json(JoinedDays, LXJ.days, "per-day counts (shared knowledge: the same for every user; a private claim is left out for everyone)"), ...errors },
+  }), async (c) => {
+    try {
+      const q = c.req.valid("query");
+      const a = dayOf(q.from), b = dayOf(q.to);
+      if (a === null || b === null) throw new BadRequest("from and to must be days as YYYY-MM-DD");
+      if (a > b) throw new BadRequest("from must not be after to");
+      if ((b - a) / 86_400_000 >= MAX_JOINED_DAYS) throw new BadRequest(`at most ${MAX_JOINED_DAYS} days`);
+      return send(c, JoinedDays, await lib.joinedDays(deps.db, q.from, q.to));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  op(app, createRoute({
+    method: "get", path: `${PREFIX}/library/joined`, operationId: "libraryJoined", tags: T,
+    summary: "when each named source or claim joined the library: an active shared one is answered, anything else is simply absent (at most 200 ids)",
+    request: { query: z.object({ ids: queryParam("ids", FX.sourceActive, "comma-separated source or claim ids, at most 200") }) },
+    responses: { 200: json(Joined, LXJ.joined, "join moments (shared knowledge: the same for every user; a missing, hidden, private or malformed id is absent, never explained)"), ...errors },
+  }), async (c) => {
+    try {
+      const raw: string[] = String(c.req.valid("query").ids ?? "").split(",").map((x: string) => x.trim()).filter(Boolean);
+      if (raw.length > MAX_JOINED_IDS) throw new BadRequest(`at most ${MAX_JOINED_IDS} ids`);
+      const ids: string[] = [...new Set(raw.filter((x: string) => UUID_RX.test(x)).map((x: string) => x.toLowerCase()))];
+      return send(c, Joined, await lib.joinedOf(deps.db, ids));
     } catch (e) {
       return fail(c, e);
     }

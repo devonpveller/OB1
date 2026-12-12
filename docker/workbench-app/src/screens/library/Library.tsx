@@ -25,7 +25,7 @@ import {
 import { closeKeys, closeOne, closeSet, keyOf, openIn, pinIn, titles, unpinAll, type CloseScope } from "../../lib/recent";
 import { TimeStrip } from "../../components/timeline/TimeStrip";
 import { useRememberedSpan } from "../../lib/timeline-span";
-import { ITEMS, POINTS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, type FeedView } from "../../lib/timeline-feeds";
+import { ITEMS, POINTS, feedOfInstants, loadingFeed, noFeed, useInsightsFeed, useJoinedFeed, type FeedView } from "../../lib/timeline-feeds";
 import { axisOf, dayOfInstant, inRange, rangeLabel, todayNum, type Range } from "../../lib/timeline";
 import { SourceView, type CiteItem, type Seen } from "../source/SourceView";
 import { openedFromOf } from "../source/source-model";
@@ -51,8 +51,8 @@ const TABS: { id: TabId; path: string; label: string; phase: number; will: strin
   { id: "insights", path: "/library/insights", label: "Insights", phase: 8, will: "What the library has learned across your documents." },
 ];
 
-// What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover and For my document wire
-// to the strip as they land (their join dates are another item's read): until then the strip says it has no dates for them.
+// What each tab's time means (the label at the strip's left) and the first word of its filter chip. Discover is wired (rwr-lib-discover-fid: the
+// library's join dates); For my document wires to the strip as it lands: until then the strip says it has no dates for it.
 const TIME_MEANING: Record<TabId, { meaning: string; verb: string }> = {
   discover: { meaning: "When it joined", verb: "Joined" },
   fordoc: { meaning: "When it joined", verb: "Joined" },
@@ -199,12 +199,15 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
   const [insStatus, setInsStatus] = useState<InsightsStatus>({ asked: null, ranking: false }); // what the tab says: answered the question? a ranking on screen?
   // the strip reads the person's days only AFTER they have answered the first-run question (nothing is read before the answer)
   const insightsFeed = useInsightsFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "insights" && insStatus.asked === true, insNonce);
+  const joinedFeed = useJoinedFeed(stripAxis.first, stripAxis.last, showStrip && subject !== null && tab.id === "discover");
+  const [discoverHidden, setDiscoverHidden] = useState(0); // what Discover's own list hides under the range (it knows what it draws)
   const feed: FeedView = useMemo(() => (
     tab.id === "saved" ? (savedDates ? feedOfInstants(savedDates, ITEMS) : loadingFeed())
       : tab.id === "insights" ? (insStatus.asked === true ? insightsFeed : insStatus.asked === false ? noFeed("Tracking has not been switched on, so there is nothing to draw. Answer the question below.") : loadingFeed(POINTS))
+        : tab.id === "discover" ? joinedFeed
         : noFeed(`${tab.label} does not report when things joined yet, so there is nothing to draw. It will use this strip when it does.`)
-  ), [tab.id, tab.label, savedDates, insightsFeed, insStatus.asked]);
-  const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : 0;
+  ), [tab.id, tab.label, savedDates, insightsFeed, insStatus.asked, joinedFeed]);
+  const hiddenByTime = tab.id === "saved" && range && savedDates ? savedDates.filter((i) => !inRange(dayOfInstant(i), range)).length : tab.id === "discover" && range ? discoverHidden : 0;
 
   const pinnedCount = recent.filter((r) => r.locked).length;
   const unpinnedCount = recent.length - pinnedCount;
@@ -483,7 +486,7 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
         </section>
       )}
       {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} whoAnswered={whoAnswered} onlyMe={route.path === PRIVATE_PATH} range={range} onDates={setSavedDates} />}
-      {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} />}
+      {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} range={range} onHidden={setDiscoverHidden} />}
       {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} onStatus={setInsStatus} />}
       {!openItem && item !== "bad" && tab.id !== "saved" && tab.id !== "insights" && tab.id !== "discover" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>

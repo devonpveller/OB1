@@ -15,6 +15,7 @@ param(
   [string]$Evidence = '',
   [switch]$Mutants,
   [switch]$Base,
+  [string]$MutantsFile = 'library-topics-mutants.json', # rwr-lib-discover-fid: -MutantsFile library-joined-mutants.json runs the joined-days / joined mutants over the same integration file
   [string]$BaseRef = 'HEAD'
 )
 $ErrorActionPreference = 'Continue'
@@ -127,7 +128,7 @@ try {
     Check (($r.rc -eq 0) -and $s.Success -and $s.Groups[3].Value -eq '0') "library integration tests green on the tree: $($s.Value)"
     if ($Mutants) {
       if ($r.rc -ne 0) { Fail 'the tree is not green, so no mutant can be judged' } else {
-        $muts = Get-Content -Raw (Join-Path $ct 'library-topics-mutants.json') | ConvertFrom-Json
+        $muts = Get-Content -Raw (Join-Path $ct $MutantsFile) | ConvertFrom-Json
         foreach ($m in $muts) {
           $md = Join-Path $env:TEMP "rwlt-mut-$rand"; $mdirs += $md
           if (Test-Path $md) { Remove-Item -Recurse -Force $md }
@@ -143,6 +144,7 @@ try {
           $rm = Run-Test $md
           $fn = Failed-Names $rm.out
           Note "$($m.name) => exit $($rm.rc); killed by: $($fn -join ' | ')"
+          if ($rm.rc -ne 0) { $rm.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|took \d+|error: |library_integration_test.ts:\d+' } | Select-Object -First 8 | ForEach-Object { Note "    $_" } } # fix round 1: say WHY a case went red
           Check (($rm.rc -ne 0) -and $fn.Count -gt 0) "mutant killed - $($m.name) ($($fn.Count) case(s) went red)"
           Remove-Item -Recurse -Force $md
         }

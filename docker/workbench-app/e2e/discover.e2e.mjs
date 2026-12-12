@@ -234,6 +234,43 @@ ok(/^Showing (199|200) of 500 sources/.test(await ev(`${T("dv-hood-cap")}?.textC
 await axe("the 500-source topic");
 await view(400); await inner("the 500-source topic"); await view(1440);
 
+
+// ---- 6c. rwr-lib-discover-fid: the two Home filters and the time strip over a neighbourhood (real pointer input)
+const goReady = async (path) => { events.length = 0; await send("Page.navigate", { url: origin + path }); await waitFor(`!!document.querySelector('[data-testid=avatar]') && !!document.querySelector('[data-testid=discover]')`, 20000); await sleep(400); };
+await stub("/__reset", "POST"); await setMode("alice");
+await goReady("/library?added=week&backing=one-source");
+ok(await waitFor(`!!${T("dv-added-count")} && !!${T("dv-backing-count")}`), "?added=week and ?backing=one-source: both filters show their lists");
+ok(/^12 sources and \d+ claims joined in the last 7 days\.$/.test(await ev(`${T("dv-added-count")}.textContent`)), "the added filter counts the sources that joined in the last 7 days");
+ok(/^4 claims are backed by exactly one source/.test(await ev(`${T("dv-backing-count")}.textContent`)), "the one-source filter counts the claims backed by one source");
+ok(!(await ev(`document.body.innerText`)).includes(D.PRIVATE_MARKER), "a private-report claim is in neither list");
+ok(await ev(`(()=>{const f=${T("dv-filters")},m=${T("dv-map")};return !!f && !!m && !!(f.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING)})()`), "R1: the filters sit above the map, not below it");
+ok((await count("select, datalist")) === 0, "R2: no native select or datalist");
+await axe("the two Home filters");
+await view(400); await inner("the two Home filters"); await view(1440);
+await click(T("dv-chip-added-remove")); await sleep(500);
+ok(!(await ev(`!!${T("dv-filters")}`)) || (await ev(`location.search`)) === "", "removing a chip goes to the whole Library, filters gone");
+
+// the time strip: dates for the three sources of one neighbourhood (6, 3 and 0 days ago), a real drag over the first four bars of the week
+await stub("/__reset", "POST"); await setMode("alice");
+await stub(`/__joined/${S(1)}/6`, "POST"); await stub(`/__joined/${S(2)}/3`, "POST"); await stub(`/__joined/${S(3)}/0`, "POST");
+await go("/library");
+ok(await waitFor(`document.querySelector('[data-testid=timeline]')?.getAttribute('data-feed') === 'ready'`), "the strip on Discover draws the days things joined (not 'no dates here')");
+await clickBubble(/Pump room/); await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
+const srcMembers = () => ev(`[...document.querySelectorAll('[data-testid=dv-member][data-cls=source]')].length`);
+const stripBox = await ev(`JSON.stringify((()=>{const e=document.querySelector('[data-testid=tl-bars]').getBoundingClientRect();return {l:e.left,t:e.top,w:e.width,h:e.height}})())`).then(JSON.parse);
+const cdp = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...extra });
+const bx = (k) => stripBox.l + ((k + 0.5) / 7) * stripBox.w, by = stripBox.t + stripBox.h / 2;
+await cdp("mouseMoved", bx(0), by, { buttons: 0 }); await cdp("mousePressed", bx(0), by);
+for (let i = 1; i <= 6; i++) await cdp("mouseMoved", bx(0) + ((bx(3) - bx(0)) * i) / 6, by);
+await cdp("mouseReleased", bx(3), by); await sleep(300);
+ok(await waitFor(`!!${T("tl-hidden")}`), "with a range set, the strip counts what the filter hides");
+ok(/hidden by the time filter/.test(await ev(`${T("tl-hidden")}.textContent`)), "'N hidden by the time filter - show all'");
+ok((await srcMembers()) === 2 && (await count("[data-testid=dv-node][data-cls=source]")) === 2, "nothing outside the range is listed or drawn (2 of the 3 sources)");
+await axe("a neighbourhood under a range");
+await view(400); await inner("a neighbourhood under a range"); await view(1440);
+await click(T("tl-show-all")); await sleep(500);
+ok((await srcMembers()) >= 3, "show all puts them back");
+
 // ---- 7. no noise
 ok(problems().length === 0, "no console error, warning or exception" + (problems().length ? " " + JSON.stringify(problems().slice(0, 3)) : ""));
 console.log(`\n${passes} passed, ${fails} failed`);

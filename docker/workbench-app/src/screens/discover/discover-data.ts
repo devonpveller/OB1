@@ -105,3 +105,35 @@ export async function readClaimsOf(sourceId: string): Promise<ClaimRow[]> {
     throw e;
   }
 }
+
+// ── rwr-lib-discover-fid: when things joined, and the two filters Home links to ──
+// GET contract/library/joined?ids=  (contracts/routes/library.ts + repo/library.ts joinedOf): the join moment (created_at) of each id that is an
+// ACTIVE shared source or claim; any other id is simply absent. At most 200 ids a read, so a longer list goes in batches. An answer that is not
+// the shape asked for is an error, never "nothing joined".
+export const JOINED = { batch: 200 }; // an object so a test can make the batch small (a neighbourhood of 800 pages is four reads)
+export async function readJoined(ids: string[]): Promise<Map<string, string>> {
+  const { data } = await api<any>("GET", `/workbench/contract/library/joined?ids=${ids.map(enc).join(",")}`);
+  if (!data || !Array.isArray(data.items)) throw bad();
+  const out = new Map<string, string>();
+  for (const x of data.items) if (x && typeof x.id === "string" && typeof x.joined_at === "string") out.set(x.id.toLowerCase(), x.joined_at);
+  return out;
+}
+
+// GET contract/library/recent?days=7 : `?added=week` (what Home's "New in the library" card counts). The exact totals and the newest 50.
+export type RecentWeek = { sources: { id: string; title: string }[]; sourcesTotal: number; claimsTotal: number };
+export async function readRecentWeek(): Promise<RecentWeek> {
+  const { data } = await api<any>("GET", "/workbench/contract/library/recent?days=7&limit=50");
+  if (!data || !Array.isArray(data.sources) || !Number.isInteger(data.sources_total) || !Number.isInteger(data.claims_total)) throw bad();
+  return {
+    sources: data.sources.filter((s: any) => s && typeof s.id === "string").map((s: any) => ({ id: s.id as string, title: str(s.title, 300) })),
+    sourcesTotal: data.sources_total as number, claimsTotal: data.claims_total as number,
+  };
+}
+
+// GET contract/library/waiting-claims : `?backing=one-source` (active claims backed by exactly one active source, not contradicted). The exact total and the newest 50.
+export type Waiting = { claims: { id: string; text: string }[]; total: number };
+export async function readWaiting(): Promise<Waiting> {
+  const { data } = await api<any>("GET", "/workbench/contract/library/waiting-claims?limit=50");
+  if (!data || !Array.isArray(data.claims) || !Number.isInteger(data.total)) throw bad();
+  return { claims: data.claims.filter((c: any) => c && typeof c.id === "string").map((c: any) => ({ id: c.id as string, text: str(c.text, 600) })), total: data.total as number };
+}
