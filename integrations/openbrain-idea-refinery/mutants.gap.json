@@ -271,5 +271,58 @@
   "from": "post: (root, m) => privatePost(gapResumeChannel, m, root),",
   "to": "post: (root, m) => mmPost(gapResumeChannel, m, root),",
   "killed_by": "sweep posts through privatePost"
+ },
+ {
+  "id": "M22-f2-any-nonok-cached",
+  "file": "gap.ts",
+  "from": "if (jr.http === 404) { notOurs.add(id); return null; }",
+  "to": "if (!jr.ok) { notOurs.add(id); return null; }",
+  "killed_by": "F2: a 500/503/network error is not cached (throws, next tick reads it)"
+ },
+ {
+  "id": "M23-f2-404-not-cached",
+  "file": "gap.ts",
+  "from": "if (jr.http === 404) { notOurs.add(id); return null; }",
+  "to": "if (jr.http === 404) { return null; }",
+  "killed_by": "F2: a 404 is cached as not ours and not asked again"
+ },
+ {
+  "id": "M24-f2-status-dropped",
+  "file": "gap.ts",
+  "from": "if (!r.ok) { await r.body?.cancel(); return { ok: false, http: r.status }; }",
+  "to": "if (!r.ok) { await r.body?.cancel(); return { ok: false, http: 0 }; }",
+  "killed_by": "F2: the HTTP status is returned (404 vs 5xx)"
+ },
+ {
+  "id": "M25-f2-failed-read-stops-sweep",
+  "file": "gap.ts",
+  "from": "retried next tick: ${(e as Error).message}`); continue; }",
+  "to": "retried next tick: ${(e as Error).message}`); throw e; }",
+  "killed_by": "F2 sweep: a failing read does not stop the rows after it"
+ },
+ {
+  "id": "M26-f2-throw-becomes-null",
+  "file": "gap.ts",
+  "from": "throw new Error(`research derived result ${jr.http}`);",
+  "to": "return null;",
+  "killed_by": "F2: a non-404 failure throws"
+ },
+ {
+  "id": "M27-door-refusal-unmapped",
+  "dir": "../research-service",
+  "file": "index.ts",
+  "from": "if (handbackRefused(e)) {",
+  "to": "if (false) {",
+  "killed_by": "boundary-caller.test.ts: the door maps RW805 before its generic failure",
+  "test": "boundary-caller.test.ts"
+ },
+ {
+  "id": "M28-door-wrong-sqlstate",
+  "dir": "../research-service",
+  "file": "boundary.ts",
+  "from": "export const HANDBACK_REFUSED_CODE = \"RW805\";",
+  "to": "export const HANDBACK_REFUSED_CODE = \"RW806\";",
+  "killed_by": "boundary-caller.test.ts: slot 805's SQLSTATE",
+  "test": "boundary-caller.test.ts"
  }
 ]

@@ -32,7 +32,7 @@ import { resolveContract } from "./contract.ts";
 import { createChat, isModelDownError, ModelDownError, ModelHealth, type ChatOpts } from "./llm.ts";
 import { cancelQueued, DeadlineError, Dispatcher, JobCancelled, jobStatus, markCancelled, parseDeadline, pauseForModelDown, SlotGate, type ClaimedJob } from "./jobs.ts";
 import { type Caller, callerFor, inletRef, MismatchLog, onBehalfOf, parseCallers, parseServiceCallers, promptOwner, requestKindOf, resolveOrigin } from "./origin.ts";
-import { type BoundaryDeps, derivedResultVisible, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
+import { type BoundaryDeps, derivedResultVisible, handbackRefused, insertDerivedJob, openHandback, parseDeliveries, parseDoorBody, recordDelivery, parseProposals, PROPOSER_SYSTEM, proposerUser, publicAddress, sha256Hex } from "./boundary.ts";
 import { canonicalLink } from "./boundary-gate.ts";
 import { approveIdeaQuestion, drainIdeaHandbacks } from "./boundary-ideas.ts";
 import { runCeilings } from "./depth.ts";
@@ -1562,6 +1562,12 @@ Deno.serve({ port: PORT }, async (req) => {
       return Response.json({ refused: (verdict as { refusal: string }).refusal, handback_id: handbackId }, { status: 200 });
     } catch (e) {
       await c.queryObject("ROLLBACK").catch(() => {});
+      // rw-brainstorm-gap-caller (slot 805): another caller's open brainstorm hand-back, or no caller: the job insert above is rolled
+      // back with it, and the answer is one fixed refusal that says nothing about the row (whose it is, where it delivers)
+      if (handbackRefused(e)) {
+        console.error("[boundary] the derived door refused: the hand-back is not this caller's");
+        return Response.json({ refused: "unavailable", handback_id: null }, { status: 200 });
+      }
       // the error's own text may quote a value: log its class only, answer a fixed code
       console.error(`[boundary] the derived door failed (${(e as { fields?: { code?: string } }).fields?.code ?? (e as Error).name})`);
       return Response.json({ error: "boundary_failed" }, { status: 500 });

@@ -157,7 +157,9 @@ export async function resumeGapDeliveries(d: ResumeDeps): Promise<number> {
     const root = String(dv.mm_root ?? "");
     if (!jobId || d.inFlight(jobId)) continue;
     const postable = !!root && String(dv.mm_channel ?? "") === d.channelId;
-    const jr = await d.read(jobId);
+    // a read that THROWS (the service answered 5xx, a network error: gapReader) leaves the row open and the sweep goes on; it is read again next tick
+    let jr: Awaited<ReturnType<ResumeDeps["read"]>>;
+    try { jr = await d.read(jobId); } catch (e) { console.error(`gap resume read failed (${jobId.slice(0, 8)}), retried next tick: ${(e as Error).message}`); continue; }
     if (!jr) continue;
     let ok = false;
     if (!postable) { /* ours but undeliverable here: close it failed, post nothing */ } else try {
@@ -169,4 +171,33 @@ export async function resumeGapDeliveries(d: ResumeDeps): Promise<number> {
     await d.delivered({ job_id: jobId, ok }).then(() => { closed++; }).catch((e) => console.error(`gap resume delivery record failed: ${(e as Error).message}`));
   }
   return closed;
+}
+
+/** rw-brainstorm-gap-caller (brainstorm review v7 F2): one read of the research service's narrow result for a brainstorm-gap job
+ *  (GET /research/derived/result/:id). `ok` is the HTTP verdict; `http` the status it answered, kept so the caller can tell
+ *  "this key may not read it" (404) from "the service could not answer" (anything else). */
+export interface DerivedAnswer { ok: boolean; http: number; status?: string; result?: JobResult; error?: string }
+export async function fetchDerivedResult(f: typeof fetch, base: string, key: string, jobId: string): Promise<DerivedAnswer> {
+  const r = await f(`${base}/research/derived/result/${jobId}`, { headers: { "x-brain-key": key } });
+  if (!r.ok) { await r.body?.cancel(); return { ok: false, http: r.status }; }
+  const j = await r.json();
+  return { ok: true, http: r.status, status: j.status, result: j.result ?? undefined, error: j.error };
+}
+
+/** The resume sweep's read. ONLY a 404 means "not ours" (another key's row; slot 780 answers every non-owner the missing-id 404), and
+ *  only that is remembered in `notOurs`. Any other non-ok answer (a 500 or 503 while the research service restarts) and a network
+ *  error THROW, so the row is read again on the next tick - a finished job of ours is never given up on after one bad answer.
+ *  A 2xx answer that is not finished yet is simply not read this tick. */
+export function gapReader(fetchResult: (jobId: string) => Promise<DerivedAnswer>, notOurs: Set<string>): ResumeDeps["read"] {
+  return async (id) => {
+    if (notOurs.has(id)) return null;
+    const jr = await fetchResult(id);
+    if (jr.ok) {
+      if (jr.status === "done") return { ok: true, result: jr.result ?? {} };
+      if (jr.status === "error" || jr.status === "cancelled") return { ok: false, error: jr.error || jr.status };
+      return null;
+    }
+    if (jr.http === 404) { notOurs.add(id); return null; }
+    throw new Error(`research derived result ${jr.http}`);
+  };
 }
