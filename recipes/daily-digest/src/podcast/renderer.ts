@@ -58,16 +58,20 @@ export interface RenderOptions {
   cache: SegmentCache;
   concurrency: number;
   pauseMs?: number;
+  /** rwr-pod-progress-api: called as each turn is voiced (done so far, of how many); never changes the render */
+  onTurn?: (done: number, total: number) => void;
 }
 
 export async function renderTranscript(t: RoomTranscript, team: Team, o: RenderOptions): Promise<RenderedAudio> {
   if (!t.turns.length) throw new Error(`"${t.title}" has no turns`);
   const sem = new Semaphore(o.concurrency);
   const before = { ...o.cache.stats };
+  let done = 0;
   const voiced = await Promise.all(t.turns.map((turn, index) =>
     sem.run(async () => {
       const p = presenterOf(team, turn.presenterId);
       const r = await o.cache.get({ route: p.voice.route, voice: p.voice.voice, speed: p.voice.speed, text: turn.text });
+      try { o.onTurn?.(++done, t.turns.length); } catch { /* a progress hook never costs a turn */ }
       return { index, p, ...r };
     })
   ));

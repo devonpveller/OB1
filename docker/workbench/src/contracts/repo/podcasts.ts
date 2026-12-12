@@ -10,6 +10,7 @@ import {
   type DisclosureItem, disclosureHash, disclosureText, type FromRef, isCloudTaggable, item, itemsOf, kindEntry, parseFrom,
 } from "../logic/episode_inputs.ts";
 import { type ResolveDeps, resolveFrom } from "./episode_inputs.ts";
+import { kindLine, type Medians, NO_STAGE, STAGES, stageView } from "../logic/pod_progress.ts";
 
 export async function presenters(db: Db, sub: string) {
   const rows = await db.query<Record<string, unknown>>(
@@ -52,12 +53,72 @@ export async function podcasts(db: Db, sub: string, limit: number) {
 const REQUEST_COLS = `r.id, r.team_id, r.title, r.state, r.episode_id::text AS episode_id, r.error,
   COALESCE(jsonb_array_length(r.input->'transcript'->'turns'), 0) AS turns, r.created_at, r.updated_at`;
 
-export async function requests(db: Db, sub: string, limit: number) {
+// rwr-pod-progress-api: what a request in progress says about itself (its stage, how far, when it will be ready, what it is for).
+// Every row of the caller's own list, the row a new request returns and the row a retry returns carry the same six fields; a row not
+// in progress (done, failed) has them null. Nothing here reads another subject's row: every query is filtered by the caller's sub.
+type Row = Record<string, unknown>;
+const NO_PROGRESS = { ...NO_STAGE, kind_line: null as string | null };
+
+async function medianDurations(db: Db, sub: string): Promise<Medians> {
+  // the caller's OWN done renders, newest 20 per stage; a stage with fewer than MIN_SAMPLES gives no estimate (logic/pod_progress.ts)
+  const rows = await db.query<{ key: string; n: number; median_ms: number }>(
+    `SELECT k.key, count(*)::int AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY r.ms)::float8 AS median_ms
+       FROM unnest($2::text[]) AS k(key)
+       JOIN LATERAL (SELECT (q.stage_durations ->> k.key)::numeric AS ms FROM public.podcast_render_requests q
+                      WHERE q.requester_sub = $1 AND q.state = 'done' AND jsonb_typeof(q.stage_durations -> k.key) = 'number'
+                      ORDER BY q.updated_at DESC LIMIT 20) r ON true
+      GROUP BY k.key`, [sub, STAGES.map((s) => s.key)],
+  );
+  const out: Medians = {};
+  for (const r of rows) out[r.key as keyof Medians] = { n: Number(r.n), median_ms: Number(r.median_ms) };
+  return out;
+}
+
+export async function withProgress(
+  db: Db, sub: string, rows: Row[], who?: Identity, deps?: Omit<ResolveDeps, "db">, nowMs = Date.now(),
+): Promise<Row[]> {
+  const live = rows.filter((r) => r.state === "queued" || r.state === "rendering");
+  const base: Row[] = rows.map((r) => ({ ...r, ...NO_PROGRESS }));
+  if (!live.length) return base;
+  let extra: Row[] = [];
+  let medians: Medians = {};
+  try { // a database without slot 809 (or a failed read) leaves the rows as they were: no stage, never an error
+    extra = await db.query<Row>(
+      `SELECT id::text AS id, state, stage, stage_progress, stage_started_at,
+              input -> 'source' ->> 'kind' AS src_kind, input -> 'source' ->> 'id' AS src_id, input -> 'radio' ->> 'name' AS radio_name,
+              (input ? 'source') AS has_source
+         FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`, [sub, live.map((r) => String(r.id))],
+    );
+    if (live.some((r) => r.state === "rendering")) medians = await medianDurations(db, sub);
+  } catch {
+    return base;
+  }
+  const byId = new Map(extra.map((e) => [String(e.id), e]));
+  const out: Row[] = [];
+  for (const r of base) {
+    const e = byId.get(String(r.id));
+    if (!e) {
+      out.push(r);
+      continue;
+    }
+    // the thing the episode is for, found NOW as the caller's own (the owner-checked resolver); null when it is not theirs, is gone or
+    // cannot be opened: then the line is neutral. The title recorded on the request is never read for this.
+    let title: string | null = null;
+    if (who && e.has_source && typeof e.src_kind === "string" && typeof e.src_id === "string") {
+      title = (await resolveFrom({ db, ...deps }, who, { kind: e.src_kind, id: e.src_id }).catch(() => null))?.title ?? null;
+    }
+    const input = { source: e.has_source ? {} : undefined, radio: typeof e.radio_name === "string" ? { name: e.radio_name } : undefined };
+    out.push({ ...r, ...stageView(e, medians, nowMs), kind_line: kindLine(input, title) });
+  }
+  return out;
+}
+
+export async function requests(db: Db, sub: string, limit: number, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
   const rows = await db.query<Record<string, unknown>>(
     `SELECT ${REQUEST_COLS} FROM public.podcast_render_requests r WHERE r.requester_sub = $1 ORDER BY r.created_at DESC LIMIT $2`,
     [sub, limit],
   );
-  return { requests: rows };
+  return { requests: await withProgress(db, sub, rows, who, deps) };
 }
 
 export interface RequestIn {
@@ -93,7 +154,7 @@ export async function createRequest(db: Db, who: { sub: string; actor: string },
     if (stray) throw new NotFound("a turn names a presenter who is not in the team");
     input = { transcript };
   }
-  return await db.tx(async (t) => {
+  const made = await db.tx(async (t) => {
     const rows = await t.query<Record<string, unknown>>(
       `INSERT INTO public.podcast_render_requests AS r (requester_sub, actor_sub, team_id, title, input)
        VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING ${REQUEST_COLS}`,
@@ -109,6 +170,7 @@ export async function createRequest(db: Db, who: { sub: string; actor: string },
     }
     return rows[0];
   });
+  return (await withProgress(db, who.sub, [made], who as Identity, deps))[0];
 }
 
 // -- the share step (operator decision 2026-11-22) -----------------------------------------------------------------
@@ -273,14 +335,22 @@ export async function episodeAudio(db: Db, sub: string, id: string, shared: bool
 // requester can see that state in their own list anyway).
 export const NO_SUCH_REQUEST = "no such request";
 
-export async function retryRequest(db: Db, sub: string, id: string) {
+export async function retryRequest(db: Db, sub: string, id: string, who?: Identity, deps?: Omit<ResolveDeps, "db">) {
   const moved = await db.query<Record<string, unknown>>(
     `UPDATE public.podcast_render_requests AS r SET state = 'queued', error = NULL, updated_at = now()
       WHERE r.id = $1::uuid AND r.requester_sub = $2 AND r.state = 'failed'
       RETURNING ${REQUEST_COLS}`,
     [id, sub],
   );
-  if (moved.length) return moved[0];
+  if (moved.length) {
+    // rwr-pod-progress-api: a retried request starts again, so its old stage and times go (a separate statement: a database
+    // without slot 809 has no such columns, and the retry itself must not depend on them)
+    await db.query(
+      `UPDATE public.podcast_render_requests SET stage = NULL, stage_progress = NULL, stage_started_at = NULL, stage_durations = '{}'::jsonb
+        WHERE id = $1::uuid AND requester_sub = $2`, [id, sub],
+    ).catch(() => {});
+    return (await withProgress(db, sub, [moved[0]], who, deps))[0];
+  }
   const mine = await db.query<{ state: string }>(
     `SELECT r.state FROM public.podcast_render_requests r WHERE r.id = $1::uuid AND r.requester_sub = $2`, [id, sub],
   );

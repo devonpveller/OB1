@@ -9,6 +9,7 @@ import { encodePcm, type Ffmpeg, NATIVE_FORMAT } from "./ffmpeg.ts";
 import { lastEpisodeNotes, type RoomTranscript, type Team } from "./presenters.ts";
 import type { NotesKind, PresenterStore } from "./presenter-store.ts";
 import { type RenderedAudio, renderTranscript } from "./renderer.ts";
+import type { StageReport } from "./stage-report.ts";
 import type { SegmentCache } from "./segment-cache.ts";
 
 export interface VoiceDeps {
@@ -20,6 +21,8 @@ export interface VoiceDeps {
   log?: (m: string) => void;
   /** the encoder (a test passes a stand-in: no ffmpeg needed to drive the whole voicing step); default encodePcm */
   encode?: typeof encodePcm;
+  /** rwr-pod-progress-api: told when voicing and mixing begin and how far voicing is; absent = nothing reported (the digest, the lab replays) */
+  report?: StageReport;
 }
 
 export interface VoiceRequest {
@@ -83,7 +86,9 @@ export async function voiceAndArchive(t: RoomTranscript, team: Team, req: VoiceR
   // round 2 (tester D3): a destination that is not usable refuses the render up front (no synthesis, no
   // file, no row); it is read again at the write itself, so a change in between is honoured too.
   await d.archive.destination();
-  const rendered = await renderTranscript(t, team, { cache: d.cache, concurrency: d.concurrency });
+  d.report?.enter("voices");
+  const rendered = await renderTranscript(t, team, { cache: d.cache, concurrency: d.concurrency, onTurn: d.report ? (n, total) => d.report!.progress(n / total) : undefined });
+  d.report?.enter("mixing");
   log(`[podcast-audio] ${req.private ? "(private episode)" : `"${t.title}"`}: ${rendered.stats.turns} turns, ${rendered.stats.hits} cached, ${rendered.stats.misses} synthesised, ` +
     `${rendered.stats.coalesced} coalesced, peak ${rendered.stats.peakConcurrency} at once, ${rendered.seconds.toFixed(1)} s`);
   const tmp = await Deno.makeTempDir({ prefix: "podcast-render-" });

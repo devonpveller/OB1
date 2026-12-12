@@ -1,0 +1,52 @@
+[
+ {
+  "name": "M1",
+  "what": "the owner filter is gone from the requests list (another user's rows would be listed, with their stages and kind lines)",
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "FROM public.podcast_render_requests r WHERE r.requester_sub = $1 ORDER BY r.created_at DESC LIMIT $2`,", "replace": "FROM public.podcast_render_requests r WHERE $1::text IS NOT NULL ORDER BY r.created_at DESC LIMIT $2`," }]
+ },
+ {
+  "name": "M2",
+  "what": "the progress read of in-progress rows is not filtered to the caller (a foreign row's stage, input kind and id would be read)",
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`", "replace": "FROM public.podcast_render_requests WHERE $1::text IS NOT NULL AND id = ANY($2::uuid[])`" }]
+ },
+ {
+  "name": "M3",
+  "what": "the estimate's basis is not the caller's own renders (everyone's past stage times would feed it)",
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "WHERE q.requester_sub = $1 AND q.state = 'done'", "replace": "WHERE $1::text IS NOT NULL AND q.state = 'done'" }]
+ },
+ {
+  "name": "M4",
+  "what": "the kind line names a thing the caller can no longer open (it falls back to the title recorded on the request row)",
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": ".catch(() => null))?.title ?? null;", "replace": ".catch(() => null))?.title ?? String(r.title ?? \"\");" }]
+ },
+ {
+  "name": "M5",
+  "what": "the kind line is read from the request's recorded title even when the resolver finds the thing (no owner-checked lookup at all)",
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "title = (await resolveFrom({ db, ...deps }, who, { kind: e.src_kind, id: e.src_id }).catch(() => null))?.title ?? null;", "replace": "title = String(r.title ?? \"\");" }]
+ },
+ {
+  "name": "M6",
+  "what": "a stage the app does not know is passed through as the service wrote it",
+  "edits": [{ "file": "contracts/logic/pod_progress.ts", "find": "{ ...NO_STAGE, stage: GENERIC_STAGE }", "replace": "{ ...NO_STAGE, stage: String(row.stage) }" }]
+ },
+ {
+  "name": "M7",
+  "what": "a queued request (or any not rendering) reports its stage instead of none",
+  "edits": [{ "file": "contracts/logic/pod_progress.ts", "find": "if (row.state !== \"rendering\") return NO_STAGE;", "replace": "if (row.state === \"done\") return NO_STAGE;" }]
+ },
+ {
+  "name": "M8",
+  "what": "'ready in about N min' reads 0 when the stage is past its median, instead of nothing",
+  "edits": [{ "file": "contracts/logic/pod_progress.ts", "find": "if (!(left > 0)) return null; // already past", "replace": "if (!(left > 0)) return 0; // already past" }]
+ },
+ {
+  "name": "M9",
+  "what": "an estimate from fewer than three past renders (no basis) is shown",
+  "edits": [{ "file": "contracts/logic/pod_progress.ts", "find": "if (!m || m.n < MIN_SAMPLES || !(m.median_ms > 0)) return null;", "replace": "if (!m || !(m.median_ms > 0)) return null;" }]
+ },
+ {
+  "name": "M10",
+  "what": "progress is the fraction of the current stage only (it falls back to 0 at each new stage)",
+  "edits": [{ "file": "contracts/logic/pod_progress.ts", "find": "const progress = Math.round(((known.step - 1 + within) / STAGE_COUNT) * 1000) / 1000;", "replace": "const progress = Math.round(within * 1000) / 1000;" }]
+ }
+]

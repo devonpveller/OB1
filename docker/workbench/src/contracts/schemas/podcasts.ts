@@ -70,6 +70,13 @@ export const RenderRequest = z.object({
   episode_id: z.string().nullable(),
   error: z.string().nullable(),
   turns: z.number().int(),
+  // rwr-pod-progress-api: which step an episode in progress is on; all null when it is not rendering (a queued request has no stage, not stage 0)
+  stage: z.string().nullable().openapi({ description: "'Writing the script - step 1 of 3' | 'Recording voices - step 2 of 3' | 'Mixing the audio - step 3 of 3'; a stage the app does not know reads 'Working on it' (never the service's own text); null while queued or not rendering" }),
+  stage_step: z.number().int().min(1).max(3).nullable().openapi({ description: "1-3; null with no known stage" }),
+  stage_of: z.number().int().nullable().openapi({ description: "3 when stage_step is set" }),
+  progress: z.number().min(0).max(1).nullable().openapi({ description: "0-1 across the three stages; never goes backwards while rendering; null with no known stage" }),
+  ready_in_min: z.number().int().min(1).nullable().openapi({ description: "about how many minutes until the episode is ready: the caller's own median of past stage times; null (never 0) when there is no basis for one" }),
+  kind_line: z.string().nullable().openapi({ description: "what the episode is for: \"New episode for '<title>'\" (the caller's own document, run, report, idea or topic, found now; 'New episode' when it cannot be opened) or \"Radio '<name>', this week's episode\"; null when the request is not in progress" }),
   created_at: Iso,
   updated_at: Iso,
 }).openapi("PodcastRenderRequest");
