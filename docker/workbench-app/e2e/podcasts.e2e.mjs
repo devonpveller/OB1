@@ -106,7 +106,8 @@ ok((await ev(`document.querySelector('[data-testid=live-empty]')?.textContent`))
 ok(JSON.stringify((await read("[data-testid=making-row] .pc-title")).sort()) === JSON.stringify(["ALPHA recording", "ALPHA waiting"]) && JSON.stringify((await read("[data-testid=failed-row] .pc-title")).sort()) === JSON.stringify(["ALPHA broke", "ALPHA gone broke", "ALPHA sections broke", "ALPHA team broke"]), "In progress and Failed hold alice's own requests");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
-ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
+const TAB_PUT = /^\/workbench\/settings\/ui\.podcasts_tab$/;
+ok(rq1.every((r) => r.url.startsWith(origin + "/") && (r.method === "GET" || (r.method === "PUT" && TAB_PUT.test(new URL(r.url).pathname)))), `opening the screen and choosing tabs made only same-origin GET reads and the tab write (${rq1.length})`);
 ok(!(await ev(`!!document.querySelector('select, datalist')`)), "there is no select or datalist on the screen");
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Podcasts`); }
 await scheme("light");
@@ -284,7 +285,7 @@ ok(ep && ep.shared === false && ep.owner_sub === "u-alice", "the episode the ren
 ok((await ev(`document.querySelector('[data-testid=episode][data-id="${ep?.id}"]')?.textContent`)).includes("private to you"), "and the screen says it is private to her");
 ok(!(await ev(`[...document.querySelectorAll('button, a, input')].some(b=>b.getAttribute('role')!=='tab' && /share/i.test(b.textContent||''))`)), "no control on the screen offers to share it");
 const wl = (await stub("/__log")).filter((x) => x.method !== "GET");
-ok(wl.every((x) => /podcasts\/requests(\/[^/]+\/retry)?$/.test(x.url)), `the only writes were render requests and the retry: ${JSON.stringify([...new Set(wl.map((x) => x.method + " " + x.url.replace(/[0-9a-f-]{36}/g, "<id>")))])}`);
+ok(wl.every((x) => /podcasts\/requests(\/[^/]+\/retry)?$/.test(x.url) || (x.method === "PUT" && /^\/workbench\/settings\/ui\.podcasts_tab$/.test(x.url))), `the only writes were render requests, the retry and the tab: ${JSON.stringify([...new Set(wl.map((x) => x.method + " " + x.url.replace(/[0-9a-f-]{36}/g, "<id>")))])}`);
 
 // ---- 5. phone width: nothing overflows inside main, with the dialog and the player open and a 200-character title
 await viewport(400, 800);

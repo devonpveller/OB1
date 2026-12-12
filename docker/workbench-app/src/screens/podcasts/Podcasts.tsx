@@ -190,8 +190,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
             </section>
           </div>
 
-          <section className="card pc-timeline" aria-labelledby="pc-eps-h" data-testid="episodes">
-            <h2 id="pc-eps-h" className="sr-only">Timeline</h2>
+          <section className="card pc-timeline" aria-label="Timeline" data-testid="episodes">
             <div id="pc-panel" role="tabpanel" aria-labelledby={"tab-" + tab}>
               {listLoading && <p className="meta" role="status">Loading...</p>}
               {listFailed === "eps" && <p className="meta" data-testid="eps-failed">Could not load the episodes. <button type="button" onClick={reloadEps}>Try again</button></p>}
@@ -285,7 +284,7 @@ function EpisodeRow({ e, pins, on, onPlay }: { e: Episode; pins: number; on: boo
         {e.mine && !e.shared ? "private to you" : "shared with everyone"}
         {len ? ` · ${len}` : ""}{when(e.createdAt) ? ` · ${when(e.createdAt)}` : ""}
       </span>
-      {pins > 0 && <span className="pill pc-pins" data-testid="pin-count" title={`${pins} pinned`}><PinIcon />{pins}<span className="sr-only"> pinned</span></span>}
+      {pins > 0 && <span className="pill pc-pins" data-testid="pin-count" role="img" aria-label={`${pins} pinned`} title={`${pins} pinned`}><PinIcon />{pins}</span>}
       <button type="button" className="btn sm" data-testid="play" aria-pressed={on} onClick={onPlay}>{on ? "Playing" : "Play"}</button>
     </li>
   );
