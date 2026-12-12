@@ -144,6 +144,7 @@ try {
           $rm = Run-Test $md
           $fn = Failed-Names $rm.out
           Note "$($m.name) => exit $($rm.rc); killed by: $($fn -join ' | ')"
+          if ($rm.rc -ne 0) { $rm.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|took \d+|error: |library_integration_test.ts:\d+' } | Select-Object -First 8 | ForEach-Object { Note "    $_" } } # fix round 1: say WHY a case went red
           Check (($rm.rc -ne 0) -and $fn.Count -gt 0) "mutant killed - $($m.name) ($($fn.Count) case(s) went red)"
           Remove-Item -Recurse -Force $md
         }

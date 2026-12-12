@@ -302,6 +302,9 @@ t("topics: a live-like volume - the total is exact past the page, the page is th
       [MARK, `content/source/${s}`],
     );
     await leafPage(s);
+    // fix round 1: the 5,000 rows were just bulk-inserted; until autovacuum has analysed them the planner works from stale statistics and the server's own
+    // statement timeout can cancel the read (seen from the second mutant run on: 'canceling statement due to statement timeout'). Analyse them here.
+    await sql(`ANALYZE public.wiki_pages`).catch(() => { /* not the table owner: the planner statistics stay as autovacuum leaves them */ });
     const t0 = performance.now();
     const r = await get("/topics?limit=5");
     const took = performance.now() - t0;
@@ -309,7 +312,9 @@ t("topics: a live-like volume - the total is exact past the page, the page is th
     assertEquals(r.json.total, base.json.total + 5000);
     const big = await get("/topics?limit=9999");
     assertEquals(big.json.topics.length, 300);
-    assert(took < 8000, `took ${took} ms`);
+    // the point is "seconds, not minutes" (an N-squared walk over 5,000 topics would take minutes): 30 s measures the query, not a loaded host
+    // (8 s went red whenever other builds ran beside the lab; fix round 1, rwr-lib-discover-fid)
+    assert(took < 30000, `took ${took} ms`);
   } finally {
     await cleanupPages();
   }
@@ -434,5 +439,75 @@ t("joined: the join moment of an active shared source or claim; EVERY other id i
   } finally {
     for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]);
     await cleanupJoined();
+  }
+});
+
+// ---- rwr-lib-discover-fid fix round 1: the privacy filter of the joined reads, seen by the database (the tester's X1 and X6) ----
+// Under slot 570 a private-report claim is filed in inlet_private_claims and is in no shared read at all, so the 570-shaped case above cannot tell
+// a read that kept claimNotPrivate from one that dropped it. THE PRE-570 SHAPE it exists for is a PRIVATE-ONLY claim that IS in public.claims: the
+// marker row (research_private_report_claims) with the claim's synthesis_id NULL. The app role can build one by inserting the marker FIRST and the
+// claim row second (the link guard of init-private-report-claims.sql only refuses a marker for a claim that ALREADY exists).
+async function privateOnlyInClaims(text: string, at: string, owner: string, edgeTo?: string) {
+  const rep = crypto.randomUUID(), id = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, title, content) VALUES ($1, $2, $3, $4, 'private body')`, [rep, `${MARK}-key-${rep}`, owner, `${MARK} private report`]);
+  await sql(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1, $2)`, [rep, id]);
+  await sql(`INSERT INTO public.claims (id, text, created_at) VALUES ($1, $2, $3::timestamptz)`, [id, `${MARK} ${text}`, at]);
+  if (edgeTo) await sql(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1, $2, 'states')`, [id, edgeTo]);
+  const chk = await sql<{ n: number | bigint }>(
+    `SELECT count(*) AS n FROM public.claims c WHERE c.id = $1 AND c.synthesis_id IS NULL AND EXISTS (SELECT 1 FROM public.research_private_report_claims pc WHERE pc.claim_id = c.id)`, [id]);
+  assertEquals(Number(chk[0].n), 1, "fixture: the private-only claim is in public.claims with its marker");
+  return id;
+}
+async function cleanupPrivateOnly() {
+  await sql(`DELETE FROM public.research_private_report_claims WHERE report_id IN (SELECT id FROM public.research_private_reports WHERE research_key LIKE $1)`, [`${MARK}%`]);
+  await cleanupJoined();
+}
+const CALLERS = ["user-a", "user-b", "user-c", "admin"];
+async function rawGet(path: string, as: string) {
+  const r = await front!.request("/workbench/contract/library" + path, { headers: { "X-Test-Sub": as } });
+  return { status: r.status, body: await r.text() };
+}
+
+t("joined (X1): a PRIVATE-ONLY claim that is in public.claims is counted by nobody and dated for nobody, its owner included; its upper-case id is absent; a MIXED claim is shared", async () => {
+  try {
+    const D = "2033-05-05";
+    const s = await sourceAt("x1 src", `${D}T08:00:00Z`);
+    const shared = await claimAt("x1 shared", `${D}T09:00:00Z`, [[s, "states"]]);
+    const priv = await privateOnlyInClaims("PRIVATE-B x1 only", `${D}T10:00:00Z`, "user-b", s);
+    const syn = await sourceAt("x1 synthesis", `${D}T07:00:00Z`);
+    const mixed = await privateOnlyInClaims("x1 mixed", `${D}T11:00:00Z`, "user-b", s); // marked AND filed by a shared synthesis: shared knowledge (the 570 rule)
+    await sql(`UPDATE public.claims SET synthesis_id = $2 WHERE id = $1`, [mixed, syn]);
+    for (const who of CALLERS) {
+      const d = await rawGet(`/joined-days?from=${D}&to=${D}`, who);
+      assertEquals(d.status, 200, who);
+      assertEquals(JSON.parse(d.body).days, [{ day: D, sources: 2, claims: 2 }], `joined-days for ${who}: the shared and the mixed claim only`);
+      assertEquals((await rawGet(`/joined?ids=${priv}`, who)).body, `{"items":[]}`, `joined: the private-only claim is absent for ${who}`);
+      assertEquals((await rawGet(`/joined?ids=${priv.toUpperCase()}`, who)).body, `{"items":[]}`, `joined: its upper-case form is absent for ${who}`);
+      const both = JSON.parse((await rawGet(`/joined?ids=${shared},${priv},${mixed}`, who)).body);
+      assertEquals((both.items as { id: string }[]).map((x) => x.id).sort(), [shared, mixed].sort(), who);
+      assert(!d.body.includes("PRIVATE-B"), who);
+    }
+  } finally {
+    await cleanupPrivateOnly();
+  }
+});
+
+t("joined-days (X6): one shared claim plus the private-only claims of two people on one day: the same bytes for every caller, schema-valid, claims = 1", async () => {
+  try {
+    const D = "2037-03-03";
+    const s = await sourceAt("x6 src", `${D}T01:00:00Z`);
+    await claimAt("x6 shared", `${D}T02:00:00Z`, [[s, "states"]]);
+    await privateOnlyInClaims("PRIVATE-A x6", `${D}T03:00:00Z`, "user-a", s);
+    await privateOnlyInClaims("PRIVATE-B x6", `${D}T04:00:00Z`, "user-b", s);
+    const bodies = new Set<string>();
+    for (const who of CALLERS) {
+      const r = await rawGet(`/joined-days?from=${D}&to=${D}`, who);
+      assert(JoinedDays.safeParse(JSON.parse(r.body)).success, who);
+      bodies.add(r.body);
+    }
+    assertEquals(bodies.size, 1);
+    assertEquals(JSON.parse([...bodies][0]).days, [{ day: D, sources: 1, claims: 1 }]);
+  } finally {
+    await cleanupPrivateOnly();
   }
 });
