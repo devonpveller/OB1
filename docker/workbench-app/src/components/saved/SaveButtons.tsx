@@ -81,7 +81,9 @@ function Buttons({ item, subject }: SaveButtonsProps & { subject: string }) {
         const epoch = stateEpoch();
         toast({ message: "Taken off Saved.", undoLabel: "Undo", onUndo: () => {
           if (epoch !== stateEpoch()) return; // another person is on the page: nothing goes out under them
-          void saveItem(item, how).then((o) => {
+          // and the server's own answer must still be this person's (a change of person with no state reset)
+          void isSamePerson(subject).then((same) => (same && epoch === stateEpoch() ? saveItem(item, how) : null)).then((o) => {
+            if (!o) return;
             if (epoch !== stateEpoch()) return;
             if (o.kind === "saved") { if (live.current) setSaved((cur) => (cur ? { ...cur, [how]: o.id } : cur)); }
             else if (live.current) setProblem("It could not be put back just now. Save it again.");

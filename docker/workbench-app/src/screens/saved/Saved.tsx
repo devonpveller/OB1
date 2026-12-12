@@ -9,6 +9,7 @@ import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { ApiError } from "../../lib/api";
 import { PrivateTab } from "../library/PrivateTab";
+import { isSamePerson } from "../document-editor/editor-data";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { titles } from "../../lib/recent";
 import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
@@ -76,11 +77,13 @@ function SavedFor({ subject, whoAnswered, onlyMe, range, onDates }: { subject: s
   // Take off Saved: removes at once (the item itself is not changed) and a toast offers Undo; no confirmation is asked. Undo saves the
   // same item again, the same way (a new save: it is dated now), and marks it read again when it had been read.
   const putBack = async (e: SavedEntry) => {
-    if (epoch.current !== stateEpoch()) return; // another person is on the page: nothing goes out under them
+    // the person who took it off is the only one it is put back for: checked against the server's own answer before the save, and again
+    // before the follow-up write, so a person who changed in between (with or without a state reset) gets nothing written
+    if (epoch.current !== stateEpoch() || !subject || !(await isSamePerson(subject))) return;
     const o = await saveItem(e.item, e.kind);
     if (epoch.current !== stateEpoch()) return;
     if (o.kind === "saved") {
-      if (e.kind === "reading" && e.read) await markRead(o.id, true);
+      if (e.kind === "reading" && e.read) { if (!(await isSamePerson(subject))) return; await markRead(o.id, true); }
     } else {
       const why = "It could not be put back" + (o.kind === "gone" ? ": it is not available to save any more." : o.kind === "full" ? ": your Saved list is full." : " just now. Save it again from the item.");
       if (live.current) setNote(why); else toast({ message: why });
@@ -90,6 +93,7 @@ function SavedFor({ subject, whoAnswered, onlyMe, range, onDates }: { subject: s
   const takeOff = async (e: SavedEntry) => {
     if (busy) return;
     setBusy(e.id); setNote(null);
+    if (!subject || !(await isSamePerson(subject))) { if (mine()) { setBusy(null); setNote("The person signed in changed, so nothing was sent."); } return; }
     const r = await unsaveItem(e.id);
     if (!mine()) return;
     setBusy(null);

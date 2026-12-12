@@ -5,7 +5,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, configure } from "@testing-library/react";
 import { Saved } from "../src/screens/saved/Saved";
 import { SaveButtons } from "../src/components/saved/SaveButtons";
-import { ToastProvider } from "../src/shell/Toast";
+import { ToastProvider, useToast, setToastSubject } from "../src/shell/Toast";
+import { act } from "@testing-library/react";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { PEOPLE } from "../e2e/docs-fake.mjs";
@@ -17,6 +18,7 @@ let who: Person = "alice";
 const fake = createSavedFake();
 let seen: { method: string; url: string; body: any; who: Person }[] = [];
 let down: number | null = null;
+let afterPost: (() => void) | null = null; // runs once right after the next POST is answered (the person changes while a write is in flight)
 
 function wire() {
   seen = [];
@@ -30,6 +32,7 @@ function wire() {
     if (down !== null && method === "GET" && url.includes("/saved")) return j(down, { error: "database says: relation saved_items does not exist" });
     if (url.startsWith("/workbench/contract/private/")) return j(200, { items: [], next: null });
     const r = fake.handle(me, method, url, body);
+    if (method === "POST" && afterPost) { const f = afterPost; afterPost = null; f(); }
     return r ? j(r.status, r.body) : j(404, { error: "no fake" });
   });
 }
@@ -40,7 +43,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-test
 const ready = () => waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
 const rowFor = (id: string) => rows().find((r) => r.getAttribute("data-saved-id") === id)!;
 
-beforeEach(() => { who = "alice"; fake.reset(); clearRequestLog(); resetState(); down = null; wire(); try { localStorage.clear(); sessionStorage.clear(); } catch { /* no storage */ } });
+beforeEach(() => { who = "alice"; afterPost = null; setToastSubject(null); fake.reset(); clearRequestLog(); resetState(); down = null; wire(); try { localStorage.clear(); sessionStorage.clear(); } catch { /* no storage */ } });
 afterEach(() => { cleanup(); });
 
 describe("Take off Saved: removes at once, an undo toast, no confirm", () => {
@@ -208,5 +211,73 @@ describe("the private material under Only me is read once, whatever the Saved li
     await waitFor(() => expect(screen.getByTestId("private-tab")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 300));
     expect(seen.filter((r) => /\/private\/claims\?/.test(r.url) && !/before=/.test(r.url))).toHaveLength(1);
+  });
+});
+
+describe("fix round 1 (F1, F4): an Undo or a take-off never lands under another person", () => {
+  const writes = (from: number) => seen.slice(from).filter((r) => r.method !== "GET");
+  it("(a) Saved: take off, the person changes with NO state reset, Undo does nothing and no POST of alice's item goes out", async () => {
+    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+    const view = render(ui(alice.sub)); await ready();
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    who = "bob"; view.rerender(ui(bob.sub)); // the page remounts for bob; the toast of the old person is still in the provider (no epoch bump)
+    await waitFor(() => expect(screen.getByTestId("saved").getAttribute("data-ready")).toBe("true"));
+    const mark = seen.length;
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(writes(mark)).toEqual([]);
+    expect(fake.rows().filter((r) => r.owner_sub === bob.sub)).toEqual([]);
+  });
+  it("(b) SaveButtons: the same, for the Undo of the Take off Saved button", async () => {
+    post(alice, "source", SRC(1));
+    const v = render(<ToastProvider><SaveButtons item={{ kind: "source", id: SRC(1) }} subject={alice.sub} /></ToastProvider>);
+    await waitFor(() => expect(screen.getByTestId("save-reading").textContent).toBe("Take off Saved"));
+    fireEvent.click(screen.getByTestId("save-reading"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    who = "bob"; v.rerender(<ToastProvider><SaveButtons item={{ kind: "source", id: SRC(1) }} subject={bob.sub} /></ToastProvider>);
+    const mark = seen.length;
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(writes(mark)).toEqual([]);
+    expect(fake.rows().filter((r) => r.owner_sub === bob.sub)).toEqual([]);
+  });
+  it("(c) the person changes WHILE the Undo's save is in flight: no mark-read goes out and no note is shown", async () => {
+    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+    fake.handle(alice, "PATCH", `/workbench/contract/saved/${a}`, { read: true });
+    render(ui(alice.sub)); await ready();
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    afterPost = () => { who = "bob"; };
+    const mark = seen.length;
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await waitFor(() => expect(writes(mark).some((r) => r.method === "POST")).toBe(true));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(writes(mark).filter((r) => r.method === "PATCH")).toEqual([]);
+    expect(screen.queryByTestId("saved-note")).toBeNull();
+  });
+  it("(d) Toast: a change of subject drops every toast on its own (no epoch bump), so no Undo outlives its person", async () => {
+    let raised = 0;
+    function Raise() { const t = useToast(); return <button data-testid="raise" onClick={() => t({ message: "x", undoLabel: "Undo", onUndo: () => { raised++; } })}>raise</button>; }
+    render(<ToastProvider><Raise /></ToastProvider>);
+    act(() => setToastSubject("u-alice"));
+    fireEvent.click(screen.getByTestId("raise"));
+    expect(screen.getByTestId("toast-undo")).toBeTruthy();
+    act(() => setToastSubject("u-alice")); // the same person again: the toast stays
+    expect(screen.queryByTestId("toast-undo")).toBeTruthy();
+    act(() => setToastSubject("u-bob"));
+    expect(screen.queryByTestId("toast")).toBeNull();
+    expect(raised).toBe(0);
+  });
+  it("F4: the Take off DELETE is sent only while the person who owns the page is still signed in", async () => {
+    const a = post(alice, "source", SRC(1)).body.id;
+    render(ui(alice.sub)); await ready();
+    who = "bob"; // the shell has not noticed yet, but whoami already answers bob
+    const mark = seen.length;
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await screen.findByTestId("saved-note");
+    expect(screen.getByTestId("saved-note").textContent).toMatch(/person signed in changed/);
+    expect(writes(mark)).toEqual([]);
+    expect(fake.rows().filter((r) => r.owner_sub === alice.sub)).toHaveLength(1);
   });
 });

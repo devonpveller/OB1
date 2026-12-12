@@ -12,7 +12,7 @@ import { DefaultSubjectBanner } from "./shell/Banner";
 import { SearchOverlay } from "./shell/SearchOverlay";
 import { Placeholder, NotFound } from "./shell/Placeholder";
 import { Overview } from "./shell/Overview";
-import { ToastProvider, useToast } from "./shell/Toast";
+import { ToastProvider, useToast, setToastSubject } from "./shell/Toast";
 
 const NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
 
@@ -42,6 +42,7 @@ function Shell({ load }: { load: Load }) {
   // The locked / last document and the rest of the per-person state live in the ACCOUNT: read them once the person
   // is known, and again when a different person is on the page (shell-data has just reset the local copy).
   const subject = d.who?.subject ?? null;
+  useEffect(() => { setToastSubject(subject); }, [subject]); // a change of person drops every toast (rwr-lib-saved-fid review F1)
   useEffect(() => {
     if (subject !== null) void loadAccountState();
   }, [subject]);

@@ -8,6 +8,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { stateEpoch, subscribeState } from "../lib/state";
 
+// The person the toasts belong to (rwr-lib-saved-fid, review F1): the shell tells the toast layer who is signed in, and a CHANGE of person
+// drops every toast at once, on its own, whether or not the shell also reset the state (an Undo must never outlive its person).
+let toastSubject: string | null = null;
+const subjectListeners = new Set<() => void>();
+export function setToastSubject(s: string | null) { if (s === toastSubject) return; toastSubject = s; subjectListeners.forEach((f) => f()); }
+
 export type ToastSpec = { message: string; undoLabel?: string; onUndo?: () => void; ms?: number };
 type Item = ToastSpec & { id: number };
 const Ctx = createContext<(t: ToastSpec) => void>(() => {});
@@ -20,9 +26,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((t: ToastSpec) => setItems((l) => [...l, { ...t, id: ++seq.current }]), []);
   useEffect(() => {
     let epoch = stateEpoch();
-    return subscribeState(() => {
+    const off = subscribeState(() => {
       if (stateEpoch() !== epoch) { epoch = stateEpoch(); setItems([]); }
     });
+    const onSubject = () => setItems([]); // a different person: nothing the last one was offered stays
+    subjectListeners.add(onSubject);
+    return () => { off(); subjectListeners.delete(onSubject); };
   }, []);
   return (
     <Ctx.Provider value={show}>
