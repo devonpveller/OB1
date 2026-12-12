@@ -46,6 +46,11 @@ function wire() {
     if (failSettings && p === "/workbench/settings" && method === "GET") { return j(500, { error: "database says: relation user_settings does not exist" }); }
     if (failSpanPut && method === "PUT" && p.endsWith(SPAN_KEY)) { failSpanPut--; return j(500, { error: "down" }); }
     if (failDays && p.endsWith("/insights/days")) { return j(500, { error: "database says: relation attention_events does not exist" }); }
+    // rwr-ins-ui-a: the Insights tab's own reads. The strip reads its days only after the person has answered the first-run question, so these say they have.
+    if (p === "/workbench/contract/attention/insights/tracked") return j(200, { state: "on", learning: true, asked: true, rows: 0, oldest_at: null, untracked: [] });
+    if (p === "/workbench/contract/attention/insights/interests") return j(200, { state: "on", learning: true, range: null, compared_with: null, total: 0, interests: [] });
+    if (p === "/workbench/contract/attention/insights/heatmap") return j(200, { state: "on", learning: true, range: null, weeks: [], max: 0, rows: [] });
+    if (p === "/workbench/contract/attention") return j(200, { state: "on", asked: true, rows: 0, untracked: [], notice: {} });
     const r = daysFake.handle(who, method, url) ?? lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     return j(r.status, r.body);

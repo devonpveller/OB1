@@ -41,7 +41,7 @@ export function feedOfInstants(instants: readonly string[], noun: Noun = ITEMS):
 const MAX_DAYS = 400; // the route's own limit
 type Days = { state?: unknown; learning?: unknown; days?: unknown };
 
-export function useInsightsFeed(first: Day, last: Day, enabled: boolean): FeedView {
+export function useInsightsFeed(first: Day, last: Day, enabled: boolean, nonce = 0): FeedView {
   const [view, setView] = useState<FeedView>(loadingFeed(POINTS));
   const [tries, setTries] = useState(0);
   const alive = useRef(true);
@@ -72,6 +72,6 @@ export function useInsightsFeed(first: Day, last: Day, enabled: boolean): FeedVi
       setView({ state: "failed", perDay: EMPTY, total: 0, noun: POINTS, failure: { what: e instanceof ApiError ? "the server answered with a problem" : "the answer was not what was expected", detail }, retry });
     });
     return () => { live = false; };
-  }, [first, last, enabled, tries, retry]);
+  }, [first, last, enabled, tries, retry, nonce]); // nonce: the Insights tab changed the switch or a don't-track topic (rwr-ins-ui-a)
   return view;
 }

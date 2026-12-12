@@ -507,3 +507,15 @@ test("rw-upload-inflight-cap (review B1): a piece's content-length reaches the w
     assert.equal(framing[1].te, "chunked");
   } finally { up.server.close(); front.server.close(); }
 });
+
+test("rwr-ins-ui-a: a DELETE's JSON body reaches the workbench (node does not frame a DELETE body by itself); a DELETE with no body still has none", async () => {
+  const l = await lab();
+  try {
+    const body = JSON.stringify({ topic: "scope:workstation-hardware" });
+    const r = await fetch(`${l.front.url}/workbench/contract/attention/untracked`, { method: "DELETE", headers: { "content-type": "application/json", origin: l.origin }, body });
+    assert.equal(r.status, 201);
+    const r2 = await fetch(`${l.front.url}/workbench/contract/attention/untracked`, { method: "DELETE", headers: { origin: l.origin } });
+    assert.equal(r2.status, 201);
+    assert.deepEqual(l.seen.map((x) => [x.method, x.bytes]), [["DELETE", Buffer.byteLength(body)], ["DELETE", 0]]);
+  } finally { l.close(); }
+});
