@@ -350,7 +350,7 @@ describe("the ask box runs a search (phase 0)", () => {
   });
   it("is labelled, and the page has one h1", async () => {
     await renderHome();
-    expect(screen.getByLabelText(/Search the library/)).toBe(screen.getByTestId("ask-input"));
+    expect(screen.getByLabelText(/Ask answers from the library/)).toBe(screen.getByTestId("ask-input"));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 });
@@ -559,5 +559,118 @@ describe("round 4 (review)", () => {
       expect(hrefs).toContain("/documents");
       expect(hrefs.some((h) => /ud800|%2F|alpha/i.test(h ?? ""))).toBe(false);
     } finally { (DB.alice.documents as unknown as any[]).pop(); }
+  });
+});
+
+// rwr-home-fid: Home matches the canvas (Main.dc.html, state Default). Every line below is one acceptance line.
+describe("rwr-home-fid: one primary way to ask, labelled so the two differ", () => {
+  it("the label says what Ask and Start research each do, and exactly one button in the box is primary: Ask", async () => {
+    await renderHome();
+    const label = document.querySelector('label[for="ask"]')!.textContent!;
+    expect(label).toMatch(/Ask answers from the library/);
+    expect(label).toMatch(/Start research looks further and takes longer/);
+    expect(label).toMatch(/No document needed/);
+    const box = screen.getByTestId("ask");
+    const pri = box.querySelectorAll(".btn.pri");
+    expect(pri).toHaveLength(1);
+    expect(pri[0].textContent).toBe("Ask");
+    const start = within(box).getByText("Start research", { selector: "a" });
+    expect(start.className).toContain("btn");
+    expect(start.className).not.toContain("pri");
+  });
+});
+
+describe("rwr-home-fid: the Looks in chip", () => {
+  it("shows 'Looks in:' and a removable chip; removing it stops Ask (nothing is searched without a scope) and one click restores it", async () => {
+    await renderHome();
+    const box = screen.getByTestId("ask");
+    expect(box.textContent).toMatch(/Looks in:/);
+    const chip = screen.getByTestId("ask-scope") as HTMLButtonElement;
+    expect(chip.textContent).toMatch(/Everything I can see/);
+    expect(chip.getAttribute("aria-label")).toBe("Remove the scope: everything I can see");
+    fireEvent.change(screen.getByTestId("ask-input"), { target: { value: "cpu" } });
+    expect((screen.getByTestId("ask-go") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(chip);
+    expect(screen.queryByTestId("ask-scope")).toBeNull();
+    expect((screen.getByTestId("ask-go") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("ask-noscope").textContent).toMatch(/Choose where to look/);
+    clearRequestLog();
+    fireEvent.submit(screen.getByRole("search"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    expect(screen.queryAllByTestId("hit")).toHaveLength(0);
+    expect(requestLog().some((r) => r.url.startsWith("/workbench/contract/search"))).toBe(false);
+    fireEvent.click(screen.getByTestId("ask-scope-restore"));
+    expect(screen.getByTestId("ask-scope")).toBeTruthy();
+    expect((screen.getByTestId("ask-go") as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("a different person gets the chip back, an empty box and no results of the first person", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await renderHome();
+    fireEvent.change(screen.getByTestId("ask-input"), { target: { value: "cpu" } });
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() => expect(screen.getAllByTestId("hit")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("ask-scope"));
+    who = "bob";
+    await vi.advanceTimersByTimeAsync(31000);
+    await waitFor(() => expect(screen.getByTestId("avatar").getAttribute("aria-label")).toMatch(/bob/i));
+    await waitFor(() => expect(screen.queryAllByText("Loading...").length).toBe(0));
+    expect(screen.getByTestId("ask-scope")).toBeTruthy();
+    expect(screen.queryByTestId("ask-noscope")).toBeNull();
+    expect((screen.getByTestId("ask-input") as HTMLInputElement).value).toBe("");
+    expect(screen.queryAllByTestId("hit")).toHaveLength(0);
+  });
+  it("says plainly that the search covers the shared library only, not the person's own documents", async () => {
+    await renderHome();
+    expect(screen.getByTestId("ask").textContent).toMatch(/Your own documents are not searched here yet/);
+  });
+});
+
+describe("rwr-home-fid: + New document is in the Continue writing header; controls sit above the lists (R1)", () => {
+  it("the button is in the card's .ch header, links to Documents, and comes before every row", async () => {
+    await renderHome();
+    const c = card("docs");
+    const head = c.querySelector(".ch")!;
+    const btn = within(head as HTMLElement).getByText("+ New document");
+    expect(btn.getAttribute("href")).toBe("/documents");
+    const rows = within(c).getAllByTestId("row-doc");
+    for (const r of rows) expect(btn.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(c).getAllByText("+ New document")).toHaveLength(1);
+  });
+  it("R1: in no card does a button-styled link or a button come after the rows", async () => {
+    await renderHome();
+    for (const id of ["docs", "research", "podcasts", "ideas"]) {
+      const c = card(id);
+      const rows = within(c).queryAllByTestId(/^row-/);
+      const last = rows[rows.length - 1];
+      if (!last) continue;
+      const ctl = [...c.querySelectorAll(".btn, button")];
+      for (const k of ctl) expect(last.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING, id).toBeFalsy();
+    }
+  });
+  it("the empty Continue writing card still offers New document", async () => {
+    who = "nobody"; await renderHome();
+    expect(within(card("docs")).getByText("New document")).toBeTruthy();
+  });
+});
+
+describe("rwr-home-fid: each Review link opens the Library with the filter its label names", () => {
+  it("'Review new sources' and 'Review claims with one source' carry their own filter, and open the Library", async () => {
+    await renderHome();
+    const a = screen.getByTestId("review-new") as HTMLAnchorElement;
+    const b = screen.getByTestId("review-claims") as HTMLAnchorElement;
+    expect(a.textContent).toBe("Review new sources");
+    expect(b.textContent).toBe("Review claims with one source");
+    expect(a.getAttribute("href")).toBe("/library?added=week");
+    expect(b.getAttribute("href")).toBe("/library?backing=one-source");
+    fireEvent.click(a);
+    expect(window.location.pathname).toBe("/library");
+    expect(window.location.search).toBe("?added=week");
+    window.history.pushState({}, "", "/"); cleanup(); await renderHome();
+    fireEvent.click(screen.getByTestId("review-claims"));
+    expect(window.location.search).toBe("?backing=one-source");
+  });
+  it("the two links are not the bare Library link and no row says just 'Review'", async () => {
+    await renderHome();
+    expect(screen.queryByText("Review", { selector: "a" })).toBeNull();
   });
 });
