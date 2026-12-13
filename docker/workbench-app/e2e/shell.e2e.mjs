@@ -98,7 +98,9 @@ const REMOVALS_READS = ["/workbench/contract/trail", "/workbench/contract/cleanu
 // ...and the Cast and voices screen's own reads (rwr-voices: the run opens it by its menu entry; they are checked in voices.e2e.mjs)
 const CAST_READS = ["/workbench/contract/cast/voices", "/workbench/contract/cast/presenters", "/workbench/contract/cast/teams", "/workbench/contract/cast/formats"];
 // ...and (V6 landing fix 8) the Research screen's private jobs (rwr-lib-private; private.e2e.mjs) and the Podcasts screen's teams (rwr-podcasts; podcasts.e2e.mjs)
-const SCREEN_READS = ["/workbench/contract/private/jobs", "/workbench/contract/teams"];
+const SCREEN_READS = ["/workbench/contract/private/jobs", "/workbench/contract/teams",
+  // V8 landing R8: Chat's list (rwr-chat), the Podcasts pins (rwr-pod-pins-api), Discover's topics and its strip's join days (rwr-lib-discover, -fid)
+  "/workbench/rooms", "/workbench/contract/podcast-pins", "/workbench/contract/library/topics", "/workbench/contract/library/joined-days"];
 const shellReads = seenPaths.filter((p) => !HOME_READS.includes(p) && !REMOVALS_READS.includes(p) && !CAST_READS.includes(p) && !SCREEN_READS.includes(p) && p !== "/workbench/contract/research/runs" && p !== "/workbench/contract/uploads"); // ...and the Imports screen's own read of the caller's upload sessions (checked in imports.e2e.mjs), and the Research screen's own read (checked in runs.e2e.mjs)
 ok(shellReads.join() === [...SIX, "/workbench/contract/attention", "/workbench/documents/file", "/workbench/documents/resolve", "/workbench/documents/state", "/workbench/settings"].sort().join(), `exactly those: the shell and the account read only the six, the person's own attention switch (rwr-attention-emitters) and the four (the opaque id's resolve read is the deep link's): ${shellReads.join(", ")}`);
 

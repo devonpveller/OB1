@@ -85,6 +85,13 @@ http.createServer((req, res) => {
   if (p === "/workbench/contract/podcasts") return json({ podcasts: [] });
   if (p === "/workbench/contract/podcasts/requests") return json({ requests: [] });
   if (p === "/workbench/contract/teams") return json({ teams: [] });
+  // V8 landing R8: the V8 screens' own first reads, each empty for this lab (their content is checked in their own e2e): Chat's list
+  // (rwr-chat, chat.e2e.mjs), the Podcasts pins (rwr-pod-pins-api, podcasts.e2e.mjs), the Library's Discover topics (rwr-lib-discover) and
+  // its strip's join days (rwr-lib-discover-fid; discover.e2e.mjs)
+  if (p === "/workbench/rooms" && req.method === "GET") return json({ rooms: [] });
+  if (p === "/workbench/contract/podcast-pins") return json({ pins: [], total: 0 });
+  if (p === "/workbench/contract/library/topics") return json({ topics: [], total: 0 });
+  if (p === "/workbench/contract/library/joined-days") { const s = new URL(req.url, "http://x").searchParams; return json({ from: s.get("from"), to: s.get("to"), sources_total: 0, claims_total: 0, days: [] }); }
   if (p === "/workbench/documents/folders") return json({ root: "documents/k-7f3a", folders: [""] });
   if (p === "/workbench/documents/state") {
     const path = new URL(req.url, "http://x").searchParams.get("path");
