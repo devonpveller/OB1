@@ -7,8 +7,9 @@
  {
   "name": "M2",
   "what": "the progress read of in-progress rows is not filtered to the caller (a foreign row's stage, input kind and id would be read)",
-  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`", "replace": "FROM public.podcast_render_requests WHERE $1::text IS NOT NULL AND id = ANY($2::uuid[])`" }]
+  "edits": [{ "file": "contracts/repo/podcasts.ts", "find": "FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`, [sub, live.map((r) => String(r.id))],", "replace": "FROM public.podcast_render_requests WHERE $1::text IS NOT NULL AND id = ANY($2::uuid[])`, [sub, live.map((r) => String(r.id))]," }]
  },
+ {"name": "M2b", "what": "the failed rows' stage read is not filtered to the caller (rwr-pod-failed withFailures). Its ids are always the caller's own (every caller of withProgress passes owner-filtered or just-written rows), so a foreign row cannot be reached through it: the owner filter is defence in depth, and its guard is pod_failure_test.ts (the stage read's SQL names requester_sub = $1, bound to the caller)", "edits": [{"file": "contracts/repo/podcasts.ts", "find": "`SELECT id::text AS id, stage AS stage_only FROM public.podcast_render_requests WHERE requester_sub = $1 AND id = ANY($2::uuid[])`,", "replace": "`SELECT id::text AS id, stage AS stage_only FROM public.podcast_render_requests WHERE $1::text IS NOT NULL AND id = ANY($2::uuid[])`,"}]},
  {
   "name": "M3",
   "what": "the estimate's basis is not the caller's own renders (everyone's past stage times would feed it)",

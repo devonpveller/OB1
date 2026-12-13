@@ -1,5 +1,6 @@
 # run-pod-progress-mutants.ps1 - rwr-pod-progress-api: applies each mutant of pod-progress-mutants.json to a COPY of src/ and runs the
-# unit tests (src/contracts/pod_progress_test.ts); a mutant is KILLED when they fail. The tree itself is never edited.
+# unit tests (src/contracts/pod_progress_test.ts and, since V8 landing R10d, pod_failure_test.ts for M2b); a mutant is KILLED when they fail.
+# A find must match its file exactly once, or the mutant is NOT APPLIED (counted as a survivor). The tree itself is never edited.
 #   powershell -NoProfile -File run-pod-progress-mutants.ps1 [-Only M1,M2] [-Evidence <file>]
 # Needs deno on the PATH (the unit tests are pure). Exit 0 = every mutant killed AND the unmutated copy is green.
 param([string[]]$Only = @(), [string]$Evidence = '')
@@ -12,7 +13,7 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 $lines = @(); $survived = 0
 function Run-Tests([string]$root) {
   Push-Location $root
-  try { $o = & deno test --allow-env --allow-read --allow-net src/contracts/pod_progress_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
+  try { $o = & deno test --allow-env --allow-read --allow-net src/contracts/pod_progress_test.ts src/contracts/pod_failure_test.ts 2>&1 | Out-String; return @{ rc = $LASTEXITCODE; out = $o } } finally { Pop-Location }
 }
 function Copy-Tree([string]$dst) {
   New-Item -ItemType Directory -Force $dst | Out-Null
@@ -29,18 +30,20 @@ try {
   foreach ($m in $mut) {
     if ($Only.Count -and $Only -notcontains $m.name) { continue }
     $dir = Join-Path $tmp $m.name; Copy-Tree $dir
-    $applied = $true
+    $applied = $true; $why = ''
     foreach ($e in $m.edits) {
       $f = Join-Path (Join-Path $dir 'src') $e.file
       $t = [System.IO.File]::ReadAllText($f)
       $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
       $t = $t.Replace("`r`n", "`n")
-      if (-not $t.Contains($e.find)) { $applied = $false; break }
+      # V8 landing R10d: a find must match EXACTLY once (a second match after a merge made M2 mutate another read and 'survive')
+      $hits = ([regex]::Matches($t, [regex]::Escape($e.find))).Count
+      if ($hits -ne 1) { $applied = $false; $why = if ($hits -eq 0) { 'find text missing' } else { "find text matches $hits times" }; break }
       $i = $t.IndexOf($e.find)
       $t = $t.Substring(0, $i) + $e.replace + $t.Substring($i + $e.find.Length)
       [System.IO.File]::WriteAllText($f, $t.Replace("`n", $nl), (New-Object System.Text.UTF8Encoding $false))
     }
-    if (-not $applied) { $lines += "$($m.name): NOT APPLIED (find text missing) - $($m.what)"; $survived++; Write-Host $lines[-1]; continue }
+    if (-not $applied) { $lines += "$($m.name): NOT APPLIED ($why) - $($m.what)"; $survived++; Write-Host $lines[-1]; continue }
     $r = Run-Tests $dir
     $failed = ($r.out -split "`n" | Where-Object { $_ -match '\.\.\. .*FAILED|error: ' } | ForEach-Object { ($_ -replace '\x1b\[[0-9;]*m', '').Trim() } | Select-Object -First 3) -join ' || '
     if ($r.rc -ne 0) { $lines += "$($m.name): KILLED - $($m.what)  [$failed]" } else { $lines += "$($m.name): SURVIVED - $($m.what)"; $survived++ }
