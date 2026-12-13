@@ -10,7 +10,7 @@ const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MENU = [
-  ["/", "Home", 0], ["/research", "Research", null], ["/chat", "Chat", 4], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
+  ["/", "Home", 0], ["/research", "Research", null], ["/chat", "Chat", null], ["/documents", "Documents", null], ["/ideas", "Ideas", null],
   ["/podcasts", "Podcasts", null], ["/library", "Library", null], ["/imports", "Imports", null], ["/removals", "What's shifting", null],
   ["/settings", "Settings", null],
 ];
@@ -81,7 +81,7 @@ for (let i = 0; i < 20 && !(await ev(`!!document.querySelector('[data-testid=doc
 ok((await ev(`!!document.querySelector('[data-testid=document]') && !document.querySelector('[data-testid=not-found]')`)), "a deep link /documents/abc opens the document screen (which says there is no such document), not No such screen");
 
 // ---- 2. counts equal the stub's fixture (alice: 2 sessions, 1 retry job of 3, 3 sources + 1 candidate with evidence)
-await go("/chat"); // a placeholder screen: not Home, Research or Podcasts (those make their own reads; V6 landing fix 8)
+await go("/chat"); // not Home, Research or Podcasts; Chat (rwr-chat) makes one read of its own, /workbench/rooms (SCREEN_READS)
 let c = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid^=count-]')].map(e=>[e.dataset.testid,e.textContent]))`));
 ok(JSON.stringify(c) === JSON.stringify([["count-research", "2 running"], ["count-library", "sources, claims"], ["count-imports", "1 failed"]]), `counts as the reads: ${JSON.stringify(c)}`);
 const lg = await stub("/__log");
@@ -181,10 +181,10 @@ ok(b.av === "BB" && !/Alice/.test(b.body) && JSON.stringify(b.c) === JSON.string
 const heads = await stub("/__log");
 ok(heads.every((x) => !/alice|bob|operator|subject|user/i.test(x.url)), "no request URL names a person (the server decides who is asking)");
 // the HTTP cache must not have kept a read
-await go("/chat"); // a screen that is still a placeholder (V6 landing fix 8: Podcasts is a real screen now, with its own three reads)
+await go("/chat"); // V8 landing R8: Chat is a real screen now (rwr-chat) with one read of its own, /workbench/rooms, left out of the count below
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
-const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url));
+const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url) && !/\/workbench\/rooms(\?|$)/.test(e.params.request.url));
 ok(wbReqs.length === 8, `each page load reads the six shell endpoints, the attention switch and the account (/workbench/settings) fresh (${wbReqs.length})`);
 
 // ---- 8. the rail has no Colours toggle (rwr-shell-fid): the theme is set in Settings > Appearance
