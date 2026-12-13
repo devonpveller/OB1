@@ -12,12 +12,15 @@
 -- sort; nothing else changes).
 -- ============================================================
 \set ON_ERROR_STOP on
+-- V8 landing R10: every enum token carries its words in validation.labels (slot 811's rule, check-settings-labels.sql
+-- enum_token_without_label): Edited / Title / Folder, as the Documents screen says them (docs-data.ts SORTS). They sit in this row's own validation value, so this file needs nothing of 811 and
+-- applies the same with or without it, in any order; 811's init and revert touch only their own key list, never this row.
 BEGIN;
 
 INSERT INTO public.settings_keys (key, tier, type, section, position, label, help, default_value, env_name, read_by, validation, editable, store, tag) VALUES
     ('ui.documents_sort', 'user', 'enum', 'ui', 70, 'Documents sort',
         'How the Documents list is ordered: by when it was edited, by title or by folder. Unset: edited.',
-        NULL, NULL, 'openbrain-workbench-app, when Documents opens and when you pick a sort', '{"enum":["edited","title","folder"]}', true, 'settings', 'only_you')
+        NULL, NULL, 'openbrain-workbench-app, when Documents opens and when you pick a sort', '{"enum":["edited","title","folder"],"labels":{"edited":"Edited","title":"Title","folder":"Folder"}}', true, 'settings', 'only_you')
 ON CONFLICT (key) DO UPDATE SET
     tier = EXCLUDED.tier, type = EXCLUDED.type, section = EXCLUDED.section, position = EXCLUDED.position,
     label = EXCLUDED.label, help = EXCLUDED.help, default_value = EXCLUDED.default_value, env_name = EXCLUDED.env_name,

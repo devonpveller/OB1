@@ -15,4 +15,6 @@ UNION ALL SELECT 'setting_problem refuses another word, a number, an object and 
        AND public.setting_problem('check', 'ui.documents_sort', '"size"'::jsonb) IS NOT NULL
        AND public.setting_problem('check', 'ui.documents_sort', '3'::jsonb) IS NOT NULL
        AND public.setting_problem('check', 'ui.documents_sort', '{"a":1}'::jsonb) IS NOT NULL
-       AND public.setting_problem('check', 'ui.documents_sort', 'null'::jsonb) IS NOT NULL;
+       AND public.setting_problem('check', 'ui.documents_sort', 'null'::jsonb) IS NOT NULL
+UNION ALL SELECT 'every offered value has its words (validation.labels, slot 811''s rule; V8 landing R10)',
+       coalesce((SELECT validation->'labels' = '{"edited":"Edited","title":"Title","folder":"Folder"}'::jsonb FROM public.settings_keys WHERE key = 'ui.documents_sort'), false);

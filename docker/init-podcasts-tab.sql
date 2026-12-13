@@ -14,12 +14,15 @@
 -- tab; nothing else changes).
 -- ============================================================
 \set ON_ERROR_STOP on
+-- V8 landing R10: every enum token carries its words in validation.labels (slot 811's rule, check-settings-labels.sql
+-- enum_token_without_label): All / Radios / Episodes / In progress / Failed / Pinned, as the Podcasts tabs say them (podcasts-data.ts). They sit in this row's own validation value, so this file needs nothing of 811 and
+-- applies the same with or without it, in any order; 811's init and revert touch only their own key list, never this row.
 BEGIN;
 
 INSERT INTO public.settings_keys (key, tier, type, section, position, label, help, default_value, env_name, read_by, validation, editable, store, tag) VALUES
     ('ui.podcasts_tab', 'user', 'enum', 'ui', 67, 'Podcasts tab',
         'Which tab of the Podcasts list you have open: All, Radios, Episodes, In progress, Failed or Pinned. Unset: All.',
-        NULL, NULL, 'openbrain-workbench-app, when Podcasts opens and when you pick a tab', '{"enum":["all","radios","episodes","progress","failed","pinned"]}', true, 'settings', 'only_you')
+        NULL, NULL, 'openbrain-workbench-app, when Podcasts opens and when you pick a tab', '{"enum":["all","radios","episodes","progress","failed","pinned"],"labels":{"all":"All","radios":"Radios","episodes":"Episodes","progress":"In progress","failed":"Failed","pinned":"Pinned"}}', true, 'settings', 'only_you')
 ON CONFLICT (key) DO UPDATE SET
     tier = EXCLUDED.tier, type = EXCLUDED.type, section = EXCLUDED.section, position = EXCLUDED.position,
     label = EXCLUDED.label, help = EXCLUDED.help, default_value = EXCLUDED.default_value, env_name = EXCLUDED.env_name,

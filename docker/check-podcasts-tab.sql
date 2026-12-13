@@ -18,4 +18,6 @@ UNION ALL SELECT 'setting_problem refuses another word, a number, an object and 
        AND public.setting_problem('check', 'ui.podcasts_tab', '"mine"'::jsonb) IS NOT NULL
        AND public.setting_problem('check', 'ui.podcasts_tab', '3'::jsonb) IS NOT NULL
        AND public.setting_problem('check', 'ui.podcasts_tab', '{"a":1}'::jsonb) IS NOT NULL
-       AND public.setting_problem('check', 'ui.podcasts_tab', 'null'::jsonb) IS NOT NULL;
+       AND public.setting_problem('check', 'ui.podcasts_tab', 'null'::jsonb) IS NOT NULL
+UNION ALL SELECT 'every offered value has its words (validation.labels, slot 811''s rule; V8 landing R10)',
+       coalesce((SELECT validation->'labels' = '{"all":"All","radios":"Radios","episodes":"Episodes","progress":"In progress","failed":"Failed","pinned":"Pinned"}'::jsonb FROM public.settings_keys WHERE key = 'ui.podcasts_tab'), false);
