@@ -153,6 +153,10 @@ t("T5: a value saved on one browser shows on another (the account holds it), and
 
 t("T5b: ui.documents_sort (slot 813, rwr-docs-fid) through the real door: PUT, GET on another browser, refusals, two identities, DELETE", async () => {
   const K = "ui.documents_sort";
+  // V8 landing R9a: the second identity here is this case's own (never B): B is T6's "never stored anything from this item" person, and
+  // a value B wrote here stayed in B's list, so T6 found B's OWN ui.documents_sort as the one row that differs from C's (a delete does
+  // not help: it leaves B's tombstone version, 1, where C has 0)
+  const B5 = { "X-Test-Sub": `tags-b5-${rnd()}` };
   const w = await put(A, K, "title");
   assertEquals(w.status, 200, w.text);
   assertEquals(w.json.tag, "only_you");
@@ -166,17 +170,17 @@ t("T5b: ui.documents_sort (slot 813, rwr-docs-fid) through the real door: PUT, G
   assertEquals((await put(A, K, "folder", 7)).status, 409, "a stale version is refused");
   assertEquals((await put(A, K, "folder", 1)).json.version, 2);
   // B starts from the default and A's choice is not in what B reads or in B's refusals
-  const b = find((await call("GET", S, undefined, B)).json.settings, K);
+  const b = find((await call("GET", S, undefined, B5)).json.settings, K);
   assertEquals([b.value, b.is_default, b.version], [null, true, 0]);
-  const stale = await put(B, K, "edited", 2);
+  const stale = await put(B5, K, "edited", 2);
   assertEquals(stale.status, 409, stale.text);
   assert(/version 0, not 2/.test(stale.json.error) && !/folder|title/.test(stale.text), stale.text);
-  assertEquals((await put(B, K, "edited")).status, 200);
+  assertEquals((await put(B5, K, "edited")).status, 200);
   assertEquals(find((await call("GET", S, undefined, A)).json.settings, K).value, "folder", "B's write does not move A's");
   const del = await call("DELETE", `${S}/${K}?version=2`, undefined, A);
   assertEquals(del.json.is_default, true, del.text);
   assertEquals(find((await call("GET", S, undefined, A)).json.settings, K).value, null);
-  assertEquals(find((await call("GET", S, undefined, B)).json.settings, K).value, "edited");
+  assertEquals(find((await call("GET", S, undefined, B5)).json.settings, K).value, "edited");
 });
 
 t("T6: two identities - B never sees A's per-user data from this item: values, versions, counts, totals, error messages", async () => {
@@ -189,7 +193,9 @@ t("T6: two identities - B never sees A's per-user data from this item: values, v
   const b = await call("GET", S, undefined, B);
   const c = await call("GET", S, undefined, C);
   // B sees exactly what a user who never stored anything sees: same keys, same totals, defaults, versions that start over
-  assertEquals(b.json.settings, c.json.settings, "B's list equals the never-stored user's list");
+  // V8 landing R9a: the message names the keys whose rows differ (the assertion itself is unchanged: the whole lists must be equal)
+  const differ = b.json.settings.filter((s: { key: string }) => JSON.stringify(s) !== JSON.stringify(find(c.json.settings, s.key))).map((s: { key: string }) => s.key);
+  assertEquals(b.json.settings, c.json.settings, `B's list equals the never-stored user's list (rows that differ: ${differ.join(", ") || "none by key"})`);
   assertEquals(b.json.settings.length, a.json.settings.length, "the same total");
   for (const s of b.json.settings) assert(s.is_default && s.value === null && s.updated_at === null, `${s.key} shows A's data to B`);
   assert(!/10[345]|"chat"|"ideas"|"library"/.test(JSON.stringify(b.json.settings.map((s: { value: unknown }) => s.value))), "A's values are not in B's reads");
