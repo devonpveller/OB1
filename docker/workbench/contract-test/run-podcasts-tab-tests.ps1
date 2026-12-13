@@ -133,7 +133,7 @@ try {
 
   Write-Host '[A] RED: the chain WITHOUT 814'
   $r0 = & $runCheck $db0
-  Check ($r0.Count -eq 4 -and @($r0 | Where-Object { $_ -match '\|f$' }).Count -eq 4) "check-podcasts-tab.sql on the chain without 814: four checks, all false ($($r0.Count))"
+  Check ($r0.Count -eq 5 -and @($r0 | Where-Object { $_ -match '\|f$' }).Count -eq 5) "check-podcasts-tab.sql on the chain without 814: five checks (V8 landing R10: the labels row), all false ($($r0.Count))"
   $o = Psql $db0 "select public.user_setting_set('alice', 'ui.podcasts_tab', to_jsonb('failed'::text), 'alice')"
   Check ($script:rc -ne 0 -or $o -match 'not a setting|ERROR') 'a write of ui.podcasts_tab is refused without 814'
   $o = Psql $db0 "select public.setting_problem('alice', 'ui.podcasts_tab', to_jsonb('failed'::text))"
@@ -141,7 +141,7 @@ try {
 
   Write-Host '[B] GREEN: the chain WITH 814'
   $r1 = & $runCheck $db
-  Check ($r1.Count -eq 4 -and @($r1 | Where-Object { $_ -match '\|t$' }).Count -eq 4) "check-podcasts-tab.sql on the chain with 814: four checks, all true ($($r1.Count))"
+  Check ($r1.Count -eq 5 -and @($r1 | Where-Object { $_ -match '\|t$' }).Count -eq 5) "check-podcasts-tab.sql on the chain with 814: five checks (V8 landing R10: the labels row), all true ($($r1.Count))"
   foreach ($v in 'all', 'radios', 'episodes', 'progress', 'failed', 'pinned') {
     Check ((Psql $db "select coalesce(public.setting_problem('alice', 'ui.podcasts_tab', to_jsonb('$v'::text)), 'OK')") -eq 'OK') "setting_problem accepts `"$v`""
   }
