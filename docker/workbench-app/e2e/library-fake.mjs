@@ -259,7 +259,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       const keys = noSpanKey ? UI_KEYS : [...UI_KEYS, SPAN_KEY]; // noSpanKey: a server where slot 807 is not applied
       // a key a test planted (a registry key another item adds, e.g. library.show_suggestions) is listed once it is planted: a server without it does not list it
       // (the PREF_KEYS are listed below with their defaults, so a stored one is not listed twice)
-      const planted = [...accounts[person].keys()].filter((k) => !keys.includes(k) && !(k in PREF_KEYS));
+      // V8 landing R8: and never the span key, which is listed only when served (noSpanKey: slot 807 not applied), even if a value was stored before
+      const planted = [...accounts[person].keys()].filter((k) => !keys.includes(k) && !(k in PREF_KEYS) && k !== SPAN_KEY);
       return { status: 200, body: { admin: false, settings: [
         ...[...keys, ...planted].map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })),
         ...Object.entries(PREF_KEYS).map(([k, d]) => ({ key: k, value: accounts[person].get(k)?.value ?? null, default: d, is_default: !accounts[person].has(k), version: cur(person, k) })),
