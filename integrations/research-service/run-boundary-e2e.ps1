@@ -364,7 +364,10 @@ try {
     # V7 integration: rw-personal-reports-private (slot 796) reads a personal root's hand-back owner as the input of the report-owner rule, and the integration tests
     # of the items that plant or read hand-back rows as the lab's superuser (no application path)
     'docker/init-personal-reports-private.sql', 'docker/workbench/src/inlet/personal_reports_integration_test.ts',
-    'docker/workbench/src/contracts/cleanup_doors_scope_integration_test.ts', 'docker/workbench/src/contracts/trail_doors_scope_integration_test.ts')
+    'docker/workbench/src/contracts/cleanup_doors_scope_integration_test.ts', 'docker/workbench/src/contracts/trail_doors_scope_integration_test.ts',
+    # V8 landing: rw-cleanup-sources-speed's integration test INSERTs one user-start hand-back as the lab's superuser (as cleanup_scope above) to give
+    # the sources read a hand-back-linked run; a test, no application path
+    'docker/workbench/src/contracts/cleanup_sources_speed_integration_test.ts')
   $names = @(Get-ChildItem -Path $ob1 -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(node_modules|\.git|archive)\\' -and $_.Length -lt 5MB } |
     Where-Object { Select-String -Path $_.FullName -Pattern 'research_handbacks|handback_(open|pending|claim|deliverables|delivered|owned|deliver)' -Quiet } |
     ForEach-Object { $_.FullName.Substring($ob1.Length + 1).Replace('\', '/') })
