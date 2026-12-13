@@ -1,7 +1,7 @@
 # run-insights-tests.ps1 - the disposable DB lab for rwr-ins-api-a (Library > Insights read routes; no migration, no model call).
 # Cut from run-attention-tests.ps1: the same initdb chain (incl. slot 792) and fixtures, a workbench as the identity-header lab, then
 #   [5a] insights_integration_test.ts (N1-N12, two identities), [5b] the existing attention suites still green (T1-T10, P1-P9),
-#   [5c] logs and tables carry no planted marker, [5d] Dredd over the six insights operations, [5e] the mutants
+#   [5c] logs and tables carry no planted marker, [5d] Dredd over the insights operations (counts from the contract), [5e] the mutants
 #   (insights-mutants/MI*.<target>.ts: one changed source file mounted over a lab workbench, no build; MI0 is the red baseline = the routes
 #   absent; each must turn N1-N12 red; <target> = attention | insights | app | library | logic).
 #
@@ -210,7 +210,7 @@ try {
   $hitT = @(([regex]'HIT ([a-z_]+)=').Matches($scan) | ForEach-Object { $_.Groups[1].Value })
   Check (@($hitT | Where-Object { $_ -notin @('attention_events', 'attention_untracked', 'ideas', 'user_document_listings') }).Count -eq 0) "the marker lives only in attention_events / attention_untracked and the test's own idea and document plants (tables hit: $($hitT -join ', '))"
 
-  Write-Host '[5d] Dredd over the six insights operations'
+  Write-Host '[5d] Dredd over the insights operations (as many as the contract documents)'
   $dreddTag = "rw-dredd:wt-$short"
   $null = Dk image inspect $dreddTag
   if ($script:rc -ne 0) { $o = Lab-Docker 900 @('build', '--label', $label, '-t', $dreddTag, '-f', (Join-Path $Ct 'dredd.Dockerfile'), $Ct); Check ($script:rc -eq 0) "built $dreddTag" }
@@ -224,7 +224,18 @@ try {
   $clean = ($o -replace [regex]::Escape($key), '***') -replace '\x1b\[[0-9;]*m', ''
   Save 'dredd-insights.log' $clean
   $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
-  Check ($dm.Success -and $insNames.Count -eq 36 -and $dm.Groups[1].Value -eq '6' -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0') "Dredd over the insights operations: $($dm.Value) (transactions named: $($insNames.Count))"
+  # V8 landing R12: the expectation is the contract's own, not a literal (36 named / 6 passing was rwr-ins-api-a's six operations;
+  # rwr-ins-api-b added four): every operation under /workbench/contract/attention/insights is one passing transaction, and Dredd names
+  # one transaction per documented response of each. Failing and errors stay exactly 0.
+  Add-Type -AssemblyName System.Web.Extensions
+  $js = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $js.MaxJsonLength = [int]::MaxValue
+  $spec = $js.DeserializeObject([System.IO.File]::ReadAllText((Join-Path $gen 'openapi.json')))
+  $insOps = 0; $insResponses = 0
+  foreach ($pth in @($spec['paths'].Keys)) {
+    if (-not $pth.StartsWith('/workbench/contract/attention/insights')) { continue }
+    foreach ($verb in @($spec['paths'][$pth].Keys)) { if (@('get', 'post', 'put', 'patch', 'delete') -contains $verb) { $insOps++; $insResponses += @($spec['paths'][$pth][$verb]['responses'].Keys).Count } }
+  }
+  Check ($insOps -gt 0 -and $dm.Success -and $insNames.Count -eq $insResponses -and $dm.Groups[1].Value -eq "$insOps" -and $dm.Groups[2].Value -eq '0' -and $dm.Groups[3].Value -eq '0') "Dredd over the insights operations: $($dm.Value) (transactions named: $($insNames.Count); the contract: $insOps operations, $insResponses documented responses)"
   }
   if (-not $NoMutants) {
     Write-Host '[5e] mutation proofs (one source file mounted over a workbench; no build): each must turn the insights suite red'
