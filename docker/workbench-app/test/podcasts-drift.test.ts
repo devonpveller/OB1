@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
-import { GENERIC_STAGE, KINDS as APP_KINDS, PINS_LIMIT, STAGE_LINES, TAB_KEY, TAB_KEYS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
+import { GENERIC_STAGE, KINDS as APP_KINDS, PINS_LIMIT, STAGE_LINES, TAB_KEY, TAB_KEYS, TABS as APP_TABS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
 const have = existsSync(resolve(BASE, "routes/podcasts.ts"));
@@ -124,7 +124,8 @@ describe.skipIf(!have)("the fake matches the server's podcasts source", () => {
   it("ui.podcasts_tab: the key, its six words and its tag are the migration's, and the fake and the app offer the same six", () => {
     const sql = readFileSync(resolve(BASE, "../../../init-podcasts-tab.sql"), "utf8").split(String.fromCharCode(13)).join("");
     expect(sql).toContain(`('${TAB_KEY}', 'user', 'enum', 'ui', 67,`);
-    expect(sql).toContain(`'{"enum":${JSON.stringify([...TAB_KEYS])}}'`);
+    // V8 landing R10: each token's words (slot 811's rule) are the words the app's tabs show
+    expect(sql).toContain(`'{"enum":${JSON.stringify([...TAB_KEYS])},"labels":${JSON.stringify(Object.fromEntries(APP_TABS.map((t) => [t.key, t.label])))}}'`);
     expect(sql).toContain("'settings', 'only_you')");
     expect(FAKE_TAB_KEY).toBe(TAB_KEY);
     expect(FAKE_TABS).toEqual([...TAB_KEYS]);
