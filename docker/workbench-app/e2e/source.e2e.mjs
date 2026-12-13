@@ -208,7 +208,7 @@ await click("[...document.querySelectorAll('[data-testid=picker] button')].find(
 await waitFor(`document.querySelector('[data-testid=item-pin]') && !document.querySelector('[data-testid=item-pin]').disabled`);
 ok((await read("[data-testid=item-pin]"))[0] === "Pin", "Pin is offered");
 await click(T("item-pin"));
-ok(await waitFor(`document.querySelector('[data-testid=item-pin]')?.textContent==='Unpin' && document.querySelector('[data-testid=chip][data-key="source:${S(1)}"]')?.dataset.locked==='true'`), "Pin keeps the source's chip in Recently viewed (the chip's pin)");
+ok(await waitFor(`document.querySelector('[data-testid=item-pin]')?.textContent==='Unpin' && document.querySelector('[data-testid=chip][data-key="source:${S(1)}"]')?.dataset.pinned==='true'`), "Pin keeps the source's chip in Recently viewed (the chip's pin)");
 await click(T("item-pin"));
 ok(await waitFor(`document.querySelector('[data-testid=item-pin]')?.textContent==='Pin'`), "Unpin lets it drop off again");
 await click(T("flag-open"));
