@@ -20,6 +20,7 @@ import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createSavedFake } from "./saved-fake.mjs";
 import { createDaysFake } from "./timeline-fake.mjs";
+import { createInsightsFake } from "./insights-fake.mjs"; // V8 landing R8: the Insights tab's own reads (rwr-ins-ui-a gates the strip on them)
 import { createLibraryFake, SPAN_KEY, SRC, SRC_HIDDEN, SRC_CUT, SRC_GONE, SRC_HELD_A, CLAIM_SHARED, CLAIM_PRIVATE_A, PRIVATE_MARKER } from "./library-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
@@ -27,6 +28,12 @@ const docs = createFake();
 const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 const days = createDaysFake();
+// V8 landing R8: the Insights tab (rwr-ins-ui-a) reads the strip's days only once the person has answered its first-run question
+// (GET .../attention/insights/tracked); here both people have answered and tracking follows /__days-state. The days read itself stays
+// the days fake's (it answers first); every other .../attention/insights/* read is the insights fake's.
+const ins = createInsightsFake();
+const insAnswered = () => { ins.reset(); for (const person of ["alice", "bob"]) ins.setState(person, "on"); };
+insAnswered();
 let failing = null;
 let mode = "alice";
 let log = [];
@@ -59,12 +66,12 @@ http.createServer((req, res) => {
     m = /^\/__days\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { const d = new Date((Math.floor(Date.now() / 86400000) - Number(body.daysAgo ?? 0)) * 86400000).toISOString().slice(0, 10); days.plant(m[1], d, Number(body.points)); return json({ ok: true }); }
     m = /^\/__days-state\/(\w+)$/.exec(p);
-    if (m && PEOPLE[m[1]]) { days.setState(m[1], String(body.state)); return json({ ok: true }); }
+    if (m && PEOPLE[m[1]]) { days.setState(m[1], String(body.state)); ins.setState(m[1], String(body.state)); return json({ ok: true }); }
     if (p === "/__nokey") { lib.setNoSpanKey(!!body.off); return json({ ok: true }); }
     if (p === "/__fail") { failing = body.what ?? null; return json({ ok: true }); }
     m = /^\/__account\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) return json(lib.account(m[1]));
-    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); days.reset(); lib.setNoSpanKey(false); failing = null; log = []; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { docs.reset(); lib.reset(); saved.reset(); days.reset(); lib.setNoSpanKey(false); failing = null; log = []; mode = "alice"; insAnswered(); return json({ ok: true }); }
     m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     m = /^\/__lifecycle\/([^/]+)\/(\w+)$/.exec(p);
@@ -87,7 +94,8 @@ http.createServer((req, res) => {
     if (failing === "settings" && p === "/workbench/settings" && req.method === "GET") return json({ error: "database says: relation user_settings does not exist" }, 500);
     if (failing === "days" && p.endsWith("/insights/days")) return json({ error: "database says: relation attention_events does not exist" }, 500);
     if (failing === "span-put" && req.method === "PUT" && p.endsWith(SPAN_KEY)) return json({ error: "down" }, 500);
-    const r = days.handle(mode, req.method, req.url) ?? lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
+    if (p === "/workbench/contract/ideas" && req.method === "GET") return json({ ideas: [] }); // the Insights tab names topics from the person's ideas
+    const r = days.handle(mode, req.method, req.url) ?? ins.handle(mode, req.method, req.url, body) ?? lib.handle(mode, req.method, req.url, body) ?? saved.handle(PEOPLE[mode], req.method, req.url, body) ?? docs.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status, r.headers);
     json({ error: "not found" }, 404);
   });

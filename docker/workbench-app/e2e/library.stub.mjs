@@ -56,6 +56,8 @@ http.createServer((req, res) => {
     const me = PEOPLE[mode];
     if (p === "/workbench/workspace/whoami") return signedOut ? json({ error: "sign in" }, 401) : json({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
+    // V8 landing R8: the Insights tab (rwr-ins-ui-a) decides its first run from GET .../attention/insights/tracked (insights-data.ts readTracked); the same first-run answer as the switch above
+    if (p === "/workbench/contract/attention/insights/tracked" && req.method === "GET") return json({ state: "off", learning: false, asked: false, rows: 0, oldest_at: null, untracked: [] });
     if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: !signedOut, kind: signedOut ? "anonymous" : "user", subject_sub: signedOut ? null : me.sub, name: me.name });
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
