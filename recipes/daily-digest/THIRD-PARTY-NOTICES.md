@@ -14,7 +14,7 @@ package's METADATA / dist-info, the model card).
 
 | Name | Version | Licence | How it is used | Source |
 |---|---|---|---|---|
-| ffmpeg (Alpine package `ffmpeg`, with `ffmpeg-libav*`) | 8.1.3-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later (Alpine's declaration); this build is configured `--enable-gpl --enable-version3` (so GPL-3.0-or-later as built), no `--enable-nonfree` | spawned by `src/podcast/ffmpeg.ts` (`Deno.Command`) to encode an episode and to transcode an archived one; installed in the openbrain-podcast image by `apk add ffmpeg=8.1.3-r0` | https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz ; Alpine aports `community/ffmpeg` at v3.24 |
+| ffmpeg (Alpine package `ffmpeg`, with `ffmpeg-libav*`) | 8.1.4-r0 | GPL-2.0-or-later AND LGPL-2.1-or-later (Alpine's declaration); this build is configured `--enable-gpl --enable-version3` (so GPL-3.0-or-later as built), no `--enable-nonfree` | spawned by `src/podcast/ffmpeg.ts` (`Deno.Command`) to encode an episode and to transcode an archived one; installed in the openbrain-podcast image by `apk add ffmpeg=8.1.4-r0` | https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz ; Alpine aports `community/ffmpeg` at v3.24 |
 | lame-libs (ffmpeg's MP3 encoder library, `libmp3lame`) | 3.100-r5 | LGPL-2.0-or-later | loaded by the ffmpeg process only | https://lame.sourceforge.io ; Alpine aports `main/lame` |
 | opus (ffmpeg's Opus encoder library) | 1.6.1-r0 | BSD-3-Clause | loaded by the ffmpeg process only | https://opus-codec.org |
 | Kokoro-FastAPI (image `ghcr.io/remsky/kokoro-fastapi-cpu:v0.2.4@sha256:c8812546d358cbfd6a5c4087a28795b2b001d8e32d7a322eedd246e6bc13cb55`; its package metadata reads `kokoro_fastapi` 0.3.0) | v0.2.4 | Apache-2.0 | its own container `kokoro-tts-upstream` (inference plane), reached only over HTTP through LiteLLM (`/v1/audio/speech`, route `local-tts`) | https://github.com/remsky/Kokoro-FastAPI/tree/v0.2.4 |
@@ -34,7 +34,7 @@ package's METADATA / dist-info, the model card).
 
 ## Source offer (GPL components in images this stack ships)
 
-Two images carry GPL programs: openbrain-podcast (ffmpeg 8.1.3-r0, from Alpine) and kokoro-fastapi-cpu
+Two images carry GPL programs: openbrain-podcast (ffmpeg 8.1.4-r0, from Alpine) and kokoro-fastapi-cpu
 v0.2.4 (espeak-ng, phonemizer-fork, espeakng-loader and Debian's ffmpeg, from its upstream). Both are run
 UNMODIFIED. For three years from the date you received either image, the operator of this stack will
 provide, on written request, the complete corresponding source code for every GPL component listed

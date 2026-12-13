@@ -12,9 +12,10 @@
 # the workbench's pattern).
 ARG DENO_IMAGE=denoland/deno:alpine-2.9.5
 FROM ${DENO_IMAGE} AS runtime
-# Alpine 3.24's ffmpeg 8.1.3-r0 (a GPL build: --enable-gpl --enable-version3; no nonfree). Pinned here and in
+# V8 landing R11: 8.1.3-r0 left the Alpine 3.24 index (apk: unable to select packages); 8.1.4-r0 is the 8.1 patch release it offers now.
+# Alpine 3.24's ffmpeg 8.1.4-r0 (a GPL build: --enable-gpl --enable-version3; no nonfree). Pinned here and in
 # THIRD-PARTY-NOTICES.md and checked by src/podcast/notices_test.ts against `ffmpeg -version`.
-RUN apk add --no-cache ffmpeg=8.1.3-r0
+RUN apk add --no-cache ffmpeg=8.1.4-r0
 ARG OB1_SHA=unknown
 LABEL org.opencontainers.image.revision=$OB1_SHA \
       org.opencontainers.image.title="openbrain-podcast" \

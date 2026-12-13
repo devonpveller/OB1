@@ -25,7 +25,7 @@ Deno.test("the Kokoro-FastAPI image, its GPL chain and the model are listed with
 
 Deno.test("a source offer covers every shipped GPL image", () => {
   assert(/## Source offer/.test(notices) && /complete corresponding source code/.test(notices));
-  for (const gpl of ["ffmpeg 8.1.3-r0", "espeak-ng", "phonemizer-fork", "espeakng-loader"]) assert(notices.includes(gpl), gpl);
+  for (const gpl of ["ffmpeg 8.1.4-r0", "espeak-ng", "phonemizer-fork", "espeakng-loader"]) assert(notices.includes(gpl), gpl);
 });
 
 async function ffmpegVersion(): Promise<string | null> {
