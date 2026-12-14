@@ -1,13 +1,17 @@
 // Sign out (rwr-signout-button): where the browser is sent, and the two numbers that bound the wait. The clear itself is in state.ts
 // (clearForSignOut); the control is shell/SignOut.tsx.
 
-// The logout address /auth/me returned is used only when it is a web address or a path on this site: never a script or data address.
-export function safeLogoutUrl(u: unknown): string | null {
+// The logout address /auth/me returned is used only when it is a path on this site or an https address: never a script, data, http-elsewhere
+// or protocol-relative address. It is judged AFTER the browser's own parsing (`new URL(value, origin)`), and any control character,
+// space or backslash is refused first, because a browser drops a tab or line break and reads "/\evil" as "//evil" (-> https://evil/).
+export function safeLogoutUrl(u: unknown, origin: string = window.location.origin): string | null {
   if (typeof u !== "string") return null;
   const s = u.trim();
-  if (s === "" || s.length > 2048) return null;
-  if (s.startsWith("/") && !s.startsWith("//")) return s;
-  try { const p = new URL(s); return p.protocol === "https:" || p.protocol === "http:" ? s : null; } catch { return null; }
+  if (s === "" || s.length > 2048 || /[\u0000-\u0020\u007f-\u009f\u005c]/.test(s)) return null;
+  let p: URL;
+  try { p = new URL(s, origin); } catch { return null; }
+  if (s.startsWith("/")) return !s.startsWith("//") && p.origin === origin ? s : null; // a path on this site, and it stayed on this site
+  return p.protocol === "https:" ? s : null;
 }
 
 let navigator_: (url: string) => void = (url) => { window.location.assign(url); };

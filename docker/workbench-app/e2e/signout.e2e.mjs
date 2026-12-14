@@ -1,5 +1,5 @@
 // Headless-Chromium e2e for the Sign out button (rwr-signout-button), driven over CDP. Run by run-signout-e2e.ps1 inside an --internal lab
-// network with signout.stub.mjs (the shared fakes the vitest suite drives; its logout address is http://stub:9000/__logout, so the
+// network with signout.stub.mjs (the shared fakes the vitest suite drives; its logout address is /workbench/__logout, so the
 // browser really leaves the app). Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core. PASS/FAIL per check; exit 1 on any failure.
 import { readFileSync } from "node:fs";
 import { overflowExpr } from "./overflow.mjs";
@@ -45,7 +45,7 @@ const plant = async (clear) => {
   await stub(`/__plant/bob/library.recent`, "POST", { value: [{ kind: "source", id: S(4) }] });
   if (clear) await stub(`/__plant/alice/library.clear_on_signout`, "POST", { value: true });
 };
-const leftApp = () => waitFor(`location.href.startsWith('http://stub:9000/__logout')`, 15000);
+const leftApp = () => waitFor(`location.pathname==='/workbench/__logout'`, 15000);
 
 // ---- 1. the control: named, keyboard reachable, axe clean in both themes, nothing overflows at 400 px
 await plant(true); await scheme("light"); await go("/library");
@@ -64,7 +64,7 @@ ok((await ev(`document.querySelectorAll('[data-testid=chip]').length`)) === 3, "
 await click(T("signout"));
 ok(await leftApp(), "pressing Sign out sends the browser to the logout address");
 let l = await log();
-const iDel = l.findIndex((x) => x.method === "DELETE" && x.url.includes("library.recent")), iOut = l.findIndex((x) => x.url === "/__logout");
+const iDel = l.findIndex((x) => x.method === "DELETE" && x.url.includes("library.recent")), iOut = l.findIndex((x) => x.url === "/workbench/__logout");
 ok(iDel >= 0 && iOut > iDel, `the clear (DELETE) came before the logout (log positions ${iDel} then ${iOut})`);
 let d = await db();
 ok(d.accounts.alice["library.recent"] === undefined, "after the sign-out alice's list is empty on the server");

@@ -8,7 +8,7 @@ import { App } from "../src/App";
 import { setFetcher } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { titles } from "../src/lib/recent";
-import { setSignOutNavigator, setSignOutTuning } from "../src/lib/signout";
+import { safeLogoutUrl, setSignOutNavigator, setSignOutTuning } from "../src/lib/signout";
 import { createFake, PEOPLE } from "../e2e/docs-fake.mjs";
 import { createLibraryFake, SRC, CLAIM_SHARED } from "../e2e/library-fake.mjs";
 import { createSavedFake } from "../e2e/saved-fake.mjs";
@@ -195,5 +195,27 @@ describe("two identities (the person guard)", () => {
     expect(navs()).toEqual([]);
     expect(stored("bob")).toHaveLength(1);
     expect(screen.getByTestId("toasts").textContent).toMatch(/signed in changed/);
+  });
+});
+
+describe("the logout address is judged the way a browser reads it", () => {
+  const O = "http://app.lab.test:8080";
+  it("accepts a path on this site and an https address", () => {
+    expect(safeLogoutUrl("/outpost/sign_out", O)).toBe("/outpost/sign_out");
+    expect(safeLogoutUrl("https://auth.lab.test/sign_out", O)).toBe("https://auth.lab.test/sign_out");
+  });
+  it.each([
+    ["//evil", "//evil"], ["slash backslash", "/\u005cevil"], ["slash TAB slash", "/\t/evil"], ["slash CR slash", "/\r/evil"], ["slash LF slash", "/\n/evil"],
+    ["///evil", "///evil"], ["slash space slash", "/ /evil"], ["javascript:", "javascript:alert(1)"], ["java TAB script", "java\tscript:alert(1)"],
+    ["data:", "data:text/html,x"], ["http elsewhere", "http://evil/"], ["file:", "file:///etc/passwd"], ["empty", ""], ["blank", "  "],
+    ["https:// alone", "https://"], ["slash NEL slash", "/\u0085/evil"], ["backslash path", "\u005c\u005cevil"],
+  ])("refuses %s", (_n, v) => { expect(safeLogoutUrl(v, O)).toBeNull(); });
+  it("refuses what is not text", () => { expect(safeLogoutUrl(null, O)).toBeNull(); expect(safeLogoutUrl(5 as unknown, O)).toBeNull(); });
+  it("the control is not shown for a hostile address the server returned", async () => {
+    await boot(); logoutUrl = "/\u005cevil";
+    cleanup(); resetState(); window.history.pushState({}, "", "/library"); render(<App />);
+    await waitFor(() => expect(screen.getByTestId("avatar")).toBeTruthy());
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(btn()).toBeNull();
   });
 });

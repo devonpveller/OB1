@@ -48,7 +48,7 @@ http.createServer((req, res) => {
     if (/^\/__shot\//.test(p)) { if (existsSync("/shots")) writeFileSync("/shots/" + p.slice(8).replace(/[^\w.-]/g, "_") + ".png", Buffer.from(raw, "base64")); return json({ ok: true }); }
     m0 = /^\/__delete\/(ok|500|hang)$/.exec(p);
     if (m0) { deleteMode = m0[1]; return json({ deleteMode }); }
-    if (p === "/__logout") { log.push({ method: "GET", url: "/__logout", mode }); signedOut = true; res.writeHead(200, { "content-type": "text/html" }); return res.end("<!doctype html><title>Signed out</title><p>Signed out (lab)</p>"); }
+    if (p === "/workbench/__logout") { log.push({ method: "GET", url: "/workbench/__logout", mode }); signedOut = true; res.writeHead(200, { "content-type": "text/html" }); return res.end("<!doctype html><title>Signed out</title><p>Signed out (lab)</p>"); }
     if (p === "/__reset") { deleteMode = "ok"; docs.reset(); lib.reset(); saved.reset(); log = []; mode = "alice"; signedOut = false; return json({ ok: true }); }
     let m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
@@ -68,7 +68,7 @@ http.createServer((req, res) => {
     if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
     // V8 landing R8: the Insights tab (rwr-ins-ui-a) decides its first run from GET .../attention/insights/tracked (insights-data.ts readTracked); the same first-run answer as the switch above
     if (p === "/workbench/contract/attention/insights/tracked" && req.method === "GET") return json({ state: "off", learning: false, asked: false, rows: 0, oldest_at: null, untracked: [] });
-    if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: !signedOut, kind: signedOut ? "anonymous" : "user", subject_sub: signedOut ? null : me.sub, name: me.name, logout: "http://stub:9000/__logout" });
+    if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: !signedOut, kind: signedOut ? "anonymous" : "user", subject_sub: signedOut ? null : me.sub, name: me.name, logout: "/workbench/__logout" });
     if (p === "/workbench/contract/sessions") return json({ sessions: [] });
     if (p === "/workbench/intake/jobs") return json({ jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return json({ sources: [], total: 0 });
