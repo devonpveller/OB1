@@ -257,6 +257,8 @@ t("K8: the queries are in user_settings and nowhere else in the database (plante
 
 t("K9: the scope word s (rwr-search-scope) - Ctrl K's slots accept one of the three scope words and nothing else; the other boxes refuse it; a value from before still reads", async () => {
   const k = KEYS[0];
+  // own identities: K9 must not disturb the rows K7 planted for A (K8's marker scan and the runner's dump count read them)
+  const A = { "X-Test-Sub": `kq-sd-${rnd()}` }, B = { "X-Test-Sub": `kq-se-${rnd()}` };
   const WORDS = ["document", "library", "library+mine"];
   // each word, in the general slot and in a document slot, stored and read back whole
   for (const w of WORDS) {
@@ -301,7 +303,7 @@ t("K9: the scope word s (rwr-search-scope) - Ctrl K's slots accept one of the th
   assertEquals((await put(A, k, val({ general: { q: "", recent: [], s: "library+mine" } }))).status, 200);
   const b = await call("GET", S, undefined, B);
   const bk = row(b.json.settings, k);
-  assert(bk.is_default && bk.value === null && bk.version === 0 && !b.text.includes("library+mine"), "B sees nothing of A's scope");
+  assert(bk.is_default && bk.value === null && bk.version === 0 && !b.text.includes(A["X-Test-Sub"]), "B sees nothing of A's scope (the registry row lists the scope words; the value is B's default)");
   assertEquals((await put(B, k, val({ general: { q: "", recent: [], s: "library" } }))).json.value, val({ general: { q: "", recent: [], s: "library" } }));
   assertEquals(row((await call("GET", S, undefined, A)).json.settings, k).value, val({ general: { q: "", recent: [], s: "library+mine" } }), "B's write left A's row alone");
   // the database refuses the same whoever writes
