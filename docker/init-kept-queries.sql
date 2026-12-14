@@ -6,7 +6,9 @@
 -- written only for the identity seam's subject through /workbench/settings/:key; no route change):
 --   ui.kept_query.ctrl_k  ui.kept_query.library  ui.kept_query.documents  ui.kept_query.podcasts
 --   ui.kept_query.imports ui.kept_query.shifting ui.kept_query.runs
--- Each holds  {"slots": {"general": {"q": "<last query>", "recent": ["<older>", ...]}, "documents/<path>": {...}}}  and nothing else:
+-- Each holds  {"slots": {"general": {"q": "<last query>", "recent": ["<older>", ...]}, "documents/<path>": {...}}}  and nothing else
+--   (rwr-search-scope, V9: a box whose validation carries "scopes" - today only ui.kept_query.ctrl_k - may add ONE more field to a slot,
+--   "s", one of its offered scope words: the scope chip last chosen in that slot; a box without "scopes" refuses an s):
 --   * at most 4 slots, at most 5 recent queries per slot, a query at most 80 characters; a slot id is "general" or a documents/ path
 --     (at most 200 characters, the same identifier rule as ui.last_document). The stored value is at most 4096 characters (slot 400's cap).
 --   * a query is typed text and can be private: it is stored for its owner only, shown only to its owner (the settings routes answer for the
@@ -20,6 +22,9 @@
 -- Slot 808 sits ON slots 400 + 490 + 550 + 700. Additive and idempotent. Fresh-volume slot 808; live: after 400 + 490 + 550 + 700 and a fresh DB
 -- backup, psql -f BEFORE the new workbench-app image. RE-RUN IT AFTER ANY RE-RUN OF SLOT 400, 490 OR 700 (they replace setting_problem and the type
 -- CHECK; a re-run puts their text back). Check: check-kept-queries.sql (read-only).
+-- rwr-search-scope (V9) changed this slot IN PLACE (no new slot): kept_query_problem() and the Ctrl K row's validation ("scopes") only. Live: re-run this
+-- file (idempotent; no later slot redefines setting_problem or kept_query_problem) BEFORE the new workbench-app image. Revert of the scope alone:
+-- revert-kept-queries-scope.sql (strips every stored "s", puts the previous validator and row back; schema-dump compared in the lab).
 -- Revert, in this order: previous workbench-app image back FIRST, then revert-kept-queries.sql (BEFORE revert-appearance.sql, revert-settings-tags.sql and
 -- revert-ui-state.sql: it narrows the type CHECK and restores slot 700's setting_problem, and discards every person's kept queries).
 -- ============================================================
@@ -63,7 +68,13 @@ BEGIN
             IF s.key ~ cred OR s.key ~* '(^|[^a-z0-9])bearer\s' THEN RETURN 'a slot id looks like a credential'; END IF;
         END IF;
         IF jsonb_typeof(s.value) IS DISTINCT FROM 'object' THEN RETURN 'every slot is {"q": text, "recent": [text]}'; END IF;
-        IF EXISTS (SELECT 1 FROM jsonb_object_keys(s.value) k WHERE k NOT IN ('q', 'recent')) THEN RETURN 'a slot holds only "q" and "recent"'; END IF;
+        -- rwr-search-scope: "s" (the scope last chosen) is allowed only where the key's validation lists its "scopes"
+        IF EXISTS (SELECT 1 FROM jsonb_object_keys(s.value) k WHERE k NOT IN ('q', 'recent') AND NOT (k = 's' AND v ? 'scopes')) THEN
+            RETURN CASE WHEN v ? 'scopes' THEN 'a slot holds only "q", "recent" and "s"' ELSE 'a slot holds only "q" and "recent"' END;
+        END IF;
+        IF s.value ? 's' AND (jsonb_typeof(s.value->'s') IS DISTINCT FROM 'string' OR jsonb_typeof(v->'scopes') IS DISTINCT FROM 'array' OR NOT ((v->'scopes') ? (s.value->>'s'))) THEN
+            RETURN 'a slot''s scope "s" is one of the offered scope words';
+        END IF;
         IF jsonb_typeof(s.value->'q') IS DISTINCT FROM 'string' THEN RETURN 'every slot has a "q" (text, empty when cleared)'; END IF;
         IF jsonb_typeof(s.value->'recent') IS DISTINCT FROM 'array' THEN RETURN 'every slot has a "recent" list'; END IF;
         IF jsonb_array_length(s.value->'recent') > mx_recent THEN RETURN format('at most %s recent queries are kept per slot', mx_recent); END IF;
@@ -220,8 +231,8 @@ $$;
 
 INSERT INTO public.settings_keys (key, tier, type, section, position, label, help, default_value, env_name, read_by, validation, editable, store, tag) VALUES
     ('ui.kept_query.ctrl_k', 'user', 'kept_query', 'ui', 60, 'Kept search: Ctrl K',
-        'The last search and the recent searches of the Ctrl K box, for the locked document and for no document. Typed text, yours only; results are never kept.',
-        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you'),
+        'The last search, the recent searches and the scope you last chose in the Ctrl K box, for the locked document and for no document. Typed text and a scope word, yours only; results are never kept.',
+        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200,"scopes":["document","library","library+mine"]}', true, 'settings', 'only_you'),
     ('ui.kept_query.library', 'user', 'kept_query', 'ui', 61, 'Kept search: Library',
         'The last search and the recent searches of the Library box, per locked document. Typed text, yours only; results are never kept.',
         NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{"max_slots":4,"max_recent":5,"max_len":80,"max_slot_len":200}', true, 'settings', 'only_you'),

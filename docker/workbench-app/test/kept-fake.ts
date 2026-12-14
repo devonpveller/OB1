@@ -13,7 +13,9 @@ export function problem(v: any): string | null {
   for (const id of ids) {
     const s = v.slots[id];
     if (id !== "general" && (!id.startsWith("documents/") || id.length > 200 || BAD.test(id) || id.includes("\\"))) return "slot id";
-    if (!s || typeof s !== "object" || Object.keys(s).some((k) => k !== "q" && k !== "recent") || typeof s.q !== "string" || !Array.isArray(s.recent)) return "slot shape";
+    if (!s || typeof s !== "object" || Object.keys(s).some((k) => k !== "q" && k !== "recent" && k !== "s") || typeof s.q !== "string" || !Array.isArray(s.recent)) return "slot shape";
+    // rwr-search-scope: an optional s, one of the three scope words (kept_query_problem() in init-kept-queries.sql)
+    if ("s" in s && (typeof s.s !== "string" || !["document", "library", "library+mine"].includes(s.s))) return "slot scope";
     if (s.recent.length > 5) return "at most 5 recent";
     for (const t of [s.q, ...s.recent]) if (typeof t !== "string" || t.length > 80 || BAD.test(t) || CRED.test(t)) return "query";
   }
@@ -57,7 +59,7 @@ export function fakeServer() {
     set down(n: number) { down = n; },
     set acting(b: boolean) { acting = b; },
     puts: (box: KeptBox) => seen.filter((r) => r.method === "PUT" && r.url.endsWith(encodeURIComponent(keptKey(box)))),
-    stored: (box: KeptBox, w = who) => mine(w).get(keptKey(box))?.value as { slots: Record<string, { q: string; recent: string[] }> } | undefined,
+    stored: (box: KeptBox, w = who) => mine(w).get(keptKey(box))?.value as { slots: Record<string, { q: string; recent: string[]; s?: string }> } | undefined,
   };
 }
 

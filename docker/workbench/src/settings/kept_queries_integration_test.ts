@@ -62,7 +62,9 @@ t("K1: the catalog - seven keys, user tier, section ui, type kept_query, tag onl
   assertEquals(rows.map((r) => r.key), [...KEYS].sort());
   for (const r of rows) {
     assertEquals([r.tier, r.section, r.type, r.tag, r.editable, r.default_value], ["user", "ui", "kept_query", "only_you", true, null], r.key);
-    assertEquals(r.validation, { max_slots: 4, max_recent: 5, max_len: 80, max_slot_len: 200 }, r.key);
+    const caps = { max_slots: 4, max_recent: 5, max_len: 80, max_slot_len: 200 };
+    // rwr-search-scope: Ctrl K alone lists the scope words its slots may carry (s)
+    assertEquals(r.validation, r.key === "ui.kept_query.ctrl_k" ? { ...caps, scopes: ["document", "library", "library+mine"] } : caps, r.key);
   }
   assertEquals((await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.settings_keys WHERE tag IS NULL`))[0].n, 0, "slot 550's rule: no key without a tag");
   // the registry holds no result column: nothing but text queries are kept
@@ -251,4 +253,73 @@ t("K8: the queries are in user_settings and nowhere else in the database (plante
   const by = Object.fromEntries(found.map((r) => [r.t, r.n]));
   assert(by.user_settings >= 6, `the marker is stored for its owner (six keys: A deleted the seventh in K7): ${JSON.stringify(by)}`);
   assertEquals([by.settings_admin_audit, by.contract_settings, by.thoughts], [0, 0, 0], JSON.stringify(by));
+});
+
+t("K9: the scope word s (rwr-search-scope) - Ctrl K's slots accept one of the three scope words and nothing else; the other boxes refuse it; a value from before still reads", async () => {
+  const k = KEYS[0];
+  const WORDS = ["document", "library", "library+mine"];
+  // each word, in the general slot and in a document slot, stored and read back whole
+  for (const w of WORDS) {
+    const v = val({ general: { q: "x299", recent: ["x299"], s: w }, [DOC]: { q: "", recent: [], s: w } });
+    const r = await put(A, k, v);
+    assertEquals(r.status, 200, `${w}: ${r.text}`);
+    assertEquals(row((await call("GET", S, undefined, A)).json.settings, k).value, v, w);
+  }
+  const base = await put(A, k, val({ general: { q: "keep", recent: ["keep"], s: "library" } }));
+  const v0 = base.json.version;
+  const bad: [string, unknown][] = [
+    ["an unknown word", "everything"], ["a word in the wrong case", "Library"], ["a word with a space", "library "], ["an empty word", ""],
+    ["the words joined", "library,document"], ["a number", 3], ["null", null], ["a list", ["library"]], ["a boolean", true], ["an object", { kind: "library" }],
+  ];
+  for (const [what, s] of bad) {
+    const r = await put(A, k, val({ general: { q: "x", recent: [], s } }), v0);
+    assertEquals(r.status, 400, `${what}: ${r.text}`);
+    assert(r.json.error.startsWith(`${k}: `), `${what}: ${r.text}`);
+    assert(!r.json.error.includes("everything") && !r.json.error.includes("Library"), `${what}: the refusal repeats the word: ${r.text}`);
+  }
+  // an extra key beside q, recent and s (a result, a count, a second scope) is refused
+  for (const extra of [{ results: ["r"] }, { count: 3 }, { scope: "library" }, { S: "library" }]) {
+    const r = await put(A, k, val({ general: { q: "x", recent: [], s: "library", ...extra } }), v0);
+    assertEquals(r.status, 400, JSON.stringify(extra) + r.text);
+  }
+  // s is not a top-level field either
+  assertEquals((await put(A, k, { slots: {}, s: "library" }, v0)).status, 400);
+  // a stale version is a 409, and no refusal moved the row
+  assertEquals((await put(A, k, val({ general: { q: "late", recent: [], s: "library" } }), v0 + 7)).status, 409);
+  const got = row((await call("GET", S, undefined, A)).json.settings, k);
+  assertEquals([got.version, got.value], [v0, val({ general: { q: "keep", recent: ["keep"], s: "library" } })], "nothing a refusal did changed the row");
+  // the other six boxes refuse s: only Ctrl K's key lists scopes
+  for (const other of KEYS.slice(1)) {
+    const r = await put(A, other, val({ general: { q: "x", recent: [], s: "library" } }));
+    assertEquals(r.status, 400, `${other}: ${r.text}`);
+  }
+  // a value from before the change (no s) is still accepted and read back, and a slot can drop its s again
+  const old = val({ general: slot("old", ["older"]), [DOC]: slot("") });
+  assertEquals((await put(A, k, old, v0)).status, 200);
+  assertEquals(row((await call("GET", S, undefined, A)).json.settings, k).value, old);
+  // two identities: B never sees A's scope, and B's own default (no row) is unchanged
+  assertEquals((await put(A, k, val({ general: { q: "", recent: [], s: "library+mine" } }))).status, 200);
+  const b = await call("GET", S, undefined, B);
+  const bk = row(b.json.settings, k);
+  assert(bk.is_default && bk.value === null && bk.version === 0 && !b.text.includes("library+mine"), "B sees nothing of A's scope");
+  assertEquals((await put(B, k, val({ general: { q: "", recent: [], s: "library" } }))).json.value, val({ general: { q: "", recent: [], s: "library" } }));
+  assertEquals(row((await call("GET", S, undefined, A)).json.settings, k).value, val({ general: { q: "", recent: [], s: "library+mine" } }), "B's write left A's row alone");
+  // the database refuses the same whoever writes
+  const owner = `kq-s-${rnd()}`;
+  const direct = async (key: string, value: unknown) => {
+    const c = await pool!.connect();
+    try {
+      await c.queryObject("BEGIN");
+      await c.queryObject(`INSERT INTO public.user_settings (owner_sub, key, value, version, updated_by) VALUES ($1, $2, $3::jsonb, 1, 'test')`, [owner, key, JSON.stringify(value)]);
+      return "";
+    } catch (e) {
+      return String((e as { fields?: { code?: string } }).fields?.code ?? (e as Error).message);
+    } finally {
+      try { await c.queryObject("ROLLBACK"); } catch { /* broken */ }
+      c.release();
+    }
+  };
+  assert((await direct(k, val({ general: { q: "", recent: [], s: "everything" } }))) !== "", "a direct insert of an unknown scope word is refused");
+  assert((await direct(KEYS[1], val({ general: { q: "", recent: [], s: "library" } }))) !== "", "a direct insert of s into another box is refused");
+  assertEquals(await direct(k, val({ general: { q: "", recent: [], s: "document" } })), "", "a good scope goes through the guard");
 });

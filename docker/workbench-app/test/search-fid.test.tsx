@@ -328,14 +328,14 @@ describe("the page itself: no native select or list, nothing in the browser but 
     expect(document.cookie).toBe("");
     expect(document.title).toBe(title);
   });
-  it("what the server keeps for Ctrl K is the query and the recent ones only: no scope, no result, no count", async () => {
+  it("what the server keeps for Ctrl K is the query, the recent ones and the scope word only (rwr-search-scope): no result, no count", async () => {
     await boot({ lock: true });
     ctrlK();
     pickScope(/^Library and my thoughts$/);
     await keepQuery("THOUGHT-ALICE");
     await waitFor(() => expect(keys().length).toBe(1));
     const kept = server.current.stored("ctrl_k")!;
-    expect(kept).toEqual({ slots: { [CPU]: { q: "THOUGHT-ALICE", recent: ["THOUGHT-ALICE"] } } });
+    expect(kept).toEqual({ slots: { [CPU]: { q: "THOUGHT-ALICE", recent: ["THOUGHT-ALICE"], s: "library+mine" } } });
   });
 });
 
