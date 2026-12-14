@@ -155,8 +155,41 @@ await A.type("[data-testid=setting-research\\.ask_over_fetch] [data-testid=contr
 ok(await A.waitFor(`document.querySelector('[data-testid="saved-research.ask_over_fetch"]')?.textContent==='Saved'`), "a value at or under it saves");
 await section(A, "user-library");
 ok(JSON.stringify(await texts(A, "[data-testid^=notapplied-]")) === JSON.stringify(Array(4).fill("Kept now; applied when the Library opens.")), "every Library preference says it is kept now and applied when the Library opens");
-ok(JSON.stringify(await A.ev(`JSON.stringify([...document.querySelectorAll('[data-testid=spanel] [data-key]')].map(e=>e.dataset.key))`)) === JSON.stringify(`["library.how_far_out","library.recent_size","library.clear_on_signout","library.hidden_suggestions"]`), "the Library section holds its four preferences");
+ok(JSON.stringify(await A.ev(`JSON.stringify([...document.querySelectorAll('[data-testid=spanel] [data-key]')].map(e=>e.dataset.key))`)) === JSON.stringify(`["library.how_far_out","library.recent_size","library.clear_on_signout","library.show_suggestions","library.hidden_suggestions"]`), "the Library section holds its four preferences and the Show suggestions switch (rwr-suggest-key)");
 ok((await text(A, "[data-testid=hidden-count]")) === "None hidden.", "hidden suggestions show a count (none hidden)");
+
+// ---- 5b. rwr-suggest-key: Settings > Library "Show suggestions" (library.show_suggestions, boolean, default true, kept on the server)
+const SK = "library.show_suggestions";
+const SKROW = `[data-testid="setting-${SK}"]`, SKBOX = `${SKROW} [data-testid=control]`;
+ok((await text(A, SKROW + " .s-label")) === "Show suggestions" && /Insights offers Next to your interests and Edges warming up/.test((await text(A, SKROW)) || ""), "Library shows the switch 'Show suggestions' with its help");
+ok((await A.ev(`document.querySelector(${JSON.stringify(SKBOX)}).type`)) === "checkbox" && (await A.ev(`document.querySelector(${JSON.stringify(SKBOX)}).checked`)) === true && /Using the default: on/.test((await text(A, SKROW)) || ""), "it is on for a person who never set it (the default)");
+ok(!/Kept now/.test((await text(A, SKROW)) || "") && (await A.ev(`document.querySelectorAll(${JSON.stringify(SKROW + " select, " + SKROW + " datalist")}).length`)) === 0, "it carries no 'kept now' note and no native select");
+await A.ev(`document.querySelector(${JSON.stringify(SKBOX)}).click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid="saved-${SK}"]')?.textContent==='Saved'`), "flipping it saves at once");
+const stSK = await stub("/__store");
+ok(stSK["u-alice|" + SK]?.value === false && stSK["u-alice|" + SK]?.version === 1, `the account holds false at version 1: ${JSON.stringify(stSK["u-alice|" + SK])}`);
+ok((await stub("/__log")).filter((x) => x.method === "PUT" && x.url.includes(SK)).length === 1, "exactly one write was sent");
+await A.go("/settings"); await section(A, "user-library");
+ok((await A.ev(`document.querySelector(${JSON.stringify(SKBOX)}).checked`)) === false && /Set by you/.test((await text(A, SKROW)) || ""), "a reload shows it off (kept on the server)");
+const A3 = await client();
+await A3.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+await A3.go("/settings"); await section(A3, "user-library");
+ok((await A3.ev(`document.querySelector(${JSON.stringify(SKBOX)}).checked`)) === false, "a new browser session, the same person: still off");
+ok(JSON.stringify(await A3.ev(`JSON.stringify([localStorage.length, sessionStorage.length, document.cookie])`)) === JSON.stringify(`[0,0,""]`), "and nothing about it is in the browser");
+// the registry's own refusals (the stub mirrors setting_problem's boolean branch): only true or false
+const putSK = async (body) => (await fetch(`http://stub:9000/workbench/settings/${SK}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+const refused = [await putSK({ value: null, version: 1 }), await putSK({ value: "false", version: 1 }), await putSK({ value: 0, version: 1 }), await putSK({ value: { a: 1 }, version: 1 })];
+ok(refused.every((c) => c === 400), `null, the text "false", a number and an object are refused (${refused.join(",")})`);
+ok((await putSK({ value: true, version: 0 })) === 409, "a stale version is refused (409)");
+ok((await stub("/__store"))["u-alice|" + SK]?.value === false, "and none of them changed what is stored");
+// two identities: bob never sees alice's choice or her version
+await setMode("bob");
+const B2 = await client();
+await B2.go("/settings"); await section(B2, "user-library");
+ok((await B2.ev(`document.querySelector(${JSON.stringify(SKBOX)}).checked`)) === true && /Using the default: on/.test((await text(B2, SKROW)) || ""), "bob's switch is on (his default) while alice's is off");
+const wireSK = (await stub("/__wire")).filter((w) => w.mode === "bob" && w.url === "/workbench/settings").map((w) => JSON.parse(w.body).settings.find((r) => r.key === SK));
+ok(wireSK.length > 0 && wireSK.every((r) => r && r.value === null && r.is_default === true && r.version === 0), `every answer to bob carries the key as unset at version 0 (${wireSK.length} answers)`);
+await setMode("alice");
 await setMode("admin");
 await D.go("/settings");
 await section(D, "admin-research");

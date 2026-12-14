@@ -3,6 +3,8 @@ import type { createFake } from "./docs-fake.mjs";
 export const KINDS: string[];
 export const UI_KEYS: string[];
 export const PREF_KEYS: Record<string, number | boolean>;
+export const SUGGEST_KEY: string;
+export const SUGGEST_ROW: Record<string, unknown>;
 export const RECENT_SIZE_OPTIONS: number[];
 export const START_SCREENS: string[];
 export const SPAN_KEY: string;
@@ -50,6 +52,7 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   plantClaim(id: string, text: string): void;
   account(person: string): Record<string, { value: unknown; version: number }>;
   plantAccount(person: string, key: string, value: unknown): void;
+  setNoSuggestKey(v: boolean): void;
   privateClaimOwner(id: string): string | null;
   sourceTitle(id: string): string | null;
 };

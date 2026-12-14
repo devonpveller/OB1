@@ -23,6 +23,7 @@ const USER_KEYS = (): Setting[] => [
   row({ key: "library.how_far_out", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 110, label: "How far out the Library looks", default: 2, validation: { min: 1, max: 3 } }),
   row({ key: "library.recent_size", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 120, label: "Recently viewed: how many items to keep", default: 24, validation: { min: 1, max: 24 } }),
   row({ key: "library.clear_on_signout", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "boolean", section: "ui", position: 130, label: "Clear Recently viewed when I sign out", default: false }),
+  row({ key: "library.show_suggestions", read_by: "openbrain-workbench-app Insights (Next to your interests, Edges warming up)", type: "boolean", section: "ui", position: 135, label: "Show suggestions", help: "On: Insights offers Next to your interests and Edges warming up. Off: both are hidden and Insights says so. Kept with your account, so it stays as you set it in any browser.", default: true }),
   row({ key: "library.hidden_suggestions", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "ref_list", section: "ui", position: 140, label: "Hidden suggestions", validation: { max_items: 100 } }),
   row({ key: "podcast.episode_minutes", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", type: "integer", section: "digest", position: 120, label: "Episode length (minutes)", default: 10, validation: { min: 3, max: 30 }, tag: "on_server" }),
 ];
@@ -130,7 +131,7 @@ describe("the sections of your defaults", () => {
     expect(names).toEqual(["Start screen", "My ideas", "Research defaults", "Library", "Daily digest and podcast", "Attention"]);
     await pick("Library");
     const keys = [...screen.getByTestId("spanel").querySelectorAll("[data-key]")].map((e) => e.getAttribute("data-key"));
-    expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.hidden_suggestions"]);
+    expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.show_suggestions", "library.hidden_suggestions"]);
     expect(screen.queryByText("Recently viewed")).toBeNull(); // the app's own state key is not a form row
   });
 
@@ -273,6 +274,8 @@ describe("a key nothing reads yet says so", () => {
       await pick(sec === "user-library" ? "Library" : /Daily digest/);
       for (const k of want) expect(screen.getByTestId("notapplied-" + k).textContent).toMatch(/^Kept now; applied when (the Library|the new-episode form) opens\.$/);
     }
+    await pick("Library");
+    expect(screen.queryByTestId("notapplied-library.show_suggestions")).toBeNull(); // Insights applies it now (rwr-suggest-key)
     await pick("Research defaults");
     for (const k of ["research.default_depth", "research.ask_over_fetch"]) expect(screen.queryByTestId("notapplied-" + k)).toBeNull();
     // the registry fixture marks exactly these keys; none can be drawn without the note

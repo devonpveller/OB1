@@ -241,7 +241,14 @@ await post("/__fail", { what: null });
 await click(`[...document.querySelectorAll('[data-testid=ins-warming-failed] button')].find(b=>/Retry/.test(b.textContent))`); await waitFor(`document.querySelector('[data-testid=ins-pair]') !== null`, 8000);
 ok((await count(T2("ins-pair"))) === 2, "Retry reads again and the pairs appear");
 // suggestions off (Settings > Library): both cards go, entirely, and are not read
-await post("/__plant/alice/library.show_suggestions", { value: false });
+// rwr-suggest-key: the person turns it off in Settings > Library itself (the real switch, the real write), then opens Insights; nothing is planted
+const SKT = `[data-testid="setting-library.show_suggestions"]`;
+await go("/settings?pane=user-library&row=library.show_suggestions&from=library");
+ok(await waitFor(`document.querySelector('${SKT} [data-testid=control]')?.checked === true`, 15000), "Settings > Library shows Show suggestions on (the default)");
+await click(`document.querySelector('${SKT} [data-testid=control]')`);
+ok(await waitFor(`document.querySelector('[data-testid="saved-library.show_suggestions"]')?.textContent === 'Saved'`, 8000), "flipping it saves");
+await go("/settings?pane=user-library");
+ok(await waitFor(`document.querySelector('${SKT} [data-testid=control]')?.checked === false`, 15000), "a reload of Settings shows it still off");
 const callsBefore = (await calls()).length;
 await go(insUrl); await heatReady(); await waitFor(`/Suggestions are off/.test(document.querySelector('[data-testid=ins-suggest-line]')?.textContent ?? '')`, 15000); await sleep(600);
 const bodyOff = await ev("document.body.innerText");

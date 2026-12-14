@@ -59,8 +59,17 @@ export const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_scre
 // rwr-lib-strip-pin: the person's two Recently viewed settings, as GET /settings returns them (settings/store.ts keyOut: `value` is what
 // the person stored, else null, and `default` is the registry's, init-settings-labels.sql): library.recent_size accepts ONLY 5, 8, 10 or
 // 15 (validation.options, setting_limits_problem; default 8), library.clear_on_signout a boolean (default false).
-export const PREF_KEYS = { "library.recent_size": 8, "library.clear_on_signout": false };
+export const PREF_KEYS = { "library.recent_size": 8, "library.clear_on_signout": false, "library.show_suggestions": true };
 export const RECENT_SIZE_OPTIONS = [5, 8, 10, 15];
+// rwr-suggest-key (slot 815, init-show-suggestions.sql): library.show_suggestions, a boolean (default true) judged by setting_problem's generic boolean branch:
+// only true or false is stored (null, the text "false", a number, an object, a list: 400). The row is listed with the registry's own words (keyOut's shape) so the
+// Settings screen can draw it; the other two PREF_KEYS stay the bare shape the Library reads. noSuggestKey = a server where slot 815 is not applied (not listed, 404).
+export const SUGGEST_KEY = "library.show_suggestions";
+export const SUGGEST_ROW = {
+  tier: "user", type: "boolean", section: "ui", position: 135, label: "Show suggestions",
+  help: "On: Insights offers Next to your interests and Edges warming up. Off: both are hidden and Insights says so. Kept with your account, so it stays as you set it in any browser.",
+  env: null, read_by: "openbrain-workbench-app Insights (Next to your interests, Edges warming up)", validation: {}, editable: true, tag: "only_you", unit: null, unit_divisor: 1, limits: null,
+};
 // rwr-lib-timeline (slot 807): the Library time strip's remembered span. A user-tier string key (max 64) judged by the registry's string rules and,
 // on top, by the guard trigger of init-timeline-span.sql (timeline_span_problem). `settingProblem` below mirrors both.
 export const SPAN_KEY = "library.timeline_span";
@@ -153,7 +162,7 @@ export function settingProblem(key, value) {
   if (!UI_KEYS.includes(key) && !(key in PREF_KEYS)) return `${key} is not a setting`;
   if (value === null || value === undefined) return "a value is required (delete the setting to go back to the default)";
   if (key === "library.recent_size") return typeof value === "number" && RECENT_SIZE_OPTIONS.includes(value) ? null : `${key}: must be one of 5, 8, 10 or 15 items`;
-  if (key === "library.clear_on_signout") return typeof value === "boolean" ? null : "must be true or false";
+  if (key === "library.clear_on_signout" || key === SUGGEST_KEY) return typeof value === "boolean" ? null : "must be true or false";
   if (jsonbText(value).length > 4096) return "the value is too large";
   if (key === "ui.start_screen") return typeof value === "string" && START_SCREENS.includes(value) ? null : `must be one of ${JSON.stringify(START_SCREENS)}`;
   if (key === "ui.locked_document" || key === "ui.last_document") {
@@ -187,8 +196,10 @@ export function settingProblem(key, value) {
 
 export function createLibraryFake({ docs, now = () => Date.now() }) {
   let noSpanKey = false;
+  let noSuggestKey = false;
   let sources, claims, held, tombstones, privateClaims, accounts, pending, seq, edges, privSources, records, graph, pages;
   const reset = () => {
+    noSuggestKey = false;
     const t = now();
     sources = new Map();
     for (let n = 1; n <= 12; n++) sources.set(SRC(n), { id: SRC(n), title: `SRC-SHARED Source ${n}`, lifecycle: "active", url: `https://example.org/s${n}`, created: iso(t - n * 3600e3) });
@@ -249,6 +260,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
   };
   reset();
 
+  // keyOut's shape for library.show_suggestions: the listing and the PUT / DELETE answers say the same thing (version, value and is_default of the caller's own row)
+  const suggestOut = (person) => ({ key: SUGGEST_KEY, ...SUGGEST_ROW, value: accounts[person].get(SUGGEST_KEY)?.value ?? null, default: true, is_default: !accounts[person].has(SUGGEST_KEY), version: cur(person, SUGGEST_KEY) });
   const cur = (person, key) => accounts[person].get(key)?.version ?? accounts.tomb[person].get(key) ?? 0;
   const err = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
 
@@ -260,27 +273,29 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       // a key a test planted (a registry key another item adds, e.g. library.show_suggestions) is listed once it is planted: a server without it does not list it
       // (the PREF_KEYS are listed below with their defaults, so a stored one is not listed twice)
       // V8 landing R8: and never the span key, which is listed only when served (noSpanKey: slot 807 not applied), even if a value was stored before
+      const prefs = Object.entries(PREF_KEYS).filter(([k]) => !(k === SUGGEST_KEY && noSuggestKey));
       const planted = [...accounts[person].keys()].filter((k) => !keys.includes(k) && !(k in PREF_KEYS) && k !== SPAN_KEY);
       return { status: 200, body: { admin: false, settings: [
         ...[...keys, ...planted].map((k) => ({ key: k, value: accounts[person].get(k)?.value ?? null, version: cur(person, k) })),
-        ...Object.entries(PREF_KEYS).map(([k, d]) => ({ key: k, value: accounts[person].get(k)?.value ?? null, default: d, is_default: !accounts[person].has(k), version: cur(person, k) })),
+        ...prefs.map(([k, d]) => (k === SUGGEST_KEY ? suggestOut(person) : { key: k, value: accounts[person].get(k)?.value ?? null, default: d, is_default: !accounts[person].has(k), version: cur(person, k) })),
       ] } };
     }
     const m = /^\/workbench\/settings\/(.+)$/.exec(p);
     if (!m) return null;
     const key = decodeURIComponent(m[1]);
-    if (!UI_KEYS.includes(key) && !(key in PREF_KEYS) && !(key === SPAN_KEY && !noSpanKey)) return err(404, `${key} is not a setting`);
+    if ((!UI_KEYS.includes(key) && !(key in PREF_KEYS) && !(key === SPAN_KEY && !noSpanKey)) || (key === SUGGEST_KEY && noSuggestKey)) return err(404, `${key} is not a setting`);
     if (method === "PUT") {
       if (!body || typeof body !== "object" || !("value" in body)) return err(400, "a JSON body {value, version?} is required");
       if (body.version !== undefined && (!Number.isInteger(body.version) || body.version < 0)) return err(400, "version must be a whole number");
       const why = settingProblem(key, body.value);
-      if (why) return err(400, key === SPAN_KEY ? `${key}: ${why}` : why);
+      if (why) return err(400, key === SPAN_KEY || key === SUGGEST_KEY ? `${key}: ${why}` : why);
       // the owner scope: a document path that is another user's answers like a missing one
       if ((key === "ui.locked_document" || key === "ui.last_document") && docs.db().docs.has(body.value) && !ownsDocument(who, body.value)) return err(404, "no such document");
       const c = cur(person, key);
       if (body.version !== undefined && body.version !== c) return err(409, `the setting changed since it was read (version ${c}, not ${body.version})`);
       accounts[person].set(key, { value: body.value, version: c + 1 });
       accounts.tomb[person].delete(key);
+      if (key === SUGGEST_KEY) return { status: 200, body: suggestOut(person) }; // the route answers with the row as stored (keyOut), never a bare value
       return { status: 200, body: { key, value: body.value, version: c + 1 } };
     }
     if (method === "DELETE") {
@@ -288,10 +303,10 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       if (v !== null && !/^\d{1,9}$/.test(v)) return err(400, "version must be a whole number");
       const c = cur(person, key);
       if (v !== null && Number(v) !== c) return err(409, `the setting changed since it was read (version ${c}, not ${v})`);
-      if (!accounts[person].has(key)) return { status: 200, body: { key, value: null, version: c } };
+      if (!accounts[person].has(key)) return { status: 200, body: key === SUGGEST_KEY ? suggestOut(person) : { key, value: null, version: c } };
       accounts[person].delete(key);
       accounts.tomb[person].set(key, c + 1);
-      return { status: 200, body: { key, value: null, version: c + 1 } };
+      return { status: 200, body: key === SUGGEST_KEY ? suggestOut(person) : { key, value: null, version: c + 1 } };
     }
     return null;
   }
@@ -683,6 +698,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
     rename(id, title) { const s = sources.get(id); if (s) s.title = title; },
     pendingRows() { return pending.map((r) => ({ ...r })); },
     setNoSpanKey(v) { noSpanKey = !!v; },
+    setNoSuggestKey(v) { noSuggestKey = !!v; },
     // rwr-lib-discover test controls (not routes): replace the wiki pages / add claim edges
     // rwr-lib-discover-fid: set when a source or claim joined the library (its created_at), and read the number of joined reads served
     setJoined(id, at) { const x = sources.get(id) ?? claims.get(id); if (x) x.created = at; },

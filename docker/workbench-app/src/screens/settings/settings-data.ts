@@ -116,6 +116,24 @@ export async function loadSettings(): Promise<Loaded> {
   return { admin, user, shared };
 }
 
+// ---- who a write is for (rwr-suggest-key) ----
+// A save is tied to the person who clicked: the screen's turn (bumped when the shell hands the page to another person), the account-state epoch
+// (bumped when another sign-in resets the state) AND the subject the page was drawn for. All three are read at click time and again before the write is
+// sent (against the server's own "who is signed in now", so the guard does not lean on the shell having noticed) and before EACH thing the answer
+// changes. The page is never trusted to know: unknown (whoami could not be read) is "no" - nothing is sent that cannot be tied to the person who clicked.
+export type Who = { turn: number; epoch: number; subject: string | null };
+export const sameWho = (a: Who, b: Who) => a.turn === b.turn && a.epoch === b.epoch && a.subject === b.subject;
+export type WhoCheck = "same" | "other" | "unknown";
+export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
+  if (!sameWho(w, now())) return "other";
+  if (w.subject === null) return "same"; // no person is on the page (the shell has none): nothing to compare
+  let sub: unknown;
+  try { sub = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { return sameWho(w, now()) ? "unknown" : "other"; }
+  if (!sameWho(w, now())) return "other";
+  if (typeof sub !== "string") return "unknown";
+  return sub === w.subject ? "same" : "other";
+}
+
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
 const fail = (e: unknown): SaveResult =>
   e instanceof ApiError ? { ok: false, status: e.status, message: e.message } : { ok: false, status: 0, message: "could not reach the server" };

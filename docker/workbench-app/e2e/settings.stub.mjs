@@ -29,6 +29,7 @@ REGISTRY.push(
   R({ key: "library.how_far_out", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 110, label: "How far out the Library looks", default: 2, validation: { min: 1, max: 3 } }),
   R({ key: "library.recent_size", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 120, label: "Recently viewed: how many items to keep", default: 24, validation: { min: 1, max: 24 } }),
   R({ key: "library.clear_on_signout", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "boolean", section: "ui", position: 130, label: "Clear Recently viewed when I sign out", default: false }),
+  R({ key: "library.show_suggestions", tier: "user", read_by: "openbrain-workbench-app Insights (Next to your interests, Edges warming up)", type: "boolean", section: "ui", position: 135, label: "Show suggestions", help: "On: Insights offers Next to your interests and Edges warming up. Off: both are hidden and Insights says so. Kept with your account, so it stays as you set it in any browser.", default: true }), // rwr-suggest-key (slot 815)
   R({ key: "library.hidden_suggestions", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "ref_list", section: "ui", position: 140, label: "Hidden suggestions", validation: { max_items: 100 } }),
   R({ key: "podcast.default_format", tier: "user", type: "string", section: "digest", position: 110, label: "Default podcast format", tag: "on_server", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", validation: { max_len: 120, ref: "podcast_format" } }),
   R({ key: "podcast.episode_minutes", tier: "user", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", type: "integer", section: "digest", position: 120, label: "Episode length (minutes)", default: 10, tag: "on_server", validation: { min: 3, max: 30 } }),
@@ -128,6 +129,8 @@ http.createServer((req, res) => {
       req.on("end", () => {
         const b = raw ? JSON.parse(raw) : {};
         if (b.version !== undefined && b.version !== ver(id)) return send({ error: `the setting changed since it was read (version ${ver(id)}, not ${b.version})` }, 409);
+        // setting_problem's boolean branch: only true or false is stored (null, the text "false", a number, an object or a list is a 400)
+        if (k.type === "boolean" && typeof b.value !== "boolean") return send({ error: `${key}: must be true or false` }, 400);
         if (CEIL[key] && b.value > CEIL[key].ceiling) return send({ error: `${key}: must be at most ${CEIL[key].ceiling} (${CEIL[key].ceiling_phrase})` }, 400);
         if (k.type === "integer" && (!Number.isInteger(b.value) || b.value > Number(k.validation.max ?? 1e9) || b.value < Number(k.validation.min ?? -1e9))) {
           return send({ error: `${key}: must be at most ${k.validation.max}` }, 400);
