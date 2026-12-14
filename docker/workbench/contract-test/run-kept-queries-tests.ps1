@@ -113,23 +113,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
@@ -290,13 +279,13 @@ try {
     $norm = "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE TRIGGER USER; ALTER TABLE public.sources ENABLE TRIGGER USER; END IF; END `$`$"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -c $norm
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -c $norm
-    $dPre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $dPre = & $dumpF (Get-Dump $db0 $dump)
     $rPre = & $rowsOf $db0
     Check ($dPre.Length -gt 1000) 'the chain built without 808: its schema dumped'
     $null = Dk cp (Join-Path $dockerDir 'init-kept-queries.sql') "${db}:/tmp/init-kept-queries.sql"
     $null = Dk cp (Join-Path $dockerDir 'revert-kept-queries.sql') "${db}:/tmp/revert-kept-queries.sql"
     $null = Dk cp (Join-Path $dockerDir 'check-kept-queries.sql') "${db}:/tmp/check-kept-queries.sql"
-    $dOrig = & $dumpF (Dk exec $db sh -c "$dump")
+    $dOrig = & $dumpF (Get-Dump $db $dump)
     $rOrig = & $rowsOf $db
     Check ((& $nkeys) -eq '7') 'seven kept-query keys after the chain'
     Check ($dOrig -ne $dPre) 'slot 808 changes the schema (the type CHECK, kept_query_problem(), setting_problem())'
@@ -306,7 +295,7 @@ try {
     Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 8 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports eight checks, all true'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ($script:rc -eq 0) 'init-kept-queries.sql re-run on a migrated database: no error'
-    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
+    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('kq-rv-$rand', 'ui.kept_query.runs', '{`"slots`":{`"general`":{`"q`":`"scratch`",`"recent`":[]}}}')"
     Check ($script:rc -eq 0) 'a stored kept query for a scratch owner is inserted'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "SELECT public.user_setting_clear('kq-rv-$rand', 'ui.kept_query.runs'); INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('kq-rv-$rand', 'ui.kept_query.library', '{`"slots`":{}}')"
@@ -315,11 +304,11 @@ try {
     Check ($script:rc -eq 0) 'revert-kept-queries.sql applied'
     Check ((& $leftRows) -eq '0') 'the revert leaves no row behind: no kept-query key, no stored value, no tombstone'
     Check ((& $rowsOf $db) -eq $rPre) 'forward then revert: the settings_keys rows are byte-identical to the chain without 808'
-    Check ((& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'forward then revert: the schema dump is byte-identical to the chain without 808 (function bodies included)'
+    Check ((& $dumpF (Get-Dump $db $dump)) -eq $dPre) 'forward then revert: the schema dump is byte-identical to the chain without 808 (function bodies included)'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-kept-queries.sql
     Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre -and (& $leftRows) -eq '0') 'revert twice: no error, nothing changes, still no row'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
-    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) 'forward after the revert restores the rows and the schema exactly'
+    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig) 'forward after the revert restores the rows and the schema exactly'
     $revTxt = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries.sql')
     Check ($revTxt -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN)' -and $revTxt -notmatch '(?i)DELETE FROM public\.(sources|claims|thoughts|research_notifications)') 'the revert drops no table, trigger or column and deletes nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "808 changes the schema: $($dOrig -ne $dPre); revert restores it: true"

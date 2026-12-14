@@ -111,23 +111,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
@@ -307,13 +296,13 @@ try {
   $dump = 'pg_dump -U postgres -d openbrain --schema-only --no-owner --no-privileges -n public'
   $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $regSql = "select count(*) from public.contract_registry_entries where registry in ('podcast_format_kinds','podcast_format_uses','podcast_prompt_modes','podcast_grounding_kinds')"
-  $d0 = & $dumpF (Dk exec $db2 sh -c "$dump")
+  $d0 = & $dumpF (Get-Dump $db2 $dump)
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-cast.sql
   Check ($script:rc -eq 0) 'init-cast.sql forward on a database with podcast rows: no error'
-  $d1 = & $dumpF (Dk exec $db2 sh -c "$dump")
+  $d1 = & $dumpF (Get-Dump $db2 $dump)
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-cast.sql
   Check ($script:rc -eq 0) 'init-cast.sql forward again: no error'
-  $d1b = & $dumpF (Dk exec $db2 sh -c "$dump")
+  $d1b = & $dumpF (Get-Dump $db2 $dump)
   Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
   Check ((Psql $db2 $regSql) -eq '12') 'twelve cast registry entries after the forward'
   $chk1 = (Dk exec $db2 psql -U postgres -d openbrain -X -A -t -q -f /tmp/check-cast.sql | Out-String)
@@ -324,7 +313,7 @@ try {
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "UPDATE public.podcast_presenters SET stance = 'rt stance' WHERE id = 'rt-p'; INSERT INTO public.podcast_presenter_grounding (presenter_id, owner_sub, position, kind, ref) VALUES ('rt-p', 'lab-rt-owner', 0, 'topic', 'rt topic')"
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-cast.sql
   Check ($script:rc -eq 0) 'revert-cast.sql applied (with a new field and a grounding row set)'
-  $d0b = & $dumpF (Dk exec $db2 sh -c "$dump")
+  $d0b = & $dumpF (Get-Dump $db2 $dump)
   if ($d0b -ne $d0) { Save 'schema-diff-revert.log' ((Compare-Object ($d0 -split "`n") ($d0b -split "`n") | Out-String)) }
   Check ($d0b -eq $d0) 'the revert restores the schema byte-identically (dump equal to the one before the forward)'
   Check ((Psql $db2 $regSql) -eq '0') 'and removes every cast registry entry'
@@ -333,7 +322,7 @@ try {
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-cast.sql
   Check ($script:rc -eq 0) 'revert twice: no error'
   $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-cast.sql
-  $d2 = & $dumpF (Dk exec $db2 sh -c "$dump")
+  $d2 = & $dumpF (Get-Dump $db2 $dump)
   if ($d2 -ne $d1) { Save 'schema-diff-reforward.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
   Check ($d2 -eq $d1) 'forward after the revert restores the forward schema exactly'
   $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-cast.sql'))

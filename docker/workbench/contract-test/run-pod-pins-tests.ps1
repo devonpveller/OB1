@@ -115,23 +115,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 . (Join-Path $PSScriptRoot 'rest-door-lab.ps1') # the /rest/v1 door the renderer's REST client calls (Write-LabLegacyCaddyfile)
@@ -258,7 +247,7 @@ try {
     $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-podcast-pins.sql") "${db0}:/tmp/$f.sql" }
-    $pre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $pre = & $dumpF (Get-Dump $db0 $dump)
     Check ($pre -notmatch 'podcast_pins') 'the pre-810 schema has no pins table'
     $chk0 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
     Check ($chk0 -match 'podcast pins check: FAIL') 'before the init the check says FAIL (the table is not there)'
@@ -270,17 +259,17 @@ try {
     for ($cycle = 1; $cycle -le 2; $cycle++) {
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: init-podcast-pins.sql forward: no error"
-      $dF = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $dF = & $dumpF (Get-Dump $db0 $dump)
       if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
-      Check ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      Check ((& $dumpF (Get-Dump $db0 $dump)) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
       $c0 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($c0 -match 'podcast pins check: PASS') "cycle ${cycle}: check-podcast-pins.sql PASS after the forward"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.podcast_pins (owner_sub, episode_id, position_ms, note) VALUES ('rehearsal-a', 'e7000000-0000-4000-8000-0000000000a1', 1500, 'one'), ('rehearsal-b', 'e7000000-0000-4000-8000-0000000000a1', 2500, 'two')"
       Check ($script:rc -eq 0) "cycle ${cycle}: two pins planted (one is on someone else's shared episode)"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: revert-podcast-pins.sql applied (with pins present)"
-      $r1 = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $r1 = & $dumpF (Get-Dump $db0 $dump)
       if ($r1 -ne $pre) { Save "revert-diff-$cycle.log" ((Compare-Object ($pre -split "`n") ($r1 -split "`n") | Out-String)) }
       Check ($r1 -eq $pre) "cycle ${cycle}: the revert restores the pre-810 schema byte for byte (dump with grants identical)"
       $regNow = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select (select count(*) from public.contract_registries) || '/' || (select count(*) from public.contract_registry_entries)" | Out-String).Trim()
@@ -288,7 +277,7 @@ try {
       $left = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select count(*) from public.podcast_episodes where owner_sub like 'rehearsal-%'" | Out-String).Trim()
       Check ($left -eq '2') "cycle ${cycle}: the episodes are untouched ($left)"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
-      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-810 schema byte for byte"
+      Check (($script:rc -eq 0) -and ((& $dumpF (Get-Dump $db0 $dump)) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-810 schema byte for byte"
       $cR = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($cR -match 'podcast pins check: FAIL') "cycle ${cycle}: after the revert the check says FAIL (the table is gone)"
     }

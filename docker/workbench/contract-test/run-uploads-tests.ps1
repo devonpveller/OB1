@@ -120,23 +120,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker 6000 ([string[]]$args) }
@@ -333,26 +322,26 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'init-upload-sessions.sql') "${db0}:/tmp/i610.sql"
     $null = Dk cp (Join-Path $dockerDir 'revert-upload-sessions.sql') "${db0}:/tmp/r610.sql"
     $null = Dk cp (Join-Path $dockerDir 'check-upload-sessions.sql') "${db0}:/tmp/c610.sql"
-    $pre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $pre = & $dumpF (Get-Dump $db0 $dump)
     Check ($pre -notmatch 'upload_sessions') 'the pre-610 schema has no upload tables'
     $lk = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i610.sql
     Check ($script:rc -eq 0) "init-upload-sessions.sql forward on the pre-610 database: no error"
-    $d1 = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $d1 = & $dumpF (Get-Dump $db0 $dump)
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i610.sql
-    $d1b = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $d1b = & $dumpF (Get-Dump $db0 $dump)
     Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump with grants identical)'
     $c0 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/c610.sql | Out-String).Trim()
     Check ($c0 -match 'upload sessions check: PASS') 'check-upload-sessions.sql: PASS after the forward'
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/r610.sql
     Check ($script:rc -eq 0) 'revert-upload-sessions.sql applied'
-    $r1 = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $r1 = & $dumpF (Get-Dump $db0 $dump)
     if ($r1 -ne $pre) { Save 'revert-diff.log' ((Compare-Object ($pre -split "`n") ($r1 -split "`n") | Out-String)) }
     Check ($r1 -eq $pre) 'the revert restores the pre-610 schema byte for byte (dump with grants identical to before the forward)'
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/r610.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
-    Check (((& $dumpF (Dk exec $db0 sh -c "$dump"))) -eq $pre) 'revert x2 leaves the pre-610 schema byte for byte'
+    Check (((& $dumpF (Get-Dump $db0 $dump))) -eq $pre) 'revert x2 leaves the pre-610 schema byte for byte'
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i610.sql
-    $d2 = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $d2 = & $dumpF (Get-Dump $db0 $dump)
     Check ($d2 -eq $d1) 'forward after the revert restores the 610 schema exactly (dump identical to the first forward)'
     $c2 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/c610.sql | Out-String).Trim()
     Check ($c2 -match 'upload sessions check: PASS') 'and the check passes again'

@@ -40,7 +40,8 @@ $script:fail = 0
 function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
-function Dk { $o = (& docker @args 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o }
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
+function Dk { $a = [string[]]$args; Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
 function Clean([string]$s) { return ($s -replace '\x1b\[[0-9;]*m', '') }
 $log = @()
 function Note([string]$m) { Write-Host $m; $script:log += $m }

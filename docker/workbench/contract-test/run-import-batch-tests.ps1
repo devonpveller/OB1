@@ -124,23 +124,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker 14400 ([string[]]$args) }
@@ -407,7 +396,7 @@ try {
     $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-import-batch.sql") "${db0}:/tmp/$f.sql" }
-    $pre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $pre = & $dumpF (Get-Dump $db0 $dump)
     Check ($pre -notmatch 'import_batches' -and $pre -notmatch 'batch_id') 'the pre-794 schema has no batch tables and no import_jobs.batch_id'
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -c "INSERT INTO public.import_jobs (status, mode, owner_sub, url, refinery_id) VALUES ('held', 'add', 'keep-me', 'http://keep.example/a', gen_random_uuid()), ('done', 'import', 'keep-me', NULL, NULL)"
     $keep = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select count(*) from public.import_jobs where owner_sub = 'keep-me'" | Out-String).Trim()
@@ -417,23 +406,23 @@ try {
     for ($cycle = 1; $cycle -le 2; $cycle++) {
       $lk = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: init-import-batch.sql forward: no error"
-      $dF = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $dF = & $dumpF (Get-Dump $db0 $dump)
       if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
-      Check ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      Check ((& $dumpF (Get-Dump $db0 $dump)) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
       $c0 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($c0 -match 'import batch check: PASS') "cycle ${cycle}: check-import-batch.sql PASS after the forward"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant
       Check ($script:rc -eq 0) "cycle ${cycle}: a batch, its job, item and private item planted"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: revert-import-batch.sql applied (with batch rows present)"
-      $r1 = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $r1 = & $dumpF (Get-Dump $db0 $dump)
       if ($r1 -ne $pre) { Save "revert-diff-$cycle.log" ((Compare-Object ($pre -split "`n") ($r1 -split "`n") | Out-String)) }
       Check ($r1 -eq $pre) "cycle ${cycle}: the revert restores the pre-794 schema byte for byte (dump with grants identical)"
       $left = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select (select count(*) from public.import_jobs where owner_sub = 'keep-me') || '/' || (select count(*) from public.import_jobs where owner_sub = 'rehearsal')" | Out-String).Trim()
       Check ($left -eq '2/0') "cycle ${cycle}: the ordinary import jobs are kept and the batch job is gone ($left)"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
-      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-794 schema byte for byte"
+      Check (($script:rc -eq 0) -and ((& $dumpF (Get-Dump $db0 $dump)) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-794 schema byte for byte"
       $cR = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($cR -match 'import batch check: FAIL') "cycle ${cycle}: after the revert the check says FAIL (the tables are gone)"
     }
@@ -455,7 +444,7 @@ try {
     $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-file-score.sql") "${db1}:/tmp/$f.sql" }
-    $pre9 = & $dumpF (Dk exec $db1 sh -c "$dump")
+    $pre9 = & $dumpF (Get-Dump $db1 $dump)
     Check ($pre9 -notmatch 'norm_hash' -and $pre9 -notmatch 'reason_code') 'the pre-799 schema has no norm_hash and no decision columns'
     $regBefore = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.contract_registry_entries where registry = 'credibility_terms'" | Out-String).Trim()
     $plant9 = "WITH b AS (INSERT INTO public.import_batches (owner_sub, actor_sub, kind, who_sees) VALUES ('rehearsal', 'rehearsal', 'files', 'everyone') RETURNING id), i AS (INSERT INTO public.import_batch_items (batch_id, position, outcome, input, reason) SELECT id, 1, 'left_out', 'x.pdf', 'r' FROM b RETURNING batch_id) INSERT INTO public.library_private_items (owner_sub, batch_id, title, content, content_type, content_hash) SELECT 'rehearsal', batch_id, 't', 'planted text', 'pdf', md5('planted text') FROM i"
@@ -463,10 +452,10 @@ try {
     for ($cycle = 1; $cycle -le 2; $cycle++) {
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: init-file-score.sql forward: no error"
-      $dF = & $dumpF (Dk exec $db1 sh -c "$dump")
+      $dF = & $dumpF (Get-Dump $db1 $dump)
       if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
-      Check ((& $dumpF (Dk exec $db1 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      Check ((& $dumpF (Get-Dump $db1 $dump)) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
       $c1 = (Dk exec $db1 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($c1 -match 'file score check: PASS') "cycle ${cycle}: check-file-score.sql PASS after the forward"
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant9
@@ -476,7 +465,7 @@ try {
       Check ($script:rc -eq 0) "cycle ${cycle}: a decision recorded on the item"
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: revert-file-score.sql applied (with decision rows present)"
-      $r1 = & $dumpF (Dk exec $db1 sh -c "$dump")
+      $r1 = & $dumpF (Get-Dump $db1 $dump)
       if ($r1 -ne $pre9) { Save "revert799-diff-$cycle.log" ((Compare-Object ($pre9 -split "`n") ($r1 -split "`n") | Out-String)) }
       Check ($r1 -eq $pre9) "cycle ${cycle}: the revert restores the pre-799 schema byte for byte (dump with grants identical)"
       $regAfter = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.contract_registry_entries where registry = 'credibility_terms'" | Out-String).Trim()
@@ -484,7 +473,7 @@ try {
       $kept = (Dk exec $db1 psql -U postgres -d openbrain -tAc "select count(*) from public.library_private_items where owner_sub = 'rehearsal'" | Out-String).Trim()
       Check ($kept -eq '1') "cycle ${cycle}: the private item itself is kept by the revert"
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
-      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db1 sh -c "$dump")) -eq $pre9)) "cycle ${cycle}: revert twice: no error, the pre-799 schema byte for byte"
+      Check (($script:rc -eq 0) -and ((& $dumpF (Get-Dump $db1 $dump)) -eq $pre9)) "cycle ${cycle}: revert twice: no error, the pre-799 schema byte for byte"
       $cR = (Dk exec $db1 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($cR -match 'file score check: FAIL') "cycle ${cycle}: after the revert the check says FAIL"
       $null = Dk exec $db1 psql -U postgres -d openbrain -X -q -c "DELETE FROM public.import_batch_items WHERE input = 'x.pdf'"
@@ -507,7 +496,7 @@ try {
     $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-import-override.sql") "${db2}:/tmp/$f.sql" }
-    $pre6 = & $dumpF (Dk exec $db2 sh -c "$dump")
+    $pre6 = & $dumpF (Get-Dump $db2 $dump)
     Check ($pre6 -notmatch 'override_requested_by') 'the pre-806 schema has no request columns'
     $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.import_batches (owner_sub, actor_sub, kind, who_sees) VALUES ('rehearsal', 'rehearsal', 'files', 'everyone')"
     $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.import_batch_items (batch_id, position, outcome, input, reason) SELECT id, p, 'left_out', 'x' || p || '.pdf', 'r' FROM public.import_batches, generate_series(1, 2) p WHERE owner_sub = 'rehearsal'"
@@ -519,10 +508,10 @@ try {
     for ($cycle = 1; $cycle -le 2; $cycle++) {
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: init-import-override.sql forward: no error"
-      $dF = & $dumpF (Dk exec $db2 sh -c "$dump")
+      $dF = & $dumpF (Get-Dump $db2 $dump)
       if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
-      Check ((& $dumpF (Dk exec $db2 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      Check ((& $dumpF (Get-Dump $db2 $dump)) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
       $c2 = (Dk exec $db2 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($c2 -match 'import override check: PASS') "cycle ${cycle}: check-import-override.sql PASS after the forward"
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant6a
@@ -531,13 +520,13 @@ try {
       Check ($script:rc -eq 0) "cycle ${cycle}: an accepted request (reason code override) planted"
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: revert-import-override.sql applied (with request rows present)"
-      $r1 = & $dumpF (Dk exec $db2 sh -c "$dump")
+      $r1 = & $dumpF (Get-Dump $db2 $dump)
       if ($r1 -ne $pre6) { Save "revert806-diff-$cycle.log" ((Compare-Object ($pre6 -split "`n") ($r1 -split "`n") | Out-String)) }
       Check ($r1 -eq $pre6) "cycle ${cycle}: the revert restores the pre-806 schema byte for byte (dump with grants identical)"
       $kept = (Dk exec $db2 psql -U postgres -d openbrain -tAc "select string_agg(input || ':' || decision || ':' || reason_code, ',' order by input) from public.import_batch_items where input in ('x1.pdf', 'x2.pdf')" | Out-String).Trim()
       Check ($kept -eq 'x1.pdf:kept_private:kept_private,x2.pdf:shared:cleared') "cycle ${cycle}: both items are kept; the override-shared one reads cleared again ($kept)"
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
-      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db2 sh -c "$dump")) -eq $pre6)) "cycle ${cycle}: revert twice: no error, the pre-806 schema byte for byte"
+      Check (($script:rc -eq 0) -and ((& $dumpF (Get-Dump $db2 $dump)) -eq $pre6)) "cycle ${cycle}: revert twice: no error, the pre-806 schema byte for byte"
       $cR = (Dk exec $db2 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($cR -match 'import override check: FAIL') "cycle ${cycle}: after the revert the check says FAIL"
       $null = Dk exec $db2 psql -U postgres -d openbrain -X -q -c "UPDATE public.import_batch_items SET decision = 'kept_private', reason_code = 'kept_private', promoted_at = NULL WHERE input = 'x2.pdf'"

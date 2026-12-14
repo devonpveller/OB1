@@ -101,23 +101,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker 6000 ([string[]]$args) }
@@ -262,11 +251,11 @@ try {
     $null = Dk cp (Join-Path $dockerDir 'revert-research-run-views.sql') "${db}:/tmp/r640.sql"
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     $fnAcl = "select string_agg(p.proname || '=' || coalesce(p.proacl::text, 'null'), ';' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('run_view_archive','run_view_unarchive','run_views_of','run_handbacks_of')"
-    $d1 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d1 = & $dumpF (Get-Dump $db $dump)
     $facl1 = (Dk exec $db psql -U postgres -d openbrain -tAc $fnAcl | Out-String).Trim()
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i640.sql
     Check ($script:rc -eq 0) 'init-research-run-views.sql re-run on a migrated database: no error'
-    $d1b = & $dumpF (Dk exec $db sh -c "$dump")
+    $d1b = & $dumpF (Get-Dump $db $dump)
     Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
     Check (((Dk exec $db psql -U postgres -d openbrain -tAc $fnAcl | Out-String).Trim()) -eq $facl1) 'forward twice leaves the function grants as they were'
     Check ($facl1 -match 'ob_workbench=X' -and $facl1 -notmatch 'ob_app_memory|service_role|anon' -and $facl1 -notmatch '(^|[{,])=X') "the functions' grants are the owner's and ob_workbench's only"
@@ -274,14 +263,14 @@ try {
     Check ($script:rc -eq 0) 'revert-research-run-views.sql applied'
     $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.research_run_views') is null and to_regprocedure('public.run_views_of(text)') is null and to_regprocedure('public.run_handbacks_of(text)') is null" | Out-String).Trim()
     Check ($gone -eq 't') 'the revert removes the table and the functions'
-    $d0 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d0 = & $dumpF (Get-Dump $db $dump)
     Check ($d0 -notmatch 'research_run_views|run_view_archive' -and $d1 -match 'research_run_views') 'the reverted schema has none of slot 640; the forward one does'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/r640.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
-    $d0b = & $dumpF (Dk exec $db sh -c "$dump")
+    $d0b = & $dumpF (Get-Dump $db $dump)
     Check ($d0b -eq $d0) 'revert x2 leaves the schema byte-identical to revert x1'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/i640.sql
-    $d2 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d2 = & $dumpF (Get-Dump $db $dump)
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
     Check (((Dk exec $db psql -U postgres -d openbrain -tAc $fnAcl | Out-String).Trim()) -eq $facl1) 'and the function grants'

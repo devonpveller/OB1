@@ -113,23 +113,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
@@ -263,7 +252,7 @@ select x from (
   $aclOf = { param($c) ((Dk exec $c psql -U postgres -d openbrain -tA -c $aclSql) -split "`n" | Where-Object { $_ -ne '' }) }
   foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-settings-labels.sql") "${db}:/tmp/$f-settings-labels.sql" }
   if (-not $Red) {
-    $dPre = & $dumpF (Dk exec $db sh -c "$dump")
+    $dPre = & $dumpF (Get-Dump $db $dump)
     $rPre = & $rowsOf $db
     $aPre = & $aclOf $db
     Check ($dPre.Length -gt 1000 -and $aPre.Count -gt 50 -and $rPre -match ' [0-9]+$') "the database without 811: its schema (with privileges), $($rPre.Split(' ')[1]) registry rows and $($aPre.Count) ACL / role facts dumped"
@@ -327,7 +316,7 @@ select x from (
     $flogs = Dk logs $dbf
     Check ($flogs -match 'PostgreSQL init process complete' -and @(($flogs -split "`n") | Where-Object { $_ -match 'ERROR:' }).Count -eq 0) 'a fresh volume built from the chain with 811 in its place (compose mount): initdb completes with no ERROR'
     $rFresh = & $rowsOf $dbf
-    $dOrig = & $dumpF (Dk exec $db sh -c "$dump")
+    $dOrig = & $dumpF (Get-Dump $db $dump)
     $rOrig = & $rowsOf $db
     $aOrig = & $aclOf $db
     Check ($dOrig -ne $dPre) 'slot 811 changes the schema (the dump differs from the database without 811)'
@@ -346,15 +335,15 @@ select x from (
     Check ($script:rc -eq 0 -and $co[-1] -eq 'check: OK' -and @($co | Where-Object { $_ -match '=[1-9]' }).Count -eq 0 -and $co.Count -eq 17) "[5b] check-settings-labels.sql (read-only) prints 16 rules at 0 and check: OK ($($co.Count - 1) rules)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-settings-labels.sql
     Check ($script:rc -eq 0) 'init-settings-labels.sql re-run on a migrated database: no error'
-    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig -and ((& $aclOf $db) -join "`n") -eq ($aOrig -join "`n")) 'forward twice changes nothing (rows, schema with privileges, ACL facts identical)'
+    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig -and ((& $aclOf $db) -join "`n") -eq ($aOrig -join "`n")) 'forward twice changes nothing (rows, schema with privileges, ACL facts identical)'
     # revert -> the chain without 811, byte for byte; twice
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-settings-labels.sql
     Check ($script:rc -eq 0) 'revert-settings-labels.sql applied'
     Check ((& $rowsOf $db) -eq $rPre) 'forward then revert: the settings_keys rows are byte-identical to the chain without 811'
-    Check ((& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'forward then revert: the schema dump (with privileges) is byte-identical to the chain without 811'
+    Check ((& $dumpF (Get-Dump $db $dump)) -eq $dPre) 'forward then revert: the schema dump (with privileges) is byte-identical to the chain without 811'
     Check (((& $aclOf $db) -join "`n") -eq ($aPre -join "`n")) 'forward then revert: every ACL, policy, role and membership fact is identical to the chain without 811'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-settings-labels.sql
-    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'revert twice: no error, nothing changes'
+    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre -and (& $dumpF (Get-Dump $db $dump)) -eq $dPre) 'revert twice: no error, nothing changes'
     # existing values: planted on the pre-811 registry (1 to 24; 1 to 3), moved by init, put back by revert
     $q = { param($x) (Dk exec $db psql -U postgres -d openbrain -X -tAc $x).Trim() }
     $null = & $q "INSERT INTO public.podcast_teams (id, owner_sub, name) VALUES ('lbl-t-$rand', 'lbl-team-$rand', 'Kept team $rand')"
@@ -375,10 +364,10 @@ select x from (
     Save 'values-mapping.log' "before 811: $before`nafter init:  $after`nafter revert: $reverted"
     Check ($reverted -match '(^| )24=24@3' -and $reverted -match '(^| )12=12@3' -and $reverted -match '(^| )1=1@3' -and $reverted -match '(^| )7=7@3' -and $reverted -match '(^| )3=3@3' -and $reverted -match '(^| )8=8@1' -and $reverted -match '(^| )chg=10@3' -and $reverted -match ('team="lbl-t-' + $rand + '"@1')) "the revert puts each moved value back and leaves a value changed since: $reverted"
     Check ((& $q "SELECT count(*) FROM public.user_settings WHERE key = 'research.strictness'") -eq '0') 'the revert removes the strictness key and any value of it'
-    Check ((& $rowsOf $db) -eq $rPre -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPre) 'with values planted, the revert still leaves registry rows and schema equal to the chain without 811'
+    Check ((& $rowsOf $db) -eq $rPre -and (& $dumpF (Get-Dump $db $dump)) -eq $dPre) 'with values planted, the revert still leaves registry rows and schema equal to the chain without 811'
     $null = & $q "DELETE FROM public.user_settings WHERE owner_sub LIKE 'lbl-%-$rand'"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-settings-labels.sql
-    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig -and ((& $aclOf $db) -join "`n") -eq ($aOrig -join "`n")) 'forward after the revert restores the rows, the schema and the ACL facts exactly (as the first forward)'
+    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Get-Dump $db $dump)) -eq $dOrig -and ((& $aclOf $db) -join "`n") -eq ($aOrig -join "`n")) 'forward after the revert restores the rows, the schema and the ACL facts exactly (as the first forward)'
     $co2 = @((Dk exec $db psql -U postgres -d openbrain -X -A -t -q -f /tmp/check-settings-labels.sql) -split "`n" | Where-Object { $_ -ne '' })
     Check ($co2[-1] -eq 'check: OK') 'check-settings-labels.sql prints check: OK after the cycle'
     $revTxt = Get-Content -Raw (Join-Path $dockerDir 'revert-settings-labels.sql')

@@ -45,6 +45,7 @@ function Save([string]$name, [string]$text) { [System.IO.File]::WriteAllText((Jo
 function ReadLf([string]$p) { return ([System.IO.File]::ReadAllText($p, $utf8)) -replace "`r`n", "`n" }
 
 # every docker call: only this run's container, never a network, a port, a volume, compose or a build
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Dk {
   $a = [string[]]$args
   $all = $a -join ' '
@@ -52,15 +53,7 @@ function Dk {
   if ($a[0] -eq 'run' -and $all -match '(^|\s)(-p|-P|--publish|--publish-all|-v|--volume|--mount)(\s|=|$)') { throw 'unit shim refused: a port or a mount' }
   if ($a[0] -eq 'run' -and $all -notmatch '--network none') { throw 'unit shim refused: a container not on --network none' }
   if ($a[0] -in @('exec', 'cp', 'rm', 'logs') -and $all -notmatch [regex]::Escape($db)) { throw 'unit shim refused: not this run''s container' }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { }; $script:rc = 124; return 'TIMEOUT' }
-  $p.WaitForExit(); $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc 300 $a)
 }
 function Q([string]$q) { return ((Dk exec $db psql -U postgres -d unit -X -A -t -q -c $q) | Out-String).Trim() }
 function Psql-Text([string]$sql, [string]$tag) {
