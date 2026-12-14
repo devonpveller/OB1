@@ -315,5 +315,42 @@ describe("fix round 2: the toast layer ignores a missing subject (a failed who-a
     fireEvent.click(screen.getByTestId("toast-undo"));
     await new Promise((r) => setTimeout(r, 300));
     expect(seen.slice(mark).filter((r) => r.method !== "GET")).toEqual([]);
+    // rwr-signout-button: the person is told, in one plain sentence, that nothing was undone (no silent dismissal)
+    expect(screen.getByTestId("toasts").textContent).toContain("You are signed out, so nothing was undone");
+  });
+  it("whoami answering 401 (signed out) says the same sentence and writes nothing; a DIFFERENT person answering says nothing and writes nothing", async () => {
+    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+    render(ui(alice.sub)); await ready();
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    const real = fake;
+    let mode: "out" | "bob" = "out";
+    const mark = seen.length;
+    setFetcher(async (url, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      seen.push({ method, url, body, who });
+      if (url.split("?")[0] === "/workbench/workspace/whoami") {
+        return mode === "out" ? new Response(JSON.stringify({ error: "sign in" }), { status: 401 })
+          : new Response(JSON.stringify({ subject_sub: bob.sub, actor_sub: bob.sub, name: bob.name }), { status: 200 });
+      }
+      const r = real.handle(PEOPLE[who], method, url, body);
+      return new Response(JSON.stringify(r?.body), { status: r?.status ?? 404 });
+    });
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await waitFor(() => expect(screen.getByTestId("toasts").textContent).toContain("You are signed out, so nothing was undone"));
+    expect(seen.slice(mark).filter((r) => r.method !== "GET")).toEqual([]);
+  });
+  it("a different person answering whoami: no sentence about signing out, and nothing written", async () => {
+    const a = post(alice, "source", SRC(1)).body.id; post(alice, "source", SRC(2));
+    render(ui(alice.sub)); await ready();
+    fireEvent.click(within(rowFor(a)).getByTestId("saved-remove"));
+    await waitFor(() => expect(screen.getByTestId("toast-undo")).toBeTruthy());
+    who = "bob"; // the server now answers bob
+    const mark = seen.length;
+    fireEvent.click(screen.getByTestId("toast-undo"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.slice(mark).filter((r) => r.method !== "GET")).toEqual([]);
+    expect(screen.getByTestId("toasts").textContent).not.toContain("signed out");
   });
 });

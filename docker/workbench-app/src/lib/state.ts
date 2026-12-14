@@ -379,6 +379,29 @@ export function personSignedIn(subject: string): void {
 }
 export const hasPendingClear = (): boolean => pendingClear !== null;
 
+// The Sign out button (rwr-signout-button): clear the person's Recently viewed list on the server WHILE THE SESSION STILL EXISTS, if they
+// asked for that (library.clear_on_signout, read fresh now, not the copy this page holds). The caller captured the epoch and the person at
+// the click; both are checked again after every await and right before the one write (a person who changed gets nothing written):
+//   "skipped" - the setting is off, nothing to clear;  "cleared" - the server's list is gone (or was empty);
+//   "failed"  - it could not be cleared (refused, unreachable, signed out already): the caller still signs the person out;
+//   "changed" - the page or the person is no longer the one who pressed: nothing was written and nobody should be signed out.
+// `whoNow` answers who the server says is signed in (null: nobody / unknown).
+export type SignOutClear = "skipped" | "cleared" | "failed" | "changed";
+export async function clearForSignOut(subject: string, my: number, whoNow: () => Promise<string | null>): Promise<SignOutClear> {
+  try {
+    const s = await loadUiState();
+    if (epoch !== my) return "changed";
+    const now = await whoNow();
+    if (epoch !== my) return "changed";
+    if (now !== null && now !== subject) return "changed"; // a different person is signed in: not theirs to clear, not theirs to sign out
+    if (!s.clearOnSignout) return "skipped";
+    if (now === null) return "failed";
+    if (s.recent.value === null) return "cleared";
+    await write<RecentItem[]>(UI_KEYS.recent, null, s.recent.version);
+    return "cleared";
+  } catch { return "failed"; }
+}
+
 const msg = (e: unknown, d: string) => (e instanceof Error ? e.message : d);
 
 // Reads the account into the page's copy. A document that is no longer live shows as "none"; a read that fails

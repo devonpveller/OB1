@@ -40,6 +40,16 @@ export async function isSamePerson(subject: string): Promise<boolean> {
   } catch { return false; }
 }
 
+// Who the server says is signed in, against `subject`: "same", "other" (a different person), "out" (nobody: signed out) or "unknown"
+// (the read failed some other way). A signed-out answer is a 401 or an answer with no person in it.
+export async function signedState(subject: string): Promise<"same" | "other" | "out" | "unknown"> {
+  try {
+    const { data } = await api<any>("GET", "/workbench/workspace/whoami");
+    if (typeof data?.subject_sub !== "string" || data.subject_sub === "") return "out";
+    return data.subject_sub === subject ? "same" : "other";
+  } catch (e) { return e instanceof ApiError && e.status === 401 ? "out" : "unknown"; }
+}
+
 export type Saved = { hash: string; listingOk: boolean };
 export class Conflict extends Error {
   constructor(public currentHash: string) { super("conflict"); }

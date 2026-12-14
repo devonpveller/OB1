@@ -9,7 +9,7 @@ import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { ApiError } from "../../lib/api";
 import { PrivateTab } from "../library/PrivateTab";
-import { isSamePerson } from "../document-editor/editor-data";
+import { isSamePerson, signedState } from "../document-editor/editor-data";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { titles } from "../../lib/recent";
 import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
@@ -79,7 +79,11 @@ function SavedFor({ subject, whoAnswered, onlyMe, range, onDates }: { subject: s
   const putBack = async (e: SavedEntry) => {
     // the person who took it off is the only one it is put back for: checked against the server's own answer before the save, and again
     // before the follow-up write, so a person who changed in between (with or without a state reset) gets nothing written
-    if (epoch.current !== stateEpoch() || !subject || !(await isSamePerson(subject))) return;
+    if (epoch.current !== stateEpoch()) return;
+    const st = await signedState(subject ?? "");
+    if (epoch.current !== stateEpoch()) return;
+    if (st === "out") { toast({ message: "You are signed out, so nothing was undone." }); return; } // signed out since the take-off: say so, write nothing
+    if (!subject || st !== "same") return;
     const o = await saveItem(e.item, e.kind);
     if (epoch.current !== stateEpoch()) return;
     if (o.kind === "saved") {
