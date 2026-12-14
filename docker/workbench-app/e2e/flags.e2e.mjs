@@ -312,5 +312,19 @@ await sleep(1500);
 const spaced = (await db()).flags.length === 1 && (await has("[data-testid=flag-done]"));
 ok(spaced, "a reference can be flagged from a document in a folder with a space");
 
+// ---- 10. rw-flag-private-src: a citation whose source is private to alice offers no Flag this source (a shared one does)
+await stub("/__reset", "POST");
+await setMode("alice");
+ok(await openDoc(), "alice's document opens again");
+ok(await openChip(2), "clicking citation [3] (a reference into alice's own private source) opens the drawer");
+await sleep(800); // the privacy read is the second request: give it time to land before asserting an absence
+ok(await has(flagBtn("reference")), "the private source's reference can still be flagged as a reference");
+ok(!(await has(flagBtn("source"))), "no Flag this source for the private source (hidden, not disabled)");
+ok((await ev(`[...document.querySelectorAll('button')].some(b=>/flag this source/i.test((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')))`)) === false, "no control named Flag this source exists in the page");
+ok(!(String(await ev(`document.body.innerText`))).includes(PRIV_TITLE), "the private source's title is not on the page");
+ok((await stub("/__log")).filter((x) => x.url.includes("/reader") && x.url.includes("d4")).length >= 1, "the drawer asked the reader for the privacy of the source");
+await click("[data-testid=drawer-close]");
+ok(await openChip(0) && await until(`!!document.querySelector(${JSON.stringify(flagBtn("source"))})`), "a shared source's citation [1] still offers Flag this source");
+
 console.log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILED`);
 process.exit(fails === 0 ? 0 : 1);
