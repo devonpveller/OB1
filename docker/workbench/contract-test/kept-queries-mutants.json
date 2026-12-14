@@ -214,12 +214,12 @@
       "kills": "rwr-search-scope: K9 'an unknown scope word' (and a stored 'everything' reads back): the registry accepts any word. -InitOverride"
     },
     {
-      "id": "MS3-sql-s-in-every-box",
+      "id": "MS3-sql-scopes-on-every-box",
       "layer": "db",
       "file": "OB1/docker/init-kept-queries.sql",
-      "find": "AND NOT (k = 's' AND v ? 'scopes')",
-      "replace": "AND NOT (k = 's')",
-      "kills": "rwr-search-scope: K9 'the other six boxes refuse s'; the scope-word check then fails closed for a box without scopes only by accident of the array test. -InitOverride"
+      "find": "Typed text, yours only; results are never kept.',\n        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{\"max_slots\":4,\"max_recent\":5,\"max_len\":80,\"max_slot_len\":200}', true, 'settings', 'only_you'),\n    ('ui.kept_query.documents'",
+      "replace": "Typed text, yours only; results are never kept.',\n        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{\"max_slots\":4,\"max_recent\":5,\"max_len\":80,\"max_slot_len\":200,\"scopes\":[\"document\",\"library\",\"library+mine\"]}', true, 'settings', 'only_you'),\n    ('ui.kept_query.documents'",
+      "kills": "rwr-search-scope: K9 'the other six boxes refuse s' (the row of Library lists the scope words, so its slots accept s). The other edit one could try, dropping the 'v ? scopes' test from the key check, is EQUIVALENT: the scope-word test right after it refuses an s where the row lists no scopes (defence in depth). -InitOverride"
     },
     {
       "id": "MS4-app-scope-write-unguarded",
