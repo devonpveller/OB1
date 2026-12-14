@@ -53,7 +53,7 @@ ok((await ev(`${T("signout")}?.textContent`)) === "Sign out" && (await ev(`${T("
 ok(await ev(`(()=>{const b=${T("signout")};b.focus();return document.activeElement===b && b.tabIndex>=0})()`), "it takes keyboard focus");
 await axe("Library with Sign out, light"); await scheme("dark"); await axe("Library with Sign out, dark"); await scheme("light");
 await view(400, 900); await go("/library"); await sleep(300);
-const bad = await ev(overflowExpr({ scroll: "any", edge: "both" }));
+const bad = await ev(overflowExpr({ scroll: false, edge: "both" }));
 ok(Array.isArray(bad) && bad.length === 0, `nothing inside main overflows at 400 px, the page does not scroll sideways ${JSON.stringify(bad)}`);
 ok(await ev(`document.documentElement.scrollWidth <= innerWidth && ${T("signout")}.getBoundingClientRect().right <= innerWidth`), "the Sign out button is on screen at 400 px");
 await shots("signout-400"); await view(1440);
