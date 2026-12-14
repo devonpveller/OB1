@@ -23,8 +23,11 @@ describe("the usual-time words against each depth's wall", () => {
 });
 
 describe("the cap has one home, and the words that name the cap did not move", () => {
-  it("WALL_MINUTES is the server's table, and the e2e stub serves the same walls", () => {
+  it("WALL_MINUTES is the server's table", () => {
     expect(WALL_MINUTES).toEqual(SERVER_WALL_MIN);
+  });
+  // e2e/ is not in the image build context (.dockerignore): the stub's walls are checked on the host run only.
+  it.skipIf(!existsSync("e2e/start.stub.mjs"))("the e2e stub serves the same walls", () => {
     const stub = readFileSync("e2e/start.stub.mjs", "utf8");
     for (const [k, v] of Object.entries(SERVER_WALL_MIN)) expect(stub).toContain(`${k}: { name: "${k}", rounds`), expect(stub).toMatch(new RegExp(String.raw`${k}: \{[^}]*wall_ms: ${v * 60000}\b`));
   });
