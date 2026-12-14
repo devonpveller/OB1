@@ -5,7 +5,7 @@
 // The flag is made from alice's CPU document (open in the writing surface) on the reference its citation [1] pins and on that
 // reference's source. A claim and a source screen are not in this app yet (phases 2 and 5): the same component is unit tested there.
 import { readFileSync } from "node:fs";
-import { uid, REF_A, SRC_A } from "./docs-fake.mjs";
+import { uid, REF_A, SRC_A, PRIV_TITLE } from "./docs-fake.mjs";
 import { overflowExpr } from "./overflow.mjs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";

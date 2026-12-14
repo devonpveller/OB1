@@ -88,7 +88,19 @@ export type Cited = {
   state: string;
   sourceId: string;        // the source the reference points into ("" when the answer did not name one)
   held: boolean;           // a HELD source (still in an idea's refinery): not in the shared library, so it cannot be flagged
+  // rw-flag-private-src: what the reader says of the source's privacy. false = a shared source (the reader answered `private: false`),
+  // true = private to the person, null = not known (no source, a held one, the reader did not answer, or its answer has no `private`
+  // boolean). "Flag this source" is offered for false ONLY.
+  priv: boolean | null;
 };
+// The one-source reader is the read that names a source's privacy (`private`, a boolean, in every 200 answer of it). A 404 (missing,
+// held, erased, another person's private source: one body) or any failure is "not known", never "shared".
+async function readPrivacy(sourceId: string): Promise<boolean | null> {
+  try {
+    const { data } = await api<any>("GET", `/workbench/contract/sources/${encodeURIComponent(sourceId)}/reader`);
+    return typeof data?.private === "boolean" ? data.private : null;
+  } catch { return null; }
+}
 export async function readCited(referenceId: string): Promise<Cited> {
   const { data } = await api<any>("GET", `/workbench/contract/references/${encodeURIComponent(referenceId)}`);
   // a reference id answers with its record; a plain source id (a [[source:...]] link) answers with the source only
@@ -112,7 +124,11 @@ export async function readCited(referenceId: string): Promise<Cited> {
       }
     } catch { /* the pinned words below still stand */ }
   }
-  return { referenceId, title: String(src?.title ?? "") || "Untitled source", pinned, current, quote, passage, state: String(data.state ?? ""), sourceId: sourceId || (!rec && !held && src ? referenceId : ""), held };
+  const srcId = sourceId || (!rec && !held && src ? referenceId : "");
+  // the reference read itself may already say so (`private: true` on the answer or its source block): that settles it as private
+  const said = data.private === true || src?.private === true;
+  const priv = said ? true : srcId && !held ? await readPrivacy(srcId) : null;
+  return { referenceId, title: String(src?.title ?? "") || "Untitled source", pinned, current, quote, passage, state: String(data.state ?? ""), sourceId: srcId, held, priv };
 }
 
 // ── "Research this" until Start research lands (phase 3): the document's own research route ──
