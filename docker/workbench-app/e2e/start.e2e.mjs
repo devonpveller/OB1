@@ -91,7 +91,7 @@ const shown = (await text("[data-testid=leaves-question]")).replace(/[“”]/g,
 ok(shown === cleaned(q), `the dialog shows the cleaned question: ${shown}`);
 ok(/Public pages it will read: https:\/\/example\.org\/public-board/.test(await text("[data-testid=leaves-links]")), "the public link the boundary found is listed");
 ok(/Up to 2 rounds of searching, up to 40 pages read, and it stops after 10 minutes\./.test(await text("[data-testid=leaves-limits]")), "the limits of the depth are shown in words");
-ok((await text("[data-testid=estimate]")) === "Standard: usually 10 to 20 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.", "the estimate names the admin limit in human units and follows the depth");
+ok((await text("[data-testid=estimate]")) === "Standard: usually 5 to 10 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.", "the estimate names the admin limit in human units and follows the depth");
 await axeBoth("Start research with a preview");
 // a change shows a new preview and Start is off meanwhile
 await setValue("[data-testid=start-question]", q + " Please be brief.");
@@ -193,7 +193,7 @@ await typeInto("[data-testid=start-question]", q);
 await waitFor(`!!document.querySelector('[data-testid=leaves-question]')`);
 await shot("start-from-document-1440");
 await click("[data-testid=depth-deep]"); await click("[data-testid=sources-community]");
-ok((await ev(`document.querySelector('[data-testid=sources-community]').getAttribute('aria-pressed')`)) === "true" && /^Deep: usually 20 to 30 minutes, at most the admin limit \(1 to 30 minutes\)\./.test(await text("[data-testid=estimate]")), "Deep, with community sources: chosen, and the estimate names the admin limit");
+ok((await ev(`document.querySelector('[data-testid=sources-community]').getAttribute('aria-pressed')`)) === "true" && /^Deep: usually 10 to 15 minutes, at most the admin limit \(1 to 30 minutes\)\./.test(await text("[data-testid=estimate]")), "Deep, with community sources: chosen, and the estimate names the admin limit");
 ok(await waitFor(`/It reads credible sources and community posts/.test(document.querySelector('[data-testid=leaves-sources]')?.textContent||'')`), "...and what leaves says community posts are read");
 await shot("start-deep-community-1440");
 await stub("/__community/off", "POST");

@@ -11,10 +11,14 @@ export type Depth = "quick" | "standard" | "deep";
 // The admin's limit on one run's wall time is a setting with these bounds (init-settings-defaults.sql: research.max_wall_ms
 // {"min":60000,"max":1800000}); a run never takes longer than what the admin set inside them. Said in human units, as the artboard does.
 export const ADMIN_LIMIT = "(1 to 30 minutes)";
+// Each depth's wall in minutes: the server's presets stop a run there (integrations/research-service/depth.ts DEPTHS wall_ms
+// 300000 / 600000 / 900000). The ONE home of the cap in this app: the usual-time words below never go past it, and a test pins
+// these to depth.ts. The Start dialog's "stops after N minutes" line comes from the server's preview, not from here.
+export const WALL_MINUTES: Record<Depth, number> = { quick: 5, standard: 10, deep: 15 };
 export const DEPTHS: { id: Depth; label: string; blurb: string; estimate: string }[] = [
-  { id: "quick", label: "Quick", blurb: "one pass, a short answer", estimate: `Quick: usually about 5 minutes. A run never takes longer than the admin limit ${ADMIN_LIMIT}.` },
-  { id: "standard", label: "Standard", blurb: "sources, claims and a report", estimate: `Standard: usually 10 to 20 minutes. It never runs past the admin limit ${ADMIN_LIMIT}. You can steer it while it runs.` },
-  { id: "deep", label: "Deep, with gaps", blurb: "follows up what is missing", estimate: `Deep: usually 20 to 30 minutes, at most the admin limit ${ADMIN_LIMIT}. It follows up what is missing.` },
+  { id: "quick", label: "Quick", blurb: "one pass, a short answer", estimate: `Quick: usually about ${WALL_MINUTES.quick} minutes. A run never takes longer than the admin limit ${ADMIN_LIMIT}.` },
+  { id: "standard", label: "Standard", blurb: "sources, claims and a report", estimate: `Standard: usually ${WALL_MINUTES.standard / 2} to ${WALL_MINUTES.standard} minutes. It never runs past the admin limit ${ADMIN_LIMIT}. You can steer it while it runs.` },
+  { id: "deep", label: "Deep, with gaps", blurb: "follows up what is missing", estimate: `Deep: usually ${WALL_MINUTES.deep * 2 / 3} to ${WALL_MINUTES.deep} minutes, at most the admin limit ${ADMIN_LIMIT}. It follows up what is missing.` },
 ];
 
 // What the run is about. There is no idea here, on purpose (operator decision 2026-11-22): an idea is researched from
