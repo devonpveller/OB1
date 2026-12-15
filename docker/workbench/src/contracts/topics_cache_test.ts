@@ -1,0 +1,131 @@
+// deno test src/contracts/topics_cache_test.ts - rw-discover-topics-speed: the shared topics list's refresh rule, with a fake
+// clock and a fake loader (no database). The DB lab's cases (library_integration_test.ts, library_topics_volume_test.ts) show the
+// same rule over the real statement.
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
+import { TopicsCache, topicsMaxAgeFromEnv } from "./logic/topics_cache.ts";
+import type { TopicsAnswer } from "./repo/library.ts";
+
+const list = (tag: string, n = 300): TopicsAnswer => ({
+  total: n + 7,
+  topics: Array.from({ length: n }, (_, i) => ({ slug: `content/tool/${tag}-${String(i).padStart(3, "0")}`, title: `${tag} ${i}`, page_class: "entity", sources: n - i, not_active: 0 })),
+});
+function rig(maxAgeMs = 60_000) {
+  let t = 1_000_000;
+  let gen = 0;
+  const gates: { resolve: (v: TopicsAnswer) => void; reject: (e: Error) => void }[] = [];
+  let manual = false;
+  const load = () => {
+    gen++;
+    const g = gen;
+    if (!manual) return Promise.resolve(list(`g${g}`));
+    return new Promise<TopicsAnswer>((resolve, reject) => gates.push({ resolve, reject }));
+  };
+  const c = new TopicsCache(load, maxAgeMs, () => t);
+  return {
+    c,
+    tick: (ms: number) => { t += ms; },
+    hold: () => { manual = true; },
+    release: (tag: string) => gates.shift()!.resolve(list(tag)),
+    failNext: (msg: string) => gates.shift()!.reject(new Error(msg)),
+    loads: () => gen,
+  };
+}
+const tag = (a: TopicsAnswer) => a.topics[0]?.slug.split("/").pop()!.split("-")[0];
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+Deno.test("topics cache: a cold read waits for one load; reads within half the bound are served without any load", async () => {
+  const r = rig();
+  const a = await r.c.get(120);
+  assertEquals(r.loads(), 1);
+  assertEquals(a.topics.length, 120);
+  assertEquals(a.total, 307);
+  for (let i = 0; i < 20; i++) { r.tick(1000); await r.c.get(120); } // 20 opens over 20 s
+  assertEquals(r.loads(), 1);
+});
+
+Deno.test("topics cache: between half the bound and the bound the read is answered from the current list and ONE refresh starts", async () => {
+  const r = rig();
+  await r.c.get(5);
+  r.tick(30_000);
+  r.hold();
+  const during = await r.c.get(5); // not blocked by the refresh, and not empty
+  assertEquals(tag(during), "g1");
+  assertEquals(during.topics.length, 5);
+  assertEquals(r.loads(), 2);
+  for (let i = 0; i < 5; i++) assertEquals(tag(await r.c.get(5)), "g1"); // still the old list while the refresh runs; no second refresh
+  assertEquals(r.loads(), 2);
+  r.release("g2");
+  await flush();
+  assertEquals(tag(await r.c.get(5)), "g2");
+});
+
+Deno.test("topics cache: a list is never served at or past the bound - the read waits for a fresh one", async () => {
+  const r = rig();
+  await r.c.get(5);
+  r.tick(59_999);
+  r.hold();
+  assertEquals(tag(await r.c.get(5)), "g1"); // just inside the bound (a background refresh starts)
+  r.release("g2");
+  await flush();
+  r.tick(60_000); // g2's age is counted from its START (59_999 after g1): now 60_000 old
+  const p = r.c.get(5);
+  let done = false;
+  p.then(() => { done = true; });
+  await flush();
+  assertEquals(done, false); // the read waits
+  r.release("g3");
+  assertEquals(tag(await p), "g3");
+});
+
+Deno.test("topics cache: five reads at once share ONE load (single flight)", async () => {
+  const r = rig();
+  r.hold();
+  const ps = [1, 2, 3, 4, 5].map((n) => r.c.get(n * 10));
+  await flush();
+  assertEquals(r.loads(), 1);
+  r.release("g1");
+  const out = await Promise.all(ps);
+  assertEquals(out.map((x) => x.topics.length), [10, 20, 30, 40, 50]);
+  assertEquals(r.c.refreshes, 1);
+});
+
+Deno.test("topics cache: one list for every caller - one caller's limit never shapes another's answer", async () => {
+  const r = rig();
+  const small = await r.c.get(5);
+  const big = await r.c.get(300);
+  assertEquals(small.topics.length, 5);
+  assertEquals(big.topics.length, 300);
+  assertEquals(big.topics.slice(0, 5), small.topics);
+  big.topics[0].sources = -1; // an answer handed out is a copy: changing it changes no later answer
+  assert((await r.c.get(1)).topics[0].sources > 0);
+});
+
+Deno.test("topics cache: a failed background refresh keeps the current list only until the bound; then the read fails, never older", async () => {
+  const r = rig();
+  await r.c.get(5);
+  r.tick(40_000);
+  r.hold();
+  assertEquals(tag(await r.c.get(5)), "g1");
+  r.failNext("statement timeout");
+  await flush();
+  r.tick(10_000);
+  assertEquals(tag(await r.c.get(5)), "g1"); // 50 s old: still inside the bound (a new refresh starts)
+  r.failNext("statement timeout");
+  await flush();
+  r.tick(10_000); // 60 s old
+  const p = r.c.get(5);
+  await flush();
+  r.failNext("statement timeout");
+  await assertRejects(() => p, Error, "statement timeout");
+});
+
+Deno.test("topics cache: the bound from the environment", () => {
+  assertEquals(topicsMaxAgeFromEnv(undefined), 60_000);
+  assertEquals(topicsMaxAgeFromEnv(""), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("abc"), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("-5"), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("0"), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("999"), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("700000"), 60_000);
+  assertEquals(topicsMaxAgeFromEnv("30000"), 30_000);
+});

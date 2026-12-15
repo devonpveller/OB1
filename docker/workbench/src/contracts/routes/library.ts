@@ -5,6 +5,7 @@ import * as lib from "../repo/library.ts";
 import { limit, queryParam } from "../schemas/common.ts";
 import { Joined, JoinedDays, LibraryTopics, LX, LXJ, RecentSources, WaitingClaims } from "../schemas/library.ts";
 import { BadRequest, parseLimit } from "../logic/scope.ts";
+import { TopicsCache } from "../logic/topics_cache.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
 const T = ["library (shared knowledge)"];
@@ -19,6 +20,11 @@ const dayOf = (s: string): number | null => {
 };
 
 export function registerLibrary(app: ContractApp, deps: ContractDeps) {
+  // rw-discover-topics-speed: the topics answer comes from ONE shared list at most deps.topicsMaxAgeMs old (logic/topics_cache.ts);
+  // absent (a test app that builds the contract app itself) = read on every call, as before
+  const topicsCache = deps.topicsMaxAgeMs && deps.topicsMaxAgeMs > 0
+    ? new TopicsCache(() => lib.topics(deps.db, lib.TOPICS_CAP), deps.topicsMaxAgeMs, undefined, deps.log)
+    : null;
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/waiting-claims`, operationId: "waitingClaims", tags: T,
     summary: "claims backed by exactly one active source (not contradicted), newest first, with the exact total",
@@ -54,11 +60,16 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/topics`, operationId: "libraryTopics", tags: T,
     summary: "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
+    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 60 seconds old " +
+      "(WORKBENCH_TOPICS_MAX_AGE_MS, default 60000): a list 30 s or older is refreshed in the background on the next read (that read is " +
+      "still answered from the current list), and a read of a list 60 s or older, or with none yet, waits for a fresh read. So a source " +
+      "that is hidden, cut loose or erased moves from `sources` to `not_active` within 60 seconds.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {
     try {
-      return send(c, LibraryTopics, await lib.topics(deps.db, parseLimit(c.req.valid("query").limit, 100, 300)));
+      const n = parseLimit(c.req.valid("query").limit, 100, 300);
+      return send(c, LibraryTopics, topicsCache ? await topicsCache.get(n) : await lib.topics(deps.db, n));
     } catch (e) {
       return fail(c, e);
     }

@@ -93,6 +93,7 @@ import type { Identity } from "./middleware/identity.ts";
 import { ownDocumentsReader } from "./data_export/documents.ts";
 import { privateViewsMode } from "./identity/private_view.ts";
 import { INTAKE_CONTENT_TYPES, isIntakeContentType } from "./intake/content_types.ts";
+import { topicsMaxAgeFromEnv } from "./contracts/logic/topics_cache.ts";
 
 // deno-postgres returns BIGINT columns (e.g. entities.id, thoughts.id) as JS
 // BigInt, which JSON.stringify cannot serialize → every response carrying one
@@ -202,7 +203,8 @@ export const importBatch = importBatchService({
     (await insertJobWithPayload<{ id: string }>(BATCH_FILE_JOB_SQL, batchJobArgs(who, null, filename, batchId), filename, bytes)).id,
   run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },
 });
-const contract = createContractApp({ ...cdeps, uploads, importBatch });
+// rw-discover-topics-speed: GET contract/library/topics answers from one shared list at most this old (logic/topics_cache.ts)
+const contract = createContractApp({ ...cdeps, uploads, importBatch, topicsMaxAgeMs: topicsMaxAgeFromEnv(Deno.env.get("WORKBENCH_TOPICS_MAX_AGE_MS")) });
 const contractDoc = openApiDocument(contract);
 app.get("/openapi.json", (c) => c.json(contractDoc));
 

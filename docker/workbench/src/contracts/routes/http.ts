@@ -52,6 +52,9 @@ export interface ContractDeps {
   // rwr-data-export: the caller's own documents with their versions (documents/ module; injected by src/app.ts for the same reason as
   // readOwnDocument). Absent = the export's documents file is empty.
   exportDocuments?: (sub: string) => Promise<import("../../data_export/catalog.ts").ExportDocument[]>;
+  // rw-discover-topics-speed: the oldest the shared topics list may be, in ms (logic/topics_cache.ts); src/app.ts passes
+  // WORKBENCH_TOPICS_MAX_AGE_MS (default 60 000). Absent = no list: every topics read runs the statement (the integration tests' apps).
+  topicsMaxAgeMs?: number;
 }
 
 export const PREFIX = "/workbench/contract";

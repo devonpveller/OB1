@@ -1,0 +1,229 @@
+// deno test src/contracts/library_topics_volume_test.ts - rw-discover-topics-speed: GET contract/library/topics at LIVE-LIKE size,
+// timed at the route over real HTTP (Deno.serve on 127.0.0.1 inside the lab container), with EXPLAIN (ANALYZE, BUFFERS) as the app role.
+//
+// SKIPPED unless CONTRACT_TEST_DB_HOST and TOPICS_VOLUME=1 are set. Only contract-test/run-library-topics-volume-lab.ps1 runs it, against
+// a disposable database it seeded with contract-test/library-topics-seed.sql (60k entity pages, 14k source pages, ...). Never point it
+// at a live database: the staleness step hides one source and restores it.
+//   TOPICS_VOLUME_MODE=base  the base tree (OB1 4e983b8d) is mounted: 3 timed reads at the route, EXPLAIN of the base statement; RED when
+//                            2 of 3 take over 8 s or hit the route's 8 s statement_timeout (the live failure, reproduced)
+//   TOPICS_VOLUME_MODE=fix   this tree: cold, 5 warm, 20 in a row + 5 in parallel (pg_stat_statements counts the statement), the same
+//                            answer as the base statement at volume, EXPLAIN of the new statement, staleness at volume
+// Every measured line starts with "VOL " so the runner's evidence file carries it.
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { Pool } from "postgres";
+import { Hono } from "hono";
+import { poolDb } from "./db.ts";
+import { RegistryReader } from "./registry.ts";
+import { createContractApp } from "./app.ts";
+import { unavailableScorer } from "./logic/reopen.ts";
+import { chunkText } from "../util/chunk.ts";
+import { identitySeam, seamDeps } from "../middleware/identity.ts";
+import { LEAF_ID, LEAF_RX, LIFECYCLE_OF } from "./repo/knowledge.ts";
+
+const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
+const MODE = Deno.env.get("TOPICS_VOLUME_MODE") ?? "fix";
+const ignore = !HOST || Deno.env.get("TOPICS_VOLUME") !== "1";
+const pool = !ignore
+  ? new Pool({
+    hostname: HOST!, port: 5432, database: "openbrain",
+    user: Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", password: Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "",
+  }, 8, true)
+  : null;
+const db = pool ? poolDb(pool) : null;
+const sql = <T = Record<string, unknown>>(text: string, args: unknown[] = []) => db!.query<T>(text, args);
+const say = (m: string) => console.log(`VOL ${m}`);
+
+// the base statement, as OB1 4e983b8d repo/library.ts topics() wrote it (the same helpers; this tree does not change them)
+const BASE_SQL = `WITH links AS (
+         SELECT s.slug AS leaf, l.target AS topic
+           FROM public.wiki_pages s CROSS JOIN LATERAL jsonb_array_elements_text(s.links) AS l(target)
+          WHERE s.page_class = 'source'
+         UNION
+         SELECT l.target AS leaf, e.slug AS topic
+           FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) AS l(target)
+          WHERE e.page_class IN ('entity', 'notebook') AND l.target ~ ${LEAF_RX}
+       ), per AS (
+         SELECT k.topic, ${LIFECYCLE_OF(LEAF_ID("k.leaf"))} AS lc
+           FROM links k
+          WHERE k.leaf ~ ${LEAF_RX}
+       ), grouped AS (
+         SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
+           FROM per p GROUP BY p.topic
+          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
+       )
+       SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
+         FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
+        ORDER BY g.sources DESC, w.slug ASC
+        LIMIT $1`;
+
+function serve(maxAgeMs?: number) {
+  const app = createContractApp({
+    db: db!, registry: new RegistryReader(db!, 0), scorer: unavailableScorer, chunk: chunkText, mountsRoot: "/tmp/contract-mounts",
+    embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))), streamPollMs: 20, log: (m: string) => say(`log: ${m}`),
+    ...(maxAgeMs ? { topicsMaxAgeMs: maxAgeMs } : {}),
+  } as Parameters<typeof createContractApp>[0]);
+  const front = new Hono();
+  const env = (k: string) => ({ WORKSPACE_IDENTITY_HEADER: "X-Test-Sub" } as Record<string, string>)[k];
+  front.use("*", identitySeam(seamDeps(null, env)));
+  front.route("/", app);
+  const srv = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, front.fetch);
+  const base = `http://127.0.0.1:${(srv.addr as Deno.NetAddr).port}/workbench/contract/library/topics`;
+  return {
+    srv,
+    async get(q: string, as = "alice") {
+      const t0 = performance.now();
+      const r = await fetch(base + q, { headers: { "X-Test-Sub": as } });
+      const body = await r.json() as Record<string, any>;
+      return { status: r.status, json: body, ms: Math.round(performance.now() - t0) };
+    },
+  };
+}
+// EXPLAIN (ANALYZE, BUFFERS) as the connecting role (the app role), with a generous per-statement timeout so the base plan completes
+async function explain(text: string, limit: number) {
+  return await db!.tx(async (t) => {
+    await t.query(`SET LOCAL statement_timeout = 180000`);
+    const rows = await t.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${text}`, [limit]);
+    return rows.map((r) => r["QUERY PLAN"]).join("\n");
+  });
+}
+async function rowsOf(text: string, limit: number) {
+  return await db!.tx(async (t) => {
+    await t.query(`SET LOCAL statement_timeout = 180000`);
+    return (await t.query<Record<string, unknown>>(text, [limit])).map((r) => ({
+      slug: r.slug, title: r.title, page_class: r.page_class, sources: Number(r.sources), not_active: Number(r.not_active), total: Number(r.total),
+    }));
+  });
+}
+async function statementCalls(prefix: string) {
+  const r = await sql<{ n: number | bigint }>(`SELECT coalesce(sum(calls), 0) AS n FROM pg_stat_statements WHERE query LIKE $1`, [`${prefix}%`]);
+  return Number(r[0].n);
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
+  const who = await sql<{ u: string; wm: string; v: string }>(`SELECT current_user AS u, current_setting('work_mem') AS wm, version() AS v`);
+  say(`as ${who[0].u}; work_mem ${who[0].wm}; ${who[0].v.split(" on ")[0]}`);
+  const counts = await sql<{ page_class: string; n: number | bigint }>(`SELECT page_class, count(*) AS n FROM public.wiki_pages GROUP BY 1 ORDER BY 1`);
+  say(`wiki_pages: ${counts.map((c) => `${c.page_class} ${Number(c.n)}`).join(", ")}`);
+  try {
+    if (MODE === "base") {
+      const s = serve();
+      try {
+        const runs: { status: number; ms: number }[] = [];
+        for (let i = 1; i <= 3; i++) {
+          const r = await s.get("?limit=120");
+          runs.push({ status: r.status, ms: r.ms });
+          say(`base route run ${i}: HTTP ${r.status} in ${r.ms} ms${r.status === 200 ? ` (${r.json.topics.length} topics of ${r.json.total})` : ` body ${JSON.stringify(r.json)}`}`);
+        }
+        const plan = await explain(BASE_SQL, 120);
+        say(`EXPLAIN (ANALYZE, BUFFERS) base statement, LIMIT 120, as ${who[0].u}:\n${plan}`);
+        const over = runs.filter((r) => r.status !== 200 || r.ms > 8000).length;
+        say(`base: ${over} of 3 runs over 8 s or cut by the route's 8 s statement_timeout`);
+        assert(over >= 2, `the lab does not reproduce the live failure: ${JSON.stringify(runs)}`);
+      } finally {
+        await s.srv.shutdown();
+      }
+      return;
+    }
+
+    const lib = await import("./repo/library.ts") as Record<string, unknown>;
+    const TOPICS_SQL = lib.TOPICS_SQL as string;
+    assert(typeof TOPICS_SQL === "string", "this tree exports TOPICS_SQL");
+    const prefix = TOPICS_SQL.slice(0, 26); // "WITH links AS MATERIALIZED"
+
+    // 1. the uncached new statement, three times at the SQL (what a refresh costs)
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      await rowsOf(TOPICS_SQL, 300);
+      say(`new statement (a refresh, LIMIT 300) run ${i}: ${Math.round(performance.now() - t0)} ms`);
+    }
+
+    // 2. at the route over HTTP, the shared list as the workbench runs it (60 s bound)
+    const s = serve(60_000);
+    try {
+      const before = await statementCalls(prefix);
+      const cold = await s.get("?limit=120");
+      say(`route cold (first call, includes the refresh): HTTP ${cold.status} in ${cold.ms} ms, ${cold.json.topics?.length} topics of ${cold.json.total}`);
+      assertEquals(cold.status, 200);
+      assertEquals(cold.json.topics.length, 120);
+      assert(cold.ms < 4000, `cold ${cold.ms} ms`);
+      const warm: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const r = await s.get("?limit=120", i % 2 ? "bob" : "alice");
+        assertEquals(r.status, 200);
+        assertEquals(r.json, cold.json);
+        warm.push(r.ms);
+      }
+      say(`route warm x5: ${warm.join(", ")} ms`);
+      assert(warm.every((m) => m < 2000));
+      const seq: number[] = [];
+      for (let i = 0; i < 20; i++) seq.push((await s.get("?limit=120")).ms);
+      const par = await Promise.all([1, 2, 3, 4, 5].map(() => s.get("?limit=120", "bob")));
+      say(`route 20 in a row: max ${Math.max(...seq)} ms; 5 in parallel: ${par.map((p) => `${p.status}/${p.ms}ms`).join(", ")}`);
+      assert(par.every((p) => p.status === 200 && p.ms < 2000));
+      const after = await statementCalls(prefix);
+      say(`pg_stat_statements: the topics statement ran ${after - before} time(s) for 1 cold + 5 warm + 20 in a row + 5 in parallel opens`);
+      assertEquals(after - before, 1);
+
+      // 3. the same answer as the base statement, row for row, at volume (LIMIT 300 and the route's LIMIT 120)
+      const t0 = performance.now();
+      const baseRows = await rowsOf(BASE_SQL, 300);
+      say(`base statement without the route's timeout (for the comparison): ${Math.round(performance.now() - t0)} ms`);
+      const newRows = await rowsOf(TOPICS_SQL, 300);
+      assertEquals(newRows, baseRows);
+      const viaRoute = cold.json.topics as Record<string, unknown>[];
+      assertEquals(viaRoute.map((x) => [x.slug, x.sources, x.not_active]), baseRows.slice(0, 120).map((x) => [x.slug, x.sources, x.not_active]));
+      assertEquals(cold.json.total, baseRows[0].total);
+      say(`same answer: base and new statement equal row for row at LIMIT 300 (total ${baseRows[0].total}); the route's 120 equal the base's first 120`);
+
+      // 4. EXPLAIN (ANALYZE, BUFFERS) of the new statement as the app role
+      const plan = await explain(TOPICS_SQL, 300);
+      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}:\n${plan}`);
+      say(`new plan: external merge ${/external merge/i.test(plan) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage|temp written/i.test(plan) ? "PRESENT" : "absent"}; SubPlans ${(plan.match(/SubPlan/g) ?? []).length}`);
+    } finally {
+      await s.srv.shutdown();
+    }
+
+    // 5. staleness at volume, bound 6 s: a hidden source moves to not_active within the bound and not before the rule says;
+    //    reads during the background refresh are answered at once from the current list, never empty
+    const st = serve(6000);
+    try {
+      const primeAt = performance.now();
+      const first = await st.get("?limit=120");
+      const top = first.json.topics[0] as { slug: string; sources: number; not_active: number };
+      const leaf = (await sql<{ id: string }>(
+        `SELECT x.id FROM (
+           SELECT substr(l.target, 16) AS id FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) l(target)
+            WHERE e.slug = $1 AND l.target ~ ${LEAF_RX}
+           UNION
+           SELECT substr(p.slug, 16) FROM public.wiki_pages p WHERE p.page_class = 'source' AND p.slug ~ ${LEAF_RX} AND p.links @> jsonb_build_array($1::text)
+         ) x JOIN public.sources s ON s.id::text = x.id
+         WHERE s.retraction_committed_at IS NULL ORDER BY x.id LIMIT 1`, [top.slug]))[0]?.id;
+      assert(leaf, "the top topic has an active leaf the topic page links");
+      // the leaf may also be linked from other pages; only this topic's counts are read below
+      await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1::uuid`, [leaf]);
+      const changedAt = performance.now();
+      try {
+        const early = await st.get("?limit=300");
+        const e = (early.json.topics as typeof top[]).find((x) => x.slug === top.slug)!;
+        say(`staleness: read ${Math.round(performance.now() - primeAt)} ms after the refresh: ${top.slug} sources ${e.sources} (was ${top.sources}) - the list is not refreshed before half the bound`);
+        assertEquals(e.sources, top.sources);
+        await sleep(Math.max(0, 3000 - (performance.now() - primeAt)) + 50);
+        const during = await Promise.all([1, 2, 3, 4, 5].map(() => st.get("?limit=120")));
+        say(`staleness: 5 reads at half the bound (a background refresh starts): ${during.map((d) => `${d.status}/${d.ms}ms/${d.json.topics?.length}`).join(", ")}`);
+        assert(during.every((d) => d.status === 200 && d.ms < 2000 && d.json.topics.length === 120));
+        await sleep(Math.max(0, 6000 - (performance.now() - changedAt)) + 50);
+        const late = await st.get("?limit=300");
+        const l = (late.json.topics as typeof top[]).find((x) => x.slug === top.slug);
+        say(`staleness: read ${Math.round(performance.now() - changedAt)} ms after the change (bound 6000): ${top.slug} sources ${l?.sources}, not_active ${l?.not_active}`);
+        assert(l && l.sources === top.sources - 1 && l.not_active === top.not_active + 1, "caught up within the bound");
+      } finally {
+        await sql(`UPDATE public.sources SET retraction_committed_at = NULL WHERE id = $1::uuid`, [leaf]);
+      }
+    } finally {
+      await st.srv.shutdown();
+    }
+  } finally {
+    await pool!.end();
+  }
+} });

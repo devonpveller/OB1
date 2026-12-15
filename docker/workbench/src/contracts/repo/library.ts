@@ -227,22 +227,28 @@ export async function adjacentSources(db: Db, owner: string, scope: Scope, exclu
 // title - the same fact neighbours already gives as a node id). Order: sources DESC, then slug, so the page is stable.
 // A topic with no ACTIVE source is not returned at all (HAVING; fix round 2, F2): a map of material does not list a topic whose sources are all
 // hidden, cut loose or erased, and an entity named only from an erased source is the purge class of problem. `total` counts what is returned.
-export async function topics(db: Db, limit: number) {
-  const rows = await db.tx(async (t) => {
-    await t.query(`SET LOCAL statement_timeout = 8000`);
-    return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
-      `WITH links AS (
+// rw-discover-topics-speed: the same answer, read in one pass that a live-size library (58k entity pages, 13k source pages) answers in
+// about a second instead of 10-15 s: (1) a link that is not a leaf is dropped BEFORE the UNION (the source page's own slug is tested
+// once, and an entity page's link is tested with a cheap prefix LIKE before the anchored LEAF_RX), so the UNION sorts only leaf pairs;
+// (2) the lifecycle is read ONCE PER DISTINCT LEAF (the `leaves` CTE, ~14k) instead of once per (leaf, topic) pair (~98k pairs, and
+// LIFECYCLE_OF was planned as three SubPlans each), with the very same LIFECYCLE_OF expression, so `sources`/`not_active` keep their
+// meaning; (3) the HAVING, the order and the total are unchanged. MATERIALIZED keeps the planner from folding `leaves` back into the
+// per-pair join. The route serves this from a shared in-process list (logic/topics_cache.ts) whose age is bounded; see routes/library.ts.
+export const TOPICS_CAP = 300;
+export const TOPICS_SQL = `WITH links AS MATERIALIZED (
          SELECT s.slug AS leaf, l.target AS topic
            FROM public.wiki_pages s CROSS JOIN LATERAL jsonb_array_elements_text(s.links) AS l(target)
-          WHERE s.page_class = 'source'
+          WHERE s.page_class = 'source' AND s.slug ~ ${LEAF_RX}
          UNION
          SELECT l.target AS leaf, e.slug AS topic
            FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) AS l(target)
-          WHERE e.page_class IN ('entity', 'notebook') AND l.target ~ ${LEAF_RX}
+          WHERE e.page_class IN ('entity', 'notebook') AND l.target LIKE 'content/source/%' AND l.target ~ ${LEAF_RX}
+       ), leaves AS MATERIALIZED (
+         SELECT d.leaf, ${LIFECYCLE_OF(LEAF_ID("d.leaf"))} AS lc
+           FROM (SELECT DISTINCT k.leaf FROM links k) d
        ), per AS (
-         SELECT k.topic, ${LIFECYCLE_OF(LEAF_ID("k.leaf"))} AS lc
-           FROM links k
-          WHERE k.leaf ~ ${LEAF_RX}
+         SELECT k.topic, v.lc
+           FROM links k JOIN leaves v ON v.leaf = k.leaf
        ), grouped AS (
          SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
            FROM per p GROUP BY p.topic
@@ -251,7 +257,13 @@ export async function topics(db: Db, limit: number) {
        SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
          FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
         ORDER BY g.sources DESC, w.slug ASC
-        LIMIT $1`,
+        LIMIT $1`;
+export type TopicsAnswer = { total: number; topics: { slug: string; title: string; page_class: string; sources: number; not_active: number }[] };
+export async function topics(db: Db, limit: number): Promise<TopicsAnswer> {
+  const rows = await db.tx(async (t) => {
+    await t.query(`SET LOCAL statement_timeout = 8000`);
+    return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
+      TOPICS_SQL,
       [limit],
     );
   });

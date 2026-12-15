@@ -21207,6 +21207,7 @@
           "library (shared knowledge)"
         ],
         "summary": "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
+        "description": "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 60 seconds old (WORKBENCH_TOPICS_MAX_AGE_MS, default 60000): a list 30 s or older is refreshed in the background on the next read (that read is still answered from the current list), and a read of a list 60 s or older, or with none yet, waits for a fresh read. So a source that is hidden, cut loose or erased moves from `sources` to `not_active` within 60 seconds.",
         "parameters": [
           {
             "schema": {
