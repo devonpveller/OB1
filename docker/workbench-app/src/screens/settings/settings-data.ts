@@ -125,18 +125,23 @@ export type Who = { turn: number; epoch: number; subject: string | null };
 export const sameWho = (a: Who, b: Who) => a.turn === b.turn && a.epoch === b.epoch && a.subject === b.subject;
 export type WhoCheck = "same" | "other" | "unknown";
 export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
-  if (!sameWho(w, now())) return "other";
   if (w.subject === null) return "unknown"; // no person is on the page: a save cannot be tied to anyone, so unknown is "no" (never "same")
-  let sub: unknown;
-  try { sub = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { return sameWho(w, now()) ? "unknown" : "other"; }
+  let sub: unknown; // whoami could not be read: sub stays undefined, which is "unknown" - unless the person changed meanwhile ("other")
+  try { sub = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { /* sub stays undefined */ }
   if (!sameWho(w, now())) return "other";
   if (typeof sub !== "string") return "unknown";
   return sub === w.subject ? "same" : "other";
 }
 
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
-const fail = (e: unknown): SaveResult =>
-  e instanceof ApiError ? { ok: false, status: e.status, message: e.message } : { ok: false, status: 0, message: "could not reach the server" };
+// What a failed write says. The registry's own refusals (4xx: "must be true or false", "changed since it was read") keep the server's words; a
+// server error (5xx) or a call that never answered (0) says a fixed sentence and NEVER the body - that text can name a table, a query or a host.
+const SERVER_TROUBLE = "the server could not complete this";
+const failure = (e: unknown): { ok: false; status: number; message: string } =>
+  e instanceof ApiError && e.status >= 400 && e.status < 500 ? { ok: false, status: e.status, message: e.message }
+    : e instanceof ApiError ? { ok: false, status: e.status, message: SERVER_TROUBLE }
+    : { ok: false, status: 0, message: "could not reach the server" };
+const fail = (e: unknown): SaveResult => failure(e);
 
 // One write, versioned: the version is the one this screen last read, so a change made on another browser meanwhile is
 // refused (409) instead of overwritten; the answer is the row as stored.
@@ -172,8 +177,7 @@ export async function loadLimits(): Promise<LimitGroup[]> {
   return Array.isArray(data.groups) ? data.groups : [];
 }
 export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string };
-const limitFail = (e: unknown): LimitResult =>
-  e instanceof ApiError ? { ok: false, status: e.status, message: e.message } : { ok: false, status: 0, message: "could not reach the server" };
+const limitFail = (e: unknown): LimitResult => failure(e);
 export async function applyPreset(group: string, preset: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset });

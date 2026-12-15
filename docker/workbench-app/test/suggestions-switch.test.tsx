@@ -25,12 +25,11 @@ const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let who: Person;
 let hold: { frag: string; method: string; gate: Promise<void>; release: () => void } | null = null; // answers a matching request only once released
-let failPath: { frag: string; method: string; count: number } | null = null;
+let failPath: { frag: string; method: string; count: number; status?: number; text?: string } | null = null;
 let answered: { who: Person; url: string; body: any }[] = []; // every answer given, by the person it was given to
 let sent: { who: Person; method: string; url: string; body: any }[] = []; // every write the page sent, by the person the server saw
 
-function wire() {
-  setFetcher(async (url, init) => {
+const fetchBase = async (url: any, init?: any): Promise<Response> => {
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
@@ -38,7 +37,7 @@ function wire() {
     const me = PEOPLE[who];
     const asked = who; // the person the server saw at the moment the request arrived
     if (method !== "GET") sent.push({ who: asked, method, url: p, body });
-    if (failPath && failPath.count > 0 && p.includes(failPath.frag) && failPath.method === method) { failPath.count--; return j(500, { error: "database says: relation user_settings does not exist" }); }
+    if (failPath && failPath.count > 0 && p.includes(failPath.frag) && failPath.method === method) { failPath.count--; return j(failPath.status ?? 500, { error: failPath.text ?? "database says: relation user_settings does not exist" }); }
     if (p === "/workbench/workspace/whoami") { // the answer is the person at the moment of asking; a held answer lands later
       const a = j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
       if (hold && method === hold.method && p.includes(hold.frag)) await hold.gate;
@@ -55,8 +54,8 @@ function wire() {
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
     answered.push({ who: asked, url: p, body: r.body });
     return j(r.status, r.body);
-  });
-}
+};
+function wire() { setFetcher(fetchBase); }
 function start() {
   cleanup(); clearRequestLog(); resetState(); ins.reset(); docs.reset(); lib.reset(); saved.reset();
   who = "alice"; hold = null; failPath = null; answered = []; sent = [];
@@ -68,6 +67,7 @@ const mountSettings = (p: Person) => render(<Settings subject={SUB(p)} whoAnswer
 const mountInsights = (p: Person) => render(<Insights subject={SUB(p)} range={null} />);
 const openLibrary = async () => { fireEvent.click(await screen.findByRole("button", { name: "Library" })); return await screen.findByTestId("setting-" + SUGGEST_KEY); };
 const box = (row: HTMLElement) => within(row).getByTestId("control") as HTMLInputElement;
+const RAW = /database says|relation|user_settings/i;
 const writes = () => sent.filter((r) => r.url.includes(SUGGEST_KEY));
 const stored = (p: Person) => lib.account(p)[SUGGEST_KEY];
 afterEach(() => cleanup());
@@ -130,6 +130,8 @@ describe("the switch", () => {
     fireEvent.click(box(row));
     const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
     expect(err.textContent).toMatch(/Not saved/);
+    expect(err.textContent).not.toMatch(RAW); // a server error says a fixed sentence, never the server's text
+    expect(document.body.textContent).not.toMatch(RAW);
     expect(box(row).checked).toBe(true);
     expect(stored("alice")).toBeUndefined();
     lib.plantAccount("alice", SUGGEST_KEY, false); // another browser turned it off meanwhile (the page still holds version 0)
@@ -323,5 +325,62 @@ describe("the person guard: no subject, and a subject that changes without a sta
     await new Promise((r) => setTimeout(r, 300));
     expect(within(bobRow).getByTestId("saved-" + SUGGEST_KEY).textContent).toBe("");
     expect(box(bobRow).checked).toBe(true);
+  });
+});
+
+describe("no raw server text on any save error path", () => {
+  beforeEach(start);
+  it("PUT answering 500: the page says a fixed sentence, never the server's body; the box goes back", async () => {
+    mountSettings("alice");
+    const row = await openLibrary();
+    failPath = { frag: SUGGEST_KEY, method: "PUT", count: 1 };
+    fireEvent.click(box(row));
+    const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
+    expect(err.textContent).toMatch(/Not saved: the server could not complete this/);
+    expect(document.body.textContent).not.toMatch(RAW);
+    expect(box(row).checked).toBe(true);
+  });
+  it("DELETE ('Back to default') answering 500: the same fixed sentence, never the body", async () => {
+    lib.plantAccount("alice", SUGGEST_KEY, false);
+    mountSettings("alice");
+    const row = await openLibrary();
+    failPath = { frag: SUGGEST_KEY, method: "DELETE", count: 1 };
+    fireEvent.click(within(row).getByRole("button", { name: "Back to default" }));
+    const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
+    expect(err.textContent).toMatch(/Not saved: the server could not complete this/);
+    expect(document.body.textContent).not.toMatch(RAW);
+    expect(stored("alice")?.value).toBe(false);
+  });
+  it("a save that cannot reach the server (a thrown fetch) says it could not reach the server, nothing else", async () => {
+    mountSettings("alice");
+    const row = await openLibrary();
+    setFetcher(async (url, init) => {
+      const m = (init?.method ?? "GET").toUpperCase();
+      if (m === "PUT" && String(url).includes(SUGGEST_KEY)) throw new TypeError("fetch failed: ECONNREFUSED 10.1.2.3:5432 database says no");
+      return fetchBase(url, init);
+    });
+    fireEvent.click(box(row));
+    const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
+    expect(err.textContent).toMatch(/could not reach the server/);
+    expect(document.body.textContent).not.toMatch(/ECONNREFUSED|10\.1\.2\.3|database says/i);
+  });
+  it("the registry's own 4xx wording is kept (it is the person's to read): a 400 shows its words", async () => {
+    mountSettings("alice");
+    const row = await openLibrary();
+    failPath = { frag: SUGGEST_KEY, method: "PUT", count: 1, status: 400, text: "library.show_suggestions: must be true or false" };
+    fireEvent.click(box(row));
+    const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
+    expect(err.textContent).toMatch(/must be true or false/);
+  });
+  it("the page turns (whoAnswered false) while the write is in flight, same person: the answer is dropped and says no Saved (the turn term of the person guard)", async () => {
+    const view = mountSettings("alice");
+    const row = await openLibrary();
+    const release = mkHold(SUGGEST_KEY, "PUT");
+    fireEvent.click(box(row));
+    await waitFor(() => expect(writes().length).toBe(1));
+    view.rerender(<Settings subject={SUB("alice")} whoAnswered={false} />);
+    release();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByTestId("saved-" + SUGGEST_KEY)?.textContent ?? "").toBe("");
   });
 });
