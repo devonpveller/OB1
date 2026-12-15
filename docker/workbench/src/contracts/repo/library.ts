@@ -229,8 +229,9 @@ export async function adjacentSources(db: Db, owner: string, scope: Scope, exclu
 // hidden, cut loose or erased, and an entity named only from an erased source is the purge class of problem. `total` counts what is returned.
 // rw-discover-topics-speed: the same answer, read in one pass that a live-size library (58k entity pages, 13k source pages) answers in
 // one to two seconds instead of 10-15 s:
-//  (1) ONE scan of wiki_pages yields both link directions (a source page's own slug is tested once per link, an entity or notebook page's
-//      link is tested with a cheap prefix LIKE before the anchored LEAF_RX), so only leaf pairs reach the de-duplication;
+//  (1) ONE scan of wiki_pages yields both link directions, unnested in the select list (a ProjectSet: no per-page tuplestore, which the
+//      LATERAL function scan spent about 2 s on at live size); a source page's slug is tested once per page, an entity or notebook page's
+//      link with a cheap prefix LIKE before the anchored LEAF_RX, so only leaf pairs reach the de-duplication;
 //  (2) the pairs are de-duplicated and grouped under COLLATE "C" (byte order: the same equality as the default collation, which is
 //      deterministic, without the locale-aware string compare that made the base's 98k-row UNION sort cost over a second); the topic
 //      goes back to the default collation before it meets wiki_pages, so the slug index is used and the ORDER BY is the base's;
@@ -241,11 +242,12 @@ export async function adjacentSources(db: Db, owner: string, scope: Scope, exclu
 export const TOPICS_CAP = 300;
 export const TOPICS_SQL = `WITH links AS MATERIALIZED (
          SELECT DISTINCT x.leaf, x.topic FROM (
-           SELECT (CASE WHEN p.page_class = 'source' THEN p.slug ELSE l.target END) COLLATE "C" AS leaf,
-                  (CASE WHEN p.page_class = 'source' THEN l.target ELSE p.slug END) COLLATE "C" AS topic
-             FROM public.wiki_pages p CROSS JOIN LATERAL jsonb_array_elements_text(p.links) AS l(target)
-            WHERE (p.page_class = 'source' AND p.slug ~ ${LEAF_RX})
-               OR (p.page_class IN ('entity', 'notebook') AND l.target LIKE 'content/source/%' AND l.target ~ ${LEAF_RX})
+           SELECT (CASE WHEN y.page_class = 'source' THEN y.slug ELSE y.target END) COLLATE "C" AS leaf,
+                  (CASE WHEN y.page_class = 'source' THEN y.target ELSE y.slug END) COLLATE "C" AS topic
+             FROM (SELECT p.slug, p.page_class, jsonb_array_elements_text(p.links) AS target
+                     FROM public.wiki_pages p
+                    WHERE (p.page_class = 'source' AND p.slug ~ ${LEAF_RX}) OR p.page_class IN ('entity', 'notebook')) y
+            WHERE y.page_class = 'source' OR (y.target LIKE 'content/source/%' AND y.target ~ ${LEAF_RX})
          ) x
        ), leaves AS MATERIALIZED (
          SELECT d.leaf, ${LIFECYCLE_OF(LEAF_ID("d.leaf"))} AS lc
@@ -262,14 +264,16 @@ export const TOPICS_SQL = `WITH links AS MATERIALIZED (
          FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
         ORDER BY g.sources DESC, w.slug ASC
         LIMIT $1`;
-// The refresh's own memory for its ~100k-pair de-duplication and ~50k-topic grouping, so neither spills to disk: per call (SET LOCAL, this
-// transaction only), never global. The bound does not depend on it: the live-size lab meets it with the server's 4MB too (findings).
-export const TOPICS_WORK_MEM = "32MB";
+// The refresh's per-call settings (SET LOCAL: this transaction only, never global): work_mem for its ~100k-pair de-duplication and ~50k-topic
+// grouping, so neither spills to disk; and no JIT - at live size the planner's cost puts this statement past jit_optimize_above_cost, and
+// compiling it with optimisation and inlining took 0.75-1.2 s of a ~3 s read in the lab, more than it saved. The bound does not depend on
+// them: the live-size lab meets it with the server's own settings too (findings).
+export const TOPICS_LOCAL = [`SET LOCAL work_mem = '32MB'`, `SET LOCAL jit = off`];
 export type TopicsAnswer = { total: number; topics: { slug: string; title: string; page_class: string; sources: number; not_active: number }[] };
 export async function topics(db: Db, limit: number): Promise<TopicsAnswer> {
   const rows = await db.tx(async (t) => {
     await t.query(`SET LOCAL statement_timeout = 8000`);
-    await t.query(`SET LOCAL work_mem = '${TOPICS_WORK_MEM}'`);
+    for (const q of TOPICS_LOCAL) await t.query(q);
     return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
       TOPICS_SQL,
       [limit],

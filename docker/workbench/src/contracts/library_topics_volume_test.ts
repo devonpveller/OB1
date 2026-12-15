@@ -79,10 +79,10 @@ function serve(maxAgeMs?: number) {
   };
 }
 // EXPLAIN (ANALYZE, BUFFERS) as the connecting role (the app role), with a generous per-statement timeout so the base plan completes
-async function explain(text: string, limit: number, workMem?: string) {
+async function explain(text: string, limit: number, local: string[] = []) {
   return await db!.tx(async (t) => {
     await t.query(`SET LOCAL statement_timeout = 180000`);
-    if (workMem) await t.query(`SET LOCAL work_mem = '${workMem}'`);
+    for (const q of local) await t.query(q);
     const rows = await t.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${text}`, [limit]);
     return rows.map((r) => r["QUERY PLAN"]).join("\n");
   });
@@ -137,13 +137,13 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
     for (let i = 1; i <= 3; i++) {
       const t0 = performance.now();
       await rowsOf(TOPICS_SQL, 300);
-      say(`new statement, server work_mem (no per-call setting), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
+      say(`new statement, the server's own settings (no per-call setting), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
     }
     const topicsFn = lib.topics as (d: typeof db, n: number) => Promise<unknown>;
     for (let i = 1; i <= 3; i++) {
       const t0 = performance.now();
       await topicsFn(db, 300);
-      say(`topics() (a refresh as the route runs it, work_mem ${lib.TOPICS_WORK_MEM} for its transaction), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
+      say(`topics() (a refresh as the route runs it, ${(lib.TOPICS_LOCAL as string[]).join("; ")}), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
     }
 
     // 2. at the route over HTTP, the shared list as the workbench runs it (60 s bound)
@@ -186,19 +186,20 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
 
       // 4. EXPLAIN (ANALYZE, BUFFERS) of the new statement as the app role
       const bare = await explain(TOPICS_SQL, 300);
-      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, server work_mem (no per-call setting):\n${bare}`);
-      say(`new plan, server work_mem: external merge ${/external merge/i.test(bare) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(bare) ? "PRESENT" : "absent"}; SubPlans ${(bare.match(/SubPlan/g) ?? []).length}`);
-      const plan = await explain(TOPICS_SQL, 300, lib.TOPICS_WORK_MEM as string);
-      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, work_mem ${lib.TOPICS_WORK_MEM} (as topics() runs it):\n${plan}`);
+      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, the server's own settings (no per-call setting):\n${bare}`);
+      say(`new plan, server settings: external merge ${/external merge/i.test(bare) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(bare) ? "PRESENT" : "absent"}; SubPlans ${(bare.match(/SubPlan/g) ?? []).length}`);
+      const plan = await explain(TOPICS_SQL, 300, lib.TOPICS_LOCAL as string[]);
+      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, with ${(lib.TOPICS_LOCAL as string[]).join("; ")} (as topics() runs it):\n${plan}`);
       say(`new plan as the route runs it: external merge ${/external merge/i.test(plan) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(plan) ? "PRESENT" : "absent"}; SubPlans ${(plan.match(/SubPlan/g) ?? []).length}`);
       assert(!/external merge|Disk:|Disk Usage: [1-9]/i.test(plan), "the read as the route runs it does not spill to disk");
     } finally {
       await s.srv.shutdown();
     }
 
-    // 5. staleness at volume, bound 6 s: a hidden source moves to not_active within the bound and not before the rule says;
+    // 5. staleness at volume, bound 12 s (so a cold refresh of ~3 s ends well inside the first half): a hidden source moves to not_active within the bound and not before the rule says;
     //    reads during the background refresh are answered at once from the current list, never empty
-    const st = serve(6000);
+    const STB = 12_000;
+    const st = serve(STB);
     try {
       const primeAt = performance.now();
       const first = await st.get("?limit=120");
@@ -218,16 +219,18 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
       try {
         const early = await st.get("?limit=300");
         const e = (early.json.topics as typeof top[]).find((x) => x.slug === top.slug)!;
-        say(`staleness: read ${Math.round(performance.now() - primeAt)} ms after the refresh: ${top.slug} sources ${e.sources} (was ${top.sources}) - the list is not refreshed before half the bound`);
+        const earlyAt = Math.round(performance.now() - primeAt);
+        say(`staleness: read ${earlyAt} ms after the refresh started (half the bound is ${STB / 2}): ${top.slug} sources ${e.sources} (was ${top.sources}) - the list is not refreshed before half the bound`);
+        assert(earlyAt < STB / 2, "the early read ran before half the bound");
         assertEquals(e.sources, top.sources);
-        await sleep(Math.max(0, 3000 - (performance.now() - primeAt)) + 50);
+        await sleep(Math.max(0, STB / 2 - (performance.now() - primeAt)) + 50);
         const during = await Promise.all([1, 2, 3, 4, 5].map(() => st.get("?limit=120")));
         say(`staleness: 5 reads at half the bound (a background refresh starts): ${during.map((d) => `${d.status}/${d.ms}ms/${d.json.topics?.length}`).join(", ")}`);
         assert(during.every((d) => d.status === 200 && d.ms < 2000 && d.json.topics.length === 120));
-        await sleep(Math.max(0, 6000 - (performance.now() - changedAt)) + 50);
+        await sleep(Math.max(0, STB - (performance.now() - changedAt)) + 50);
         const late = await st.get("?limit=300");
         const l = (late.json.topics as typeof top[]).find((x) => x.slug === top.slug);
-        say(`staleness: read ${Math.round(performance.now() - changedAt)} ms after the change (bound 6000): ${top.slug} sources ${l?.sources}, not_active ${l?.not_active}`);
+        say(`staleness: read ${Math.round(performance.now() - changedAt)} ms after the change (bound ${STB}): ${top.slug} sources ${l?.sources}, not_active ${l?.not_active}`);
         assert(l && l.sources === top.sources - 1 && l.not_active === top.not_active + 1, "caught up within the bound");
       } finally {
         await sql(`UPDATE public.sources SET retraction_committed_at = NULL WHERE id = $1::uuid`, [leaf]);

@@ -94,8 +94,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "AND l.target LIKE 'content/source/%' AND l.target ~ ${LEAF_RX}",
-        "replace": "AND l.target LIKE 'content/source/%'"
+        "find": "(y.target LIKE 'content/source/%' AND y.target ~ ${LEAF_RX})",
+        "replace": "(y.target LIKE 'content/source/%')"
       }
     ]
   },
