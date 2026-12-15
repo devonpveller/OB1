@@ -61,9 +61,15 @@ const ITEM_TABLE: Record<string, string> = {
   reference: "public.reference_records",
 };
 
-// the record's source is NOT in inlet_private_sources (a source that moved out of public.sources, slot 440/470)
-const PRIVATE_SOURCE_FREE = (src: string) =>
-  `NOT EXISTS (SELECT 1 FROM public.inlet_private_sources ips WHERE ips.id::text = (${src})::text)`;
+// rw-flag-ref-private-src: the record's source is one a flag can name - a shared source, a held source (the foreign-held
+// rule above still applies), or an erased one (its tombstone). A source that moved out of public.sources into
+// inlet_private_sources (slot 440/470) is none of these. The workbench's database role cannot read inlet_private_sources
+// (owner-only functions), and the owner-only function answers only the owner, so the exclusion is stated positively:
+// anything not shared, held or erased is a missing record, the same answer for the owner, another person and an admin.
+const SHARED_HELD_OR_ERASED_SOURCE = (src: string) =>
+  `(EXISTS (SELECT 1 FROM public.sources ss WHERE ss.id::text = (${src})::text)
+    OR EXISTS (SELECT 1 FROM public.held_sources hs WHERE hs.id::text = (${src})::text)
+    OR EXISTS (SELECT 1 FROM public.source_tombstones st WHERE st.source_id::text = (${src})::text))`;
 
 export interface FlagInput {
   item_kind: string;
@@ -87,7 +93,7 @@ export async function createFlag(db: Db, reg: RegistryReader, who: Identity, b: 
   const found = b.item_kind === "reference"
     ? await db.query<{ ok: boolean }>(
       `SELECT EXISTS (SELECT 1 FROM ${table} r WHERE r.id = $1 AND NOT ${FOREIGN_HELD_TARGET("r.source_id", "$2")}
-         AND ${PRIVATE_SOURCE_FREE("r.source_id")}) AS ok`,
+         AND ${SHARED_HELD_OR_ERASED_SOURCE("r.source_id")}) AS ok`,
       [b.item_id, who.sub],
     )
     : b.item_kind === "claim"
