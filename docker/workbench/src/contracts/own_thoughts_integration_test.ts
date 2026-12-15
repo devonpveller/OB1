@@ -39,6 +39,7 @@ const as = async (sub: string, groups?: string[]) => ({ "x-brain-key": FA.WORKSP
 const A = "user-a-sub", B = "user-b-sub";
 const M: Record<string, string> = { aOps: "PLANTED-A-OPS-0d2f4b61", aPers: "PLANTED-A-PERS-93ac17e8", bOps: "PLANTED-B-OPS-51d0aa", bPers: "PLANTED-B-PERS-7e42c1", shared: "PLANTED-SHARED-5be6c0", op: "PLANTED-OPERATOR-2c9d" };
 const PATH = "/workbench/contract/own-thoughts/search";
+M.aZw = "PLANTED-A-ZW-1b7e"; M.aRlo = "PLANTED-A-RLO-2c8f"; M.aBom = "PLANTED-A-BOM-3d9a"; M.aMix = "PLANTED-A-MIX-4eab"; M.aTab = "PLANTED-A-TAB-5fbc"; M.aEmo = "PLANTED-A-EMO-60cd";
 M.aBlank = "PLANTED-A-BLANK-4a1c"; M.aObj = "PLANTED-A-OBJ-8b2d"; M.aNone = "PLANTED-A-NONE-6e3f";
 const NESTED = "NESTED-LEAK-PLANTED-9c4a", B_APP = "B-ONLY-APP-PLANTED-7d5b";
 const HOSTILE = `<img src=x onerror=alert(1)>${"y".repeat(120)}`;
@@ -69,6 +70,13 @@ Deno.test({
         await plant(`A blank-source note ${M.aBlank}`, A, "ops", "   ");
         await plant(`A object-source note ${M.aObj}`, A, "ops", { raw: { secret: NESTED } });
         await plant(`A no-source note ${M.aNone}`, A, "ops");
+        // invisible and bidi characters (review 1 F-A, F-C, F-E): the function and the route both remove them
+        await plant(`A zero-width-only note ${M.aZw}`, A, "ops", "\u200b\u200c\u200d\u2060");
+        await plant(`A rlo note ${M.aRlo}`, A, "ops", "Claude\u202e");
+        await plant(`A bom note ${M.aBom}`, A, "ops", "\ufeff");
+        await plant(`A mixed note ${M.aMix}`, A, "ops", "\u200bCl\u200eaude\ufeff\u2066\u2069");
+        await plant(`A tab note ${M.aTab}`, A, "ops", "\t\n  \r");
+        await plant(`A emoji note ${M.aEmo}`, A, "ops", "a".repeat(59) + "😀😀");
         await plant(`B ops note: gardens ${M.bOps}`, B, "ops", B_APP);
         await plant(`B personal note: gardens ${M.bPers}`, B, "personal");
         await plant(`A shared (unowned) note: gardens ${M.shared}`, null, "ops");
@@ -104,7 +112,9 @@ Deno.test({
       assertEquals(ah[1].source, "Claude");
       assertEquals(ah[0].source, HOSTILE.slice(0, 60));
       // absent, blank and non-string sources: no source key at all, and a nested object's text never leaves
-      for (const m of [M.aBlank, M.aNone, M.aObj]) {
+      assertEquals(hits((await get(M.aRlo, await as(A))).text)[0].source, "Claude");
+      assertEquals(hits((await get(M.aMix, await as(A))).text)[0].source, "Claude");
+      for (const m of [M.aBlank, M.aNone, M.aObj, M.aZw, M.aBom, M.aTab]) {
         const one = hits((await get(m, await as(A))).text);
         assertEquals(one.length, 1, m);
         assertEquals("source" in one[0], false, `no source for ${m}`);
@@ -170,6 +180,14 @@ Deno.test({
       };
       assertEquals((await f(wb, A, "gardens")).length, 2);
       assertEquals(Object.keys((await f(wb, A, "gardens"))[0]).sort(), ["created_at", "snippet_src", "source", "thought_id", "title"], "only id, title, snippet source, date and the capture app");
+      // the function itself (not only the route): invisible and bidi characters are gone, no visible character is NULL
+      const src = async (m: string) => (await f(wb, A, m))[0]?.source ?? null;
+      assertEquals(await src(M.aZw), null, "zero-width only: NULL");
+      assertEquals(await src(M.aBom), null, "BOM only: NULL");
+      assertEquals(await src(M.aTab), null, "tab, newline and spaces only: NULL (F-C)");
+      assertEquals(await src(M.aRlo), "Claude", "an unterminated RLO is removed in the function");
+      assertEquals(await src(M.aMix), "Claude");
+      assertEquals(await src(M.aEmo), "a".repeat(59) + "😀", "cut by characters, never mid-pair");
       assertEquals((await f(wb, B, M.aPers)).length, 0);
       for (const sub of ["service:digest", "system:x", "anonymous:", "operator", "OPERATOR", "", null, "a b", "x'; --"]) assertEquals((await f(wb, sub, "gardens")).length, 0, `subject ${sub}`);
       assertEquals((await f(wb, A, "g")).length, 0);

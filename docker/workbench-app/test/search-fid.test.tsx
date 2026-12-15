@@ -182,6 +182,19 @@ describe("a thought row: the Thought label, where it came from, when, and 'priva
     expect(from.startsWith("<img src=x onerror=")).toBe(true);
     expect(r.querySelector("mark")?.textContent ?? "").not.toMatch(/y{5}/); // the forged highlight is not a highlight
   });
+  it("the label is drawn inside <bdi>, so a bidi character that leaked cannot reorder '· date · private to you'", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST rlo", "Claude\u202e");
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(1));
+    const tl = within(row(keys()[0])).getByTestId("thought-line");
+    const bdi = tl.querySelector("bdi");
+    expect(bdi?.textContent).toBe("Claude");
+    expect(tl.textContent).toMatch(/^captured from Claude \u00b7 /);
+    expect(tl.lastElementChild?.getAttribute("data-testid")).toBe("private-tag"); // 'private to you' stays last in the DOM
+  });
   it("another person never sees a source label: B searching A's words gets no row and no label", async () => {
     await boot({ as: "bob" });
     thoughts.plant(PEOPLE.alice.sub, "SRCTEST alice only", "ALICE-ONLY-APP");

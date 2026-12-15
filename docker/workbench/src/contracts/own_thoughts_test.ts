@@ -289,3 +289,20 @@ Deno.test("sourceLabel: plain text, capped at 60, no control characters or highl
   assertEquals(sourceLabel("<<HL>>Claude<</HL>>"), "Claude");
   for (const v of ["", "   ", "\n\t", null, undefined, 7, { secret: "x" }, ["a"]]) assertEquals(sourceLabel(v), "", String(v));
 });
+
+Deno.test("sourceLabel: zero-width and bidi characters are removed, a label with no visible character is blank, the cap counts code points", async () => {
+  const { sourceLabel } = await import("./routes/own_thoughts.ts");
+  assertEquals(sourceLabel("\u200b\u200c\u200d\u2060"), "", "zero-width only is blank");
+  assertEquals(sourceLabel("\ufeff"), "", "a BOM alone is blank");
+  assertEquals(sourceLabel("\u00a0\u3000\u2003"), "", "no-break and Unicode spaces alone are blank");
+  assertEquals(sourceLabel("Claude\u202e"), "Claude", "an unterminated RLO is removed");
+  assertEquals(sourceLabel("\u202eCla\u2066ude\u2069\u202c"), "Claude", "overrides and isolates inside a label are removed");
+  assertEquals(sourceLabel("\u200bCl\u200eaude\ufeff"), "Claude", "mixed invisible characters around and inside");
+  assertEquals(sourceLabel("<<\u200bHL>>x<</\u200bHL>>"), "x", "a marker rebuilt from invisible characters is still removed");
+  assertEquals(sourceLabel("\t\n"), "", "tab and newline alone are blank");
+  const emoji = "a".repeat(59) + "😀😀";
+  const cut = sourceLabel(emoji);
+  assertEquals(Array.from(cut).length, 60, "60 code points");
+  assertEquals(cut, "a".repeat(59) + "😀", "the cap never splits a surrogate pair");
+  assert(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(cut), "no lone surrogate");
+});

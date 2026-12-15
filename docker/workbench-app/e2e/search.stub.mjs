@@ -31,6 +31,8 @@ const plantThoughts = () => {
   thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE compost tea on the beans\nsecond line", "Claude");
   // a long unbroken label with markup (the fake caps it at 60 like the route does): shown as text, wrapped at 400 px
   thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE-TWO a second private note about hardware", "<b>" + "W".repeat(100));
+  // an unterminated right-to-left override on the label: the server removes it; the row must keep 'private to you' last either way
+  thoughts.plant(PEOPLE.alice.sub, "THOUGHT-RLO a note whose label ends in a bidi override", "Claude\u202e");
   thoughts.plant(PEOPLE.bob.sub, "THOUGHT-BOB tomato feed notes", "Bob-Only-App");
 };
 plantThoughts();

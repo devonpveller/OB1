@@ -44,13 +44,19 @@ export function snippetOf(src: string, q: string): string {
   return `${from > 0 ? "…" : ""}${w.slice(0, a)}${HL_OPEN}${w.slice(a, b)}${HL_CLOSE}${w.slice(b)}${to < text.length ? "…" : ""}`;
 }
 
-// the capture app label (slot 818 returns it trimmed and cut already; this is the second wall): plain text only, control characters and the
-// highlight markers removed, at most 60 characters, nothing when blank. The app draws it as text; nothing here makes it markup.
+// the capture app label (slot 818 returns it cleaned and cut already; this is the second wall): plain text only. Removed: zero-width and bidi
+// characters (U+200B-200F, U+202A-202E, U+2060-2064, U+2066-2069, U+FEFF: an unterminated override would reorder the rest of the row, '- date -
+// private to you'), control characters (to a space) and the highlight markers (after the invisible ones, so a marker cannot be rebuilt from them).
+// A label with no visible character is blank (no key); the cap is 60 code points (never mid surrogate pair). The app draws it as text in <bdi>.
 const SOURCE_MAX = 60;
+// deno-lint-ignore no-control-regex
+const SOURCE_CONTROL = /[\u0000-\u001f\u007f]+/g;
+const SOURCE_INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 export function sourceLabel(v: unknown): string {
   if (typeof v !== "string") return "";
-  // deno-lint-ignore no-control-regex
-  return strip(v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, SOURCE_MAX).trim();
+  const s = strip(v.replace(SOURCE_INVISIBLE, "").replace(SOURCE_CONTROL, " ")).trim();
+  if (!/\S/.test(s)) return "";
+  return Array.from(s).slice(0, SOURCE_MAX).join("").trim();
 }
 
 export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {
@@ -83,11 +89,14 @@ export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {
       const rows = await searchOwn(deps.db, who.sub, raw, n);
       return send(c, OwnThoughts, {
         private: true, query: raw,
-        results: rows.map((r) => ({
-          kind: "thought", id: r.thought_id, title: strip(r.title), snippet: snippetOf(r.snippet_src, raw), state: "current", lifecycle: null, page_class: null,
-          date: new Date(r.created_at).toISOString(), private: true, marker: "private to you",
-          ...(sourceLabel(r.source) ? { source: sourceLabel(r.source) } : {}),
-        })),
+        results: rows.map((r) => {
+          const source = sourceLabel(r.source); // once
+          return {
+            kind: "thought", id: r.thought_id, title: strip(r.title), snippet: snippetOf(r.snippet_src, raw), state: "current", lifecycle: null, page_class: null,
+            date: new Date(r.created_at).toISOString(), private: true, marker: "private to you",
+            ...(source ? { source } : {}),
+          };
+        }),
       });
     } catch (e) {
       return fail(c, e);

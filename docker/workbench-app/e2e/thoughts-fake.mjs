@@ -16,8 +16,12 @@ export const MARKER = "private to you";
 const HL_OPEN = "<<HL>>", HL_CLOSE = "<</HL>>";
 const strip = (s) => s.split(HL_OPEN).join("").split(HL_CLOSE).join("");
 const SNIPPET = 300;
-// the route's sourceLabel (routes/own_thoughts.ts): a string, markers and control characters out, cut to 60, '' when blank
-const sourceLabel = (v) => (typeof v !== "string" ? "" : strip(v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 60).trim());
+// the route's sourceLabel (routes/own_thoughts.ts): a string, zero-width and bidi characters, markers and control characters out, 60 code points, '' when no visible character
+const sourceLabel = (v) => {
+  if (typeof v !== "string") return "";
+  const s = strip(v.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "").replace(/[\u0000-\u001f\u007f]+/g, " ")).trim();
+  return /\S/.test(s) ? Array.from(s).slice(0, 60).join("").trim() : "";
+};
 const snippetOf = (src, q) => {
   const text = strip(src);
   const at = text.toLowerCase().indexOf(q.toLowerCase());

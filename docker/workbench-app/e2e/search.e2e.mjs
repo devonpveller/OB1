@@ -309,6 +309,14 @@ await setMode("alice");
 const dump9 = JSON.parse(await ev(`(async()=>JSON.stringify({local:Object.keys(localStorage),session:Object.keys(sessionStorage),cookie:document.cookie,idb:(await indexedDB.databases()).map(d=>d.name)}))()`));
 ok(dump9.local.every((x) => x === "workbench.theme") && dump9.session.length === 0 && dump9.cookie === "" && dump9.idb.length === 0, `a storage dump holds only workbench.theme ${JSON.stringify(dump9)}`);
 
+// ---- 9c. a label ending in a bidi override (review 1 F-A): the label is inside <bdi>, no override is on the page, and 'private to you' stays last
+await go("/library"); await open(); await typeIn("THOUGHT-RLO"); await chip("/^Library and my thoughts/"); await rowsReady(1); await settled();
+const rk = await optionKeys();
+const rlo = await ev(`(()=>{const l=document.querySelector('[data-key="${rk[0]}"] [data-testid=thought-line]');if(!l)return null;const b=l.querySelector('bdi');return JSON.stringify({text:l.textContent,bdi:b?b.textContent:null,last:l.lastElementChild?.getAttribute('data-testid')||null,bidi:/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]/.test(document.body.innerHTML)})})()`);
+const rj = rlo ? JSON.parse(rlo) : {};
+ok(rk.length === 1 && rj.bdi === "Claude" && rj.last === "private-tag" && rj.bidi === false && /^captured from Claude \u00b7 .* \u00b7 private to you$/.test(rj.text || ""), `a label with a bidi override: ${rlo}`);
+await esc();
+
 // ---- 10. retrieval only; nothing kept in the browser; no select
 const lg = await stub("/__log");
 ok(lg.every((x) => x.url.startsWith("/workbench/") && !/chat|embed|completion|llm|\/ask|rooms/i.test(x.url)), "no request of the whole session went to a model, embedding, chat or ask path");
