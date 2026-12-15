@@ -85,7 +85,7 @@
       {
         "file": "contracts/repo/library_reports.ts",
         "find": "k.n <= $5",
-        "replace": "k.n <= 100000"
+        "replace": "k.n <= $5 + 100000"
       }
     ]
   },
@@ -154,8 +154,8 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "\n             AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}),",
-        "replace": "),"
+        "find": "AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}),",
+        "replace": "AND true),"
       }
     ]
   },
