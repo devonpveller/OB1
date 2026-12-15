@@ -578,7 +578,7 @@ t("topics (rw-discover-topics-speed): the rewritten statement equals the base st
     const both = await topicPage("eqboth", "entity", [l1, l2, lh, lc, le, ln, upper, "content/source/not-a-uuid", "content/source/" + a1 + "/x"]);
     await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l1, JSON.stringify([both])]); // the same pair from both sides: counted once
     const nb = await topicPage("eqnb", "notebook", [l2, ln]);
-    await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l2, JSON.stringify([both, nb, `content/thought/${MARK}-t`, "content/tool/nowhere"])]);
+    await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l2, JSON.stringify([both, nb, `content/thought/${MARK}-t`, "content/tool/nowhere", l1])]);
     await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'thought', $2, 'b', $3::jsonb)`, [`content/thought/${MARK}-t`, `${MARK} thought`, JSON.stringify([l1, l2])]);
     await topicPage("eqonlynorow", "entity", [ln]);
     for (const n of [300, 120, 5, 1]) assertEquals(await statementRows(lib.TOPICS_SQL as string, n), await statementRows(BASE_TOPICS_SQL, n), `LIMIT ${n}`);
@@ -607,8 +607,12 @@ t("topics (rw-discover-topics-speed): alice's private claim, held source, privat
     const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (owner_sub, title) VALUES ('alice', $1) RETURNING id::text AS id`, [`${MARK} idea`]))[0].id;
     const held = crypto.randomUUID();
     await sql(`INSERT INTO public.held_sources (id, refinery_id, url, title, content, added_by) VALUES ($1, $2, $3, $4, 'held body', 'alice')`, [held, idea, `https://held.example.org/${MARK}`, `${MARK} PRIVATE-ALICE held`]);
+    // a private inlet source: only the inlet move (init-inlet-owner.sql) files one; the app role may not. Either it is planted or the
+    // insert is refused with 42501 - asserted, not swallowed. Refused, its id still gets a leaf page below (what a careless writer could file).
     const inlet = crypto.randomUUID();
-    await sql(`INSERT INTO public.inlet_private_sources (id, url, title, content, created_at) VALUES ($1, $2, $3, 'secret body', now())`, [inlet, `https://mail.example.org/${MARK}/${inlet}`, `${MARK} PRIVATE-ALICE inbox`]).catch(() => {});
+    const inletRefused = await sql(`INSERT INTO public.inlet_private_sources (id, url, title, content, created_at) VALUES ($1, $2, $3, 'secret body', now())`, [inlet, `https://mail.example.org/${MARK}/${inlet}`, `${MARK} PRIVATE-ALICE inbox`])
+      .then(() => false, (e) => { assertEquals((e as { fields?: { code?: string } }).fields?.code, "42501", `the app role's insert into inlet_private_sources failed for another reason: ${(e as Error).message}`); return true; });
+    console.log(`  (private inlet source: ${inletRefused ? "the app role is refused (42501); only its id is used below" : "planted as the app role"})`);
     const report = (await sql<{ id: string }>(`SELECT id::text AS id FROM public.research_private_reports WHERE research_key LIKE $1 LIMIT 1`, [`${MARK}%`]))[0]?.id;
     // and the leaf pages a careless writer might file for them, each under a topic of its own (a guard may withhold the page: then it is simply not there)
     for (const [name, id] of [["privheld", held], ["privinlet", inlet], ["privreport", report]] as [string, string | undefined][]) {

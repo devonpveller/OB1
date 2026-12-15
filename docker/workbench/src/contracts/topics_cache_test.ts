@@ -129,3 +129,43 @@ Deno.test("topics cache: the bound from the environment", () => {
   assertEquals(topicsMaxAgeFromEnv("700000"), 60_000);
   assertEquals(topicsMaxAgeFromEnv("30000"), 30_000);
 });
+
+Deno.test("topics cache (F1): ages come from a monotonic clock - a wall clock stepped back or forward changes nothing", async () => {
+  let loads = 0;
+  const c = new TopicsCache(() => Promise.resolve(list(`m${++loads}`)), 200); // the default clock
+  const realNow = Date.now;
+  try {
+    await c.get(5);
+    assertEquals(loads, 1);
+    Date.now = () => realNow() + 3_600_000; // the wall clock jumps an hour forward: the list is not expired by it
+    assertEquals(tag(await c.get(5)), "m1");
+    assertEquals(loads, 1);
+    Date.now = () => realNow() - 3_600_000; // an hour back: the list still expires on time
+    await new Promise((r) => setTimeout(r, 250));
+    assertEquals(tag(await c.get(5)), "m2");
+    assertEquals(loads, 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+Deno.test("topics cache (F2): a refresh that never answers fails the waiting reads at its own time limit; the next read starts a new one; a late answer is dropped", async () => {
+  let t = 0;
+  const pending: ((v: TopicsAnswer) => void)[] = [];
+  let loads = 0;
+  const load = () => {
+    loads++;
+    if (loads === 1) return new Promise<TopicsAnswer>((resolve) => pending.push(resolve)); // hangs (a pool connect that never returns)
+    return Promise.resolve(list(`r${loads}`));
+  };
+  const c = new TopicsCache(load, 60_000, () => t, () => {}, 50);
+  const waiting = [c.get(5), c.get(10), c.get(300)];
+  for (const w of waiting) await assertRejects(() => w, Error, "took over 50 ms"); // every expired read is released, none waits forever
+  assertEquals(loads, 1);
+  assertEquals(tag(await c.get(5)), "r2"); // a new refresh, not the hung one
+  assertEquals(loads, 2);
+  pending[0](list("late")); // the abandoned refresh answers at last
+  await flush();
+  t += 1000;
+  assertEquals(tag(await c.get(5)), "r2"); // and does not replace the newer list
+});

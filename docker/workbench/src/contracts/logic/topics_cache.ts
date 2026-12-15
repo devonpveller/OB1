@@ -17,36 +17,54 @@
 //  read's own refresh fails the read as today (the route's error answer), it never serves an older list.
 // Load: at most one refresh is in flight at any time (single flight): many opens at once, and every open within maxAgeMs/2 of
 // a refresh, share it, so the DB does one refresh per maxAgeMs/2 at most however often Discover is opened.
+// Clock: ages are read from a MONOTONIC clock (performance.now()), so a wall-clock step (NTP, a VM resume) can neither keep a list
+// past its bound nor expire it early (tester attempt 1, F1).
+// A refresh has its own time limit (refreshTimeoutMs, default 10 s: above the statement's 8 s timeout, so it only fires when the
+// statement never got to run, e.g. a pool connect that hangs). Past it the waiting reads fail as a failed refresh does, the single flight
+// is cleared so the next read starts a new one, and a late answer of the abandoned refresh is dropped (tester attempt 1, F2).
 import type { TopicsAnswer } from "../repo/library.ts";
+
+export const TOPICS_REFRESH_TIMEOUT_MS = 10_000;
 
 export class TopicsCache {
   private list: { at: number; value: TopicsAnswer } | null = null;
   private inflight: Promise<TopicsAnswer> | null = null;
+  private generation = 0;
   refreshes = 0; // how many refreshes were started (tests and the load check read it)
 
   constructor(
     private readonly load: () => Promise<TopicsAnswer>,
     readonly maxAgeMs: number,
-    private readonly now: () => number = () => Date.now(),
+    private readonly now: () => number = () => performance.now(),
     private readonly log: (msg: string) => void = () => {},
+    private readonly refreshTimeoutMs: number = TOPICS_REFRESH_TIMEOUT_MS,
   ) {
     if (!(maxAgeMs > 0)) throw new Error("TopicsCache: maxAgeMs must be positive");
+    if (!(refreshTimeoutMs > 0)) throw new Error("TopicsCache: refreshTimeoutMs must be positive");
   }
 
   private refresh(): Promise<TopicsAnswer> {
-    if (!this.inflight) {
-      this.refreshes++;
-      const started = this.now();
-      this.inflight = this.load()
-        .then((value) => {
-          this.list = { at: started, value };
-          return value;
-        })
-        .finally(() => {
-          this.inflight = null;
-        });
-    }
-    return this.inflight;
+    if (this.inflight) return this.inflight;
+    this.refreshes++;
+    const gen = ++this.generation;
+    const started = this.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answer = new Promise<TopicsAnswer>((resolve, reject) => {
+      timer = setTimeout(() => {
+        if (gen === this.generation) this.generation++; // abandon it: a late answer is dropped
+        reject(new Error(`topics refresh took over ${this.refreshTimeoutMs} ms`));
+      }, this.refreshTimeoutMs);
+      this.load().then((value) => {
+        if (gen === this.generation) this.list = { at: started, value }; // an abandoned refresh never replaces the list
+        resolve(value); // no-op once the time limit rejected
+      }, reject);
+    });
+    const flight: Promise<TopicsAnswer> = answer.finally(() => {
+      clearTimeout(timer);
+      if (this.inflight === flight) this.inflight = null;
+    });
+    this.inflight = flight;
+    return flight;
   }
 
   async get(limit: number): Promise<TopicsAnswer> {

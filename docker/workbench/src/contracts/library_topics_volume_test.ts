@@ -6,8 +6,11 @@
 // at a live database: the staleness step hides one source and restores it.
 //   TOPICS_VOLUME_MODE=base  the base tree (OB1 4e983b8d) is mounted: 3 timed reads at the route, EXPLAIN of the base statement; RED when
 //                            2 of 3 take over 8 s or hit the route's 8 s statement_timeout (the live failure, reproduced)
-//   TOPICS_VOLUME_MODE=fix   this tree: cold, 5 warm, 20 in a row + 5 in parallel (pg_stat_statements counts the statement), the same
-//                            answer as the base statement at volume, EXPLAIN of the new statement, staleness at volume
+//   TOPICS_VOLUME_MODE=fix   this tree: the first route call (on a cache the step before warmed), 5 warm, 20 in a row + 5 in parallel
+//                            (pg_stat_statements counts the statement), the same answer as the base statement at volume, EXPLAIN of the
+//                            new statement, staleness at volume
+//   TOPICS_VOLUME_MODE=cold  the runner has just RESTARTED the lab postgres (empty shared_buffers): the FIRST thing is one route call over
+//                            HTTP, timed; RED when it takes TOPICS_COLD_BOUND_MS (default 2500) or more (tester attempt 1: 3.6-4.1 s)
 // Every measured line starts with "VOL " so the runner's evidence file carries it.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
@@ -127,10 +130,25 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
       return;
     }
 
+    if (MODE === "cold") {
+      const bound = Number(Deno.env.get("TOPICS_COLD_BOUND_MS") ?? 2500);
+      const s = serve(60_000);
+      try {
+        const r = await s.get("?limit=120");
+        say(`cold first route call after a postgres restart (no statement before it): HTTP ${r.status} in ${r.ms} ms, ${r.json.topics?.length} topics of ${r.json.total} (bound ${bound} ms)`);
+        assertEquals(r.status, 200);
+        assertEquals(r.json.topics.length, 120);
+        assert(r.ms < bound, `cold first call ${r.ms} ms, bound ${bound} ms`);
+      } finally {
+        await s.srv.shutdown();
+      }
+      return;
+    }
+
     const lib = await import("./repo/library.ts") as Record<string, unknown>;
     const TOPICS_SQL = lib.TOPICS_SQL as string;
     assert(typeof TOPICS_SQL === "string", "this tree exports TOPICS_SQL");
-    const prefix = TOPICS_SQL.slice(0, 26); // "WITH links AS MATERIALIZED"
+    const prefix = TOPICS_SQL.split("(")[0]; // the statement's first words, e.g. "WITH pg AS MATERIALIZED "
 
     // 1. the uncached new statement, three times at the SQL WITHOUT the per-call work_mem (the server's own), then three times through
     //    topics() (with it, as a refresh runs): the bound must not depend on the per-call setting
@@ -151,7 +169,7 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
     try {
       const before = await statementCalls(prefix);
       const cold = await s.get("?limit=120");
-      say(`route cold (first call, includes the refresh): HTTP ${cold.status} in ${cold.ms} ms, ${cold.json.topics?.length} topics of ${cold.json.total}`);
+      say(`route first call (includes the refresh; NOT cold: step 1 just ran the statement six times, see TOPICS_VOLUME_MODE=cold): HTTP ${cold.status} in ${cold.ms} ms, ${cold.json.topics?.length} topics of ${cold.json.total}`);
       assertEquals(cold.status, 200);
       assertEquals(cold.json.topics.length, 120);
       assert(cold.ms < 4000, `cold ${cold.ms} ms`);

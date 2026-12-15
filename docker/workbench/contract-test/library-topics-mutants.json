@@ -94,8 +94,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "(y.target LIKE 'content/source/%' AND y.target ~ ${LEAF_RX})",
-        "replace": "(y.target LIKE 'content/source/%')"
+        "find": "(g.page_class = 'source' OR g.target ~ ${LEAF_RX})",
+        "replace": "(g.page_class = 'source' OR g.target LIKE 'content/source/%')"
       }
     ]
   },
@@ -104,8 +104,28 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "SELECT DISTINCT x.leaf, x.topic FROM (",
-        "replace": "SELECT x.leaf, x.topic FROM ("
+        "find": "SELECT DISTINCT (CASE WHEN g.page_class",
+        "replace": "SELECT (CASE WHEN g.page_class"
+      }
+    ]
+  },
+  {
+    "name": "S-g the topic page join takes every row of the page, not its one self row (a topic page with leaf links is joined once per link)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "ON t.slug = g.topic AND t.self = 1 AND",
+        "replace": "ON t.slug = g.topic AND"
+      }
+    ]
+  },
+  {
+    "name": "S-h the topic page join drops the entity/notebook class test (a source page linked from a source page becomes a topic)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "AND t.self = 1 AND t.page_class IN ('entity', 'notebook')",
+        "replace": "AND t.self = 1"
       }
     ]
   }

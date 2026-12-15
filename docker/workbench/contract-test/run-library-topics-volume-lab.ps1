@@ -4,9 +4,14 @@
 # src/contracts/library_topics_volume_test.ts as ob_app_memory (the app role) in the workbench TEST image (:wt-<id>-test):
 #   -Mode base   the src of -BaseRef (default 4e983b8d, the pre-fix tree) with the volume test copied in: 3 timed reads at the route, the
 #                base EXPLAIN; PASS = the lab REPRODUCES the live failure (2 of 3 over 8 s or cut by the 8 s statement_timeout)
-#   -Mode fix    this tree: cold < 4 s, 5 warm < 2 s, 20 in a row + 5 parallel = ONE statement (pg_stat_statements), the same answer as the
-#                base statement at volume, the new EXPLAIN, staleness at volume
-#   -Mode both   base then fix on the SAME seeded database (default)
+#   -Mode fix    this tree: the first route call (on a cache the statement runs before it warmed) < 4 s, 5 warm < 2 s, 20 in a row +
+#                5 parallel = ONE statement (pg_stat_statements), the same answer as the base statement at volume, the new EXPLAIN, staleness
+#   -Mode both   base then fix on the SAME seeded database (default), then the cold rounds
+#   -Mode cold   only the cold rounds
+# Cold rounds (fix round 1, tester attempt 1): for each tree in -ColdRefs ('WORKTREE' = this working tree, or a git ref whose src is
+#   mounted), -ColdRuns times: `docker restart` of THIS LAB'S postgres container only (empty shared_buffers), wait until it answers, then
+#   the volume test in TOPICS_VOLUME_MODE=cold, whose FIRST action is one timed route call. RED when that call takes -ColdBoundMs (default
+#   2500) or more. Red first: -Mode cold -ColdRefs 633a3927,WORKTREE (633a3927 = attempt 1's tip).
 #
 #   powershell -NoProfile -File run-library-topics-volume-lab.ps1 -Subnet <x.y.z.0/24> [-Id wt-rw-discover-topics-speed] [-Mode both] [-Evidence <file>]
 #
@@ -17,7 +22,10 @@ param(
   [string]$PgImage = 'pgvector/pgvector:pg16@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b',
   [string]$Subnet = '',
   [string]$Evidence = '',
-  [ValidateSet('base', 'fix', 'both')][string]$Mode = 'both',
+  [ValidateSet('base', 'fix', 'both', 'cold')][string]$Mode = 'both',
+  [string[]]$ColdRefs = @('WORKTREE'),
+  [int]$ColdRuns = 3,
+  [int]$ColdBoundMs = 2500,
   [string]$BaseRef = '4e983b8d',
   [int]$Entities = 75000, # the seed's size (library-topics-seed.sql: ent, src); the anchor's floor is 60,000 / 14,000
   [int]$Sources = 17500
@@ -119,21 +127,32 @@ try {
   $testFile = 'src/contracts/library_topics_volume_test.ts'
   function Run-Volume([string]$mount, [string]$mode) {
     $a = @('run', '--rm', '--label', $label, '--network', $net, '-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', 'CONTRACT_TEST_DB_USER=ob_app_memory',
-      '-e', "CONTRACT_TEST_DB_PASSWORD=$appPw", '-e', 'TOPICS_VOLUME=1', '-e', "TOPICS_VOLUME_MODE=$mode", '-v', "${mount}:/app/src:ro",
+      '-e', "CONTRACT_TEST_DB_PASSWORD=$appPw", '-e', 'TOPICS_VOLUME=1', '-e', "TOPICS_VOLUME_MODE=$mode", '-e', "TOPICS_COLD_BOUND_MS=$ColdBoundMs", '-v', "${mount}:/app/src:ro",
       $testTag, 'deno', 'test', '--no-check', '--allow-net', '--allow-env', '--allow-read', $testFile)
     $o = Dk @a
     return @{ rc = $script:rc; out = (Clean $o) }
   }
   function Keep([string]$out) { $on = $false; foreach ($l in ($out -split "`n")) { if ($l -match '^VOL ') { $on = $true }; if ($l -match '^(topics at live-like volume|ok \||FAILED \||error:|\s+at )') { $on = $false; if ($l -match '^(ok|FAILED) \||error:') { Note "  $l" } }; if ($on) { Note "  $l" } } }
 
+  # the src of a git ref (or 'WORKTREE': this working tree), with THIS tree's volume test copied in
+  function Tree-Of([string]$ref) {
+    $d = Join-Path $env:TEMP ("rwtv-src-$rand-" + ($ref -replace '[^A-Za-z0-9]', '')); $script:mdirs += $d
+    if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+    New-Item -ItemType Directory -Force $d | Out-Null
+    if ($ref -eq 'WORKTREE') {
+      Copy-Item -Recurse -Force (Join-Path $wb 'src') (Join-Path $d 'src'); $src = Join-Path $d 'src'
+    } else {
+      $tar = Join-Path $d 'src.tar'
+      & git -C $ob1 archive --format=tar -o $tar $ref docker/workbench/src
+      & tar -xf $tar -C $d
+      $src = Join-Path $d 'docker\workbench\src'
+    }
+    Copy-Item -Force (Join-Path $wb $testFile.Replace('/', '\')) (Join-Path $src 'contracts\library_topics_volume_test.ts')
+    return $src
+  }
+
   if ($Mode -in @('base', 'both')) {
-    $bt = Join-Path $env:TEMP "rwtv-base-$rand"; $mdirs += $bt
-    New-Item -ItemType Directory -Force $bt | Out-Null
-    $tar = Join-Path $bt 'src.tar'
-    & git -C $ob1 archive --format=tar -o $tar $BaseRef docker/workbench/src
-    & tar -xf $tar -C $bt
-    $btSrc = Join-Path $bt 'docker\workbench\src'
-    Copy-Item -Force (Join-Path $wb $testFile.Replace('/', '\')) (Join-Path $btSrc 'contracts\library_topics_volume_test.ts')
+    $btSrc = Tree-Of $BaseRef
     Note "== base: the src of $BaseRef (pre-fix) with the volume test copied in"
     $r = Run-Volume $btSrc 'base'
     Keep $r.out
@@ -145,7 +164,25 @@ try {
     Note "== fix: this tree (OB1 $((& git -C $ob1 rev-parse --short HEAD).Trim()), working tree src)"
     $r = Run-Volume $tree 'fix'
     Keep $r.out
-    Check ($r.rc -eq 0) 'the fix at volume: cold < 4 s, warm < 2 s, one statement per bound period, same answer as the base, staleness within the bound'
+    Check ($r.rc -eq 0) 'the fix at volume: first call < 4 s, warm < 2 s, one statement per bound period, same answer as the base, staleness within the bound'
+  }
+  if ($Mode -in @('both', 'cold')) {
+    foreach ($ref in $ColdRefs) {
+      $cs = Tree-Of $ref
+      $what = if ($ref -eq 'WORKTREE') { "this working tree (OB1 HEAD $((& git -C $ob1 rev-parse --short HEAD).Trim()) plus any uncommitted src)" } else { "the src of $ref" }
+      Note "== cold: $what, $ColdRuns run(s), each the first route call after a restart of the lab postgres (bound $ColdBoundMs ms)"
+      $over = 0
+      for ($k = 1; $k -le $ColdRuns; $k++) {
+        $null = Dk restart $dbA
+        for ($i = 0; $i -lt 60; $i++) { $null = Dk exec $dbA pg_isready -h 127.0.0.1 -U postgres -d openbrain; if ($script:rc -eq 0) { break }; Start-Sleep -Seconds 1 }
+        $r = Run-Volume $cs 'cold'
+        Keep $r.out
+        if ($r.rc -ne 0) { $over++ }
+      }
+      Note "  cold ${ref}: $over of $ColdRuns run(s) at or over $ColdBoundMs ms (or failed)"
+      if ($ref -eq 'WORKTREE') { Check ($over -eq 0) "cold first route call on this tree under $ColdBoundMs ms in $ColdRuns of $ColdRuns runs after a postgres restart" }
+      else { Note "  (red-first reference ${ref}: reported, not a check of this run)" }
+    }
   }
 } catch { Fail "aborted: $_" } finally {
   foreach ($c in $made.containers) { $null = Dk rm -f -v $c }
