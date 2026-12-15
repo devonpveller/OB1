@@ -157,7 +157,7 @@ try {
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
 
   Write-Host '[6] slot 818 revert is slot 530 byte for byte; the 530 revert and re-init'
-  function DumpMd5 { return (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | md5sum').Trim() }
+  function DumpMd5 { return (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E "^.(un)?restrict " | md5sum').Trim() }
   $d818 = DumpMd5
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
   Check ($script:rc -eq 0) 'revert-own-thoughts-source.sql runs'
