@@ -1,0 +1,172 @@
+[
+  {
+    "name": "M1 ignores the caller: every owner's private report is read as if the caller owned it (the planted red-first stub: no owner filter)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $3::text IS NOT NULL AND p.owner_sub = $3::text)",
+        "replace": "WHERE p.owner_sub IS NOT NULL)"
+      }
+    ]
+  },
+  {
+    "name": "M2 private reports in counts only: the node total also counts other people's private reports",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "(SELECT count(*) FROM rep) AS total",
+        "replace": "(SELECT count(*) FROM rep) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $3::text) AS total"
+      }
+    ]
+  },
+  {
+    "name": "M2b private reports in counts only: a source's cited-by total also counts other people's private reports",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "count(*) OVER (PARTITION BY l.item) AS total",
+        "replace": "count(*) OVER (PARTITION BY l.item) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $3::text AND jsonb_typeof(xp.metadata -> 'source_ids') = 'array' AND (xp.metadata -> 'source_ids') ? l.item::text) AS total"
+      }
+    ]
+  },
+  {
+    "name": "M3 drops the shared check: a shared-table report that is another person's private work (the one rule) is shown",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "\n       AND y.id::text NOT IN (SELECT h.id FROM hidden_reports h WHERE h.id IS NOT NULL)",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M4 the private-report owner is the raw subject, not rule D2 (an admin acting as alice reads as alice)",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  const ownerOf = claimOwnerOf(deps);",
+        "replace": "  // deno-lint-ignore no-explicit-any\n  const ownerOf = (c: any): string | null => (c.get(\"identity\") as { sub?: string } | undefined)?.sub ?? null; void claimOwnerOf;"
+      }
+    ]
+  },
+  {
+    "name": "M5 linked: the claim visibility rule is dropped (another person's private-only claim is answered for)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE c.id = ANY($4::uuid[]) AND c.status = 'active' AND ${claimVisibleTo(\"c\", \"$3\")}",
+        "replace": "WHERE c.id = ANY($4::uuid[]) AND c.status = 'active'"
+      }
+    ]
+  },
+  {
+    "name": "M6 linked: a research synthesis (a report id) is answered as a source",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($4::uuid[]) AND ${ACTIVE(\"s\")}),"
+      }
+    ]
+  },
+  {
+    "name": "M7 linked: a hidden (suppressed) source is answered",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis'),"
+      }
+    ]
+  },
+  {
+    "name": "M8 linked: no per-id cap",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "k.n <= $5",
+        "replace": "k.n <= 100000"
+      }
+    ]
+  },
+  {
+    "name": "M9 side card: the run is named without the own-run check",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "    run = await ownRun(db, who, root);",
+        "replace": "    run = (await ownRun(db, who, root)) ?? ({ id: root, question: \"\" } as never);"
+      }
+    ]
+  },
+  {
+    "name": "M10 linked: a private-report link is joined without the owner filter (another person's private claim becomes an item)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "JOIN rep r ON r.private AND r.id = pc.report_id",
+        "replace": "JOIN public.research_private_reports r ON r.id = pc.report_id"
+      }
+    ]
+  },
+  {
+    "name": "M11 the id list has no length limit",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "parts.length > lr.LINKED_IDS_MAX",
+        "replace": "parts.length > 100000"
+      }
+    ]
+  },
+  {
+    "name": "M12 a malformed id is passed to the database (the answer is the database's cast refusal, not the one sentence)",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  if (!parts.every((x) => UUID_RE.test(x))) return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M13 a repeated id is accepted",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  if (new Set(ids).size !== ids.length) return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M14 the private, no-store header is dropped from the 200 answers",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "    c.header(\"cache-control\", REPORTS_NO_STORE);\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M15 linked: a claim of a hidden synthesis is answered for",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "\n             AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}),",
+        "replace": "),"
+      }
+    ]
+  },
+  {
+    "name": "M16 the node list: the private filter is dropped for counts AND rows of the side card only (card reads any owner's private report)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "    FROM rep r WHERE r.id = $4::uuid LIMIT 1`;",
+        "replace": "    FROM (SELECT * FROM rep UNION ALL SELECT p.id, true, coalesce(p.title, ''), coalesce(p.researched_on, p.created_at::date), p.updated_at, coalesce(p.metadata, '{}'::jsonb), p.idea_id, p.job_id, coalesce(p.research_query, '') FROM public.research_private_reports p WHERE p.owner_sub IS DISTINCT FROM $3::text) r WHERE r.id = $4::uuid LIMIT 1`;"
+      }
+    ]
+  }
+]

@@ -384,14 +384,23 @@ t("L7 counts and totals: every answer bob and the admins got equals the answer f
   assertEquals(linkedOf(a, X.S1).total, linkedOf(before.get("alice S1")!, X.S1).total + 1);
 });
 
-t("L8 a shared report is visible to both; a source is answered only while it is an active shared source", async () => {
+t("L8 a shared report is visible to both; a source is answered only while it is active; a hidden synthesis and its claims are nobody's", async () => {
   await setup();
   await plantPrivate();
+  // a suppressed (hidden) report citing S1, with a claim of its own
+  await synthesis("Y_HID", [X.S1], 10);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [X.Y_HID]);
+  await claim("C_HID", X.Y_HID);
   for (const who of ["alice", "bob", "admin"] as const) {
-    const l = await get(`/reports/linked?ids=${[X.S1, X.S_HID].join(",")}`, who);
+    const l = await get(`/reports/linked?ids=${[X.S1, X.S_HID, X.C_HID].join(",")}`, who);
     const s1 = linkedOf(l, X.S1);
     for (const k of ["Y_S", "Y_U"]) assert(s1.reports.some((r: { id: string }) => r.id === X[k]), `${who}: S1 cited by ${k}`);
+    assert(!s1.reports.some((r: { id: string }) => r.id === X.Y_HID), `${who}: a hidden report cites nothing`);
     assertEquals(linkedOf(l, X.S_HID), undefined, `${who}: a suppressed source is not answered`);
+    assertEquals(linkedOf(l, X.C_HID), undefined, `${who}: a hidden synthesis's claim is not answered`);
+    const n = await get(`/reports?limit=200`, who);
+    assert(!reportIds(n).includes(X.Y_HID), `${who}: a hidden report is no node`);
+    assertEquals((await get(`/reports/${X.Y_HID}`, who)).status, 404);
   }
 });
 
