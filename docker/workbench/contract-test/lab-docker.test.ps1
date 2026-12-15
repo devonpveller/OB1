@@ -155,18 +155,64 @@ Ok ((Calls) -eq 2 -and $o -eq '[]') 'a 500 on a read-only inspect is retried'
 
 # ---- T8: timeouts -------------------------------------------------------------------------------------------------------
 Write-Host '[T8] a timeout: retried only for a read-only verb'
-Set-Plan @((E 0 'late' '' 6), (E 0 'ok'))
-$o = Invoke-LabDockerProc 2 @('ps')
+Set-Plan @((E 0 'late' '' 12), (E 0 'ok'))
+$o = Invoke-LabDockerProc 5 @('ps')
 Ok ((Calls) -eq 2 -and $o -eq 'ok') 'docker ps timing out is retried'
-Set-Plan @((E 0 'late' '' 6), (E 0 'ok'))
-$o = Invoke-LabDockerProc 2 @('exec', 'db', 'psql', '-c', 'insert into t values (1)')
+Set-Plan @((E 0 'late' '' 12), (E 0 'ok'))
+$o = Invoke-LabDockerProc 5 @('exec', 'db', 'psql', '-c', 'insert into t values (1)')
 Ok ((Calls) -eq 1 -and $script:rc -eq 124 -and $o -match '^TIMEOUT') 'an exec timing out is NOT retried (it may have written)'
+# the killed call's fake keeps sleeping on its own: let it end (waiting, never killing) so it cannot touch a later plan
+$until = (Get-Date).AddSeconds(40)
+while ((Get-Date) -lt $until -and @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape($fake -replace 'docker\.cmd$', 'fake-docker.ps1') }).Count -gt 0) { Start-Sleep -Milliseconds 500 }
 
 # ---- T9: Invoke-LabEngineRetry around a non-process Dk (the older runners) ---------------------------------------------
 Write-Host '[T9] the scriptblock form'
 $script:k = 0
 $o = Invoke-LabEngineRetry @('exec', 'db') { $script:k++; if ($script:k -eq 1) { $script:rc = 1; $E500 } else { $script:rc = 0; 'fine' } }
 Ok ($o -eq 'fine' -and $script:k -eq 2) 'a scriptblock Dk that hits the 500 once is retried'
+
+# ---- T9b: a 500 or a dropped connection is retried only where nothing ran (fix round 1) -------------------------------
+Write-Host '[T9b] exec: retry only a failure on the CREATE route with empty stdout; never replay a write'
+$PIPE = 'http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.55'
+$E500json  = "request returned 500 Internal Server Error for API route and version $PIPE/exec/abc123/json, check if the server supports the requested API version"
+$E500start = "request returned 500 Internal Server Error for API route and version $PIPE/exec/abc123/start, check if the server supports the requested API version"
+$E500create = "request returned 500 Internal Server Error for API route and version $PIPE/containers/abc123/exec, check if the server supports the requested API version"
+$EOFstart  = "error during connect: Post `"$PIPE/exec/abc123/start`": EOF"
+$EOFcreate = "error during connect: Post `"$PIPE/containers/abc123/exec`": EOF"
+Set-Plan @((E 1 'INSERT 0 1' $E500json), (E 0 'INSERT 0 1'))
+$o = Dk exec db psql -c 'insert into t values (1)'
+Ok ((Calls) -eq 1 -and $script:rc -eq 1) "a 500 on /exec/<id>/json after stdout 'INSERT 0 1': exactly one call, no retry ($((Calls)) call(s))"
+Set-Plan @((E 1 '' $E500start), (E 0 'INSERT 0 1'))
+$o = Dk exec db psql -c 'insert into t values (1)'
+Ok ((Calls) -eq 1) "a 500 on /exec/<id>/start (empty stdout): one call, no retry ($((Calls)) call(s))"
+Set-Plan @((E 1 '' $EOFstart), (E 0 'INSERT 0 1'))
+$o = Dk exec db psql -c 'insert into t values (1)'
+Ok ((Calls) -eq 1) "an EOF on /exec/<id>/start: one call, no retry ($((Calls)) call(s))"
+Set-Plan @((E 1 '' $E500create), (E 0 'ok'))
+$o = Dk exec db psql -c 'select 1'
+Ok ((Calls) -eq 2 -and $o -eq 'ok') "a 500 on the create route with empty stdout is still retried ($((Calls)) call(s))"
+Set-Plan @((E 1 'INSERT 0 1' $E500create), (E 0 'ok'))
+$o = Dk exec db psql -c 'insert into t values (1)'
+Ok ((Calls) -eq 1) "a 500 on the create route WITH stdout is not retried (stdout proves psql ran) ($((Calls)) call(s))"
+Set-Plan @((E 1 '' $EOFcreate), (E 0 'ok'))
+$o = Dk exec db psql -c 'select 1'
+Ok ((Calls) -eq 2 -and $o -eq 'ok') "an EOF on the create route is retried (nothing was created) ($((Calls)) call(s))"
+Set-Plan @((E 1 '' "error during connect: Get `"$PIPE/containers/abc123/exec`": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified."), (E 0 'ok'))
+$o = Dk exec db psql -c 'select 1'
+Ok ((Calls) -eq 2 -and $o -eq 'ok') "the pipe not found on an exec is retried (nothing reached) ($((Calls)) call(s))"
+Set-Plan @((E 1 '' $E500json), (E 0 '[]'))
+$o = Dk inspect x
+Ok ((Calls) -eq 2) "a read-only verb still retries any 500 ($((Calls)) call(s))"
+
+# ---- T9c: Get-Dump says why (fix round 1) -------------------------------------------------------------------------------
+Write-Host '[T9c] Get-Dump: the retry line and the final failure carry the first 300 characters of stderr'
+Set-Plan @((E 1 'partial' 'pg_dump: error: connection to server failed MARKER-7'))
+$say = & { $script:t9c = Get-Dump 'db' 'pg_dump' } 6>&1 | Out-String
+Ok (([regex]::Matches($say, 'MARKER-7')).Count -eq 3) "each of the three retry lines carries the stderr text ($(([regex]::Matches($say, 'MARKER-7')).Count) of 3)"
+Ok ($script:fails.Count -eq 1 -and $script:fails[0] -match 'MARKER-7') 'the final failure line carries the stderr text'
+Set-Plan @((E 1 '' ('A' * 500)))
+$say = & { $script:t9c = Get-Dump 'db' 'pg_dump' } 6>&1 | Out-String
+Ok ($script:fails[0] -match ('A{300}') -and $script:fails[0] -notmatch ('A{301}')) 'the stderr text is cut at 300 characters'
 
 # ---- T10: adoption audit (every DB lab runner that carried its own copy) ------------------------------------------------
 Write-Host '[T10] adoption: no runner carries a private process call or retry loop any more'

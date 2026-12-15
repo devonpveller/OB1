@@ -36,15 +36,28 @@ function Test-LabReadOnlyVerb([string[]]$a) {
   return $false
 }
 # '' when the text is not an engine error; else a short name for the screen line.
-function Get-LabEngineErrorKind([string]$Text, [string[]]$a, [int]$Rc) {
+# $Stdout is the call's stdout when known ($null = not kept apart: then only a one-line text counts as "no stdout").
+# docker exec is THREE API calls (create on .../containers/<id>/exec, then .../exec/<id>/start, then .../exec/<id>/json);
+# psql has already run by the time start or json fail, so for exec only a failure on the create route, or the pipe
+# not being there at all, with an empty stdout, proves nothing ran and may be retried.
+function Get-LabEngineErrorKind([string]$Text, [string[]]$a, [int]$Rc, $Stdout = $null) {
   if ($Rc -eq 0 -or [string]::IsNullOrEmpty($Text)) { return '' }
   $ro = Test-LabReadOnlyVerb $a
   if ($Rc -eq 124 -and $Text -match '^TIMEOUT after \d+s: docker ') { if ($ro) { return 'timeout' } else { return '' } }
   # docker.exe's own error is one short line; a long output is the container's, never the engine's
   if ($Text.Length -gt 2000) { return '' }
-  if ($Text -match 'error during connect|Cannot connect to the Docker daemon|failed to connect to the docker API|docker daemon is not running|pipe/docker[A-Za-z_]*: The system cannot find the file') { return 'daemon unreachable' }
+  $isExec = ($a -and $a[0] -eq 'exec')
+  $createRoute = ($Text -match 'API route and version \S+/containers/[^/\s]+/exec,' -or $Text -match 'Post "\S+/containers/[^/\s]+/exec"')
+  $noStdout = if ($null -ne $Stdout) { [string]::IsNullOrEmpty([string]$Stdout) } else { $Text -notmatch '
+' }
+  $pipeMissing = ($Text -match 'pipe/docker[A-Za-z_]*: The system cannot find the file' -or $Text -match 'Cannot connect to the Docker daemon|docker daemon is not running|cannot start docker')
+  if ($Text -match 'error during connect|Cannot connect to the Docker daemon|failed to connect to the docker API|docker daemon is not running|pipe/docker[A-Za-z_]*: The system cannot find the file') {
+    if ($isExec -and -not ($noStdout -and ($createRoute -or $pipeMissing))) { return '' }
+    return 'daemon unreachable'
+  }
   if ($Text -match 'request returned 500 Internal Server Error for API route') {
-    if ($a -and $a[0] -eq 'exec' -or $ro) { return '500' }
+    if ($isExec) { if ($createRoute -and $noStdout) { return '500' } else { return '' } }
+    if ($ro) { return '500' }
   }
   return ''
 }
@@ -63,7 +76,7 @@ function Invoke-LabEngineRetry([string[]]$a, [scriptblock]$Call) {
       $o = & $Call
     }
     if ($script:rc -eq 0) { return $o }
-    $kind = Get-LabEngineErrorKind ([string]$o) $a ([int]$script:rc)
+    $kind = Get-LabEngineErrorKind ([string]$o) $a ([int]$script:rc) $script:LabStdout
     if (-not $kind) { return $o }
     if ($try -lt $tries) {
       Write-Host "  (engine $kind on docker $($a[0]); retry $try)"
@@ -98,6 +111,13 @@ function Invoke-LabDockerProc([int]$TimeoutSec, [string[]]$a) {
   return (Invoke-LabEngineRetry $a $call)
 }
 
+# ', stderr: <first 300 characters>' of the last call, or '' when stderr is empty.
+function Get-LabStderrHead {
+  $e = [string]$script:LabStderr
+  if ([string]::IsNullOrWhiteSpace($e)) { return '' }
+  return ', stderr: ' + $e.Substring(0, [Math]::Min(300, $e.Length))
+}
+
 # A schema dump taken through docker exec: it is a dump only if the command succeeded AND its STDOUT (never stderr) ends
 # with pg_dump's own last line. Anything else (an engine error, a cut stream) is NOT a schema and must never be compared
 # as one: after the tries it is a failure of the lab, said as such, and the value returned can equal no other dump.
@@ -107,11 +127,12 @@ function Get-Dump([string]$c, [string]$cmd) {
     if ($null -eq $script:LabStdout -and $script:rc -eq 0) { throw 'Get-Dump needs a Dk built on Invoke-LabDockerProc (its stdout is not kept apart)' }
     $o = [string]$script:LabStdout
     if ($script:rc -eq 0 -and $o -match 'PostgreSQL database dump complete\s*--\s*(\\unrestrict\s+\S+\s*)?$') { return $o }
-    Write-Host "  (dump of $c unusable, rc=$($script:rc), $($o.Length) chars; retry $i)"
+    $why = Get-LabStderrHead
+    Write-Host "  (dump of $c unusable, rc=$($script:rc), $($o.Length) chars$why; retry $i)"
     if ($script:LabEngineDelaySec -gt 0) { Start-Sleep -Seconds $script:LabEngineDelaySec }
   }
   $script:LabDumpSeq++
-  Write-LabEngineFail "a schema dump of $c could not be taken: the lab, not the schema"
+  Write-LabEngineFail "a schema dump of $c could not be taken: the lab, not the schema (rc=$($script:rc)$(Get-LabStderrHead))"
   return "<<dump unavailable #$($script:LabDumpSeq)>>"
 }
 function Same-Dump([string]$label, [string]$a, [string]$b, [string]$msg) {
