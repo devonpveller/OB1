@@ -204,7 +204,7 @@ export const importBatch = importBatchService({
   run: (jobIds) => { runJobs(batchRunDeps, jobIds).catch((e) => console.error("[batch] run:", (e as Error).message)); },
 });
 // rw-discover-topics-speed: GET contract/library/topics answers from one shared list at most this old (logic/topics_cache.ts)
-const contract = createContractApp({ ...cdeps, uploads, importBatch, topicsMaxAgeMs: topicsMaxAgeFromEnv(Deno.env.get("WORKBENCH_TOPICS_MAX_AGE_MS")) });
+const contract = createContractApp({ ...cdeps, uploads, importBatch, topicsMaxAgeMs: topicsMaxAgeFromEnv(Deno.env.get("WORKBENCH_TOPICS_MAX_AGE_MS")), topicsWarm: true });
 const contractDoc = openApiDocument(contract);
 app.get("/openapi.json", (c) => c.json(contractDoc));
 

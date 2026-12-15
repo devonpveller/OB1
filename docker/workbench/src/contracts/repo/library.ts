@@ -239,8 +239,10 @@ export async function adjacentSources(db: Db, owner: string, scope: Scope, exclu
 //      (byte order: the same equality as the deterministic default collation, without the locale-aware compare);
 //  (3) the lifecycle is read ONCE PER DISTINCT LEAF (`leaves`) with the very same LIFECYCLE_OF expression, so `sources` / `not_active` keep
 //      their meaning; the HAVING and the total are unchanged;
-//  (4) the topic pages come from the same scan (`self` rows of entity and notebook pages), hash-joined, not probed one by one; the ORDER BY
-//      compares slugs in the default collation, as the base did.
+//  (4) the topic pages come from the same scan: each entity or notebook page's `self` row goes into the same grouping as the pairs (one
+//      row per slug: it is the primary key), so a topic is kept only when it is such a page (is_page) and takes its title from it - no
+//      probe of wiki_pages per topic and no join the planner could turn into a nested loop over a CTE (fix round 1, lab: a join of the
+//      grouped topics to `pg` ran past 3 minutes); the ORDER BY compares slugs in the default collation, as the base did.
 // The route serves this from a shared in-process list (logic/topics_cache.ts) whose age is bounded; see routes/library.ts.
 export const TOPICS_CAP = 300;
 export const TOPICS_SQL = `WITH pg AS MATERIALIZED (
@@ -259,16 +261,21 @@ export const TOPICS_SQL = `WITH pg AS MATERIALIZED (
          SELECT d.leaf, ${LIFECYCLE_OF(LEAF_ID("d.leaf"))} AS lc
            FROM (SELECT DISTINCT k.leaf FROM links k) d
        ), per AS (
-         SELECT k.topic, v.lc
+         SELECT k.topic, v.lc, false AS self, NULL::text AS title, NULL::text AS page_class
            FROM links k JOIN leaves v ON v.leaf = k.leaf
+         UNION ALL
+         SELECT t.slug, NULL, true, t.title, t.page_class
+           FROM pg t WHERE t.self = 1 AND t.page_class IN ('entity', 'notebook')
        ), grouped AS (
-         SELECT p.topic AS topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
+         SELECT p.topic AS topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE NOT p.self AND p.lc IS DISTINCT FROM 'active') AS not_active,
+                bool_or(p.self) AS is_page, max(p.title) AS title, max(p.page_class) AS page_class
            FROM per p GROUP BY p.topic
           HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
        )
-       SELECT t.slug COLLATE "default" AS slug, t.title, t.page_class, g.sources, g.not_active, count(*) OVER () AS total
-         FROM grouped g JOIN pg t ON t.slug = g.topic AND t.self = 1 AND t.page_class IN ('entity', 'notebook')
-        ORDER BY g.sources DESC, t.slug COLLATE "default" ASC
+       SELECT g.topic COLLATE "default" AS slug, g.title, g.page_class, g.sources, g.not_active, count(*) OVER () AS total
+         FROM grouped g
+        WHERE g.is_page
+        ORDER BY g.sources DESC, g.topic COLLATE "default" ASC
         LIMIT $1`;
 // The refresh's settings, part of the statement's own transaction (SET LOCAL: never global, and independent of whatever the pooled
 // session carries): work_mem for its ~150k-row scan result, ~130k-pair de-duplication and ~60k-topic grouping, so none spills to disk; and

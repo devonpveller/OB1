@@ -120,14 +120,9 @@ Deno.test("topics cache: a failed background refresh keeps the current list only
 });
 
 Deno.test("topics cache: the bound from the environment", () => {
-  assertEquals(topicsMaxAgeFromEnv(undefined), 60_000);
-  assertEquals(topicsMaxAgeFromEnv(""), 60_000);
-  assertEquals(topicsMaxAgeFromEnv("abc"), 60_000);
-  assertEquals(topicsMaxAgeFromEnv("-5"), 60_000);
-  assertEquals(topicsMaxAgeFromEnv("0"), 60_000);
-  assertEquals(topicsMaxAgeFromEnv("999"), 60_000);
-  assertEquals(topicsMaxAgeFromEnv("700000"), 60_000);
+  for (const bad of [undefined, "", "abc", "-5", "0", "999", "3600001", "1e5", " "]) assertEquals(topicsMaxAgeFromEnv(bad), 300_000, String(bad));
   assertEquals(topicsMaxAgeFromEnv("30000"), 30_000);
+  assertEquals(topicsMaxAgeFromEnv("3600000"), 3_600_000);
 });
 
 Deno.test("topics cache (F1): ages come from a monotonic clock - a wall clock stepped back or forward changes nothing", async () => {
@@ -168,4 +163,31 @@ Deno.test("topics cache (F2): a refresh that never answers fails the waiting rea
   await flush();
   t += 1000;
   assertEquals(tag(await c.get(5)), "r2"); // and does not replace the newer list
+});
+
+Deno.test("topics cache: start() warms the list at once and keeps refreshing it every half bound with nobody reading; a read during the warm-up joins it", async () => {
+  let loads = 0;
+  let release: (() => void) | null = null;
+  const c = new TopicsCache(() => {
+    loads++;
+    if (loads === 1) return new Promise<TopicsAnswer>((r) => { release = () => r(list("w1")); });
+    return Promise.resolve(list(`w${loads}`));
+  }, 200);
+  try {
+    c.start();
+    assertEquals(loads, 1); // warming before any read
+    const early = c.get(5); // a read during the warm-up waits for it, it does not start a second statement
+    await flush();
+    assertEquals(loads, 1);
+    release!();
+    assertEquals(tag(await early), "w1");
+    await new Promise((r) => setTimeout(r, 450)); // two half-bound ticks, no reader
+    assert(loads >= 3, `loads ${loads}`);
+    const t0 = performance.now();
+    const warm = await c.get(5); // answered from the kept-warm list, never the statement
+    assert(performance.now() - t0 < 50);
+    assert(Number(tag(warm).slice(1)) >= 2);
+  } finally {
+    c.stop();
+  }
 });

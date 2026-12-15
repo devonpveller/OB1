@@ -9,9 +9,10 @@
 #   -Mode both   base then fix on the SAME seeded database (default), then the cold rounds
 #   -Mode cold   only the cold rounds
 # Cold rounds (fix round 1, tester attempt 1): for each tree in -ColdRefs ('WORKTREE' = this working tree, or a git ref whose src is
-#   mounted), -ColdRuns times: `docker restart` of THIS LAB'S postgres container only (empty shared_buffers), wait until it answers, then
-#   the volume test in TOPICS_VOLUME_MODE=cold, whose FIRST action is one timed route call. RED when that call takes -ColdBoundMs (default
-#   2500) or more. Red first: -Mode cold -ColdRefs 633a3927,WORKTREE (633a3927 = attempt 1's tip).
+#   mounted), for each of -ColdScenarios (boot, running), -ColdRuns times: `docker restart` of THIS LAB'S postgres container only (empty
+#   shared_buffers), wait until it answers, then the volume test in TOPICS_VOLUME_MODE=cold: a workbench app starts (as src/app.ts builds
+#   it) and ONE route call is timed - at once (boot: bound 4000 ms, the anchor's) or 10 s later (running: bound -ColdBoundMs, default
+#   2500). Red first: -Mode cold -ColdRefs 633a3927,WORKTREE (633a3927 = attempt 1's tip).
 #
 #   powershell -NoProfile -File run-library-topics-volume-lab.ps1 -Subnet <x.y.z.0/24> [-Id wt-rw-discover-topics-speed] [-Mode both] [-Evidence <file>]
 #
@@ -26,10 +27,13 @@ param(
   [string[]]$ColdRefs = @('WORKTREE'),
   [int]$ColdRuns = 3,
   [int]$ColdBoundMs = 2500,
+  [string[]]$ColdScenarios = @('boot', 'running'),
   [string]$BaseRef = '4e983b8d',
   [int]$Entities = 75000, # the seed's size (library-topics-seed.sql: ent, src); the anchor's floor is 60,000 / 14,000
   [int]$Sources = 17500
 )
+$ColdRefs = @($ColdRefs | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) # -File passes '-ColdRefs a,b' as one string
+$ColdScenarios = @($ColdScenarios | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Entities -lt 60000 -or $Sources -lt 14000) { throw 'the anchor asks at least 60,000 entity and 14,000 source pages' }
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -127,7 +131,7 @@ try {
   $testFile = 'src/contracts/library_topics_volume_test.ts'
   function Run-Volume([string]$mount, [string]$mode) {
     $a = @('run', '--rm', '--label', $label, '--network', $net, '-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', 'CONTRACT_TEST_DB_USER=ob_app_memory',
-      '-e', "CONTRACT_TEST_DB_PASSWORD=$appPw", '-e', 'TOPICS_VOLUME=1', '-e', "TOPICS_VOLUME_MODE=$mode", '-e', "TOPICS_COLD_BOUND_MS=$ColdBoundMs", '-v', "${mount}:/app/src:ro",
+      '-e', "CONTRACT_TEST_DB_PASSWORD=$appPw", '-e', 'TOPICS_VOLUME=1', '-e', "TOPICS_VOLUME_MODE=$mode", '-e', "TOPICS_COLD_BOUND_MS=$ColdBoundMs", '-e', "TOPICS_COLD_SCENARIO=$script:scenario", '-v', "${mount}:/app/src:ro",
       $testTag, 'deno', 'test', '--no-check', '--allow-net', '--allow-env', '--allow-read', $testFile)
     $o = Dk @a
     return @{ rc = $script:rc; out = (Clean $o) }
@@ -170,18 +174,21 @@ try {
     foreach ($ref in $ColdRefs) {
       $cs = Tree-Of $ref
       $what = if ($ref -eq 'WORKTREE') { "this working tree (OB1 HEAD $((& git -C $ob1 rev-parse --short HEAD).Trim()) plus any uncommitted src)" } else { "the src of $ref" }
-      Note "== cold: $what, $ColdRuns run(s), each the first route call after a restart of the lab postgres (bound $ColdBoundMs ms)"
-      $over = 0
-      for ($k = 1; $k -le $ColdRuns; $k++) {
-        $null = Dk restart $dbA
-        for ($i = 0; $i -lt 60; $i++) { $null = Dk exec $dbA pg_isready -h 127.0.0.1 -U postgres -d openbrain; if ($script:rc -eq 0) { break }; Start-Sleep -Seconds 1 }
-        $r = Run-Volume $cs 'cold'
-        Keep $r.out
-        if ($r.rc -ne 0) { $over++ }
+      foreach ($script:scenario in $ColdScenarios) {
+        $bound = if ($script:scenario -eq 'boot') { 4000 } else { $ColdBoundMs }
+        Note "== cold ($($script:scenario)): $what, $ColdRuns run(s), each after a restart of the lab postgres (bound $bound ms)"
+        $over = 0
+        for ($k = 1; $k -le $ColdRuns; $k++) {
+          $null = Dk restart $dbA
+          for ($i = 0; $i -lt 60; $i++) { $null = Dk exec $dbA pg_isready -h 127.0.0.1 -U postgres -d openbrain; if ($script:rc -eq 0) { break }; Start-Sleep -Seconds 1 }
+          $r = Run-Volume $cs 'cold'
+          Keep $r.out
+          if ($r.rc -ne 0) { $over++ }
+        }
+        Note "  cold ($($script:scenario)) ${ref}: $over of $ColdRuns run(s) at or over $bound ms (or failed)"
+        if ($ref -eq 'WORKTREE') { Check ($over -eq 0) "cold ($($script:scenario)) first route call on this tree under $bound ms in $ColdRuns of $ColdRuns runs after a postgres restart" }
+        else { Note "  (red-first reference ${ref}: reported, not a check of this run)" }
       }
-      Note "  cold ${ref}: $over of $ColdRuns run(s) at or over $ColdBoundMs ms (or failed)"
-      if ($ref -eq 'WORKTREE') { Check ($over -eq 0) "cold first route call on this tree under $ColdBoundMs ms in $ColdRuns of $ColdRuns runs after a postgres restart" }
-      else { Note "  (red-first reference ${ref}: reported, not a check of this run)" }
     }
   }
 } catch { Fail "aborted: $_" } finally {

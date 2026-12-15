@@ -7,7 +7,7 @@
 // and a request's `limit` only slices the list (the order, sources DESC then slug, is total, so the first N of 300 are exactly
 // what LIMIT N returns).
 //
-// How old it may be (the stated bound, maxAgeMs; the workbench passes WORKBENCH_TOPICS_MAX_AGE_MS, default 60 000 ms):
+// How old it may be (the stated bound, maxAgeMs; the workbench passes WORKBENCH_TOPICS_MAX_AGE_MS, default 300 000 ms = 5 minutes):
 //  - age < maxAgeMs/2: served as it is;
 //  - maxAgeMs/2 <= age < maxAgeMs: served as it is, and ONE refresh starts in the background (a reader never waits for it, so a
 //    refresh never blocks a read and never leaves the route with an empty list);
@@ -67,6 +67,25 @@ export class TopicsCache {
     return flight;
   }
 
+  // Keep the list warm (fix round 1, tester attempt 1: a read that runs the statement on a cold database took 3.6-4.1 s): refresh now and
+  // then every maxAgeMs/2, whether or not anyone reads, so a reader is answered from a list and never waits for the statement - except a
+  // read in the few seconds after the workbench starts, which joins that first refresh (single flight) instead of starting its own. A
+  // database restart under a running workbench only makes the next background refresh slower; readers keep the current list. The DB does
+  // one refresh per maxAgeMs/2, the same as the busiest reading pattern already costs. The timer never keeps the process alive.
+  private timer: ReturnType<typeof setInterval> | undefined;
+  start(): this {
+    if (this.timer !== undefined) return this;
+    const tick = () => { this.refresh().catch((e) => this.log(`[topics] background refresh failed: ${(e as Error).message}`)); };
+    tick();
+    this.timer = setInterval(tick, Math.max(1, Math.floor(this.maxAgeMs / 2)));
+    try { Deno.unrefTimer(this.timer as unknown as number); } catch { /* not Deno: nothing to unref */ }
+    return this;
+  }
+  stop(): void {
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
   async get(limit: number): Promise<TopicsAnswer> {
     const l = this.list;
     const age = l ? this.now() - l.at : Infinity;
@@ -82,9 +101,9 @@ export class TopicsCache {
 
 const slice = (v: TopicsAnswer, limit: number): TopicsAnswer => ({ total: v.total, topics: v.topics.slice(0, limit).map((x) => ({ ...x })) });
 
-// the bound the workbench runs with: WORKBENCH_TOPICS_MAX_AGE_MS, a whole number of ms from 1 000 to 600 000; anything else = 60 000
-export const TOPICS_MAX_AGE_DEFAULT_MS = 60_000;
+// the bound the workbench runs with: WORKBENCH_TOPICS_MAX_AGE_MS, a whole number of ms from 1 000 to 3 600 000; anything else = 300 000 (5 min)
+export const TOPICS_MAX_AGE_DEFAULT_MS = 300_000;
 export function topicsMaxAgeFromEnv(raw: string | undefined): number {
   const n = Number(raw);
-  return raw !== undefined && /^\d+$/.test(raw.trim()) && n >= 1000 && n <= 600_000 ? n : TOPICS_MAX_AGE_DEFAULT_MS;
+  return raw !== undefined && /^\d+$/.test(raw.trim()) && n >= 1000 && n <= 3_600_000 ? n : TOPICS_MAX_AGE_DEFAULT_MS;
 }

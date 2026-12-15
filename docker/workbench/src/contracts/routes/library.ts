@@ -25,6 +25,7 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   const topicsCache = deps.topicsMaxAgeMs && deps.topicsMaxAgeMs > 0
     ? new TopicsCache(() => lib.topics(deps.db, lib.TOPICS_CAP), deps.topicsMaxAgeMs, undefined, deps.log)
     : null;
+  if (topicsCache && deps.topicsWarm) topicsCache.start(); // the workbench keeps it warm from start (src/app.ts); test apps read on demand
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/waiting-claims`, operationId: "waitingClaims", tags: T,
     summary: "claims backed by exactly one active source (not contradicted), newest first, with the exact total",
@@ -60,10 +61,11 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/topics`, operationId: "libraryTopics", tags: T,
     summary: "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
-    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 60 seconds old " +
-      "(WORKBENCH_TOPICS_MAX_AGE_MS, default 60000): a list 30 s or older is refreshed in the background on the next read (that read is " +
-      "still answered from the current list), and a read of a list 60 s or older, or with none yet, waits for a fresh read. So a source " +
-      "that is hidden, cut loose or erased moves from `sources` to `not_active` within 60 seconds.",
+    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 5 minutes old " +
+      "(WORKBENCH_TOPICS_MAX_AGE_MS, default 300000). The workbench refreshes it when it starts and then every 2.5 minutes in the " +
+      "background; a read of a list 2.5 minutes or older also starts a background refresh (that read is still answered from the current " +
+      "list), and a read of a list 5 minutes or older, or with none yet, waits for a fresh read. So a source that is hidden, cut loose or " +
+      "erased moves from `sources` to `not_active` within 5 minutes.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {
