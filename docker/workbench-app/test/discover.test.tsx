@@ -65,7 +65,9 @@ const bubbles = () => all("dv-bubble");
 const bubbleWith = (re: RegExp) => bubbles().find((b) => re.test(b.getAttribute("aria-label") ?? ""))!;
 const vp = () => { const m = screen.getByTestId("dv-map"); return `${m.getAttribute("data-zoom")}|${m.getAttribute("data-x")}|${m.getAttribute("data-y")}`; };
 const crumbs = () => all("dv-crumb").map((c) => c.textContent);
-const stepIn = async (re: RegExp) => { fireEvent.click(bubbleWith(re)); await waitFor(() => expect(Q("dv-hood")).toBeTruthy()); };
+// the hood frame is drawn before its pages are read: the members (and the nodes) are what says the read has landed, so wait for them, never read them on the next line
+const membersIn = () => waitFor(() => expect(all("dv-member").length).toBeGreaterThan(0));
+const stepIn = async (re: RegExp) => { fireEvent.click(bubbleWith(re)); await waitFor(() => expect(Q("dv-hood")).toBeTruthy()); await membersIn(); };
 const openSource = async (n: number) => {
   fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC(n)}`)!);
   await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
@@ -483,7 +485,8 @@ describe("the live shape (attempt 1, Case 10): a library of thousands of topics,
     await boot("/library", plantLive);
     fireEvent.click(all("dv-bubble").find((b) => /Person 0:/.test(b.getAttribute("aria-label") ?? "")) ?? bubbles()[5]);
     await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
-    await waitFor(() => expect(Q("dv-hood-wait")).toBeNull());
+    await membersIn();
+    expect(Q("dv-hood-wait")).toBeNull();
     expect(Q("dv-hood-cap")).toBeNull();
   });
 });
