@@ -1,15 +1,16 @@
 // Research reports in the shared library (rwr-lib-reports-api, V9): reports as Discover nodes, one report's side card, and for a
 // source or a claim the reports that cite it ("Cited by reports") or produced it ("Produced by reports"). Read-only.
 //
-// WHICH REPORTS A CALLER SEES - two existing rules, nothing new:
-//   * a SHARED report is a research_synthesis row of public.sources, active (a hidden, cut-loose or erased one is nobody's node),
-//     that is NOT another person's private work by the codebase's ONE rule for reports (documents/ownership.ts
-//     HIDDEN_RUN_SETS_CTE / FOREIGN_SYNTHESIS: tied to at least one research job and to no job the caller sees). A report tied to a
-//     shared run (a service run, a derived run), to the caller's own run, or to no run at all is shared with the caller.
+// WHICH REPORTS A CALLER SEES (operator decision 2026-12-15, "Share every report"):
+//   * a SHARED report is every ACTIVE research_synthesis row of public.sources (a hidden, cut-loose or erased one is nobody's node),
+//     whatever kind of run produced it - a typed question, research from someone's own idea or document, a Start-dialog run, a
+//     service or derived run, or no run at all. A finished report is shared knowledge; only the RUN stays private: the run is named
+//     (run_id), and its question and what it started from are given, only when it is the caller's own run (ownRun, the runs list's rule).
 //   * a PRIVATE report is a research_private_reports row (slot 390 / 796). It is seen by its owner only, and "the owner" is rule D2
-//     (routes/claim_owner.ts claimOwnerOf, identity/private_view.ts): the identity the seam resolved, signed in as itself. An admin
-//     acting as the owner, an admin as themselves, an on-behalf caller, a service and a header identity get null here: no private
-//     report at all, in any list, count, join or nested field. The `owner` parameter below IS that value (null = none).
+//     (routes/claim_owner.ts claimOwnerOf, identity/private_view.ts): the identity the seam resolved, signed in as itself - an admin
+//     signed in as themselves is the owner of their OWN private reports. An admin ACTING AS someone, an on-behalf caller, a service and
+//     a header identity get null here: no private report at all, in any list, count, join or nested field. The `owner` parameter ($1)
+//     IS that value (null = none). The match is exact (letter case counts); a private report with no owner (NULL or '') is nobody's.
 // A private report is in the SAME statement as the shared ones and passes the owner filter there, so no count, total, join or page
 // can carry one to anyone else: every number below is computed over the rows the caller may see, never over a wider set.
 //
@@ -21,10 +22,12 @@
 // produced it. No claim TEXT is ever returned: ids, counts and report titles only.
 //
 // BOUNDED WORK: each read is ONE statement whatever the number of reports (the side card adds at most RUN_CANDIDATES run checks).
-// "Cited by" answers at most REPORTS_PER_ITEM reports per source or claim, with the exact total beside them.
+// "Cited by" answers at most REPORTS_PER_ITEM reports per source or claim, with the exact total beside them. Cited ids are read out of
+// each report's metadata ONCE, lower-cased and cast to uuid (CITED_UUIDS), so a source is found by its primary key and "Cited by" is a
+// hash join (fix round 1, D1/D2: the text comparison cost a sequential scan of sources per report, 8.4 s / 23.5 s at live size).
 import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
-import { adminSeesOwnerless, FOREIGN_IDEA, HIDDEN_RUN_SETS_CTE, JOBS_OF_SYNTHESIS } from "../../documents/ownership.ts";
+import { FOREIGN_IDEA, JOBS_OF_SYNTHESIS } from "../../documents/ownership.ts";
 import { claimVisibleTo } from "./private_claims.ts";
 import { CLAIM_OF_HIDDEN_SYNTHESIS } from "../logic/hidden.ts";
 import { ownRun } from "./research_runs.ts";
@@ -36,32 +39,32 @@ export const REPORTS_PER_ITEM = 20;
 export const RUN_CANDIDATES = 5;
 
 const ACTIVE = (a: string) => `public.source_lifecycle_state(${a}.retraction_committed_at, ${a}.unlinked_at) = 'active'`;
-// the source ids a report's metadata names, as text (a value that is not an array names none)
-const CITED_IDS = (r: string) =>
-  `jsonb_array_elements_text(CASE WHEN jsonb_typeof(${r}.metadata -> 'source_ids') = 'array' THEN ${r}.metadata -> 'source_ids' ELSE '[]'::jsonb END)`;
+// the distinct source ids a report row `r` cites, lower-cased and as uuid (a value that is not an array names none; an element that is
+// not a uuid is NULL - the CASE decides before the cast, so a bad element never reaches it)
+export const CITED_UUIDS = (r: string) =>
+  `(SELECT DISTINCT CASE WHEN x ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN lower(x)::uuid END AS sid
+      FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(${r}.metadata -> 'source_ids') = 'array' THEN ${r}.metadata -> 'source_ids' ELSE '[]'::jsonb END) x)`;
 
-// The reports the caller sees. $1 = the subject, $2 = its directory key, $3 = the D2 owner (null = no private report). Needs nothing else.
-export const VISIBLE_REPORTS_CTE = (adminSees: boolean) => `${HIDDEN_RUN_SETS_CTE("$1", "$2", adminSees)},
+// The reports the caller sees. $1 = the D2 owner (null = no private report). Needs nothing else.
+export const VISIBLE_REPORTS_CTE = `
   rep AS (
     SELECT y.id, false AS private, coalesce(y.title, '') AS title, coalesce(y.researched_on, y.created_at::date) AS day, y.created_at AS at,
            coalesce(y.metadata, '{}'::jsonb) AS metadata, NULL::uuid AS idea_id, NULL::uuid AS job_id, NULL::text AS question
       FROM public.sources y
      WHERE y.content_type = 'research_synthesis' AND ${ACTIVE("y")}
-       AND y.id::text NOT IN (SELECT h.id FROM hidden_reports h WHERE h.id IS NOT NULL)
     UNION ALL
     SELECT p.id, true, coalesce(p.title, ''), coalesce(p.researched_on, p.created_at::date), p.updated_at,
            coalesce(p.metadata, '{}'::jsonb), p.idea_id, p.job_id, coalesce(p.research_query, '')
       FROM public.research_private_reports p
-     WHERE $3::text IS NOT NULL AND p.owner_sub = $3::text)`;
+     WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)`;
 
-// the counts of one visible report row `r` (the caller's view of them)
+// the counts of one visible report row `r` (the caller's view of them): each cited id is a primary-key lookup
 const SOURCES_OF = (r: string) =>
-  `(SELECT count(DISTINCT s.id) FROM public.sources s
-     WHERE s.id::text IN (SELECT lower(x) FROM ${CITED_IDS(r)} x)
-       AND s.content_type <> 'research_synthesis' AND ${ACTIVE("s")})::int`;
+  `(SELECT count(*) FROM ${CITED_UUIDS(r)} ci JOIN public.sources s ON s.id = ci.sid
+     WHERE s.content_type <> 'research_synthesis' AND ${ACTIVE("s")})::int`;
 const CLAIMS_OF = (r: string) =>
   `(CASE WHEN ${r}.private THEN (SELECT count(*) FROM public.research_private_report_claims pc WHERE pc.report_id = ${r}.id)
-         ELSE (SELECT count(*) FROM public.claims c WHERE c.synthesis_id = ${r}.id AND c.status = 'active' AND ${claimVisibleTo("c", "$3")}) END)::int`;
+         ELSE (SELECT count(*) FROM public.claims c WHERE c.synthesis_id = ${r}.id AND c.status = 'active' AND ${claimVisibleTo("c", "$1")}) END)::int`;
 
 export interface ReportNode { id: string; kind: "report"; title: string; date: string; sources: number; claims: number; private: boolean }
 interface NodeRaw { id: string; private: boolean; title: string; day: string; sources: number; claims: number; total: number | bigint }
@@ -69,31 +72,34 @@ const node = (r: NodeRaw): ReportNode => ({
   id: r.id, kind: "report", title: r.title, date: String(r.day), sources: Number(r.sources), claims: Number(r.claims), private: !!r.private,
 });
 
-export const REPORTS_SQL = (adminSees: boolean) => `
-  WITH ${VISIBLE_REPORTS_CTE(adminSees)},
-  page AS (SELECT r.* FROM rep r ORDER BY r.at DESC, r.id LIMIT $4)
+// $1 owner, $2 limit
+export const REPORTS_SQL = `
+  WITH ${VISIBLE_REPORTS_CTE},
+  page AS (SELECT r.* FROM rep r ORDER BY r.at DESC, r.id LIMIT $2)
   SELECT page.id::text AS id, page.private, page.title, page.day::text AS day,
          ${SOURCES_OF("page")} AS sources, ${CLAIMS_OF("page")} AS claims,
          (SELECT count(*) FROM rep) AS total
     FROM page ORDER BY page.at DESC, page.id`;
 
 /** The reports the caller sees, newest first, at most `limit`, with the exact total of what the caller sees. */
-export async function reportNodes(db: Db, who: Identity, owner: string | null, limit: number) {
-  const rows = await db.query<NodeRaw>(REPORTS_SQL(adminSeesOwnerless(who)), [who.sub, who.key, owner, limit]);
+export async function reportNodes(db: Db, _who: Identity, owner: string | null, limit: number) {
+  const rows = await db.query<NodeRaw>(REPORTS_SQL, [owner, limit]);
   return { total: rows.length ? Number(rows[0].total) : 0, limit, reports: rows.map(node) };
 }
 
-export const CARD_SQL = (adminSees: boolean) => `
-  WITH ${VISIBLE_REPORTS_CTE(adminSees)}
+// $1 owner, $2 the report id
+export const CARD_SQL = `
+  WITH ${VISIBLE_REPORTS_CTE}
   SELECT r.id::text AS id, r.private, r.title, r.day::text AS day, r.question, r.idea_id::text AS idea_id,
          ${SOURCES_OF("r")} AS sources, ${CLAIMS_OF("r")} AS claims,
          -- the run(s) behind it, as root ids: a private report's own job; a shared report's jobs by the one tie (JOBS_OF_SYNTHESIS)
          ARRAY(SELECT DISTINCT coalesce(j.root_job_id, j.id)::text FROM public.research_jobs j
                 WHERE (r.private AND j.id = r.job_id) OR (NOT r.private AND j.id IN ${JOBS_OF_SYNTHESIS("r.id")})
                 ORDER BY 1 LIMIT ${RUN_CANDIDATES}) AS roots,
+         -- a private report's idea, while it is still its owner's ($1 is that owner; a shared report has no idea_id)
          (r.idea_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.ideas i WHERE i.id = r.idea_id)
            AND NOT ${FOREIGN_IDEA("r.idea_id", "$1")}) AS own_idea
-    FROM rep r WHERE r.id = $4::uuid LIMIT 1`;
+    FROM rep r WHERE r.id = $2::uuid LIMIT 1`;
 
 export interface StartedFrom { kind: string; id: string }
 export interface ReportCard extends ReportNode { question: string | null; started_from: StartedFrom | null; run_id: string | null }
@@ -101,7 +107,7 @@ export interface ReportCard extends ReportNode { question: string | null; starte
 /** One report's side card, or null when the caller does not see it (another person's private report and a missing one alike). */
 export async function reportCard(db: Db, who: Identity, owner: string | null, id: string): Promise<ReportCard | null> {
   const r = (await db.query<NodeRaw & { question: string | null; idea_id: string | null; roots: string[]; own_idea: boolean }>(
-    CARD_SQL(adminSeesOwnerless(who)), [who.sub, who.key, owner, id],
+    CARD_SQL, [owner, id],
   ))[0];
   if (!r) return null;
   // "Open the run": only the caller's OWN run (the runs list's rule, ownRun); anyone else's run is never named
@@ -135,23 +141,25 @@ async function startedFrom(db: Db, who: Identity, runId: string): Promise<Starte
   return null;
 }
 
-export const LINKED_SQL = (adminSees: boolean) => `
-  WITH ${VISIBLE_REPORTS_CTE(adminSees)},
+// $1 owner, $2 the ids (uuid[]), $3 the per-id cap
+export const LINKED_SQL = `
+  WITH ${VISIBLE_REPORTS_CTE},
   src AS (SELECT s.id FROM public.sources s
-           WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE("s")}),
+           WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE("s")}),
   clm AS (SELECT c.id, c.synthesis_id FROM public.claims c
-           WHERE c.id = ANY($4::uuid[]) AND c.status = 'active' AND ${claimVisibleTo("c", "$3")}
+           WHERE c.id = ANY($2::uuid[]) AND c.status = 'active' AND ${claimVisibleTo("c", "$1")}
              -- a claim of a hidden (suppressed / cut-loose) synthesis goes with it, for every caller (as the library's waiting-claims)
              AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS("c")}),
   -- a claim the caller's OWN private report produced (its private claim, or a shared one it also filed)
   own_link AS (SELECT pc.claim_id, pc.report_id FROM public.research_private_report_claims pc
                 JOIN rep r ON r.private AND r.id = pc.report_id
-               WHERE pc.claim_id = ANY($4::uuid[])),
+               WHERE pc.claim_id = ANY($2::uuid[])),
+  -- every visible report's cited ids, read ONCE per report (the cost grows with reports, not reports x ids), kept when asked for
+  cites AS (SELECT r.id AS rid, ci.sid FROM rep r CROSS JOIN LATERAL ${CITED_UUIDS("r")} ci WHERE ci.sid = ANY($2::uuid[])),
   items AS (SELECT id AS item, 'source' AS kind FROM src
             UNION SELECT id, 'claim' FROM clm
             UNION SELECT claim_id, 'claim' FROM own_link),
-  link AS (SELECT s.id AS item, r.id AS rid FROM src s
-             JOIN rep r ON jsonb_typeof(r.metadata -> 'source_ids') = 'array' AND (r.metadata -> 'source_ids') ? s.id::text
+  link AS (SELECT s.id AS item, ct.rid FROM src s JOIN cites ct ON ct.sid = s.id
            UNION SELECT c.id, r.id FROM clm c JOIN rep r ON NOT r.private AND r.id = c.synthesis_id
            UNION SELECT l.claim_id, l.report_id FROM own_link l),
   ranked AS (SELECT l.item, r.id AS rid, r.title, r.day, r.private, r.at,
@@ -160,7 +168,7 @@ export const LINKED_SQL = (adminSees: boolean) => `
                FROM link l JOIN rep r ON r.id = l.rid)
   SELECT i.item::text AS id, i.kind, coalesce(k.total, 0) AS total,
          k.rid::text AS rid, k.title, k.day::text AS day, k.private
-    FROM items i LEFT JOIN ranked k ON k.item = i.item AND k.n <= $5
+    FROM items i LEFT JOIN ranked k ON k.item = i.item AND k.n <= $3
    ORDER BY i.item, k.at DESC NULLS LAST, k.rid`;
 
 export interface ReportRef { id: string; title: string; date: string; private: boolean }
@@ -168,10 +176,10 @@ export interface LinkedItem { id: string; kind: string; relation: string; total:
 
 /** For each named source or claim the caller may see: the reports that cite it (a source) or produced it (a claim). Any other id
  * (missing, hidden, another person's private claim, a report id, a synthesis) is simply absent. `ids`: distinct lower-case uuids. */
-export async function linkedReports(db: Db, who: Identity, owner: string | null, ids: string[]) {
+export async function linkedReports(db: Db, _who: Identity, owner: string | null, ids: string[]) {
   if (!ids.length) return { per_item: REPORTS_PER_ITEM, items: [] as LinkedItem[] };
   const rows = await db.query<{ id: string; kind: string; total: number | bigint; rid: string | null; title: string | null; day: string | null; private: boolean | null }>(
-    LINKED_SQL(adminSeesOwnerless(who)), [who.sub, who.key, owner, ids, REPORTS_PER_ITEM],
+    LINKED_SQL, [owner, ids, REPORTS_PER_ITEM],
   );
   const out = new Map<string, LinkedItem>();
   for (const r of rows) {
