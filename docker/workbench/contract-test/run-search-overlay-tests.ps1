@@ -135,12 +135,12 @@ try {
   Write-Host '[5] mutant M2: the own-thoughts function without its owner filter'
   $fnGood = FnState
   Check ($fnGood -ne 'absent') 'owner_private_thoughts_search exists (530)'
-  $null = Psql "CREATE OR REPLACE FUNCTION public.owner_private_thoughts_search(p_sub TEXT, p_q TEXT, p_limit INT DEFAULT 25) RETURNS TABLE (thought_id BIGINT, title TEXT, snippet_src TEXT, created_at TIMESTAMPTZ) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS `$`$ SELECT th.id, left(th.content, 120), substr(th.content, 1, 600), th.created_at FROM public.thoughts th WHERE strpos(lower(th.content), lower(btrim(p_q))) > 0 LIMIT 50 `$`$"
+  $null = Psql "CREATE OR REPLACE FUNCTION public.owner_private_thoughts_search(p_sub TEXT, p_q TEXT, p_limit INT DEFAULT 25) RETURNS TABLE (thought_id BIGINT, title TEXT, snippet_src TEXT, created_at TIMESTAMPTZ, source TEXT) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS `$`$ SELECT th.id, left(th.content, 120), substr(th.content, 1, 600), th.created_at, th.metadata->>'source' FROM public.thoughts th WHERE strpos(lower(th.content), lower(btrim(p_q))) > 0 LIMIT 50 `$`$"
   $out = RunTest
   $clean = ($out -replace '\x1b\[[0-9;]*m', '')
   Check ($script:rc -ne 0 -and $clean -match '1 failed' -and $clean -match 'answers as for nothing|Values are not equal|expected') 'M2 makes the integration test FAIL on the thoughts isolation assertion'
-  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
-  Check ((FnState) -eq $fnGood) 'init-own-thoughts-search.sql restores the function exactly (the mutant is gone)'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check ((FnState) -eq $fnGood) 'init-own-thoughts-source.sql (slot 818) restores the function exactly (the mutant is gone)'
 
   Write-Host '[6] mutant M3: the document listing without its owner filter (repo/ideas.ts)'
   $m3 = Join-Path $stage 'mutant-ideas.ts'

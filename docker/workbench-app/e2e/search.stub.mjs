@@ -28,9 +28,10 @@ let held = { sources: [], claims: [] };
 let topics = [];
 const plantThoughts = () => {
   thoughts.reset();
-  thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE compost tea on the beans\nsecond line");
-  thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE-TWO a second private note about hardware");
-  thoughts.plant(PEOPLE.bob.sub, "THOUGHT-BOB tomato feed notes");
+  thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE compost tea on the beans\nsecond line", "Claude");
+  // a long unbroken label with markup (the fake caps it at 60 like the route does): shown as text, wrapped at 400 px
+  thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE-TWO a second private note about hardware", "<b>" + "W".repeat(100));
+  thoughts.plant(PEOPLE.bob.sub, "THOUGHT-BOB tomato feed notes", "Bob-Only-App");
 };
 plantThoughts();
 let mode = "alice";

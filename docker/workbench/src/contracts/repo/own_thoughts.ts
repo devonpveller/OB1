@@ -13,6 +13,7 @@ export interface OwnThoughtRow {
   title: string;
   snippet_src: string;
   created_at: string | Date;
+  source?: string | null; // slot 818: the app the thought was captured from (metadata->>'source', trimmed, 60 characters), or null
 }
 
 export const MIN_Q = 2;
@@ -22,7 +23,7 @@ export const MAX_LIMIT = 50;
 export async function searchOwn(db: Db, sub: string, q: string, limit: number): Promise<OwnThoughtRow[]> {
   try {
     return await db.query<OwnThoughtRow>(
-      `SELECT thought_id::text AS thought_id, title, snippet_src, created_at
+      `SELECT thought_id::text AS thought_id, title, snippet_src, created_at, source
          FROM public.owner_private_thoughts_search($1, $2, $3)`,
       [sub, q, limit],
     );

@@ -37,10 +37,13 @@ async function token(sub: string, groups: string[] = ["users"]) {
 const as = async (sub: string, groups?: string[]) => ({ "x-brain-key": FA.WORKSPACE_DOOR_KEY, "x-authentik-jwt": await token(sub, groups) });
 
 const A = "user-a-sub", B = "user-b-sub";
-const M = { aOps: "PLANTED-A-OPS-0d2f4b61", aPers: "PLANTED-A-PERS-93ac17e8", bOps: "PLANTED-B-OPS-51d0aa", bPers: "PLANTED-B-PERS-7e42c1", shared: "PLANTED-SHARED-5be6c0", op: "PLANTED-OPERATOR-2c9d" };
+const M: Record<string, string> = { aOps: "PLANTED-A-OPS-0d2f4b61", aPers: "PLANTED-A-PERS-93ac17e8", bOps: "PLANTED-B-OPS-51d0aa", bPers: "PLANTED-B-PERS-7e42c1", shared: "PLANTED-SHARED-5be6c0", op: "PLANTED-OPERATOR-2c9d" };
 const PATH = "/workbench/contract/own-thoughts/search";
+M.aBlank = "PLANTED-A-BLANK-4a1c"; M.aObj = "PLANTED-A-OBJ-8b2d"; M.aNone = "PLANTED-A-NONE-6e3f";
+const NESTED = "NESTED-LEAK-PLANTED-9c4a", B_APP = "B-ONLY-APP-PLANTED-7d5b";
+const HOSTILE = `<img src=x onerror=alert(1)>${"y".repeat(120)}`;
 
-type Hit = { id: string; title: string; snippet: string; private: boolean; marker: string; date: string };
+type Hit = { id: string; source?: string; title: string; snippet: string; private: boolean; marker: string; date: string };
 const hits = (t: string) => (JSON.parse(t).results as Hit[]);
 
 Deno.test({
@@ -57,11 +60,16 @@ Deno.test({
         await s.queryObject("BEGIN");
         await s.queryObject("ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts");
         await s.queryObject("DELETE FROM public.thoughts WHERE content LIKE '%PLANTED-%'"); // a re-run plants afresh
-        const plant = (c: string, u: string | null, exp: "ops" | "personal") =>
-          s.queryObject(`INSERT INTO public.thoughts (content, metadata, exposure, user_id) VALUES ($1, jsonb_build_object('exposure', $3::text, 'friend', 'B-friend'), $3, $2)`, [c, u, exp]);
-        await plant(`A ops note: gardens ${M.aOps}\nsecond line`, A, "ops");
-        await plant(`A personal note: gardens ${M.aPers} and compost`, A, "personal");
-        await plant(`B ops note: gardens ${M.bOps}`, B, "ops");
+        // src: a string is the capture app; { raw } is a metadata.source planted as given (an object, to prove it never leaves)
+        const plant = (c: string, u: string | null, exp: "ops" | "personal", src: string | { raw: unknown } | null = null) =>
+          s.queryObject(`INSERT INTO public.thoughts (content, metadata, exposure, user_id) VALUES ($1, jsonb_build_object('exposure', $3::text, 'friend', 'B-friend') || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('source', $4::text::jsonb) END, $3, $2)`,
+            [c, u, exp, src === null ? null : JSON.stringify(typeof src === "string" ? src : src.raw)]);
+        await plant(`A ops note: gardens ${M.aOps}\nsecond line`, A, "ops", "Claude");
+        await plant(`A personal note: gardens ${M.aPers} and compost`, A, "personal", HOSTILE);
+        await plant(`A blank-source note ${M.aBlank}`, A, "ops", "   ");
+        await plant(`A object-source note ${M.aObj}`, A, "ops", { raw: { secret: NESTED } });
+        await plant(`A no-source note ${M.aNone}`, A, "ops");
+        await plant(`B ops note: gardens ${M.bOps}`, B, "ops", B_APP);
         await plant(`B personal note: gardens ${M.bPers}`, B, "personal");
         await plant(`A shared (unowned) note: gardens ${M.shared}`, null, "ops");
         await plant(`operator note: gardens ${M.op}`, "operator", "personal");
@@ -92,12 +100,22 @@ Deno.test({
       assertEquals(ah.length, 2);
       assert(ah.every((h) => h.private === true && h.marker === "private to you"));
       assertEquals(ah[0].title.startsWith("A personal note"), true, "newest first (the personal one was planted second)");
+      // the capture app: 'Claude' through the real route; a hostile one is cut to 60 characters (the markup is data, the app draws text)
+      assertEquals(ah[1].source, "Claude");
+      assertEquals(ah[0].source, HOSTILE.slice(0, 60));
+      // absent, blank and non-string sources: no source key at all, and a nested object's text never leaves
+      for (const m of [M.aBlank, M.aNone, M.aObj]) {
+        const one = hits((await get(m, await as(A))).text);
+        assertEquals(one.length, 1, m);
+        assertEquals("source" in one[0], false, `no source for ${m}`);
+        assert(!JSON.stringify(one).includes(NESTED), "a nested object under metadata.source must not leave");
+      }
       assertEquals((await get(M.aPers, await as(A))).text.includes("compost"), true);
       assertEquals(hits((await get(M.aOps, await as(A))).text).length, 1);
       assertEquals(hits((await get(M.aPers, await as(A))).text).length, 1);
       // never the shared, another user's or the operator's rows
       const g = seen(mine.text);
-      for (const m of [M.shared, M.bOps, M.bPers, M.op]) assert(!g.includes(m), "A got a row that is not theirs");
+      for (const m of [M.shared, M.bOps, M.bPers, M.op, B_APP]) assert(!g.includes(m), "A got a row that is not theirs");
 
       // why the function exists: the workbench role's table grant sees A's personal row through no query of its own
       const c = await wb.connect();
@@ -113,7 +131,7 @@ Deno.test({
         const r = await get(q, await as(B));
         assertEquals(r.status, 200);
         const t = seen(r.text);
-        for (const m of [M.aOps, M.aPers, "compost", "second line", "A personal", "A ops note"]) assert(!t.includes(m), `B saw A's text for q=${q}`);
+        for (const m of [M.aOps, M.aPers, "compost", "second line", "A personal", "A ops note", "Claude", "onerror"]) assert(!t.includes(m), `B saw A's text or source for q=${q}`);
         for (const m of [M.shared, M.op]) assert(!t.includes(m));
       }
       assertEquals(hits((await get("gardens", await as(B))).text).length, 2);
@@ -151,7 +169,7 @@ Deno.test({
         }
       };
       assertEquals((await f(wb, A, "gardens")).length, 2);
-      assertEquals(Object.keys((await f(wb, A, "gardens"))[0]).sort(), ["created_at", "snippet_src", "thought_id", "title"], "only id, title, snippet source and date");
+      assertEquals(Object.keys((await f(wb, A, "gardens"))[0]).sort(), ["created_at", "snippet_src", "source", "thought_id", "title"], "only id, title, snippet source, date and the capture app");
       assertEquals((await f(wb, B, M.aPers)).length, 0);
       for (const sub of ["service:digest", "system:x", "anonymous:", "operator", "OPERATOR", "", null, "a b", "x'; --"]) assertEquals((await f(wb, sub, "gardens")).length, 0, `subject ${sub}`);
       assertEquals((await f(wb, A, "g")).length, 0);

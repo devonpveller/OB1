@@ -370,7 +370,7 @@ export function ItemPicker(props: ItemPickerProps) {
                       {linked && <span className="ip-tag linked">{linkedWord}</span>}
                     </span>
                     {i.kind === "thought"
-                      ? <span className="ip-meta ip-blk" data-testid="thought-line">{`captured${i.source ? " from " + i.source : ""}${i.date ? " \u00b7 " + shortDate(i.date, ctx.now) : ""} \u00b7 `}<PrivateTag item={i} testId="private-tag" label={privWord} /></span>
+                      ? <span className="ip-meta ip-blk ip-tl" data-testid="thought-line">{`captured${i.source ? " from " + i.source : ""}${i.date ? " \u00b7 " + shortDate(i.date, ctx.now) : ""} \u00b7 `}<PrivateTag item={i} testId="private-tag" label={privWord} /></span>
                       : (i.author || i.date) && <span className="ip-meta ip-blk">{[i.author, i.date?.slice(0, 10)].filter(Boolean).join(" · ")}</span>}
                     {i.topics && i.topics.length > 0 && <span className="ip-chips">{i.topics.map((t) => <span className="ip-chip" key={t}>{t}</span>)}</span>}
                     {i.snippet && <span className="ip-snip">{snippetParts(i.snippet).map((p, n) => (p.hl ? <mark key={n}>{p.text}</mark> : <span key={n}>{p.text}</span>))}</span>}

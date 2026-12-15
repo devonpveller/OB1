@@ -44,6 +44,15 @@ export function snippetOf(src: string, q: string): string {
   return `${from > 0 ? "…" : ""}${w.slice(0, a)}${HL_OPEN}${w.slice(a, b)}${HL_CLOSE}${w.slice(b)}${to < text.length ? "…" : ""}`;
 }
 
+// the capture app label (slot 818 returns it trimmed and cut already; this is the second wall): plain text only, control characters and the
+// highlight markers removed, at most 60 characters, nothing when blank. The app draws it as text; nothing here makes it markup.
+const SOURCE_MAX = 60;
+export function sourceLabel(v: unknown): string {
+  if (typeof v !== "string") return "";
+  // deno-lint-ignore no-control-regex
+  return strip(v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, SOURCE_MAX).trim();
+}
+
 export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {
   const cfg: OwnThoughtsConfig = (deps as { ownThoughtsCfg?: OwnThoughtsConfig }).ownThoughtsCfg ?? ownThoughtsConfig();
   op(app, createRoute({
@@ -77,6 +86,7 @@ export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {
         results: rows.map((r) => ({
           kind: "thought", id: r.thought_id, title: strip(r.title), snippet: snippetOf(r.snippet_src, raw), state: "current", lifecycle: null, page_class: null,
           date: new Date(r.created_at).toISOString(), private: true, marker: "private to you",
+          ...(sourceLabel(r.source) ? { source: sourceLabel(r.source) } : {}),
         })),
       });
     } catch (e) {

@@ -5,7 +5,8 @@
 //     identity seam's subject; no parameter names a subject): newest first, text match (case-insensitive, the query's own characters literal);
 //     q under 2 characters is 400; limit 1..50 (default 25);
 //   - the answer is { private: true, query, results: [{kind:"thought", id, title, snippet, state:"current", lifecycle:null, page_class:null, date,
-//     private:true, marker:"private to you"}] }: no count, no total, no nested field; the snippet carries the inert <<HL>> markers around the
+//     private:true, marker:"private to you", source?}] } (slot 818, rwr-search-source: `source` is the capture app label, present ONLY when the thought
+//     records one: plain text, highlight markers and control characters removed, at most 60 characters; blank or absent = no key at all): no count, no total, no nested field; the snippet carries the inert <<HL>> markers around the
 //     match, and a marker a thought holds in its own text is removed first (a thought cannot forge a highlight);
 //   - B asking for words only A's thought holds gets the answer for no words at all: an empty list;
 //   - a service key, an on-behalf caller or no identity (who === null) is refused 403 / 401 and nothing is read;
@@ -15,6 +16,8 @@ export const MARKER = "private to you";
 const HL_OPEN = "<<HL>>", HL_CLOSE = "<</HL>>";
 const strip = (s) => s.split(HL_OPEN).join("").split(HL_CLOSE).join("");
 const SNIPPET = 300;
+// the route's sourceLabel (routes/own_thoughts.ts): a string, markers and control characters out, cut to 60, '' when blank
+const sourceLabel = (v) => (typeof v !== "string" ? "" : strip(v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 60).trim());
 const snippetOf = (src, q) => {
   const text = strip(src);
   const at = text.toLowerCase().indexOf(q.toLowerCase());
@@ -29,8 +32,9 @@ export function createThoughtsFake({ now = () => Date.now() } = {}) {
   let rows, seq;
   const reset = () => { rows = []; seq = 4700; };
   reset();
-  // plant(owner sub, text): a thought of that person's
-  const plant = (owner, text) => { rows.push({ id: String(++seq), owner, text, at: new Date(now() - rows.length * 60_000).toISOString() }); return String(seq); };
+  // plant(owner sub, text, source?): a thought of that person's, optionally captured from an app (metadata.source: any JSON value; the database
+  // function returns it only when it is a string)
+  const plant = (owner, text, source = null) => { rows.push({ id: String(++seq), owner, text, source, at: new Date(now() - rows.length * 60_000).toISOString() }); return String(seq); };
   const err = (status, error) => ({ status, body: { error }, headers: { "cache-control": "no-store, private" } });
   // handle(who, method, url): who = { sub } | null
   function handle(who, method, url) {
@@ -49,7 +53,7 @@ export function createThoughtsFake({ now = () => Date.now() } = {}) {
         private: true, query: q,
         results: found.map((r) => ({
           kind: "thought", id: r.id, title: strip(r.text.split("\n")[0]).slice(0, 120), snippet: snippetOf(r.text.slice(0, 600), q), state: "current", lifecycle: null,
-          page_class: null, date: r.at, private: true, marker: MARKER,
+          page_class: null, date: r.at, private: true, marker: MARKER, ...(sourceLabel(r.source) ? { source: sourceLabel(r.source) } : {}),
         })),
       },
     };
