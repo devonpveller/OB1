@@ -178,6 +178,7 @@ try {
     $s = Sum $r.out; $fn = Failed-Names $r.out
     Note ("RED reports cases at ${RedRef}: " + $s.Value + " (exit $($r.rc))")
     Note ("  FAILED cases: " + ($fn -join ' | '))
+    Why $r.out 20
     Check (($r.rc -ne 0) -and $fn.Count -ge $RedMin) "RED first: at least $RedMin reports case(s) fail on the tree at $RedRef ($($fn.Count) red)"
   } else {
     Copy-Item -Recurse -Force (Join-Path $wb 'src') $tree

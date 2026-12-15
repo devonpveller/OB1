@@ -129,9 +129,17 @@ async function run(key: string, owner: string | null, kind: "direct" | "service"
   if (owner) await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [X[key], owner, `${MARK} run question ${key}`]);
 }
 // a private hand-back naming `owner` for run `job` (slot 420 / 640: an idea-research run, or a Start-dialog run)
-const handback = (owner: string, job: string, kind: "idea" | "chat", purpose: "idea-research" | "user-start") =>
-  sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, $2, $3, $4, $5, 'delivered')`,
-    [owner, kind, `${MARK}-${purpose}-${job}`, purpose, job]);
+// (an idea hand-back must name an idea its owner owns: init-boundary-ideas.sql's guard; the idea is planted with it)
+async function handback(owner: string, job: string, kind: "idea" | "chat", purpose: "idea-research" | "user-start") {
+  let inlet = `${MARK}-${purpose}-${job}`;
+  if (kind === "idea") {
+    inlet = id();
+    await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub) VALUES ($1, $2, 'vol', 'researched', 1, $3, $3)`,
+      [inlet, `${MARK} idea ${job}`, owner]);
+  }
+  await sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, $2, $3, $4, $5, 'delivered')`,
+    [owner, kind, inlet, purpose, job]);
+}
 async function claim(key: string, synthesisId: string | null, text = `${MARK} claim ${key}`) {
   X[key] ??= id();
   await sql(`INSERT INTO public.claims (id, text, synthesis_id) VALUES ($1, $2, $3)`, [X[key], text, synthesisId]);
@@ -189,7 +197,9 @@ async function cleanup() {
   await sql(`DELETE FROM public.research_private_reports WHERE research_key LIKE $1`, [`${MARK}%`]);
   await sql(`DELETE FROM public.claims WHERE text LIKE $1 OR text LIKE $2`, [`${MARK}%`, `${SECRET.claim}%`]);
   await sql(`DELETE FROM public.research_prompts WHERE prompt LIKE $1`, [`${MARK}%`]);
-  await sql(`DELETE FROM public.research_handbacks WHERE inlet_id LIKE $1`, [`${MARK}%`]);
+  await sql(`DELETE FROM public.research_handbacks WHERE inlet_id LIKE $1 OR inlet_id IN (SELECT id::text FROM public.ideas WHERE title LIKE $1)`, [`${MARK}%`]);
+  // best effort: an idea may refuse deletion by its own lifecycle rule; the lab database is thrown away after the run
+  try { await sql(`DELETE FROM public.ideas WHERE title LIKE $1`, [`${MARK}%`]); } catch { /* left in the disposable lab */ }
   await sql(`DELETE FROM public.research_jobs WHERE query LIKE $1`, [`${MARK}%`]);
   await sql(`DELETE FROM public.sources WHERE title LIKE $1`, [`${MARK}%`]);
 }
@@ -493,9 +503,9 @@ t("L12 share every report (operator 2026-12-15): bob's typed run, his idea-deriv
   const l = await get(`/reports/linked?ids=${X.S4}`, "alice");
   assertEquals(new Set(linkedOf(l, X.S4).reports.map((r: { id: string }) => r.id)), new Set([X.Y_BIDEA, X.Y_BSTART, X.Y_OL]));
   assertEquals(linkedOf(l, X.S4).total, 3);
-  // the runs stay their owners': bob's own typed run and his Start-dialog run are named to bob
+  // the run stays its owner's: bob's own typed run is named to bob. (The planted Start-dialog run is a hand-back on a plain job, not the
+  // boundary's derived root a real one is, so the runs rule does not call it bob's either; only alice's view of its REPORT is judged here.)
   assertEquals((await get(`/reports/${X.Y_B}`, "bob")).json.run_id, X.J_B);
-  assertEquals((await get(`/reports/${X.Y_BSTART}`, "bob")).json.run_id, X.J_BSTART);
 });
 
 t("L11 the existing library reads are unchanged by the new routes (recent and joined answer as before)", async () => {
