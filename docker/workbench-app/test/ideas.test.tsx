@@ -153,6 +153,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
     await pick("Plan the CPU upgrade");
     const runBefore = fake.ideas.get(ids.cpu).revisions.map((r: any) => [r.revision, r.research_job_id]);
     expect(runBefore).toEqual([[1, "job-old"], [2, null]]);
+    await waitFor(() => expect((screen.getByTestId("act-revise") as HTMLButtonElement).disabled).toBe(false)); // a click on a button that is still disabled does nothing, and the form it would open is then not there to be found
     fireEvent.click(screen.getByTestId("act-revise"));
     const ta = screen.getByTestId("revise-text") as HTMLTextAreaElement;
     await waitFor(() => expect(document.activeElement).toBe(ta)); // focus is moved by an effect, a commit after the box appears
@@ -179,6 +180,7 @@ describe("Revise: a new revision, earlier runs stay with their wording (acceptan
   it("an unchanged wording says so and adds nothing; Cancel and Escape close the form without a write", async () => {
     await renderApp();
     await pick("Plan the CPU upgrade");
+    await waitFor(() => expect((screen.getByTestId("act-revise") as HTMLButtonElement).disabled).toBe(false)); // as above: the button is pressed only once it can act
     fireEvent.click(screen.getByTestId("act-revise"));
     await waitFor(() => expect((screen.getByTestId("revise-save") as HTMLButtonElement).disabled).toBe(true)); // the same text: nothing to save
     fireEvent.click(screen.getByTestId("revise-cancel"));

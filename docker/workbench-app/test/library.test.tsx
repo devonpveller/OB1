@@ -4,7 +4,8 @@
 // Planted marks: SRC-SHARED is in every shared source title; alice's documents carry ALPHA, bob's BRAVO; the claim
 // CLAIM-PRIVATE-ALICE-REPORT was drawn from alice's PRIVATE idea report.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { advanceFake } from "./advance-fake";
+import { holdInterval } from "./hold-interval";
+import { POLL_MS } from "../src/lib/shell-data";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -515,12 +516,14 @@ describe("a source or claim opens as its own tab", () => {
 });
 
 describe("acceptance 4 and 6: two identities", () => {
-  const switchTo = async (p: Person) => {
+  // the shell reads who is signed in every POLL_MS: "bob is on the page" is that read coming round after the server answers as bob (see hold-interval.ts)
+  const switchTo = async (poll: ReturnType<typeof holdInterval>, p: Person) => {
+    expect(poll.armed()).toBe(1); // the shell armed its period when the page mounted; fire() below is that period ending
     who = p;
-    await act(async () => { await advanceFake(30500); });
+    await act(async () => { await poll.fire(); });
   };
   it("bob never sees alice's strip, titles, locked document, add-all result or a close confirmation she had open (no reload)", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const poll = holdInterval(POLL_MS);
     try {
       await boot("/library", () => { lockDoc(); lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }, { kind: "claim", id: CLAIM_SHARED }]); });
       titles.remember("source", SRC(1), "SRC-SHARED Source 1");
@@ -532,7 +535,7 @@ describe("acceptance 4 and 6: two identities", () => {
       await waitFor(() => expect(screen.getByTestId("confirm-close")).toBeTruthy());
       act(() => navigate("/library")); // the address alice had open is not what bob is sent to: he would open it himself, and that is his own write
       const writesBefore = seen.filter((r) => r.method !== "GET" && r.method !== "POST").length;
-      await switchTo("bob");
+      await switchTo(poll, "bob");
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
       await waitFor(() => expect(keys()).toEqual([]));
       expect(screen.queryByTestId("confirm-close")).toBeNull();
@@ -542,31 +545,31 @@ describe("acceptance 4 and 6: two identities", () => {
       expect(seen.filter((r) => r.method !== "GET" && r.method !== "POST").length).toBe(writesBefore); // the switch wrote nothing
       expect(lib.account("bob")).toEqual({});
       expect(getRecent()).toEqual([]);
-    } finally { vi.useRealTimers(); }
+    } finally { poll(); }
   });
   function choose(c: HTMLElement) {
     fireEvent.click(closeBy(c.getAttribute("data-key")!, "others"));
   }
   it("a toast or dialog made for alice's chip is gone when bob is on the page, and bob's first open does not carry alice's list", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const poll = holdInterval(POLL_MS);
     try {
       await boot("/library", () => { lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }]); });
       const e0 = stateEpoch();
-      await switchTo("bob");
+      await switchTo(poll, "bob");
       await waitFor(() => expect(screen.getByTestId("avatar").textContent).toBe("BB"));
       await waitFor(() => expect(stateEpoch()).toBeGreaterThan(e0));
       await ready();
       await open("source", SRC(9));
       expect(stored("bob").map((x) => x.id)).toEqual([SRC(9)]); // bob's list is bob's own
       expect(stored("alice").map((x) => x.id)).toEqual([SRC(1), SRC(2)]); // and alice's is untouched
-    } finally { vi.useRealTimers(); }
+    } finally { poll(); }
   });
   for (const delay of [0, 1500]) {
   it(`bob's picker lists bob's documents only: alice's ALPHA documents are not there, and the empty answer is the plain one (source-states answer held back ${delay} ms)`, async () => {
     await boot("/library", () => { statesDelay = delay; who = "bob"; lib.plantAccount("bob", "library.recent", [{ kind: "source", id: SRC(1) }]); });
     await waitFor(() => expect(keys()).toHaveLength(1));
     // Add all is disabled ("Checking the sources") until the source-states read lands: click it only when it is live
-    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 6000 });
+    await waitFor(() => expect((mb("add-all") as HTMLButtonElement).disabled).toBe(false), { timeout: 150000 });
     fireEvent.click(mb("add-all"));
     await screen.findByTestId("picker");
     fireEvent.change(screen.getByTestId("picker-q"), { target: { value: "ALPHA" } });

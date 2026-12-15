@@ -335,7 +335,7 @@ describe("tick several: Add all to references, Save for reading", () => {
     expect(lib.pendingRows().filter((r) => r.owner === PEOPLE.alice.sub)).toHaveLength(3);
     await waitFor(() => expect(screen.getByTestId("picker-nsel").textContent).toBe("Selected (0)"));
     await waitFor(() => expect(keys().length).toBeGreaterThan(0)); // the same query again, after the remount
-    await waitFor(() => expect(keys().some((k) => want.includes(k))).toBe(false));
+    expect(keys().some((k) => want.includes(k))).toBe(false); // the same render as the non-empty list just seen: the three added sources are not offered again
     await waitFor(() => expect(screen.getByTestId("linked-state").textContent).toMatch(/hidden \(3\)/));
   });
   it("a document in the tray is named as not added and nothing is sent for it; no lock: a plain note and nothing sent", async () => {

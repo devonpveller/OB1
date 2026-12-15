@@ -234,8 +234,8 @@ describe("each action calls the existing route and shows up in the trail with th
     // the real restored line has no title, so none is invented: it says what it came back from, and why it had gone
     const l = lines().find((x) => /Shown again \(it had been hidden\)/.test(x))!;
     expect(l).toBeTruthy(); expect(l).toMatch(/You/); expect(l).toMatch(/misattributed quote/); expect(l).not.toMatch(/Hidden source one/);
-    // and the Hidden line is gone with the state it was read from
-    await waitFor(() => expect(lines().some((x) => /Hidden: Hidden source one/.test(x))).toBe(false));
+    // and the Hidden line is gone with the state it was read from: read in the SAME render as the "Shown again" line found above (a wait on an absence passes at the first moment it is absent, wherever that is)
+    expect(lines().some((x) => /Hidden: Hidden source one/.test(x))).toBe(false);
   });
   it("Erase for good: POST cleanup/sources/:id/erase with the chosen reason, then an 'Erased for good ... You' line", async () => {
     await open();
@@ -455,7 +455,7 @@ describe("private rows show only to their owner, and user B never sees user A's 
     await waitFor(() => expect(titles("sources")).not.toContain("Hidden source one"));
     const posts = requestLog().filter((r) => r.method === "POST").map((r) => r.url);
     expect(posts.every((u) => /^\/workbench\/(sources\/[^/]+\/restore|contract\/cleanup\/(sources\/[^/]+\/erase|tombstones\/[^/]+\/lift)|documents\/(restore|unarchive|delete-forever)|ideas\/[^/]+\/reopen)$/.test(u))).toBe(true);
-    await waitFor(() => expect(requestLog().some((r) => /alice|bob|u-|subject|owner/i.test(r.url))).toBe(false));
+    expect(requestLog().some((r) => /alice|bob|u-|subject|owner/i.test(r.url))).toBe(false); // the log only grows: read it once the POST and the re-read it caused have been seen
   });
 });
 
@@ -501,7 +501,7 @@ describe("fix round 1 (tester t-removals, attempt 1): the screen against the rea
     expect(memo, lines().join("\n")).toBeTruthy(); expect(memo).toMatch(/You/);
     const notes = lines().find((x) => /notes/.test(x))!;
     expect(notes).toMatch(/Taken out of the archive/); expect(notes).toMatch(/You/);
-    await waitFor(() => expect(lines().some((x) => /^.*Removed: (memo|notes)/.test(x))).toBe(false));
+    expect(lines().some((x) => /^.*Removed: (memo|notes)/.test(x))).toBe(false); // the same render as the "Shown again" and "Taken out of the archive" lines found above
     // and the What filter offers the new kind
     fireEvent.click(screen.getByTestId("f-what-unarchived"));
     await waitFor(() => expect(lines()).toHaveLength(1));
@@ -573,7 +573,7 @@ describe("fix round 1 (tester t-removals, attempt 1): the screen against the rea
     await goTrail();
     await waitFor(() => expect(lines().some((l) => /You lifted a marker/.test(l))).toBe(true));
     await waitFor(() => expect(lines().some((l) => /An action of yours/.test(l))).toBe(true));
-    await waitFor(() => expect(lines().some((l) => /Action recorded in your log|\blift\b|\bmystery\b/.test(l))).toBe(false));
+    expect(lines().some((l) => /Action recorded in your log|\blift\b|\bmystery\b/.test(l))).toBe(false); // the same render as the two readable lines found above
   });
 });
 
@@ -611,7 +611,8 @@ describe("review D1: every archived idea reopens by its id, with or without a do
     expect(within(screen.getByTestId("trail-tab")).queryAllByTestId("trail-line").some((l) => l.getAttribute("data-kind") === "reopened")).toBe(true);
     cleanup(); who = "bob";
     await open("bob"); await goTrail();
-    await waitFor(() => expect(lines().some((l) => /Reopened an idea/.test(l))).toBe(false));
+    await waitFor(() => expect(lines().some((l) => /Hidden:/.test(l))).toBe(true)); // bob's own trail has arrived (his one action line); only then is the absence below a statement about it
+    expect(lines().some((l) => /Reopened an idea/.test(l))).toBe(false);
   });
   it("rw-idea-reopen-trail: a refused reopen leaves no line (the fake writes none, as the server)", async () => {
     await open("alice");

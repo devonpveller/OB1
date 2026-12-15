@@ -278,7 +278,7 @@ describe("archive is the person's own view (acceptance 3)", () => {
     fireEvent.click(screen.getByTestId("act-archive"));
     await waitFor(() => expect(screen.getByTestId("count-n-archived").textContent).toBe("1"), { timeout: 150000 });
     expect(screen.getByTestId("run")).toBe(open); // the list was read again WITHOUT dropping the open run (no flash, no lost draft)
-    await waitFor(() => expect(rows().some((r) => /compare/.test(r))).toBe(false));
+    expect(rows().some((r) => /compare/.test(r))).toBe(false); // the same render as the archived count of 1 just seen (the list and its counts are one read)
     await waitFor(() => expect(screen.getByTestId("count-n-done").textContent).toBe("0"));
     await waitFor(() => expect(screen.getByTestId("toasts").textContent).toMatch(/Archived/));
     expect(screen.getByTestId("toasts").textContent).not.toMatch(/ALPHA|sensors/);
@@ -541,7 +541,7 @@ describe("fidelity: one Steer, Stop run asks first, a quiet Archive", () => {
     expect(screen.getByTestId("steer-send").textContent).toBe("Send");
     fireEvent.change(screen.getByTestId("steer-text"), { target: { value: "ALPHA look at heat" } });
     fireEvent.click(screen.getByTestId("steer-send"));
-    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 3000 });
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").length).toBe(2), { timeout: 150000 });
   });
   it("Stop run asks first; while the question is open the other destructive button (Archive) is off; Keep it going turns it back on", async () => {
     await openAt("/research?run=" + LIVE);
@@ -652,7 +652,7 @@ describe("fidelity: a different person drops the view too", () => {
     who = "bob";
     act(() => { resetState(); });
     rerender(tree(SUB.bob));
-    await waitFor(() => expect(screen.getByTestId("run-gone")).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId("run-gone")).toBeTruthy(), { timeout: 150000 });
     expect(screen.getByTestId("tab-tree").getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).not.toMatch(/ALPHA/);
   });

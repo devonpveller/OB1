@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { readFileSync, readdirSync } from "node:fs";
+import { cpuMs } from "./cpu-budget";
 import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { navigate } from "../src/lib/router";
@@ -412,13 +413,13 @@ describe("800 nodes", () => {
     expect(Q("dv-truncated")).toBeNull();
     const big = bubbleWith(/Big topic 0/);
     expect(Number(big.getAttribute("data-material"))).toBe(195);
-    const t0 = performance.now();
+    const t0 = cpuMs(); // CPU time, not wall time: a budget on the wall clock measures how busy the machine is (see cpu-budget.ts)
     fireEvent.click(big);
     await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
     await waitFor(() => expect(all("dv-node").length).toBe(196)); // the topic page and its 195 sources
-    const t1 = performance.now();
+    const t1 = cpuMs();
     fireEvent.click(screen.getByTestId("dv-zoom-in"));
-    const t2 = performance.now();
+    const t2 = cpuMs();
     expect(t1 - t0).toBeLessThan(5000);
     expect(t2 - t1).toBeLessThan(1000);
   });

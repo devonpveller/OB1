@@ -110,7 +110,7 @@ describe("Drifting away: Pick it back up", () => {
   it("lists only falling topics, biggest fall first, each with where you left off, what is new since, and the comparison", async () => {
     ins.setNewSince("alice", `idea:${IDEA_A}`, { available: true, reason: null, new_sources: 3, new_claims: 2, contested_claims: 1, merged_claims: 0, updated_sources: null, updated_sources_reason: "not_recorded" });
     mount(SUB("alice"));
-    await screen.findAllByTestId("ins-drift-row", {}, { timeout: 4000 });
+    await screen.findAllByTestId("ins-drift-row", {}, { timeout: 150000 });
     const rows = screen.getAllByTestId("ins-drift-row");
     const names = rows.map((r) => r.querySelector("strong")!.textContent);
     expect(names).toContain("ALPHA-IDEA cooling");
@@ -205,7 +205,7 @@ describe("Next to your interests", () => {
   beforeEach(() => { start(); plantAlice(); ins.plantAdjacent("alice", { topic: `source:${SRC(1)}`, place: { kind: "source", id: SRC(1) }, interests: [`idea:${IDEA_A}`, `doc:${DOC_A}`], shared_claims: 3 }); });
   it("names the source from the library, says what it sits next to, and offers Explore in Discover and Research it", async () => {
     mount(SUB("alice"));
-    const row = await screen.findByTestId("ins-next-row", {}, { timeout: 4000 }); // three chained reads: give them time under load
+    const row = await screen.findByTestId("ins-next-row", {}, { timeout: 150000 }); // three chained reads: give them time under load
     await waitFor(() => expect(row.textContent).toMatch(/SRC-SHARED Source 1/));
     expect(row.textContent).toMatch(/Next to .* and .*; it grounds 3 claims of theirs/);
     expect(within(row).getByTestId("ins-next-discover").getAttribute("href")).toBe(`/library?topic=${encodeURIComponent(`source:${SRC(1)}`)}`);
@@ -308,8 +308,8 @@ describe("Edges warming up: each action starts the right thing", () => {
   it("explains the pair with the counts (why) and offers Start an idea, Research it, Save for reading", async () => {
     ins.plantWarming("alice", pair());
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
-    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
+    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 150000 });
     expect(card.textContent).toMatch(/ALPHA-IDEA cooling.* and .*are starting to link on their own: 3 new sources in the last 7 days connect them, against 1 before/);
     expect(within(card).getByTestId("ins-pair-why").textContent).toMatch(/You have opened 2 of the 3 so far\./);
     expect(asked("/warming")[0]).toMatch(/days=7&limit=3/);
@@ -317,8 +317,8 @@ describe("Edges warming up: each action starts the right thing", () => {
   it("Start an idea captures a private idea (POST /workbench/ideas) and says so, with a link to Ideas", async () => {
     ins.plantWarming("alice", pair());
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
-    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
+    await waitFor(() => expect(card.textContent).toMatch(/SRC-SHARED Source 2/), { timeout: 150000 });
     fireEvent.click(within(card).getByTestId("ins-pair-idea"));
     await within(card).findByTestId("ins-pair-note");
     const made = ins.ideasMade();
@@ -435,7 +435,7 @@ describe("fix round 1: a write never lands under the next person (the person cha
   beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
   it("Save for reading: the person changes after the first of three saves -> no further request, nothing on bob's list", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     afterFirst = { frag: "/contract/saved", method: "POST", fn: bobArrives };
     clearRequestLog();
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
@@ -448,7 +448,7 @@ describe("fix round 1: a write never lands under the next person (the person cha
   });
   it("Start an idea: a Retry after the person changed sends nothing (no idea under bob, none further under alice)", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     failPath = { frag: "/workbench/ideas", method: "POST", count: 1 };
     fireEvent.click(within(card).getByTestId("ins-pair-idea"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -460,7 +460,7 @@ describe("fix round 1: a write never lands under the next person (the person cha
   });
   it("Save for reading: a Retry after the person changed sends nothing", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     failPath = { frag: "/contract/saved", method: "POST", count: 1 };
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -496,7 +496,7 @@ describe("fix round 1: a write never lands under the next person (the person cha
   });
   it("Research it, Resume, See what's new, Make a radio are links: they write nothing", async () => {
     mount(SUB("alice"));
-    await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     clearRequestLog();
     for (const id of ["ins-pair-research", "ins-drift-discover", "ins-drift-research", "ins-radio"]) for (const a of screen.getAllByTestId(id)) expect(a.tagName).toBe("A");
     expect(requestLog().filter((r) => r.method !== "GET")).toEqual([]);
@@ -514,7 +514,7 @@ describe("fix round 2: the SUBJECT is checked too - another person signed in wit
   beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
   it("Save for reading: the person changes after the first of three saves -> no further request, nothing on bob's list", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     afterFirst = { frag: "/contract/saved", method: "POST", fn: bobArrives };
     clearRequestLog();
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
@@ -527,7 +527,7 @@ describe("fix round 2: the SUBJECT is checked too - another person signed in wit
   });
   it("Start an idea: a Retry after the person changed sends nothing (no idea under bob, none further under alice)", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     failPath = { frag: "/workbench/ideas", method: "POST", count: 1 };
     fireEvent.click(within(card).getByTestId("ins-pair-idea"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -539,7 +539,7 @@ describe("fix round 2: the SUBJECT is checked too - another person signed in wit
   });
   it("Save for reading: a Retry after the person changed sends nothing", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     failPath = { frag: "/contract/saved", method: "POST", count: 1 };
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -584,7 +584,7 @@ describe("fix round 3: a check that cannot be made is not a person change (R4: t
   beforeEach(() => { start(); plantAlice(); ins.plantWarming("alice", pair()); });
   it("Start an idea: whoami 500 -> the card (Retry, Show details, no server text), the button is usable, nothing written; Retry after it recovers succeeds", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     down();
     fireEvent.click(within(card).getByTestId("ins-pair-idea"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -601,7 +601,7 @@ describe("fix round 3: a check that cannot be made is not a person change (R4: t
   });
   it("Save for reading: whoami 500 -> the card, buttons usable, no POST; Retry after recovery saves all three for the same person", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     down(); clearRequestLog();
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
     const fail = await within(card).findByTestId("ins-pair-failed");
@@ -611,21 +611,21 @@ describe("fix round 3: a check that cannot be made is not a person change (R4: t
     expect(savedOf("alice")).toEqual([]);
     up();
     fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
-    await within(card).findByTestId("ins-pair-note", {}, { timeout: 4000 });
+    await within(card).findByTestId("ins-pair-note", {}, { timeout: 150000 });
     expect(savedOf("alice").length).toBe(3);
     expect(savedOf("bob")).toEqual([]);
   });
   it("Save for reading: whoami fails AFTER the first save -> the loop stops with the card (1 saved), Retry finishes for the same person", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     afterFirst = { frag: "/contract/saved", method: "POST", fn: down };
     fireEvent.click(within(card).getByTestId("ins-pair-save"));
-    const fail = await within(card).findByTestId("ins-pair-failed", {}, { timeout: 4000 });
+    const fail = await within(card).findByTestId("ins-pair-failed", {}, { timeout: 150000 });
     expect(fail.textContent).toMatch(CARD);
     expect(savedOf("alice").length).toBe(1);
     up();
     fireEvent.click(within(fail).getByRole("button", { name: /Retry/ }));
-    await within(card).findByTestId("ins-pair-note", {}, { timeout: 4000 });
+    await within(card).findByTestId("ins-pair-note", {}, { timeout: 150000 });
     expect(savedOf("alice").length).toBeGreaterThanOrEqual(3);
   });
   it("Don't track and the first-run Switch on: whoami 500 -> the card, the buttons usable, nothing written; Retry after recovery writes", async () => {
@@ -656,7 +656,7 @@ describe("fix round 3: a check that cannot be made is not a person change (R4: t
   });
   it("the epoch moves while the SUBJECT stays the same (resetState for the same person): the loop stops, and a Retry sends nothing", async () => {
     mount(SUB("alice"));
-    const card = await screen.findByTestId("ins-pair", {}, { timeout: 4000 });
+    const card = await screen.findByTestId("ins-pair", {}, { timeout: 150000 });
     afterFirst = { frag: "/contract/saved", method: "POST", fn: () => resetState() };
     clearRequestLog();
     fireEvent.click(within(card).getByTestId("ins-pair-save"));

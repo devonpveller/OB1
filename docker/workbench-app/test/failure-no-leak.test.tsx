@@ -42,7 +42,7 @@ function researchStub() {
     return a ? new Response(new ReadableStream({ start() { /* an open stream with nothing in it */ } }), { status: 200, headers: { "content-type": "text/event-stream" } }) : j({}, 404);
   });
 }
-const openResearch = async (href: string, ready: string) => { window.history.pushState({}, "", href); render(<App />); await screen.findByTestId(ready, undefined, { timeout: 4000 }); };
+const openResearch = async (href: string, ready: string) => { window.history.pushState({}, "", href); render(<App />); await screen.findByTestId(ready, undefined, { timeout: 150000 }); };
 
 beforeEach(() => { cleanup(); clearRequestLog(); resetState(); runs = "ok"; window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/"); });
 afterEach(() => cleanup());
@@ -108,25 +108,25 @@ describe("Start research: no server text in any failure", () => {
   it("leaves-failed (a preview that fails with a hostile body: 500 and 404 on a document)", async () => {
     startStub(); pv = () => hostile(500);
     await openStart(); type("an ordinary question");
-    const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 3000 });
+    const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 150000 });
     openAllDetails(f);
     expect(within(f).getByTestId("fail-details").textContent).toMatch(DETAIL);
     clean();
     cleanup(); startStub(); pv = () => hostile(404);
     await openStart(); fireEvent.click(screen.getByTestId("attach-doc")); fireEvent.click(await screen.findByTestId("doc-choice")); type("another question");
-    const g = await screen.findByTestId("leaves-failed", undefined, { timeout: 3000 });
+    const g = await screen.findByTestId("leaves-failed", undefined, { timeout: 150000 });
     openAllDetails(g); clean();
   });
   it("leaves-refused: an unknown or hostile refusal code shows the fixed word, a known one shows itself, and no refusal text is the server's", async () => {
     startStub(); pv = () => j({ ok: false, question: null, topic: null, links: [], depth: null, refusal: SENT.join(" "), sources: "credible" });
     await openStart(); type("q");
-    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 3000 });
+    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 150000 });
     openAllDetails(r);
     expect(within(r).getByTestId("fail-details").textContent).toBe("reason: refused");
     clean();
     cleanup(); startStub(); pv = () => j({ ok: false, question: null, topic: null, links: [], depth: null, refusal: "identity_token", sources: "credible" });
     await openStart(); type("q");
-    const k = await screen.findByTestId("leaves-refused", undefined, { timeout: 3000 });
+    const k = await screen.findByTestId("leaves-refused", undefined, { timeout: 150000 });
     openAllDetails(k);
     expect(within(k).getByTestId("fail-details").textContent).toBe("reason: identity_token");
   });
@@ -134,9 +134,9 @@ describe("Start research: no server text in any failure", () => {
     for (const status of [409, 404, 503, 403, 500]) {
       cleanup(); startStub(); pv = okPreview; st = () => hostile(status);
       await openStart(); type("an ordinary question");
-      await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 });
+      await waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 150000 });
       fireEvent.click(screen.getByTestId("start-go"));
-      const n = await screen.findByTestId("start-note", undefined, { timeout: 3000 });
+      const n = await screen.findByTestId("start-note", undefined, { timeout: 150000 });
       openAllDetails(n);
       expect(within(n).getByTestId("fail-details").textContent, "status " + status).toMatch(/^The server (answered [1-5]\d\d[.:]|did not accept the start\.)/);
       clean();

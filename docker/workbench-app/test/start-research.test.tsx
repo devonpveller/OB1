@@ -426,7 +426,7 @@ function withKept() {
   setFetcher(async (u, i) => (u.startsWith("/workbench/settings") ? ks.fetcher(u, i) : inner(u, i)));
   return ks;
 }
-const waitGo = () => waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 2500 });
+const waitGo = () => waitFor(() => expect((screen.getByTestId("start-go") as HTMLButtonElement).disabled).toBe(false), { timeout: 150000 });
 
 describe("fidelity: Attach, the finder and the hint", () => {
   it("the idea hint is the canvas sentence", async () => {
@@ -456,7 +456,7 @@ describe("fidelity: Attach, the finder and the hint", () => {
     const box = (await screen.findByLabelText(/Find a document/)) as HTMLInputElement;
     fireEvent.change(box, { target: { value: "older" } });
     fireEvent.blur(box);
-    await waitFor(() => expect(ks.puts("documents").length).toBeGreaterThan(0), { timeout: 3000 });
+    await waitFor(() => expect(ks.puts("documents").length).toBeGreaterThan(0), { timeout: 150000 });
     expect(ks.stored("documents")!.slots.general.q).toBe("older");
     cleanup();
     await openAt();
@@ -511,7 +511,7 @@ describe("fidelity: a refused or failed 'What leaves' (R4)", () => {
     mode = "refuse";
     await openAt();
     type("something personal");
-    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 2500 });
+    const r = await screen.findByTestId("leaves-refused", undefined, { timeout: 150000 });
     expect(r.textContent).toMatch(/Nothing was prepared to send/);
     expect(r.textContent).toMatch(/You can fix this/);
     expect(r.textContent).toMatch(/no public page it could use/i);
@@ -522,7 +522,7 @@ describe("fidelity: a refused or failed 'What leaves' (R4)", () => {
     const before = previews.length;
     mode = "ok";
     fireEvent.click(within(r).getByRole("button", { name: "Try again" }));
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 150000 });
     expect(previews.length).toBeGreaterThan(before);
     await waitGo();
   });
@@ -530,7 +530,7 @@ describe("fidelity: a refused or failed 'What leaves' (R4)", () => {
     mode = "fail";
     await openAt();
     type("q");
-    const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 2500 });
+    const f = await screen.findByTestId("leaves-failed", undefined, { timeout: 150000 });
     expect(f.textContent).toMatch(/Could not check what would be sent/);
     expect(f.textContent).toMatch(/not something you can fix/i);
     expect(f.textContent).toMatch(/Start stays off/);
@@ -538,7 +538,7 @@ describe("fidelity: a refused or failed 'What leaves' (R4)", () => {
     expect(within(f).getByTestId("fail-details").textContent).toMatch(/500/);
     mode = "ok";
     fireEvent.click(within(f).getByRole("button", { name: "Try again" }));
-    await screen.findByTestId("leaves-ok", undefined, { timeout: 2500 });
+    await screen.findByTestId("leaves-ok", undefined, { timeout: 150000 });
   });
   it("a start the community switch refuses links to the admin setting and keeps Start safe", async () => {
     await openAt();

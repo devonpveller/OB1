@@ -98,6 +98,11 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// rw-load-flakes-v9: "in flight" and "settled" are read from the page and the stub, not from a sleep. The save is in flight once the stub has SEEN its PUT (it is
+// held at the gate); the failed save has been dealt with once the tab has said what happened (the message is cleared when a place starts, and is set after the revert).
+const putsSeen = () => bodies.filter((b) => b.method === "PUT" && b.url.split("?")[0] === "/workbench/documents/file").length;
+const saveInFlight = (before: number) => waitFor(() => expect(putsSeen()).toBeGreaterThan(before));
+const tabSaid = () => waitFor(() => expect(screen.queryByTestId("refs-msg")?.textContent ?? "").not.toBe(""));
 
 
 const breakSave = () => { const d = fake.db().docs.get(CPU)!; d.body = d.body + "\nOTHER BROWSER EDIT\n"; delete d.raw; };
@@ -217,12 +222,13 @@ describe("ATTEMPT3 ATTACKS: token revert", () => {
     cursorAfter(BOARD);
     breakSave();
     const open = gatePut();
+    const before = putsSeen();
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await waitFor(() => expect(citeAfterBoard()).toBe(true));
-    await wait(150);
+    await saveInFlight(before);
     act(prep);
     open();
-    await wait(1000);
+    await tabSaid();
     return row;
   };
   const newTokens = () => (text().match(/\[@ref:[0-9a-f-]{36}\]/g) ?? []).filter((x) => !x.includes(REF_SOCKET));
@@ -242,8 +248,8 @@ describe("ATTEMPT3 ATTACKS: token revert", () => {
   });
   it("T2b the token is deleted by the person while the save is in flight", async () => {
     await fail(() => { const t = text(); const at = t.indexOf("[@ref:", t.indexOf(BOARD)); view().dispatch({ changes: { from: at, to: at + 43 } }); });
-    const msg = screen.queryByTestId("refs-msg")?.textContent ?? "";
-    await waitFor(() => expect(citeAfterBoard()).toBe(false));
+    const msg = screen.queryByTestId("refs-msg")?.textContent ?? ""; // fail() returned once the tab had said what happened
+    expect(citeAfterBoard()).toBe(false);
     expect(pendingIds().filter((r) => r.source_id === S_NEW).length).toBe(0); // the token is gone: NOT requeued (kills M36 / M38)
     expect(msg).toMatch(/no longer in the text/);
   });
@@ -296,10 +302,10 @@ describe("requeue 409: already waiting vs the queue is full", () => {
       rows.set(id, { id, owner: "u-alice", path: CPU, source_id: null, claim_id: "c1000000-0000-4000-8000-0000000000a1", section: "", quote: "q" + i, added_from: "chat", created_at: "2026-11-27T10:00:00.000Z" });
     }
     open();
-    await wait(1500);
+    await tabSaid();
     const msg = screen.getByTestId("refs-msg").textContent ?? "";
     expect(msg).toMatch(/queue for this document is full/);
     expect(msg).not.toMatch(/already waiting/);
-    await waitFor(() => expect(citeAfterBoard()).toBe(false));
+    expect(citeAfterBoard()).toBe(false);
   });
 });
