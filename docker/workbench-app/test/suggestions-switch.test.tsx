@@ -39,7 +39,11 @@ function wire() {
     const asked = who; // the person the server saw at the moment the request arrived
     if (method !== "GET") sent.push({ who: asked, method, url: p, body });
     if (failPath && failPath.count > 0 && p.includes(failPath.frag) && failPath.method === method) { failPath.count--; return j(500, { error: "database says: relation user_settings does not exist" }); }
-    if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/workspace/whoami") { // the answer is the person at the moment of asking; a held answer lands later
+      const a = j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (hold && method === hold.method && p.includes(hold.frag)) await hold.gate;
+      return a;
+    }
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     if (p === "/workbench/contract/sessions") return j(200, { sessions: [] });
     if (p === "/workbench/intake/jobs") return j(200, { jobs: [] });
@@ -267,9 +271,57 @@ describe("the person guard: one person's choice never lands on another", () => {
     fireEvent.click(box(row));
     const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
     expect(err.textContent).toMatch(/could not confirm who is signed in/i);
+    expect(err.textContent).not.toMatch(/database says|relation|user_settings/i); // the server's own text is never shown to the person
+    expect(document.body.textContent).not.toMatch(/database says/i);
     expect(writes()).toEqual([]);
     expect(box(row).checked).toBe(true);
     fireEvent.click(box(row));
     await waitFor(() => expect(stored("alice")?.value).toBe(false));
+  });
+});
+
+describe("the person guard: no subject, and a subject that changes without a state reset", () => {
+  beforeEach(start);
+  it("a page with no subject (null) cannot save: the server's person is bob, but nothing is sent and the page says it could not confirm who is signed in", async () => {
+    who = "bob";
+    render(<Settings subject={null} whoAnswered />);
+    const row = await openLibrary();
+    clearRequestLog(); sent = [];
+    fireEvent.click(box(row));
+    const err = await within(row).findByTestId("error-" + SUGGEST_KEY);
+    expect(err.textContent).toMatch(/could not confirm who is signed in/i);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
+    expect(stored("bob")).toBeUndefined();
+    expect(stored("alice")).toBeUndefined();
+  });
+  it("the subject changes while whoami is in flight, with no resetState: nothing is sent for the person who clicked", async () => {
+    const view = mountSettings("alice");
+    const row = await openLibrary();
+    const release = mkHold("/workbench/workspace/whoami", "GET");
+    clearRequestLog(); sent = [];
+    fireEvent.click(box(row));
+    await new Promise((r) => setTimeout(r, 100));
+    who = "bob";
+    view.rerender(<Settings subject={SUB("bob")} whoAnswered />); // no resetState: only the subject prop moves
+    release();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
+    expect(stored("alice")).toBeUndefined();
+    expect(stored("bob")).toBeUndefined();
+  });
+  it("the subject changes while the write is in flight, with no resetState: the answer is dropped and shows no Saved on bob's page", async () => {
+    const view = mountSettings("alice");
+    const row = await openLibrary();
+    const release = mkHold(SUGGEST_KEY, "PUT");
+    fireEvent.click(box(row));
+    await waitFor(() => expect(writes().length).toBe(1));
+    who = "bob";
+    view.rerender(<Settings subject={SUB("bob")} whoAnswered />);
+    release();
+    const bobRow = await openLibrary();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(within(bobRow).getByTestId("saved-" + SUGGEST_KEY).textContent).toBe("");
+    expect(box(bobRow).checked).toBe(true);
   });
 });

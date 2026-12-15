@@ -126,7 +126,7 @@ export const sameWho = (a: Who, b: Who) => a.turn === b.turn && a.epoch === b.ep
 export type WhoCheck = "same" | "other" | "unknown";
 export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
   if (!sameWho(w, now())) return "other";
-  if (w.subject === null) return "same"; // no person is on the page (the shell has none): nothing to compare
+  if (w.subject === null) return "unknown"; // no person is on the page: a save cannot be tied to anyone, so unknown is "no" (never "same")
   let sub: unknown;
   try { sub = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { return sameWho(w, now()) ? "unknown" : "other"; }
   if (!sameWho(w, now())) return "other";
