@@ -318,6 +318,7 @@ describe("FU-7: a long-abandoned session does not keep the screen polling", () =
   it("with only a session abandoned two hours ago: no list or jobs read in three 4 s periods, and at most one per 60 s", async () => {
     seed("abandoned.pdf", 2 * 3600_000);
     await open();
+    await screen.findAllByTestId("imp-upload-other"); // the sessions are a second read after the page: its request is in the log before the row shows, so clearing the log now drops it and only it
     clearRequestLog();
     await tick(4000); await tick(4000); await tick(4000);
     expect(reads()).toBe(0); // the request log only grows: a read made in the three periods is in it now, and a wait would pass on a count taken too early
