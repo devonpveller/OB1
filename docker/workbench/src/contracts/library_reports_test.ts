@@ -10,7 +10,7 @@ import type { Db } from "./db.ts";
 import { type Identity, USER_ONLY } from "../middleware/identity.ts";
 import type { PrivateViewConfig } from "../identity/private_view.ts";
 import { IDS_REFUSED, parseLinkedIds } from "./routes/library_reports.ts";
-import { CARD_SQL, LINKED_SQL, REPORTS_SQL, VISIBLE_REPORTS_CTE } from "./repo/library_reports.ts";
+import { CARD_SQL, CITED_UUIDS, LINKED_SQL, REPORTS_SQL, VISIBLE_REPORTS_CTE } from "./repo/library_reports.ts";
 
 const A = "lab-lr-alice-0001";
 const ID = "d9000000-0000-4000-8000-000000000001";
@@ -96,31 +96,39 @@ Deno.test("U5 rule D2: only the person signed in as themselves is bound as a pri
       const r = rig(who, cfg);
       await r.get(p);
       assert(r.calls.length > 0, `${name} ${p}`);
-      assertEquals(r.calls[0].args[2], owner, `${name} ${p}: the bound owner`);
+      assertEquals(r.calls[0].args[0], owner, `${name} ${p}: the bound owner`);
     }
   }
 });
 
-Deno.test("U6 the statements: the private arm is owner-filtered, the shared arm excludes another person's private work, totals count only what is seen", () => {
-  for (const adminSees of [false, true]) {
-    const cte = VISIBLE_REPORTS_CTE(adminSees);
-    assert(cte.includes("WHERE $3::text IS NOT NULL AND p.owner_sub = $3::text"), "private reports: the D2 owner only");
-    assert(cte.includes("y.id::text NOT IN (SELECT h.id FROM hidden_reports h WHERE h.id IS NOT NULL)"), "shared reports: the one rule");
-    assert(cte.includes("y.content_type = 'research_synthesis'") && cte.includes("public.source_lifecycle_state(y.retraction_committed_at, y.unlinked_at) = 'active'"));
-    for (const s of [REPORTS_SQL(adminSees), CARD_SQL(adminSees), LINKED_SQL(adminSees)]) {
-      assert(s.includes(cte), "every statement reads the reports through the one CTE");
-      // no statement reads the private table except through `rep`
-      assertEquals(s.split("FROM public.research_private_reports").length - 1, 1);
-    }
+Deno.test("U6 the statements: the private arm is owner-filtered (exact match), shared = every active synthesis, totals count only what is seen", () => {
+  const cte = VISIBLE_REPORTS_CTE;
+  assert(cte.includes("WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text"), "private reports: the D2 owner only, exact");
+  assert(!cte.includes("hidden_reports"), "share every report (2026-12-15): no run rule hides a finished report");
+  assert(cte.includes("y.content_type = 'research_synthesis'") && cte.includes("public.source_lifecycle_state(y.retraction_committed_at, y.unlinked_at) = 'active'"));
+  for (const s of [REPORTS_SQL, CARD_SQL, LINKED_SQL]) {
+    assert(s.includes(cte), "every statement reads the reports through the one CTE");
+    assertEquals(s.split("FROM public.research_private_reports").length - 1, 1);
   }
-  assert(REPORTS_SQL(false).includes("(SELECT count(*) FROM rep) AS total"));
-  assert(LINKED_SQL(false).includes("count(*) OVER (PARTITION BY l.item) AS total"));
-  assert(LINKED_SQL(false).includes("JOIN rep r ON r.private AND r.id = pc.report_id"), "a private link counts only through a report the caller sees");
+  assert(REPORTS_SQL.includes("(SELECT count(*) FROM rep) AS total"));
+  assert(LINKED_SQL.includes("count(*) OVER (PARTITION BY l.item) AS total"));
+  assert(LINKED_SQL.includes("JOIN rep r ON r.private AND r.id = pc.report_id"), "a private link counts only through a report the caller sees");
+});
+
+Deno.test("U8 fix round 1 (D1, D2): cited ids are read once per report as lower-cased uuids; a source is found by its key; no text comparison", () => {
+  assert(CITED_UUIDS("r").includes("lower(x)::uuid"));
+  assert(CITED_UUIDS("r").includes("CASE WHEN x ~*"), "a non-uuid element is NULL before any cast");
+  for (const s of [REPORTS_SQL, CARD_SQL, LINKED_SQL]) {
+    assert(!/s\.id::text/.test(s), "no source id compared as text (it defeats sources_pkey)");
+    assert(!s.includes("? s.id"), "no per-source jsonb probe of every report");
+  }
+  assert(REPORTS_SQL.includes("JOIN public.sources s ON s.id = ci.sid"));
+  assert(LINKED_SQL.includes("CROSS JOIN LATERAL") && LINKED_SQL.includes("JOIN cites ct ON ct.sid = s.id"));
 });
 
 Deno.test("U7 the side card names a run only when it is the caller's own (ownRun); a shared report's question is then null", async () => {
   const card = { id: ID, private: false, title: "T", day: "2026-12-01", question: null, idea_id: null, sources: 1, claims: 0, total: 1, roots: ["d9000000-0000-4000-8000-0000000000f1"], own_idea: false };
-  const r = rig(user(), ON, (sql) => (sql.includes("WHERE r.id = $4::uuid") ? [card] : []));
+  const r = rig(user(), ON, (sql) => (sql.includes("WHERE r.id = $2::uuid") ? [card] : []));
   const x = await r.get(`/reports/${ID}`);
   assertEquals(x.status, 200);
   assertEquals([x.json.run_id, x.json.question, x.json.started_from], [null, null, null]);

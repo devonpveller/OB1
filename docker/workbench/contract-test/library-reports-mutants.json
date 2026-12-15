@@ -4,7 +4,7 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "WHERE $3::text IS NOT NULL AND p.owner_sub = $3::text)",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
         "replace": "WHERE p.owner_sub IS NOT NULL)"
       }
     ]
@@ -15,7 +15,7 @@
       {
         "file": "contracts/repo/library_reports.ts",
         "find": "(SELECT count(*) FROM rep) AS total",
-        "replace": "(SELECT count(*) FROM rep) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $3::text) AS total"
+        "replace": "(SELECT count(*) FROM rep) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $1::text) AS total"
       }
     ]
   },
@@ -25,17 +25,27 @@
       {
         "file": "contracts/repo/library_reports.ts",
         "find": "count(*) OVER (PARTITION BY l.item) AS total",
-        "replace": "count(*) OVER (PARTITION BY l.item) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $3::text AND jsonb_typeof(xp.metadata -> 'source_ids') = 'array' AND (xp.metadata -> 'source_ids') ? l.item::text) AS total"
+        "replace": "count(*) OVER (PARTITION BY l.item) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $1::text AND jsonb_typeof(xp.metadata -> 'source_ids') = 'array' AND (xp.metadata -> 'source_ids') ? l.item::text) AS total"
       }
     ]
   },
   {
-    "name": "M3 drops the shared check: a shared-table report that is another person's private work (the one rule) is shown",
+    "name": "M3 drops the shared check: a private report with no idea (a 'personal' run's, slot 796) is treated as shared",
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "\n       AND y.id::text NOT IN (SELECT h.id FROM hidden_reports h WHERE h.id IS NOT NULL)",
-        "replace": ""
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE ($1::text IS NOT NULL AND p.owner_sub = $1::text) OR p.idea_id IS NULL)"
+      }
+    ]
+  },
+  {
+    "name": "M3b drops the active check: a hidden (suppressed) report is a node",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE y.content_type = 'research_synthesis' AND ${ACTIVE(\"y\")}",
+        "replace": "WHERE y.content_type = 'research_synthesis'"
       }
     ]
   },
@@ -54,8 +64,8 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "WHERE c.id = ANY($4::uuid[]) AND c.status = 'active' AND ${claimVisibleTo(\"c\", \"$3\")}",
-        "replace": "WHERE c.id = ANY($4::uuid[]) AND c.status = 'active'"
+        "find": "WHERE c.id = ANY($2::uuid[]) AND c.status = 'active' AND ${claimVisibleTo(\"c\", \"$1\")}",
+        "replace": "WHERE c.id = ANY($2::uuid[]) AND c.status = 'active' AND $1::text IS DISTINCT FROM '~'"
       }
     ]
   },
@@ -64,8 +74,8 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
-        "replace": "WHERE s.id = ANY($4::uuid[]) AND ${ACTIVE(\"s\")}),"
+        "find": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($2::uuid[]) AND ${ACTIVE(\"s\")}),"
       }
     ]
   },
@@ -74,8 +84,8 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
-        "replace": "WHERE s.id = ANY($4::uuid[]) AND s.content_type <> 'research_synthesis'),"
+        "find": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis'),"
       }
     ]
   },
@@ -84,8 +94,8 @@
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "k.n <= $5",
-        "replace": "k.n <= $5 + 100000"
+        "find": "k.n <= $3",
+        "replace": "k.n <= $3 + 100000"
       }
     ]
   },
@@ -160,12 +170,42 @@
     ]
   },
   {
-    "name": "M16 the node list: the private filter is dropped for counts AND rows of the side card only (card reads any owner's private report)",
+    "name": "M16 the side card reads any owner's private report",
     "edits": [
       {
         "file": "contracts/repo/library_reports.ts",
-        "find": "    FROM rep r WHERE r.id = $4::uuid LIMIT 1`;",
-        "replace": "    FROM (SELECT * FROM rep UNION ALL SELECT p.id, true, coalesce(p.title, ''), coalesce(p.researched_on, p.created_at::date), p.updated_at, coalesce(p.metadata, '{}'::jsonb), p.idea_id, p.job_id, coalesce(p.research_query, '') FROM public.research_private_reports p WHERE p.owner_sub IS DISTINCT FROM $3::text) r WHERE r.id = $4::uuid LIMIT 1`;"
+        "find": "    FROM rep r WHERE r.id = $2::uuid LIMIT 1`;",
+        "replace": "    FROM (SELECT * FROM rep UNION ALL SELECT p.id, true, coalesce(p.title, ''), coalesce(p.researched_on, p.created_at::date), p.updated_at, coalesce(p.metadata, '{}'::jsonb), p.idea_id, p.job_id, coalesce(p.research_query, '') FROM public.research_private_reports p WHERE p.owner_sub IS DISTINCT FROM $1::text) r WHERE r.id = $2::uuid LIMIT 1`;"
+      }
+    ]
+  },
+  {
+    "name": "TM9 the private-report owner match ignores letter case (a report owned by BOB reads as bob's)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE $1::text IS NOT NULL AND lower(p.owner_sub) = lower($1::text))"
+      }
+    ]
+  },
+  {
+    "name": "TM10a a private report with no owner (NULL or '') is read by every signed-in caller",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE p.owner_sub = $1::text OR coalesce(p.owner_sub, '') = '')"
+      }
+    ]
+  },
+  {
+    "name": "TM10b a NULL owner matches a NULL caller (an admin acting as someone, an on-behalf caller read the ownerless private report)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE p.owner_sub IS NOT DISTINCT FROM $1::text)"
       }
     ]
   }

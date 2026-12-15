@@ -12,8 +12,13 @@
 // The cast: alice (A) and bob (B), two ordinary signed-in people; an admin (C) as themselves; the admin acting as alice (C -> A).
 //   Y_S  shared report, filed by a SERVICE run (shared research): cites S1 and the suppressed S_HID; produced C_S and C_MIX
 //   Y_U  shared report tied to no run: cites S1
-//   Y_A  report in the shared table tied ONLY to alice's own run (another person's private work for bob, by the one rule): cites S3; produced C_A
+//   Y_A  report filed by alice's own typed run (shared knowledge since the 2026-12-15 "Share every report" decision; the RUN stays hers):
+//        cites S3; produced C_A
 //   Y_B  the same for bob: cites S1
+//   Y_SUP a suppressed (hidden) report: nobody's node
+//   Y_BIDEA, Y_BSTART, Y_OL  reports of bob's idea-derived run, bob's Start-dialog run and a run with no recorded owner (L12)
+//   P_NULL, P_EMPTY, P_BUP  private reports owned by NULL, by '' and by bob's subject in upper case (fix round 1, D4: TM10, TM9):
+//        nobody's, nobody's, and not bob's
 //   P_A  alice's PRIVATE report (created in the "private" phase): cites S1 and S2; produced PC (her private claim, no shared row), C_PO (a
 //        private-only claim in the shared table, the pre-570 shape) and C_MIX (a shared claim it also filed); run J_A2 (alice's own)
 //   P_B  bob's private report: cites S1
@@ -114,20 +119,24 @@ async function synthesis(key: string, cites: string[], ageMin: number) {
   );
 }
 // a root run: `owner` its research_prompts owner (a person, or a service), tied to synthesis `syn` by the curator's hand-off
-async function run(key: string, owner: string, kind: "direct" | "service", syn: string | null, inlet: Record<string, string> | null = null) {
+async function run(key: string, owner: string | null, kind: "direct" | "service", syn: string | null, inlet: Record<string, string> | null = null) {
   X[key] = id();
   await sql(
     `INSERT INTO public.research_jobs (id, status, origin, query, result, caller, inlet_ref, request_kind, started_at, finished_at)
      VALUES ($1, 'done', 'owui', $2, $3::jsonb, 'owui-tool', $4::jsonb, $5, now(), now())`,
     [X[key], `${MARK} run question ${key}`, JSON.stringify(syn ? { curator: { persist: { synthesis_id: syn } } } : {}), inlet ? JSON.stringify(inlet) : null, kind],
   );
-  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [X[key], owner, `${MARK} run question ${key}`]);
+  if (owner) await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [X[key], owner, `${MARK} run question ${key}`]);
 }
+// a private hand-back naming `owner` for run `job` (slot 420 / 640: an idea-research run, or a Start-dialog run)
+const handback = (owner: string, job: string, kind: "idea" | "chat", purpose: "idea-research" | "user-start") =>
+  sql(`INSERT INTO public.research_handbacks (owner_sub, inlet_kind, inlet_id, purpose, job_id, state) VALUES ($1, $2, $3, $4, $5, 'delivered')`,
+    [owner, kind, `${MARK}-${purpose}-${job}`, purpose, job]);
 async function claim(key: string, synthesisId: string | null, text = `${MARK} claim ${key}`) {
   X[key] ??= id();
   await sql(`INSERT INTO public.claims (id, text, synthesis_id) VALUES ($1, $2, $3)`, [X[key], text, synthesisId]);
 }
-async function privateReport(key: string, owner: string, cites: string[], jobId: string | null, title: string, question: string) {
+async function privateReport(key: string, owner: string | null, cites: string[], jobId: string | null, title: string, question: string) {
   X[key] = id();
   await sql(
     `INSERT INTO public.research_private_reports (id, research_key, owner_sub, job_id, title, content, research_query, researched_on, metadata)
@@ -146,6 +155,8 @@ async function plantBase() {
   await synthesis("Y_U", [X.S1], 25);
   await synthesis("Y_A", [X.S3], 20);
   await synthesis("Y_B", [X.S1], 15);
+  await synthesis("Y_SUP", [X.S1], 12);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [X.Y_SUP]);
   await run("J_S", "service:digest", "service", X.Y_S);
   await run("J_A", A, "direct", X.Y_A, { kind: "chat_id", id: `owui-chat-${RUN}` });
   await run("J_B", B, "direct", X.Y_B);
@@ -164,14 +175,21 @@ const plantPrivate = () => (priv ??= (async () => {
   await link(X.P_A, X.C_PO); // marker FIRST, then the shared row: a private-only claim in public.claims (the pre-570 shape)
   await claim("C_PO", null, `${SECRET.claim} private-only`);
   await link(X.P_A, X.C_MIX); // a shared claim her private report also filed ("mixed"): stays shared knowledge
+  // fix round 1 (D4): private reports nobody owns, and one whose owner differs from bob's subject only by letter case
+  await privateReport("P_NULL", null, [X.S1, X.S2], null, `${SECRET.title}-null`, SECRET.question);
+  await privateReport("P_EMPTY", "", [X.S1, X.S2], null, `${SECRET.title}-empty`, SECRET.question);
+  await privateReport("P_BUP", B.toUpperCase(), [X.S1, X.S2], X.J_B, `${SECRET.title}-bup`, SECRET.question);
+  await link(X.P_NULL, X.C_S);
+  await link(X.P_BUP, X.C_MIX);
 })());
 
 async function cleanup() {
-  const reports = [X.P_A, X.P_B].filter(Boolean);
+  const reports = [X.P_A, X.P_B, X.P_NULL, X.P_EMPTY, X.P_BUP].filter(Boolean);
   if (reports.length) await sql(`DELETE FROM public.research_private_report_claims WHERE report_id = ANY($1::uuid[])`, [reports]);
   await sql(`DELETE FROM public.research_private_reports WHERE research_key LIKE $1`, [`${MARK}%`]);
   await sql(`DELETE FROM public.claims WHERE text LIKE $1 OR text LIKE $2`, [`${MARK}%`, `${SECRET.claim}%`]);
   await sql(`DELETE FROM public.research_prompts WHERE prompt LIKE $1`, [`${MARK}%`]);
+  await sql(`DELETE FROM public.research_handbacks WHERE inlet_id LIKE $1`, [`${MARK}%`]);
   await sql(`DELETE FROM public.research_jobs WHERE query LIKE $1`, [`${MARK}%`]);
   await sql(`DELETE FROM public.sources WHERE title LIKE $1`, [`${MARK}%`]);
 }
@@ -189,7 +207,7 @@ const probeKeys = () => [
 const reportIds = (r: Res) => (r.json?.reports ?? []).map((x: { id: string }) => x.id) as string[];
 const linkedOf = (r: Res, item: string) => (r.json?.items ?? []).find((x: { id: string }) => x.id === item);
 const noSecret = (r: Res, what: string) => {
-  for (const m of [SECRET.title, SECRET.question, SECRET.claim, X.P_A, X.PC, X.C_PO].filter(Boolean)) {
+  for (const m of [SECRET.title, SECRET.question, SECRET.claim, X.P_A, X.PC, X.C_PO, X.P_NULL, X.P_EMPTY, X.P_BUP].filter(Boolean)) {
     assert(!r.text.includes(m), `${what}: carries ${m}`);
   }
 };
@@ -238,10 +256,11 @@ t("L2 two identities, nodes: alice lists her private report and her own run's re
   const b = await get(`/reports?limit=200`, "bob");
   assertEquals([a.status, b.status], [200, 200]);
   const ai = reportIds(a), bi = reportIds(b);
-  for (const k of ["P_A", "Y_A", "Y_S", "Y_U"]) assert(ai.includes(X[k]), `alice lists ${k}`);
-  for (const k of ["P_B", "Y_B"]) assert(!ai.includes(X[k]), `alice does not list ${k}`);
-  for (const k of ["P_B", "Y_B", "Y_S", "Y_U"]) assert(bi.includes(X[k]), `bob lists ${k}`);
-  for (const k of ["P_A", "Y_A"]) assert(!bi.includes(X[k]), `bob does not list ${k}`);
+  // every finished report is shared ("Share every report", 2026-12-15): each sees the other's run's report; private reports stay their owner's
+  for (const k of ["P_A", "Y_A", "Y_B", "Y_S", "Y_U"]) assert(ai.includes(X[k]), `alice lists ${k}`);
+  for (const k of ["P_B", "Y_SUP", "P_NULL", "P_EMPTY", "P_BUP"]) assert(!ai.includes(X[k]), `alice does not list ${k}`);
+  for (const k of ["P_B", "Y_A", "Y_B", "Y_S", "Y_U"]) assert(bi.includes(X[k]), `bob lists ${k}`);
+  for (const k of ["P_A", "Y_SUP", "P_NULL", "P_EMPTY", "P_BUP"]) assert(!bi.includes(X[k]), `bob does not list ${k}`);
   const pa = a.json.reports.find((r: { id: string }) => r.id === X.P_A);
   assertEquals(pa, { id: X.P_A, kind: "report", title: SECRET.title, date: pa.date, sources: 2, claims: 3, private: true });
   const ys = b.json.reports.find((r: { id: string }) => r.id === X.Y_S);
@@ -264,7 +283,7 @@ t("L3 the side card: alice reads hers in full; for bob it is the SAME 404 as a m
   const theirs = await get(`/reports/${X.P_A}`, "bob");
   const ghost = await get(`/reports/${id()}`, "bob");
   const malformed = await get(`/reports/not-a-report`, "bob");
-  const hidden = await get(`/reports/${X.Y_A}`, "bob"); // a shared-table report that is alice's private work by the one rule
+  const hidden = await get(`/reports/${X.Y_SUP}`, "bob"); // a suppressed (hidden) report
   const asSource = await get(`/reports/${X.S1}`, "bob"); // a source id is not a report
   const claimId = await get(`/reports/${X.C_PO}`, "bob");
   for (const r of [theirs, ghost, malformed, hidden, asSource, claimId]) {
@@ -279,6 +298,15 @@ t("L3 the side card: alice reads hers in full; for bob it is the SAME 404 as a m
   assertEquals([sb.status, sa.status], [200, 200]);
   assertEquals(sb.json, sa.json);
   assertEquals([sb.json.run_id, sb.json.question, sb.json.started_from], [null, null, null]);
+  // alice's run's report is shared with bob; the run is not: no run id, no question, no started-from
+  const othersRun = await get(`/reports/${X.Y_A}`, "bob");
+  assertEquals([othersRun.status, othersRun.json.run_id, othersRun.json.question, othersRun.json.started_from], [200, null, null, null]);
+  noSecret(othersRun, "bob's card of alice's run's report");
+  assert(!othersRun.text.includes(`run question J_A`) && !othersRun.text.includes(`owui-chat-${RUN}`));
+  for (const k of ["P_NULL", "P_EMPTY", "P_BUP"]) {
+    const x = await get(`/reports/${X[k]}`, "bob");
+    assertEquals([x.status, x.json], [404, { error: "not found" }], `bob reads ${k}`);
+  }
   const own = await get(`/reports/${X.Y_A}`, "alice");
   assertEquals([own.status, own.json.run_id, own.json.question], [200, X.J_A, `${MARK} run question J_A`]);
   assertEquals(own.json.started_from, { kind: "chat_id", id: `owui-chat-${RUN}` });
@@ -312,7 +340,7 @@ t("L5 hostile id lists: a report id, a synthesis as a source, a missing id are a
   await plantPrivate();
   const ghost = await get(`/reports/linked?ids=${id()}`, "bob");
   assertEquals([ghost.status, ghost.json], [200, { per_item: 20, items: [] }]);
-  for (const hostile of [X.P_A, X.P_B, X.Y_S, X.Y_A, X.S_HID, X.PC]) {
+  for (const hostile of [X.P_A, X.P_B, X.Y_S, X.Y_A, X.Y_SUP, X.S_HID, X.PC, X.P_NULL, X.P_EMPTY, X.P_BUP]) {
     const r = await get(`/reports/linked?ids=${hostile}`, "bob");
     assertEquals([r.status, r.json], [200, ghost.json], `bob's answer for ${hostile}`);
     assertEquals(r.headers, ghost.headers);
@@ -362,9 +390,9 @@ t("L6 acting as alice (admin override), an admin as themselves and an on-behalf 
     assertEquals(linkedOf(l, X.PC), undefined);
     assertEquals(linkedOf(l, X.C_MIX)?.total, 1);
   }
-  // acting as alice is alice for the existing act-as rules (her own run's report, Y_A, is hers) and NOT for her private report
-  const n = await get(`/reports?limit=200`, "actingAsAlice");
-  assert(reportIds(n).includes(X.Y_A));
+  // acting as alice is alice for the existing act-as rules for RUNS (her run's report names her run) and NOT for her private report
+  const c = await get(`/reports/${X.Y_A}`, "actingAsAlice");
+  assertEquals([c.status, c.json.run_id], [200, X.J_A]);
 });
 
 t("L7 counts and totals: every answer bob and the admins got equals the answer from before alice's private report existed", async () => {
@@ -442,6 +470,32 @@ t("L10 every answer, 200, 400 and 404, is Cache-Control: private, no-store", asy
     const r = await get(p, "bob");
     assertEquals(r.cache, "private, no-store", p);
   }
+});
+
+t("L12 share every report (operator 2026-12-15): bob's typed run, his idea-derived run, his Start-dialog run and an ownerless run each show their report to alice; no run is named to her", async () => {
+  await setup();
+  await source("S4");
+  await synthesis("Y_BIDEA", [X.S4], 8);
+  await synthesis("Y_BSTART", [X.S4], 7);
+  await synthesis("Y_OL", [X.S4], 6);
+  await run("J_BIDEA", null, "direct", X.Y_BIDEA);
+  await handback(B, X.J_BIDEA, "idea", "idea-research");
+  await run("J_BSTART", null, "direct", X.Y_BSTART);
+  await handback(B, X.J_BSTART, "chat", "user-start");
+  await run("J_OL", null, "direct", X.Y_OL); // no research_prompts row, no hand-back: a run with no recorded owner
+  const n = await get(`/reports?limit=200`, "alice");
+  for (const k of ["Y_B", "Y_BIDEA", "Y_BSTART", "Y_OL"]) {
+    assert(reportIds(n).includes(X[k]), `alice lists ${k}`);
+    const c = await get(`/reports/${X[k]}`, "alice");
+    assertEquals([c.status, c.json.run_id, c.json.question, c.json.started_from], [200, null, null, null], `alice's card of ${k}`);
+    assert(!c.text.includes("run question"), `${k}: no run question`);
+  }
+  const l = await get(`/reports/linked?ids=${X.S4}`, "alice");
+  assertEquals(new Set(linkedOf(l, X.S4).reports.map((r: { id: string }) => r.id)), new Set([X.Y_BIDEA, X.Y_BSTART, X.Y_OL]));
+  assertEquals(linkedOf(l, X.S4).total, 3);
+  // the runs stay their owners': bob's own typed run and his Start-dialog run are named to bob
+  assertEquals((await get(`/reports/${X.Y_B}`, "bob")).json.run_id, X.J_B);
+  assertEquals((await get(`/reports/${X.Y_BSTART}`, "bob")).json.run_id, X.J_BSTART);
 });
 
 t("L11 the existing library reads are unchanged by the new routes (recent and joined answer as before)", async () => {

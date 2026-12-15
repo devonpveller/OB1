@@ -5,7 +5,12 @@
 # The existing src/contracts/library_integration_test.ts runs too, unchanged, as ob_app_memory (as run-library-topics-lab.ps1 runs it).
 #
 #   powershell -NoProfile -File run-library-reports-lab.ps1 -Subnet <x.y.z.0/24> [-Id wt-rwr-lib-reports-api] [-Evidence <file>]
-#       [-Mutants [-MutantsFile library-reports-mutants.json]] [-RedRef <OB1 ref>]
+#       [-Mutants [-MutantsFile library-reports-mutants.json]] [-RedRef <OB1 ref> [-RedMin N]] [-Volume [-VolumeBaseRef <OB1 ref>]]
+#
+# -Volume (fix round 1, D3): seeds library-reports-seed.sql at a live-like size (the live counts of 2026-12-15 or more) and runs
+#   src/contracts/library_reports_volume_test.ts (timings at the route + EXPLAIN ANALYZE / BUFFERS, plan-shape assertion). With
+#   -VolumeBaseRef the same test first runs against docker/workbench/src at that ref (the tree before the fix) on the SAME database: it
+#   must FAIL there (the reproduction), and then pass on this tree. The planted-cast tests are not run in a -Volume run.
 #
 # -RedRef mounts docker/workbench/src as it is at <ref> (the red-tests commit, before the routes existed) with THIS tree's integration
 #   test file over it: the reports cases must FAIL there (red first). The existing library cases are not judged in a red run.
@@ -21,7 +26,11 @@ param(
   [string]$Evidence = '',
   [switch]$Mutants,
   [string]$MutantsFile = 'library-reports-mutants.json',
-  [string]$RedRef = ''
+  [string]$RedRef = '',
+  [int]$RedMin = 8,
+  [switch]$Volume,
+  [string]$VolumeBaseRef = '',
+  [int]$VolSources = 17500, [int]$VolSyntheses = 1900, [int]$VolJobs = 2550, [int]$VolEvents = 52000, [int]$VolClaims = 18100
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
@@ -122,7 +131,41 @@ try {
   function Why([string]$o, [int]$n) { $o -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|error: |library_reports_integration_test.ts:\d+' } | Select-Object -First $n | ForEach-Object { Note "    $_" } }
 
   $tree = Join-Path $env:TEMP "rwlr-tree-$rand"; $mdirs += $tree
-  if ($RedRef) {
+  function Src-At([string]$ref, [string]$into, [string[]]$copyIn) {
+    $tar = Join-Path $env:TEMP "rwlr-ref-$rand.tar"; $script:mdirs += $tar; $script:mdirs += $into
+    New-Item -ItemType Directory -Force $into | Out-Null
+    & git -C $ob1 archive --format=tar -o $tar $ref docker/workbench/src
+    & tar -xf $tar -C $into
+    $s = Join-Path $into 'docker\workbench\src'
+    foreach ($f in $copyIn) { Copy-Item -Force (Join-Path $wb $f) (Join-Path $s (($f -replace '^src/', '') -replace '/', '\')) }
+    return $s
+  }
+  function Show-Run([string]$out) {
+    $out -split "`n" | Where-Object { $_ -match '^\[time\]|AssertionError|per-row sequential' } | ForEach-Object { Note "    $_" }
+    $out -split "`n" | Where-Object { $_ -match 'Seq Scan|Index Scan|Index Only|Hash Join|Nested Loop|loops=|Execution Time|Planning Time|Buffers:|^\[plan\]|^\[/plan\]|CTE Scan|SubPlan|Function Scan' } | ForEach-Object { Note "    $_" }
+  }
+  if ($Volume) {
+    $volFile = 'src/contracts/library_reports_volume_test.ts'
+    $null = Dk cp (Join-Path $ct 'library-reports-seed.sql') "${dbA}:/tmp/seed.sql"
+    $t0 = Get-Date
+    $o = Dk exec $dbA psql -U postgres -d openbrain -X -A -v ON_ERROR_STOP=1 -v "src=$VolSources" -v "syn=$VolSyntheses" -v "jobs=$VolJobs" -v "events=$VolEvents" -v "claims=$VolClaims" -f /tmp/seed.sql
+    Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "volume seeded in $([int]((Get-Date) - $t0).TotalSeconds) s"
+    Note ("seeded counts (sources|syntheses|jobs|events|claims|private_reports): " + ((Clean $o) -split "`n" | Where-Object { $_ -match '^\d+\|' } | Select-Object -Last 1))
+    if ($script:rc -ne 0) { Note ((Clean $o) -split "`n" | Select-Object -Last 5 | Out-String); throw 'seed' }
+    $envVol = $envWb + @('-e', 'LRV_SEEDED=1')
+    if ($VolumeBaseRef) {
+      $bt = Src-At $VolumeBaseRef (Join-Path $env:TEMP "rwlr-base-$rand") @($volFile)
+      $b = Run-Test $bt $volFile $envVol
+      Note ("VOLUME BASE ($VolumeBaseRef): " + (Sum $b.out).Value + " (exit $($b.rc))")
+      Show-Run $b.out
+      Check ($b.rc -ne 0) "RED at the base: the volume test fails before the fix (time and / or plan)"
+    }
+    Copy-Item -Recurse -Force (Join-Path $wb 'src') $tree
+    $f = Run-Test $tree $volFile $envVol
+    Note ("VOLUME FIX (this tree): " + (Sum $f.out).Value + " (exit $($f.rc))")
+    Show-Run $f.out
+    Check (($f.rc -eq 0) -and (Sum $f.out).Success -and (Sum $f.out).Groups[3].Value -eq '0') "volume test green on this tree: $((Sum $f.out).Value)"
+  } elseif ($RedRef) {
     # the src of the red-tests commit (no routes yet), with this tree's reports test over it
     $tar = Join-Path $env:TEMP "rwlr-red-$rand.tar"; $mdirs += $tar
     New-Item -ItemType Directory -Force $tree | Out-Null
@@ -130,12 +173,12 @@ try {
     & tar -xf $tar -C $tree
     $tree = Join-Path $tree 'docker\workbench\src'
     Copy-Item -Force (Join-Path $wb $reportsFile) (Join-Path $tree 'contracts\library_reports_integration_test.ts')
-    Check (-not (Test-Path (Join-Path $tree 'contracts\routes\library_reports.ts'))) "red tree at $RedRef has no routes/library_reports.ts"
+    if ($RedMin -ge 8) { Check (-not (Test-Path (Join-Path $tree 'contracts\routes\library_reports.ts'))) "red tree at $RedRef has no routes/library_reports.ts" }
     $r = Run-Test $tree $reportsFile $envWb
     $s = Sum $r.out; $fn = Failed-Names $r.out
     Note ("RED reports cases at ${RedRef}: " + $s.Value + " (exit $($r.rc))")
     Note ("  FAILED cases: " + ($fn -join ' | '))
-    Check (($r.rc -ne 0) -and $fn.Count -ge 8) "RED first: the reports cases fail before the routes exist ($($fn.Count) red)"
+    Check (($r.rc -ne 0) -and $fn.Count -ge $RedMin) "RED first: at least $RedMin reports case(s) fail on the tree at $RedRef ($($fn.Count) red)"
   } else {
     Copy-Item -Recurse -Force (Join-Path $wb 'src') $tree
     $r = Run-Test $tree $reportsFile $envWb
