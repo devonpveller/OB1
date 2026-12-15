@@ -3,7 +3,8 @@
 // settings and `admin: true|false`; the shared settings are asked for (GET /workbench/settings/admin) only when that
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
+import { failureText } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -134,13 +135,8 @@ export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
 }
 
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
-// What a failed write says. The registry's own refusals (4xx: "must be true or false", "changed since it was read") keep the server's words; a
-// server error (5xx) or a call that never answered (0) says a fixed sentence and NEVER the body - that text can name a table, a query or a host.
-const SERVER_TROUBLE = "the server could not complete this";
-const failure = (e: unknown): { ok: false; status: number; message: string } =>
-  e instanceof ApiError && e.status >= 400 && e.status < 500 ? { ok: false, status: e.status, message: e.message }
-    : e instanceof ApiError ? { ok: false, status: e.status, message: SERVER_TROUBLE }
-    : { ok: false, status: 0, message: "could not reach the server" };
+// What a failed write says: lib/failure-text.ts (4xx keeps the registry words, 5xx and no answer say a fixed sentence, never the body).
+const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
 const fail = (e: unknown): SaveResult => failure(e);
 
 // One write, versioned: the version is the one this screen last read, so a change made on another browser meanwhile is

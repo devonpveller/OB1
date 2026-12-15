@@ -6,6 +6,8 @@
 //   - two people: alice's choice is not bob's, and alice's version reaches no answer given to bob
 //   - the person guard: a write is judged for the person who clicked (state epoch AND subject), before it is sent and before each thing it changes
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createRoot } from "react-dom/client";
+import { useLayoutEffect } from "react";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { Settings } from "../src/screens/settings/Settings";
 import { Insights } from "../src/screens/insights/Insights";
@@ -382,5 +384,33 @@ describe("no raw server text on any save error path", () => {
     release();
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByTestId("saved-" + SUGGEST_KEY)?.textContent ?? "").toBe("");
+  });
+});
+
+// The window the subject term closes (tester attempt 3, m9): `turn` is bumped in a PASSIVE effect cleanup, `subjectRef` is set at render. A rerender
+// outside act() (a shell update from an async callback) commits first and flushes passive effects in a LATER task, so for a moment the page has the new
+// subject and the OLD turn; a held whoami that answers "alice" inside that window must still say "other", because the subject differs.
+let armed: null | (() => void) = null;
+const Probe = () => { useLayoutEffect(() => { if (armed) { const f = armed; armed = null; f(); } }); return null; };
+describe("the person guard: the subject term (the commit-to-passive-effect window)", () => {
+  beforeEach(start);
+  it("alice clicks, whoami is held; the page is handed to bob outside act() and whoami is released during that commit: nothing is sent under bob", async () => {
+    const el = document.createElement("div"); document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(<><Probe /><Settings subject={SUB("alice")} whoAnswered /></>); });
+    const row = await openLibrary();
+    const release = mkHold("whoami", "GET");
+    await act(async () => { fireEvent.click(box(row)); });
+    armed = release; who = "bob";
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      root.render(<><Probe /><Settings subject={SUB("bob")} whoAnswered /></>);
+      await new Promise((r) => setTimeout(r, 400));
+    } finally { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; }
+    expect(armed).toBeNull(); // the release did fire inside the commit (the window was reached)
+    expect(writes()).toEqual([]);
+    expect(stored("alice")).toBeUndefined();
+    expect(stored("bob")).toBeUndefined();
+    root.unmount(); el.remove();
   });
 });

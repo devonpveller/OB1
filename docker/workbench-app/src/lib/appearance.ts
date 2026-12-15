@@ -19,6 +19,7 @@ import { useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 import { applyTheme, readTheme, type ThemeChoice } from "./theme";
+import { failureText } from "./failure-text";
 
 export const APPEARANCE_KEYS = {
   theme: "ui.theme", accent: "ui.accent", density: "ui.density", textSize: "ui.text_size", saved: "ui.saved_themes",
@@ -168,7 +169,8 @@ export function syncAppearanceSubject(next: string | null): void {
   if (next !== null) void loadAppearance();
 }
 
-const message = (e: unknown, d: string) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : d);
+// never the server's or the network's own text on a 5xx / no answer (lib/failure-text.ts); the fallback `d` is kept for a signature that has none
+const message = (e: unknown, _d: string) => failureText(e).message;
 
 export async function loadAppearance(): Promise<void> {
   const my = epoch;
