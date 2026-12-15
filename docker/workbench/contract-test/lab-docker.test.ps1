@@ -214,6 +214,54 @@ Set-Plan @((E 1 '' ('A' * 500)))
 $say = & { $script:t9c = Get-Dump 'db' 'pg_dump' } 6>&1 | Out-String
 Ok ($script:fails[0] -match ('A{300}') -and $script:fails[0] -notmatch ('A{301}')) 'the stderr text is cut at 300 characters'
 
+# ---- T9d: fix round 2 - the multi-line scriptblock text on a CRLF checkout; non-exec WRITE verbs ---------------------------
+Write-Host '[T9d] scriptblock form: output then a create-route 500 (two lines) is ONE call, also from a CRLF checkout of the helper'
+$ml = "INSERT 0 1`n$E500create"
+$script:k = 0
+$o = Invoke-LabEngineRetry @('exec', 'db') { $script:k++; $script:rc = 1; $ml }
+Ok ($script:k -eq 1) "multi-line scriptblock text (output, then a create-route 500): one call ($($script:k))"
+# the same helper with every line ending CR+LF, as core.autocrlf=true checks it out: run in a child so it cannot touch this session
+$crlfCopy = Join-Path $root 'lab-docker-crlf.ps1'
+[System.IO.File]::WriteAllText($crlfCopy, (([System.IO.File]::ReadAllText((Join-Path $here 'lab-docker.ps1')) -replace "`r`n", "`n") -replace "`n", "`r`n"))
+$childPs = Join-Path $root 'crlf-child.ps1'
+@"
+`$script:fail = 0
+function Pass([string]`$m) { }
+function Fail([string]`$m) { `$script:fail++ }
+. '$crlfCopy'
+`$script:LabEngineDelaySec = 0
+`$script:k = 0
+`$null = Invoke-LabEngineRetry @('exec', 'db') { `$script:k++; `$script:rc = 1; "INSERT 0 1``n$E500create" }
+Write-Output "CALLS=`$(`$script:k)"
+"@ | Set-Content -Encoding ASCII $childPs
+$co = (& powershell -NoProfile -File $childPs 2>&1 | Out-String)
+Ok ($co -match 'CALLS=1\b') "the helper checked out with CR+LF line endings: the same text is still one call ($(($co -replace '\s+', ' ').Trim()))"
+# no quoted string in the helper may hold a raw CR or LF (a CRLF checkout silently changes what it matches)
+$tokens = $null; $perr = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'lab-docker.ps1'), [ref]$tokens, [ref]$perr)
+$rawNl = @($ast.FindAll({ param($n) ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and $n.Extent.Text -match "[\r\n]" }, $true) | Where-Object { $_.Extent.Text -notmatch '^@' })
+Ok ($rawNl.Count -eq 0) "lab-docker.ps1 has no quoted string holding a raw CR or LF ($($rawNl.Count): $(@($rawNl | ForEach-Object { 'line ' + $_.Extent.StartLineNumber }) -join ', '))"
+
+Write-Host '[T9d] non-exec WRITE verbs: retried only when nothing was reached (the pipe missing), never on a dropped connection'
+Set-Plan @((E 1 '' "error during connect: Post `"$PIPE/containers/abc123/start`": EOF"), (E 0 'cid'))
+$o = Dk run -d --name x img
+Ok ((Calls) -eq 1) "run -d: an EOF on /containers/<id>/start is one call ($((Calls)))"
+Set-Plan @((E 1 '' "error during connect: Put `"$PIPE/containers/db/archive?path=%2Ftmp`": EOF"), (E 0 'ok'))
+$o = Dk cp f.sql db:/tmp/
+Ok ((Calls) -eq 1) "cp into a container: an EOF on the archive PUT is one call ($((Calls)))"
+Set-Plan @((E 1 '' "error during connect: Post `"$PIPE/containers/abc123/start`": EOF"), (E 0 'ok'))
+$o = Dk start abc123
+Ok ((Calls) -eq 1) "start: an EOF is one call ($((Calls)))"
+Set-Plan @((E 1 '' "error during connect: Post `"$PIPE/containers/create`": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified."), (E 0 'cid'))
+$o = Dk run -d --name x img
+Ok ((Calls) -eq 2 -and $o -eq 'cid') "run -d: the pipe not found (nothing reached) is still retried ($((Calls)))"
+Set-Plan @((E 1 '' "error during connect: Get `"$PIPE/containers/json`": EOF"), (E 0 '[]'))
+$o = Dk ps
+Ok ((Calls) -eq 2) "a read-only verb still retries a dropped connection ($((Calls)))"
+Set-Plan @((E 1 'cid-partial' "error during connect: Post `"$PIPE/containers/create`": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified."), (E 0 'cid'))
+$o = Dk run -d --name x img
+Ok ((Calls) -eq 1) "run -d with output on stdout is never replayed, even with the pipe-missing text ($((Calls)))"
+
 # ---- T10: adoption audit (every DB lab runner that carried its own copy) ------------------------------------------------
 Write-Host '[T10] adoption: no runner carries a private process call or retry loop any more'
 $runners = @(Get-ChildItem $here -Filter 'run-*.ps1')

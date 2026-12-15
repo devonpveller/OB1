@@ -14,11 +14,14 @@
 #   Get-Dump / Same-Dump   a schema dump is accepted only from STDOUT of a command that succeeded and that ends with
 #                          pg_dump's own completion line; else it is retried and finally refused (never compared).
 #
-# What is an ENGINE error (and so retried, a few spaced tries, said on screen): docker.exe's own text for a 500 on an
-# exec ("request returned 500 Internal Server Error for API route ...", the API call failed before anything ran), the
-# daemon being unreachable (nothing ran), and - for read-only verbs only - a timeout or any 500. Never retried: a real
-# database or test failure (psql ERROR, a failing assertion, a non-zero exit with the container's own output), a
-# timeout of a call that may have changed something, a 500 on anything but exec or a read-only verb.
+# What is an ENGINE error (and so retried, a few spaced tries, said on screen): a 500 on the CREATE route of a docker exec
+# (".../containers/<id>/exec", "request returned 500 Internal Server Error for API route ..."; nothing ran) with empty
+# stdout, and the daemon or pipe not being there (nothing ran). For a read-only verb also any 500, a dropped connection
+# and a timeout. A write verb (exec, run, start, cp, rm ...) is NEVER retried on a dropped connection or a 500 past its
+# first call (an EOF on /exec/<id>/start, on /containers/<id>/start, on an archive PUT): the work may have been done.
+# Never retried either: a real database or test failure (psql ERROR, a failing assertion, a non-zero exit with the
+# container's own output) and a timeout of a call that may have changed something.
+# Keep every string in this file free of a raw CR or LF (a CRLF checkout changes what it matches): lab-docker.test.ps1 checks.
 # $script:LabSimulateEngine500 = N (a runner's -SimulateEngine500 sets 5) makes the Nth pg_dump exec answer that 500 once.
 
 if ($null -eq $script:LabDockerExe) { $script:LabDockerExe = 'docker' }
@@ -48,11 +51,12 @@ function Get-LabEngineErrorKind([string]$Text, [string[]]$a, [int]$Rc, $Stdout =
   if ($Text.Length -gt 2000) { return '' }
   $isExec = ($a -and $a[0] -eq 'exec')
   $createRoute = ($Text -match 'API route and version \S+/containers/[^/\s]+/exec,' -or $Text -match 'Post "\S+/containers/[^/\s]+/exec"')
-  $noStdout = if ($null -ne $Stdout) { [string]::IsNullOrEmpty([string]$Stdout) } else { $Text -notmatch '
-' }
+  $noStdout = if ($null -ne $Stdout) { [string]::IsNullOrEmpty([string]$Stdout) } else { $Text -notmatch "`n" }
   $pipeMissing = ($Text -match 'pipe/docker[A-Za-z_]*: The system cannot find the file' -or $Text -match 'Cannot connect to the Docker daemon|docker daemon is not running|cannot start docker')
   if ($Text -match 'error during connect|Cannot connect to the Docker daemon|failed to connect to the docker API|docker daemon is not running|pipe/docker[A-Za-z_]*: The system cannot find the file') {
-    if ($isExec -and -not ($noStdout -and ($createRoute -or $pipeMissing))) { return '' }
+    # a read-only verb may be retried whatever the error; anything else (exec, run, start, cp, rm ...) only when nothing was
+    # reached: no stdout, and the pipe/daemon was not there (or, for exec, the failure was on the create route)
+    if (-not $ro -and -not ($noStdout -and ($pipeMissing -or ($isExec -and $createRoute)))) { return '' }
     return 'daemon unreachable'
   }
   if ($Text -match 'request returned 500 Internal Server Error for API route') {
