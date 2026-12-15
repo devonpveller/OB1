@@ -51,7 +51,8 @@ const open = async (url = "/imports") => {
   await waitFor(() => expect(screen.getByTestId("imports")).toBeTruthy());
   await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
 };
-const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!);
+// the list is drawn from a read that lands in parts: the row is WAITED for (a pure read), then clicked once
+const pickRow = async (t: string) => { const row = await waitFor(() => { const r = screen.getAllByTestId("imp-row").find((x) => x.textContent!.includes(t)); expect(r).toBeTruthy(); return r!; }); fireEvent.click(row); };
 const openAdd = async () => { await open(); fireEvent.click(screen.getByTestId("imp-add-toggle")); await waitFor(() => expect(screen.getAllByTestId("where-opt").length).toBeGreaterThan(0)); };
 const posts = () => requestLog().filter((r) => r.method === "POST").map((r) => r.url);
 
@@ -150,7 +151,7 @@ describe("the panels sit beside the list (R1)", () => {
     await open();
     expect(screen.getByTestId("panel-insights").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("imp-insights")).toBeTruthy();
-    pickRow("held-article");
+    await pickRow("held-article");
     expect(screen.getByTestId("panel-details").getAttribute("aria-pressed")).toBe("true");
     expect(within(screen.getByTestId("imp-side")).getByTestId("imp-details")).toBeTruthy();
   });
@@ -215,7 +216,7 @@ describe("the Inlets panel: status and Manage in Settings, never Pause or Resume
 
 describe("a failed import says what happened, whether it can be fixed, Retry and Show details (R4)", () => {
   it("a bad link: what happened, Yes, a link back into Add, Retry and Show details", async () => {
-    await open(); pickRow("alpha.example/bad");
+    await open(); await pickRow("alpha.example/bad");
     const card = screen.getByTestId("imp-failure");
     expect(within(card).getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
     expect(within(card).getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? Yes/);
@@ -225,14 +226,14 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
     expect(within(card).getByTestId("fc-details").textContent).toMatch(/\d\d:\d\d:\d\d {2}stopped before anything was changed/);
   });
   it("following the fix link opens the Add form", async () => {
-    await open(); pickRow("alpha.example/bad");
+    await open(); await pickRow("alpha.example/bad");
     fireEvent.click(screen.getByRole("link", { name: "Add a different link or file" }));
     await waitFor(() => expect(screen.getByTestId("imp-form")).toBeTruthy());
   });
   it("a slow page and a service failure are not fixable here: No, What happens next, no fix link; Retry and Show details stay", async () => {
     await open();
     for (const [part, re] of [["alpha.example/slow", /did not answer/], ["alpha.example/svc", /research service could not finish/]] as const) {
-      pickRow(part);
+      await pickRow(part);
       const card = screen.getByTestId("imp-failure");
       expect(within(card).getByTestId("fc-what").textContent).toMatch(re);
       expect(within(card).getByTestId("fc-fixable").textContent).toMatch(/Can you fix it\? No/);
@@ -243,14 +244,14 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
     }
   });
   it("a file that is too large says so and can be fixed by adding a smaller one", async () => {
-    await open(); pickRow("ALPHA-big");
+    await open(); await pickRow("ALPHA-big");
     expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-what").textContent).toMatch(/The file could not be imported/);
     expect(within(screen.getByTestId("imp-failure")).getByTestId("fc-fixable").textContent).toMatch(/Yes/);
   });
   it("the service's own sentence is never printed: not in the card, not in its details", async () => {
     await open();
     for (const part of ["alpha.example/bad", "alpha.example/slow", "alpha.example/svc", "ALPHA-big"]) {
-      pickRow(part);
+      await pickRow(part);
       const card = screen.getByTestId("imp-failure");
       const more = within(card).queryByRole("button", { name: "Show details" });
       if (more) fireEvent.click(more);
@@ -258,7 +259,7 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
     }
   });
   it("Retry runs once and the card goes away while the job is queued again", async () => {
-    await open(); pickRow("alpha.example/bad");
+    await open(); await pickRow("alpha.example/bad");
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.queryByTestId("imp-failure")).toBeNull());
     expect(posts().filter((u) => /retry$/.test(u))).toHaveLength(1);
@@ -279,7 +280,7 @@ describe("a failed import says what happened, whether it can be fixed, Retry and
 
 describe("'See the N items this import added' opens Discover with the import chip", () => {
   it("a single landed import says 1 item and links to Discover with its own id", async () => {
-    await open(); pickRow("held-article");
+    await open(); await pickRow("held-article");
     const link = screen.getByTestId("imp-see-link");
     expect(link.textContent).toBe("See the 1 item this import added");
     const id = [...fake.jobs.values()].find((j) => j.url === "https://alpha.example/held-article").id;
@@ -288,12 +289,12 @@ describe("'See the N items this import added' opens Discover with the import chi
   it("a batch says how many of ITS jobs landed, and links with the batch id", async () => {
     const b = fake.handle({ who: "u-alice", method: "POST", path: "/workbench/intake/batch", json: { who_sees: "only_me", text: "https://a.example/1\nhttps://a.example/2\nhttps://a.example/3" } })!.body;
     for (const it of b.items) fake.set(it.job.id, "held");
-    await open(); pickRow("a.example/2");
+    await open(); await pickRow("a.example/2");
     expect(screen.getByTestId("imp-see-link").textContent).toBe("See the 3 items this import added");
     expect(screen.getByTestId("imp-see-link").getAttribute("href")).toBe("/library?import=" + b.id);
   });
   it("a job that has not landed has no such link", async () => {
-    await open(); pickRow("alpha.example/bad");
+    await open(); await pickRow("alpha.example/bad");
     expect(screen.queryByTestId("imp-see")).toBeNull();
   });
   it("Discover shows the chip with a way back to Imports and a way to remove it; a malformed id shows no chip", async () => {
@@ -333,7 +334,7 @@ describe("one person's state never reaches the next (imports are private per per
     expect(mineMissing).toEqual(gone);
   });
   it("nothing of an import (a title, a file name, a link) reaches the page title or browser storage", async () => {
-    await open(); pickRow("held-article");
+    await open(); await pickRow("held-article");
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
     fireEvent.click(screen.getByTestId("mode-links"));
     fireEvent.change(screen.getByTestId("add-paste"), { target: { value: "https://alpha.example/stored-check" } });
@@ -460,7 +461,7 @@ describe("Who sees it for a job outside a batch, and a sentence that only contai
     HOSTILE.forEach((err, i) => fake.seed("u-alice", { url: "https://alpha.example/hostile" + i, status: "failed", error: err, doc_path: "documents/k-a/alpha-plan.md", created: Date.now() - 1000 * (i + 1) }));
     await open();
     for (let i = 0; i < HOSTILE.length; i++) {
-      pickRow("alpha.example/hostile" + i);
+      await pickRow("alpha.example/hostile" + i);
       const card = screen.getByTestId("imp-failure");
       const more = within(card).queryByRole("button", { name: "Show details" });
       if (more) fireEvent.click(more);

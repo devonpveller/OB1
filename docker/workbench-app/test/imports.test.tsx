@@ -61,7 +61,8 @@ const open = async () => {
   await waitFor(() => expect(screen.queryByTestId("imp-loading")).toBeNull());
 };
 const titles = () => screen.queryAllByTestId("imp-title").map((e) => e.textContent);
-const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!);
+// the list is drawn from a read that lands in parts: the row is WAITED for (a pure read), then clicked once
+const pickRow = async (t: string) => { const row = await waitFor(() => { const r = screen.getAllByTestId("imp-row").find((x) => x.textContent!.includes(t)); expect(r).toBeTruthy(); return r!; }); fireEvent.click(row); };
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); who = "alice"; failing = []; malformed = [];
@@ -134,7 +135,7 @@ describe("the list (what, from, status, who sees it, when)", () => {
 describe("details: steps, landed in, who sees it, why it failed (acceptance 1)", () => {
   it("a failed fetch shows its reason; Try again is offered and works", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     expect(screen.getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
     const retry = screen.getByTestId("fc-retry");
     fireEvent.click(retry);
@@ -145,13 +146,13 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   });
   it("Try again works ONCE: when the second try fails the same way it is not offered again, and the screen says why", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.queryByTestId("fc-retry")).toBeNull());
     fake.set(jobIdOf("u-alice", "refused"), "failed", REASON); // the pipeline fails it again
     fireEvent.click(screen.getByTestId("filter-fail")); fireEvent.click(screen.getByTestId("filter-all"));
     // the page's own re-read (a poll) is stood in for by reopening the screen: the job is read afresh
-    cleanup(); await open(); pickRow("refused");
+    cleanup(); await open(); await pickRow("refused");
     expect(screen.getByTestId("fc-what").textContent).toMatch(/The link could not be imported/);
     expect(screen.queryByTestId("fc-retry")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("imp-no-retry").textContent).toMatch(/second time/));
@@ -159,7 +160,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   });
   it("a job that has already run twice and failed is not offered Try again at all, with its reason", async () => {
     await open();
-    pickRow("ALPHA-notes");
+    await pickRow("ALPHA-notes");
     expect(screen.queryByTestId("fc-retry")).toBeNull();
     expect(screen.getByTestId("fc-what").textContent).toMatch(/The file could not be imported/);
     await waitFor(() => expect(screen.getByTestId("imp-no-retry")).toBeTruthy());
@@ -167,7 +168,7 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   });
   it("a click on Try again sends ONE retry even when pressed twice quickly", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     const b = screen.getByTestId("fc-retry");
     fireEvent.click(b); fireEvent.click(b);
     await waitFor(() => expect(screen.queryByTestId("fc-retry")).toBeNull());
@@ -176,30 +177,30 @@ describe("details: steps, landed in, who sees it, why it failed (acceptance 1)",
   });
   it("Cancel is offered while it can still stop (waiting, fetching, reading), never once it is holding or done", async () => {
     await open();
-    pickRow("chat-link");
+    await pickRow("chat-link");
     await waitFor(() => expect(screen.getByTestId("imp-cancel")).toBeTruthy());
     fireEvent.click(screen.getByTestId("imp-cancel"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Cancelled/));
     expect(fake.jobs.get(jobIdOf("u-alice", "chat-link")).status).toBe("cancelled");
     fake.set(jobIdOf("u-alice", "held-article"), "holding");
-    cleanup(); await open(); pickRow("held-article");
+    cleanup(); await open(); await pickRow("held-article");
     expect(screen.queryByTestId("imp-cancel")).toBeNull();
   });
   it("steps, landed in and who sees it are the job's own facts", async () => {
     await open();
-    pickRow("held-article");
+    await pickRow("held-article");
     const d = screen.getByTestId("imp-details").textContent!;
     expect(d).toMatch(/Fetched through the private search gateway/); expect(d).toMatch(/Held in your refinery/);
     expect(d).toMatch(/Document: alpha plan/);
     // the link is the opaque id (docHref), never the owner's folder key or the file name
     await waitFor(() => expect(within(screen.getByTestId("imp-details")).getByRole("link", { name: /alpha plan/ }).getAttribute("href")).toBe("/documents/d/" + uid("documents/k-a/alpha-plan.md")));
     expect(d).toMatch(/Held private to you until it is admitted/);
-    pickRow("old-import");
+    await pickRow("old-import");
     await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/Everyone on the workbench/));
   });
   it("a refusal from the server is shown as the server says it (a 409 for a job that moved on)", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     fake.set(jobIdOf("u-alice", "refused"), "held"); // it moved on after the page read it
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe("a held add job cannot be retried"));
@@ -226,7 +227,7 @@ describe("one link or file lands in the chosen document through the existing rou
     expect(made).toMatchObject({ owner: "u-alice", doc_path: "documents/k-a/alpha-plan.md", status: "queued", refinery_id: null });
     await waitFor(() => expect(titles()).toContain("https://alpha.example/new-thing"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Added/));
-    pickRow("new-thing");
+    await pickRow("new-thing");
     await waitFor(() => expect(screen.getByTestId("imp-details").textContent).toMatch(/alpha plan/));
   });
   it("an idea's refinery is the other landing (refinery_id)", async () => {
@@ -316,7 +317,7 @@ describe("files over the old 1 MB are sent; a refusal is shown as the server say
 describe("the server's own retry cap", () => {
   it("if the server refuses a retry (already retried elsewhere), its reason is shown and nothing changes", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     fake.jobs.get(jobIdOf("u-alice", "refused")).attempts = 2; // retried from another window after this page read it
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toBe(RETRIED_ALREADY));
@@ -387,7 +388,7 @@ describe("two identities (acceptance 2 and 5)", () => {
   it("a change of the signed-in person drops the first person's messages, details and open form (no subject-bound note survives)", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
     await waitFor(() => expect(screen.getAllByTestId("imp-row").length).toBeGreaterThan(0));
-    pickRow("refused");
+    await pickRow("refused");
     fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
@@ -435,7 +436,7 @@ describe("nothing is kept in the browser, nothing is logged", () => {
   it("after a full use the storage holds nothing and the console stays quiet", async () => {
     const spies = (["log", "warn", "error", "info", "debug"] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
     await open();
-    pickRow("refused"); fireEvent.click(screen.getByTestId("fc-retry"));
+    await pickRow("refused"); fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying/));
     fireEvent.click(screen.getByTestId("imp-add-toggle"));
     expect(window.localStorage.length).toBe(0);
@@ -445,7 +446,7 @@ describe("nothing is kept in the browser, nothing is logged", () => {
   });
   it("every request the screen made is a same-origin /workbench/ call through the door", async () => {
     await open();
-    pickRow("refused");
+    await pickRow("refused");
     await waitFor(() => expect(requestLog().length).toBeGreaterThan(0));
     await waitFor(() => expect(requestLog().every((r) => r.url.startsWith("/workbench/"))).toBe(true));
   });
