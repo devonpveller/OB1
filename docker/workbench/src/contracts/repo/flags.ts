@@ -61,6 +61,10 @@ const ITEM_TABLE: Record<string, string> = {
   reference: "public.reference_records",
 };
 
+// the record's source is NOT in inlet_private_sources (a source that moved out of public.sources, slot 440/470)
+const PRIVATE_SOURCE_FREE = (src: string) =>
+  `NOT EXISTS (SELECT 1 FROM public.inlet_private_sources ips WHERE ips.id::text = (${src})::text)`;
+
 export interface FlagInput {
   item_kind: string;
   item_id: string;
@@ -77,10 +81,13 @@ export async function createFlag(db: Db, reg: RegistryReader, who: Identity, b: 
   if (!table) throw new BadRequest(`'${b.item_kind}' cannot be flagged`);
   const fromRef = await checkFrom(db, who, b.from); // the validated path is what is stored (backslashes read as slashes)
   // rw-held-record-residuals (F4): a reference record whose target is another user's held source is part of that
-  // held source - for the flagger it is a MISSING record (the same 404 'no such reference'), never an existence oracle
+  // held source - for the flagger it is a MISSING record (the same 404 'no such reference'), never an existence oracle.
+  // rw-flag-ref-private-src: likewise a record whose source is a PRIVATE (inlet) source, whoever asks (owner, another person,
+  // admin): the one 404, no flag row. A private source has no shared record to clean up.
   const found = b.item_kind === "reference"
     ? await db.query<{ ok: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM ${table} r WHERE r.id = $1 AND NOT ${FOREIGN_HELD_TARGET("r.source_id", "$2")}) AS ok`,
+      `SELECT EXISTS (SELECT 1 FROM ${table} r WHERE r.id = $1 AND NOT ${FOREIGN_HELD_TARGET("r.source_id", "$2")}
+         AND ${PRIVATE_SOURCE_FREE("r.source_id")}) AS ok`,
       [b.item_id, who.sub],
     )
     : b.item_kind === "claim"
