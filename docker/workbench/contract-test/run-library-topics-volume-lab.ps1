@@ -104,7 +104,10 @@ try {
   $null = Dk exec $dbA psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
 
   # the live-like seed, timed, with its row counts in the evidence
-  $null = Dk cp (Join-Path $ct 'library-topics-seed.sql') "${dbA}:/tmp/seed.sql"
+  # LF only (a CRLF checkout would put a carriage return into psql's \set / \if lines)
+  $seedLf = Join-Path $stage 'seed-lf.sql'
+  [System.IO.File]::WriteAllText($seedLf, ([System.IO.File]::ReadAllText((Join-Path $ct 'library-topics-seed.sql')) -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
+  $null = Dk cp $seedLf "${dbA}:/tmp/seed.sql"
   $t0 = Get-Date
   $o = Dk exec $dbA psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -v "ent=$Entities" -v "src=$Sources" -f /tmp/seed.sql
   $secs = [int]((Get-Date) - $t0).TotalSeconds
