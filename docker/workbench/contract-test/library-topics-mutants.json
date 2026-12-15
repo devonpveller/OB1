@@ -44,8 +44,8 @@
     "edits": [
       {
         "file": "contracts/repo/library.ts",
-        "find": "SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources,",
-        "replace": "SELECT p.topic, count(*) FILTER (WHERE p.lc IS NOT NULL) AS sources,"
+        "find": "AS topic, count(*) FILTER (WHERE p.lc = 'active') AS sources,",
+        "replace": "AS topic, count(*) FILTER (WHERE p.lc IS NOT NULL) AS sources,"
       }
     ]
   },
@@ -96,6 +96,16 @@
         "file": "contracts/repo/library.ts",
         "find": "AND l.target LIKE 'content/source/%' AND l.target ~ ${LEAF_RX}",
         "replace": "AND l.target LIKE 'content/source/%'"
+      }
+    ]
+  },
+  {
+    "name": "S-f the de-duplication of the link pairs is dropped (a pair linked from both sides, or twice, counts twice)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "SELECT DISTINCT x.leaf, x.topic FROM (",
+        "replace": "SELECT x.leaf, x.topic FROM ("
       }
     ]
   }

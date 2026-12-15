@@ -79,9 +79,10 @@ function serve(maxAgeMs?: number) {
   };
 }
 // EXPLAIN (ANALYZE, BUFFERS) as the connecting role (the app role), with a generous per-statement timeout so the base plan completes
-async function explain(text: string, limit: number) {
+async function explain(text: string, limit: number, workMem?: string) {
   return await db!.tx(async (t) => {
     await t.query(`SET LOCAL statement_timeout = 180000`);
+    if (workMem) await t.query(`SET LOCAL work_mem = '${workMem}'`);
     const rows = await t.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${text}`, [limit]);
     return rows.map((r) => r["QUERY PLAN"]).join("\n");
   });
@@ -131,11 +132,18 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
     assert(typeof TOPICS_SQL === "string", "this tree exports TOPICS_SQL");
     const prefix = TOPICS_SQL.slice(0, 26); // "WITH links AS MATERIALIZED"
 
-    // 1. the uncached new statement, three times at the SQL (what a refresh costs)
+    // 1. the uncached new statement, three times at the SQL WITHOUT the per-call work_mem (the server's own), then three times through
+    //    topics() (with it, as a refresh runs): the bound must not depend on the per-call setting
     for (let i = 1; i <= 3; i++) {
       const t0 = performance.now();
       await rowsOf(TOPICS_SQL, 300);
-      say(`new statement (a refresh, LIMIT 300) run ${i}: ${Math.round(performance.now() - t0)} ms`);
+      say(`new statement, server work_mem (no per-call setting), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
+    }
+    const topicsFn = lib.topics as (d: typeof db, n: number) => Promise<unknown>;
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      await topicsFn(db, 300);
+      say(`topics() (a refresh as the route runs it, work_mem ${lib.TOPICS_WORK_MEM} for its transaction), LIMIT 300, run ${i}: ${Math.round(performance.now() - t0)} ms`);
     }
 
     // 2. at the route over HTTP, the shared list as the workbench runs it (60 s bound)
@@ -177,9 +185,13 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
       say(`same answer: base and new statement equal row for row at LIMIT 300 (total ${baseRows[0].total}); the route's 120 equal the base's first 120`);
 
       // 4. EXPLAIN (ANALYZE, BUFFERS) of the new statement as the app role
-      const plan = await explain(TOPICS_SQL, 300);
-      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}:\n${plan}`);
-      say(`new plan: external merge ${/external merge/i.test(plan) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage|temp written/i.test(plan) ? "PRESENT" : "absent"}; SubPlans ${(plan.match(/SubPlan/g) ?? []).length}`);
+      const bare = await explain(TOPICS_SQL, 300);
+      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, server work_mem (no per-call setting):\n${bare}`);
+      say(`new plan, server work_mem: external merge ${/external merge/i.test(bare) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(bare) ? "PRESENT" : "absent"}; SubPlans ${(bare.match(/SubPlan/g) ?? []).length}`);
+      const plan = await explain(TOPICS_SQL, 300, lib.TOPICS_WORK_MEM as string);
+      say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, work_mem ${lib.TOPICS_WORK_MEM} (as topics() runs it):\n${plan}`);
+      say(`new plan as the route runs it: external merge ${/external merge/i.test(plan) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(plan) ? "PRESENT" : "absent"}; SubPlans ${(plan.match(/SubPlan/g) ?? []).length}`);
+      assert(!/external merge|Disk:|Disk Usage: [1-9]/i.test(plan), "the read as the route runs it does not spill to disk");
     } finally {
       await s.srv.shutdown();
     }

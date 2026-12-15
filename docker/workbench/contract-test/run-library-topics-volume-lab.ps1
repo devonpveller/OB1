@@ -1,6 +1,6 @@
 # run-library-topics-volume-lab.ps1 - rw-discover-topics-speed: GET contract/library/topics at LIVE-LIKE size in a disposable DB lab.
 # Stages the real initdb chain, starts ONE postgres (pg_stat_statements loaded) on ONE internal network, applies the roles and fixtures as
-# run-library-topics-lab.ps1 does, seeds library-topics-seed.sql (60k entity pages, 14k source pages, ...), then runs
+# run-library-topics-lab.ps1 does, seeds library-topics-seed.sql (-Entities 75000 -Sources 17500 by default: 1.25x live; the anchor's floor is 60k / 14k), then runs
 # src/contracts/library_topics_volume_test.ts as ob_app_memory (the app role) in the workbench TEST image (:wt-<id>-test):
 #   -Mode base   the src of -BaseRef (default 4e983b8d, the pre-fix tree) with the volume test copied in: 3 timed reads at the route, the
 #                base EXPLAIN; PASS = the lab REPRODUCES the live failure (2 of 3 over 8 s or cut by the 8 s statement_timeout)
@@ -18,8 +18,11 @@ param(
   [string]$Subnet = '',
   [string]$Evidence = '',
   [ValidateSet('base', 'fix', 'both')][string]$Mode = 'both',
-  [string]$BaseRef = '4e983b8d'
+  [string]$BaseRef = '4e983b8d',
+  [int]$Entities = 75000, # the seed's size (library-topics-seed.sql: ent, src); the anchor's floor is 60,000 / 14,000
+  [int]$Sources = 17500
 )
+if ($Entities -lt 60000 -or $Sources -lt 14000) { throw 'the anchor asks at least 60,000 entity and 14,000 source pages' }
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
 . (Join-Path $PSScriptRoot 'harness-subnet.ps1')
@@ -103,9 +106,9 @@ try {
   # the live-like seed, timed, with its row counts in the evidence
   $null = Dk cp (Join-Path $ct 'library-topics-seed.sql') "${dbA}:/tmp/seed.sql"
   $t0 = Get-Date
-  $o = Dk exec $dbA psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -f /tmp/seed.sql
+  $o = Dk exec $dbA psql -U postgres -d openbrain -X -v ON_ERROR_STOP=1 -v "ent=$Entities" -v "src=$Sources" -f /tmp/seed.sql
   $secs = [int]((Get-Date) - $t0).TotalSeconds
-  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "live-like seed applied in $secs s"
+  Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) "live-like seed ($Entities entity, $Sources source pages) applied in $secs s"
   (Clean $o) -split "`n" | Where-Object { $_ -match '\|' -or $_ -match 'rows\)' } | ForEach-Object { Note "  seed: $_" }
   $null = Dk exec $dbA psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
   Check ($script:rc -eq 0) 'pg_stat_statements available'
