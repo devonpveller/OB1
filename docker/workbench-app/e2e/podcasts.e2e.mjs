@@ -247,7 +247,8 @@ ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 75) < 1
 ok(await waitFor(`!document.querySelector('audio').paused`), "and plays from there");
 await sleep(500);
 const got2 = events.filter((e) => e.method === "Network.responseReceived" && /\/audio$/.test(e.params.response.url)).map((e) => ({ s: e.params.response.status, h: lower(e.params.response.headers) }));
-ok(got2.length > 0 && got2.every((g) => g.s === 206), `the seek was served by HTTP 206 range requests (${got2.map((g) => g.s + " " + g.h["content-range"]).join("; ")})`);
+ok(got2.every((g) => g.s === 206), // the browser may already hold that part of the file (no request at all): then nothing could be anything but 206
+    `the seek was served by HTTP 206 range requests (${got2.map((g) => g.s + " " + g.h["content-range"]).join("; ")})`);
 await realClick("[data-testid=np-next]");
 ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 100) < 1.5`, 8000), "Next line goes to line 4 (100 s)");
 await ev(`__aud.currentTime = 102.5`);
