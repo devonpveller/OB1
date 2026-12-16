@@ -857,8 +857,8 @@ owner-only like every user key (a read of anyone else's row is a missing row), n
 query refused (400, the message never repeats the text), an empty `q` allowed (the x keeps the recent chips). RESULTS ARE NEVER STORED (no
 text, id or count): the app fetches them again and keeps them in memory only. `setting_problem()` gains one branch (slot 700's text otherwise) and
 there is one new function, `kept_query_problem()`; re-run the slot after any re-run of 400, 490 or 700. Rollback = the previous workbench-app
-image FIRST, then `revert-kept-queries.sql` BEFORE `revert-appearance.sql`. Lab: `contract-test/run-kept-queries-tests.ps1` (the integration test
-`src/settings/kept_queries_integration_test.ts` K1-K8 over the real workbench and database with three identities, the planted-marker scan of the
+image FIRST, then `revert-kept-queries.sql` BEFORE `revert-appearance.sql`. **The scope word (rwr-search-scope, V9; slot 808 edited in place, no new slot):** the Ctrl K key's row lists `"scopes": ["document", "library", "library+mine"]` and `kept_query_problem()` then lets a slot carry ONE more field, `s`, one of those words (the Ctrl K chip last chosen in that slot; a box whose row lists no scopes, i.e. every other box, refuses an `s`); an unknown word, a non-string or any other extra key is a 400 that never repeats the word, and a value from before (no `s`) still reads and opens on the default. Live: re-run `init-kept-queries.sql` (idempotent) before the new workbench-app image. Revert of the scope alone: `revert-kept-queries-scope.sql` (strips every stored `s` with version + 1, puts the previous validator and Ctrl K row back; schema-dump compared in the lab against `contract-test/kept-queries-pre-scope.sql`). Lab: `contract-test/run-kept-queries-tests.ps1` (the integration test
+`src/settings/kept_queries_integration_test.ts` K1-K9 over the real workbench and database with three identities, the planted-marker scan of the
 logs and a data dump, and the slot's init x2 / revert x2 / init cycle compared with the chain without it; `-Red`, `-WbMount`, `-InitOverride` for
 the mutants in `contract-test/kept-queries-mutants.json`).
 

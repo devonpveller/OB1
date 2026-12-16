@@ -24,5 +24,14 @@ UNION ALL SELECT 'setting_problem refuses a sixth recent query, a long query, an
        AND public.setting_problem('check', 'ui.kept_query.ctrl_k', jsonb_build_object('slots', jsonb_build_object('general', jsonb_build_object('q', repeat('x', 81), 'recent', '[]'::jsonb)))) IS NOT NULL
        AND public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"","recent":[],"results":[]}}}'::jsonb) IS NOT NULL
        AND public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"sk-abcdef","recent":[]}}}'::jsonb) IS NOT NULL
+UNION ALL SELECT 'rwr-search-scope: Ctrl K accepts s with each of the three scope words; an unknown word, a non-string and a non-Ctrl-K box are refused',
+       public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"","recent":[],"s":"document"},"documents/d.md":{"q":"a","recent":["a"],"s":"library+mine"}}}'::jsonb) IS NULL
+       AND public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"","recent":[],"s":"library"}}}'::jsonb) IS NULL
+       AND public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"","recent":[],"s":"everything"}}}'::jsonb) IS NOT NULL
+       AND public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"general":{"q":"","recent":[],"s":3}}}'::jsonb) IS NOT NULL
+       AND public.setting_problem('check', 'ui.kept_query.library', '{"slots":{"general":{"q":"","recent":[],"s":"library"}}}'::jsonb) IS NOT NULL
+UNION ALL SELECT 'rwr-search-scope: Ctrl K lists its three scope words and no other box lists any',
+       (SELECT validation->'scopes' = '["document","library","library+mine"]'::jsonb FROM public.settings_keys WHERE key = 'ui.kept_query.ctrl_k')
+       AND (SELECT count(*) = 0 FROM public.settings_keys WHERE type = 'kept_query' AND key <> 'ui.kept_query.ctrl_k' AND validation ? 'scopes')
 UNION ALL SELECT 'setting_problem refuses a slot that is neither general nor a documents/ path',
        public.setting_problem('check', 'ui.kept_query.ctrl_k', '{"slots":{"other":{"q":"","recent":[]}}}'::jsonb) IS NOT NULL;

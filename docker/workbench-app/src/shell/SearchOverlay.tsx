@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ItemPicker, type PickerItem, type PickerScope, type SearchCache } from "../components/picker";
 import { getLockedDocument, stateEpoch, subscribeState } from "../lib/state";
 import { navigate } from "../lib/router";
-import { currentSlot, isKeptLoaded, keptOf, peekCached, rememberCached, useKeptQuery } from "../lib/kept-query";
+import { currentSlot, isKeptLoaded, keptOf, keptScopeOf, peekCached, rememberCached, useKeptQuery } from "../lib/kept-query";
 import { KeptClear, KeptLine } from "../components/kept/KeptBox";
 import { titles } from "../lib/recent";
 import { searchMyDocuments } from "../screens/library/library-data";
@@ -37,10 +37,9 @@ const THOUGHTS_HELP = (
   <><b>What are thoughts?</b> Thoughts are the short notes you’ve saved to your memory (Open Brain) from your assistants: Open WebUI chats, Claude and other connected AI apps. Only yours; never shown to anyone else.</>
 );
 const NO_DOC_ADD = "With no document locked, Add to references is disabled: lock a document first.";
-// the last scope and the last results for a query, held in MEMORY for this person and slot (dropped with the person, never written anywhere):
-// reopening Ctrl K brings back the same scope and shows the same results at once, refreshed in the background
-const SCOPES = ["document", "library", "library+mine"] as const;
-const lastScope = (): PickerScope["kind"] | null => { const k = peekCached<string>("ctrl_k", "scope"); return SCOPES.find((x) => x === k) ?? null; };
+// the last results for a query are held in MEMORY for this person and slot (dropped with the person, never written anywhere): reopening Ctrl K
+// shows the same results at once, refreshed in the background. The last SCOPE is kept on the server with the slot's query (rwr-search-scope,
+// ui.kept_query.ctrl_k, "s"), so it survives a reload and shows in a second browser.
 const resultCache: SearchCache = {
   get: (key) => peekCached<PickerItem[]>("ctrl_k", "r:" + key),
   set: (key, items) => rememberCached("ctrl_k", "r:" + key, items),
@@ -64,10 +63,10 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   const [doc] = useState(() => getLockedDocument());
   const [topics, setTopics] = useState<string[]>([]);
   const [held, setHeld] = useState<Set<string> | null>(null);
-  const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(() => {
-    const was = lastScope();
-    return was === "document" && !doc ? "library" : was ?? (doc ? "document" : "library");
-  });
+  // the scope this slot last used (kept on the server), else today's default; "document" with no document locked is the whole library
+  const scopeOf = (was: PickerScope["kind"] | null): PickerScope["kind"] => (was === "document" && !doc ? "library" : was ?? (doc ? "document" : "library"));
+  const [scopeNow, setScopeNow] = useState<PickerScope["kind"]>(() => scopeOf(keptScopeOf("ctrl_k", currentSlot())));
+  const chose = useRef(false); // the person picked a chip since the overlay opened: the account's answer never takes it back
   // the box keeps its last query and recent ones for me on the server (rwr-r3-memory): the locked document's, else the general one
   const kept = useKeptQuery("ctrl_k");
   const [query, setQuery] = useState(() => keptOf("ctrl_k", currentSlot()).q);
@@ -81,8 +80,12 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
   useEffect(() => {
     if (seeded.current || !kept.ready) return;
     seeded.current = true;
-    if (query === "" && kept.query !== "") { setQuery(kept.query); setRound((n) => n + 1); }
-  }, [kept.ready, kept.query, query]);
+    const sc = chose.current ? null : kept.scope;
+    const seedQuery = query === "" && kept.query !== "";
+    if (sc && scopeOf(sc) !== scopeNow) setScopeNow(scopeOf(sc));
+    if (seedQuery) setQuery(kept.query);
+    if (seedQuery || (sc && scopeOf(sc) !== scopeNow)) setRound((n) => n + 1);
+  }, [kept.ready, kept.query, kept.scope, query]);
 
   useEffect(() => {
     if (!doc) return;
@@ -212,7 +215,7 @@ export function SearchOverlay({ onClose }: { onClose: () => void; subject?: stri
           confirmOff={doc ? undefined : NO_DOC_ADD}
           scope={start}
           scopes={scopes}
-          onScopeChange={(s) => { setScopeNow(s.kind); rememberCached("ctrl_k", "scope", s.kind); }}
+          onScopeChange={(s) => { chose.current = true; setScopeNow(s.kind); kept.setScope(s.kind); }}
           initialQuery={query}
           onQueryChange={(q) => { setQuery(q); kept.setText(q); }}
           alreadyLinked={doc ? held ?? undefined : undefined}

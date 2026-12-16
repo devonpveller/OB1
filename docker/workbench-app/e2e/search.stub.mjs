@@ -48,7 +48,9 @@ function keptProblem(v) {
   for (const id of ids) {
     const x = v.slots[id];
     if (id !== "general" && (!id.startsWith("documents/") || id.length > 200 || BAD.test(id) || id.includes("\\"))) return "slot id";
-    if (!x || typeof x !== "object" || Object.keys(x).some((k) => k !== "q" && k !== "recent") || typeof x.q !== "string" || !Array.isArray(x.recent)) return "slot shape";
+    if (!x || typeof x !== "object" || Object.keys(x).some((k) => k !== "q" && k !== "recent" && k !== "s") || typeof x.q !== "string" || !Array.isArray(x.recent)) return "slot shape";
+    // rwr-search-scope: an optional s, one of the three scope words (kept_query_problem() in init-kept-queries.sql)
+    if ("s" in x && (typeof x.s !== "string" || !["document", "library", "library+mine"].includes(x.s))) return "slot scope";
     if (x.recent.length > 5) return "at most 5 recent";
     for (const t of [x.q, ...x.recent]) if (typeof t !== "string" || t.length > 80 || BAD.test(t) || CRED.test(t)) return "query";
   }

@@ -303,7 +303,7 @@ try {
     Check ($rOrig -ne $rPre) 'slot 808 changes the registry rows (they differ from the chain without 808)'
     $co = @((Dk exec $db psql -U postgres -d openbrain -X -tA -F '|' -v ON_ERROR_STOP=1 -f /tmp/check-kept-queries.sql) -split "`n" | Where-Object { $_ -ne '' })
     Save 'check-kept-queries.log' ($co -join "`n")
-    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 8 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports eight checks, all true'
+    Check ($script:rc -eq 0 -and @($co | Where-Object { $_ -match '\|t$' }).Count -eq 10 -and @($co | Where-Object { $_ -match '\|f$' }).Count -eq 0) '[5b] check-kept-queries.sql (read-only) reports ten checks, all true'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ($script:rc -eq 0) 'init-kept-queries.sql re-run on a migrated database: no error'
     Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) 'forward twice changes nothing (rows and schema identical)'
@@ -320,6 +320,40 @@ try {
     Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPre -and (& $leftRows) -eq '0') 'revert twice: no error, nothing changes, still no row'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
     Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) 'forward after the revert restores the rows and the schema exactly'
+    # rwr-search-scope (V9): the scope word s. Slot 808 was changed IN PLACE, so its own revert (above) is the one past 808; the revert of the scope alone
+    # puts the PREVIOUS 808 back. The previous 808 is contract-test/kept-queries-pre-scope.sql (the file as it was before this item); it is applied over the
+    # migrated database (every statement is CREATE OR REPLACE or an upsert, so the result is exactly the pre-scope catalog) and dumped as the baseline.
+    $null = Dk cp (Join-Path $dockerDir 'revert-kept-queries-scope.sql') "${db}:/tmp/revert-kept-queries-scope.sql"
+    $null = Dk cp (Join-Path $ct 'kept-queries-pre-scope.sql') "${db}:/tmp/kept-queries-pre-scope.sql"
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/kept-queries-pre-scope.sql
+    Check ($script:rc -eq 0) '[scope] the pre-scope slot 808 applied over the migrated database'
+    $dPrev = & $dumpF (Dk exec $db sh -c "$dump")
+    $rPrev = & $rowsOf $db
+    Check ($dPrev -ne $dOrig -and $rPrev -ne $rOrig) '[scope] the scope change is visible in the schema (kept_query_problem) and in the registry rows (the Ctrl K validation)'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
+    Check ((& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) '[scope] the new slot 808 over the pre-scope one: the rows and the schema are exactly the new catalog (forward is idempotent over either)'
+    $ctl = '{"slots":{"general":{"q":"keep this","recent":["keep this","older"],"s":"library+mine"},"documents/a.md":{"q":"","recent":[],"s":"document"},"documents/b.md":{"q":"plain","recent":[]}}}'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.user_settings (owner_sub, key, value) VALUES ('kq-sc-a-$rand', 'ui.kept_query.ctrl_k', '$ctl'), ('kq-sc-b-$rand', 'ui.kept_query.ctrl_k', '{`"slots`":{`"general`":{`"q`":`"no scope`",`"recent`":[]}}}'), ('kq-sc-c-$rand', 'ui.kept_query.library', '{`"slots`":{`"general`":{`"q`":`"lib`",`"recent`":[]}}}')"
+    Check ($script:rc -eq 0) '[scope] two stored Ctrl K values (one carries s on two slots, one does not) and a Library one'
+    $vOf = { param($o, $k) (Dk exec $db psql -U postgres -d openbrain -tAc "select version || ' ' || value::text from public.user_settings where owner_sub = '$o' and key = '$k'").Trim() }
+    $vA0 = & $vOf "kq-sc-a-$rand" 'ui.kept_query.ctrl_k'; $vB0 = & $vOf "kq-sc-b-$rand" 'ui.kept_query.ctrl_k'; $vC0 = & $vOf "kq-sc-c-$rand" 'ui.kept_query.library'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-kept-queries-scope.sql
+    Check ($script:rc -eq 0) '[scope] revert-kept-queries-scope.sql applied'
+    Check ((& $rowsOf $db) -eq $rPrev) '[scope] the settings_keys rows are byte-identical to the pre-scope slot 808'
+    Check ((& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPrev) '[scope] the schema dump is byte-identical to the pre-scope slot 808 (function bodies included)'
+    $vA1 = & $vOf "kq-sc-a-$rand" 'ui.kept_query.ctrl_k'; $vB1 = & $vOf "kq-sc-b-$rand" 'ui.kept_query.ctrl_k'; $vC1 = & $vOf "kq-sc-c-$rand" 'ui.kept_query.library'
+    $wantA = '{"slots": {"general": {"q": "keep this", "recent": ["keep this", "older"]}, "documents/a.md": {"q": "", "recent": []}, "documents/b.md": {"q": "plain", "recent": []}}}'
+    Check ($vA1 -eq "2 $wantA") "[scope] the stored value that carried s is stripped of it (the queries, the recent ones and the slots stay), version + 1: $vA1"
+    Check ($vB1 -eq $vB0 -and $vC1 -eq $vC0) '[scope] a value with no s, and another box, are not touched (same text, same version)'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-kept-queries-scope.sql
+    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rPrev -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dPrev -and (& $vOf "kq-sc-a-$rand" 'ui.kept_query.ctrl_k') -eq $vA1) '[scope] a second revert changes nothing (rows, schema and the stripped value, version unchanged)'
+    $o = Dk exec $db psql -U postgres -d openbrain -tAc "select public.setting_problem('x', 'ui.kept_query.ctrl_k', '{`"slots`":{`"general`":{`"q`":`"`",`"recent`":[],`"s`":`"library`"}}}'::jsonb)"
+    Check ($o.Trim() -ne '') '[scope] after the revert the previous validator refuses s again'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-kept-queries.sql
+    Check ($script:rc -eq 0 -and (& $rowsOf $db) -eq $rOrig -and (& $dumpF (Dk exec $db sh -c "$dump")) -eq $dOrig) '[scope] forward after the scope revert restores the new catalog exactly'
+    $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "DELETE FROM public.user_settings WHERE owner_sub IN ('kq-sc-a-$rand', 'kq-sc-b-$rand', 'kq-sc-c-$rand')"
+    $scopeRev = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries-scope.sql')
+    Check ($scopeRev -match 'STRIPS the scope word' -and $scopeRev -match 'Idempotent' -and $scopeRev -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN|FUNCTION)') '[scope] the revert note says how a stored s is handled (stripped, version + 1) and the file drops no table, trigger, column or function'
     $revTxt = Get-Content -Raw (Join-Path $dockerDir 'revert-kept-queries.sql')
     Check ($revTxt -notmatch '(?i)DROP (TABLE|TRIGGER|COLUMN)' -and $revTxt -notmatch '(?i)DELETE FROM public\.(sources|claims|thoughts|research_notifications)') 'the revert drops no table, trigger or column and deletes nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "808 changes the schema: $($dOrig -ne $dPre); revert restores it: true"

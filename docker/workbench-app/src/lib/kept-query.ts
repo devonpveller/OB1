@@ -9,6 +9,7 @@
 //   * The in-memory copy (queries, versions, cached results, queued writes) is dropped by resetState() - a different person on the page, and
 //     sign-out - through onStateReset: it can never show the previous person's text. A write of a previous epoch never runs.
 //   * x clears the box and KEEPS the recent chips; a chip brings its query (and so its results) back.
+//   * Ctrl K's slot may also carry "s", the scope chip last chosen (rwr-search-scope): kept, queued and person-guarded exactly like the query.
 //   * A query that cannot be kept (credential-shaped, an invisible or control character) is used for the search and not stored; a typed
 //     query longer than 80 characters is stored cut to 80.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -28,15 +29,21 @@ export const MAX_SLOT_LEN = 200;
 export const GENERAL = "general";
 export const COMMIT_MS = 700; // how long a typed query rests before it is kept
 
+// the scope chips of Ctrl K (rwr-search-scope): the one scope a slot may carry, as "s" (the registry's kept_query_problem() holds the same three words)
+export const SCOPE_WORDS = ["document", "library", "library+mine"] as const;
+export type KeptScope = (typeof SCOPE_WORDS)[number];
+const scopeOk = (v: unknown): v is KeptScope => typeof v === "string" && (SCOPE_WORDS as readonly string[]).includes(v);
 export interface KeptSlot {
   q: string;
   recent: string[];
+  s?: KeptScope; // the scope last chosen in this slot's box (Ctrl K only today); absent = the box's own default
 }
 interface BoxData {
   slots: Record<string, KeptSlot>;
   version: number;
   loaded: boolean;
   touched: number; // bumped by every local change: a read never overwrites a touched box
+  edits: number; // bumped by every local change and never reset: a read that began before a change never overwrites it, even once that change is saved
   pending: number; // writes queued or running
   chain: Promise<unknown>;
   used: string[]; // slots in the order this page used them, newest last (what is dropped first when there are more than MAX_SLOTS)
@@ -66,13 +73,13 @@ function normalize(v: unknown): Record<string, KeptSlot> {
   for (const [id, raw] of Object.entries(slots as Record<string, unknown>)) {
     if (Object.keys(out).length >= MAX_SLOTS) break;
     if (!slotOk(id) || !raw || typeof raw !== "object") continue;
-    const o = raw as { q?: unknown; recent?: unknown };
+    const o = raw as { q?: unknown; recent?: unknown; s?: unknown };
     const recent: string[] = [];
     for (const r of Array.isArray(o.recent) ? o.recent : []) {
       const k = typeof r === "string" ? keepable(r) : null;
       if (k && !recent.some((x) => same(x, k)) && recent.length < MAX_RECENT) recent.push(k);
     }
-    out[id] = { q: typeof o.q === "string" ? (o.q === "" ? "" : keepable(o.q) ?? "") : "", recent };
+    out[id] = { q: typeof o.q === "string" ? (o.q === "" ? "" : keepable(o.q) ?? "") : "", recent, ...(scopeOk(o.s) ? { s: o.s } : {}) };
   }
   return out;
 }
@@ -147,7 +154,7 @@ function fresh() {
   if (myEpoch !== stateEpoch()) resetKept();
 }
 
-const empty = (): BoxData => ({ slots: {}, version: 0, loaded: false, touched: 0, pending: 0, chain: Promise.resolve(), used: [] });
+const empty = (): BoxData => ({ slots: {}, version: 0, loaded: false, touched: 0, edits: 0, pending: 0, chain: Promise.resolve(), used: [] });
 const dataOf = (box: KeptBox): BoxData => {
   let d = boxes.get(box);
   if (!d) { d = empty(); boxes.set(box, d); }
@@ -170,6 +177,7 @@ export function loadKept(): Promise<void> {
   }
   if (loading) return loading;
   const my = gen;
+  const edits0 = new Map(KEPT_BOXES.map((b) => [b, dataOf(b).edits] as const)); // what each box had seen of this page's changes when the read began
   const p = (async () => {
     try {
       const data = (await readSettings()) as { settings?: SettingOut[] };
@@ -178,8 +186,8 @@ export function loadKept(): Promise<void> {
       for (const box of KEPT_BOXES) {
         const d = dataOf(box);
         const s = list.find((x) => x.key === keptKey(box));
-        d.version = typeof s?.version === "number" ? s.version : 0;
-        if (d.touched === 0) d.slots = normalize(s?.value);
+        if (d.edits === edits0.get(box)) d.version = typeof s?.version === "number" ? s.version : 0; // a change made since the read began knows a newer version than this answer
+        if (d.touched === 0 && d.edits === edits0.get(box)) d.slots = normalize(s?.value);
         d.loaded = true;
       }
     } catch {
@@ -205,7 +213,7 @@ function wire(d: BoxData, keep: string): { slots: Record<string, KeptSlot> } {
   for (const id of order.slice(0, MAX_SLOTS)) {
     const s = d.slots[id];
     const recent = s.recent.map(keepable).filter((x): x is string => x !== null).slice(0, MAX_RECENT);
-    slots[id] = { q: s.q === "" ? "" : keepable(s.q) ?? "", recent };
+    slots[id] = { q: s.q === "" ? "" : keepable(s.q) ?? "", recent, ...(scopeOk(s.s) ? { s: s.s } : {}) };
   }
   return { slots };
 }
@@ -215,17 +223,20 @@ function wire(d: BoxData, keep: string): { slots: Record<string, KeptSlot> } {
 function push(box: KeptBox, slot: string): Promise<boolean> {
   if (actAs) return Promise.resolve(false); // never written under act-as
   const my = gen;
+  // the person this write is for: the page's generation, its state epoch AND the subject it was read for, all re-checked before EACH write
+  const myStateEpoch = stateEpoch(), mySubject = knownSubject;
+  const still = () => my === gen && myStateEpoch === stateEpoch() && (mySubject === null || mySubject === knownSubject); // a subject first learned meanwhile is the same page, not another person
   const d = dataOf(box);
   d.pending++;
   const run = async (): Promise<boolean> => {
     let saved = false;
     try {
-      if (my !== gen) return false;
+      if (!still()) return false;
       const url = `/workbench/settings/${encodeURIComponent(keptKey(box))}`;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const { data } = await api<{ version?: number }>("PUT", url, { value: wire(d, slot), version: d.version });
-          if (my !== gen) return false;
+          if (!still()) return false;
           d.version = typeof data.version === "number" ? data.version : d.version + 1;
           saved = true;
           return true;
@@ -233,7 +244,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
           if (!(e instanceof ApiError) || e.status !== 409 || attempt > 0) throw e;
           forgetSettingsRead();
           const list = ((await readSettings()) as { settings?: SettingOut[] }).settings ?? [];
-          if (my !== gen) return false;
+          if (!still()) return false;
           const s = list.find((x) => x.key === keptKey(box));
           const theirs = normalize(s?.value);
           const mine = d.slots[slot];
@@ -248,7 +259,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
     } finally {
       d.pending--;
       // everything this page changed is on the account: the next read of the account is trusted again (another browser's change shows)
-      if (saved && d.pending === 0 && my === gen) d.touched = 0;
+      if (saved && d.pending === 0 && still()) d.touched = 0;
     }
   };
   const next = d.chain.then(run, run);
@@ -259,6 +270,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
 function touch(box: KeptBox, slot: string) {
   const d = dataOf(box);
   d.touched++;
+  d.edits++;
   d.used = [...d.used.filter((x) => x !== slot), slot];
   return d;
 }
@@ -274,7 +286,7 @@ export function keepQuery(box: KeptBox, slot: string, text: string): Promise<boo
   if (was && was.q === k && was.recent[0] !== undefined && same(was.recent[0], k)) { touch(box, slot); return Promise.resolve(true); } // already kept: nothing to write
   const d = touch(box, slot);
   const cur = d.slots[slot] ?? { q: "", recent: [] };
-  d.slots[slot] = { q: k, recent: [k, ...cur.recent.filter((r) => !same(r, k))].slice(0, MAX_RECENT) };
+  d.slots[slot] = { ...cur, q: k, recent: [k, ...cur.recent.filter((r) => !same(r, k))].slice(0, MAX_RECENT) };
   // more than MAX_SLOTS: the ones used least recently here go (wire() decides again at write time)
   emit();
   return push(box, slot);
@@ -286,10 +298,27 @@ export function clearQuery(box: KeptBox, slot: string): Promise<boolean> {
   const d = touch(box, slot);
   const cur = d.slots[slot];
   if (!cur || cur.q === "") { emit(); return Promise.resolve(true); }
-  d.slots[slot] = { q: "", recent: cur.recent };
+  d.slots[slot] = { ...cur, q: "", recent: cur.recent };
   emit();
   return push(box, slot);
 }
+// Keep the scope last chosen in the slot's box (Ctrl K): one more field on the slot the query is kept in, through the same queued, versioned,
+// person-guarded write. The query and the recent chips of the slot stay as they are. false = not a scope word, or not kept (act-as).
+export function keepScope(box: KeptBox, slot: string, scope: KeptScope): Promise<boolean> {
+  fresh();
+  if (!slotOk(slot) || !scopeOk(scope)) return Promise.resolve(false);
+  if (boxes.get(box)?.slots[slot]?.s === scope) { touch(box, slot); return Promise.resolve(true); } // already kept: nothing to write
+  const d = touch(box, slot);
+  const cur = d.slots[slot] ?? { q: "", recent: [] };
+  d.slots[slot] = { ...cur, s: scope };
+  emit();
+  return push(box, slot);
+}
+// the scope kept for the slot, or null (never chosen here, or a value from before scopes were kept)
+export const keptScopeOf = (box: KeptBox, slot: string): KeptScope | null => {
+  fresh();
+  return boxes.get(box)?.slots[slot]?.s ?? null;
+};
 export const keptOf = (box: KeptBox, slot: string): KeptSlot => {
   fresh();
   return boxes.get(box)?.slots[slot] ?? { q: "", recent: [] };
@@ -313,6 +342,8 @@ export interface Kept<T> {
   clear: () => void; // the x: empty the box, keep the chips
   pickRecent: (q: string) => void; // a chip
   recent: string[];
+  scope: KeptScope | null; // the scope kept for this slot (Ctrl K), or null: the box's own default
+  setScope: (s: KeptScope) => void; // keep the scope just chosen, for the slot and person it was chosen in
   query: string; // the query being searched (the kept one)
   cleared: boolean; // the box is empty (the cleared state: the chips are offered)
   results: T | undefined;
@@ -361,6 +392,11 @@ export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {})
     const l = latest.current;
     commit({ box: l.box, slot: l.slot, epoch: l.epoch }, l.text);
   }, [commit]);
+  const setScope = useCallback((sc: KeptScope) => {
+    const l = latest.current;
+    if (l.epoch !== gen) return;
+    void keepScope(l.box, l.slot, sc);
+  }, []);
   const clear = useCallback(() => {
     stop();
     const l = latest.current;
@@ -414,7 +450,7 @@ export function useKeptQuery<T = never>(box: KeptBox, opts: KeptOptions<T> = {})
   const busy = state.key === rkey ? state.busy : !!opts.fetcher && query.trim() !== "";
 
   return {
-    slot, ready, text, setText, submit, clear, pickRecent, recent: kept.recent, query,
+    slot, ready, text, setText, submit, clear, pickRecent, recent: kept.recent, scope: kept.s ?? null, setScope, query,
     cleared: text === "" && kept.q === "",
     results: query.trim() === "" ? undefined : shown,
     stale: busy && shown !== undefined,

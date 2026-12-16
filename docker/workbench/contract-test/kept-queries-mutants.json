@@ -2,7 +2,7 @@
   "_howto": [
     "rwr-r3-memory (slot 808): the named mutants for the tester. Each is ONE edit: in `file` replace the text `find` (it occurs once) with `replace`, rebuild what the layer names, run `kills`, and the case named there must FAIL; undo the edit and it must pass. 'db' = run-kept-queries-tests.ps1 (needs a plane lease; the workbench image is rebuilt from the edited tree, or mount the edited file over the lab workbench); 'app' = `npx vitest run <file>` in OB1/docker/workbench-app.",
     "The three the anchor's brief asked for by name: the owner filters (M1-M3), the clear-on-switch (M4-M6), the size cap (M7-M9). M10-M13 are the other places this item's own logic can be wrong.",
-    "Fix round 1 adds MA1-MA6 (act-as, Case 11), MT1 and MT2 (the tester's guards), MC1 (the in-session list cache). 'deno' = settings_test.ts over the routes (act-as cannot be signed in to in the labs, which log in by header): run it in the test-stage image with the mutated routes.ts mounted."
+    "rwr-search-scope (V9) adds MS1-MS6 (the scope word s: the registry, the guarded write, the wire, the overlay). Fix round 1 adds MA1-MA6 (act-as, Case 11), MT1 and MT2 (the tester's guards), MC1 (the in-session list cache). 'deno' = settings_test.ts over the routes (act-as cannot be signed in to in the labs, which log in by header): run it in the test-stage image with the mutated routes.ts mounted."
   ],
   "mutants": [
     {
@@ -57,7 +57,7 @@
       "id": "M6-queued-write-after-switch",
       "layer": "app",
       "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
-      "find": "      if (my !== gen) return false;\n      const url =",
+      "find": "      if (!still()) return false;\n      const url =",
       "replace": "      const url =",
       "kills": "kept-query.test.tsx 'a change of signed-in person WITHOUT a reload' (a write of the previous person goes out as the new one)"
     },
@@ -89,7 +89,7 @@
       "id": "M10-x-drops-chips",
       "layer": "app",
       "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
-      "find": "  d.slots[slot] = { q: \"\", recent: cur.recent };",
+      "find": "  d.slots[slot] = { ...cur, q: \"\", recent: cur.recent };",
       "replace": "  d.slots[slot] = { q: \"\", recent: [] };",
       "kills": "kept-query.test.tsx 'the x clears the box and keeps the recent chips'; kept-boxes.test.tsx every screen's x case"
     },
@@ -105,7 +105,7 @@
       "id": "M12-results-stored",
       "layer": "app",
       "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
-      "find": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent };",
+      "find": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent, ...(scopeOk(s.s) ? { s: s.s } : {}) };",
       "replace": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent, results: [...resultCache.keys()] } as unknown as KeptSlot;",
       "kills": "the server refuses the extra field (400, K4 'an extra field in a slot') so nothing is kept; kept-query.test.tsx 'results ... never stored' sees the wire body"
     },
@@ -196,6 +196,54 @@
       "find": "rememberCached(\"documents\", \"list\", data); ",
       "replace": "",
       "kills": "kept-boxes.test.tsx 'Documents: the second open shows the last list before the read answers'"
+    },
+    {
+      "id": "MS1-sql-any-key-in-slot",
+      "layer": "db",
+      "file": "OB1/docker/init-kept-queries.sql",
+      "find": "WHERE k NOT IN ('q', 'recent') AND NOT (k = 's' AND v ? 'scopes')",
+      "replace": "WHERE false",
+      "kills": "rwr-search-scope: kept_queries_integration_test.ts K9 'an extra key beside q, recent and s' (and K4's extra-field cases): the registry accepts any key in a slot. Run the lab with -InitOverride <the mutated init-kept-queries.sql>"
+    },
+    {
+      "id": "MS2-sql-any-scope-word",
+      "layer": "db",
+      "file": "OB1/docker/init-kept-queries.sql",
+      "find": " OR NOT ((v->'scopes') ? (s.value->>'s'))",
+      "replace": "",
+      "kills": "rwr-search-scope: K9 'an unknown scope word' (and a stored 'everything' reads back): the registry accepts any word. -InitOverride"
+    },
+    {
+      "id": "MS3-sql-scopes-on-every-box",
+      "layer": "db",
+      "file": "OB1/docker/init-kept-queries.sql",
+      "find": "Typed text, yours only; results are never kept.',\n        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{\"max_slots\":4,\"max_recent\":5,\"max_len\":80,\"max_slot_len\":200}', true, 'settings', 'only_you'),\n    ('ui.kept_query.documents'",
+      "replace": "Typed text, yours only; results are never kept.',\n        NULL, NULL, 'openbrain-workbench-app, when the box opens and when you search', '{\"max_slots\":4,\"max_recent\":5,\"max_len\":80,\"max_slot_len\":200,\"scopes\":[\"document\",\"library\",\"library+mine\"]}', true, 'settings', 'only_you'),\n    ('ui.kept_query.documents'",
+      "kills": "rwr-search-scope: K9 'the other six boxes refuse s' (the row of Library lists the scope words, so its slots accept s). The other edit one could try, dropping the 'v ? scopes' test from the key check, is EQUIVALENT: the scope-word test right after it refuses an s where the row lists no scopes (defence in depth). -InitOverride"
+    },
+    {
+      "id": "MS4-app-scope-write-unguarded",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "      if (!still()) return false;\n      const url =",
+      "replace": "      const url =",
+      "kills": "search-scope.test.tsx 'the write is guarded by the person' (three cases: resetState, the subject moving WITHOUT resetState, the person changing between a refused write and its retry)"
+    },
+    {
+      "id": "MS5-app-scope-not-on-the-wire",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/lib/kept-query.ts",
+      "find": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent, ...(scopeOk(s.s) ? { s: s.s } : {}) };",
+      "replace": "    slots[id] = { q: s.q === \"\" ? \"\" : keepable(s.q) ?? \"\", recent };",
+      "kills": "search-scope.test.tsx 'whole library chosen, query typed, page reloaded' and 'a second browser'; search-fid.test.tsx 'what the server keeps for Ctrl K'"
+    },
+    {
+      "id": "MS6-app-scope-memory-only",
+      "layer": "app",
+      "file": "OB1/docker/workbench-app/src/shell/SearchOverlay.tsx",
+      "find": "chose.current = true; setScopeNow(s.kind); kept.setScope(s.kind);",
+      "replace": "chose.current = true; setScopeNow(s.kind);",
+      "kills": "search-scope.test.tsx: every reload case (the scope is never written)"
     }
   ]
 }
