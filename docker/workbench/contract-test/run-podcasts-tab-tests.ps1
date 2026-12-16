@@ -53,19 +53,12 @@ function Refuse([string[]]$a) {
   if ($a.Count -ge 2 -and $a[0] -eq 'network' -and $a[1] -eq 'create' -and (($a -notcontains '--internal') -or $all -notmatch [regex]::Escape("--subnet $($subnets.run)"))) { return 'a network that is not internal on the pinned subnet' }
   return ''
 }
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
+if ($SimulateEngine500) { $script:LabSimulateEngine500 = 5 }
 function Dk { $a = [string[]]$args; $why = Refuse $a; if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:fail++; $script:rc = 2; return "REFUSED" }
-  # The Docker engine sometimes answers an exec with "request returned 500 Internal Server Error" under load (seen with three labs at once):
-  # the API call failed before anything ran, and docker.exe's own error text lands in the output. Retry it, a few times, and say so.
-  for ($try = 1; $try -le 4; $try++) {
-    if ($SimulateEngine500 -and $a[0] -eq 'exec' -and ($a -join ' ') -match 'pg_dump' -and ++$script:dumpCalls -eq 5) {
-      $script:rc = 1; $o = 'docker.exe : request returned 500 Internal Server Error for API route and version http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.55/containers/x/exec, check if the server supports the requested API version'
-    } else {
-      $o = & docker @a 2>&1 | Out-String; $script:rc = $LASTEXITCODE
-    }
-    if ($script:rc -ne 0 -and $o -match 'request returned 500 Internal Server Error' -and $try -lt 4) { Write-Host "  (engine 500 on docker $($a[0]); retry $try)"; Start-Sleep -Seconds 3; continue }
-    break
-  }
-  return ($o -replace "`r", '').TrimEnd()
+  # The Docker engine sometimes answers an exec with "request returned 500 Internal Server Error" under load: lab-docker.ps1 retries
+  # engine errors only (and says so); -SimulateEngine500 makes the 5th pg_dump exec answer that 500 once.
+  return (Invoke-LabDockerProc 900 $a)
 }
 $shim = @(@('run', '-p', '1:1', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', 'n'), @('run', 'x:local'), @('compose', 'up'))
 Check (@($shim | Where-Object { Refuse $_ }).Count -eq $shim.Count) 'the lab shim refuses every forbidden shape'
@@ -82,27 +75,6 @@ function Start-Db([string]$name, [string]$dir, [string[]]$alias) {
 }
 # Same-or-explain: a dump comparison that, when the two differ, KEEPS both dumps under -Evidence and prints a unified-style diff of the first differing lines
 $null = New-Item -ItemType Directory -Force $Evidence
-# A schema dump taken through docker exec: it is a dump only if the command succeeded AND pg_dump's own last line is there. Anything else (an engine
-# error, a cut stream) is NOT a schema and must never be compared as one: it is a failure of the lab, said as such.
-function Get-Dump([string]$c, [string]$cmd) {
-  for ($i = 1; $i -le 3; $i++) {
-    $o = Dk exec $c sh -c $cmd
-    if ($script:rc -eq 0 -and $o -match 'PostgreSQL database dump complete') { return $o }
-    Write-Host "  (dump of $c unusable, rc=$($script:rc), $($o.Length) chars; retry $i)"; Start-Sleep -Seconds 3
-  }
-  return $null
-}
-function Same-Dump([string]$label, [string]$a, [string]$b, [string]$msg) {
-  if ($null -eq $a -or $null -eq $b) { Fail "$msg (a schema dump could not be taken: the lab, not the schema)"; return }
-  if ($a -eq $b) { Pass $msg; return }
-  Fail $msg
-  $fa = Join-Path $Evidence "dump-$label-expected.sql"; $fb = Join-Path $Evidence "dump-$label-actual.sql"
-  [System.IO.File]::WriteAllText($fa, $a); [System.IO.File]::WriteAllText($fb, $b)
-  Write-Host "    dumps kept: $fa ($($a.Length) chars), $fb ($($b.Length) chars)"
-  $la = $a -split "`n"; $lb = $b -split "`n"
-  $d = @(Compare-Object $la $lb | Select-Object -First 20)
-  foreach ($x in $d) { Write-Host ("    {0} {1}" -f $(if ($x.SideIndicator -eq '<=') { '-' } else { '+' }), $x.InputObject) }
-}
 try {
   Write-Host "== rwr-pod-listen DB lab  owner=$Id  net=$net  evidence=$Evidence"
   $compose = Get-Content -Raw (Join-Path $dockerDir 'docker-compose.yml')

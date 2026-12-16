@@ -118,23 +118,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
@@ -281,22 +270,22 @@ try {
     $full = $base500 + $rows680
     $reg = { (Dk exec $db psql -U postgres -d openbrain -tAc $regSql).Trim() }
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
-    $d1 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d1 = & $dumpF (Get-Dump $db $dump)
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-flags.sql
     Check ($script:rc -eq 0) 'init-flags.sql re-run on a migrated database: no error'
-    $d1b = & $dumpF (Dk exec $db sh -c "$dump")
+    $d1b = & $dumpF (Get-Dump $db $dump)
     Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
     Check ((& $reg) -eq "$full") "$full flag registry entries after the forward (500 seeds $base500, 680 adds $rows680)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-flags.sql
     Check ($script:rc -eq 0) 'revert-flags.sql applied'
     $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.user_flags') is null").Trim()
     Check (($gone -eq 't') -and ((& $reg) -eq '0')) 'the revert removes user_flags and every flag registry entry'
-    $d0 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d0 = & $dumpF (Get-Dump $db $dump)
     Check ($d0 -notmatch 'user_flags' -and $d0 -ne $d1) 'the reverted schema has no flags object'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-flags.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-flags.sql
-    $d2 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d2 = & $dumpF (Get-Dump $db $dump)
     if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
     if ($d1 -ne $d1b) { Save 'schema-diff-twice.log' ((Compare-Object ($d1 -split "`n") ($d1b -split "`n") | Out-String)) }
     Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical to the first)'
@@ -313,7 +302,7 @@ try {
     & $psqlF /tmp/init-680.sql
     Check (($script:rc -eq 0) -and ((& $reg) -eq "$full")) "680 twice: no error, still $full entries"
     Check ((& $chk) -match 'check: OK') 'slot 680 check passes with the six reasons'
-    $dumpFull = & $dumpF (Dk exec $db sh -c "$dump")
+    $dumpFull = & $dumpF (Get-Dump $db $dump)
     $plant = "insert into public.user_flags (owner_sub, actor_sub, item_kind, item_id, reason, from_kind, from_ref) select 'lab-owner', 'lab-owner', (select key from public.contract_registry_entries where registry = 'flag_item_kinds' limit 1), gen_random_uuid(), 'broken_link', (select key from public.contract_registry_entries where registry = 'flag_from_kinds' limit 1), 'lab-guard'"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c $plant
     Check ($script:rc -eq 0) 'planted a flag with reason broken_link'
@@ -329,7 +318,7 @@ try {
     & $psqlF /tmp/revert-680.sql
     Check ($script:rc -eq 0) 'revert 680 twice: no error'
     & $psqlF /tmp/init-680.sql
-    Check ((($dumpFull) -eq (& $dumpF (Dk exec $db sh -c "$dump"))) -and ((& $reg) -eq "$full")) '680 forward after its revert restores the schema and the entries'
+    Check ((($dumpFull) -eq (& $dumpF (Get-Dump $db $dump))) -and ((& $reg) -eq "$full")) '680 forward after its revert restores the schema and the entries'
     $revObjs = (Get-Content -Raw (Join-Path $dockerDir 'revert-flags.sql'))
     Check (($revObjs -notmatch '(?i)DROP (TABLE|FUNCTION|TRIGGER)[^;]*(sources|claims|reference)') ) 'the revert drops nothing of the shared knowledge'
     Save 'schema-roundtrip.log' "forward-twice identical: $($d1 -eq $d1b); revert-removes: $($d0 -notmatch 'user_flags'); forward-after-revert identical: $($d2 -eq $d1)"

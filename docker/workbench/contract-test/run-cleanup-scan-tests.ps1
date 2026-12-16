@@ -123,23 +123,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker 6000 ([string[]]$args) }
@@ -413,7 +402,7 @@ try {
     $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
     $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
     foreach ($f in @('init', 'revert', 'check')) { $null = Dk cp (Join-Path $dockerDir "$f-cleanup-suggestions.sql") "${db0}:/tmp/$f.sql" }
-    $pre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $pre = & $dumpF (Get-Dump $db0 $dump)
     Check ($pre -notmatch 'cleanup_suggestions') 'the pre-802 schema has no suggestions table'
     $regPre = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select (select count(*) from public.contract_registries) || '/' || (select count(*) from public.contract_registry_entries)" | Out-String).Trim()
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -c "INSERT INTO public.cleanup_dismissals (owner_sub, kind, ref) VALUES ('keep-me', 'suggestion', 'dup:keep')"
@@ -421,17 +410,17 @@ try {
     for ($cycle = 1; $cycle -le 2; $cycle++) {
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: init-cleanup-suggestions.sql forward: no error"
-      $dF = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $dF = & $dumpF (Get-Dump $db0 $dump)
       if ($cycle -eq 1) { $d1 = $dF } else { Check ($dF -eq $d1) "cycle ${cycle}: the forward schema equals cycle 1's (dump with grants identical)" }
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init.sql
-      Check ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
+      Check ((& $dumpF (Get-Dump $db0 $dump)) -eq $dF) "cycle ${cycle}: forward twice changes nothing"
       $c0 = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($c0 -match 'cleanup suggestions check: PASS') "cycle ${cycle}: check-cleanup-suggestions.sql PASS after the forward"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.cleanup_suggestions (owner_sub, kind, key, subjects, preview) VALUES ('rehearsal', 'orphan_source', 'orphan:x', '[]', '{}'), ('rehearsal', 'dead_link', 'dead:x', '[]', '{}')"
       Check ($script:rc -eq 0) "cycle ${cycle}: two suggestions planted"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
       Check ($script:rc -eq 0) "cycle ${cycle}: revert-cleanup-suggestions.sql applied (with suggestions present)"
-      $r1 = & $dumpF (Dk exec $db0 sh -c "$dump")
+      $r1 = & $dumpF (Get-Dump $db0 $dump)
       if ($r1 -ne $pre) { Save "revert-diff-$cycle.log" ((Compare-Object ($pre -split "`n") ($r1 -split "`n") | Out-String)) }
       Check ($r1 -eq $pre) "cycle ${cycle}: the revert restores the pre-802 schema byte for byte (dump with grants identical)"
       $regNow = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select (select count(*) from public.contract_registries) || '/' || (select count(*) from public.contract_registry_entries)" | Out-String).Trim()
@@ -439,7 +428,7 @@ try {
       $left = (Dk exec $db0 psql -U postgres -d openbrain -tAc "select count(*) from public.cleanup_dismissals where owner_sub = 'keep-me'" | Out-String).Trim()
       Check ($left -eq '1') "cycle ${cycle}: the neighbouring dismissals are untouched ($left)"
       $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert.sql
-      Check (($script:rc -eq 0) -and ((& $dumpF (Dk exec $db0 sh -c "$dump")) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-802 schema byte for byte"
+      Check (($script:rc -eq 0) -and ((& $dumpF (Get-Dump $db0 $dump)) -eq $pre)) "cycle ${cycle}: revert twice: no error, the pre-802 schema byte for byte"
       $cR = (Dk exec $db0 psql -U postgres -d openbrain -X -A -t -f /tmp/check.sql | Out-String).Trim()
       Check ($cR -match 'cleanup suggestions check: FAIL') "cycle ${cycle}: after the revert the check says FAIL (the table is gone)"
     }

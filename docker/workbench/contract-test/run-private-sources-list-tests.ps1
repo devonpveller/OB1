@@ -70,18 +70,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) { $script:rc = 124; return "TIMEOUT after ${TimeoutSec}s" }
-  $p.WaitForExit(); $script:rc = $p.ExitCode
-  return (($o.Result + $e.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function Run-Detached([string]$name, [string[]]$extra) {
@@ -285,14 +279,14 @@ try {
   $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $null = Dk cp (Join-Path $dockerDir 'init-private-sources-list.sql') "${db}:/tmp/init-psl.sql"
   $null = Dk cp (Join-Path $dockerDir 'revert-private-sources-list.sql') "${db}:/tmp/revert-psl.sql"
-  $d1 = & $dumpF (Dk exec $db sh -c "$dump")
+  $d1 = & $dumpF (Get-Dump $db $dump)
   $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-psl.sql
   Check ($script:rc -eq 0) 'init-private-sources-list.sql re-run on a migrated database: no error'
-  $d1b = & $dumpF (Dk exec $db sh -c "$dump")
+  $d1b = & $dumpF (Get-Dump $db $dump)
   Check ($d1 -eq $d1b) 'forward twice changes nothing (schema dump identical)'
   $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-psl.sql
   Check ($script:rc -eq 0) 'revert-private-sources-list.sql applied'
-  $d0 = & $dumpF (Dk exec $db sh -c "$dump")
+  $d0 = & $dumpF (Get-Dump $db $dump)
   $gone = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regprocedure('public.private_sources_list_of(text,text,timestamptz,uuid,integer)') is null").Trim()
   $lost = @(Compare-Object ($d0 -split "`n") ($d1 -split "`n") | Where-Object { $_.SideIndicator -eq '<=' })
   $added = @(Compare-Object ($d0 -split "`n") ($d1 -split "`n") | Where-Object { $_.SideIndicator -eq '=>' } | ForEach-Object { $_.InputObject })
@@ -301,7 +295,7 @@ try {
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-psl.sql
   Check ($script:rc -eq 0) 'revert twice: no error'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-psl.sql
-  $d2 = & $dumpF (Dk exec $db sh -c "$dump")
+  $d2 = & $dumpF (Get-Dump $db $dump)
   if ($d2 -ne $d1) { Save 'schema-diff.log' ((Compare-Object ($d1 -split "`n") ($d2 -split "`n") | Out-String)) }
   Check ($d2 -eq $d1) 'forward after the revert restores the schema exactly (dump identical)'
   $chk = Dk exec $db psql -U postgres -d openbrain -X -A -t -f /tmp/check-psl.sql

@@ -112,23 +112,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
@@ -287,28 +276,28 @@ try {
     $norm = "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE TRIGGER USER; ALTER TABLE public.sources ENABLE TRIGGER USER; END IF; END `$`$"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -c $norm
     $null = Dk exec $db0 psql -U postgres -d openbrain -X -q -c $norm
-    $dPre = & $dumpF (Dk exec $db0 sh -c "$dump")
+    $dPre = & $dumpF (Get-Dump $db0 $dump)
     Check ($dPre.Length -gt 1000 -and $dPre -notmatch 'document_gaps') 'the chain built without 650: its schema has no gaps object'
     $null = Dk cp (Join-Path $dockerDir 'init-document-gaps.sql') "${db}:/tmp/init-document-gaps.sql"
     $null = Dk cp (Join-Path $dockerDir 'revert-document-gaps.sql') "${db}:/tmp/revert-document-gaps.sql"
-    $dOrig = & $dumpF (Dk exec $db sh -c "$dump")
+    $dOrig = & $dumpF (Get-Dump $db $dump)
     Check ($dOrig -match 'document_gaps' -and $dOrig -ne $dPre) 'the migrated chain has the gaps objects (its schema differs from the pre-650 one)'
     $regOrig = & $reg
     Check ($regOrig -eq '9') "nine gap registry entries after the chain ($regOrig)"
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-document-gaps.sql
     Check ($script:rc -eq 0) 'init-document-gaps.sql re-run on a migrated database: no error'
-    $d1b = & $dumpF (Dk exec $db sh -c "$dump")
+    $d1b = & $dumpF (Get-Dump $db $dump)
     Check ($dOrig -eq $d1b) 'forward twice changes nothing (schema dump identical)'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-document-gaps.sql
     Check ($script:rc -eq 0) 'revert-document-gaps.sql applied'
-    $d0 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d0 = & $dumpF (Get-Dump $db $dump)
     if ($d0 -ne $dPre) { Save 'schema-diff-revert.log' ((Compare-Object ($dPre -split "`n") ($d0 -split "`n") | Out-String)) }
     Check ($d0 -eq $dPre) 'forward then revert: the schema dump is byte-identical to the chain built without 650'
     Check ((& $reg) -eq '0') 'the revert removes every gap registry entry'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/revert-document-gaps.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
     $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-document-gaps.sql
-    $d2 = & $dumpF (Dk exec $db sh -c "$dump")
+    $d2 = & $dumpF (Get-Dump $db $dump)
     if ($d2 -ne $dOrig) { Save 'schema-diff.log' ((Compare-Object ($dOrig -split "`n") ($d2 -split "`n") | Out-String)) }
     Check ($d2 -eq $dOrig) 'forward after the revert restores the schema exactly (dump identical to the original)'
     Check ((& $reg) -eq '9') 'and the nine registry entries'

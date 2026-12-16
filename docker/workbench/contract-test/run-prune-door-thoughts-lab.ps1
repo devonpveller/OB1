@@ -56,6 +56,7 @@ function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 function Save([string]$name, [string]$text) { [System.IO.File]::WriteAllText((Join-Path $Evidence $name), $text, (New-Object System.Text.UTF8Encoding $false)) }
 
 # the lab docker shim: this run's network only, internal, pinned subnet, no published port, no :local, no build, no compose
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Dk {
   $a = [string[]]$args
   $all = ($a -join ' ')
@@ -67,9 +68,7 @@ function Dk {
   elseif ($all -match ':local(\s|$)') { $why = 'a :local image' }
   elseif ($a.Count -ge 2 -and $a[0] -eq 'network' -and $a[1] -eq 'create' -and (($a -notcontains '--internal') -or $all -notmatch [regex]::Escape("--subnet $($subnets.run)"))) { $why = 'a network that is not --internal on the pinned subnet' }
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $all"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $o = & docker @a 2>&1 | Out-String
-  $script:rc = $LASTEXITCODE
-  return ($o -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc 0 $a)
 }
 function PsqlText([string]$sql, [switch]$Tolerate) {
   $f = Join-Path $work ("q-" + [guid]::NewGuid().ToString('n') + '.sql')

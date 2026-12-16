@@ -120,23 +120,12 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-lab-engine-retry: the process call and the engine retry are shared (lab-docker.ps1)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'docker'
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-  $p = [System.Diagnostics.Process]::Start($psi)
-  $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill() } catch { }
-    $script:rc = 124
-    return "TIMEOUT after ${TimeoutSec}s: docker $($a[0..([Math]::Min(3, $a.Count - 1))] -join ' ')"
-  }
-  $p.WaitForExit()
-  $script:rc = $p.ExitCode
-  return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
+  return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]$args) }
 function DkLong { Lab-Docker 9000 ([string[]]$args) }
@@ -245,13 +234,13 @@ try {
   $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $none = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.document_pending_refs') is null").Trim()
   Check ($none -eq 't') 'the staged chain (no slot 630) has no document_pending_refs: the baseline is pre-630'
-  $dPre = & $dumpF (Dk exec $db sh -c "$dumpCmd")
+  $dPre = & $dumpF (Get-Dump $db $dumpCmd)
   $null = Dk cp (Join-Path $dockerDir 'init-document-toplace.sql') "${db}:/tmp/init-document-toplace.sql"
   $null = Dk cp (Join-Path $dockerDir 'revert-document-toplace.sql') "${db}:/tmp/revert-document-toplace.sql"
   $null = Dk cp (Join-Path $dockerDir 'check-document-toplace.sql') "${db}:/tmp/check-document-toplace.sql"
   $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/init-document-toplace.sql
   Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'slot 630 applied by psql -f (no error)'
-  $dFwd = & $dumpF (Dk exec $db sh -c "$dumpCmd")
+  $dFwd = & $dumpF (Get-Dump $db $dumpCmd)
   $tables = (Dk exec $db psql -U postgres -d openbrain -tAc "select string_agg(c.relname || ':' || c.relrowsecurity::text, ',') from pg_class c where c.relname = 'document_pending_refs'").Trim()
   Check ($tables -eq 'document_pending_refs:true') "slot 630: the queue exists with row-level security on ($tables)"
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"
@@ -323,19 +312,19 @@ try {
     $psql = { param($f) Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f $f }
     $null = & $psql /tmp/init-document-toplace.sql
     Check ($script:rc -eq 0) 'init-document-toplace.sql re-run on a migrated database (rows present): no error'
-    $dFwd2 = & $dumpF (Dk exec $db sh -c "$dumpCmd")
+    $dFwd2 = & $dumpF (Get-Dump $db $dumpCmd)
     Check ($dFwd -ceq $dFwd2) 'forward twice changes nothing (schema dump identical)'
     $rowsBefore = (Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from public.document_pending_refs").Trim()
     $null = & $psql /tmp/revert-document-toplace.sql
     Check ($script:rc -eq 0) 'revert-document-toplace.sql applied'
-    $dRev = & $dumpF (Dk exec $db sh -c "$dumpCmd")
+    $dRev = & $dumpF (Get-Dump $db $dumpCmd)
     if ($dRev -cne $dPre) { Save 'schema-diff-revert.log' ((Compare-Object ($dPre -split "`n") ($dRev -split "`n") | Out-String)) }
     Check ($dRev -ceq $dPre) "the reverted schema is BYTE-IDENTICAL to the pre-630 baseline (forward then revert; $($dPre.Length) chars; $rowsBefore queue rows were discarded)"
     Check (($dFwd -cne $dPre) -and ($dFwd -match 'document_pending_refs')) 'and the forward really changed it (the baseline differs from the migrated schema)'
     $null = & $psql /tmp/revert-document-toplace.sql
     Check ($script:rc -eq 0) 'revert twice: no error'
     $null = & $psql /tmp/init-document-toplace.sql
-    $dFwd3 = & $dumpF (Dk exec $db sh -c "$dumpCmd")
+    $dFwd3 = & $dumpF (Get-Dump $db $dumpCmd)
     if ($dFwd3 -cne $dFwd) { Save 'schema-diff-forward-again.log' ((Compare-Object ($dFwd -split "`n") ($dFwd3 -split "`n") | Out-String)) }
     Check ($dFwd3 -ceq $dFwd) 'forward after the revert restores the schema exactly (dump identical to the first forward)'
     Save 'schema-roundtrip.log' "baseline chars: $($dPre.Length); forward chars: $($dFwd.Length); forward-twice identical: $($dFwd -ceq $dFwd2); revert == baseline: $($dRev -ceq $dPre); forward-after-revert identical: $($dFwd3 -ceq $dFwd)"
@@ -351,7 +340,7 @@ try {
       $l2 = Dk logs $db2
       Check (($l2 -match 'PostgreSQL init process complete') -and (@(($l2 -split "`n") | Where-Object { $_ -match 'ERROR:' }).Count -eq 0)) 'a second database ran the FULL chain (630 at its slot) with no ERROR'
       Check ($l2 -match 'document to-place queue: document_pending_refs is in place') 'initdb ran 630 (its notice is in the log)'
-      $dChain = & $dumpF (Dk exec $db2 sh -c "$dumpCmd")
+      $dChain = & $dumpF (Get-Dump $db2 $dumpCmd)
       if ($dChain -cne $dFwd) { Save 'schema-diff-chain.log' ((Compare-Object ($dFwd -split "`n") ($dChain -split "`n") | Out-String)) }
       Check ($dChain -ceq $dFwd) 'fresh volume (initdb at slot 630) and live (psql -f on the pre-630 schema) give the same schema'
       $null = Dk cp (Join-Path $dockerDir 'check-document-toplace.sql') "${db2}:/tmp/check.sql"
