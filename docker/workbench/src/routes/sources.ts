@@ -21,6 +21,7 @@ import { seamIdentity } from "../middleware/identity.ts";
 import { privateEligible, privateViewConfig } from "../identity/private_view.ts";
 import { getSource as getContractSource, sourceStateDetail } from "../contracts/repo/sources.ts";
 import { isHiddenLifecycle, reducedStateDetail, seesHiddenSources } from "../contracts/logic/hidden.ts";
+import { topicsChanged } from "../contracts/logic/topics_cache.ts";
 
 // The contract's lifecycle over this router's pool (the same pool src/contracts/wiring.ts uses).
 const contractDb = poolDb(pool);
@@ -264,6 +265,7 @@ sources.post("/:id/restore", async (c) => {
   const actor = signedInActor(c, "restore", { door: "POST /workbench/sources/:id/restore" }, "operator");
   const res = await repo.restore(c.req.param("id"), actor.by, actor.action);
   if (!res) return c.json({ error: "not found" }, 404);
+  if (res.transition) topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
   await logChange({
     action: "restore",
     detail: `source ${res.source.id}` + (res.transition ? ` (${res.transition.from} -> ${res.transition.to})` : ""),
@@ -329,6 +331,7 @@ sources.delete("/:id", async (c) => {
     }
     throw e;
   }
+  topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
   await logChange({
     action: `purge (suppressed, reason ${reasonType}; reversible by restore until erased)`,
     detail: `source ${id}`,

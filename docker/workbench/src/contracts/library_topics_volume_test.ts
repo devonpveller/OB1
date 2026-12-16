@@ -5,7 +5,9 @@
 // a disposable database it seeded with contract-test/library-topics-seed.sql (60k entity pages, 14k source pages, ...). Never point it
 // at a live database: the staleness step hides one source and restores it.
 //   TOPICS_VOLUME_MODE=base  the base tree (OB1 4e983b8d) is mounted: 3 timed reads at the route, EXPLAIN of the base statement; RED when
-//                            2 of 3 take over 8 s or hit the route's 8 s statement_timeout (the live failure, reproduced)
+//                            its PLAN shows the live failure's shape (fix round 2: a host-independent red, tester attempt 2 - the timed
+//                            "2 of 3 over 8 s" rule went green on an idle host): the UNION sort spills to disk (external merge) AND the
+//                            lifecycle SubPlans run once per (leaf, topic) pair (a sources_pkey probe looping over PER_PAIR_LOOPS times)
 //   TOPICS_VOLUME_MODE=fix   this tree: the first route call (on a cache the step before warmed), 5 warm, 20 in a row + 5 in parallel
 //                            (pg_stat_statements counts the statement), the same answer as the base statement at volume, EXPLAIN of the
 //                            new statement, staleness at volume
@@ -104,6 +106,19 @@ async function statementCalls(prefix: string) {
   return Number(r[0].n);
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// the plan's shape: a sort or hash that went to disk, and the largest loop count of a sources_pkey probe (the lifecycle read). At the
+// seed's size the pairs are ~126k and the distinct leaves ~17.5k, so a probe looping 50,000+ times is a per-PAIR probe.
+const PER_PAIR_LOOPS = 50_000;
+function planShape(plan: string) {
+  const lines = plan.split(/\r?\n/);
+  let probeLoops = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/Index (Only )?Scan using sources_pkey/.test(lines[i])) continue;
+    const m = /loops=(\d+)/.exec(lines[i]);
+    if (m) probeLoops = Math.max(probeLoops, Number(m[1]));
+  }
+  return { spill: /external merge|Disk:|Disk Usage: [1-9]/i.test(plan), probeLoops, subplans: (plan.match(/SubPlan/g) ?? []).length };
+}
 
 Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => {
   const who = await sql<{ u: string; wm: string; v: string }>(`SELECT current_user AS u, current_setting('work_mem') AS wm, version() AS v`);
@@ -123,8 +138,10 @@ Deno.test({ name: `topics at live-like volume (${MODE})`, ignore, sanitizeOps: f
         const plan = await explain(BASE_SQL, 120);
         say(`EXPLAIN (ANALYZE, BUFFERS) base statement, LIMIT 120, as ${who[0].u}:\n${plan}`);
         const over = runs.filter((r) => r.status !== 200 || r.ms > 8000).length;
-        say(`base: ${over} of 3 runs over 8 s or cut by the route's 8 s statement_timeout`);
-        assert(over >= 2, `the lab does not reproduce the live failure: ${JSON.stringify(runs)}`);
+        say(`base: ${over} of 3 runs over 8 s or cut by the route's 8 s statement_timeout (reported; the red is the plan's shape, below)`);
+        const shape = planShape(plan);
+        say(`base plan: external merge ${shape.spill ? "PRESENT" : "absent"}; largest sources_pkey probe loops ${shape.probeLoops} (per pair when >= ${PER_PAIR_LOOPS}); SubPlans ${shape.subplans}`);
+        assert(shape.spill && shape.probeLoops >= PER_PAIR_LOOPS, "the base plan does not show the live failure's shape (a spilling UNION sort and per-pair lifecycle probes)");
       } finally {
         await s.srv.shutdown();
       }
@@ -210,7 +227,12 @@ ${plan}`);
       // 3. the same answer as the base statement, row for row, at volume (LIMIT 300 and the route's LIMIT 120)
       const t0 = performance.now();
       const baseRows = await rowsOf(BASE_SQL, 300);
-      say(`base statement without the route's timeout (for the comparison): ${Math.round(performance.now() - t0)} ms`);
+      const baseMs = Math.round(performance.now() - t0);
+      say(`base statement without the route's timeout (for the comparison): ${baseMs} ms`);
+      const t1 = performance.now();
+      await topicsFn(db, 300);
+      const newMs = Math.round(performance.now() - t1);
+      say(`ratio on this host, same moment: base statement ${baseMs} ms / topics() ${newMs} ms = ${(baseMs / Math.max(1, newMs)).toFixed(1)}x (reported, not a check)`);
       const newRows = await rowsOf(TOPICS_SQL, 300);
       assertEquals(newRows, baseRows);
       const viaRoute = cold.json.topics as Record<string, unknown>[];
@@ -226,6 +248,9 @@ ${plan}`);
       say(`EXPLAIN (ANALYZE, BUFFERS) new statement, LIMIT 300, as ${who[0].u}, with ${(lib.TOPICS_LOCAL as string[]).join("; ")} (as topics() runs it):\n${plan}`);
       say(`new plan as the route runs it: external merge ${/external merge/i.test(plan) ? "PRESENT" : "absent"}; Disk spill ${/Disk:|Disk Usage: [1-9]|temp written/i.test(plan) ? "PRESENT" : "absent"}; SubPlans ${(plan.match(/SubPlan/g) ?? []).length}`);
       assert(!/external merge|Disk:|Disk Usage: [1-9]/i.test(plan), "the read as the route runs it does not spill to disk");
+      const shape = planShape(plan);
+      say(`new plan shape: largest sources_pkey probe loops ${shape.probeLoops} (once per distinct leaf; per pair would be >= ${PER_PAIR_LOOPS})`);
+      assert(shape.probeLoops > 0 && shape.probeLoops < PER_PAIR_LOOPS, "the new read probes the lifecycle per pair");
     } finally {
       await s.srv.shutdown();
     }

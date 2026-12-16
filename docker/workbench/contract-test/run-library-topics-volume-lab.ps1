@@ -3,7 +3,8 @@
 # run-library-topics-lab.ps1 does, seeds library-topics-seed.sql (-Entities 75000 -Sources 17500 by default: 1.25x live; the anchor's floor is 60k / 14k), then runs
 # src/contracts/library_topics_volume_test.ts as ob_app_memory (the app role) in the workbench TEST image (:wt-<id>-test):
 #   -Mode base   the src of -BaseRef (default 4e983b8d, the pre-fix tree) with the volume test copied in: 3 timed reads at the route, the
-#                base EXPLAIN; PASS = the lab REPRODUCES the live failure (2 of 3 over 8 s or cut by the 8 s statement_timeout)
+#                base EXPLAIN; PASS = the base PLAN has the live failure's shape (a spilling UNION sort and per-pair lifecycle probes;
+#                fix round 2: host-independent - the timings are reported, not judged)
 #   -Mode fix    this tree: the first route call (on a cache the statement runs before it warmed) < 4 s, 5 warm < 2 s, 20 in a row +
 #                5 parallel = ONE statement (pg_stat_statements), the same answer as the base statement at volume, the new EXPLAIN, staleness
 #   -Mode both   base then fix on the SAME seeded database (default), then the cold rounds
@@ -160,7 +161,7 @@ try {
     Note "== base: the src of $BaseRef (pre-fix) with the volume test copied in"
     $r = Run-Volume $btSrc 'base'
     Keep $r.out
-    Check ($r.rc -eq 0) 'RED reproduced on the base: 2 of 3 route reads over 8 s or cut by the 8 s statement_timeout'
+    Check ($r.rc -eq 0) 'RED reproduced on the base: its plan spills the UNION sort to disk and probes the lifecycle per pair'
   }
   if ($Mode -in @('fix', 'both')) {
     $tree = Join-Path $env:TEMP "rwtv-tree-$rand"; $mdirs += $tree

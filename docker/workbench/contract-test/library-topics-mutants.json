@@ -138,5 +138,35 @@
         "replace": "FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active"
       }
     ]
+  },
+  {
+    "name": "S-j (clear on change) topicsChanged() clears no list: a hide through the workbench leaves the topic in the shared list until its bound",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (c) c.invalidate(); else live.delete(r);",
+        "replace": "if (!c) live.delete(r);"
+      }
+    ]
+  },
+  {
+    "name": "S-k (clear on change, race) invalidate() does not move the generation: a refresh that read the rows before the hide puts its list back",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    this.generation++;\n    this.list = null;",
+        "replace": "    this.list = null;"
+      }
+    ]
+  },
+  {
+    "name": "S-l (clear on change) the contract suppress door does not clear the list (the call site dropped)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "afterTopicsChange(await lc.suppress(deps.db, id",
+        "replace": "(await lc.suppress(deps.db, id"
+      }
+    ]
   }
 ]

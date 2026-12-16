@@ -688,3 +688,83 @@ t("topics (rw-discover-topics-speed): the shared list catches a hidden source wi
     await cleanupPages();
   }
 });
+
+// ---- rw-discover-topics-speed fix round 2 (operator decision 2026-12-16: clear on hide / erase) - tester attempt 2's T2, through the
+// workbench's own write routes: a topic whose only source is hidden, and one whose only source is erased, drop out of the SHARED list on
+// the very next read (the list's bound is 60 s here, so its age cannot be what drops them); plus the race: a refresh running while the
+// erase commits never puts the pre-erase list back.
+async function writeRoute(method: string, path: string, body: unknown) {
+  const r = await front!.request("/workbench/contract" + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, any> };
+}
+t("topics (clear on change): hiding a topic's only source and erasing another topic's only source through the workbench drop both topics from the shared list on the next read, for every caller", async () => {
+  const tombs: string[] = [];
+  try {
+    const sh = await source("clr hide"), se = await source("clr erase"), keep = await source("clr keep");
+    const th = await topicPage("clrhide", "entity", [await leafPage(sh)]);
+    const te = await topicPage("clrerase", "entity", [await leafPage(se)]);
+    const tk = await topicPage("clrkeep", "entity", [await leafPage(keep)]);
+    const g = cachedGet(60_000);
+    const has = (body: string, slug: string) => (JSON.parse(body).topics as { slug: string }[]).some((x) => x.slug === slug);
+    const warm = await g("/topics?limit=300", "alice");
+    assert(has(warm.body, th) && has(warm.body, te) && has(warm.body, tk), "fixture: the three topics are listed");
+    // hide: the contract's suppress door (D5 stage 1)
+    const h = await writeRoute("POST", `/sources/${sh}/suppress`, { reason: "clear-on-change test" });
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    const afterHide = await g("/topics?limit=300", "bob");
+    assertEquals([has(afterHide.body, th), has(afterHide.body, tk)], [false, true], "the hidden-only topic is still in the shared list after the hide");
+    // erase: suppress (no dependence: it settles unlinked at once), then the erase door (D5 stage 4) - tombstone written, sources row gone
+    assertEquals((await writeRoute("POST", `/sources/${se}/suppress`, { reason: "clear-on-change test" })).status, 200);
+    tombs.push(se);
+    const e = await writeRoute("POST", `/sources/${se}/erase`, { reason_type: "deliberate", note: "clear-on-change test", eraser: { kind: "user", user: "tester" } });
+    assertEquals(e.status, 200, JSON.stringify(e.json));
+    for (const who of ["alice", "bob", null]) {
+      const a = await g("/topics?limit=300", who);
+      assertEquals([has(a.body, th), has(a.body, te), has(a.body, tk)], [false, false, true], `as ${who}: a cleared topic is still listed`);
+      assertEquals(a.body, (await plainGet("/topics?limit=300", who)).body, `as ${who}: the shared list differs from the plain read`);
+    }
+  } finally {
+    for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]).catch(() => {});
+    await cleanupPages();
+  }
+});
+
+t("topics (clear on change, the race): a refresh of the shared list that read the rows BEFORE a hide and answers AFTER it never puts that list back; the next read drops the topic", async () => {
+  try {
+    const sr = await source("race hide");
+    const tr = await topicPage("racehide", "entity", [await leafPage(sr)]);
+    // the shared list's database: the statement runs at once (its snapshot is taken now), but its answer is held at a gate
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    const slowDb = {
+      query: <T>(q: string, args?: unknown[]) => db!.query<T>(q, args),
+      tx: async <T>(fn: (t: typeof db) => Promise<T>) => {
+        const r = await db!.tx(fn as never) as T;
+        if (gate) await gate;
+        return r;
+      },
+    };
+    const app = createContractApp({
+      db: slowDb as never, registry: new RegistryReader(db!, 0), scorer: unavailableScorer, chunk: chunkText, mountsRoot: "/tmp/contract-mounts",
+      embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))), streamPollMs: 20, log: () => {}, topicsMaxAgeMs: 60_000,
+    } as Parameters<typeof createContractApp>[0]);
+    const g = async () => (await app.request("/workbench/contract/library/topics?limit=300")).text();
+    const has = (body: string) => (JSON.parse(body).topics as { slug: string }[]).some((x) => x.slug === tr);
+    assert(has(await g()), "fixture: listed");
+    const { topicsChanged } = await import("./logic/topics_cache.ts");
+    gate = new Promise<void>((r) => { open = r; });
+    topicsChanged(); // (an earlier change) the list is empty: the next read starts a refresh
+    const during = g(); // that refresh reads the rows now - the source is still active - and waits at the gate
+    await sleepMs(200);
+    const h = await writeRoute("POST", `/sources/${sr}/suppress`, { reason: "race test" }); // the hide commits WHILE that refresh is out
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    gate = null;
+    open(); // the pre-hide answer arrives after the hide
+    assert(has(await during), "fixture: the refresh that started before the hide read the pre-hide rows");
+    const after = await g();
+    assert(!has(after), "the pre-hide list was put back after the hide");
+    assertEquals(after, (await plainGet("/topics?limit=300")).body);
+  } finally {
+    await cleanupPages();
+  }
+});

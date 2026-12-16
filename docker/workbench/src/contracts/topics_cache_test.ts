@@ -2,7 +2,7 @@
 // clock and a fake loader (no database). The DB lab's cases (library_integration_test.ts, library_topics_volume_test.ts) show the
 // same rule over the real statement.
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { TopicsCache, topicsMaxAgeFromEnv } from "./logic/topics_cache.ts";
+import { afterTopicsChange, TopicsCache, topicsChanged, topicsMaxAgeFromEnv } from "./logic/topics_cache.ts";
 import type { TopicsAnswer } from "./repo/library.ts";
 
 const list = (tag: string, n = 300): TopicsAnswer => ({
@@ -189,5 +189,73 @@ Deno.test("topics cache: start() warms the list at once and keeps refreshing it 
     assert(Number(tag(warm).slice(1)) >= 2);
   } finally {
     c.stop();
+  }
+});
+
+// ---- fix round 2 (operator decision 2026-12-16): a hide / erase through the workbench clears the list at once ----
+Deno.test("topics cache (clear on change): after topicsChanged() the next read waits for a list read AFTER the change; the old list is never served again", async () => {
+  const r = rig(300_000);
+  assertEquals(tag(await r.c.get(5)), "g1");
+  r.tick(1000);
+  assertEquals(tag(await r.c.get(5)), "g1"); // well inside the bound: served
+  topicsChanged(); // a hide / erase committed
+  assertEquals(tag(await r.c.get(5)), "g2"); // not the 1 s old list: a new read
+  assertEquals(r.loads(), 2);
+  assertEquals(tag(afterTopicsChange(await r.c.get(5))), "g2"); // the helper passes the value through
+  assertEquals(tag(await r.c.get(5)), "g3"); // and cleared again
+});
+
+Deno.test("topics cache (clear on change, the race): a refresh already running when the change lands never puts its pre-change answer back; a read after the change gets a refresh that STARTED after it; never two loads at once", async () => {
+  const r = rig(300_000);
+  r.hold();
+  const before = r.c.get(5); // a cold read: refresh #1 starts and reads the PRE-change rows
+  await flush();
+  assertEquals(r.loads(), 1);
+  topicsChanged(); // the erase commits while #1 is still running
+  const after = r.c.get(5); // a read that arrives after the change
+  await flush();
+  assertEquals(r.loads(), 1); // it does not start a second statement beside #1
+  r.release("pre"); // #1 answers with what it read before the change
+  assertEquals(tag(await before), "pre"); // the read that asked before the change gets that answer...
+  await flush();
+  assertEquals(r.loads(), 2); // ...and only then refresh #2 starts, after the change
+  r.release("post");
+  assertEquals(tag(await after), "post"); // the read after the change never sees the pre-change list
+  assertEquals(tag(await r.c.get(5)), "post"); // and "pre" was never stored
+});
+
+Deno.test("topics cache (clear on change): a background refresh at half the bound that started before the change cannot repopulate the list", async () => {
+  const r = rig(10_000);
+  await r.c.get(5); // g1
+  r.tick(6000);
+  r.hold();
+  assertEquals(tag(await r.c.get(5)), "g1"); // half the bound: served, and refresh #2 starts in the background
+  assertEquals(r.loads(), 2);
+  topicsChanged();
+  const next = r.c.get(5); // no list: waits, chained behind #2
+  r.release("stale"); // #2 read the pre-change rows
+  await flush();
+  assertEquals(r.loads(), 3);
+  r.release("fresh");
+  assertEquals(tag(await next), "fresh");
+});
+
+Deno.test("topics cache (clear on change): a kept-warm list starts its refresh at once on a change, and every list in the process is cleared", async () => {
+  let a = 0, b = 0;
+  const ca = new TopicsCache(() => Promise.resolve(list(`a${++a}`)), 60_000);
+  const cb = new TopicsCache(() => Promise.resolve(list(`b${++b}`)), 60_000);
+  try {
+    ca.start(); // warm
+    await flush();
+    await cb.get(5); // read on demand
+    assertEquals([a, b], [1, 1]);
+    topicsChanged();
+    await flush();
+    assertEquals(a, 2); // the warm one refreshed without waiting for a reader
+    assertEquals(b, 1); // the other refreshes on its next read
+    assertEquals(tag(await cb.get(5)), "b2");
+    assertEquals(tag(await ca.get(5)), "a2");
+  } finally {
+    ca.stop();
   }
 });

@@ -22,13 +22,36 @@
 // A refresh has its own time limit (refreshTimeoutMs, default 10 s: above the statement's 8 s timeout, so it only fires when the
 // statement never got to run, e.g. a pool connect that hangs). Past it the waiting reads fail as a failed refresh does, the single flight
 // is cleared so the next read starts a new one, and a late answer of the abandoned refresh is dropped (tester attempt 1, F2).
+// Cleared on hide / erase (operator decision 2026-12-16, after tester attempt 2): every workbench path that hides, cuts loose, erases,
+// restores or lifts a source, or deletes a wiki page, calls topicsChanged() AFTER its transaction committed (the call sites are listed in
+// the findings). That empties every list at once (the next read waits for a fresh one, or joins the refresh a kept-warm list starts) and
+// moves the data generation on, so a refresh that was already running - it may have read the pre-change rows - can never put its answer
+// back (the same late-answer rule as F2), and a read that arrives after the change waits for a refresh that STARTED after it. The
+// maxAgeMs bound stays the backstop for changes made outside the workbench (the wiki service, a migration, an operator's SQL).
 import type { TopicsAnswer } from "../repo/library.ts";
+
+// every list in this process, so a write path can clear them without holding a reference to the route (weakly held: a test app that
+// is dropped takes its list with it)
+const live = new Set<WeakRef<TopicsCache>>();
+export function topicsChanged(): void {
+  for (const r of live) {
+    const c = r.deref();
+    if (c) c.invalidate(); else live.delete(r);
+  }
+}
+// for a write path: `return send(c, X, afterTopicsChange(await write(...)))` - clears the lists only once the write has returned
+export function afterTopicsChange<T>(v: T): T {
+  topicsChanged();
+  return v;
+}
 
 export const TOPICS_REFRESH_TIMEOUT_MS = 10_000;
 
 export class TopicsCache {
   private list: { at: number; value: TopicsAnswer } | null = null;
-  private inflight: Promise<TopicsAnswer> | null = null;
+  private inflight: { gen: number; p: Promise<TopicsAnswer> } | null = null;
+  // the data generation: moved on by invalidate() (a hide / erase) and by an abandoned (timed-out) refresh; a refresh may set the
+  // list only while the generation it started in is still the current one
   private generation = 0;
   refreshes = 0; // how many refreshes were started (tests and the load check read it)
 
@@ -41,12 +64,24 @@ export class TopicsCache {
   ) {
     if (!(maxAgeMs > 0)) throw new Error("TopicsCache: maxAgeMs must be positive");
     if (!(refreshTimeoutMs > 0)) throw new Error("TopicsCache: refreshTimeoutMs must be positive");
+    live.add(new WeakRef(this));
+  }
+
+  // a hide / erase committed: no list is served from now on until a refresh that started after this moment has answered
+  invalidate(): void {
+    this.generation++;
+    this.list = null;
+    if (this.timer !== undefined) this.refresh().catch((e) => this.log(`[topics] refresh after a change failed: ${(e as Error).message}`));
   }
 
   private refresh(): Promise<TopicsAnswer> {
-    if (this.inflight) return this.inflight;
+    const cur = this.inflight;
+    if (cur && cur.gen === this.generation) return cur.p;
+    // a refresh that started before an invalidation is still running: its answer is dropped; wait it out and read afresh (never two
+    // statements at once - the readers that arrive meanwhile all chain onto the same next refresh)
+    if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());
     this.refreshes++;
-    const gen = ++this.generation;
+    const gen = this.generation;
     const started = this.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const answer = new Promise<TopicsAnswer>((resolve, reject) => {
@@ -55,15 +90,15 @@ export class TopicsCache {
         reject(new Error(`topics refresh took over ${this.refreshTimeoutMs} ms`));
       }, this.refreshTimeoutMs);
       this.load().then((value) => {
-        if (gen === this.generation) this.list = { at: started, value }; // an abandoned refresh never replaces the list
+        if (gen === this.generation) this.list = { at: started, value }; // an abandoned or pre-change refresh never sets the list
         resolve(value); // no-op once the time limit rejected
       }, reject);
     });
     const flight: Promise<TopicsAnswer> = answer.finally(() => {
       clearTimeout(timer);
-      if (this.inflight === flight) this.inflight = null;
+      if (this.inflight?.p === flight) this.inflight = null;
     });
-    this.inflight = flight;
+    this.inflight = { gen, p: flight };
     return flight;
   }
 
@@ -81,6 +116,8 @@ export class TopicsCache {
     try { Deno.unrefTimer(this.timer as unknown as number); } catch { /* not Deno: nothing to unref */ }
     return this;
   }
+  // Production never calls stop(): the workbench's list lives as long as the process, and the interval is unref'd (above), so it never
+  // keeps the process alive at shutdown. stop() is for tests and any embedder that drops the app.
   stop(): void {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;

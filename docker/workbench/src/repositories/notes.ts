@@ -13,6 +13,7 @@ import { assertNoteNamesFit, isNoteSource, assertRawNoteNamesFit, ownTaggedSlugs
 export { parseNoteRow };
 import { pool } from "../db/pool.ts";
 import { poolDb } from "../contracts/db.ts";
+import { topicsChanged } from "../contracts/logic/topics_cache.ts";
 import { markHolderRemoved, moveHolder, syncLegacyNote } from "../contracts/repo/references.ts";
 import {
   gitMv,
@@ -126,6 +127,7 @@ async function syncNoteReferences(rel: string, content: string): Promise<void> {
 async function deleteNoteRow(rel: string): Promise<void> {
   try {
     await query(`DELETE FROM wiki_pages WHERE slug = $1`, [rel.replace(/\.md$/i, "")]);
+    topicsChanged(); // rw-discover-topics-speed: a deleted wiki page clears the shared topics list (a note page is never a topic itself: kept for the operator's rule, it costs one refresh)
   } catch (e) {
     console.error("[wiki-pages] note row delete failed (non-fatal):", (e as Error).message);
   }
