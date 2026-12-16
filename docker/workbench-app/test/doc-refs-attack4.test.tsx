@@ -97,6 +97,11 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// rw-load-flakes-v9: "in flight" and "settled" are read from the page and the stub, not from a sleep. The save is in flight once the stub has SEEN its PUT (it is
+// held at the gate); the failed save has been dealt with once the tab has said what happened (the message is cleared when a place starts, and is set after the revert).
+const putsSeen = () => bodies.filter((b) => b.method === "PUT" && b.url.split("?")[0] === "/workbench/documents/file").length;
+const saveInFlight = (before: number) => waitFor(() => expect(putsSeen()).toBeGreaterThan(before));
+const tabSaid = () => waitFor(() => expect(screen.queryByTestId("refs-msg")?.textContent ?? "").not.toBe(""));
 
 
 const breakSave = () => { const d = fake.db().docs.get(CPU)!; d.body = d.body + "\nOTHER BROWSER EDIT\n"; delete d.raw; };
@@ -115,12 +120,13 @@ const failFlight = async (prep: () => void) => {
   cursorAfter(BOARD);
   breakSave();
   const open = gatePut();
+  const before = putsSeen();
   fireEvent.click(screen.getByTestId(`place-${row.id}`));
   await waitFor(() => expect(citeAfterBoard()).toBe(true));
-  await wait(150);
+  await saveInFlight(before);
   act(prep);
   open();
-  await wait(1200);
+  await tabSaid();
   return row;
 };
 const pasteTok = () => /The board fits it\.(\[@ref:[0-9a-f-]{36}\])/.exec(text())![1];
@@ -138,19 +144,19 @@ describe("ATTEMPT4 ATTACKS: N9 (every copy)", () => {
   it("A2 token pasted, then the PASTED copy edited (an id char changed)", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); const at = t.lastIndexOf("[@ref:"); v.dispatch({ changes: { from: at + 10, to: at + 11, insert: "Z" } }); });
-    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
+    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false); // failFlight returns once the tab has said what happened: the revert is done, so this is read at the end, not at a moment that happens to be quiet
     expect(newTokens().length).toBe(0);
   });
   it("A2b token pasted, then the ORIGINAL copy edited (id char changed)", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); const at = t.indexOf("[@ref:", t.indexOf(BOARD)); v.dispatch({ changes: { from: at + 10, to: at + 11, insert: "Z" } }); });
-    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
+    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false); // failFlight returns once the tab has said what happened: the revert is done, so this is read at the end, not at a moment that happens to be quiet
     expect(newTokens().length).toBe(0);
   });
   it("A2c token pasted, the pasted copy has its closing bracket removed", async () => {
     await failFlight(() => { const m = pasteTok(); const v = view(); v.dispatch({ changes: { from: v.state.doc.length, insert: "\nP " + m } });
       const t = text(); v.dispatch({ changes: { from: t.length - 1, to: t.length } }); });
-    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
+    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false); // failFlight returns once the tab has said what happened: the revert is done, so this is read at the end, not at a moment that happens to be quiet
   });
 });
 describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
@@ -180,8 +186,8 @@ describe("ATTEMPT4 ATTACKS: N10 (replaced text)", () => {
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "# Other\n\nTheir version.\n" } }); });
     breakSave();
     open();
-    await wait(1200);
-    await waitFor(() => expect(newTokens().length > 0 && rowsNew() > 0).toBe(false));
+    await tabSaid();
+    expect(newTokens().length > 0 && rowsNew() > 0).toBe(false);
     await waitFor(() => expect(newTokens().length + rowsNew()).toBe(1));
   });
   it("R2 replace of a range that ENDS EXACTLY at the cursor", async () => {

@@ -104,6 +104,10 @@ const seed = (name: string, agoMs: number, size = 26 * MB) => {
 const rowOf = (name: string) => screen.getAllByTestId("imp-upload-other").find((r) => r.textContent!.includes(name))!;
 
 describe("FU-1: a healthy slow upload is never offered for removal; the window is above the server's piece window", () => {
+  // rw-load-flakes-v9: the age of a piece is the page's/server's clock minus the stamp the test gave it, so the test's own pace must not move it: a starved
+  // machine took long enough between seed() and the read for "100 s old" to cross the 150 s window. The Date is frozen; timers stay real.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now()); });
+  afterEach(() => { vi.useRealTimers(); });
   it("a foreign session whose last piece is 100 s old is 'in another window' (no Resume, no Remove); at 200 s it is 'paused' with both", async () => {
     seed("running.pdf", 100_000);
     seed("quiet.pdf", 200_000);
@@ -131,6 +135,10 @@ describe("FU-1: a healthy slow upload is never offered for removal; the window i
 });
 
 describe("FU-2: the age of a piece is judged on the server's clock, whatever the page's clock says", () => {
+  // rw-load-flakes-v9: the age of a piece is the page's/server's clock minus the stamp the test gave it, so the test's own pace must not move it: a starved
+  // machine took long enough between seed() and the read for "100 s old" to cross the 150 s window. The Date is frozen; timers stay real.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now()); });
+  afterEach(() => { vi.useRealTimers(); });
   for (const [label, ms] of [["an hour ahead of", 3600_000], ["an hour behind", -3600_000]] as const) {
     it(`the server's clock is ${label} the page's: 5 s ago reads 'in another window', 10 minutes ago reads 'paused' with Resume and Remove`, async () => {
       skew = ms;
@@ -204,7 +212,7 @@ describe("FU-5: leaving the screen does not silently kill an upload", () => {
     let release!: () => void;
     hold = { offset: 8 * MB, gate: new Promise<void>((r) => { release = r; }) };
     await openForm();
-    await waitFor(() => expect(unloadHandlers()).toBe(0));
+    expect(unloadHandlers()).toBe(0); // nothing has been sent: the form is open and no handler is wanted
     pick(big(26));
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(state()).toMatch(/^Uploading 30%$/), { timeout: 150000 });
@@ -310,9 +318,10 @@ describe("FU-7: a long-abandoned session does not keep the screen polling", () =
   it("with only a session abandoned two hours ago: no list or jobs read in three 4 s periods, and at most one per 60 s", async () => {
     seed("abandoned.pdf", 2 * 3600_000);
     await open();
+    await screen.findAllByTestId("imp-upload-other"); // the sessions are a second read after the page: its request is in the log before the row shows, so clearing the log now drops it and only it
     clearRequestLog();
     await tick(4000); await tick(4000); await tick(4000);
-    await waitFor(() => expect(reads()).toBe(0));
+    expect(reads()).toBe(0); // the request log only grows: a read made in the three periods is in it now, and a wait would pass on a count taken too early
     await tick(48_000); // 60 s in all
     expect(reads()).toBeLessThanOrEqual(2); // one job read and one list read make one poll
     await waitFor(() => expect(reads()).toBeGreaterThan(0));

@@ -76,7 +76,8 @@ async function reload(path = window.location.pathname) {
   await waitFor(() => expect(screen.getByTestId("timeline")).toBeTruthy());
   await settled();
 }
-const settled = async () => { await waitFor(() => expect(screen.queryByText(/Reading the dates|Reading your Saved list/)).toBeNull(), { timeout: 4000 }); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); };
+// positive first: the count line says what was read ("N items", "No dates here yet", ...); only then is "nothing is still reading" a statement about a settled page
+const settled = async () => { await waitFor(() => { const c = (screen.queryByTestId("tl-count") ?? screen.queryByTestId("tl-show"))?.textContent ?? ""; /* the count line, or the one-line chip when the strip is hidden */ expect(c).not.toBe(""); expect(c).not.toMatch(/Reading/); }, { timeout: 150000 }); expect(screen.queryByText(/Reading the dates|Reading your Saved list/)).toBeNull(); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); };
 const spanLabel = () => screen.getByTestId("tl-span").querySelector('[aria-checked="true"]')?.textContent;
 const bars = () => screen.getByTestId("tl-bars");
 const cols = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tl-col"]'));
@@ -507,7 +508,7 @@ describe("R4: a failed read says what happened and gives Retry and Show details"
     await boot("/library/saved", () => lib.plantAccount("alice", SPAN_KEY, "this_month"));
     cleanup(); resetState(); failSettings = true; seen = [];
     render(<App />);
-    const err = await screen.findByTestId("tl-span-error", {}, { timeout: 4000 });
+    const err = await screen.findByTestId("tl-span-error", {}, { timeout: 150000 });
     expect(err.textContent).toMatch(/Your remembered span could not be read: the server answered with a problem\. This week is shown meanwhile\./);
     expect(spanLabel()).toBe("This week");
     expect(screen.queryByTestId("tl-details")).toBeNull();
@@ -532,7 +533,7 @@ describe("R4: a failed read says what happened and gives Retry and Show details"
     await boot("/library/insights", () => daysFake.plant("alice", iso(1), 4));
     cleanup(); resetState(); failDays = true;
     render(<App />);
-    const err = await screen.findByTestId("tl-feed-error", {}, { timeout: 4000 });
+    const err = await screen.findByTestId("tl-feed-error", {}, { timeout: 150000 });
     expect(err.textContent).toMatch(/The dates for this tab could not be read: the server answered with a problem\./);
     fireEvent.click(screen.getByTestId("tl-feed-details-btn"));
     expect(screen.getByTestId("tl-details").textContent).toMatch(/GET \/workbench\/contract\/attention\/insights\/days: HTTP 500/);

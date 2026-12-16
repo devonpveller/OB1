@@ -168,11 +168,12 @@ describe("acceptance 1: clicking a title always opens the document screen", () =
   it("open, Close, open again, then after a reload: the same title opens the document every time", async () => {
     await openDocs();
     const href = dh("documents/k-a/Hardware/cpu.md");
+    // the title is read, and its address checked, in ONE wait: the rows are a read that lands in parts, and a title taken from a row that has not settled
+    // (or is about to be replaced) is clicked in vain
+    const titleLink = () => waitFor(() => { const r = row("ALPHA Upgrading the CPU"); expect(r).toBeTruthy(); const t = within(r).getByTestId("doc-title"); expect(t.getAttribute("href")).toBe(href); return t; });
     for (let i = 0; i < 3; i++) {
-      const t = within(row("ALPHA Upgrading the CPU")).getByTestId("doc-title");
-      expect(t.getAttribute("href")).toBe(href);
-      fireEvent.click(t);
-      expect(window.location.pathname).toBe(href);
+      fireEvent.click(await titleLink());
+      await waitFor(() => expect(window.location.pathname).toBe(href));
       await waitFor(() => expect(edText()).toMatch(/ALPHA body of the CPU plan/));
       fireEvent.click(screen.getByTestId("doc-close")); // Close saves first (nothing changed here), then returns to Documents
       await waitFor(() => expect(window.location.pathname).toBe("/documents"));
@@ -181,7 +182,7 @@ describe("acceptance 1: clicking a title always opens the document screen", () =
     cleanup(); // a reload: a fresh App on the same URL
     resetState();
     await openDocs();
-    fireEvent.click(within(row("ALPHA Upgrading the CPU")).getByTestId("doc-title"));
+    fireEvent.click(await titleLink());
     await waitFor(() => expect(edText()).toMatch(/ALPHA body/));
     cleanup(); // a reload ON the document's URL
     render(<App />);

@@ -6,7 +6,8 @@ import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testi
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
-import { ago } from "../src/screens/home/home-data";
+import { ago, READ_TIMEOUT_MS } from "../src/screens/home/home-data";
+import { holdTimer } from "./hold-autosave";
 import { parseRoute } from "../src/lib/router";
 import { matchRoute, type RouteDef } from "../src/routes";
 
@@ -96,6 +97,9 @@ function stub() {
 }
 
 const renderHome = async () => {
+  // rw-load-flakes-v9: a card read that has not answered in READ_TIMEOUT_MS (20 s of REAL time) turns the card into "Could not load this card", and a starved machine
+  // can take that long over two stub answers; the tests that are about that timeout run on fake timers and are left as they are. The held callback is put away by restoreAllMocks.
+  if (!vi.isFakeTimers()) holdTimer(READ_TIMEOUT_MS);
   render(<App />);
   // "nothing is loading" holds vacuously until Home is mounted and its reads have started, so wait for the page first
   await waitFor(() => expect(screen.queryByTestId("card-research") ?? screen.queryByTestId("document") ?? screen.queryByTestId("not-found")).toBeTruthy());

@@ -1,5 +1,6 @@
 // The Discover map's model (rwr-lib-discover): pure rules, each a unit test.
 import { describe, it, expect } from "vitest";
+import { cpuMs } from "./cpu-budget";
 import {
   hoodsOf, bubbles, memberLayout, fit, zoomAt, panBy, clampK, connectionsOf, edgeWord, EDGE_WORDS, isShown, ZOOM_MAX, ZOOM_MIN, DOT_BUDGET, type PNode, type ClaimRow,
 } from "../src/screens/discover/discover-model";
@@ -48,7 +49,7 @@ describe("layout", () => {
     const a = memberLayout(ms), b = memberLayout(ms);
     expect(a.map((p) => [p.x, p.y])).toEqual(b.map((p) => [p.x, p.y]));
     expect(new Set(a.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)).size).toBe(800);
-    const t = performance.now(); memberLayout(ms); expect(performance.now() - t).toBeLessThan(200);
+    const t = cpuMs(); memberLayout(ms); expect(cpuMs() - t).toBeLessThan(200); // CPU time: see cpu-budget.ts
   });
 });
 

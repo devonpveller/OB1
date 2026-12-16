@@ -43,7 +43,8 @@ function stub() {
   });
 }
 const titles = () => screen.queryAllByTestId("imp-title").map((e) => e.textContent);
-const pickRow = (t: string) => fireEvent.click(screen.getAllByTestId("imp-row").find((r) => r.textContent!.includes(t))!);
+// the row is WAITED for (a pure read), then clicked once
+const pickRow = async (t: string) => { const row = await waitFor(() => { const r = screen.getAllByTestId("imp-row").find((x) => x.textContent!.includes(t)); expect(r).toBeTruthy(); return r!; }); fireEvent.click(row); };
 const page = () => document.documentElement.outerHTML + document.body.innerText;
 const settle = () => new Promise((r) => setTimeout(r, 80));
 
@@ -86,7 +87,7 @@ describe("late answers never land on the next person", () => {
   it("T3 alice's retry answered after the switch: no message lands on bob", async () => {
     const { rerender } = render(<Imports subject="u-alice" whoAnswered />);
     await waitFor(() => expect(titles().length).toBe(2));
-    pickRow("refused");
+    await pickRow("refused");
     gate("/retry");
     fireEvent.click(screen.getByTestId("fc-retry"));
     await settle();
@@ -129,9 +130,9 @@ describe("messages name no document, idea or item", () => {
     fireEvent.click(screen.getByTestId("add-submit"));
     await waitFor(() => expect(screen.queryByTestId("imp-form")).toBeNull());
     grab();
-    pickRow("refused"); fireEvent.click(screen.getByTestId("fc-retry"));
+    await pickRow("refused"); fireEvent.click(screen.getByTestId("fc-retry"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Trying again/)); grab();
-    pickRow("chat-link"); fireEvent.click(screen.getByTestId("imp-cancel"));
+    await pickRow("chat-link"); fireEvent.click(screen.getByTestId("imp-cancel"));
     await waitFor(() => expect(screen.getByTestId("imp-note").textContent).toMatch(/Cancelled/)); grab();
     expect(msgs.length).toBeGreaterThanOrEqual(3);
     for (const m of msgs) expect(m, m).not.toMatch(/ALPHA|alpha\.example|pantry|plan/i);

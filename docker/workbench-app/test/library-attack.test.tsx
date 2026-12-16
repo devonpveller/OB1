@@ -408,6 +408,6 @@ describe("review 2: the two primitives mixed in any order, and what getRecent ha
     expect(() => { (getRecent()[0] as any).locked = true; }).toThrow();
     expect(await updateRecentSaved((l) => [{ kind: "source", id: SRC(4) }, ...l])).toBe("saved");
     await waitFor(() => expect(stored().map((x) => x.id)).toEqual([SRC(4), SRC(2), SRC(1)]));
-    await waitFor(() => expect(stored().some((x) => x.locked)).toBe(false));
+    expect(stored().some((x) => x.locked)).toBe(false); // the store only changes through the saves awaited above: it was read in full on the line before
   });
 });

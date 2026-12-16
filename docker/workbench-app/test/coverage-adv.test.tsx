@@ -649,14 +649,14 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const d = view().state.doc.toString();
     const wanted = d.indexOf(`${P3} / b`);
     expect(wanted).toBe(second - (`${P3} / a\n`).length);
-    await waitFor(() => expect(press()).toBe(wanted));
+    expect(press()).toBe(wanted); // ONE press: a press is a click, and a second one steps to the next copy, so it is never retried
     expect(note()).toBeNull();
   });
   it("R1: after an identical copy is INSERTED above, the same", async () => {
     await addSecondOfThree();
     act(() => { const v = view(); v.dispatch({ changes: { from: 0, insert: `${P3} / new copy at the top\n` } }); });
     const wanted = view().state.doc.toString().indexOf(`${P3} / b`);
-    await waitFor(() => expect(press()).toBe(wanted));
+    expect(press()).toBe(wanted); // ONE press: a press is a click, and a second one steps to the next copy, so it is never retried
     expect(note()).toBeNull();
   });
   it("R1: when the remembered passage itself was edited (no copy starts there any more) it is honest: the first copy and the N-times note", async () => {
@@ -665,7 +665,7 @@ describe("attempt 3: Show in the text follows edits (R1), found-list ordering (G
     const at = d.indexOf(`${P3} / b`);
     act(() => { const v = view(); v.dispatch({ changes: { from: at, to: at + 4, insert: "TWAIN" } }); }); // "twin" -> "TWAIN" at the remembered place
     const first = view().state.doc.toString().indexOf(P3);
-    await waitFor(() => expect(press()).toBe(first));
+    expect(press()).toBe(first); // ONE press (see above)
     await waitFor(() => expect(note()).toMatch(/2 times in the text.*1 of 2/));
   });
   it("G1: an older, slower research-found read never overwrites a newer one", async () => {
