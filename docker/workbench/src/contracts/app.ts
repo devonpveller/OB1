@@ -11,6 +11,7 @@ import { registerSessions } from "./routes/sessions.ts";
 import { registerTrust } from "./routes/trust.ts";
 import { registerCleanup } from "./routes/cleanup.ts";
 import { registerLibrary } from "./routes/library.ts";
+import { registerLibraryReports } from "./routes/library_reports.ts";
 import { registerFlags } from "./routes/flags.ts";
 import { registerPendingRefs } from "./routes/pending_refs.ts";
 import { registerGaps } from "./routes/gaps.ts";
@@ -51,6 +52,7 @@ export function createContractApp(deps: ContractDeps) {
   registerOwnThoughts(app, deps); // rwr-own-thoughts-search-api: my own thoughts, search (no MCP tool)
   registerCleanup(app, deps); // P8a (rw-p8a2-cleanup): the cleanup view
   registerLibrary(app, deps); // rwr-home round 4: the shared-library reads behind the Home library cards
+  registerLibraryReports(app, deps); // rwr-lib-reports-api: research reports in the library (per caller; a private report is its owner's alone)
   registerFlags(app, deps); // rwr-flags-api: flag for cleanup (per user)
   registerPendingRefs(app, deps); // rwr-doc-toplace-api (slot 630): a document's "to place" queue (per user; no MCP tool)
   registerGaps(app, deps); // rwr-doc-gaps-api (slot 650): a person's document gaps and "research these"

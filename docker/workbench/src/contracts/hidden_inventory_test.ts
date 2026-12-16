@@ -26,6 +26,7 @@ const REDUCED: Record<string, string> = {
   "contracts/repo/cast.ts": "grounding labels, share preview: reduceIfHidden",
   "contracts/repo/lifecycle.ts": "dependence (titles of other sources), tombstone writes: hiddenSourceIds; erase/lift answers reduced in routes/lifecycle.ts",
   "contracts/repo/library.ts": "active sources only (SQL filter)",
+  "contracts/repo/library_reports.ts": "rwr-lib-reports-api: active sources only (SQL filter: a report, a cited source and a counted source are each active; a hidden one is neither listed, joined nor counted)",
   "data_export/catalog.ts": "rwr-data-export (V7 integration): the caller's own export; a shared source or reference target is written only when its retraction is neither staged nor committed (retracted_at IS NULL AND retraction_committed_at IS NULL), so a hidden source's title and link are never exported; held sources are the caller's own (owner-checked join)",
   "documents/hub.ts": "hub centre title: isHiddenLifecycle",
   "documents/seed.ts": "a hidden dossier is not transcluded: hiddenSourceIds",
@@ -170,6 +171,7 @@ const CLAIM_GUARDED: Record<string, string> = {
   "documents/hub.ts": "contested_claims: CLAIM_OF_HIDDEN_SYNTHESIS",
   "contracts/repo/suggestions.ts": "rwr-cleanup-scan: CLAIM_LIVE (CLAIM_OF_HIDDEN_SYNTHESIS) on every claim it selects, and again on read (liveSql)",
   "contracts/repo/saved.ts": "rwr-saved claim views: a claim of a hidden synthesis reads unavailable to a non-admin (CLAIM_OF_HIDDEN_SYNTHESIS, V6 integration)",
+  "contracts/repo/library_reports.ts": "rwr-lib-reports-api: no claim text at all (ids and counts); a claim of a hidden synthesis is not answered for (CLAIM_OF_HIDDEN_SYNTHESIS) and a hidden synthesis is no report, so its claims are never counted",
 };
 const CLAIM_NOT_TEXT: Record<string, string> = {
   "contracts/logic/hidden.ts": "the predicates themselves (CLAIM_OF_HIDDEN_SYNTHESIS, CORROBORATION_LINE_OF_HIDDEN): existence tests, no text returned",

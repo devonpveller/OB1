@@ -1,0 +1,212 @@
+[
+  {
+    "name": "M1 ignores the caller: every owner's private report is read as if the caller owned it (the planted red-first stub: no owner filter)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE p.owner_sub IS NOT NULL)"
+      }
+    ]
+  },
+  {
+    "name": "M2 private reports in counts only: the node total also counts other people's private reports",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "(SELECT count(*) FROM rep) AS total",
+        "replace": "(SELECT count(*) FROM rep) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $1::text) AS total"
+      }
+    ]
+  },
+  {
+    "name": "M2b private reports in counts only: a source's cited-by total also counts other people's private reports",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "count(*) OVER (PARTITION BY l.item) AS total",
+        "replace": "count(*) OVER (PARTITION BY l.item) + (SELECT count(*) FROM public.research_private_reports xp WHERE xp.owner_sub IS DISTINCT FROM $1::text AND jsonb_typeof(xp.metadata -> 'source_ids') = 'array' AND (xp.metadata -> 'source_ids') ? l.item::text) AS total"
+      }
+    ]
+  },
+  {
+    "name": "M3 drops the shared check: a private report with no idea (a 'personal' run's, slot 796) is treated as shared",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE ($1::text IS NOT NULL AND p.owner_sub = $1::text) OR p.idea_id IS NULL)"
+      }
+    ]
+  },
+  {
+    "name": "M3b drops the active check: a hidden (suppressed) report is a node",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE y.content_type = 'research_synthesis' AND ${ACTIVE(\"y\")}",
+        "replace": "WHERE y.content_type = 'research_synthesis'"
+      }
+    ]
+  },
+  {
+    "name": "M4 the private-report owner is the raw subject, not rule D2 (an admin acting as alice reads as alice)",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  const ownerOf = claimOwnerOf(deps);",
+        "replace": "  // deno-lint-ignore no-explicit-any\n  const ownerOf = (c: any): string | null => (c.get(\"identity\") as { sub?: string } | undefined)?.sub ?? null; void claimOwnerOf;"
+      }
+    ]
+  },
+  {
+    "name": "M5 linked: the claim visibility rule is dropped (another person's private-only claim is answered for)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE c.id = ANY($2::uuid[]) AND c.status = 'active' AND ${claimVisibleTo(\"c\", \"$1\")}",
+        "replace": "WHERE c.id = ANY($2::uuid[]) AND c.status = 'active' AND $1::text IS DISTINCT FROM '~'"
+      }
+    ]
+  },
+  {
+    "name": "M6 linked: a research synthesis (a report id) is answered as a source",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($2::uuid[]) AND ${ACTIVE(\"s\")}),"
+      }
+    ]
+  },
+  {
+    "name": "M7 linked: a hidden (suppressed) source is answered",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis' AND ${ACTIVE(\"s\")}),",
+        "replace": "WHERE s.id = ANY($2::uuid[]) AND s.content_type <> 'research_synthesis'),"
+      }
+    ]
+  },
+  {
+    "name": "M8 linked: no per-id cap",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "k.n <= $3",
+        "replace": "k.n <= $3 + 100000"
+      }
+    ]
+  },
+  {
+    "name": "M9 side card: the run is named without the own-run check",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "    run = await ownRun(db, who, root);",
+        "replace": "    run = (await ownRun(db, who, root)) ?? ({ id: root, question: \"\" } as never);"
+      }
+    ]
+  },
+  {
+    "name": "M10 linked: a private-report link is joined without the owner filter (another person's private claim becomes an item)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "JOIN rep r ON r.private AND r.id = pc.report_id",
+        "replace": "JOIN public.research_private_reports r ON r.id = pc.report_id"
+      }
+    ]
+  },
+  {
+    "name": "M11 the id list has no length limit",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "parts.length > lr.LINKED_IDS_MAX",
+        "replace": "parts.length > 100000"
+      }
+    ]
+  },
+  {
+    "name": "M12 a malformed id is passed to the database (the answer is the database's cast refusal, not the one sentence)",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  if (!parts.every((x) => UUID_RE.test(x))) return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M13 a repeated id is accepted",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "  if (new Set(ids).size !== ids.length) return null;\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M14 the private, no-store header is dropped from the 200 answers",
+    "edits": [
+      {
+        "file": "contracts/routes/library_reports.ts",
+        "find": "    c.header(\"cache-control\", REPORTS_NO_STORE);\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "M15 linked: a claim of a hidden synthesis is answered for",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}),",
+        "replace": "AND true),"
+      }
+    ]
+  },
+  {
+    "name": "M16 the side card reads any owner's private report",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "    FROM rep r WHERE r.id = $2::uuid LIMIT 1`;",
+        "replace": "    FROM (SELECT * FROM rep UNION ALL SELECT p.id, true, coalesce(p.title, ''), coalesce(p.researched_on, p.created_at::date), p.updated_at, coalesce(p.metadata, '{}'::jsonb), p.idea_id, p.job_id, coalesce(p.research_query, '') FROM public.research_private_reports p WHERE p.owner_sub IS DISTINCT FROM $1::text) r WHERE r.id = $2::uuid LIMIT 1`;"
+      }
+    ]
+  },
+  {
+    "name": "TM9 the private-report owner match ignores letter case (a report owned by BOB reads as bob's)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE $1::text IS NOT NULL AND lower(p.owner_sub) = lower($1::text))"
+      }
+    ]
+  },
+  {
+    "name": "TM10a a private report with no owner (NULL or '') is read by every signed-in caller",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE p.owner_sub = $1::text OR coalesce(p.owner_sub, '') = '')"
+      }
+    ]
+  },
+  {
+    "name": "TM10b a NULL owner matches a NULL caller (an admin acting as someone, an on-behalf caller read the ownerless private report)",
+    "edits": [
+      {
+        "file": "contracts/repo/library_reports.ts",
+        "find": "WHERE $1::text IS NOT NULL AND p.owner_sub = $1::text)",
+        "replace": "WHERE p.owner_sub IS NOT DISTINCT FROM $1::text)"
+      }
+    ]
+  }
+]

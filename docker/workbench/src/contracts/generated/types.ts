@@ -1293,6 +1293,19 @@ export type LiftRequest = {
   note?: string;
 };
 
+export type LinkedReports = {
+  per_item: number;
+  items: Array<LinkedReportsItem>;
+};
+
+export type LinkedReportsItem = {
+  id: string;
+  kind: string;
+  relation: string;
+  total: number;
+  reports: Array<ReportRef>;
+};
+
 export type Need = {
   need: string;
   status: string;
@@ -2074,6 +2087,19 @@ export type ReopenCandidates = {
   candidates: Array<ReopenCandidate>;
 };
 
+export type ReportCard = {
+  id: string;
+  kind: string;
+  title: string;
+  date: string;
+  sources: number;
+  claims: number;
+  private: boolean;
+  question: string | null;
+  started_from: ReportStartedFrom;
+  run_id: string | null;
+};
+
 export type ReportCredibility = {
   report_id: string | null;
   job_id: string | null;
@@ -2091,6 +2117,34 @@ export type ReportCredibility = {
   basis: string | null;
   statement: string;
 };
+
+export type ReportNode = {
+  id: string;
+  kind: string;
+  title: string;
+  date: string;
+  sources: number;
+  claims: number;
+  private: boolean;
+};
+
+export type ReportNodes = {
+  total: number;
+  limit: number;
+  reports: Array<ReportNode>;
+};
+
+export type ReportRef = {
+  id: string;
+  title: string;
+  date: string;
+  private: boolean;
+};
+
+export type ReportStartedFrom = {
+  kind: string;
+  id: string;
+} | null;
 
 export type ResearchRunArchived = {
   id: string;
