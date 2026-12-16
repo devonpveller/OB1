@@ -421,6 +421,8 @@ describe("what the page keeps and the controls it uses", () => {
     await waitFor(() => expect(screen.getByTestId("fd-on-list")).toBeTruthy());
     expect(seen.filter((r) => r.method !== "GET").map((r) => r.method + " " + r.url)).toEqual(["POST /workbench/contract/gaps"]);
     expect(seen.filter((r) => /llm|chat\/completions|research\/start|gaps\/research|podcast|episode/.test(r.url))).toEqual([]);
+    // no claim's words are ever read (a claim drawn from a private report is its owner's): no claims read, no library read
+    expect(seen.filter((r) => /contract\/claims|contract\/library\//.test(r.url))).toEqual([]);
   });
   it("the source of the tab holds no storage or model call, and its stylesheet is scoped under .library .fordoc", () => {
     const code = ["ForDocument.tsx", "fordoc-data.ts", "fordoc-model.ts"].map((f) => readFileSync("src/screens/library/" + f, "utf8")).join("\n");
