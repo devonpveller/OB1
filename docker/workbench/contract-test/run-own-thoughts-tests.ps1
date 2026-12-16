@@ -146,29 +146,53 @@ try {
   Check ($clean -notmatch 'PLANTED-') "no planted marker is in the run's output"
 
   Write-Host '[5] the mutant: the subject not enforced'
-  $null = Psql "CREATE OR REPLACE FUNCTION public.owner_private_thoughts_search(p_sub TEXT, p_q TEXT, p_limit INT DEFAULT 25) RETURNS TABLE (thought_id BIGINT, title TEXT, snippet_src TEXT, created_at TIMESTAMPTZ) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS `$`$ SELECT th.id, left(th.content, 120), substr(th.content, 1, 600), th.created_at FROM public.thoughts th WHERE strpos(lower(th.content), lower(btrim(p_q))) > 0 LIMIT 50 `$`$"
+  $null = Psql "CREATE OR REPLACE FUNCTION public.owner_private_thoughts_search(p_sub TEXT, p_q TEXT, p_limit INT DEFAULT 25) RETURNS TABLE (thought_id BIGINT, title TEXT, snippet_src TEXT, created_at TIMESTAMPTZ, source TEXT) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS `$`$ SELECT th.id, left(th.content, 120), substr(th.content, 1, 600), th.created_at, th.metadata->>'source' FROM public.thoughts th WHERE strpos(lower(th.content), lower(btrim(p_q))) > 0 LIMIT 50 `$`$"
   $out = RunTest
   $clean = ($out -replace '\x1b\[[0-9;]*m', '')
   Check ($script:rc -ne 0 -and $clean -match '1 failed' -and $clean -match 'not theirs|B saw|Values are not equal') 'the mutant (no user_id = subject) makes the integration test FAIL on the isolation assertion (not on something else)'
   Check ($clean -notmatch 'PLANTED-A-[A-Z]+-[0-9a-f]{6}.*PLANTED-B') 'still no marker pair in the output'
-  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
-  Check ((FnState) -eq $fnGood) 'init-own-thoughts-search.sql restores the function exactly (the mutant is gone)'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check ((FnState) -eq $fnGood) 'init-own-thoughts-source.sql (slot 818, DROP + CREATE) restores the function exactly (the mutant is gone)'
   $out = RunTest
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
 
-  Write-Host '[6] revert and re-init'
+  Write-Host '[6] slot 818 revert is slot 530 byte for byte; the 530 revert and re-init'
+  function DumpMd5 { return (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E "^.(un)?restrict " | md5sum').Trim() }
+  $d818 = DumpMd5
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
+  Check ($script:rc -eq 0) 'revert-own-thoughts-source.sql runs'
+  $cols = (Psql "SELECT array_to_string(proargnames, ',') FROM pg_proc WHERE oid = to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')").Trim()
+  Check ($cols -notmatch 'source') "after the 818 revert the result has no source column ($cols)"
+  $r818 = FnState; $dRev = DumpMd5
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
+  Check ($script:rc -eq 0 -and (FnState) -eq $r818) 'the 818 revert is re-runnable and changes nothing'
+  $null = Psql 'DROP FUNCTION public.owner_private_thoughts_search(text,text,integer)'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
+  Check ((FnState) -eq $r818) 'revert-818 equals a fresh slot 530 init: definition, ACL and comment (md5)'
+  Check ((DumpMd5) -eq $dRev) 'revert-818 equals a fresh slot 530 init: pg_dump -s of the whole database, byte for byte'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check (((FnState) -eq $fnGood) -and ((DumpMd5) -eq $d818)) 'init 818 again: the function and the whole schema dump are what the chain made'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check (((FnState) -eq $fnGood) -and ((DumpMd5) -eq $d818)) 'a second init of 818 changes nothing (idempotent)'
   $before = Snapshot
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-search.sql')
-  Check ((FnState) -eq 'absent') 'the revert drops the function'
-  Check ((Snapshot) -eq $before) 'after the revert every other public function (definition and ACL) is byte-identical to before'
+  Check ((FnState) -eq 'absent') 'the 530 revert (after 818 is reverted) drops the function'
+  Check ((Snapshot) -eq $before) 'after the reverts every other public function (definition and ACL) is byte-identical to before'
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-search.sql')
-  Check ($script:rc -eq 0) 'the revert is re-runnable'
+  Check ($script:rc -eq 0) 'the 530 revert is re-runnable'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check (($script:rc -ne 0) -and ((FnState) -eq 'absent')) '818 is refused (nothing changed) without 530'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
-  Check ((FnState) -eq $fnGood) 'init again restores the function exactly'
-  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
-  Check (((FnState) -eq $fnGood) -and ((Snapshot) -eq $before)) 'a second init changes nothing'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check (((FnState) -eq $fnGood) -and ((Snapshot) -eq $before)) 'init 530 then 818 restores the function exactly'
   $o = PsqlFile $feat
   Check ($o -match 'check: OK') 'the check is OK again'
+  # a function without the source column is reported by the check (the 530 shape)
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
+  $o = PsqlFile $feat
+  Check (($o -match 'returns no source column') -and ($o -match 'check: FAIL')) 'the check says so when slot 818 is not applied'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   # 530 refuses without 480: drop the role dependency check by running it where owner_private_subject_ok is absent
   $null = Psql 'DROP FUNCTION public.owner_private_thoughts_search(text,text,integer)'
   $null = Psql 'ALTER FUNCTION public.owner_private_subject_ok(text) RENAME TO owner_private_subject_ok_hidden'
@@ -176,6 +200,7 @@ try {
   Check (($script:rc -ne 0) -and ($o -match 'slot 480') -and ((FnState) -eq 'absent')) '530 is refused (nothing changed) without 480'
   $null = Psql 'ALTER FUNCTION public.owner_private_subject_ok_hidden(text) RENAME TO owner_private_subject_ok'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check ((FnState) -eq $fnGood) 'restored after the refusal test'
 } finally {
   $null = Dk rm -f -v $db; $null = Dk network rm $net

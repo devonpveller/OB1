@@ -14,6 +14,7 @@ export const OwnThoughtHit = z.object({
   date: z.string().openapi({ example: "2026-11-01T10:00:00.000Z", description: "when the thought was saved" }),
   private: z.boolean().openapi({ example: true, description: "always true: visible to its owner only" }),
   marker: z.string().openapi({ example: "private to you", description: "always the words: private to you" }),
+  source: z.string().optional().openapi({ example: "Claude", description: "the app the thought was captured from, as a short plain-text label (at most 60 characters); absent when the thought records none" }),
 }).openapi("OwnThoughtHit");
 
 export const OwnThoughts = z.object({
@@ -26,6 +27,6 @@ export const OWN_THOUGHTS_EXAMPLE = {
   private: true, query: "compost",
   results: [{
     kind: "thought", id: "4711", title: "Compost idea for the allotment", snippet: "Try <<HL>>compost<</HL>> tea on the beans",
-    state: "current", lifecycle: null, page_class: null, date: "2026-11-01T10:00:00.000Z", private: true, marker: "private to you",
+    state: "current", lifecycle: null, page_class: null, date: "2026-11-01T10:00:00.000Z", private: true, marker: "private to you", source: "Claude",
   }],
 };

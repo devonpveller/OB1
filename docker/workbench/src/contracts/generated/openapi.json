@@ -6151,6 +6151,11 @@
             "type": "string",
             "example": "private to you",
             "description": "always the words: private to you"
+          },
+          "source": {
+            "type": "string",
+            "example": "Claude",
+            "description": "the app the thought was captured from, as a short plain-text label (at most 60 characters); absent when the thought records none"
           }
         },
         "required": [
@@ -20244,7 +20249,8 @@
                       "page_class": null,
                       "date": "2026-11-01T10:00:00.000Z",
                       "private": true,
-                      "marker": "private to you"
+                      "marker": "private to you",
+                      "source": "Claude"
                     }
                   ]
                 },

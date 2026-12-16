@@ -524,3 +524,4 @@ plus read-only `search` / `fetch` for ChatGPT connector compatibility.
 - This stack is based on the community `integrations/kubernetes-deployment`
   variant (direct Postgres, OpenAI-compatible API) rather than the default
   Supabase + OpenRouter path in `docs/01-getting-started.md`.
+- **Slot 818 (Ctrl K "captured from <app>") deploy window:** apply `init-own-thoughts-source.sql` BEFORE the workbench image that selects `source` (that image answers 500 against a database with only slot 530); and re-running slot 530's `init-own-thoughts-search.sql` after 818 fails with 42P13 (a function's result type cannot change under CREATE OR REPLACE), so run `revert-own-thoughts-source.sql` first.

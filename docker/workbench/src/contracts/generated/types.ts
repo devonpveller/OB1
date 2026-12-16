@@ -1372,6 +1372,7 @@ export type OwnThoughtHit = {
   date: string;
   private: boolean;
   marker: string;
+  source?: string;
 };
 
 export type OwnThoughts = {

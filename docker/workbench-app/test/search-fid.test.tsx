@@ -26,7 +26,6 @@ const server = { current: fakeServer() };
 let who: Person;
 let seen: { method: string; url: string }[];
 let slow = 0;
-let withSource = false; // the own-thoughts answer carries a `source` (the real route does not yet: see the findings)
 
 const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 function wire() {
@@ -57,7 +56,6 @@ function wire() {
     if (p === "/workbench/contract/search" && slow) { const ms = slow; slow = 0; await new Promise((r) => setTimeout(r, ms)); }
     const r = thoughts.handle(me, method, url) ?? lib.handle(who, method, url, body) ?? saved.handle(me, method, url, body) ?? docs.handle(who, method, url, body);
     if (!r) return j(404, { error: `no fake for ${method} ${url}` });
-    if (withSource && p === "/workbench/contract/own-thoughts/search") return j(r.status, { ...(r.body as any), results: (r.body as any).results.map((x: any) => ({ ...x, source: "Claude" })) });
     return j(r.status, r.body);
   });
 }
@@ -67,7 +65,7 @@ async function boot(opts: { lock?: boolean; as?: Person; keep?: boolean } = {}) 
   cleanup(); clearRequestLog(); resetState(); resetKept(); titles.clear(); setKeptActAs(false);
   lib.reset(); docs.reset(); saved.reset(); thoughts.reset();
   if (!opts.keep) server.current = fakeServer();
-  who = opts.as ?? "alice"; seen = []; slow = 0; withSource = false;
+  who = opts.as ?? "alice"; seen = []; slow = 0;
   thoughts.plant(PEOPLE.alice.sub, "THOUGHT-ALICE compost tea on the beans\nsecond line");
   thoughts.plant(PEOPLE.bob.sub, "THOUGHT-BOB tomato feed notes");
   if (opts.lock) lib.plantAccount(who, "ui.locked_document", CPU);
@@ -140,14 +138,104 @@ describe("a thought row: the Thought label, where it came from, when, and 'priva
     expect(within(r).getByTestId("private-tag").textContent).toBe("private to you");
     expect(r.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/); // no ISO string
   });
-  it("when the search says which app captured it, the row says 'captured from <app>'", async () => {
+  // the capture app (rwr-search-source): the fake back end plants a source exactly as the real route answers it (e2e/thoughts-fake.mjs copies
+  // routes/own_thoughts.ts: a plain string, markers and control characters out, 60 characters at most, no key at all when blank or not a string)
+  const line = (k: string) => within(row(k)).getByTestId("thought-line").textContent!;
+  const when = "\\d{1,2} [A-Z][a-z]{2}( \\d{4})?";
+  it("a thought captured by 'Claude' says 'captured from Claude'; the marker 'private to you' stays once", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST captured from the Claude app", "Claude");
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(1));
+    expect(line(keys()[0])).toMatch(new RegExp("^captured from Claude \u00b7 " + when + " \u00b7 private to you$"));
+    expect(within(row(keys()[0])).getAllByTestId("private-tag")).toHaveLength(1);
+  });
+  it("a thought with no recorded app (none, blank, or not a string) says 'captured' and never 'from'", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST one has none");
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST two is blank", "   ");
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST three is an object", { secret: "NESTED-LEAK" } as unknown as string);
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(3));
+    for (const k of keys()) {
+      expect(line(k)).toMatch(new RegExp("^captured \u00b7 " + when + " \u00b7 private to you$"));
+      expect(within(row(k)).getAllByTestId("private-tag")).toHaveLength(1);
+    }
+    expect(document.body.textContent).not.toMatch(/NESTED-LEAK|\[object Object\]/);
+  });
+  it("a hostile source (markup, 500 characters, a forged highlight) is shown as plain text, capped, and nothing is drawn or run", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST hostile", `<img src=x onerror="window.__pwned=1"><<HL>>${"y".repeat(500)}<</HL>>`);
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(1));
+    const r = row(keys()[0]);
+    expect(r.querySelector("img")).toBeNull();
+    expect((window as any).__pwned).toBeUndefined();
+    const from = line(keys()[0]).replace(/^captured from /, "").split(" \u00b7 ")[0];
+    expect(from.length).toBeLessThanOrEqual(60);
+    expect(from.startsWith("<img src=x onerror=")).toBe(true);
+    expect(r.querySelector("mark")?.textContent ?? "").not.toMatch(/y{5}/); // the forged highlight is not a highlight
+  });
+  it("the label is drawn inside <bdi>, so a bidi character that leaked cannot reorder '· date · private to you'", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST rlo", "Claude\u202e");
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(1));
+    const tl = within(row(keys()[0])).getByTestId("thought-line");
+    const bdi = tl.querySelector("bdi");
+    expect(bdi?.textContent).toBe("Claude");
+    expect(tl.textContent).toMatch(/^captured from Claude \u00b7 /);
+    expect(tl.lastElementChild?.getAttribute("data-testid")).toBe("private-tag"); // 'private to you' stays last in the DOM
+  });
+  it("another person never sees a source label: B searching A's words gets no row and no label", async () => {
+    await boot({ as: "bob" });
+    thoughts.plant(PEOPLE.alice.sub, "SRCTEST alice only", "ALICE-ONLY-APP");
+    thoughts.plant(PEOPLE.bob.sub, "SRCTEST bob own", "Bob-App");
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRCTEST");
+    await waitFor(() => expect(keys().length).toBe(1));
+    expect(line(keys()[0])).toMatch(/^captured from Bob-App /);
+    expect(document.body.textContent).not.toMatch(/ALICE-ONLY-APP|alice only/);
+  });
+  it("a library source row beside a thought row: no thought line, no 'captured', no private tag; the thought row keeps its own (F1)", async () => {
+    await boot();
+    thoughts.plant(PEOPLE.alice.sub, "SRC-SHARED Source 1 is in my own note too", "Claude");
+    ctrlK();
+    pickScope(/^Library and my thoughts$/);
+    type("SRC-SHARED Source 1");
+    await waitFor(() => expect(keys().some((k) => k.startsWith("source:"))).toBe(true));
+    await waitFor(() => expect(keys().some((k) => k.startsWith("thought:"))).toBe(true));
+    const srcRows = keys().filter((k) => k.startsWith("source:"));
+    expect(srcRows.length).toBeGreaterThan(0);
+    for (const k of srcRows) {
+      const r = row(k);
+      expect(within(r).queryByTestId("thought-line"), k).toBeNull();
+      expect(r.textContent, k).not.toMatch(/captured/i);
+      expect(within(r).queryByTestId("private-tag"), k).toBeNull(); // a shared source: no private tag
+    }
+    const t = row(keys().find((k) => k.startsWith("thought:"))!);
+    expect(within(t).getAllByTestId("thought-line")).toHaveLength(1);
+    expect(within(t).getAllByTestId("private-tag")).toHaveLength(1);
+  });
+  it("a library row in 'Whole library' has none of it either (no thought line, no captured, no private tag on a public row)", async () => {
     await boot();
     ctrlK();
-    withSource = true;
-    pickScope(/^Library and my thoughts$/);
-    type("THOUGHT-ALICE");
-    await waitFor(() => expect(keys().length).toBe(1));
-    expect(within(row(keys()[0])).getByTestId("thought-line").textContent).toMatch(/^captured from Claude \u00b7 \d{1,2} [A-Z][a-z]{2}( \d{4})? \u00b7 private to you$/);
+    type("SRC-SHARED Source 1");
+    await waitFor(() => expect(keys().length).toBeGreaterThan(0));
+    for (const k of keys()) {
+      expect(within(row(k)).queryByTestId("thought-line"), k).toBeNull();
+      expect(row(k).textContent, k).not.toMatch(/captured/i);
+      expect(within(row(k)).queryByTestId("private-tag"), k).toBeNull();
+    }
   });
   it("shortDate: this year without the year, another year with it, nothing for no date", () => {
     const now = Date.parse("2026-12-12T10:00:00Z");

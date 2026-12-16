@@ -31,9 +31,9 @@ const env = (m: Record<string, string>) => (k: string) => m[k];
 
 const MARK_A = "PLANTED-A-7f3c9e";
 const MARK_B = "PLANTED-B-51d0aa";
-type Row = { id: number; user_id: string | null; content: string; created_at: string };
+type Row = { id: number; user_id: string | null; content: string; created_at: string; source?: string | null };
 const ROWS: Row[] = [
-  { id: 1, user_id: "alice", content: `Alice private idea about gardens ${MARK_A} and compost`, created_at: "2026-11-01T10:00:00.000Z" },
+  { id: 1, user_id: "alice", content: `Alice private idea about gardens ${MARK_A} and compost`, created_at: "2026-11-01T10:00:00.000Z", source: "Claude" },
   { id: 2, user_id: "bob", content: `Bob private idea about gardens ${MARK_B}`, created_at: "2026-11-02T10:00:00.000Z" },
   { id: 3, user_id: null, content: "A shared thought about gardens (no owner)", created_at: "2026-11-03T10:00:00.000Z" },
 ];
@@ -49,7 +49,7 @@ function fakeDb() {
       const needle = String(q).trim().toLowerCase();
       const rows = unusable(sub) || needle.length < 2 ? [] : ROWS.filter((r) => r.user_id !== null && r.user_id === sub && r.content.toLowerCase().includes(needle)).slice(0, Number(n));
       return Promise.resolve(rows.map((r) => ({
-        thought_id: String(r.id), title: r.content.split(/\r?\n/)[0].slice(0, 120), snippet_src: r.content.slice(0, 600), created_at: r.created_at,
+        thought_id: String(r.id), title: r.content.split(/\r?\n/)[0].slice(0, 120), snippet_src: r.content.slice(0, 600), created_at: r.created_at, source: r.source ?? null,
       })) as unknown as T[]);
     },
     tx: (fn) => fn(db),
@@ -92,6 +92,8 @@ Deno.test("the owner finds their own thought, marked private to you", async () =
   assertEquals(h.state, "current");
   assertEquals(h.lifecycle, null);
   assertEquals(h.date, "2026-11-01T10:00:00.000Z");
+  assertEquals(h.source, "Claude");
+  assertEquals(Object.keys(h).sort(), ["date", "id", "kind", "lifecycle", "marker", "page_class", "private", "snippet", "source", "state", "title"], "the hit carries exactly the schema's keys: no field beyond it");
   assert(r.headers.get("cache-control")?.includes("no-store"));
 });
 
@@ -275,4 +277,32 @@ Deno.test("no shared surface reads the own-thoughts repo (only its route)", asyn
   // rwr-chat-subjects-api: a person's library chat is the one other reader - it reads their OWN thoughts, keyed by the identity seam's subject and
   // only when ownThoughtsEligible (rooms/subjects.ts); the room is per person, never a shared surface
   assertEquals(offenders, ["contracts/routes/own_thoughts.ts", "rooms/subjects.ts"]);
+});
+
+Deno.test("sourceLabel: plain text, capped at 60, no control characters or highlight markers, nothing when blank or not a string", async () => {
+  const { sourceLabel } = await import("./routes/own_thoughts.ts");
+  assertEquals(sourceLabel("Claude"), "Claude");
+  assertEquals(sourceLabel("  Open WebUI chat  "), "Open WebUI chat");
+  assertEquals(sourceLabel("<img src=x onerror=alert(1)>"), "<img src=x onerror=alert(1)>", "markup is data: kept as text for the app to draw as text");
+  assertEquals(sourceLabel("x".repeat(500)).length, 60);
+  assertEquals(sourceLabel("a\u0000b\nc\u001bd"), "a b c d");
+  assertEquals(sourceLabel("<<HL>>Claude<</HL>>"), "Claude");
+  for (const v of ["", "   ", "\n\t", null, undefined, 7, { secret: "x" }, ["a"]]) assertEquals(sourceLabel(v), "", String(v));
+});
+
+Deno.test("sourceLabel: zero-width and bidi characters are removed, a label with no visible character is blank, the cap counts code points", async () => {
+  const { sourceLabel } = await import("./routes/own_thoughts.ts");
+  assertEquals(sourceLabel("\u200b\u200c\u200d\u2060"), "", "zero-width only is blank");
+  assertEquals(sourceLabel("\ufeff"), "", "a BOM alone is blank");
+  assertEquals(sourceLabel("\u00a0\u3000\u2003"), "", "no-break and Unicode spaces alone are blank");
+  assertEquals(sourceLabel("Claude\u202e"), "Claude", "an unterminated RLO is removed");
+  assertEquals(sourceLabel("\u202eCla\u2066ude\u2069\u202c"), "Claude", "overrides and isolates inside a label are removed");
+  assertEquals(sourceLabel("\u200bCl\u200eaude\ufeff"), "Claude", "mixed invisible characters around and inside");
+  assertEquals(sourceLabel("<<\u200bHL>>x<</\u200bHL>>"), "x", "a marker rebuilt from invisible characters is still removed");
+  assertEquals(sourceLabel("\t\n"), "", "tab and newline alone are blank");
+  const emoji = "a".repeat(59) + "😀😀";
+  const cut = sourceLabel(emoji);
+  assertEquals(Array.from(cut).length, 60, "60 code points");
+  assertEquals(cut, "a".repeat(59) + "😀", "the cap never splits a surrogate pair");
+  assert(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(cut), "no lone surrogate");
 });

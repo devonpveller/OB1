@@ -242,7 +242,13 @@ await chip("/^Library and my thoughts/"); await rowsReady(1); await settled();
 ok((await text(T2("picker-scope-hint"))) === "Adds your thoughts (only yours)" && /^What are thoughts\?/.test(await text(T2("picker-scope-help"))), "'Library and my thoughts' says what a thought is (the 'What are thoughts?' note) and what the scope adds");
 k = await optionKeys();
 const tl = await text(`[data-key="${k[0]}"] ${T2("thought-line")}`);
-ok(/^captured \u00b7 \d{1,2} [A-Z][a-z]{2}( \d{4})? \u00b7 private to you$/.test(tl) && (await text(`[data-key="${k[0]}"] .ip-kind`)) === "Thought", `the thought row: the Thought label, then '${tl}'`);
+ok(/^captured from Claude \u00b7 \d{1,2} [A-Z][a-z]{2}( \d{4})? \u00b7 private to you$/.test(tl) && (await text(`[data-key="${k[0]}"] .ip-kind`)) === "Thought", `the thought row: the Thought label, then '${tl}' (captured from the app the thought records)`);
+const tl2 = await Promise.all(k.slice(1).map((x) => text(`[data-key="${x}"] ${T2("thought-line")}`)));
+ok(tl2.some((t) => t.startsWith("captured from <b>WWW")) && (await ev(`!document.querySelector('[data-testid=picker-list] b')`)), "a markup label is drawn as plain text (no <b> element), capped at 60 characters");
+ok(!/Bob-Only-App/.test(await ev(`document.body.innerText`)), "alice never sees bob's capture app");
+await view(400, 900); await sleep(300);
+ok((await ev(`(()=>{const l=document.querySelector('[data-testid=picker-list]');return l.scrollWidth<=l.clientWidth+1 && [...l.querySelectorAll('[data-testid=thought-line]')].every((e)=>e.getBoundingClientRect().right<=l.getBoundingClientRect().right+0.5)})()`)), "400 px: a long capture-app label wraps inside its row");
+await view(1440); await sleep(300);
 ok((await ev(`document.querySelectorAll('[data-key="${k[0]}"] [data-testid=private-tag]').length`)) === 1, "'private to you' is on the row once");
 await shot("search-library-and-my-thoughts");
 await esc();
@@ -306,6 +312,14 @@ ok(Object.keys((await stub("/__kept/bob"))).length === 0, "nothing was written f
 await setMode("alice");
 const dump9 = JSON.parse(await ev(`(async()=>JSON.stringify({local:Object.keys(localStorage),session:Object.keys(sessionStorage),cookie:document.cookie,idb:(await indexedDB.databases()).map(d=>d.name)}))()`));
 ok(dump9.local.every((x) => x === "workbench.theme") && dump9.session.length === 0 && dump9.cookie === "" && dump9.idb.length === 0, `a storage dump holds only workbench.theme ${JSON.stringify(dump9)}`);
+
+// ---- 9c. a label ending in a bidi override (review 1 F-A): the label is inside <bdi>, no override is on the page, and 'private to you' stays last
+await go("/library"); await open(); await typeIn("THOUGHT-RLO"); await chip("/^Library and my thoughts/"); await rowsReady(1); await settled();
+const rk = await optionKeys();
+const rlo = await ev(`(()=>{const l=document.querySelector('[data-key="${rk[0]}"] [data-testid=thought-line]');if(!l)return null;const b=l.querySelector('bdi');return JSON.stringify({text:l.textContent,bdi:b?b.textContent:null,last:l.lastElementChild?.getAttribute('data-testid')||null,bidi:/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]/.test(document.body.innerHTML)})})()`);
+const rj = rlo ? JSON.parse(rlo) : {};
+ok(rk.length === 1 && rj.bdi === "Claude" && rj.last === "private-tag" && rj.bidi === false && /^captured from Claude \u00b7 .* \u00b7 private to you$/.test(rj.text || ""), `a label with a bidi override: ${rlo}`);
+await esc();
 
 // ---- 10. retrieval only; nothing kept in the browser; no select
 const lg = await stub("/__log");
