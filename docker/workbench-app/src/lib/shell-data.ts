@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { applySignOut, personSignedIn, resetState } from "./state";
 import { setKeptActAs } from "./kept-query";
+import { safeLogoutUrl } from "./signout";
 
 export type Count = { n: number; more: boolean };
 export type ShellData = {
@@ -18,6 +19,7 @@ export type ShellData = {
   who: { subject: string; name: string } | null;
   whoDone?: boolean;    // the whoami read has ANSWERED (with a person or without): until then who is unknown, not failed
   defaultSubject: boolean;
+  logout?: string | null; // the logout address /auth/me returned (null: none, sign-in is off)
   signedOut?: boolean;  // /auth/me ANSWERED "not signed in" (an answer that failed says nothing: it is not a sign-out)
   running?: Count;      // MY research sessions queued or running (cards I own, not everyone's)
   failedJobs?: Count;   // intake jobs that offer a retry
@@ -75,6 +77,7 @@ export async function loadShellData(emit: (p: Patch) => void = () => {}): Promis
     ok(api("GET", "/workbench/auth/me")).then((m: any) => {
       setKeptActAs(!!m && !!m.impersonating); // an admin acting as someone: their kept search queries are neither read nor written
       meKnown = !!m && typeof m.kind === "string"; meDefault = meKnown && m.kind === KIND_DEFAULT; banner();
+      put({ logout: m ? safeLogoutUrl(m.logout) : null });
       if (m && typeof m.signed_in === "boolean") put({ signedOut: m.signed_in === false });
     }),
     ok(api("GET", `/workbench/contract/sessions?state=running&limit=${SESSIONS_LIMIT}`)).then((r) => put({ running: parseSessions(r) })),

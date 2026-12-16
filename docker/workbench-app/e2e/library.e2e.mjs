@@ -39,7 +39,20 @@ const idle = async (strip = true) => {
   }
   await sleep(200);
 };
-const go = async (path = "/library") => { events.length = 0; await send("Page.navigate", { url: origin + path }); await idle(path.startsWith("/library")); };
+// Opening an item records it in the account with an asynchronous write. A page that is navigated away while that write is still going
+// loses it (and the next open then starts from a list without it), so a go() to an item waits until the SERVER holds the item at the head
+// of the person's list (the stub's /__db), the condition the next step really depends on, instead of a fixed sleep.
+const go = async (path = "/library") => {
+  const m = /[?&]source=([^&]+)/.exec(path);
+  // an item the list already holds is not written again (its place does not change), so only a NEW item is waited for
+  const known = m ? ((await stub("/__db")).accounts.alice["library.recent"]?.value ?? []).some((x) => x.id === m[1]) : true;
+  events.length = 0; await send("Page.navigate", { url: origin + path }); await idle(path.startsWith("/library"));
+  if (m && !known) {
+    const t = Date.now(); let head = null;
+    while (Date.now() - t < 10000) { const v = (await stub("/__db")).accounts.alice["library.recent"]?.value; head = v?.[0]?.id ?? null; if (head === m[1]) break; await sleep(100); }
+    if (head !== m[1]) console.log(`NOTE go(${path}): the server's list head is ${head}, not the opened item, after 10 s`);
+  }
+};
 const AXE = readFileSync("/axe/axe.min.js", "utf8");
 async function axe(label) {
   await ev(AXE + ";1");

@@ -72,7 +72,7 @@ function Shell({ load }: { load: Load }) {
       {/* the page behind the Ctrl+K dialog is inert while it is open (no focus, clicks or screen reader reach it) */}
       <div className="page" data-testid="page" inert={searching}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to the screen</a>
-      <TopBar who={d.who} locked={locked} onSearch={() => setSearching(true)} onUnlock={unlock} />
+      <TopBar who={d.who} locked={locked} logout={d.logout} onSearch={() => setSearching(true)} onUnlock={unlock} />
       {d.defaultSubject && <DefaultSubjectBanner />}
       <div className="body">
         <Rail path={route.path} d={d} locked={locked} last={last} />

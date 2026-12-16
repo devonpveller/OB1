@@ -1,12 +1,13 @@
 // The top bar: brand, the search box (opens Ctrl+K), the locked-document chip, + Start research, the avatar.
 import type { DocRef } from "../lib/state";
 import { Link } from "./Link";
+import { SignOut } from "./SignOut";
 
 const initials = (name: string) =>
   name.split(/[\s._@-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 
-export function TopBar({ who, locked, onSearch, onUnlock }:
-  { who: { subject: string; name: string } | null; locked: DocRef | null; onSearch: () => void; onUnlock: () => void }) {
+export function TopBar({ who, locked, logout, onSearch, onUnlock }:
+  { who: { subject: string; name: string } | null; locked: DocRef | null; logout?: string | null; onSearch: () => void; onUnlock: () => void }) {
   return (
     <header className="top" data-testid="topbar">
       <div className="brand">
@@ -31,6 +32,7 @@ export function TopBar({ who, locked, onSearch, onUnlock }:
       <Link to="/research/start" className="btn pri" data-testid="start-research">+ Start research</Link>
       <div className="top-right">
         {who && <div className="avatar" role="img" aria-label={`Signed in as ${who.name}`} title={who.name} data-testid="avatar">{initials(who.name)}</div>}
+        {who && logout && <SignOut key={who.subject} subject={who.subject} logout={logout} />}
       </div>
     </header>
   );
