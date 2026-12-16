@@ -713,8 +713,11 @@ t("topics (clear on change): hiding a topic's only source and erasing another to
     assertEquals(h.status, 200, JSON.stringify(h.json));
     const afterHide = await g("/topics?limit=300", "bob");
     assertEquals([has(afterHide.body, th), has(afterHide.body, tk)], [false, true], "the hidden-only topic is still in the shared list after the hide");
-    // erase: suppress (no dependence: it settles unlinked at once), then the erase door (D5 stage 4) - tombstone written, sources row gone
+    // erase: suppress, sever every connection (its leaf page cites it: one blocking connection) so it is unlinked, then the erase door
+    // (D5 stage 4) - tombstone written, sources row gone
     assertEquals((await writeRoute("POST", `/sources/${se}/suppress`, { reason: "clear-on-change test" })).status, 200);
+    const sv = await writeRoute("POST", `/sources/${se}/sever`, { all: true });
+    assertEquals([sv.status, sv.json.lifecycle], [200, "unlinked"], JSON.stringify(sv.json));
     tombs.push(se);
     const e = await writeRoute("POST", `/sources/${se}/erase`, { reason_type: "deliberate", note: "clear-on-change test", eraser: { kind: "user", user: "tester" } });
     assertEquals(e.status, 200, JSON.stringify(e.json));
