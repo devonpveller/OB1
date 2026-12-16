@@ -61,6 +61,16 @@ const ITEM_TABLE: Record<string, string> = {
   reference: "public.reference_records",
 };
 
+// rw-flag-ref-private-src: the record's source is one a flag can name - a shared source, a held source (the foreign-held
+// rule above still applies), or an erased one (its tombstone). A source that moved out of public.sources into
+// inlet_private_sources (slot 440/470) is none of these. The workbench's database role cannot read inlet_private_sources
+// (owner-only functions), and the owner-only function answers only the owner, so the exclusion is stated positively:
+// anything not shared, held or erased is a missing record, the same answer for the owner, another person and an admin.
+const SHARED_HELD_OR_ERASED_SOURCE = (src: string) =>
+  `(EXISTS (SELECT 1 FROM public.sources ss WHERE ss.id::text = (${src})::text)
+    OR EXISTS (SELECT 1 FROM public.held_sources hs WHERE hs.id::text = (${src})::text)
+    OR EXISTS (SELECT 1 FROM public.source_tombstones st WHERE st.source_id::text = (${src})::text))`;
+
 export interface FlagInput {
   item_kind: string;
   item_id: string;
@@ -77,10 +87,13 @@ export async function createFlag(db: Db, reg: RegistryReader, who: Identity, b: 
   if (!table) throw new BadRequest(`'${b.item_kind}' cannot be flagged`);
   const fromRef = await checkFrom(db, who, b.from); // the validated path is what is stored (backslashes read as slashes)
   // rw-held-record-residuals (F4): a reference record whose target is another user's held source is part of that
-  // held source - for the flagger it is a MISSING record (the same 404 'no such reference'), never an existence oracle
+  // held source - for the flagger it is a MISSING record (the same 404 'no such reference'), never an existence oracle.
+  // rw-flag-ref-private-src: likewise a record whose source is a PRIVATE (inlet) source, whoever asks (owner, another person,
+  // admin): the one 404, no flag row. A private source has no shared record to clean up.
   const found = b.item_kind === "reference"
     ? await db.query<{ ok: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM ${table} r WHERE r.id = $1 AND NOT ${FOREIGN_HELD_TARGET("r.source_id", "$2")}) AS ok`,
+      `SELECT EXISTS (SELECT 1 FROM ${table} r WHERE r.id = $1 AND NOT ${FOREIGN_HELD_TARGET("r.source_id", "$2")}
+         AND ${SHARED_HELD_OR_ERASED_SOURCE("r.source_id")}) AS ok`,
       [b.item_id, who.sub],
     )
     : b.item_kind === "claim"

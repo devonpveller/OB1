@@ -401,4 +401,48 @@ t("S6: legacy file `<own key><stop character>...` of another user - the caller g
   assertEquals(bad, []);
 });
 
+// rw-flag-ref-private-src: a reference record whose source is a PRIVATE (inlet) source cannot be flagged by anyone, and the
+// answer is the one a made-up reference id gets (no existence oracle). Shared references still flag; the held rule is unchanged.
+t("PR1: flag on a reference into a private source - the same 404 for owner, another person and admin, byte-identical to a made-up id; no flag row", async () => {
+  const OWNER = `flag-po-${rnd()}`;
+  const PRIV = crypto.randomUUID();
+  const REFP = crypto.randomUUID();
+  const MARK = `PRIVATE-TITLE-MARKER-${rnd()}`;
+  await sql(`INSERT INTO public.inlet_private_sources
+             SELECT (jsonb_populate_record(NULL::public.inlet_private_sources, to_jsonb(s) || jsonb_build_object(
+                       'id', $1::uuid, 'url', 'https://mail.example/' || $2::text, 'title', $2::text, 'content', 'private body ' || $2::text,
+                       'content_hash', md5($2::text), 'inlet_owner_sub', $3::text))).*
+               FROM public.sources s WHERE s.id = $4::uuid`, [PRIV, MARK, OWNER, SRC]);
+  // a record left pointing at a source that moved out of public.sources (slot 470): the validate trigger is off only while planting
+  const c = await pool!.connect();
+  try {
+    await c.queryObject(`ALTER TABLE public.reference_records DISABLE TRIGGER trg_reference_records_validate`);
+    await c.queryObject(`INSERT INTO public.reference_records (id, source_id, scope, selectors, provenance, pinned_revision, chunk_idx, created_by)
+      VALUES ($1, $2, 'span', '{"quote": {"exact": "x", "prefix": "", "suffix": ""}, "position": {"start": 0, "end": 1}}', 'user', 1, 0, $3)`, [REFP, PRIV, OWNER]);
+    await c.queryObject(`ALTER TABLE public.reference_records ENABLE TRIGGER trg_reference_records_validate`);
+  } finally { c.release(); }
+  try {
+    const rows = async () => (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.user_flags`))[0].n;
+    const before = await rows();
+    const ghost = crypto.randomUUID();
+    for (const who of [OWNER, B, "admin"]) {
+      const r = await mk(who, { item_kind: "reference", item_id: REFP });
+      const m = await mk(who, { item_kind: "reference", item_id: ghost });
+      assertEquals(r.status, 404, `${who}: ${r.text}`);
+      assertEquals([r.status, r.text], [m.status, m.text.replaceAll(ghost, REFP)], `${who}: byte-identical to a made-up id`);
+      assert(!r.text.includes(MARK), "no title in the answer");
+    }
+    assertEquals(await rows(), before, "no user_flags row written");
+    assertEquals((await sql(`SELECT 1 FROM public.user_flags WHERE item_id = $1`, [REFP])).length, 0);
+    // regression: the shared reference still flags, and the private SOURCE id as from.ref is refused as a missing source (checkFrom)
+    assertEquals((await mk(A, { item_kind: "reference", item_id: REF })).status, 201, "a shared reference still flags");
+    const f = await mk(A, { from: { kind: "source", ref: PRIV } });
+    const g = await mk(A, { from: { kind: "source", ref: crypto.randomUUID() } });
+    assertEquals([f.status, f.text], [404, g.text]);
+  } finally {
+    await sql(`DELETE FROM public.reference_records WHERE id = $1`, [REFP]);
+    await sql(`DELETE FROM public.inlet_private_sources WHERE id = $1`, [PRIV]);
+  }
+});
+
 Deno.test({ name: "close the pool", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => { await pool?.end(); } });
