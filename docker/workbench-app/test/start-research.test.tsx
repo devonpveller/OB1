@@ -196,7 +196,7 @@ describe("the preview and what Start sends (acceptance 2)", () => {
     await waitFor(() => expect(screen.getByTestId("leaves-links").textContent).toMatch(/https:\/\/example\.org\/public/));
     await waitFor(() => expect(screen.getByTestId("leaves-topic").textContent).toMatch(/topic of standard/));
     await waitFor(() => expect(screen.getByTestId("leaves-limits").textContent).toBe("Up to 2 rounds of searching, up to 40 pages read, and it stops after 10 minutes."));
-    expect(screen.getByTestId("estimate").textContent).toMatch(/^Standard: usually 10 to 20 minutes\./);
+    expect(screen.getByTestId("estimate").textContent).toMatch(/^Standard: usually 5 to 10 minutes\./);
     fireEvent.click(screen.getByTestId("depth-quick"));
     expect(screen.getByTestId("estimate").textContent).toMatch(/^Quick: usually about 5 minutes\./);
     await waitFor(() => expect(screen.getByTestId("leaves-limits").textContent).toMatch(/Up to 1 round of searching, up to 12 pages read, and it stops after 5 minutes\./), { timeout: 150000 });
@@ -497,11 +497,11 @@ describe("fidelity: Sources and the estimate", () => {
   it("the estimate names the admin limit in human units for each depth", async () => {
     await openAt();
     const est = () => screen.getByTestId("estimate").textContent;
-    expect(est()).toBe("Standard: usually 10 to 20 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.");
+    expect(est()).toBe("Standard: usually 5 to 10 minutes. It never runs past the admin limit (1 to 30 minutes). You can steer it while it runs.");
     fireEvent.click(screen.getByTestId("depth-quick"));
     expect(est()).toBe("Quick: usually about 5 minutes. A run never takes longer than the admin limit (1 to 30 minutes).");
     fireEvent.click(screen.getByTestId("depth-deep"));
-    expect(est()).toBe("Deep: usually 20 to 30 minutes, at most the admin limit (1 to 30 minutes). It follows up what is missing.");
+    expect(est()).toBe("Deep: usually 10 to 15 minutes, at most the admin limit (1 to 30 minutes). It follows up what is missing.");
     expect(document.body.textContent).not.toMatch(/under an hour|a few minutes/);
   });
 });
