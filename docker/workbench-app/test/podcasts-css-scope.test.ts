@@ -28,11 +28,16 @@ describe("voices.css is scoped to the Podcasts screen", () => {
   it("the shipped stylesheet has no way out of .podcasts", () => expect(violations(css)).toEqual([]));
   it("every inner flex row wraps and the player never outgrows its card (no sideways scroll inside main at 400 px)", () => {
     const rules = strip(css).split("}");
-    for (const sel of [".podcasts .pc-head", ".podcasts .pc-row", ".podcasts .pc-tabs", ".podcasts .pc-foot", ".podcasts .pc-teamlist", ".podcasts .pc-switch", ".podcasts .pc-body", ".podcasts .pc-cards", ".podcasts .pc-bar-line"]) {
+    for (const sel of [".podcasts .pc-head", ".podcasts .pc-row", ".podcasts .pc-tabs", ".podcasts .pc-foot", ".podcasts .pc-teamlist", ".podcasts .pc-switch", ".podcasts .pc-body", ".podcasts .pc-cards", ".podcasts .pc-bar-line", ".podcasts .pc-player-row", ".podcasts .np", ".podcasts .np-top", ".podcasts .np-ctl", ".podcasts .np-line", ".podcasts .np-dlink", ".podcasts .np-foot"]) {
       const rule = rules.find((r) => r.trim().startsWith(sel + " {")) ?? "";
       expect(rule, sel).toMatch(/flex-wrap:\s*wrap/);
     }
-    expect(css).toMatch(/\.podcasts \.pc-player audio \{[^}]*max-width: 100%/);
+    // rwr-pod-player: Now playing's columns shrink to the screen, its text breaks anywhere, and its transcript scrolls down inside its own box only
+    for (const sel of [".podcasts .np-rail", ".podcasts .np-strip", ".podcasts .np-main", ".podcasts .np-box", ".podcasts .np-text", ".podcasts .np-ep", ".podcasts .np-banner"]) expect(css, sel).toMatch(new RegExp(sel.replace(/\./g, "\.") + " \{[^}]*min-width: 0"));
+    expect(css).toMatch(/\.podcasts \.np-lines \{[^}]*list-style: none/); // the lines are an ordered list in the DOM but carry no numbers
+    expect(css).toMatch(/\.podcasts \.np-box \{[^}]*overflow-y: auto; overflow-x: hidden/);
+    expect(css).toMatch(/\.podcasts \.np-text \{[^}]*overflow-wrap: anywhere/);
+    expect(css).toMatch(/\.podcasts \.np-text \{[^}]*font-size: 18px[^}]*serif/);
     expect(css).toMatch(/\.podcasts \.pc-title \{[^}]*overflow-wrap: anywhere/);
     // rwr-pod-listen: the side panel, the main column and the cards can shrink to the screen (min-width: 0), and the bar is as wide as its row at most
     for (const sel of [".podcasts .pc-side", ".podcasts .pc-main", ".podcasts .pc-card", ".podcasts .pc-timeline", ".podcasts .pc-bar"]) expect(css, sel).toMatch(new RegExp(sel.replace(/\./g, "\.") + " \{[^}]*min-width: 0"));

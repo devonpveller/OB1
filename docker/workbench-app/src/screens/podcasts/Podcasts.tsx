@@ -3,6 +3,8 @@
 // and the status cards (Live now, In progress, Failed) sit above it. Mine / Shared is a label on each row. "Make an episode" is the dialog the
 // Studio switch and Open Studio open until Studio has its own screen. "Live now" stays empty until the discussion items land (rwr-disc-ui);
 // the Radios tab is a plain empty state until radios exist.
+// rwr-pod-player: the audio is the shell's ONE element (lib/player.ts); this screen has two views of it: the list (Listen) with a small player card, and
+// Now playing (?view=now), the transcript with its rail and timeline strip (NowPlaying.tsx).
 //
 // Everything is for ONE known subject: the screen lives under a key made of the last known subject (and the address), so a different
 // person on the page drops the lists, the open player, the open dialog and its draft. An episode's or request's title is shown here
@@ -16,12 +18,16 @@ import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import { ApiError } from "../../lib/api";
 import { forgetSettingsRead } from "../../lib/settings-read";
+import { playEpisode, usePlayer } from "../../lib/player";
 import { stateEpoch } from "../../lib/state";
 import {
-  audioUrl, beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
+  beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
   retryRequest, TABS, tabCounts, TAB_UNCONFIRMED, timeline, TITLE_MAX, UNCONFIRMED, when, whoIsSignedIn, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
 import { FailedCard } from "./FailedCard";
+import { NowPlaying } from "./NowPlaying";
+import { PlayerCard } from "./PlayerCard";
+import { stripRows } from "./now-data";
 import "./podcasts.css";
 
 type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
@@ -43,7 +49,9 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
   }
   syncKeptSubject(known);
   const search = window.location.search;
-  return <PodcastsScreen key={known + "|" + search} search={search} subject={known} />;
+  // the view (list or Now playing) is part of the address but not of the screen's identity: switching view keeps the lists, the tab and the draft
+  const keySearch = (() => { const q = new URLSearchParams(search); q.delete("view"); return q.toString(); })();
+  return <PodcastsScreen key={known + "|" + keySearch} search={search} subject={known} />;
 }
 
 // One list: loads on mount and on reload(); a failed RE-read keeps what is on screen (never an empty list).
@@ -68,7 +76,9 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   const [tab, setTab, tabProblem] = useTab(subject);
   const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const q = kept.text;
-  const [playing, setPlaying] = useState<string | null>(null);
+  const player = usePlayer();
+  const playing = player.id;
+  const nowView = new URLSearchParams(search).get("view") === "now";
   const [making, setMaking] = useState(() => fromSearch(search) !== null || makeRequested(search));
   const [note, setNote] = useState<string | null>(null);
   const [retryMsg, setRetryMsg] = useState<{ id: string; text: string } | null>(null);
@@ -93,8 +103,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   const counts = tabCounts(episodes, requests, pinList);
   const pinsBy = pinCounts(pinList);
   const items = timeline(tab, episodes, requests, pinList, q);
-  const playingEp = playing ? episodes.find((e) => e.id === playing) ?? null : null;
-  const playingTitle = playingEp?.title ?? pinList.find((p) => p.episodeId === playing)?.episodeTitle ?? null;
+  const strip = stripRows(tab, episodes, requests, pinsBy);
 
   // The card locks its own Retry until this settles; a failed retry says so in the screen's words, under that row only. The write follows an
   // await, so the click's epoch and subject are captured first and BOTH are checked again just before the write: a different person on the
@@ -131,12 +140,19 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
       <div className="pc-head">
         <h1>Podcasts</h1>
         <nav className="pc-switch" aria-label="Listen or Studio" data-testid="listen-studio">
-          <span className="pc-switch-on" aria-current="page" data-testid="switch-listen">Listen</span>
+          {nowView
+            ? (<>
+              <Link to="/podcasts" className="pc-switch-link" data-testid="switch-listen">Listen</Link>
+              <span className="pc-switch-on" aria-current="page" data-testid="switch-now">Now playing</span>
+            </>)
+            : <span className="pc-switch-on" aria-current="page" data-testid="switch-listen">Listen</span>}
           <Link to="/podcasts?make=1" className="pc-switch-link" data-testid="switch-studio">Studio</Link>
         </nav>
         <span className="meta pc-note" data-testid="pc-hint">Radios are standing series that make a new episode on a schedule. Episodes are one-off podcasts you made. Private until you share. Episodes made earlier in Open Notebook stay in the Notebook archive.</span>
       </div>
 
+      {nowView && <NowPlaying tab={tab} rows={strip} />}
+      {!nowView && (<>
       <div role="tablist" aria-label="Filter the timeline" className="pc-tabs" data-testid="tabs">
         {TABS.map((t) => (
           <button key={t.key} type="button" role="tab" id={"tab-" + t.key} aria-selected={tab === t.key} aria-controls="pc-panel" data-testid={"tab-" + t.key}
@@ -172,7 +188,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
         </aside>
 
         <div className="pc-main">
-          {playing && <Player key={playing} title={playingTitle} id={playing} onGone={() => { setPlaying(null); reloadEps(); }} />}
+          <PlayerCard onClose={reloadEps} />
 
           <div className="pc-cards" data-testid="status-cards">
             <section className="card pc-card pc-live" aria-labelledby="pc-live-h" data-testid="live-now">
@@ -203,7 +219,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
               <ul className="plain pc-list" data-testid="timeline">
                 {items.map((it, i) => {
                   if (it.kind === "sep") return <li key={"s" + i + it.day} className="pc-dsep" data-testid="day-sep">{it.label}</li>;
-                  if (it.kind === "episode") return <EpisodeRow key={"e" + it.e.id} e={it.e} pins={pinsBy.get(it.e.id) ?? 0} on={it.e.id === playing} onPlay={() => setPlaying(it.e.id)} />;
+                  if (it.kind === "episode") return <EpisodeRow key={"e" + it.e.id} e={it.e} pins={pinsBy.get(it.e.id) ?? 0} on={it.e.id === playing} playing={player.status === "playing"} onPlay={() => playEpisode(it.e.id, it.e.title)} />;
                   if (it.kind === "making") return <MakingRow key={"m" + it.r.id} r={it.r} />;
                   if (it.kind === "failed") {
                     return (
@@ -216,13 +232,14 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
                       </li>
                     );
                   }
-                  return <PinRow key={"p" + it.p.id} p={it.p} on={it.p.episodeId === playing} onPlay={() => setPlaying(it.p.episodeId)} />;
+                  return <PinRow key={"p" + it.p.id} p={it.p} on={it.p.episodeId === playing} onPlay={() => playEpisode(it.p.episodeId, it.p.episodeTitle || null)} />;
                 })}
               </ul>
             </div>
           </section>
         </div>
       </div>
+      </>)}
     </div>
   );
 }
@@ -285,7 +302,7 @@ function PinIcon() {
   return <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 17v5" /><path d="M9 3h6l-1 7 3 3H7l3-3z" /></svg>;
 }
 
-function EpisodeRow({ e, pins, on, onPlay }: { e: Episode; pins: number; on: boolean; onPlay: () => void }) {
+function EpisodeRow({ e, pins, on, playing, onPlay }: { e: Episode; pins: number; on: boolean; playing: boolean; onPlay: () => void }) {
   const len = lengthText(e.seconds);
   return (
     <li className="pc-row" data-testid="episode" data-id={e.id}>
@@ -297,7 +314,7 @@ function EpisodeRow({ e, pins, on, onPlay }: { e: Episode; pins: number; on: boo
         {len ? ` · ${len}` : ""}{when(e.createdAt) ? ` · ${when(e.createdAt)}` : ""}
       </span>
       {pins > 0 && <span className="pill pc-pins" data-testid="pin-count" role="img" aria-label={`${pins} pinned`} title={`${pins} pinned`}><PinIcon />{pins}</span>}
-      <button type="button" className="btn sm" data-testid="play" aria-pressed={on} onClick={onPlay}>{on ? "Playing" : "Play"}</button>
+      <button type="button" className="btn sm" data-testid="play" aria-pressed={on && playing} onClick={onPlay}>{on && playing ? "Playing" : "Play"}</button>
     </li>
   );
 }
@@ -331,26 +348,6 @@ function PinRow({ p, on, onPlay }: { p: Pin; on: boolean; onPlay: () => void }) 
       {p.note && <span className="meta pc-pinnote" data-testid="pin-note">Your note: {p.note}</span>}
       <span className="meta">Play opens this episode.</span>
     </li>
-  );
-}
-
-// The player: the browser's own audio element on the audio route, so seeking is byte ranges. When the server will not give the
-// audio (the one 404: missing, not shared with you, or the file is gone) the player says so and goes away: it never says why.
-function Player({ title, id, onGone }: { title: string | null; id: string; onGone: () => void }) {
-  const [err, setErr] = useState(false);
-  const url = audioUrl(id);
-  return (
-    <section className="card pc-player" aria-labelledby="pc-player-h" data-testid="player">
-      <h2 id="pc-player-h">Now playing</h2>
-      {title && <p className="pc-title" data-testid="player-title">{title}</p>}
-      {url && !err
-        ? <audio controls preload="metadata" src={url} data-testid="audio" onError={() => setErr(true)} />
-        : (
-          <p className="note-err" role="alert" data-testid="player-gone">
-            This episode is not available. <button type="button" data-testid="player-close" onClick={onGone}>Close</button>
-          </p>
-        )}
-    </section>
   );
 }
 

@@ -1,6 +1,7 @@
 // The top bar: brand, the search box (opens Ctrl+K), the locked-document chip, + Start research, the avatar.
 import type { DocRef } from "../lib/state";
 import { Link } from "./Link";
+import { MiniPlayer } from "./MiniPlayer";
 
 const initials = (name: string) =>
   name.split(/[\s._@-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
@@ -18,8 +19,8 @@ export function TopBar({ who, locked, onSearch, onUnlock }:
         <span className="search-text">Search documents, sources, claims and thoughts</span>
         <kbd className="kbd">Ctrl K</kbd>
       </button>
-      {/* the mini-player's place (rwr-pod-player fills it): hidden, so it takes no room and shows nothing until a player exists */}
-      <div className="mp-slot" data-testid="mini-player-slot" role="group" aria-label="Now playing" hidden />
+      {/* the mini player (rwr-pod-player): hidden, so it takes no room and shows nothing, until an episode is loaded */}
+      <MiniPlayer />
       {locked && (
         <span className="lock" data-testid="lock-chip" title="Cites from anywhere go to this document's queue">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 018 0v4" /></svg>

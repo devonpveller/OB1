@@ -10,7 +10,7 @@
 //   POST /podcasts/requests/{id}/retry   failed -> queued, the caller's own request only (one 404 for missing and not-yours)
 //   GET  /podcasts/{id}/audio the episode's audio (206 for a byte range); another person's unshared episode is the one 404
 // Nothing here calls a model: the screen asks for a render and the existing local pipeline does the rest.
-import { api, ApiError, isWorkbenchUrl } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { readSettings } from "../../lib/settings-read";
 import { readIdeas } from "../ideas/ideas-data";
 import { readRuns } from "../research/runs-data";
@@ -206,12 +206,9 @@ export function when(iso: string): string {
 }
 
 // ---- playing
-// The address of an episode's audio: the id is encoded, and the result must be a same-origin /workbench/* path (the same guard
-// every fetch passes). null = no player. An <audio> element asks for it itself, so the browser can seek with byte ranges.
-export function audioUrl(id: string): string | null {
-  const u = `${BASE}/${enc(id)}/audio`;
-  return id && isWorkbenchUrl(u) ? u : null;
-}
+// The address of an episode's audio (the id encoded, same-origin /workbench/* only; null = no player) is the app-wide player's (lib/player.ts):
+// the shell's one audio element asks for it, so the browser can seek with byte ranges.
+export { audioUrl } from "../../lib/player";
 
 // ---- retry
 export type RetryOutcome = { ok: true } | { ok: false; kind: "gone" | "moved" | "failed"; message: string };

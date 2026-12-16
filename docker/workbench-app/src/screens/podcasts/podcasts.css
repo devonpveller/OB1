@@ -31,7 +31,8 @@
 .podcasts .pc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .podcasts .pc-foot .btn { cursor: pointer; }
 .podcasts .f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.podcasts .pc-player audio { width: 100%; max-width: 100%; display: block; }
+.podcasts .pc-player-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.podcasts .pc-player-time { overflow-wrap: anywhere; }
 .podcasts .note-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; font-size: 13px; }
 .podcasts .pill.wait { white-space: normal; }
 
@@ -69,3 +70,56 @@
 @media (max-width: 760px) {
   .podcasts .pc-side { order: 0; flex: 1 1 100%; }
 }
+
+/* rwr-pod-player: Podcasts > Now playing. The rail (controls, chapters, Drawn from) comes FIRST in the DOM so it is never below the growing transcript on a
+   narrow screen; on a wide one it sits to its right. Every flex row wraps and every column can shrink: nothing is wider than the screen at 400 px. The
+   transcript scrolls inside its own box, down only. */
+.podcasts .np { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-start; min-width: 0; }
+.podcasts .np-rail { order: 0; flex: 1 1 100%; min-width: 0; padding: 14px; gap: 10px; box-sizing: border-box; }
+.podcasts .np-strip { order: 1; flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+.podcasts .np-main { order: 2; flex: 1 1 100%; min-width: 0; padding: 0; gap: 0; box-sizing: border-box; }
+@media (min-width: 1000px) {
+  .podcasts .np-strip { order: 1; flex: 0 0 210px; }
+  .podcasts .np-main { order: 2; flex: 1 1 360px; }
+  .podcasts .np-rail { order: 3; flex: 0 1 300px; }
+}
+.podcasts .np-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.podcasts .np-strip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.podcasts .np-banner { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--line-strong); min-width: 0; overflow-wrap: anywhere; }
+.podcasts .np-banner strong { color: var(--accent-strong); font-size: 13px; }
+.podcasts .np-strip-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; overflow-x: hidden; }
+.podcasts .np-ep { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border-radius: 8px; text-align: left; min-width: 0; box-sizing: border-box; }
+.podcasts .np-ep .pc-pins { align-self: flex-start; }
+.podcasts .np-ep.on { background: var(--accent-soft); border-color: var(--accent); }
+.podcasts .np-ep.static { border: 1px solid var(--line); background: var(--panel); }
+.podcasts .np-ep-t { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.podcasts .np-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.podcasts .np-title { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; }
+.podcasts .np-h { font-weight: 600; font-size: 20px; overflow-wrap: anywhere; }
+.podcasts .np-note { margin: 0; padding: 10px 16px; overflow-wrap: anywhere; }
+.podcasts .np-box { max-height: min(62vh, 640px); overflow-y: auto; overflow-x: hidden; padding: 0 16px 12px; min-width: 0; }
+.podcasts .np-lines { list-style: none; padding: 0; gap: 0; max-width: 760px; margin: 0 auto; }
+.podcasts .np-chead { padding: 18px 0 6px; font-family: var(--font-mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-strong); overflow-wrap: anywhere; }
+.podcasts .np-line { display: flex; flex-wrap: wrap; gap: 4px 16px; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: transparent; text-align: left; font: inherit; color: var(--fg); box-sizing: border-box; min-width: 0; }
+.podcasts button.np-line { cursor: pointer; }
+.podcasts button.np-line:hover { background: var(--sunken); }
+.podcasts .np-line.on { background: var(--accent-soft); }
+.podcasts .np-who { flex: 0 0 72px; display: flex; flex-direction: column; min-width: 0; }
+.podcasts .np-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.podcasts .np-at { font-family: var(--font-mono); }
+.podcasts .np-text { flex: 1 1 220px; min-width: 0; font-size: 18px; line-height: 1.6; font-family: "IBM Plex Serif", Georgia, serif; overflow-wrap: anywhere; }
+.podcasts .np-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.podcasts .np-play { width: 48px; height: 48px; min-width: 48px; padding: 0; border-radius: 50%; }
+.podcasts .np-time { margin-left: auto; font-family: var(--font-mono); }
+.podcasts .np-strip-bar { position: relative; height: 28px; min-width: 0; }
+.podcasts .np-chapters { position: absolute; left: 0; right: 0; top: 10px; display: flex; gap: 2px; height: 10px; }
+.podcasts .np-chap { min-width: 0; height: 10px; padding: 0; border: 0; border-radius: 2px; background: var(--line-strong); }
+.podcasts .np-chap.on { background: var(--accent); }
+.podcasts .np-head-mark { position: absolute; top: 3px; width: 2px; height: 24px; background: var(--fg); }
+.podcasts .np-drawn { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.podcasts .np-dlink { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: var(--fg); min-width: 0; }
+.podcasts .np-kind { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; color: var(--accent-strong); }
+.podcasts .np-dlabel { flex: 1 1 120px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.podcasts .np-hidden { margin: 0; padding: 6px 8px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+.podcasts .np-foot { display: flex; flex-wrap: wrap; gap: 6px; }
+.podcasts .np-empty { min-width: 0; }
