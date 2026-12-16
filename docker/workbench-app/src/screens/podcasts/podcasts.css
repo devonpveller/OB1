@@ -81,7 +81,7 @@
 @media (min-width: 1000px) {
   .podcasts .np-strip { order: 1; flex: 0 0 210px; }
   .podcasts .np-main { order: 2; flex: 1 1 360px; }
-  .podcasts .np-rail { order: 3; flex: 0 1 300px; }
+  .podcasts .np-rail { order: 3; flex: 0 1 340px; }
 }
 .podcasts .np-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .podcasts .np-strip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
@@ -104,6 +104,7 @@
 .podcasts button.np-line { cursor: pointer; }
 .podcasts button.np-line:hover { background: var(--sunken); }
 .podcasts .np-line.on { background: var(--accent-soft); }
+.podcasts .np-lines.follow .np-li:not(.on) .np-text, .podcasts .np-lines.follow .np-li:not(.on) .np-name { opacity: .75; } /* canvas: while following, every line but the current one is at 75%; the muted time stays at full strength (at 75% it fails AA, 3.4:1) */
 .podcasts .np-who { flex: 0 0 72px; display: flex; flex-direction: column; min-width: 0; }
 .podcasts .np-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .podcasts .np-at { font-family: var(--font-mono); }

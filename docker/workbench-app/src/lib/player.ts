@@ -14,8 +14,9 @@ import { isWorkbenchUrl } from "./api";
 import { stateEpoch, subscribeState } from "./state";
 
 export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "error";
-export type PlayerState = { id: string | null; title: string | null; status: PlayerStatus; time: number; duration: number | null; code: number | null };
-const IDLE: PlayerState = { id: null, title: null, status: "idle", time: 0, duration: null, code: null };
+export type PlayerState = { id: string | null; title: string | null; status: PlayerStatus; time: number; duration: number | null; code: number | null; session: number }; // session: counts every fresh load and every close, so a read made for an earlier one can be told from this one even for the SAME episode
+const IDLE: PlayerState = { id: null, title: null, status: "idle", time: 0, duration: null, code: null, session: 0 };
+let sessionN = 0;
 
 /** The address of an episode's audio: the id is encoded, and the result must be a same-origin /workbench/* path (the same guard every fetch passes).
  *  null = no player. */
@@ -83,7 +84,7 @@ export function playEpisode(id: string, title: string | null, opts: { at?: numbe
     return;
   }
   pendingAt = at;
-  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null });
+  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null, session: ++sessionN });
   load();
 }
 export function togglePlay() {
@@ -110,7 +111,7 @@ function unload() {
 }
 /** Close the player: stop, drop the source, forget the episode and its title. */
 export function closePlayer() {
-  state = IDLE; // before unload(): an event the element raises while it empties finds no episode
+  state = { ...IDLE, session: ++sessionN }; // before unload(): an event the element raises while it empties finds no episode
   unload();
   subs.forEach((f) => f());
 }
@@ -129,7 +130,7 @@ export function setPlayerSubject(s: string | null | undefined) {
   subject = s;
   if (was !== null && was !== s) closePlayer();
 }
-export function resetPlayerForTests() { state = IDLE; pendingAt = null; subject = null; epoch = stateEpoch(); if (el) { el.removeAttribute("src"); } }
+export function resetPlayerForTests() { state = { ...IDLE, session: ++sessionN }; pendingAt = null; subject = null; epoch = stateEpoch(); if (el) { el.removeAttribute("src"); } }
 
 // ---- what the element reports (wired by the host). An event that belongs to no episode (after Close, or a person change) is ignored.
 export const audioEvents = {

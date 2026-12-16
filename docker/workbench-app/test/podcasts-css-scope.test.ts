@@ -34,6 +34,8 @@ describe("voices.css is scoped to the Podcasts screen", () => {
     }
     // rwr-pod-player: Now playing's columns shrink to the screen, its text breaks anywhere, and its transcript scrolls down inside its own box only
     for (const sel of [".podcasts .np-rail", ".podcasts .np-strip", ".podcasts .np-main", ".podcasts .np-box", ".podcasts .np-text", ".podcasts .np-ep", ".podcasts .np-banner"]) expect(css, sel).toMatch(new RegExp(sel.replace(/\./g, "\.") + " \{[^}]*min-width: 0"));
+    expect(css).toMatch(/\.podcasts \.np-lines\.follow \.np-li:not\(\.on\) \.np-text, [^{]*\.np-name \{ opacity: \.75; \}/); // canvas: while following, the other lines are at 75%
+    expect(css).toMatch(/\.podcasts \.np-rail \{ order: 3; flex: 0 1 340px; \}/); // canvas: the rail is 340 px
     expect(css).toMatch(/\.podcasts \.np-lines \{[^}]*list-style: none/); // the lines are an ordered list in the DOM but carry no numbers
     expect(css).toMatch(/\.podcasts \.np-box \{[^}]*overflow-y: auto; overflow-x: hidden/);
     expect(css).toMatch(/\.podcasts \.np-text \{[^}]*overflow-wrap: anywhere/);

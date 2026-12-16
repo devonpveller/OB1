@@ -11,8 +11,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { FailureCard, words } from "../../components/failure";
 import { Link } from "../../shell/Link";
-import { closePlayer, getPlayer, playEpisode, togglePlay, usePlayer } from "../../lib/player";
-import { stateEpoch } from "../../lib/state";
+import { closePlayer, playEpisode, togglePlay, usePlayer } from "../../lib/player";
 import {
   chapterWidths, drawnAtText, drawnHref, HIDDEN_LINE, KIND_WORD, lineAt, NO_SCRIPT_NOTE, readScript, scrollIntoBox, segmentOfLine, STRIP_NOTE, stepLine,
   TAB_WORD, UNTIMED_NOTE, type Script, type StripRow,
@@ -20,28 +19,30 @@ import {
 import { AudioFailed } from "./PlayerCard";
 import { lengthText, type Tab } from "./podcasts-data";
 
-type Read = { id: string; state: "loading" | "failed" } | { id: string; state: "ok"; script: Script };
+type Read = { id: string; session: number; state: "loading" | "failed" } | { id: string; session: number; state: "ok"; script: Script };
 
 // One read of the script of the episode the player holds. Late answers are dropped: another episode, a closed player, a reset of the state.
-function useScript(id: string | null): [Read | null, () => void] {
+// It is read again for every fresh load of the player (`session`: the same episode played again by the next person is a new read). A reset of the per-person
+// state and a different person on the page both CLOSE the player (lib/player.ts), which moves `session`, so one flag is the whole guard: the effect that asked
+// is cleaned up the moment the session, the episode or a retry changes, and only an answer to the live effect is kept.
+function useScript(id: string | null, session: number): [Read | null, () => void] {
   const [r, setR] = useState<Read | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!id) { setR(null); return; }
     let live = true;
-    const epoch = stateEpoch();
-    const fresh = () => live && epoch === stateEpoch() && getPlayer().id === id;
-    setR({ id, state: "loading" });
+    const fresh = () => live;
+    setR({ id, session, state: "loading" });
     readScript(id).then(
-      (script) => { if (fresh()) setR({ id, state: "ok", script }); },
-      () => { if (fresh()) setR({ id, state: "failed" }); },
+      (script) => { if (fresh()) setR({ id, session, state: "ok", script }); },
+      () => { if (fresh()) setR({ id, session, state: "failed" }); },
     );
     return () => { live = false; };
-  }, [id, tick]);
+  }, [id, session, tick]);
   return [r, () => setTick((n) => n + 1)];
 }
 
-const Lines = memo(function Lines({ script, cur, onPick, refs }: { script: Script; cur: number | null; onPick: (i: number) => void; refs: React.MutableRefObject<Map<number, HTMLElement>> }) {
+const Lines = memo(function Lines({ script, cur, follow, onPick, refs }: { script: Script; cur: number | null; follow: boolean; onPick: (i: number) => void; refs: React.MutableRefObject<Map<number, HTMLElement>> }) {
   const out: React.ReactNode[] = [];
   let lastSeg = -1;
   script.lines.forEach((l, i) => {
@@ -65,14 +66,14 @@ const Lines = memo(function Lines({ script, cur, onPick, refs }: { script: Scrip
       </li>,
     );
   });
-  return <ol className="plain np-lines" data-testid="np-lines">{out}</ol>;
+  return <ol className={"plain np-lines" + (follow && cur !== null ? " follow" : "")} data-testid="np-lines">{out}</ol>;
 });
 
 export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
   const p = usePlayer();
-  const [read, reload] = useScript(p.id);
-  const script = read && read.id === p.id && read.state === "ok" ? read.script : null;
-  const failedRead = !!read && read.id === p.id && read.state === "failed";
+  const [read, reload] = useScript(p.id, p.session);
+  const script = read && read.id === p.id && read.session === p.session && read.state === "ok" ? read.script : null;
+  const failedRead = !!read && read.id === p.id && read.session === p.session && read.state === "failed";
   const [follow, setFollow] = useState(true);
   const [stripOpen, setStripOpen] = useState(true);
   const box = useRef<HTMLDivElement>(null);
@@ -202,7 +203,7 @@ export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
         {script && script.lines.length > 0 && (
           <div className="np-box" ref={box} tabIndex={0} aria-label="Script" data-testid="np-transcript" onWheel={handOff} onTouchMove={handOff}
             onKeyDown={(e) => { if (["PageUp", "PageDown", "Home", "End"].includes(e.key)) handOff(); }}>
-            <Lines script={script} cur={cur} onPick={stablePick} refs={lineEls} />
+            <Lines script={script} cur={cur} follow={follow} onPick={stablePick} refs={lineEls} />
           </div>
         )}
       </section>
