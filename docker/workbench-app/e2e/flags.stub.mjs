@@ -8,7 +8,8 @@
 //   GET  /__log                   every request seen (method, url, mode, whether the door key was present, raw body)
 //   GET  /__db                    the flags (all owners), the flagged items as planted and the documents' file text, for the driver's checks
 import http from "node:http";
-import { createFake, PEOPLE, REF_A, REF_B, uid } from "./docs-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
+import { createFake, PEOPLE, REF_A, REF_B, REF_P, uid } from "./docs-fake.mjs";
 import { createFlagsFake, ITEMS } from "./flags-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
 
@@ -18,7 +19,7 @@ const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const OLD = "documents/k-a/Old notes/cpu.md"; // a folder with a space: the real flags route refuses it today (server item rw-doc-path-spaces)
 const plant = () => {
-  docs.db().docs.get(CPU).raw = `---\ntitle: "ALPHA Upgrading the CPU"\n---\nThe board supports it [@ref:${REF_A}] as stated, and also [@ref:${REF_B}].`;
+  docs.db().docs.get(CPU).raw = `---\ntitle: "ALPHA Upgrading the CPU"\n---\nThe board supports it [@ref:${REF_A}] as stated, and also [@ref:${REF_B}]. A private one [@ref:${REF_P}].`;
   docs.db().docs.set(OLD, { ...docs.db().docs.get(CPU), id: uid(OLD), title: "ALPHA Old notes CPU", raw: `---
 title: "ALPHA Old notes CPU"
 ---
@@ -26,6 +27,8 @@ The board [@ref:${REF_A}] as stated.` });
   docs.db().docs.get(BRAVO).raw = `---\ntitle: "BRAVO plan"\n---\nBravo cites the same shared reference [@ref:${REF_A}].`;
 };
 plant();
+// the document screen's History tab reads the proposed changes of the open document (V8): nothing planted
+const chg = createChangesFake({ docs });
 const flags = createFlagsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.owner === w.sub });
 // The document screen's References and Coverage tabs read three routes on every open (the pending references, the document's
 // references, its gaps): gaps-fake.mjs answers them with nothing planted. Without them the run's console held three 404s (rw-e2e-sronly-404).
@@ -88,6 +91,8 @@ http.createServer((req, res) => {
     const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
       || (p === "/workbench/documents/references" && req.method === "GET");
     if (gapsRoute) { const g = gaps.handle(me, req.method, req.url, body); if (g) return json(g.body, g.status); }
+    const cr = chg.handle(mode, req.method, req.url, body);
+    if (cr) return json(cr.body, cr.status);
     const fr = flags.handle(me, req.method, req.url, body);
     if (fr) return json(fr.body, fr.status);
     const r = docs.handle(mode, req.method, req.url, body);

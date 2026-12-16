@@ -99,11 +99,18 @@ export const REF_B = "a1000000-0000-4000-8000-0000000000b2";
 export const SRC_A = "b1000000-0000-4000-8000-0000000000a1";
 export const REF_C = "a1000000-0000-4000-8000-0000000000c3"; // a reference into a HELD source (title in held.title, source null)
 export const SRC_C = "b1000000-0000-4000-8000-0000000000c3";
+// alice's PRIVATE (inlet) source (slot 440: it is not in public.sources). Only its owner reads it, through the reader; every other route
+// answers it as a missing source (references/<id> is a 404 for it, as the real route: referenceById looks in sources, held and tombstones).
+export const REF_P = "a1000000-0000-4000-8000-0000000000d4"; // a reference record that points into alice's private source
+export const PRIV_SRC = "b1000000-0000-4000-8000-0000000000d4";
+export const PRIV_TITLE = "PRIVATE-TITLE-MARKER-7731 alice's own mail";
+const PRIV_OWNER = "u-alice";
 const REFS = [
   [REF_A, { source_id: SRC_A, title: "SRC-ALPHA Socket guide", pinned_revision: 2, current: 3, chunk_idx: 1, quote: "the LGA2066 socket takes a 165 W part",
     chunks: ["SRC-ALPHA intro chunk.", "Chunk two: the LGA2066 socket takes a 165 W part, per the vendor.", "SRC-ALPHA closing chunk."] }],
   [REF_C, { source_id: SRC_C, title: "SRC-ALPHA Held notes", pinned_revision: 1, current: 1, chunk_idx: 0, quote: "held words only the refinery has", held: true,
     chunks: ["Held chunk zero: held words only the refinery has."] }],
+  [REF_P, { source_id: PRIV_SRC, title: PRIV_TITLE, pinned_revision: 1, current: 1, chunk_idx: null, quote: "private words", chunks: [], priv: true }],
   [REF_B, { source_id: "b1000000-0000-4000-8000-0000000000b2", title: "SRC-ALPHA Whole source", pinned_revision: 1, current: 1, chunk_idx: null, quote: "a whole-source pin", chunks: [] }],
 ];
 
@@ -151,7 +158,11 @@ export function createFake(opts = {}) {
         id, kind: "reference", requested_version: ref.pinned_revision, tombstone: null, held: null,
         record: { id, source_id: ref.source_id, scope: ref.chunk_idx === null ? "source" : "passage", pinned_revision: ref.pinned_revision,
           chunk_idx: ref.chunk_idx, state: "active", selectors: { quote: { exact: ref.quote } }, created_by: "lab", created_at: "2026-01-01T00:00:00.000Z" },
-        ...(ref.held ? {
+        ...(ref.priv ? {
+          // referenceByIdFull's last branch: the target is in none of sources, held or tombstones (a private source is in none of them)
+          state: "erased", lifecycle: null, version: null, source: null,
+          state_detail: { reason: "the source no longer exists and left no tombstone (removed before P0)" },
+        } : ref.held ? {
           // referenceById, the held branch: source is null, the title and excerpt are in held; state "held", lifecycle "held"
           state: "held", lifecycle: "held", version: ref.current, state_detail: { refinery_id: "r-1", scope: "refinery only until folded" }, source: null,
           held: { refinery_id: "r-1", title: ref.title, url: null, excerpt: ref.quote, user_source_status: "ready" },
@@ -160,6 +171,21 @@ export function createFake(opts = {}) {
         source: { title: ref.title, url: null, content_type: "text/plain", domain: null, family: "general", excerpt: ref.quote, created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-02T00:00:00.000Z" },
         }),
       } };
+    }
+    // GET /contract/sources/<id>/reader (routes/source_reader.ts, repo/source_reader.ts): a shared source answers `private: false`; a private
+    // one answers `private: true` to its owner ONLY; a missing, held, erased or another person's private source is ONE 404 body
+    const sr = /^\/workbench\/contract\/sources\/([^/]+)\/reader$/.exec(p);
+    if (sr && method === "GET") {
+      const id = decodeURIComponent(sr[1]).toLowerCase();
+      const none = { status: 404, body: { error: "no source with this id" } };
+      if (id === PRIV_SRC) {
+        return who.sub === PRIV_OWNER
+          ? { status: 200, body: { source_id: id, state: "current", state_detail: {}, lifecycle: null, revision: null, private: true, title: PRIV_TITLE, url: null, sections: [], chunks: [], unplaced_claims: [] } }
+          : none;
+      }
+      const ref = [...db.refs.values()].find((x) => x.source_id === id && !x.held && !x.priv);
+      if (!ref) return none;
+      return { status: 200, body: { source_id: id, state: "active", state_detail: {}, lifecycle: "active", revision: ref.current, private: false, title: ref.title, url: null, sections: [], chunks: [], unplaced_claims: [] } };
     }
     const cm = /^\/workbench\/contract\/chunks\/([0-9a-f-]{36}):(\d{1,6})\/context$/i.exec(decodeURIComponent(p)); // the server's router decodes a path parameter
     if (cm && method === "GET") {

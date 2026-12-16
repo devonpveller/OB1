@@ -9,7 +9,7 @@ export type Doc = {
   hdates?: string[];   // the date of each history line
   blobs?: Record<number, string>; // the file's text at each history line that changed it (versions-fake.mjs)
 };
-export type Ref = { source_id: string; title: string; pinned_revision: number; current: number; chunk_idx: number | null; quote: string; chunks: string[]; held?: boolean };
+export type Ref = { source_id: string; title: string; pinned_revision: number; current: number; chunk_idx: number | null; quote: string; chunks: string[]; held?: boolean; priv?: boolean };
 export type FakeDb = {
   docs: Map<string, Doc>; folders: Set<string>; trail: { owner: string; kind: string; path: string; at: string }[];
   research: { job_id: string; owner: string; path: string; query: string; kind: string }[]; refs: Map<string, Ref>;
@@ -27,3 +27,6 @@ export function createFake(opts?: { now?: () => number }): {
   db(): FakeDb;
   setClock(f: () => number): void;
 };
+export const PRIV_SRC: string;
+export const PRIV_TITLE: string;
+export const REF_P: string;
