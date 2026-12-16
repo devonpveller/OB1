@@ -15,10 +15,11 @@ import { FailureCard, words } from "../../components/failure";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, saveSetting, sectionsOf, show,
-  type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
+  HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
+  type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
+import { stateEpoch } from "../../lib/state";
 
 const ATTENTION_ID = "user-attention-tracking";
 type Mode = { state: "loading" } | { state: "failed"; why: string } | { state: "ok"; data: Loaded };
@@ -37,7 +38,9 @@ type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind
 // (the earlier person's value is never shown to the next one).
 // rwr-research-sources: `lock` is the plain reason a setting cannot be changed right now (research.sources_default while an
 // admin has community sources switched off); the control is disabled and the reason is shown.
-function Field({ row, onRow, onStale, epoch, lock = null }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; epoch: () => number; lock?: string | null }) {
+// rwr-suggest-key: `who` reads the person this screen is for right now (the turn, the state epoch and the subject). A save is judged for the person who
+// clicked: before it is sent (against the server's own answer to "who is signed in") and before each thing its answer would change.
+function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who; lock?: string | null }) {
   const id = useId();
   const effective = row.is_default ? row.default : row.value;
   const [draft, setDraft] = useState(effective === null || effective === undefined ? "" : String(effective));
@@ -51,9 +54,13 @@ function Field({ row, onRow, onStale, epoch, lock = null }: { row: Setting; onRo
 
   const apply = useCallback(async (run: () => Promise<Awaited<ReturnType<typeof saveSetting>>>) => {
     setStatus({ kind: "saving" });
-    const mine = epoch();
+    const w = who();
+    const c = await checkSignedIn(w, who);
+    // another person is on the page than the one who clicked: nothing is sent, nothing is shown of it, and the page reads the settings of whoever is there
+    if (c === "other") { setStatus({ kind: "idle" }); onStale(); return; }
+    if (c === "unknown") { setStatus({ kind: "error", message: "Not saved: could not confirm who is signed in. Nothing was changed." }); return; }
     const r = await run();
-    if (mine !== epoch()) return; // the person changed while this was in flight: nothing of it is shown
+    if (!sameWho(w, who())) { setStatus({ kind: "idle" }); onStale(); return; } // the person changed while this was in flight: nothing of it is shown, and the page reads again
     if (r.ok) {
       onRow(r.row);
       setStatus({ kind: "saved" });
@@ -64,7 +71,7 @@ function Field({ row, onRow, onStale, epoch, lock = null }: { row: Setting; onRo
       setStatus({ kind: "error", message: `Not saved: ${r.message}` });
       setDraft(effective === null || effective === undefined ? "" : String(effective));
     }
-  }, [effective, onRow, onStale, epoch]);
+  }, [effective, onRow, onStale]);
 
   const save = (value: unknown) => void apply(() => saveSetting(row, value));
   const reset = () => void apply(() => resetSetting(row));
@@ -305,6 +312,10 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
   const turn = useRef(0);
   const person = useRef(0); // bumped when the signed-in person changes: an answer to a save made for the earlier one is dropped
   const epoch = useCallback(() => person.current, []);
+  const subjectRef = useRef<string | null>(subject);
+  subjectRef.current = subject;
+  // who this screen is for at this moment: the turn (bumped when the shell hands the page to another person), the account-state epoch and the subject
+  const who = useCallback((): Who => ({ turn: person.current, epoch: stateEpoch(), subject: subjectRef.current }), []);
 
   const load = useCallback(() => {
     const mine = ++turn.current;
@@ -477,7 +488,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                 {current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
                   <Appearance rows={current.keys} onRow={onRow}>
                     {current.keys.filter((k) => !APPEARANCE_ROWS.includes(k.key)).map((k) => (
-                      <Field key={k.key} row={k} onRow={onRow} onStale={load} epoch={epoch} />
+                      <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
                     ))}
                   </Appearance>
                 ) : current.tier === "user" && current.section === NOTIFY_SECTION ? (
@@ -489,7 +500,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                     {current.keys.filter((k) => !(current.tier === "admin" && current.section === "research" && k.key !== "research.community_allowed")).map((k) => (
                       k.key === HIDDEN_SUGGESTIONS
                         ? <HiddenSuggestions key={k.key} row={k} onRow={onRow} onStale={load} epoch={epoch} />
-                        : <Field key={k.key} row={k} onRow={onRow} onStale={load} epoch={epoch}
+                        : <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who}
                             lock={k.key === "research.sources_default" && current.tier === "user" ? srcLock : null} />
                     ))}
                   </>

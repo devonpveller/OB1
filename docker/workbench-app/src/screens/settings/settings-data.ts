@@ -3,7 +3,8 @@
 // settings and `admin: true|false`; the shared settings are asked for (GET /workbench/settings/admin) only when that
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
+import { failureText } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -116,9 +117,27 @@ export async function loadSettings(): Promise<Loaded> {
   return { admin, user, shared };
 }
 
+// ---- who a write is for (rwr-suggest-key) ----
+// A save is tied to the person who clicked: the screen's turn (bumped when the shell hands the page to another person), the account-state epoch
+// (bumped when another sign-in resets the state) AND the subject the page was drawn for. All three are read at click time and again before the write is
+// sent (against the server's own "who is signed in now", so the guard does not lean on the shell having noticed) and before EACH thing the answer
+// changes. The page is never trusted to know: unknown (whoami could not be read) is "no" - nothing is sent that cannot be tied to the person who clicked.
+export type Who = { turn: number; epoch: number; subject: string | null };
+export const sameWho = (a: Who, b: Who) => a.turn === b.turn && a.epoch === b.epoch && a.subject === b.subject;
+export type WhoCheck = "same" | "other" | "unknown";
+export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
+  if (w.subject === null) return "unknown"; // no person is on the page: a save cannot be tied to anyone, so unknown is "no" (never "same")
+  let sub: unknown; // whoami could not be read: sub stays undefined, which is "unknown" - unless the person changed meanwhile ("other")
+  try { sub = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub; } catch { /* sub stays undefined */ }
+  if (!sameWho(w, now())) return "other";
+  if (typeof sub !== "string") return "unknown";
+  return sub === w.subject ? "same" : "other";
+}
+
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
-const fail = (e: unknown): SaveResult =>
-  e instanceof ApiError ? { ok: false, status: e.status, message: e.message } : { ok: false, status: 0, message: "could not reach the server" };
+// What a failed write says: lib/failure-text.ts (4xx keeps the registry words, 5xx and no answer say a fixed sentence, never the body).
+const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
+const fail = (e: unknown): SaveResult => failure(e);
 
 // One write, versioned: the version is the one this screen last read, so a change made on another browser meanwhile is
 // refused (409) instead of overwritten; the answer is the row as stored.
@@ -154,8 +173,7 @@ export async function loadLimits(): Promise<LimitGroup[]> {
   return Array.isArray(data.groups) ? data.groups : [];
 }
 export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string };
-const limitFail = (e: unknown): LimitResult =>
-  e instanceof ApiError ? { ok: false, status: e.status, message: e.message } : { ok: false, status: 0, message: "could not reach the server" };
+const limitFail = (e: unknown): LimitResult => failure(e);
 export async function applyPreset(group: string, preset: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset });

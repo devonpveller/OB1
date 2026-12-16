@@ -25,3 +25,6 @@ check-documents-sort.sql text eol=lf
 init-podcasts-tab.sql text eol=lf
 revert-podcasts-tab.sql text eol=lf
 check-podcasts-tab.sql text eol=lf
+init-show-suggestions.sql text eol=lf
+revert-show-suggestions.sql text eol=lf
+check-show-suggestions.sql text eol=lf
