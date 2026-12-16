@@ -221,8 +221,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]@($args | ForEach-Object { $_ })) }
 
 # the shim's own RED: each refused shape is refused before docker runs
 $shimCases = @(

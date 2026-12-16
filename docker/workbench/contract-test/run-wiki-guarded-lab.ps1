@@ -116,7 +116,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
 }
 # rw-lab-build-timeout: image builds run under the shared bound (Get-LabBuildTimeoutSec), not a literal one
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
-function Dk { Lab-Docker 300 ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
 $shimCases = @(@('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', 'n'), @('run', 'x:local'), @('compose', 'up'), @('build', '-t', 'x:local', '.'))
 Check (@($shimCases | Where-Object { Test-LabDockerArgs $_ }).Count -eq $shimCases.Count) 'the lab docker shim refuses every forbidden shape'
 $localBefore = (Dk images --filter 'reference=*:local' --format '{{.Repository}}:{{.Tag}} {{.ID}}' | Out-String).Trim()

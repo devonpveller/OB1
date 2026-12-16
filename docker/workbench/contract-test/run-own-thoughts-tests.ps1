@@ -44,7 +44,7 @@ $appPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [ch
 $wbPw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 $script:fail = 0
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
-function Dk { $a = [string[]]$args; Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
+function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
 function Check([bool]$ok, [string]$m) { if ($ok) { Write-Host "  PASS  $m" } else { Write-Host "  FAIL  $m"; $script:fail++ } }
 function Psql([string]$sql) { return (Dk exec $db psql -U postgres -d openbrain -X -q -A -t -v ON_ERROR_STOP=1 -c $sql) }
 function PsqlFile([string]$local) {

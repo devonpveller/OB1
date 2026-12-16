@@ -55,7 +55,7 @@ function Refuse([string[]]$a) {
 }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')
 if ($SimulateEngine500) { $script:LabSimulateEngine500 = 5 }
-function Dk { $a = [string[]]$args; $why = Refuse $a; if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:fail++; $script:rc = 2; return "REFUSED" }
+function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); $why = Refuse $a; if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:fail++; $script:rc = 2; return "REFUSED" }
   # The Docker engine sometimes answers an exec with "request returned 500 Internal Server Error" under load: lab-docker.ps1 retries
   # engine errors only (and says so); -SimulateEngine500 makes the 5th pg_dump exec answer that 500 once.
   return (Invoke-LabDockerProc 900 $a)

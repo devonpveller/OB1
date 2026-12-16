@@ -58,7 +58,7 @@ function Save([string]$name, [string]$text) { [System.IO.File]::WriteAllText((Jo
 # the lab docker shim: this run's network only, internal, pinned subnet, no published port, no :local, no build, no compose
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Dk {
-  $a = [string[]]$args
+  $a = [string[]]@($args | ForEach-Object { $_ })
   $all = ($a -join ' ')
   $why = ''
   if ($a.Count -and $a[0] -in @('compose', 'build')) { $why = "docker $($a[0]) is never used by the lab" }

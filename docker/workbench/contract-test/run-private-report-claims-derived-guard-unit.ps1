@@ -47,7 +47,7 @@ function ReadLf([string]$p) { return ([System.IO.File]::ReadAllText($p, $utf8)) 
 # every docker call: only this run's container, never a network, a port, a volume, compose or a build
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Dk {
-  $a = [string[]]$args
+  $a = [string[]]@($args | ForEach-Object { $_ })
   $all = $a -join ' '
   if ($a[0] -in @('compose', 'build', 'network', 'volume', 'pull')) { throw "unit shim refused: docker $($a[0])" }
   if ($a[0] -eq 'run' -and $all -match '(^|\s)(-p|-P|--publish|--publish-all|-v|--volume|--mount)(\s|=|$)') { throw 'unit shim refused: a port or a mount' }

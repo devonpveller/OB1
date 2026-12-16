@@ -172,8 +172,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }  # image builds: the shared Docker host may be busy with other labs
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]@($args | ForEach-Object { $_ })) }  # image builds: the shared Docker host may be busy with other labs
 
 $shimCases = @(
   @('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', '--driver', 'macvlan', 'n'),

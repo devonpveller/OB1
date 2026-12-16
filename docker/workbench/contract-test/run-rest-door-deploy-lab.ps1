@@ -82,12 +82,12 @@ function Run-Proc([int]$TimeoutSec, [string]$exe, [string[]]$a, [string]$stdin =
   return (($out.Result + $err.Result) -replace "`r", '').TrimEnd()
 }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')
-function Dk { $a = [string[]]$args
+function Dk { $a = [string[]]@($args | ForEach-Object { $_ })
   $all = $a -join ' '
   if ($a[0] -eq 'compose') { Write-Host "  SHIM REFUSED: docker compose goes through LabCompose only"; $script:fail++; return '' }
   if ($all -match '(^|[\s=:/])(ai-stack_|open-brain)' -or $all -match ':local(\s|$)' -or $all -match '(^|\s)(-p|--publish)') { Write-Host "  SHIM REFUSED: docker $all"; $script:fail++; return '' }
   return (Invoke-LabEngineRetry $a { Run-Proc 300 'docker' $a }) }
-function LabCompose { $a = [string[]]$args
+function LabCompose { $a = [string[]]@($args | ForEach-Object { $_ })
   if (-not (Test-Path $labFile)) { Write-Host '  SHIM REFUSED: no validated lab compose file'; $script:fail++; return '' }
   return Run-Proc 600 'docker' (@('compose', '-p', $proj, '-f', $labFile) + $a) }
 function Render([string]$what) {

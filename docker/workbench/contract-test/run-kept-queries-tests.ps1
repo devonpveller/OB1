@@ -125,8 +125,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
 $mount = Get-LabWbMountArgs $WbMount $wb
 if ($mount.refused) { Write-Host "REFUSED: $($mount.refused)"; exit 2 }
 foreach ($l in $mount.lines) { Write-Host "  $l" }
-function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]@($args | ForEach-Object { $_ })) }
 
 $shimCases = @(
   @('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', '--driver', 'macvlan', 'n'),

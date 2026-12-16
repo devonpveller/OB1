@@ -119,8 +119,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
 }
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 . (Join-Path $PSScriptRoot 'rest-door-lab.ps1') # the /rest/v1 door the renderer's REST client calls (Write-LabLegacyCaddyfile)
-function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+function DkLong { Lab-Docker (Get-LabBuildTimeoutSec) ([string[]]@($args | ForEach-Object { $_ })) }
 
 $shimCases = @(
   @('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', '--driver', 'macvlan', 'n'),

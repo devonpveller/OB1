@@ -121,8 +121,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 300 ([string[]]$args) }
-function DkLong { Lab-Docker 3600 ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+function DkLong { Lab-Docker 3600 ([string[]]@($args | ForEach-Object { $_ })) }
 $shimCases = @(@('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_app-net', 'x'), @('network', 'create', 'n'), @('run', 'openbrain-workbench:local'), @('compose', 'up'), @('build', '-t', 'openbrain-workbench:local', '.'))
 $shimRefused = @($shimCases | Where-Object { Test-LabDockerArgs $_ }).Count
 Check ($shimRefused -eq $shimCases.Count) "the lab docker shim refuses every forbidden shape ($shimRefused / $($shimCases.Count))"

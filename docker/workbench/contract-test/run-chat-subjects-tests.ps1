@@ -135,10 +135,10 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 300 ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
 # every image build holds one slot of the harness 'build' lease class (lab-throughput.ps1 Invoke-LabBuildLease; never set OB1_LAB_BUILD_LEASE=off)
 . (Join-Path $PSScriptRoot 'lab-throughput.ps1')
-function DkLong { $a = [string[]]$args; Invoke-LabBuildLease $Id $ob1 { Lab-Docker (Get-LabBuildTimeoutSec) $a } }
+function DkLong { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabBuildLease $Id $ob1 { Lab-Docker (Get-LabBuildTimeoutSec) $a } }
 
 $shimCases = @(
   @('run', '-p', '8080:8080', 'x'), @('run', '--network', 'ai-stack_llm-net', 'x'), @('network', 'create', '--driver', 'macvlan', 'n'),

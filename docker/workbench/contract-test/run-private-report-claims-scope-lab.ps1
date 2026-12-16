@@ -120,7 +120,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 600 ([string[]]$args) }
+function Dk { Lab-Docker 600 ([string[]]@($args | ForEach-Object { $_ })) }
 function Q([string]$q) { return ((Dk exec $db psql -U postgres -d openbrain -X -A -t -q -c $q) | Out-String).Trim() }
 # a migration / revert file: exit code and its NOTICE / ERROR lines (counts only)
 function Psql-File([string]$path, [string]$tag) {

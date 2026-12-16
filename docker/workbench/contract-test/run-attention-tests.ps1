@@ -78,7 +78,7 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   if ($why) { Write-Host "  SHIM REFUSED: $why"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
-function Dk { Lab-Docker 300 ([string[]]$args) }
+function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
 function Run-Detached([string]$name, [string[]]$extra) {
   $o = Dk run -d --name $name --label $label --network $net @extra
   if ($script:rc -ne 0) { Fail "$name did not start: $o"; return $false }

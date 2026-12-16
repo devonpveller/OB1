@@ -53,7 +53,7 @@ if (-not $SimulateEngine500) {
 }
 . (Join-Path $here 'lab-docker.ps1')
 $script:LabDockerExe = $fake; $script:LabEngineDelaySec = 0
-function Dk { Invoke-LabDockerProc 30 ([string[]]$args) }
+function Dk { Invoke-LabDockerProc 30 ([string[]]@($args | ForEach-Object { $_ })) }
 
 # ---- T1: the simulated 500 through the shared helper --------------------------------------------------------------
 Write-Host '[T1] the same 5th-exec 500 through the helper: retried, said on screen, every comparison still byte for byte'
@@ -281,6 +281,30 @@ $inlineDump = @($runners | Where-Object { [System.IO.File]::ReadAllText($_.FullN
 Ok ($inlineDump.Count -eq 0) "no runner takes a schema dump with an inline 'Dk exec ... sh -c `"`$dump`"' ($($inlineDump -join ', '))"
 $dumpRunners = @($runners | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match '\(Get-Dump \$' })
 Ok ($dumpRunners.Count -ge 20) "$($dumpRunners.Count) runners take their schema dumps with Get-Dump"
+
+# ---- T10n: a nested array argument stays separate arguments (V9 landing fix round 1) ------------------------------------
+# Dk (@('run', '-d') + $mounts + 'img') passes ONE array element. A bare cast of $args to [string[]] turns that element into
+# ONE string ('-v D:\x:ro'), where the old `& docker @args` splat flattened it: the contract lab's integration_test.ts never
+# ran ("invalid spec"). Every shim must flatten before the cast.
+Write-Host '[T10n] a nested array argument reaches docker as separate arguments, in every runner shim'
+$castOnly = @($runners + (Get-Item (Join-Path $here 'lab-docker.test.ps1')) | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match '\[string\[\]\]\$args' } | ForEach-Object { $_.Name })
+Ok ($castOnly.Count -eq 0) "no shim casts the args straight to [string[]] (it collapses a nested array into one string): $($castOnly -join ', ')"
+$nestedBad = @(); $nestedRan = 0
+function docker { $script:dockerGot = @($args); $global:LASTEXITCODE = 0; return 'ok' }
+function Lab-Docker([int]$TimeoutSec, [string[]]$a) { $script:dockerGot = @($a); return 'ok' }
+function Get-LabBuildTimeoutSec { 1 }
+$mounts = @('-v', 'D:\x\podcast-archive:/tmp/contract-mounts/podcast-archive:ro')
+foreach ($r in $runners) {
+  $m = [regex]::Match([System.IO.File]::ReadAllText($r.FullName), '(?m)^function Dk \{ (\$a = \[string\[\]\][^\r\n]*Invoke-LabEngineRetry[^\r\n]*|Lab-Docker \d+ \(\[string\[\]\][^\r\n]*)\r?$')
+  if (-not $m.Success) { continue }
+  $nestedRan++
+  Invoke-Expression ('function DkNested { ' + $m.Groups[1].Value)
+  $script:dockerGot = @()
+  $null = DkNested run -d $mounts 'img'
+  if (($script:dockerGot -join '|') -ne 'run|-d|-v|D:\x\podcast-archive:/tmp/contract-mounts/podcast-archive:ro|img') { $nestedBad += "$($r.Name) -> [$($script:dockerGot -join '|')]" }
+}
+Ok ($nestedRan -ge 20 -and $nestedBad.Count -eq 0) "the one-line Dk of $nestedRan runners flattens a nested array ($($nestedBad -join '; '))"
+Remove-Item function:docker, function:Lab-Docker, function:Get-LabBuildTimeoutSec -ErrorAction SilentlyContinue
 
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 Write-Host "$script:n check(s), $script:bad FAILED"
