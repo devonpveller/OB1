@@ -103,7 +103,7 @@ const near = await items("[data-testid=tpc-near]");
 ok(near.some((t) => /Thermal Paste/.test(t)) && !near.some((t) => /Acoustics/.test(t)), "nearby topics hold what the document does not touch");
 const between = await items("[data-testid=tpc-gap]");
 ok(between.length === 2 && !between.some((t) => /closed interhub/.test(t)), `two open gaps between topics (the closed one is not shown): ${between.length}`);
-ok(!/see the gaps on the map/i.test(await ev("document.querySelector('main').innerText")), "See the gaps on the map is hidden");
+ok(/see the gaps on the map/i.test(await ev("document.querySelector('main').innerText")), "See the gaps on the map is offered (rwr-lib-fordoc built)");
 ok(!(await has("select, datalist, [role=listbox], [role=combobox]")), "no select, datalist or listbox on the page");
 ok((await gapWrites("alice")).length === 0, "opening the tab wrote nothing");
 

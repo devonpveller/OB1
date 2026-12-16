@@ -205,13 +205,14 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
   });
 });
 
-describe("See the gaps on the map is hidden until Library > For my document exists", () => {
-  it("there is no such button or link in the tab", async () => {
+describe("See the gaps on the map opens Library > For my document (rwr-lib-fordoc is built)", () => {
+  it("the open gap has the link, and it goes to the For my document tab", async () => {
     plant();
     await openDoc();
     await ready();
-    expect(panel().textContent).not.toMatch(/see the gaps on the map/i);
-    expect(panel().querySelector("a[href*='for-document']")).toBeNull();
+    const links = Array.from(panel().querySelectorAll("a[href='/library/for-document']"));
+    expect(links.length).toBe(1);
+    expect(links[0].textContent).toMatch(/see the gaps on the map/i);
   });
 });
 

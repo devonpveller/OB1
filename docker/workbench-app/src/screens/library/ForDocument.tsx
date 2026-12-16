@@ -1,0 +1,301 @@
+// The For my document tab (rwr-lib-fordoc): the library around the document the person has locked, one or two steps out. The topics its
+// references fall into and what it cites are step 1 (cited items in amber); the pages next to those topics are step 2 (only at 2 steps);
+// the pairs of topics its own research runs found thinly connected are the gaps (an amber dashed line between two topics, and a list).
+// A gap opens its detail: what each side holds, "Add to my document's Coverage" (the Coverage tab's own write, de-duplicated first
+// against the person's list, with the server's 409 as the backstop) and "Research this gap" (a link to the Start research dialog, which
+// shows what would leave the workbench before anything is sent; this tab sends nothing to any model).
+//
+// Everything below belongs to ONE person and ONE locked document: the tab is keyed by the subject and, inside it, by the document, so when
+// another person arrives on the page (no reload) or the lock moves, the picture, the chosen gap and every note are gone with the old tree.
+// A read that comes back after that is dropped (generation + stateEpoch), and the one write first re-asks who is signed in. How far out it
+// opens is the setting library.how_far_out, read ONCE when the tab opens: changing it elsewhere changes the next open, never this view.
+// Nothing is kept in the browser, put in the page title or the address; a failure says one fixed sentence, never the server's words.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "../../shell/Link";
+import { startResearchBuilt } from "../../lib/features";
+import { getAccountError, getLockedDocument, isAccountLoaded, isLoadingState, stateEpoch, subscribeState, type DocRef } from "../../lib/state";
+import { addGap, chars, cleanText, GAP_MAX, normalizeGapText, readGaps, type Gap } from "../document-editor/coverage-data";
+import { isSamePerson } from "../document-editor/editor-data";
+import { existingOf, type Hub } from "../document-editor/topics-data";
+import { startResearchHref } from "../research-start/start-data";
+import { itemUrl } from "./library-data";
+import { DOC, H, MAX_STEPS, W, mapOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { gapProblem, readBetween, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
+import "./fordoc.css";
+
+const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this tab. Nothing was sent.";
+
+export function ForDocument({ subject, whoAnswered }: { subject: string | null; whoAnswered: boolean }) {
+  if (!subject) {
+    return whoAnswered
+      ? <p className="card meta" data-testid="fd-nobody">Could not tell who you are, so nothing is shown.</p>
+      : <p className="card meta" role="status" data-testid="fd-waiting">Checking who you are...</p>;
+  }
+  return <ForDocumentFor key={subject} subject={subject} />;
+}
+
+function ForDocumentFor({ subject }: { subject: string }) {
+  const locked = useSyncExternalStore(subscribeState, getLockedDocument);
+  const loaded = useSyncExternalStore(subscribeState, isAccountLoaded);
+  const loading = useSyncExternalStore(subscribeState, isLoadingState);
+  const accountError = useSyncExternalStore(subscribeState, getAccountError);
+  if (!loaded) {
+    return accountError && !loading
+      ? <p className="card meta" role="alert" data-testid="fd-account-err">Could not read which document you have locked, so nothing is shown. Nothing was changed.</p>
+      : <p className="card meta" role="status" data-testid="fd-checking">Checking which document you have locked...</p>;
+  }
+  if (!locked) {
+    return (
+      <section className="card fordoc fd-lock" data-testid="fd-lock" aria-labelledby="fd-lock-h">
+        <h2 id="fd-lock-h">No document locked</h2>
+        <p>This tab explores outwards from one document. Lock one to see its topics, what it cites, its gaps, and what sits a step or two away. Discover stays open for wandering the whole library.</p>
+        <p><Link to="/documents" className="btn">Pick a document to lock</Link></p>
+      </section>
+    );
+  }
+  return <Around key={locked.id} subject={subject} doc={locked} />;
+}
+
+type Sel = { kind: "gap"; key: string } | { kind: "node"; key: string } | null;
+type Ready = { hubs: Hub[]; via: ViaMap; between: Between[]; betweenFailed: boolean; mine: Gap[] | null };
+type Read = { s: "loading" } | { s: "failed"; why: string } | { s: "ready"; v: Ready };
+type NearRead = { s: "idle" } | { s: "loading" } | { s: "ready"; near: Near[]; unread: number };
+
+function Around({ subject, doc }: { subject: string; doc: DocRef }) {
+  const path = doc.id;
+  const [read, setRead] = useState<Read>({ s: "loading" });
+  const [steps, setSteps] = useState<1 | 2 | null>(null); // this view's own; the setting only picks where it starts
+  const [nearRead, setNearRead] = useState<NearRead>({ s: "idle" });
+  const [sel, setSel] = useState<Sel>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [added, setAdded] = useState<Record<string, true>>({});
+  const [busy, setBusy] = useState(false);
+  const alive = useRef(true);
+  const gen = useRef(0);
+  const working = useRef(false);
+  const epoch = useRef(stateEpoch());
+
+  const live = (mine: number) => alive.current && mine === gen.current && epoch.current === stateEpoch();
+
+  const load = useCallback(async () => {
+    const mine = ++gen.current;
+    setRead({ s: "loading" }); setNearRead({ s: "idle" });
+    try {
+      const [ctx, start] = await Promise.all([readContext(path), readSteps()]);
+      if (!live(mine)) return;
+      const [between, list] = await Promise.all([
+        readBetween(ctx.runs).then((b) => ({ b, failed: false }), () => ({ b: [] as Between[], failed: true })),
+        readGaps(path).then((l) => l.gaps, () => null),
+      ]);
+      if (!live(mine)) return;
+      // the setting is read once per open: a later load (Try again) keeps the view the person already chose
+      setSteps((s) => s ?? start);
+      setRead({ s: "ready", v: { hubs: ctx.hubs, via: ctx.via, between: between.b, betweenFailed: between.failed, mine: list } });
+    } catch (e) {
+      if (live(mine)) setRead({ s: "failed", why: readProblem(e) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
+
+  useEffect(() => {
+    alive.current = true;
+    void load();
+    return () => { alive.current = false; gen.current++; };
+  }, [load]);
+
+  // step 2 is asked for only when it is shown, once per read
+  const hubs = read.s === "ready" ? read.v.hubs : null;
+  useEffect(() => {
+    if (steps !== 2 || !hubs || nearRead.s !== "idle") return;
+    const mine = gen.current;
+    setNearRead({ s: "loading" });
+    readNear(hubs).then(
+      (r) => { if (live(mine)) setNearRead({ s: "ready", near: r.near, unread: r.unread }); },
+      () => { if (live(mine)) setNearRead({ s: "ready", near: [], unread: hubs.length }); },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [steps, hubs, nearRead.s]);
+
+  const near = nearRead.s === "ready" ? nearRead.near : [];
+  const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps) : null), [read, steps, nearRead]);
+
+  const say = (key: string, m: string) => setNotes((n) => ({ ...n, [key]: m }));
+  const onList = (text: string): Gap | undefined => {
+    if (read.s !== "ready" || !read.v.mine) return undefined;
+    const k = normalizeGapText(text);
+    return read.v.mine.find((g) => (g.state === "open" || g.state === "researching" || g.state === "covered") && normalizeGapText(g.text) === k);
+  };
+
+  const refreshList = async () => {
+    const mine = gen.current;
+    const list = await readGaps(path).then((l) => l.gaps, () => null);
+    if (live(mine) && list) setRead((r) => (r.s === "ready" ? { s: "ready", v: { ...r.v, mine: list } } : r));
+  };
+
+  const add = async (key: string, raw: string) => {
+    if (working.current) return;
+    const text = cleanText(raw);
+    if (!text) return;
+    if (chars(text) > GAP_MAX) { say(key, `That is longer than ${GAP_MAX} characters, so it cannot be a gap.`); return; }
+    const there = onList(text);
+    if (there) { say(key, there.state === "covered" ? `Already covered: ${there.text}` : `Already a gap: ${there.text}`); return; }
+    const mine = gen.current;
+    working.current = true; setBusy(true); say(key, "");
+    try {
+      // who is signed in is asked again just before the write, and the answer is dropped if the person changed meanwhile
+      if (!(await isSamePerson(subject))) { if (live(mine)) say(key, NOT_SAME); return; }
+      if (!live(mine)) return;
+      await addGap(path, text, "topic");
+      if (live(mine)) { setAdded((a) => ({ ...a, [key]: true })); say(key, ""); }
+    } catch (e) {
+      const ex = existingOf(e);
+      if (live(mine)) say(key, ex ? (ex.dismissed ? `You dismissed this gap earlier, so it is not on your list: ${ex.text}` : `Already a gap: ${ex.text}`) : gapProblem(e, "add"));
+    } finally {
+      working.current = false;
+      if (alive.current) setBusy(false);
+    }
+    if (live(mine)) void refreshList();
+  };
+
+  if (read.s === "loading" || (read.s === "ready" && !steps)) return <p className="card meta" role="status" data-testid="fd-reading">Reading what your document connects to...</p>;
+  if (read.s === "failed") {
+    return (
+      <p className="card fd-err" role="alert" data-testid="fd-err">{read.why} <button type="button" onClick={() => void load()}>Try again</button></p>
+    );
+  }
+  const v = read.v;
+  const view = pic!;
+  const topics = view.topics;
+  const gapRows = v.between.map((b) => {
+    const p = pairOf(b.text);
+    return { b, a: p ? topicNamed(p[0], topics) : null, z: p ? topicNamed(p[1], topics) : null, names: p };
+  });
+  const node = (key: string): Node | undefined => view.nodes.find((n) => n.key === key);
+  const chosenGap = sel?.kind === "gap" ? gapRows.find((g) => g.b.key === sel.key) : undefined;
+  const chosenNode = sel?.kind === "node" ? node(sel.key) : undefined;
+  const cited = view.nodes.filter((n) => n.kind === "cited");
+  const nearNodes = view.nodes.filter((n) => n.kind === "near");
+  const doneSteps = steps!;
+
+  return (
+    <section className="fordoc" data-testid="fd" data-ready="true" data-steps={doneSteps} aria-label="The library around your document">
+      <div className="fd-bar">
+        <h2 className="fd-h">Around <span className="fd-doc-name" data-testid="fd-doc-name">{doc.title}</span></h2>
+        <div className="fd-hops" role="group" aria-label="How far out">
+          <span className="meta">How far out:</span>
+          <button type="button" data-testid="fd-hop-1" aria-pressed={doneSteps === 1} onClick={() => setSteps(1)}>1 step</button>
+          <button type="button" data-testid="fd-hop-2" aria-pressed={doneSteps === 2} onClick={() => setSteps(2)}>2 steps</button>
+        </div>
+      </div>
+
+      {topics.length === 0 ? (
+        <p className="card meta" data-testid="fd-empty">Nothing in this document points at a source yet, so it touches no topics and there is nothing to draw. Cite a source and its topic shows here.</p>
+      ) : (
+        <div className="fd-body">
+          <div className="fd-map">
+            <svg className="fd-svg" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The picture: your document, its topics and what it cites" data-testid="fd-graph">
+              {view.edges.map((e, i) => {
+                const to = node(e.to); const from = e.from === "doc" ? DOC : node(e.from);
+                return to && from ? <line key={i} className={e.kind === "cites" ? "fd-edge-cites" : "fd-edge-near"} x1={from.x} y1={from.y} x2={to.x} y2={to.y} /> : null;
+              })}
+              {gapRows.map((g) => {
+                const a = g.a && node("topic:" + g.a), z = g.z && node("topic:" + g.z);
+                return a && z && a.key !== z.key
+                  ? <line key={g.b.key} className={"fd-gap-line" + (sel?.kind === "gap" && sel.key === g.b.key ? " on" : "")} data-testid="fd-gap-line" x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
+                  : null;
+              })}
+              <g data-testid="fd-doc"><rect className="fd-doc" x={DOC.x - 62} y={DOC.y - 14} width="124" height="28" rx="6" /><text className="fd-doc-t" x={DOC.x} y={DOC.y + 5} textAnchor="middle">Your document</text></g>
+              {view.nodes.map((n) => (
+                <g key={n.key} className={`fd-node fd-${n.kind}${sel?.kind === "node" && sel.key === n.key ? " on" : ""}`} data-testid="fd-node" data-key={n.key} data-kind={n.kind} data-hop={n.hop} data-cited={n.cited ? "true" : "false"}
+                  role="button" tabIndex={0} aria-label={`${n.label} (${n.kind === "topic" ? "a topic your document touches" : n.cited ? "cited by your document" : "next to a topic"})`}
+                  onClick={() => setSel({ kind: "node", key: n.key })}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel({ kind: "node", key: n.key }); } }}>
+                  {n.kind === "cited" ? <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} rx="2" /> : <circle cx={n.x} cy={n.y} r={n.r} />}
+                  {n.kind === "topic" && <text x={n.x} y={n.y + n.r + 14} textAnchor="middle" className="fd-label">{n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label}</text>}
+                </g>
+              ))}
+            </svg>
+            <p className="meta fd-legend" data-testid="fd-count">
+              {topics.length} {topics.length === 1 ? "topic" : "topics"}{view.moreTopics ? ` (${view.moreTopics} more not drawn)` : ""} · {cited.length} cited {cited.length === 1 ? "item" : "items"}
+              {doneSteps === 2 ? ` · ${nearNodes.length} ${nearNodes.length === 1 ? "page" : "pages"} next to its topics` : ""} · {gapRows.length} {gapRows.length === 1 ? "gap" : "gaps"}.
+              {" "}Amber = cited by your document; amber dashed = a gap between two of its topics.
+            </p>
+            {nearRead.s === "loading" && <p className="meta" role="status" data-testid="fd-near-loading">Reading the pages next to its topics...</p>}
+            {nearRead.s === "ready" && nearRead.unread > 0 && <p className="meta" role="status" data-testid="fd-near-partial">{nearRead.unread === 1 ? "One topic" : `${nearRead.unread} topics`} could not be checked for neighbours, so step 2 may be incomplete.</p>}
+            <p className="meta">This tab never goes further than {MAX_STEPS} steps from your document; Discover has no limit. <Link to="/library" className="btn sm" data-testid="fd-further">Go further in Discover</Link></p>
+          </div>
+
+          <aside className="fd-side card" aria-label="Detail" data-testid="fd-side">
+            {chosenGap ? (
+              <GapDetail g={chosenGap} topics={topics} note={notes[chosenGap.b.key]} done={!!added[chosenGap.b.key]} there={onList(chosenGap.b.text)} busy={busy}
+                add={() => void add(chosenGap.b.key, chosenGap.b.text)} docRef={doc.ref ?? null} />
+            ) : chosenNode ? (
+              <div data-testid="fd-detail">
+                <p className="lab">{chosenNode.kind === "topic" ? "A topic your document touches" : chosenNode.cited ? "Cited by your document" : "A page next to one of its topics"}</p>
+                <p className="fd-title">{chosenNode.label}</p>
+                {chosenNode.kind !== "topic" && <p className="meta">Next to {topics.find((t) => t.slug === chosenNode.topic)?.title ?? "a topic"}.</p>}
+                {chosenNode.kind === "topic" && <p className="meta">{chosenNode.thin ? "Thin: few sources. " : ""}{chosenNode.contested ? "Contested. " : ""}{topics.find((t) => t.slug === chosenNode.topic)?.cited ?? 0} of your references lead here.</p>}
+                {chosenNode.source && <p><Link to={itemUrl("source", chosenNode.source)} className="btn sm" data-testid="fd-open">Open in a tab</Link></p>}
+              </div>
+            ) : <p className="meta" data-testid="fd-pick">Pick a dot, a topic or a gap to see what it is.</p>}
+
+            <h3 className="fd-sub">Gaps between its topics <span className="meta">{gapRows.length}</span></h3>
+            {v.betweenFailed && <p className="fd-err" role="alert" data-testid="fd-between-err">Could not read what your research runs found between topics.</p>}
+            {!v.betweenFailed && gapRows.length === 0 && <p className="meta" data-testid="fd-gaps-none">No open gaps between topics from your research runs on this document.</p>}
+            {gapRows.length > 0 && (
+              <ul className="fd-list" data-testid="fd-gaps">
+                {gapRows.map((g) => (
+                  <li key={g.b.key}><button type="button" data-testid="fd-gap" aria-pressed={sel?.kind === "gap" && sel.key === g.b.key} onClick={() => setSel({ kind: "gap", key: g.b.key })}>{g.b.text}</button></li>
+                ))}
+              </ul>
+            )}
+
+            <h3 className="fd-sub">What it cites <span className="meta">{cited.length}</span></h3>
+            <ul className="fd-list" data-testid="fd-cited">
+              {cited.map((n) => <li key={n.key}><button type="button" onClick={() => setSel({ kind: "node", key: n.key })}>{n.label}</button></li>)}
+            </ul>
+            {view.cappedCited > 0 && <p className="meta">{view.cappedCited} more cited {view.cappedCited === 1 ? "item" : "items"} not drawn.</p>}
+            {doneSteps === 2 && nearNodes.length > 0 && (
+              <>
+                <h3 className="fd-sub">Next to its topics <span className="meta">{nearNodes.length}</span></h3>
+                <ul className="fd-list" data-testid="fd-nearby">
+                  {nearNodes.map((n) => <li key={n.key}><button type="button" onClick={() => setSel({ kind: "node", key: n.key })}>{n.label}</button></li>)}
+                </ul>
+              </>
+            )}
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type Row = { b: Between; a: string | null; z: string | null; names: [string, string] | null };
+function GapDetail({ g, topics, note, done, there, busy, add, docRef }: {
+  g: Row; topics: { slug: string; title: string; cited: number }[]; note: string | undefined; done: boolean; there: Gap | undefined; busy: boolean; add: () => void; docRef: string | null;
+}) {
+  const side = (slug: string | null, name: string | null) => {
+    const t = slug ? topics.find((x) => x.slug === slug) : null;
+    return t ? `${t.title}: ${t.cited} ${t.cited === 1 ? "reference" : "references"} of yours lead there` : name ? `${name}: not a topic your document touches` : "Not named in the question";
+  };
+  return (
+    <div data-testid="fd-detail">
+      <p className="lab">Gap between topics</p>
+      <p className="fd-title">{g.b.text}</p>
+      <p className="meta">Found by one of your research runs on this document: these two topics are thinly connected.</p>
+      <ul className="fd-list">
+        <li data-testid="fd-side-a"><span className="lab">One side</span> {side(g.a, g.names?.[0] ?? null)}</li>
+        <li data-testid="fd-side-b"><span className="lab">The other</span> {side(g.z, g.names?.[1] ?? null)}</li>
+      </ul>
+      <div className="fd-actions">
+        {done || there ? (
+          <span className="meta" data-testid="fd-on-list">{done ? "On your list" : there?.state === "covered" ? "Already covered" : "Already on your list"}</span>
+        ) : (
+          <button type="button" className="btn sm" data-testid="fd-add" disabled={busy} onClick={add}>Add to my document's Coverage</button>
+        )}
+        {startResearchBuilt && <Link to={startResearchHref(docRef)} className="btn sm" data-testid="fd-research">Research this gap</Link>}
+      </div>
+      {note && <p className="meta" role="status" data-testid="fd-note">{note}</p>}
+    </div>
+  );
+}

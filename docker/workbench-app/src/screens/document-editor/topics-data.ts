@@ -12,9 +12,9 @@ import { api, ApiError } from "../../lib/api";
 import { normalizeGapText } from "./coverage-data";
 import { readSourceTitle } from "./refs-data";
 
-// "See the gaps on the map" opens Library > For my document, which is rwr-lib-fordoc (phase 2). Until that tab is built the
-// button is not shown at all (a link to a placeholder is a dead end). The item that builds it flips this.
-export const GAPS_MAP_READY = false;
+// "See the gaps on the map" opens Library > For my document (rwr-lib-fordoc, built): the gaps drawn between the document's topics.
+// (It was false until that tab existed: a link to a placeholder is a dead end.)
+export const GAPS_MAP_READY = true;
 
 export const NEARBY_PER_TOPIC = 8;   // nearby pages kept per topic centre
 export const HUBS_NEARBY = 6;        // the topics (centres) whose neighbours are read: one request each

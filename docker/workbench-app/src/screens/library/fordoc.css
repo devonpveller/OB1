@@ -1,0 +1,42 @@
+/* The For my document tab (rwr-lib-fordoc). It lives inside the Library, so every rule is under .library .fordoc
+   (test/fordoc-css-scope.test.ts); colour only through the tokens whose AA contrast pairs the app already tests. Nothing here may be
+   wider than main at 400 px: the picture is as wide as its box and no wider, the side column drops under it, and every row wraps. */
+.library .fordoc { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.library .fordoc h2 { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.library .fordoc .meta { margin: 0; overflow-wrap: anywhere; }
+.library .fordoc .fd-err { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.library .fordoc .fd-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; min-width: 0; }
+.library .fordoc .fd-doc-name { color: var(--amber-text); }
+.library .fordoc .fd-hops { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.library .fordoc .fd-hops button { min-height: 28px; padding: 0 10px; }
+.library .fordoc .fd-hops button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); font-weight: 600; }
+.library .fordoc .fd-body { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; min-width: 0; }
+.library .fordoc .fd-map { flex: 2 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.library .fordoc .fd-side { flex: 1 1 260px; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
+.library .fordoc .fd-svg { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1000 / 640; max-height: 70vh; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); }
+.library .fordoc .fd-legend { font-size: 12px; }
+.library .fordoc .fd-doc { fill: var(--amber-text); }
+.library .fordoc .fd-doc-t { fill: var(--panel); font-size: 13px; font-weight: 600; }
+.library .fordoc .fd-label { fill: var(--fg); font-size: 12px; }
+.library .fordoc .fd-node { cursor: pointer; }
+.library .fordoc .fd-node:focus-visible { outline: 2px solid var(--focus); }
+.library .fordoc .fd-topic circle { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.library .fordoc .fd-cited rect { fill: var(--amber-soft); stroke: var(--amber-text); stroke-width: 2.5; }
+.library .fordoc .fd-near circle { fill: var(--fg-2); stroke: var(--panel); stroke-width: 1; }
+.library .fordoc .fd-node.on circle, .library .fordoc .fd-node.on rect { stroke-width: 4; stroke: var(--accent-strong); }
+.library .fordoc .fd-edge-cites { stroke: var(--amber-text); stroke-width: 1.5; }
+.library .fordoc .fd-edge-near { stroke: var(--line-strong); stroke-width: 1; }
+.library .fordoc .fd-gap-line { stroke: var(--amber-text); stroke-width: 2; stroke-dasharray: 7 5; }
+.library .fordoc .fd-gap-line.on { stroke-width: 4; }
+.library .fordoc .fd-sub { margin: 6px 0 0; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.library .fordoc .fd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.library .fordoc .fd-list li { min-width: 0; overflow-wrap: anywhere; }
+.library .fordoc .fd-list button { min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.library .fordoc .fd-list button[aria-pressed="true"] { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
+.library .fordoc .fd-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.library .fordoc .lab { margin: 0; font-size: 12px; color: var(--fg-2); }
+.library .fordoc .fd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.library .fordoc .fd-actions .btn, .library .fordoc .fd-actions button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.library .fordoc .btn.sm { height: auto; min-height: 28px; padding: 2px 10px; }
+.library .fordoc.fd-lock { align-items: flex-start; gap: 8px; }
+.library .fordoc.fd-lock p { margin: 0; overflow-wrap: anywhere; }

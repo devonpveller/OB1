@@ -89,18 +89,10 @@ describe("the tabs", () => {
     await waitFor(() => expect(screen.getByTestId("tab-discover").getAttribute("aria-current")).toBe("page"));
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Library"));
   });
-  it("(Discover is built by rwr-lib-discover: test/discover.test.tsx) each tab that is not built has its address and says plainly that it is not built yet: it never looks like it works; Saved is built (rwr-saved)", async () => {
-    const want: [string, string, RegExp][] = [
-      ["/library/for-document", "fordoc", /For my document is not built yet/],
-    ];
-    for (const [path, tab, re] of want) {
-      await boot(path);
-      await waitFor(() => expect(screen.getByTestId("tab-" + tab).getAttribute("aria-current")).toBe("page"));
-      const c = screen.getByTestId("panel-coming");
-      expect(c.textContent).toMatch(re);
-      expect(c.textContent).toMatch(/phase \d/);
-      expect(c.querySelector("button, input, a")).toBeNull(); // nothing in it to press or type into
-    }
+  it("(Discover: test/discover.test.tsx; For my document: test/fordoc.test.tsx) every tab is built now, so none says it is not built yet; Saved is built (rwr-saved)", async () => {
+    await boot("/library/for-document");
+    await waitFor(() => expect(screen.getByTestId("tab-fordoc").getAttribute("aria-current")).toBe("page"));
+    expect(screen.queryByTestId("panel-coming")).toBeNull();
     // Insights is built (rwr-ins-ui-a; test/insights.test.tsx), so it is no longer one of the "not built yet" tabs
     await boot("/library/saved");
     await waitFor(() => expect(screen.getByTestId("tab-saved").getAttribute("aria-current")).toBe("page"));

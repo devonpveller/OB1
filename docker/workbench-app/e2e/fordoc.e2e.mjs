@@ -1,0 +1,182 @@
+// Headless-Chromium e2e for Library > For my document (rwr-lib-fordoc), driven over CDP. Run by run-fordoc-e2e.ps1 inside an
+// --internal lab network with the stub in fordoc.stub.mjs (documents, hub context / neighbours / gaps and the account are the shared
+// fakes the vitest suite drives). Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core. Every check prints PASS/FAIL;
+// exit 1 on any failure.
+import { readFileSync } from "node:fs";
+import { overflowExpr } from "./overflow.mjs";
+
+const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
+const origin = `http://${APP}:8080`;
+let fails = 0;
+const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const tgt = await (await fetch(`http://${CH}:9222/json/new?about:blank`, { method: "PUT" })).json();
+const ws = new WebSocket(tgt.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, `ws://${CH}:9222`));
+await new Promise((r) => (ws.onopen = r));
+let id = 0; const waiting = new Map(); const events = [];
+ws.onmessage = (e) => {
+  const d = JSON.parse(e.data);
+  if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); return; }
+  events.push(d);
+  // the page warns before it is closed or reloaded with text that was not written (beforeunload): the driver says yes
+  if (d.method === "Page.javascriptDialogOpening") ws.send(JSON.stringify({ id: ++id, method: "Page.handleJavaScriptDialog", params: { accept: true } }));
+};
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (x) => { const r = await send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }); return r.result?.result?.value; };
+for (const m of ["Network.enable", "Page.enable", "Log.enable", "Runtime.enable"]) await send(m);
+await send("Network.setCacheDisabled", { cacheDisabled: false });
+const viewport = (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+await viewport(1440, 900);
+
+const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
+const setMode = (m) => stub(`/__mode/${m}`, "POST");
+const scheme = (v) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: v }] });
+const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36, a: 65, s: 83, r: 82 };
+const key = async (k, modifiers = 0, commands) => {
+  const vk = KEYS[k] ?? k.toUpperCase().charCodeAt(0);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: k, code: k.length === 1 ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: vk, modifiers, ...(commands ? { commands } : {}) });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: k.length === 1 ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: vk, modifiers });
+};
+const CTRL = 2, ALT = 1, SHIFT = 8;
+const until = async (x, n = 60) => { for (let i = 0; i < n; i++) { if (await ev(x)) return true; await sleep(150); } return false; };
+const settled = `!!document.querySelector('[data-testid=rail]') && !!document.querySelector('[data-testid=avatar]') && document.querySelectorAll('main [role=status]').length===0`;
+const go = async (path) => { events.length = 0; await send("Page.navigate", { url: origin + path }); await until(settled); await sleep(200); };
+const reload = async () => { events.length = 0; await send("Page.reload", { ignoreCache: false }); await sleep(300); await until(settled); await sleep(200); };
+const click = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return false; e.click(); return true;})()`);
+const mouse = async (sel) => {
+  const r = JSON.parse(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'null'; const b=e.getBoundingClientRect(); return JSON.stringify({x:b.x+b.width/2,y:b.y+b.height/2})})()`) || "null");
+  if (!r) return false;
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: r.x, y: r.y, button: "left", clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: r.x, y: r.y, button: "left", clickCount: 1 });
+  return true;
+};
+const reqs = () => events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => ({ method: e.params.request.method, url: e.params.request.url }));
+const LAB_NOISE = /Cross-Origin-Opener-Policy header has been ignored/;
+const problems = () => events.filter((e) => !LAB_NOISE.test(JSON.stringify(e.params)) && ((e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level))
+  || e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(e.params.type))));
+const AXE = readFileSync("/axe/axe.min.js", "utf8");
+async function axe(label) {
+  await ev(AXE + ";1");
+  const r = await ev(`axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>({v:r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.map(n=>n.target.join(' ')+' :: '+(n.any[0]?.message||n.all[0]?.message||'').slice(0,160)).slice(0,4)})),pass:r.passes.length,cc:(r.passes.find(p=>p.id==='color-contrast')||{nodes:[]}).nodes.length}))`);
+  ok(r.v.length === 0, `axe ${label}: ${r.v.length} violations (${r.pass} rules passed, ${r.cc} elements checked for contrast)` + (r.v.length ? " " + JSON.stringify(r.v) : ""));
+}
+const db = () => stub("/__db");
+const axeBoth = async (label) => { for (const s of ["light", "dark"]) { await scheme(s); await axe(`${s} ${label}`); } await scheme("light"); };
+const CPU = "documents/k-a/Hardware/cpu.md";
+const BRAVO = "documents/k-b/bravo.md";
+const HOW_FAR = "library.how_far_out";
+const text = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? null`);
+const has = (sel) => ev(`!!document.querySelector(${JSON.stringify(sel)})`);
+const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+const plant = (person, k, value) => fetch(`http://stub:9000/__plant/${person}/${encodeURIComponent(k)}`, { method: "POST", body: JSON.stringify({ value }) });
+const ready = `!!document.querySelector('[data-testid=fd][data-ready=true]') || !!document.querySelector('[data-testid=fd-lock]') || !!document.querySelector('[data-testid=fd-err]')`;
+const openTab = async () => { await go("/library/for-document"); return until(ready); };
+const hops = () => ev(`[...document.querySelectorAll('[data-testid=fd-node]')].map(n=>Number(n.dataset.hop))`);
+const kinds = (k) => count(`[data-testid=fd-node][data-kind=${k}]`);
+const inner = async (label) => {
+  const bad = await ev(overflowExpr({ scroll: "any", edge: "right", skip: ".cm-editor" }));
+  const w = await ev("window.innerWidth");
+  ok(bad.length === 0, `nothing inside main overflows at ${w} px (${label}): ${bad.length ? bad.join("; ") : "ok"}`);
+};
+const view = async (w) => { await viewport(w, 900); await sleep(250); };
+const pickGap = (t) => ev(`(()=>{const b=[...document.querySelectorAll('[data-testid=fd-gap]')].find(x=>x.textContent.includes(${JSON.stringify(t)})); if(!b) return false; b.click(); return true;})()`);
+const posts = async () => (await stub("/__log")).filter((x) => x.method === "POST" && x.url === "/workbench/contract/gaps");
+
+await stub("/__reset", "POST");
+await scheme("light");
+await setMode("alice");
+
+// ---- 1. no locked document: a lock prompt, no graph, no read of the document
+ok(await openTab(), "the tab opens");
+ok(await has("[data-testid=fd-lock]") && !(await has("[data-testid=fd-graph]")), "no locked document: a lock prompt and no graph");
+ok(!(await has("[data-testid=panel-coming]")), "the tab no longer says it is not built yet");
+ok((await stub("/__log")).filter((x) => /documents\/coverage|neighbours|\/gaps/.test(x.url)).length === 0, "nothing about a document was asked for");
+await axeBoth("no locked document");
+
+// ---- 2. lock the document, 1 step: only hop 1, no neighbour read
+await plant("alice", "ui.locked_document", CPU);
+await plant("alice", HOW_FAR, 1);
+ok(await openTab() && await has("[data-testid=fd][data-ready=true]"), "locked at 1 step: the graph is drawn");
+const h1 = await hops();
+ok(h1.length > 0 && Math.max(...h1) === 1, `1 step: nothing beyond one hop is drawn (hops ${[...new Set(h1)].join(",")})`);
+ok((await kinds("near")) === 0 && !/Thermal Paste|Fins Far Away/.test(await ev("document.body.innerText")), "1 step: no neighbouring page is drawn or named");
+ok((await stub("/__log")).filter((x) => /neighbours/.test(x.url)).length === 0, "1 step: no neighbour read at all");
+ok(await ev(`document.querySelector('[data-testid=fd-hop-1]').getAttribute('aria-pressed')`) === "true", "the setting (1) is where the view starts");
+ok(await ev(`[...document.querySelectorAll('[data-testid=fd-node][data-cited=true]')].length`) === 3, "three cited items carry the amber mark");
+ok(await count("[data-testid=fd-node][data-kind=topic][data-cited=true]") === 0, "a topic is not marked cited");
+ok(!/c0de0000|d0000000/.test(await ev("document.querySelector('main').innerText")), "no bare id on the page");
+
+// ---- 3. 2 steps: hop 2 is drawn, hop 3 never
+await click("[data-testid=fd-hop-2]");
+ok(await until(`document.querySelectorAll('[data-testid=fd-node][data-kind=near]').length>0`), "2 steps: the pages next to its topics are drawn");
+const h2 = await hops();
+ok(Math.max(...h2) === 2, `2 steps: nothing beyond two hops (hops ${[...new Set(h2)].join(",")})`);
+ok(!/Fins Far Away/.test(await ev("document.body.innerText")), "the page a third step away is never drawn");
+ok((await stub("/__log")).filter((x) => /neighbours/.test(x.url)).every((x) => /depth=1(&|$)/.test(x.url)), "every neighbour read asked for depth 1");
+ok(await has("[data-testid=fd-further]"), "'Go further in Discover' is offered");
+
+// ---- 4. the setting changes the default only
+await plant("alice", HOW_FAR, 2);
+await sleep(1500);
+ok(await ev(`document.querySelector('[data-testid=fd-hop-2]').getAttribute('aria-pressed')`) === "true", "(view is at 2 by its own choice) a stored change did not re-render it");
+await click("[data-testid=fd-hop-1]");
+await plant("alice", HOW_FAR, 1);
+await ev(`window.dispatchEvent(new Event('focus'))`); await sleep(800);
+ok(await ev(`document.querySelector('[data-testid=fd-hop-1]').getAttribute('aria-pressed')`) === "true" && await kinds("near") === 0, "the setting changed while the tab was open: the view did not move");
+await plant("alice", HOW_FAR, 2);
+await openTab();
+ok(await ev(`document.querySelector('[data-testid=fd-hop-2]').getAttribute('aria-pressed')`) === "true", "the next open uses the new default (2 steps)");
+
+// ---- 5. gaps: listed, one dashed line, Add to Coverage once, Research is a link
+const rows = await ev(`[...document.querySelectorAll('[data-testid=fd-gap]')].map(b=>b.textContent)`);
+ok(rows.length === 2 && !rows.some((t) => /closed interhub|BRAVO/.test(t)), `two open gaps between topics (the closed one is not shown): ${rows.length}`);
+ok(await count("[data-testid=fd-gap-line]") === 1, "one dashed amber line, between the two topics a gap names");
+ok(await pickGap("ZETA Cooling"), "a gap opens its detail");
+ok(/ZETA Cooling/.test(await text("[data-testid=fd-side-a]")) && /ZETA Acoustics/.test(await text("[data-testid=fd-side-b]")), "the detail says what each side holds");
+const rhref = await ev(`document.querySelector('[data-testid=fd-research]')?.getAttribute('href')`);
+ok(/^\/research\/start\?document=[0-9a-f-]{36}$/.test(rhref || ""), `Research this gap is a link to the Start research dialog for this document (${rhref})`);
+await click("[data-testid=fd-add]");
+ok(await until(`!!document.querySelector('[data-testid=fd-on-list]')`), "Add to my document's Coverage: 'On your list'");
+const w1 = await posts();
+ok(w1.length === 1 && JSON.parse(w1[0].body).origin === "topic" && JSON.parse(w1[0].body).path === CPU, `one gap was created (origin topic, this document): ${w1.length}`);
+ok(!(await has("[data-testid=fd-add]")), "no second Add button for the same gap");
+await reload();
+await until(ready); await pickGap("ZETA Cooling");
+ok(/Already on your list/.test(await text("[data-testid=fd-on-list]") || ""), "after a reload the gap is already on the list: nothing to add twice");
+ok((await db()).gaps.filter((g) => g.owner_sub).length === 1, "the store holds one gap");
+// a gap another tab added after this page read the list: the server's 409 is the backstop
+await pickGap("Heat pipes");
+await fetch("http://stub:9000/__gap/alice", { method: "POST", body: JSON.stringify({ path: CPU, text: rows.find((t) => /Heat pipes/.test(t)) }) });
+await click("[data-testid=fd-add]");
+ok(await until(`/Already a gap/.test(document.querySelector('[data-testid=fd-note]')?.textContent||'')`), "a stale list: the server's 409 says 'Already a gap'");
+ok((await db()).gaps.length === 2, "still one gap per text");
+
+// ---- 6. nothing is sent to a model, nothing is kept, no native select
+const log = await stub("/__log");
+ok(!log.some((x) => /gaps\/research|research\/(preview|start)|completions|episode/.test(x.url) && x.method !== "GET"), "no research run, model or podcast request was made");
+ok(log.every((x) => x.keyOk), "every request carried the door key");
+ok(!(await has("select, datalist, [role=listbox], [role=combobox]")), "no select, datalist or listbox on the page");
+const kept = await ev(`JSON.stringify({l:{...localStorage}, s:{...sessionStorage}, t:document.title, c:document.cookie})`);
+ok(!/ZETA|ALPHA|Cooling|Heat pipes/.test(kept), "the page title and the browser's storage hold no title");
+
+// ---- 7. layout at 1440 / 760 / 400, inner overflow too, and axe in both schemes
+await go("/library/for-document"); await until(ready);
+await pickGap("Heat pipes");
+for (const w of [1440, 760, 400]) { await view(w); await inner(`the tab with a gap open`); }
+await view(1440);
+await axeBoth("For my document");
+ok(problems().length === 0, `no console error or warning: ${JSON.stringify(problems()).slice(0, 200)}`);
+
+// ---- 8. two identities: bob sees only his own, and none of alice's
+await setMode("bob");
+await plant("bob", "ui.locked_document", BRAVO);
+await openTab();
+await until(`document.querySelectorAll('[data-testid=fd-gap]').length>0`);
+const bobText = await ev("document.querySelector('main').innerText");
+ok(/BRAVO/.test(bobText) && !/ZETA|ALPHA|Heat pipes|Cooling/.test(bobText), "bob sees his own document's topics and gaps and none of alice's");
+ok((await stub("/__log")).filter((x) => x.mode === "bob" && /k-a|cpu/.test(decodeURIComponent(x.url))).length === 0, "bob asked for nothing of alice's");
+await setMode("alice");
+
+console.log(fails ? `E2E FAIL (${fails})` : "E2E PASS");
+process.exit(fails ? 1 : 0);
