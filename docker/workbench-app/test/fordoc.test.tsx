@@ -9,7 +9,7 @@ import { App } from "../src/App";
 import { ForDocument } from "../src/screens/library/ForDocument";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { navigate } from "../src/lib/router";
-import { resetState } from "../src/lib/state";
+import { resetState, setLockedDocument } from "../src/lib/state";
 import { titles } from "../src/lib/recent";
 import { createFake, PEOPLE, uid } from "../e2e/docs-fake.mjs";
 import { createGapsFake } from "../e2e/gaps-fake.mjs";
@@ -22,6 +22,9 @@ const gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.own
 const lib = createLibraryFake({ docs, now: () => NOW });
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
+const GW = "documents/k-a/Stack/gateway.md";
+const HIDDEN_ID = "c0de0000-0000-4000-8000-0000000000ff";
+const hold = () => { let release!: () => void; const p = new Promise<void>((r) => { release = r; }); return { p, release }; };
 const A = PEOPLE.alice, B = PEOPLE.bob;
 const S1 = "5e550000-0000-4000-8000-000000000001", SB = "5e550000-0000-4000-8000-0000000000b1";
 const SRC1 = "c0de0000-0000-4000-8000-000000000001", SRC2 = "c0de0000-0000-4000-8000-000000000002";
@@ -32,6 +35,7 @@ let who: Person;
 let seen: { method: string; url: string; body: any; who: Person }[];
 let failHubs: { status: number; body: unknown } | null;
 let failAdd: { status: number; body: unknown } | null;
+let holdWho: Promise<void> | null = null;
 let holdAdd: Promise<void> | null;
 
 const hub = (slug: string, title: string, links: { kind: string; id: string }[], extra: any = {}) => ({
@@ -56,6 +60,8 @@ const plant = () => {
     { id: "7a000000-0000-4000-8000-000000000002", branch_kind: "interhub", open: true, query: PAIR_FAR },
     { id: "7a000000-0000-4000-8000-000000000003", branch_kind: "interhub", open: false, query: "ALPHA closed interhub" },
   ] });
+  gaps.plantSourceTitle("c0de0000-0000-4000-8000-000000000003", "OMEGA Gateway Paper", A.sub);
+  gaps.plantHubs(A, GW, [hub("pages/gateways", "OMEGA Gateways", [{ kind: "source", id: "c0de0000-0000-4000-8000-000000000003" }])]);
   gaps.plantHubs(B, BRAVO, [hub("pages/brakes", "BRAVO Brakes", [{ kind: "source", id: SRC2 }])]);
   gaps.plantSession({ owner_sub: B.sub, path: BRAVO, id: SB, needs: [] });
   gaps.plantCard({ owner_sub: B.sub, id: SB, tree: [{ id: "7b000000-0000-4000-8000-000000000001", branch_kind: "interhub", open: true, query: `How does "BRAVO a" relate to "BRAVO b"?` }] });
@@ -69,7 +75,7 @@ function wire() {
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     const p = url.split("?")[0];
     const me = PEOPLE[who];
-    if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+    if (p === "/workbench/workspace/whoami") { if (holdWho) await holdWho; return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name }); }
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
     if (p === "/workbench/intake/jobs") return j(200, { jobs: [] });
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
@@ -90,7 +96,7 @@ function wire() {
 
 async function boot(path = "/library/for-document", pre?: () => void) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null;
+  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   plant();
   pre?.();
@@ -286,6 +292,76 @@ describe("gaps between its topics: dedupe, add, research", () => {
     const a = screen.getByTestId("fd-research") as HTMLAnchorElement;
     expect(a.getAttribute("href")).toBe(`/research/start?document=${encodeURIComponent(uid(CPU))}`);
     expect(seen.filter((r) => /gaps\/research|research\/(preview|start)/.test(r.url) && r.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("the write is dropped when the person or the document moved while who-is-signed-in was being asked (the stateEpoch / alive half of the guard)", () => {
+  const press = async () => {
+    await boot("/library/for-document", () => lockA(2));
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const h = hold();
+    const before = seen.filter((r) => r.url.startsWith("/workbench/workspace/whoami")).length;
+    holdWho = h.p;
+    fireEvent.click(screen.getByTestId("fd-add"));
+    await waitFor(() => expect(seen.filter((r) => r.url.startsWith("/workbench/workspace/whoami")).length).toBeGreaterThan(before));
+    return h;
+  };
+  it("D1: the state is reset (epoch bump) while the add's whoami is in flight and whoami still answers alice: nothing is written", async () => {
+    const h = await press();
+    act(() => { resetState(); });
+    holdWho = null; h.release();
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(gapPosts()).toHaveLength(0);
+  });
+  it("D2: the lock moves to another of alice's own documents during that wait: nothing is written for the old document", async () => {
+    const h = await press();
+    act(() => { setLockedDocument({ id: GW, title: "ALPHA One gateway" }); });
+    holdWho = null; h.release();
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(gapPosts()).toHaveLength(0);
+    await waitFor(() => expect(document.body.textContent).toMatch(/OMEGA Gateways/));
+    expect(document.body.textContent).not.toMatch(/ZETA/);
+  });
+  it("three presses dispatched in ONE task (no render between them) send one request", async () => {
+    await boot("/library/for-document", () => lockA(2));
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const h = hold(); holdAdd = h.p;
+    const b = screen.getByTestId("fd-add") as HTMLButtonElement;
+    act(() => { b.click(); b.click(); b.click(); });
+    await waitFor(() => expect(gapPosts().length).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    h.release();
+    await waitFor(() => expect(screen.getByTestId("fd-on-list")).toBeTruthy());
+    expect(gapPosts()).toHaveLength(1);
+  });
+  it("the Research this gap link is the first action and stays put when Add is replaced by 'On your list' (a double click cannot land on it)", async () => {
+    await boot("/library/for-document", () => lockA(2));
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const box = () => Array.from(document.querySelector(".fd-actions")!.children).map((c) => c.getAttribute("data-testid"));
+    expect(box()[0]).toBe("fd-research");
+    fireEvent.click(screen.getByTestId("fd-add"));
+    await waitFor(() => expect(screen.getByTestId("fd-on-list")).toBeTruthy());
+    expect(box()[0]).toBe("fd-research");
+  });
+});
+
+describe("a hidden neighbour is named by its state, never by a title", () => {
+  it("the real neighbours route masks a hidden source (title becomes the id tail) and keeps its lifecycle: the tab says 'hidden or no longer available', never the title or the id", async () => {
+    await boot("/library/for-document", () => {
+      lockA(2);
+      gaps.plantPage({ id: "content/source/" + HIDDEN_ID, title: "ALPHA SECRET HIDDEN TITLE", page_class: "source", lifecycle: "suppressed", links: ["pages/cooling"] });
+    });
+    await ready();
+    await waitFor(() => expect(document.body.textContent).toMatch(/a source that is hidden or no longer available/));
+    const seenText = document.body.textContent + " " + Array.from(document.querySelectorAll("[aria-label],[title]")).map((e) => e.getAttribute("aria-label") + " " + e.getAttribute("title")).join(" ");
+    expect(seenText).not.toMatch(/ALPHA SECRET|c0de0000-0000-4000-8000-0000000000ff|0000000000ff/);
+    expect(document.querySelector('[data-testid="fd-open"]')).toBeNull();
   });
 });
 

@@ -288,12 +288,13 @@ function GapDetail({ g, topics, note, done, there, busy, add, docRef }: {
         <li data-testid="fd-side-b"><span className="lab">The other</span> {side(g.z, g.names?.[1] ?? null)}</li>
       </ul>
       <div className="fd-actions">
+        {/* first, so it stays where it is when the Add button is replaced by "On your list" (a double click must not land on it) */}
+        {startResearchBuilt && <Link to={startResearchHref(docRef)} className="btn sm" data-testid="fd-research">Research this gap</Link>}
         {done || there ? (
           <span className="meta" data-testid="fd-on-list">{done ? "On your list" : there?.state === "covered" ? "Already covered" : "Already on your list"}</span>
         ) : (
           <button type="button" className="btn sm" data-testid="fd-add" disabled={busy} onClick={add}>Add to my document's Coverage</button>
         )}
-        {startResearchBuilt && <Link to={startResearchHref(docRef)} className="btn sm" data-testid="fd-research">Research this gap</Link>}
       </div>
       {note && <p className="meta" role="status" data-testid="fd-note">{note}</p>}
     </div>
