@@ -113,9 +113,12 @@
 .podcasts .np-play { width: 48px; height: 48px; min-width: 48px; padding: 0; border-radius: 50%; }
 .podcasts .np-time { margin-left: auto; font-family: var(--font-mono); }
 .podcasts .np-strip-bar { position: relative; height: 28px; min-width: 0; }
-.podcasts .np-chapters { position: absolute; left: 0; right: 0; top: 10px; display: flex; gap: 2px; height: 10px; }
-.podcasts .np-chap { min-width: 0; height: 10px; padding: 0; border: 0; border-radius: 2px; background: var(--line-strong); }
-.podcasts .np-chap.on { background: var(--accent); }
+.podcasts .np-chapters { position: absolute; left: 0; right: 0; top: 2px; display: flex; gap: 2px; height: 24px; }
+/* the button is the 24 px hit area (WCAG 2.2 target size); the bar the eye sees is the 10 px line drawn in it */
+.podcasts .np-chap { position: relative; min-width: 0; height: 24px; padding: 0; border: 0; border-radius: 2px; background: transparent; }
+.podcasts .np-chap::after { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 10px; border-radius: 2px; background: var(--line-strong); }
+.podcasts .np-chap.on::after { background: var(--accent); }
+.podcasts .np-chap:hover { background: transparent; }
 .podcasts .np-head-mark { position: absolute; top: 3px; width: 2px; height: 24px; background: var(--fg); }
 .podcasts .np-drawn { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .podcasts .np-dlink { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: var(--fg); min-width: 0; }
@@ -124,3 +127,19 @@
 .podcasts .np-hidden { margin: 0; padding: 6px 8px; border: 1px dashed var(--line-strong); border-radius: 8px; }
 .podcasts .np-foot { display: flex; flex-wrap: wrap; gap: 6px; }
 .podcasts .np-empty { min-width: 0; }
+
+/* rwr-pod-pins-ui: Pin this moment, the markers on the chapter strip, the pins of this episode, a failed pin's card, the Pinned tab's active row. */
+.podcasts .np-pinbox { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.podcasts .np-pin { width: 100%; height: 52px; font-size: 16px; font-weight: 600; border-radius: 8px; border: 1px solid var(--lock-bg); background: var(--lock-bg); color: var(--lock-fg); max-width: 100%; text-align: center; } /* the amber of the lock chip: AA contrast in both themes */
+.podcasts .np-pin:hover { background: var(--lock-btn); border-color: var(--lock-btn); }
+.podcasts .np-pin:disabled { opacity: .6; }
+.podcasts .np-pin-marker { position: absolute; top: 0; width: 0; height: 0; margin-left: -5px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid var(--amber); }
+.podcasts .pp { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.podcasts .np-pins { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.podcasts .np-pins-hint { font-size: 11px; overflow-wrap: anywhere; }
+.podcasts .np-pin-list { display: flex; flex-direction: column; gap: 6px; }
+.podcasts .np-pin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.podcasts .np-pin-row.on, .podcasts .pc-pin.on { background: var(--accent-soft); border-color: var(--accent); }
+.podcasts .np-pin-play { min-width: 76px; flex: none; }
+.podcasts .np-pin-text { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; overflow-wrap: anywhere; }
+.podcasts .np-pin-said, .podcasts .np-pin-note { overflow-wrap: anywhere; }

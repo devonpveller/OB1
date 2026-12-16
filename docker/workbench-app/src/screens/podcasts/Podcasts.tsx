@@ -18,7 +18,7 @@ import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import { ApiError } from "../../lib/api";
 import { forgetSettingsRead } from "../../lib/settings-read";
-import { playEpisode, usePlayer } from "../../lib/player";
+import { playEpisode, togglePlay, usePlayer } from "../../lib/player";
 import { stateEpoch } from "../../lib/state";
 import {
   beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
@@ -28,7 +28,10 @@ import { FailedCard } from "./FailedCard";
 import { useList, type Load } from "./use-list";
 import { NowPlaying } from "./NowPlaying";
 import { PlayerCard } from "./PlayerCard";
-import { stripRows } from "./now-data";
+import { NOW_HREF, stripRows } from "./now-data";
+import { navigate } from "../../lib/router";
+import { activePinId } from "./pins-data";
+import { usePinsVersion } from "./pins-store";
 import "./podcasts.css";
 
 export const POLL_MS = 10_000;
@@ -62,6 +65,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   const kept = useKeptQuery("podcasts"); // the title search: its last query and recent ones are kept for me on the server (rwr-r3-memory)
   const q = kept.text;
   const player = usePlayer();
+  const pinsVersion = usePinsVersion();
   const playing = player.id;
   const nowView = new URLSearchParams(search).get("view") === "now";
   const [making, setMaking] = useState(() => fromSearch(search) !== null || makeRequested(search));
@@ -85,6 +89,10 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
     return () => clearInterval(t);
   }, [busyCount, reloadAll]);
 
+  // a pin made or changed (the mini player's Pin, the rail's button, a saved note) is read again; the first value is what the first read already has
+  const seenPins = useRef(pinsVersion);
+  useEffect(() => { if (seenPins.current !== pinsVersion) { seenPins.current = pinsVersion; reloadPins(); } }, [pinsVersion, reloadPins]);
+  const onPin = playing ? activePinId(pinList, playing, player) : null; // the pin whose moment is playing now (one row at a time)
   const counts = tabCounts(episodes, requests, pinList);
   const pinsBy = pinCounts(pinList);
   const items = timeline(tab, episodes, requests, pinList, q);
@@ -136,7 +144,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
         <span className="meta pc-note" data-testid="pc-hint">Radios are standing series that make a new episode on a schedule. Episodes are one-off podcasts you made. Private until you share. Episodes made earlier in Open Notebook stay in the Notebook archive.</span>
       </div>
 
-      {nowView && <NowPlaying tab={tab} rows={strip} />}
+      {nowView && <NowPlaying tab={tab} rows={strip} subject={subject} />}
       {!nowView && (<>
       <div role="tablist" aria-label="Filter the timeline" className="pc-tabs" data-testid="tabs">
         {TABS.map((t) => (
@@ -173,7 +181,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
         </aside>
 
         <div className="pc-main">
-          <PlayerCard onClose={reloadEps} />
+          <PlayerCard onClose={reloadEps} subject={subject} />
 
           <div className="pc-cards" data-testid="status-cards">
             <section className="card pc-card pc-live" aria-labelledby="pc-live-h" data-testid="live-now">
@@ -217,7 +225,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
                       </li>
                     );
                   }
-                  return <PinRow key={"p" + it.p.id} p={it.p} on={it.p.episodeId === playing} onPlay={() => playEpisode(it.p.episodeId, it.p.episodeTitle || null)} />;
+                  return <PinRow key={"p" + it.p.id} p={it.p} on={onPin === it.p.id} onPlay={() => { if (onPin === it.p.id) togglePlay(); else { playEpisode(it.p.episodeId, it.p.episodeTitle || null, { at: it.p.position }); navigate(NOW_HREF); } }} />;
                 })}
               </ul>
             </div>
@@ -327,11 +335,11 @@ function MakingRow({ r }: { r: RenderRequest }) {
 function PinRow({ p, on, onPlay }: { p: Pin; on: boolean; onPlay: () => void }) {
   const at = lengthText(p.position);
   return (
-    <li className="pc-row pc-pin" data-testid="pin-row" data-id={p.id}>
-      <button type="button" className="btn xs pri" data-testid="pin-play" aria-pressed={on} onClick={onPlay}>{on ? "Playing" : `Play ${at}`}</button>
+    <li className={"pc-row pc-pin" + (on ? " on" : "")} data-testid="pin-row" data-id={p.id}>
+      <button type="button" className="btn xs pri" data-testid="pin-play" aria-pressed={on} onClick={onPlay}>{on ? "Pause" : `Play ${at}`}</button>
       <span className="pc-title">{p.episodeTitle || "An episode"} <span className="pill">{at}</span></span>
       {p.note && <span className="meta pc-pinnote" data-testid="pin-note">Your note: {p.note}</span>}
-      <span className="meta">Play opens this episode.</span>
+      <span className="meta">Play opens Now playing at this moment.</span>
     </li>
   );
 }

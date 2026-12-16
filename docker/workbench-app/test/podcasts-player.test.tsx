@@ -134,10 +134,10 @@ describe("the mini player: in the top bar on every screen, hidden until an episo
     expect(window.location.search).toBe("?view=now");
     expect(window.location.href).not.toMatch(/ALPHA/);
   });
-  it("a Pin button is NOT here (rwr-pod-pins-ui adds it): this item draws title, play / pause and the time", async () => {
+  it("Pin sits beside the play button (rwr-pod-pins-ui; test/podcasts-pins.test.tsx holds what it does)", async () => {
     await mount();
     await playRow("ALPHA private one");
-    expect(within(screen.getByTestId("mini-player-slot")).queryByRole("button", { name: /pin/i })).toBeNull();
+    expect(within(screen.getByTestId("mini-player-slot")).getByRole("button", { name: "Pin this moment" })).toBeTruthy();
   });
 });
 

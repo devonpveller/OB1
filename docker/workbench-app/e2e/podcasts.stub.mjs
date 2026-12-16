@@ -16,11 +16,11 @@ const LONG = "Unbroken" + "x".repeat(200);
 const ids = {};
 ids.teamA = fake.seed.team(A, { name: "ALPHA Morning team" });
 ids.teamB = fake.seed.team(B, { name: "BRAVO Bob's team" });
-ids.epA1 = fake.seed.episode(A, { title: "ALPHA private one", shared: false, seconds: 20 });
-ids.epA2 = fake.seed.episode(A, { title: "ALPHA shared two", shared: true, seconds: 20 });
-ids.epLong = fake.seed.episode(A, { title: "ALPHA " + LONG, shared: false, seconds: 20 });
+ids.epA1 = fake.seed.episode(A, { title: "ALPHA private one", shared: false, seconds: 300 }); // the lab's audio is 300 s long: an episode's length is its audio's (a pin past it is refused, as on the server)
+ids.epA2 = fake.seed.episode(A, { title: "ALPHA shared two", shared: true, seconds: 300 });
+ids.epLong = fake.seed.episode(A, { title: "ALPHA " + LONG, shared: false, seconds: 300 });
 ids.epB1 = fake.seed.episode(B, { title: "BRAVO private", shared: false });
-ids.epB2 = fake.seed.episode(B, { title: "BRAVO shared", shared: true, seconds: 20 });
+ids.epB2 = fake.seed.episode(B, { title: "BRAVO shared", shared: true, seconds: 300 });
 ids.reqQ = fake.seed.request(A, { title: "ALPHA waiting", state: "queued", team_id: ids.teamA });
 // rwr-pod-failed: three failed requests of alice's, one per class; the server one's stored error carries a planted marker, a path and a key
 ids.reqF = fake.seed.request(A, { title: "ALPHA broke", state: "failed", error: "Error: ALPHA-ERR-MARK at /srv/app.py:12 key sk-lab-123", stage: "voices", team_id: ids.teamA });
@@ -77,7 +77,7 @@ http.createServer((req, res) => {
     if (m) return json(fake.hook(m[1], raw ? JSON.parse(raw) : {}));
     if (req.url === "/__state") {
       const rows = (map) => [...map.values()].map((r) => ({ ...r }));
-      return json({ episodes: rows(fake.t.episodes), requests: rows(fake.t.requests), handedOff: fake.state.handedOff, settings: Object.fromEntries(fake.t.settings) });
+      return json({ episodes: rows(fake.t.episodes), requests: rows(fake.t.requests), pins: rows(fake.t.pins), handedOff: fake.state.handedOff, settings: Object.fromEntries(fake.t.settings) });
     }
     if (req.url === "/__ids") return json(ids);
     const keyOk = req.headers["x-brain-key"] === KEY;
