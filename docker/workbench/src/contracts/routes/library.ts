@@ -65,7 +65,9 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
       "(WORKBENCH_TOPICS_MAX_AGE_MS, default 300000). The workbench refreshes it when it starts and then every 2.5 minutes in the " +
       "background; a read of a list 2.5 minutes or older also starts a background refresh (that read is still answered from the current " +
       "list), and a read of a list 5 minutes or older, or with none yet, waits for a fresh read. So a source that is hidden, cut loose or " +
-      "erased moves from `sources` to `not_active` within 5 minutes.",
+      "erased moves from `sources` to `not_active` within 5 minutes. A hide, cut-loose, erase, restore or tombstone lift made through the " +
+      "workbench clears the list at once (the next read gets a list read after it); the 5-minute bound is the backstop for changes made " +
+      "outside the workbench.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {
