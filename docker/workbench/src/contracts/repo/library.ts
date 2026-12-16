@@ -227,31 +227,68 @@ export async function adjacentSources(db: Db, owner: string, scope: Scope, exclu
 // title - the same fact neighbours already gives as a node id). Order: sources DESC, then slug, so the page is stable.
 // A topic with no ACTIVE source is not returned at all (HAVING; fix round 2, F2): a map of material does not list a topic whose sources are all
 // hidden, cut loose or erased, and an entity named only from an erased source is the purge class of problem. `total` counts what is returned.
-export async function topics(db: Db, limit: number) {
-  const rows = await db.tx(async (t) => {
-    await t.query(`SET LOCAL statement_timeout = 8000`);
-    return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
-      `WITH links AS (
-         SELECT s.slug AS leaf, l.target AS topic
-           FROM public.wiki_pages s CROSS JOIN LATERAL jsonb_array_elements_text(s.links) AS l(target)
-          WHERE s.page_class = 'source'
-         UNION
-         SELECT l.target AS leaf, e.slug AS topic
-           FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) AS l(target)
-          WHERE e.page_class IN ('entity', 'notebook') AND l.target ~ ${LEAF_RX}
+// rw-discover-topics-speed: the same answer, read in ONE sequential pass over wiki_pages and no random read of it, so a live-size library
+// (58k entity pages, 13k source pages) answers in about a second instead of 10-15 s, also on a cold cache (tester attempt 1: the 59k
+// slug-index probes of the final join and the 370k unnested links cost most of a cold first call):
+//  (1) `pg`: ONE scan of wiki_pages. A source page (its slug a leaf) gives every link; an entity or notebook page gives only its links that
+//      start with content/source/ (a jsonpath filter, evaluated inside jsonb_path_query: the other links never become rows), plus ONE row
+//      that stands for the page itself (`self` = 1: generate_series(1, 1) beside the jsonpath set in the select list runs in lockstep, so a
+//      page with no leaf link still gives one row, target NULL), which carries the title. 'strict' errors on a non-array links value as
+//      jsonb_array_elements_text did; `#>> '{}'` is the element's text as jsonb_array_elements_text gave it.
+//  (2) `links`: the leaf pairs (an entity page's link must still match the anchored LEAF_RX), de-duplicated and grouped under COLLATE "C"
+//      (byte order: the same equality as the deterministic default collation, without the locale-aware compare);
+//  (3) the lifecycle is read ONCE PER DISTINCT LEAF (`leaves`) with the very same LIFECYCLE_OF expression, so `sources` / `not_active` keep
+//      their meaning; the HAVING and the total are unchanged;
+//  (4) the topic pages come from the same scan: each entity or notebook page's `self` row goes into the same grouping as the pairs (one
+//      row per slug: it is the primary key), so a topic is kept only when it is such a page (is_page) and takes its title from it - no
+//      probe of wiki_pages per topic and no join the planner could turn into a nested loop over a CTE (fix round 1, lab: a join of the
+//      grouped topics to `pg` ran past 3 minutes); the ORDER BY compares slugs in the default collation, as the base did.
+// The route serves this from a shared in-process list (logic/topics_cache.ts) whose age is bounded; see routes/library.ts.
+export const TOPICS_CAP = 300;
+export const TOPICS_SQL = `WITH pg AS MATERIALIZED (
+         SELECT p.slug COLLATE "C" AS slug, p.page_class, p.title,
+                jsonb_path_query(p.links, CASE WHEN p.page_class = 'source' THEN 'strict $[*]'::jsonpath
+                                               ELSE 'strict $[*] ? (@ starts with "content/source/")'::jsonpath END) #>> '{}' AS target,
+                generate_series(1, 1) AS self
+           FROM public.wiki_pages p
+          WHERE (p.page_class = 'source' AND p.slug ~ ${LEAF_RX}) OR p.page_class IN ('entity', 'notebook')
+       ), links AS MATERIALIZED (
+         SELECT DISTINCT (CASE WHEN g.page_class = 'source' THEN g.slug ELSE g.target COLLATE "C" END) AS leaf,
+                         (CASE WHEN g.page_class = 'source' THEN g.target COLLATE "C" ELSE g.slug END) AS topic
+           FROM pg g
+          WHERE g.target IS NOT NULL AND (g.page_class = 'source' OR g.target ~ ${LEAF_RX})
+       ), leaves AS MATERIALIZED (
+         SELECT d.leaf, ${LIFECYCLE_OF(LEAF_ID("d.leaf"))} AS lc
+           FROM (SELECT DISTINCT k.leaf FROM links k) d
        ), per AS (
-         SELECT k.topic, ${LIFECYCLE_OF(LEAF_ID("k.leaf"))} AS lc
-           FROM links k
-          WHERE k.leaf ~ ${LEAF_RX}
+         SELECT k.topic, v.lc, false AS self, NULL::text AS title, NULL::text AS page_class
+           FROM links k JOIN leaves v ON v.leaf = k.leaf
+         UNION ALL
+         SELECT t.slug, NULL, true, t.title, t.page_class
+           FROM pg t WHERE t.self = 1 AND t.page_class IN ('entity', 'notebook')
        ), grouped AS (
-         SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
+         SELECT p.topic AS topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE NOT p.self AND p.lc IS DISTINCT FROM 'active') AS not_active,
+                bool_or(p.self) AS is_page, max(p.title) AS title, max(p.page_class) AS page_class
            FROM per p GROUP BY p.topic
           HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
        )
-       SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
-         FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
-        ORDER BY g.sources DESC, w.slug ASC
-        LIMIT $1`,
+       SELECT g.topic COLLATE "default" AS slug, g.title, g.page_class, g.sources, g.not_active, count(*) OVER () AS total
+         FROM grouped g
+        WHERE g.is_page
+        ORDER BY g.sources DESC, g.topic COLLATE "default" ASC
+        LIMIT $1`;
+// The refresh's settings, part of the statement's own transaction (SET LOCAL: never global, and independent of whatever the pooled
+// session carries): work_mem for its ~150k-row scan result, ~130k-pair de-duplication and ~60k-topic grouping, so none spills to disk; and
+// no JIT - at live size the planner's cost puts this statement past jit_optimize_above_cost, and compiling it with optimisation and
+// inlining took 0.7-1.2 s in the lab, more than it saved.
+export const TOPICS_LOCAL = [`SET LOCAL work_mem = '32MB'`, `SET LOCAL jit = off`];
+export type TopicsAnswer = { total: number; topics: { slug: string; title: string; page_class: string; sources: number; not_active: number }[] };
+export async function topics(db: Db, limit: number): Promise<TopicsAnswer> {
+  const rows = await db.tx(async (t) => {
+    await t.query(`SET LOCAL statement_timeout = 8000`);
+    for (const q of TOPICS_LOCAL) await t.query(q);
+    return await t.query<{ slug: string; title: string; page_class: string; sources: number | bigint; not_active: number | bigint; total: number | bigint }>(
+      TOPICS_SQL,
       [limit],
     );
   });

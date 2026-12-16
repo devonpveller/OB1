@@ -17,6 +17,7 @@ import { mayLiftTombstone } from "../logic/lift.ts";
 import { reduceTombstone, seesHiddenSources } from "../logic/hidden.ts";
 import { ACTION_REF, recordAction, signedIn } from "../repo/actions.ts";
 import { maySourceAct } from "../repo/source_authority.ts";
+import { afterTopicsChange, topicsChanged } from "../logic/topics_cache.ts";
 
 const T = ["source lifecycle (D5)"];
 const idParam = (example: string) => z.object({ id: pathParam("id", example, "source id") });
@@ -65,13 +66,14 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       // suppressed_by, the trail actor) only by a private action ref - never its subject, never a body `by`
       // (not signed in - the single-user default or a service: authorOf's answer would be null; a body `by` is kept)
       const view = { reg: deps.registry, who, claimOwner: claimOwner(c) };
-      if (!signedIn(who)) return send(c, SuppressResult, await lc.suppress(deps.db, id, b.reason, b.by ?? null, {}, view));
-      return send(c, SuppressResult, await deps.db.tx(async (t) => {
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      if (!signedIn(who)) return send(c, SuppressResult, afterTopicsChange(await lc.suppress(deps.db, id, b.reason, b.by ?? null, {}, view)));
+      return send(c, SuppressResult, afterTopicsChange(await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.suppress(t, id, b.reason, ACTION_REF(aid), {}, view);
         await recordAction(t, who, aid, "suppress", { source_id: id, detail: { door: "contract" } });
         return r;
-      }));
+      })));
     } catch (e) {
       return fail(c, e);
     }
@@ -90,13 +92,14 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const who = await identityOf(c);
       if (!(await maySourceAct(deps.db, who, id, "sever"))) throw new lc.NotFound("source not found"); // D3
       // round 3b: the trail actor of a signed-in caller's severance is a private action ref
-      if (!signedIn(who)) return send(c, SeverResult, await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }, { who, claimOwner: claimOwner(c) }));
-      return send(c, SeverResult, await deps.db.tx(async (t) => {
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      if (!signedIn(who)) return send(c, SeverResult, afterTopicsChange(await lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }, { who, claimOwner: claimOwner(c) })));
+      return send(c, SeverResult, afterTopicsChange(await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.sever(t, deps.registry, id, { ...b, by: ACTION_REF(aid) }, { who, claimOwner: claimOwner(c) });
         await recordAction(t, who, aid, "sever", { source_id: id, detail: { door: "contract", all: !!b.all, severed: r.severed.length } });
         return r;
-      }));
+      })));
     } catch (e) {
       return fail(c, e);
     }
@@ -124,14 +127,15 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that
         // only an admin may lift and that readmits itself (D5 item 7)
         if (who.kind !== "service" && !who.admin) throw new lc.Forbidden("only a service or an admin may record an eraser other than a user");
-        return send(c, EraseResult, hideTomb(who, await lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) })));
+        return send(c, EraseResult, hideTomb(who, afterTopicsChange(await lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) })))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
       }
-      return send(c, EraseResult, hideTomb(who, await deps.db.tx(async (t) => {
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      return send(c, EraseResult, hideTomb(who, afterTopicsChange(await deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } }, { who, claimOwner: claimOwner(c) });
         await recordAction(t, who, aid, "erase", { reason_type: b.reason_type, source_id: id, tombstone_id: r.tombstone.id, detail: { door: "contract" } });
         return r;
-      })));
+      }))));
     } catch (e) {
       return fail(c, e);
     }
@@ -190,6 +194,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
         if (tb.lifted_by === ACTION_REF(aid)) await recordAction(t, who, aid, "lift", { tombstone_id: tid, detail: { door: "contract" } });
         return tb;
       });
+      topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
       return send(c, Tombstone, seesHiddenSources(who) ? lifted : reduceTombstone(lifted));
     } catch (e) {
       return fail(c, e);

@@ -28,5 +28,155 @@
         "replace": "HAVING count(*) FILTER (WHERE p.lc IN ('active', 'erased')) > 0"
       }
     ]
+  },
+  {
+    "name": "S-a (anchor a) the stored list counts a leaf with NO shared source row (a held source's, a private inlet source's or a private report's id) as active",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "${LIFECYCLE_OF(LEAF_ID(\"d.leaf\"))} AS lc",
+        "replace": "COALESCE(${LIFECYCLE_OF(LEAF_ID(\"d.leaf\"))}, 'active') AS lc"
+      }
+    ]
+  },
+  {
+    "name": "S-b1 (anchor b) the stored list counts hidden, cut-loose and erased sources as active (sources = every linked leaf with a lifecycle)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "AS topic, count(*) FILTER (WHERE p.lc = 'active') AS sources,",
+        "replace": "AS topic, count(*) FILTER (WHERE p.lc IS NOT NULL) AS sources,"
+      }
+    ]
+  },
+  {
+    "name": "S-b2 (anchor b) the per-leaf lifecycle read is dropped: every leaf is 'active'",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "${LIFECYCLE_OF(LEAF_ID(\"d.leaf\"))} AS lc",
+        "replace": "'active'::text AS lc"
+      }
+    ]
+  },
+  {
+    "name": "S-c (anchor c) the shared list is served past its stated bound (no refresh for 10x the bound)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (l && age < this.maxAgeMs) {",
+        "replace": "if (l && age < this.maxAgeMs * 10) {"
+      },
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (age >= this.maxAgeMs / 2) {",
+        "replace": "if (age >= this.maxAgeMs * 5) {"
+      }
+    ]
+  },
+  {
+    "name": "S-d (anchor d) the shared list hands every caller the FIRST caller's answer (a list shaped by one caller served to another)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "      return slice(l.value, limit);\n",
+        "replace": "      return ((l as any).first ??= slice(l.value, limit));\n"
+      },
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    return slice(await this.refresh(), limit);\n",
+        "replace": "    { const v = await this.refresh(); return ((this.list as any).first ??= slice(v, limit)); }\n"
+      }
+    ]
+  },
+  {
+    "name": "S-e the cheap leaf prefix test replaces the anchored LEAF_RX on an entity page's links (a non-uuid content/source/ link reaches the uuid cast)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "(g.page_class = 'source' OR g.target ~ ${LEAF_RX})",
+        "replace": "(g.page_class = 'source' OR g.target LIKE 'content/source/%')"
+      }
+    ]
+  },
+  {
+    "name": "S-f the de-duplication of the link pairs is dropped (a pair linked from both sides, or twice, counts twice)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "SELECT DISTINCT (CASE WHEN g.page_class",
+        "replace": "SELECT (CASE WHEN g.page_class"
+      }
+    ]
+  },
+  {
+    "name": "S-g a topic is kept whether or not it is a topic PAGE (is_page dropped: a link to a missing page or a thought becomes a topic)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "        WHERE g.is_page\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "S-h the topic page rows take every page class (a source page linked from a source page becomes a topic)",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "FROM pg t WHERE t.self = 1 AND t.page_class IN ('entity', 'notebook')",
+        "replace": "FROM pg t WHERE t.self = 1"
+      }
+    ]
+  },
+  {
+    "name": "S-i a topic page's own row is counted in not_active",
+    "edits": [
+      {
+        "file": "contracts/repo/library.ts",
+        "find": "FILTER (WHERE NOT p.self AND p.lc IS DISTINCT FROM 'active') AS not_active",
+        "replace": "FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active"
+      }
+    ]
+  },
+  {
+    "name": "S-j (clear on change) topicsChanged() clears no list: a hide through the workbench leaves the topic in the shared list until its bound",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (c) c.invalidate(); else live.delete(r);",
+        "replace": "if (!c) live.delete(r);"
+      }
+    ]
+  },
+  {
+    "name": "S-k (clear on change, race) invalidate() does not move the generation: a refresh that read the rows before the hide puts its list back",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    this.generation++;\n    this.list = null;",
+        "replace": "    this.list = null;"
+      }
+    ]
+  },
+  {
+    "name": "S-l (clear on change) the contract suppress door does not clear the list (the call site dropped)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "afterTopicsChange(await lc.suppress(deps.db, id",
+        "replace": "(await lc.suppress(deps.db, id"
+      }
+    ]
+  },
+  {
+    "name": "S-m (clear on change, race; tester X13) a read made after the change joins the refresh that started before it",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());",
+        "replace": "if (cur) return cur.p;"
+      }
+    ]
   }
 ]

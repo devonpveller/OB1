@@ -67,6 +67,7 @@ const EXEMPT: Record<string, string> = {
   "contracts/repo/dependence_set.ts": "rw-cleanup-sources-speed: public.source_dependence() for many sources at once (the SQL fragment only); its callers (cleanup.ts listSources, derived_unlinked.ts) keep the kind of each connection and count it, and return no field of any source it names (a report or lead's title sits in the row's detail, which neither caller returns)",
   "contracts/repo/derived_unlinked.ts": "rw-cleanup-doors-scope (T7): the lifecycle and trail times of a suppressed source, for the derived unlinked state; no field of the source is returned (the callers reduce after it)",
   "util/legacy-note-owner.ts": "rw-note-legacy-owner: the operator migration tool over notes/ files and their wiki_pages rows (a note is not a source leaf); no read route",
+  "contracts/logic/topics_cache.ts": "rw-discover-topics-speed: holds the answer of repo/library.ts topics() (reduced there: sources counts ACTIVE leaves, the rest are a count only, never a title); it reads no source row itself (its comment names the tables topics() reads)",
 };
 
 async function walk(dir: URL, out: string[] = []): Promise<string[]> {

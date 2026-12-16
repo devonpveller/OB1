@@ -14,6 +14,7 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import { chunkText } from "../util/chunk.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
 import { Joined, JoinedDays, LibraryTopics, RecentSources, WaitingClaims } from "./schemas/library.ts";
+import { LEAF_ID, LEAF_RX, LIFECYCLE_OF } from "./repo/knowledge.ts";
 
 const HOST = Deno.env.get("CONTRACT_TEST_DB_HOST");
 const ignore = !HOST;
@@ -509,5 +510,268 @@ t("joined-days (X6): one shared claim plus the private-only claims of two people
     assertEquals(JSON.parse([...bodies][0]).days, [{ day: D, sources: 1, claims: 1 }]);
   } finally {
     await cleanupPrivateOnly();
+  }
+});
+
+// ---- rw-discover-topics-speed: the rewritten topics statement and the shared, age-bounded topics list ----
+// The base statement exactly as OB1 4e983b8d repo/library.ts topics() wrote it (the same helpers, unchanged), for the row-for-row comparison.
+const BASE_TOPICS_SQL = `WITH links AS (
+         SELECT s.slug AS leaf, l.target AS topic
+           FROM public.wiki_pages s CROSS JOIN LATERAL jsonb_array_elements_text(s.links) AS l(target)
+          WHERE s.page_class = 'source'
+         UNION
+         SELECT l.target AS leaf, e.slug AS topic
+           FROM public.wiki_pages e CROSS JOIN LATERAL jsonb_array_elements_text(e.links) AS l(target)
+          WHERE e.page_class IN ('entity', 'notebook') AND l.target ~ ${LEAF_RX}
+       ), per AS (
+         SELECT k.topic, ${LIFECYCLE_OF(LEAF_ID("k.leaf"))} AS lc
+           FROM links k
+          WHERE k.leaf ~ ${LEAF_RX}
+       ), grouped AS (
+         SELECT p.topic, count(*) FILTER (WHERE p.lc = 'active') AS sources, count(*) FILTER (WHERE p.lc IS DISTINCT FROM 'active') AS not_active
+           FROM per p GROUP BY p.topic
+          HAVING count(*) FILTER (WHERE p.lc = 'active') > 0
+       )
+       SELECT w.slug, w.title, w.page_class, g.sources, g.not_active, count(*) OVER () AS total
+         FROM grouped g JOIN public.wiki_pages w ON w.slug = g.topic AND w.page_class IN ('entity', 'notebook')
+        ORDER BY g.sources DESC, w.slug ASC
+        LIMIT $1`;
+// a workbench app whose topics route answers from the shared list, at most `maxAgeMs` old (as src/app.ts builds it); a NEW list per call
+function cachedGet(maxAgeMs: number) {
+  const a = createContractApp({
+    db: db!, registry: new RegistryReader(db!, 0), scorer: unavailableScorer, chunk: chunkText, mountsRoot: "/tmp/contract-mounts",
+    embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))), streamPollMs: 20, log: () => {},
+    topicsMaxAgeMs: maxAgeMs,
+  } as Parameters<typeof createContractApp>[0]);
+  const f = new Hono();
+  const env = (k: string) => ({ WORKSPACE_IDENTITY_HEADER: "X-Test-Sub" } as Record<string, string>)[k];
+  f.use("*", identitySeam(seamDeps(null, env)));
+  f.route("/", a);
+  return async (path: string, as: string | null = "user-a") => {
+    const r = await f.request("/workbench/contract/library" + path, { headers: as === null ? {} : { "X-Test-Sub": as } });
+    return { status: r.status, body: await r.text() };
+  };
+}
+async function plainGet(path: string, as: string | null = "user-a") {
+  const r = await front!.request("/workbench/contract/library" + path, { headers: as === null ? {} : { "X-Test-Sub": as } });
+  return { status: r.status, body: await r.text() };
+}
+const statementRows = async (text: string, limit: number) =>
+  (await sql<Record<string, unknown>>(text, [limit])).map((r) => [r.slug, r.title, r.page_class, Number(r.sources), Number(r.not_active), Number(r.total)]);
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+t("topics (rw-discover-topics-speed): the rewritten statement equals the base statement row for row (both directions, duplicates, every lifecycle, a non-uuid leaf, a thought, a notebook)", async () => {
+  const tombs: string[] = [];
+  try {
+    const lib = await import("./repo/library.ts") as Record<string, unknown>;
+    assert(typeof lib.TOPICS_SQL === "string", "this tree exports TOPICS_SQL");
+    const a1 = await source("eq a1"), a2 = await source("eq a2"), a3 = await source("eq a3"), hid = await source("eq hid", { suppressed: true });
+    const cut = await source("eq cut", { suppressed: true });
+    await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [cut]);
+    const erased = crypto.randomUUID();
+    tombs.push(erased);
+    await sql(`INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind) VALUES ($1, $2, public.contract_url_key($2), $3, 'deliberate', 'user')`, [erased, `https://example.org/${MARK}/${erased}`, `${MARK} erased`]);
+    const norow = crypto.randomUUID(); // a leaf with no sources row and no tombstone
+    const l1 = await leafPage(a1), l2 = await leafPage(a2), lh = await leafPage(hid), lc = await leafPage(cut), le = await leafPage(erased), ln = await leafPage(norow);
+    const upper = `content/source/${a3.toUpperCase()}`; // LEAF_RX takes upper-case hex; the lifecycle reads the same source
+    await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'source', $2, 'b', '[]'::jsonb)`, [upper, `${MARK} leaf`]);
+    const both = await topicPage("eqboth", "entity", [l1, l2, lh, lc, le, ln, upper, "content/source/not-a-uuid", "content/source/" + a1 + "/x"]);
+    await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l1, JSON.stringify([both])]); // the same pair from both sides: counted once
+    const nb = await topicPage("eqnb", "notebook", [l2, ln]);
+    await sql(`UPDATE public.wiki_pages SET links = $2::jsonb WHERE slug = $1`, [l2, JSON.stringify([both, nb, `content/thought/${MARK}-t`, "content/tool/nowhere", l1])]);
+    await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'thought', $2, 'b', $3::jsonb)`, [`content/thought/${MARK}-t`, `${MARK} thought`, JSON.stringify([l1, l2])]);
+    await topicPage("eqonlynorow", "entity", [ln]);
+    for (const n of [300, 120, 5, 1]) assertEquals(await statementRows(lib.TOPICS_SQL as string, n), await statementRows(BASE_TOPICS_SQL, n), `LIMIT ${n}`);
+    const by = Object.fromEntries(mineTopics((await get("/topics?limit=300")).json).map((x) => [x.title.slice(MARK.length + 1), x]));
+    assertEquals([by.eqboth?.sources, by.eqboth?.not_active], [3, 4]); // a1, a2, A3 active; hidden, cut, erased, no row
+    assertEquals([by.eqnb?.sources, by.eqnb?.not_active], [1, 1]);
+    assertEquals(by.eqonlynorow, undefined);
+  } finally {
+    for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]);
+    await cleanupPages();
+  }
+});
+
+t("topics (rw-discover-topics-speed): alice's private claim, held source, private inlet source and private report change nothing for bob or alice; one shared list; hostile callers get today's answer", async () => {
+  try {
+    const shared = await source("priv shared");
+    const ls = await leafPage(shared);
+    await topicPage("privcontrol", "entity", [ls]);
+    // bob's answer, and alice's, BEFORE any private item exists (what "never created" looks like)
+    const b0 = await plainGet("/topics?limit=300", "bob");
+    const a0 = await plainGet("/topics?limit=300", "alice");
+    assertEquals(b0.status, 200);
+    assertEquals(a0.body, b0.body);
+    // alice's private items: a private-report claim on the shared source, a held source, a private inlet source
+    await privateClaim("PRIVATE-ALICE topics claim", "alice", shared);
+    const idea = (await sql<{ id: string }>(`INSERT INTO public.ideas (owner_sub, title) VALUES ('alice', $1) RETURNING id::text AS id`, [`${MARK} idea`]))[0].id;
+    const held = crypto.randomUUID();
+    await sql(`INSERT INTO public.held_sources (id, refinery_id, url, title, content, added_by) VALUES ($1, $2, $3, $4, 'held body', 'alice')`, [held, idea, `https://held.example.org/${MARK}`, `${MARK} PRIVATE-ALICE held`]);
+    // a private inlet source: only the inlet move (init-inlet-owner.sql) files one; the app role may not. Either it is planted or the
+    // insert is refused with 42501 - asserted, not swallowed. Refused, its id still gets a leaf page below (what a careless writer could file).
+    const inlet = crypto.randomUUID();
+    const inletRefused = await sql(`INSERT INTO public.inlet_private_sources (id, url, title, content, created_at) VALUES ($1, $2, $3, 'secret body', now())`, [inlet, `https://mail.example.org/${MARK}/${inlet}`, `${MARK} PRIVATE-ALICE inbox`])
+      .then(() => false, (e) => { assertEquals((e as { fields?: { code?: string } }).fields?.code, "42501", `the app role's insert into inlet_private_sources failed for another reason: ${(e as Error).message}`); return true; });
+    console.log(`  (private inlet source: ${inletRefused ? "the app role is refused (42501); only its id is used below" : "planted as the app role"})`);
+    const report = (await sql<{ id: string }>(`SELECT id::text AS id FROM public.research_private_reports WHERE research_key LIKE $1 LIMIT 1`, [`${MARK}%`]))[0]?.id;
+    // and the leaf pages a careless writer might file for them, each under a topic of its own (a guard may withhold the page: then it is simply not there)
+    for (const [name, id] of [["privheld", held], ["privinlet", inlet], ["privreport", report]] as [string, string | undefined][]) {
+      if (!id) continue;
+      const slug = `content/source/${id}`;
+      await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'source', $2, 'b', '[]'::jsonb)`, [slug, `${MARK} leaf`]).catch(() => {});
+      await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'entity', $2, 'b', $3::jsonb)`, [`content/tool/${MARK}-${name}`, `${MARK} ${name}`, JSON.stringify([slug])]).catch(() => {});
+    }
+    // the plain read and a fresh shared list: bob's answer is byte-identical to his answer before; alice's is the same as bob's
+    const cached = cachedGet(60_000);
+    for (const g of [plainGet, cached]) {
+      const b1 = await g("/topics?limit=300", "bob");
+      const a1 = await g("/topics?limit=300", "alice");
+      assertEquals(b1.status, 200);
+      assertEquals(b1.body, b0.body);
+      assertEquals(a1.body, b1.body);
+      assert(!/PRIVATE-ALICE|privheld|privinlet|privreport/.test(b1.body), "no private title or topic in the answer");
+    }
+    // one list for every caller: alice's small page never shapes bob's big one (a list keyed or shaped by the first caller is the mutant)
+    const fresh = cachedGet(60_000);
+    const aSmall = await fresh("/topics?limit=1", "alice");
+    const bBig = await fresh("/topics?limit=300", "bob");
+    assertEquals(JSON.parse(aSmall.body).topics.length, Math.min(1, JSON.parse(b0.body).topics.length));
+    assertEquals(bBig.body, b0.body);
+    // hostile callers: no identity, someone else's id in the query, a huge / zero / negative / non-numeric limit - the shared list answers
+    // exactly what the plain read answers today (status and body)
+    for (const q of ["/topics", "/topics?limit=99999", "/topics?limit=0", "/topics?limit=-5", "/topics?limit=abc", "/topics?limit=1e3", "/topics?owner_sub=alice&sub=alice&as=alice", "/topics?limit=%27%3B--"]) {
+      for (const who of [null, "bob", "alice"]) {
+        const p = await plainGet(q, who), c = await cached(q, who);
+        assertEquals([c.status, c.body], [p.status, p.body], `${q} as ${who}`);
+      }
+    }
+  } finally {
+    await sql(`DELETE FROM public.held_sources WHERE title LIKE $1`, [`${MARK}%`]).catch(() => {});
+    await sql(`DELETE FROM public.ideas WHERE title LIKE $1`, [`${MARK}%`]).catch(() => {});
+    await sql(`DELETE FROM public.wiki_pages WHERE title LIKE $1`, [`${MARK}%`]);
+    await cleanupJoined();
+  }
+});
+
+t("topics (rw-discover-topics-speed): the shared list catches a hidden source within its bound and not before the refresh rule says; reads meanwhile are answered from the current list", async () => {
+  try {
+    const BOUND = 4000;
+    const s1 = await source("stale one"), s2 = await source("stale two");
+    const l1 = await leafPage(s1), l2 = await leafPage(s2);
+    const topic = await topicPage("staletopic", "entity", [l1, l2]);
+    const g = cachedGet(BOUND);
+    const pick = (body: string) => (JSON.parse(body).topics as { slug: string; sources: number; not_active: number }[]).find((x) => x.slug === topic);
+    const primed = performance.now();
+    const first = await g("/topics?limit=300");
+    assertEquals([pick(first.body)?.sources, pick(first.body)?.not_active], [2, 0]);
+    await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [s1]); // hide one source
+    const changed = performance.now();
+    // before half the bound: the list is not refreshed, the old counts are served (the rule, not a race)
+    const early = await g("/topics?limit=300");
+    assert(performance.now() - primed < BOUND / 2, "the early read ran before half the bound");
+    assertEquals([pick(early.body)?.sources, pick(early.body)?.not_active], [2, 0]);
+    // at half the bound: a background refresh starts; these reads are answered at once from the current list, never empty
+    await sleepMs(Math.max(0, BOUND / 2 - (performance.now() - primed)) + 50);
+    const during = await Promise.all([1, 2, 3].map(() => g("/topics?limit=300")));
+    for (const d of during) {
+      assertEquals(d.status, 200);
+      assert(JSON.parse(d.body).topics.length > 0);
+      assert(pick(d.body) !== undefined);
+    }
+    // within the bound of the change the hidden source is a count in not_active
+    await sleepMs(Math.max(0, BOUND - (performance.now() - changed)) + 50);
+    const late = await g("/topics?limit=300");
+    assertEquals([pick(late.body)?.sources, pick(late.body)?.not_active], [1, 1]);
+    // and the plain read agrees
+    assertEquals(pick((await plainGet("/topics?limit=300")).body), pick(late.body));
+  } finally {
+    await cleanupPages();
+  }
+});
+
+// ---- rw-discover-topics-speed fix round 2 (operator decision 2026-12-16: clear on hide / erase) - tester attempt 2's T2, through the
+// workbench's own write routes: a topic whose only source is hidden, and one whose only source is erased, drop out of the SHARED list on
+// the very next read (the list's bound is 60 s here, so its age cannot be what drops them); plus the race: a refresh running while the
+// erase commits never puts the pre-erase list back.
+async function writeRoute(method: string, path: string, body: unknown) {
+  const r = await front!.request("/workbench/contract" + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, any> };
+}
+t("topics (clear on change): hiding a topic's only source and erasing another topic's only source through the workbench drop both topics from the shared list on the next read, for every caller", async () => {
+  const tombs: string[] = [];
+  try {
+    const sh = await source("clr hide"), se = await source("clr erase"), keep = await source("clr keep");
+    const th = await topicPage("clrhide", "entity", [await leafPage(sh)]);
+    const te = await topicPage("clrerase", "entity", [await leafPage(se)]);
+    const tk = await topicPage("clrkeep", "entity", [await leafPage(keep)]);
+    const g = cachedGet(60_000);
+    const has = (body: string, slug: string) => (JSON.parse(body).topics as { slug: string }[]).some((x) => x.slug === slug);
+    const warm = await g("/topics?limit=300", "alice");
+    assert(has(warm.body, th) && has(warm.body, te) && has(warm.body, tk), "fixture: the three topics are listed");
+    // hide: the contract's suppress door (D5 stage 1)
+    const h = await writeRoute("POST", `/sources/${sh}/suppress`, { reason: "clear-on-change test" });
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    const afterHide = await g("/topics?limit=300", "bob");
+    assertEquals([has(afterHide.body, th), has(afterHide.body, tk)], [false, true], "the hidden-only topic is still in the shared list after the hide");
+    // erase: suppress, sever every connection (its leaf page cites it: one blocking connection) so it is unlinked, then the erase door
+    // (D5 stage 4) - tombstone written, sources row gone
+    assertEquals((await writeRoute("POST", `/sources/${se}/suppress`, { reason: "clear-on-change test" })).status, 200);
+    const sv = await writeRoute("POST", `/sources/${se}/sever`, { all: true });
+    assertEquals([sv.status, sv.json.lifecycle], [200, "unlinked"], JSON.stringify(sv.json));
+    tombs.push(se);
+    const e = await writeRoute("POST", `/sources/${se}/erase`, { reason_type: "deliberate", note: "clear-on-change test", eraser: { kind: "user", user: "tester" } });
+    assertEquals(e.status, 200, JSON.stringify(e.json));
+    for (const who of ["alice", "bob", null]) {
+      const a = await g("/topics?limit=300", who);
+      assertEquals([has(a.body, th), has(a.body, te), has(a.body, tk)], [false, false, true], `as ${who}: a cleared topic is still listed`);
+      assertEquals(a.body, (await plainGet("/topics?limit=300", who)).body, `as ${who}: the shared list differs from the plain read`);
+    }
+  } finally {
+    for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]).catch(() => {});
+    await cleanupPages();
+  }
+});
+
+t("topics (clear on change, the race): a refresh of the shared list that read the rows BEFORE a hide and answers AFTER it never puts that list back; the next read drops the topic", async () => {
+  try {
+    const sr = await source("race hide");
+    const tr = await topicPage("racehide", "entity", [await leafPage(sr)]);
+    // the shared list's database: the statement runs at once (its snapshot is taken now), but its answer is held at a gate
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    const slowDb = {
+      query: <T>(q: string, args?: unknown[]) => db!.query<T>(q, args),
+      tx: async <T>(fn: (t: typeof db) => Promise<T>) => {
+        const r = await db!.tx(fn as never) as T;
+        if (gate) await gate;
+        return r;
+      },
+    };
+    const app = createContractApp({
+      db: slowDb as never, registry: new RegistryReader(db!, 0), scorer: unavailableScorer, chunk: chunkText, mountsRoot: "/tmp/contract-mounts",
+      embed: () => Promise.resolve(Array.from({ length: 1024 }, (_, i) => (i === 0 ? 1 : 0))), streamPollMs: 20, log: () => {}, topicsMaxAgeMs: 60_000,
+    } as Parameters<typeof createContractApp>[0]);
+    const g = async () => (await app.request("/workbench/contract/library/topics?limit=300")).text();
+    const has = (body: string) => (JSON.parse(body).topics as { slug: string }[]).some((x) => x.slug === tr);
+    assert(has(await g()), "fixture: listed");
+    const { topicsChanged } = await import("./logic/topics_cache.ts");
+    gate = new Promise<void>((r) => { open = r; });
+    topicsChanged(); // (an earlier change) the list is empty: the next read starts a refresh
+    const during = g(); // that refresh reads the rows now - the source is still active - and waits at the gate
+    await sleepMs(200);
+    const h = await writeRoute("POST", `/sources/${sr}/suppress`, { reason: "race test" }); // the hide commits WHILE that refresh is out
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    // fix round 3 (tester attempt 3, X13): a read that arrives AFTER the hide but while the pre-hide refresh is still out must not join it
+    const afterWhileOut = g();
+    await sleepMs(100);
+    gate = null;
+    open(); // the pre-hide answer arrives after the hide
+    assert(has(await during), "fixture: the refresh that started before the hide read the pre-hide rows");
+    assert(!has(await afterWhileOut), "a read made after the hide joined the pre-hide refresh and got its list");
+    const after = await g();
+    assert(!has(after), "the pre-hide list was put back after the hide");
+    assertEquals(after, (await plainGet("/topics?limit=300")).body);
+  } finally {
+    await cleanupPages();
   }
 });

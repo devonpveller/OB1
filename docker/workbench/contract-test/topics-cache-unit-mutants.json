@@ -1,0 +1,212 @@
+[
+  {
+    "name": "U1 no time limit (the setTimeout never armed)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "timer = setTimeout(() => {",
+        "replace": "timer = (false as any) && setTimeout(() => {"
+      }
+    ]
+  },
+  {
+    "name": "U2 clock = Date.now",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "private readonly now: () => number = () => performance.now(),",
+        "replace": "private readonly now: () => number = () => Date.now(),"
+      }
+    ]
+  },
+  {
+    "name": "U3 stop() does not clear the interval",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (this.timer !== undefined) clearInterval(this.timer);",
+        "replace": "/* no clear */"
+      }
+    ]
+  },
+  {
+    "name": "U4 timer not cleared in finally",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "clearTimeout(timer);",
+        "replace": "/* no clearTimeout */"
+      }
+    ]
+  },
+  {
+    "name": "U5 late answer not dropped (generation check gone)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (gen === this.generation) this.list = { at: started, value };",
+        "replace": "this.list = { at: started, value };"
+      }
+    ]
+  },
+  {
+    "name": "U6 time limit does not abandon (no generation bump)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (gen === this.generation) this.generation++; // abandon it: a late answer is dropped",
+        "replace": "/* no abandon */"
+      }
+    ]
+  },
+  {
+    "name": "U7 no single flight at all (a refresh starts whether or not one is running: neither joined nor chained)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    if (cur && cur.gen === this.generation) return cur.p;\n    // a refresh that started before an invalidation is still running: its answer is dropped; wait it out and read afresh (never two\n    // statements at once - the readers that arrive meanwhile all chain onto the same next refresh)\n    if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "U7a a refresh running in the SAME generation is chained behind instead of joined (two loads where one would do)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (cur && cur.gen === this.generation) return cur.p;\n    // a refresh that started before an invalidation",
+        "replace": "// a refresh that started before an invalidation"
+      }
+    ]
+  },
+  {
+    "name": "U8 age counted from the answer, not the start",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.list = { at: started, value }",
+        "replace": "this.list = { at: this.now(), value }"
+      }
+    ]
+  },
+  {
+    "name": "U9 served AT the bound (< -> <=)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (l && age < this.maxAgeMs) {",
+        "replace": "if (l && age <= this.maxAgeMs) {"
+      }
+    ]
+  },
+  {
+    "name": "U10 no background refresh at half bound",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.refresh().catch((e) => this.log(`[topics] background refresh failed: ${(e as Error).message}`));\n      }",
+        "replace": "/* none */\n      }"
+      }
+    ]
+  },
+  {
+    "name": "U11 start() does not tick at once",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    tick();\n    this.timer",
+        "replace": "    this.timer"
+      }
+    ]
+  },
+  {
+    "name": "U12 per-read slice ignores limit",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "topics: v.topics.slice(0, limit).map",
+        "replace": "topics: v.topics.slice(0).map"
+      }
+    ]
+  },
+  {
+    "name": "U13 per-read copy dropped (shared objects handed out)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": ".map((x) => ({ ...x }))",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "U14 no catch on background tick (unhandled rejection)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "const tick = () => { this.refresh().catch((e) => this.log(`[topics] background refresh failed: ${(e as Error).message}`)); };",
+        "replace": "const tick = () => { this.refresh(); };"
+      }
+    ]
+  },
+  {
+    "name": "U15 interval never set (only the start tick)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.timer = setInterval(tick, Math.max(1, Math.floor(this.maxAgeMs / 2)));",
+        "replace": "this.timer = 0 as any;"
+      }
+    ]
+  },
+  {
+    "name": "V1 topicsChanged() clears nothing (no invalidation on hide / erase)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (c) c.invalidate(); else live.delete(r);",
+        "replace": "if (!c) live.delete(r);"
+      }
+    ]
+  },
+  {
+    "name": "V2 invalidate() does not move the generation (a running pre-change refresh puts its answer back)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    this.generation++;\n    this.list = null;",
+        "replace": "    this.list = null;"
+      }
+    ]
+  },
+  {
+    "name": "V3 invalidate() keeps the old list",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    this.generation++;\n    this.list = null;",
+        "replace": "    this.generation++;"
+      }
+    ]
+  },
+  {
+    "name": "V4 a read after the change joins the pre-change refresh",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());",
+        "replace": "if (cur) return cur.p;"
+      }
+    ]
+  },
+  {
+    "name": "V5 a kept-warm list does not refresh at once on a change",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (this.timer !== undefined) this.refresh().catch((e) => this.log(`[topics] refresh after a change failed",
+        "replace": "if (false) this.refresh().catch((e) => this.log(`[topics] refresh after a change failed"
+      }
+    ]
+  }
+]

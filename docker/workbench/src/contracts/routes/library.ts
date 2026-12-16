@@ -5,6 +5,7 @@ import * as lib from "../repo/library.ts";
 import { limit, queryParam } from "../schemas/common.ts";
 import { Joined, JoinedDays, LibraryTopics, LX, LXJ, RecentSources, WaitingClaims } from "../schemas/library.ts";
 import { BadRequest, parseLimit } from "../logic/scope.ts";
+import { TopicsCache } from "../logic/topics_cache.ts";
 import { type ContractApp, type ContractDeps, errors, fail, json, op, PREFIX, send } from "./http.ts";
 
 const T = ["library (shared knowledge)"];
@@ -19,6 +20,12 @@ const dayOf = (s: string): number | null => {
 };
 
 export function registerLibrary(app: ContractApp, deps: ContractDeps) {
+  // rw-discover-topics-speed: the topics answer comes from ONE shared list at most deps.topicsMaxAgeMs old (logic/topics_cache.ts);
+  // absent (a test app that builds the contract app itself) = read on every call, as before
+  const topicsCache = deps.topicsMaxAgeMs && deps.topicsMaxAgeMs > 0
+    ? new TopicsCache(() => lib.topics(deps.db, lib.TOPICS_CAP), deps.topicsMaxAgeMs, undefined, deps.log)
+    : null;
+  if (topicsCache && deps.topicsWarm) topicsCache.start(); // the workbench keeps it warm from start (src/app.ts); test apps read on demand
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/waiting-claims`, operationId: "waitingClaims", tags: T,
     summary: "claims backed by exactly one active source (not contradicted), newest first, with the exact total",
@@ -54,11 +61,19 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/topics`, operationId: "libraryTopics", tags: T,
     summary: "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
+    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 5 minutes old " +
+      "(WORKBENCH_TOPICS_MAX_AGE_MS, default 300000). The workbench refreshes it when it starts and then every 2.5 minutes in the " +
+      "background; a read of a list 2.5 minutes or older also starts a background refresh (that read is still answered from the current " +
+      "list), and a read of a list 5 minutes or older, or with none yet, waits for a fresh read. So a source that is hidden, cut loose or " +
+      "erased moves from `sources` to `not_active` within 5 minutes. A hide, cut-loose, erase, restore or tombstone lift made through the " +
+      "workbench clears the list at once (the next read gets a list read after it); the 5-minute bound is the backstop for changes made " +
+      "outside the workbench.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {
     try {
-      return send(c, LibraryTopics, await lib.topics(deps.db, parseLimit(c.req.valid("query").limit, 100, 300)));
+      const n = parseLimit(c.req.valid("query").limit, 100, 300);
+      return send(c, LibraryTopics, topicsCache ? await topicsCache.get(n) : await lib.topics(deps.db, n));
     } catch (e) {
       return fail(c, e);
     }
