@@ -36,6 +36,8 @@ let seen: { method: string; url: string; body: any; who: Person }[];
 let failHubs: { status: number; body: unknown } | null;
 let failAdd: { status: number; body: unknown } | null;
 let holdWho: Promise<void> | null = null;
+let failSessions = 0;
+let failNear = 0;
 let holdAdd: Promise<void> | null;
 
 const hub = (slug: string, title: string, links: { kind: string; id: string }[], extra: any = {}) => ({
@@ -81,6 +83,8 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (failHubs && p === "/workbench/contract/documents/coverage") return j(failHubs.status, failHubs.body);
+    if (failSessions && p === "/workbench/contract/sessions" && /state=running/.test(url)) { failSessions--; return j(500, { error: "HOSTILE-SESSIONS" }); }
+    if (failNear && p === "/workbench/contract/neighbours") { failNear--; return j(500, { error: "HOSTILE-NEAR" }); }
     if (p === "/workbench/contract/gaps" && method === "POST") {
       if (holdAdd) await holdAdd;
       if (failAdd) return j(failAdd.status, failAdd.body);
@@ -96,7 +100,7 @@ function wire() {
 
 async function boot(path = "/library/for-document", pre?: () => void) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null;
+  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null; failSessions = 0; failNear = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   plant();
   pre?.();
@@ -348,6 +352,51 @@ describe("the write is dropped when the person or the document moved while who-i
     fireEvent.click(screen.getByTestId("fd-add"));
     await waitFor(() => expect(screen.getByTestId("fd-on-list")).toBeTruthy());
     expect(box()[0]).toBe("fd-research");
+  });
+});
+
+describe("review 1: sources on each side, an active neighbour, Try again, and a label cut at a grapheme", () => {
+  it("B2: the gap detail lists the items your document cites on each side as rows you can click through to", async () => {
+    await boot("/library/for-document", () => lockA(2));
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const a = within(screen.getByTestId("fd-side-a")).getAllByTestId("fd-side-row").map((b) => b.textContent);
+    expect(a).toEqual(["ZETA Heatsink Handbook", "ZETA Fan Curve Study"]);
+    expect(within(screen.getByTestId("fd-side-b")).getAllByTestId("fd-side-row").map((b) => b.textContent)).toEqual(["a claim you cite"]);
+    fireEvent.click(within(screen.getByTestId("fd-side-a")).getAllByTestId("fd-side-row")[0]);
+    expect(screen.getByTestId("fd-detail").textContent).toMatch(/ZETA Heatsink Handbook/);
+    expect(within(screen.getByTestId("fd-detail")).getByTestId("fd-open").getAttribute("href")).toBe(`/library?source=${SRC1}`);
+    // a side that is not a topic your document touches has no rows
+    pickGap("Heat pipes");
+    expect(screen.queryAllByTestId("fd-side-row")).toHaveLength(0);
+    expect(screen.getByTestId("fd-side-a").textContent).toMatch(/not a topic your document touches/);
+  });
+  it("F3: an ACTIVE source next to a topic keeps its title at step 2 and can be opened (only a hidden one is masked)", async () => {
+    const ACTIVE = "c0de0000-0000-4000-8000-0000000000aa";
+    await boot("/library/for-document", () => {
+      lockA(2);
+      gaps.plantPage({ id: "content/source/" + ACTIVE, title: "ZETA Active Neighbour Source", page_class: "source", lifecycle: "active", links: ["pages/cooling"] });
+    });
+    await ready();
+    await waitFor(() => expect(document.body.textContent).toMatch(/ZETA Active Neighbour Source/));
+    fireEvent.click(Array.from(document.querySelectorAll<HTMLElement>('[data-testid="fd-node"]')).find((n) => n.getAttribute("aria-label")!.includes("ZETA Active Neighbour Source"))!);
+    expect(within(screen.getByTestId("fd-detail")).getByTestId("fd-open").getAttribute("href")).toBe(`/library?source=${ACTIVE}`);
+  });
+  it("F6: a failed read of the gaps between topics, and a topic whose neighbours could not be read, each offer Try again that works; the hostile bodies are not shown", async () => {
+    await boot("/library/for-document", () => { lockA(2); failSessions = 50; failNear = 50; });
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("fd-between-err")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("fd-near-partial")).toBeTruthy());
+    expect(document.body.textContent).not.toMatch(/HOSTILE/);
+    failSessions = 0;
+    fireEvent.click(screen.getByTestId("fd-between-retry"));
+    await waitFor(() => expect(screen.getAllByTestId("fd-gap").length).toBe(2));
+    expect(screen.queryByTestId("fd-between-err")).toBeNull();
+    failNear = 0;
+    fireEvent.click(screen.getByTestId("fd-near-retry"));
+    await waitFor(() => expect(screen.queryByTestId("fd-near-partial")).toBeNull());
+    await waitFor(() => expect(document.body.textContent).toMatch(/ZETA Thermal Paste/));
   });
 });
 

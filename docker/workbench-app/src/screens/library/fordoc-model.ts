@@ -21,6 +21,13 @@ export function stepsOf(v: unknown): 1 | 2 {
   return n === 1 ? 1 : 2;
 }
 
+// A label cut to `max` visible characters WITHOUT splitting a grapheme (an emoji sequence, a letter with its accent): never a lone half
+export function cutLabel(s: string, max = 26): string {
+  const seg = (globalThis as { Intl?: { Segmenter?: new (l?: string, o?: object) => { segment(x: string): Iterable<{ segment: string }> } } }).Intl?.Segmenter;
+  const parts = seg ? Array.from(new seg(undefined, { granularity: "grapheme" }).segment(s), (x) => x.segment) : Array.from(s);
+  return parts.length > max ? parts.slice(0, max - 1).join("") + "…" : s;
+}
+
 export type Node = {
   key: string; kind: "topic" | "cited" | "near"; hop: 1 | 2; label: string; cited: boolean;
   topic: string;              // the topic (its slug) it is drawn around

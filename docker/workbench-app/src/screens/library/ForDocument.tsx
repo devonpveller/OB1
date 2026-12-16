@@ -19,7 +19,7 @@ import { isSamePerson } from "../document-editor/editor-data";
 import { existingOf, type Hub } from "../document-editor/topics-data";
 import { startResearchHref } from "../research-start/start-data";
 import { itemUrl } from "./library-data";
-import { DOC, H, MAX_STEPS, W, mapOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { DOC, H, MAX_STEPS, W, cutLabel, mapOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
 import { gapProblem, readBetween, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
 import "./fordoc.css";
 
@@ -57,7 +57,7 @@ function ForDocumentFor({ subject }: { subject: string }) {
 }
 
 type Sel = { kind: "gap"; key: string } | { kind: "node"; key: string } | null;
-type Ready = { hubs: Hub[]; via: ViaMap; between: Between[]; betweenFailed: boolean; mine: Gap[] | null };
+type Ready = { runs: string[]; hubs: Hub[]; via: ViaMap; between: Between[]; betweenFailed: boolean; mine: Gap[] | null };
 type Read = { s: "loading" } | { s: "failed"; why: string } | { s: "ready"; v: Ready };
 type NearRead = { s: "idle" } | { s: "loading" } | { s: "ready"; near: Near[]; unread: number };
 
@@ -90,7 +90,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
       if (!live(mine)) return;
       // the setting is read once per open: a later load (Try again) keeps the view the person already chose
       setSteps((s) => s ?? start);
-      setRead({ s: "ready", v: { hubs: ctx.hubs, via: ctx.via, between: between.b, betweenFailed: between.failed, mine: list } });
+      setRead({ s: "ready", v: { runs: ctx.runs, hubs: ctx.hubs, via: ctx.via, between: between.b, betweenFailed: between.failed, mine: list } });
     } catch (e) {
       if (live(mine)) setRead({ s: "failed", why: readProblem(e) });
     }
@@ -118,6 +118,14 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
 
   const near = nearRead.s === "ready" ? nearRead.near : [];
   const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps) : null), [read, steps, nearRead]);
+
+  const retryBetween = async () => {
+    if (read.s !== "ready") return;
+    const mine = gen.current;
+    const runs = read.v.runs;
+    const b = await readBetween(runs).then((x) => ({ x, failed: false }), () => ({ x: [] as Between[], failed: true }));
+    if (live(mine)) setRead((r) => (r.s === "ready" ? { s: "ready", v: { ...r.v, between: b.x, betweenFailed: b.failed } } : r));
+  };
 
   const say = (key: string, m: string) => setNotes((n) => ({ ...n, [key]: m }));
   const onList = (text: string): Gap | undefined => {
@@ -211,7 +219,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                   onClick={() => setSel({ kind: "node", key: n.key })}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel({ kind: "node", key: n.key }); } }}>
                   {n.kind === "cited" ? <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} rx="2" /> : <circle cx={n.x} cy={n.y} r={n.r} />}
-                  {n.kind === "topic" && <text x={n.x} y={n.y + n.r + 14} textAnchor="middle" className="fd-label">{n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label}</text>}
+                  {n.kind === "topic" && <text x={n.x} y={n.y + n.r + 14} textAnchor="middle" className="fd-label">{cutLabel(n.label)}</text>}
                 </g>
               ))}
             </svg>
@@ -221,13 +229,13 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
               {" "}Amber = cited by your document; amber dashed = a gap between two of its topics.
             </p>
             {nearRead.s === "loading" && <p className="meta" role="status" data-testid="fd-near-loading">Reading the pages next to its topics...</p>}
-            {nearRead.s === "ready" && nearRead.unread > 0 && <p className="meta" role="status" data-testid="fd-near-partial">{nearRead.unread === 1 ? "One topic" : `${nearRead.unread} topics`} could not be checked for neighbours, so step 2 may be incomplete.</p>}
+            {nearRead.s === "ready" && nearRead.unread > 0 && <p className="meta" role="status" data-testid="fd-near-partial">{nearRead.unread === 1 ? "One topic" : `${nearRead.unread} topics`} could not be checked for neighbours, so step 2 may be incomplete. <button type="button" data-testid="fd-near-retry" onClick={() => setNearRead({ s: "idle" })}>Try again</button></p>}
             <p className="meta">This tab never goes further than {MAX_STEPS} steps from your document; Discover has no limit. <Link to="/library" className="btn sm" data-testid="fd-further">Go further in Discover</Link></p>
           </div>
 
           <aside className="fd-side card" aria-label="Detail" data-testid="fd-side">
             {chosenGap ? (
-              <GapDetail g={chosenGap} topics={topics} note={notes[chosenGap.b.key]} done={!!added[chosenGap.b.key]} there={onList(chosenGap.b.text)} busy={busy}
+              <GapDetail g={chosenGap} topics={topics} hubs={v.hubs} nodes={view.nodes} pick={(key) => setSel({ kind: "node", key })} note={notes[chosenGap.b.key]} done={!!added[chosenGap.b.key]} there={onList(chosenGap.b.text)} busy={busy}
                 add={() => void add(chosenGap.b.key, chosenGap.b.text)} docRef={doc.ref ?? null} />
             ) : chosenNode ? (
               <div data-testid="fd-detail">
@@ -240,7 +248,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
             ) : <p className="meta" data-testid="fd-pick">Pick a dot, a topic or a gap to see what it is.</p>}
 
             <h3 className="fd-sub">Gaps between its topics <span className="meta">{gapRows.length}</span></h3>
-            {v.betweenFailed && <p className="fd-err" role="alert" data-testid="fd-between-err">Could not read what your research runs found between topics.</p>}
+            {v.betweenFailed && <p className="fd-err" role="alert" data-testid="fd-between-err">Could not read what your research runs found between topics. Nothing was changed. <button type="button" data-testid="fd-between-retry" onClick={() => void retryBetween()}>Try again</button></p>}
             {!v.betweenFailed && gapRows.length === 0 && <p className="meta" data-testid="fd-gaps-none">No open gaps between topics from your research runs on this document.</p>}
             {gapRows.length > 0 && (
               <ul className="fd-list" data-testid="fd-gaps">
@@ -271,12 +279,21 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
 }
 
 type Row = { b: Between; a: string | null; z: string | null; names: [string, string] | null };
-function GapDetail({ g, topics, note, done, there, busy, add, docRef }: {
-  g: Row; topics: { slug: string; title: string; cited: number }[]; note: string | undefined; done: boolean; there: Gap | undefined; busy: boolean; add: () => void; docRef: string | null;
+function GapDetail({ g, topics, hubs, nodes, pick, note, done, there, busy, add, docRef }: {
+  g: Row; topics: { slug: string; title: string; cited: number }[]; hubs: Hub[]; nodes: Node[]; pick: (key: string) => void; note: string | undefined; done: boolean; there: Gap | undefined; busy: boolean; add: () => void; docRef: string | null;
 }) {
-  const side = (slug: string | null, name: string | null) => {
+  const side = (slug: string | null, name: string | null, id: string) => {
     const t = slug ? topics.find((x) => x.slug === slug) : null;
-    return t ? `${t.title}: ${t.cited} ${t.cited === 1 ? "reference" : "references"} of yours lead there` : name ? `${name}: not a topic your document touches` : "Not named in the question";
+    if (!t) return <p className="meta" data-testid={id}>{name ? `${name}: not a topic your document touches` : "Not named in the question"}</p>;
+    const h = hubs.find((x) => x.slug === slug);
+    // the items your document cites that lead to this topic (each is drawn once, so one shared by two topics is listed under both)
+    const rows = (h?.links ?? []).map((l) => nodes.find((n) => n.key === "cited:" + l.kind + ":" + l.id)).filter((n): n is Node => !!n);
+    return (
+      <div data-testid={id}>
+        <p className="meta">{t.title}: {t.cited} {t.cited === 1 ? "reference" : "references"} of yours lead there</p>
+        {rows.length > 0 && <ul className="fd-list">{rows.map((n) => <li key={n.key}><button type="button" data-testid="fd-side-row" onClick={() => pick(n.key)}>{n.label}</button></li>)}</ul>}
+      </div>
+    );
   };
   return (
     <div data-testid="fd-detail">
@@ -284,8 +301,8 @@ function GapDetail({ g, topics, note, done, there, busy, add, docRef }: {
       <p className="fd-title">{g.b.text}</p>
       <p className="meta">Found by one of your research runs on this document: these two topics are thinly connected.</p>
       <ul className="fd-list">
-        <li data-testid="fd-side-a"><span className="lab">One side</span> {side(g.a, g.names?.[0] ?? null)}</li>
-        <li data-testid="fd-side-b"><span className="lab">The other</span> {side(g.z, g.names?.[1] ?? null)}</li>
+        <li><span className="lab">Sources on one side</span> {side(g.a, g.names?.[0] ?? null, "fd-side-a")}</li>
+        <li><span className="lab">Sources on the other</span> {side(g.z, g.names?.[1] ?? null, "fd-side-b")}</li>
       </ul>
       <div className="fd-actions">
         {/* first, so it stays where it is when the Add button is replaced by "On your list" (a double click must not land on it) */}

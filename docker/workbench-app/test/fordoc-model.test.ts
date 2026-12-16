@@ -1,6 +1,6 @@
 // rwr-lib-fordoc: the pure rules of the For my document map (src/screens/library/fordoc-model.ts).
 import { describe, it, expect } from "vitest";
-import { DEFAULT_STEPS, TOPICS_DRAWN, W, H, mapOf, pairOf, stepsOf, topicNamed, type Near, type ViaMap } from "../src/screens/library/fordoc-model";
+import { DEFAULT_STEPS, TOPICS_DRAWN, W, H, cutLabel, mapOf, pairOf, stepsOf, topicNamed, type Near, type ViaMap } from "../src/screens/library/fordoc-model";
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
 const hub = (slug: string, title: string, links: { kind: string; id: string }[] = []): Hub => ({ slug, title, thin: false, contested: false, sources: 3, why: [], links, seeds: [] });
@@ -22,6 +22,26 @@ describe("pairOf and topicNamed", () => {
     const t = [{ slug: "p/a", title: "Cooling" }, { slug: "p/b", title: "Noise" }];
     expect(topicNamed("  cooling ", t)).toBe("p/a");
     expect(topicNamed("Heat", t)).toBeNull();
+  });
+});
+describe("cutLabel (F7): never splits a grapheme", () => {
+  it("short labels are untouched; a long one is cut to 25 + an ellipsis at a whole character", () => {
+    expect(cutLabel("Short")).toBe("Short");
+    const long = "x".repeat(40);
+    expect(cutLabel(long)).toBe("x".repeat(25) + "\u2026");
+  });
+  it("an emoji family (a ZWJ sequence) or an accented letter at the cut is kept whole or dropped whole, never half", () => {
+    const fam = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const s = "a".repeat(24) + fam + "b".repeat(10);
+    const out = cutLabel(s);
+    expect(out.endsWith("\u2026")).toBe(true);
+    const body = out.slice(0, -1);
+    expect(/[\uD800-\uDBFF]$/.test(body)).toBe(false);            // no lone high surrogate
+    expect(/\u200D$/.test(body)).toBe(false);                      // no dangling joiner
+    expect(body === "a".repeat(24) || body === "a".repeat(24) + fam).toBe(true);
+    const acc = "a".repeat(24) + "e\u0301" + "b".repeat(10);
+    const o2 = cutLabel(acc).slice(0, -1);
+    expect(/\u0301/.test(o2) ? o2.endsWith("e\u0301") : !o2.endsWith("e")).toBe(true);
   });
 });
 describe("mapOf", () => {
