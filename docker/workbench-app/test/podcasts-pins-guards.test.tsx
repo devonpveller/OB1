@@ -40,12 +40,14 @@ function seed() {
 let held: { url: string; method: string; release: () => void }[] = [];
 let holdRe: RegExp | null = null;
 let whoamiMode: "normal" | "500" | "nobody" = "normal";
+let listFail = false;
 function stub() {
   setFetcher(async (u, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (u === "/workbench/workspace/whoami" && whoamiMode === "500") return new Response(JSON.stringify({ error: "WHOAMI-SERVER-TEXT" }), { status: 500 });
     if (u === "/workbench/workspace/whoami" && whoamiMode === "nobody") return new Response(JSON.stringify({}), { status: 200 });
+    if (listFail && method === "GET" && /\/podcasts\/[^/]+\/pins$/.test(u)) return new Response(JSON.stringify({ error: "LIST-SERVER-TEXT" }), { status: 500 });
     const a = fake.handle(method, u, body, who);
     const make = () => new Response(JSON.stringify(a.body ?? {}), { status: a.status, headers: a.headers });
     if (holdRe && holdRe.test(method + " " + u)) return new Promise<Response>((res) => { held.push({ url: u, method, release: () => res(make()) }); });
@@ -89,7 +91,7 @@ const pinAt = (sub: string, episode: string, position: number, note = "") => fak
 const miniPin = () => screen.getByTestId("mp-pin");
 
 beforeEach(() => {
-  cleanup(); seed(); who = "alice"; held = []; holdRe = null; whoamiMode = "normal"; stub(); resetPlayerForTests(); resetPinsForTests(); resetState(); forgetToastSubject(); clearRequestLog();
+  cleanup(); seed(); who = "alice"; held = []; holdRe = null; whoamiMode = "normal"; listFail = false; stub(); resetPlayerForTests(); resetPinsForTests(); resetState(); forgetToastSubject(); clearRequestLog();
   window.localStorage.clear(); window.sessionStorage.clear(); document.documentElement.removeAttribute("data-theme");
   plays = pauses = 0;
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function () { plays++; return Promise.resolve(); });
@@ -355,3 +357,83 @@ describe("guards (adopted from tester attempt 1): survivors: distinguishing inpu
     expect(page()).not.toContain("ALICE-LATE-NOTE");
   });
 });
+
+describe("guards (tester attempt 2): out-of-order re-reads of the pin list within ONE player session (T-M12)", () => {
+  it("T16 a re-read after a new pin (same session) answers first; the OLDER read answering last must not overwrite the list", async () => {
+    pinAt("u-alice", ids.epA1, 5, "OLD-ONE");
+    await mount();
+    await playRow("ALPHA private one");
+    holdRe = /^GET .*\/podcasts\/[^/]+\/pins$/;
+    await goNow();
+    await waitFor(() => expect(held).toHaveLength(1)); // R1: the list before the pin (1 pin), answer computed now
+    tick(20);
+    fireEvent.click(screen.getByTestId("np-pin")); // POST passes; version++ -> R2
+    await waitFor(() => expect(held).toHaveLength(2));
+    holdRe = null;
+    await act(async () => { held[1].release(); await new Promise((r) => setTimeout(r, 30)); }); // R2 (2 pins) first
+    await waitFor(() => expect(pinRows()).toHaveLength(2));
+    await act(async () => { held[0].release(); await new Promise((r) => setTimeout(r, 30)); }); // R1 (1 pin) late
+    expect(pinRows()).toHaveLength(2);
+  });
+  it("T17 same input, seen on the markers and the head count: an older read answering last in the same session must not shrink them", async () => {
+    pinAt("u-alice", ids.epA1, 5, "ONE");
+    await mount();
+    await playRow("ALPHA private one");
+    holdRe = /^GET .*\/podcasts\/[^/]+\/pins$/;
+    await goNow();
+    await waitFor(() => expect(held).toHaveLength(1));
+    tick(30);
+    fireEvent.click(screen.getByTestId("np-pin"));
+    await waitFor(() => expect(held).toHaveLength(2));
+    holdRe = null;
+    await act(async () => { held[1].release(); await new Promise((r) => setTimeout(r, 30)); });
+    await waitFor(() => expect(pinRows()).toHaveLength(2));
+    const markersBefore = screen.queryAllByTestId("np-pin-marker").length;
+    await act(async () => { held[0].release(); await new Promise((r) => setTimeout(r, 30)); });
+    expect(screen.queryAllByTestId("np-pin-marker").length).toBe(markersBefore);
+    expect(screen.getByTestId("np-pins-head").textContent).toContain("· 2");
+  });
+  it("T18 a note save re-reads the list (third read): the two older reads answering last must not bring the note back to empty", async () => {
+    pinAt("u-alice", ids.epA1, 5, "ONE");
+    await mount();
+    await playRow("ALPHA private one");
+    holdRe = /^GET .*\/podcasts\/[^/]+\/pins$/;
+    await goNow();
+    await waitFor(() => expect(held).toHaveLength(1)); // R1 (1 pin)
+    tick(25);
+    fireEvent.click(screen.getByTestId("np-pin")); // POST passes -> R2
+    await waitFor(() => expect(held).toHaveLength(2));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Add a note" }));
+    fireEvent.change(within(toast).getByLabelText("Note for this pin"), { target: { value: "NEWEST-NOTE" } });
+    fireEvent.click(within(toast).getByRole("button", { name: "Save note" })); // PATCH passes -> R3
+    await waitFor(() => expect(held).toHaveLength(3));
+    holdRe = null;
+    await act(async () => { held[2].release(); await new Promise((r) => setTimeout(r, 30)); });
+    await waitFor(() => expect(page()).toContain("NEWEST-NOTE"));
+    await act(async () => { held[1].release(); held[0].release(); await new Promise((r) => setTimeout(r, 30)); });
+    expect(page()).toContain("NEWEST-NOTE");
+    expect(pinRows()).toHaveLength(2);
+  });
+  it("T19 Retry on a failed list, then a pin: the Retry's older read answering last must not overwrite the newer list", async () => {
+    pinAt("u-alice", ids.epA1, 5, "ONE");
+    listFail = true;
+    await mount();
+    await playRow("ALPHA private one");
+    await goNow();
+    await screen.findByTestId("np-pins-failed");
+    listFail = false;
+    holdRe = /^GET .*\/podcasts\/[^/]+\/pins$/;
+    fireEvent.click(within(screen.getByTestId("np-pins-failed")).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(held).toHaveLength(1)); // the Retry's read (1 pin)
+    tick(35);
+    fireEvent.click(screen.getByTestId("np-pin")); // -> a newer read
+    await waitFor(() => expect(held).toHaveLength(2));
+    holdRe = null;
+    await act(async () => { held[1].release(); await new Promise((r) => setTimeout(r, 30)); });
+    await waitFor(() => expect(pinRows()).toHaveLength(2));
+    await act(async () => { held[0].release(); await new Promise((r) => setTimeout(r, 30)); });
+    expect(pinRows()).toHaveLength(2);
+  });
+});
+
