@@ -761,9 +761,13 @@ t("topics (clear on change, the race): a refresh of the shared list that read th
     await sleepMs(200);
     const h = await writeRoute("POST", `/sources/${sr}/suppress`, { reason: "race test" }); // the hide commits WHILE that refresh is out
     assertEquals(h.status, 200, JSON.stringify(h.json));
+    // fix round 3 (tester attempt 3, X13): a read that arrives AFTER the hide but while the pre-hide refresh is still out must not join it
+    const afterWhileOut = g();
+    await sleepMs(100);
     gate = null;
     open(); // the pre-hide answer arrives after the hide
     assert(has(await during), "fixture: the refresh that started before the hide read the pre-hide rows");
+    assert(!has(await afterWhileOut), "a read made after the hide joined the pre-hide refresh and got its list");
     const after = await g();
     assert(!has(after), "the pre-hide list was put back after the hide");
     assertEquals(after, (await plainGet("/topics?limit=300")).body);

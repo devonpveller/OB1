@@ -168,5 +168,15 @@
         "replace": "(await lc.suppress(deps.db, id"
       }
     ]
+  },
+  {
+    "name": "S-m (clear on change, race; tester X13) a read made after the change joins the refresh that started before it",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());",
+        "replace": "if (cur) return cur.p;"
+      }
+    ]
   }
 ]

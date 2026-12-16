@@ -45,6 +45,9 @@ Deno.test("T-A3: the background refresh does not pile up when a refresh is slowe
   let release: (() => void) | null = null;
   const c = new TopicsCache(() => {
     loads++;
+    // fix round 3 (tester attempt 3, Deno 2.3.3 "Leaks detected: A timer"): only the FIRST load hangs; a load a later tick starts
+    // answers at once, so no refresh - and no refresh time-limit timer - is still pending when the test ends
+    if (loads > 1) return Promise.resolve(list(`p${loads}`));
     return new Promise<TopicsAnswer>((r) => { release = () => r(list(`p${loads}`)); });
   }, 100, undefined, () => {}, 10_000); // interval 50 ms, the refresh hangs for ~300 ms
   try {

@@ -60,7 +60,17 @@
     ]
   },
   {
-    "name": "U7 no single flight",
+    "name": "U7 no single flight at all (a refresh starts whether or not one is running: neither joined nor chained)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    if (cur && cur.gen === this.generation) return cur.p;\n    // a refresh that started before an invalidation is still running: its answer is dropped; wait it out and read afresh (never two\n    // statements at once - the readers that arrive meanwhile all chain onto the same next refresh)\n    if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "U7a a refresh running in the SAME generation is chained behind instead of joined (two loads where one would do)",
     "edits": [
       {
         "file": "contracts/logic/topics_cache.ts",
