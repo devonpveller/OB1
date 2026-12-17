@@ -243,6 +243,7 @@ try {
   $testEnv = @('-e', "PAA_TEST_BASE=http://$P-wb:8000", '-e', "PAA_TEST_KEY=$key", '-e', 'PAA_TEST_MARKER_OUT=/out/markers.txt',
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw")
+  $testEnv += @('-e', "CONTRACT_TEST_WB_USER=$($wbDb.role)", '-e', "CONTRACT_TEST_WB_PASSWORD=$($wbDb.pw)")
   $testRun = @('deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write=/out')
   $ovr = @(); if ($TestOverride) { $ovr = @('-v', "$((Resolve-Path $TestOverride).Path):/app/src/contracts/pod_about_api_integration_test.ts:ro") }
   $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out") + $ovr + @($wbTestTag) + $testRun + @('src/contracts/pod_about_api_integration_test.ts'))
@@ -285,12 +286,12 @@ try {
         $null = Run-Detached $mw (@('--network-alias', "wbm$n") + $wbArgs + @('-v', "${mf}:$($m.target):ro", $wbTag))
         $up = Wait-Http "http://${mw}:8000/health" 90
         $env2 = @('-e', "PAA_TEST_BASE=http://${mw}:8000", '-e', "PAA_TEST_KEY=$key", '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-          '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw")
-        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $env2 + @($wbTestTag) + $testRun + @('src/contracts/pod_about_api_integration_test.ts'))
+          '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw", '-e', "CONTRACT_TEST_WB_USER=$($wbDb.role)", '-e', "CONTRACT_TEST_WB_PASSWORD=$($wbDb.pw)")
+        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $env2 + $ovr + @($wbTestTag) + $testRun + @('src/contracts/pod_about_api_integration_test.ts'))
         $null = Dk rm -f -v $mw
       } else {
         # in-process mutants (the act-as case imports the repository): the mutated file mounted over the one in the test image
-        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out", '-v', "${mf}:$($m.target):ro", $wbTestTag) + $testRun + @('--filter', '/^G(7|16)/', 'src/contracts/pod_about_api_integration_test.ts'))
+        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out", '-v', "${mf}:$($m.target):ro") + $ovr + @($wbTestTag) + $testRun + @('--filter', '/^G(7|16)/', 'src/contracts/pod_about_api_integration_test.ts'))
         $up = $true
       }
       $c2 = ($o -replace '\x1b\[[0-9;]*m', '')

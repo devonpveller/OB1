@@ -57,7 +57,6 @@ MUTANTS = [
     ("M14", LOGIC, "      if (found === null) throw new BadRequest(SENTENCES.notFoundPassage);\n      pre = [found];", "      pre = [found ?? String()];", "a highlight that is not in the document is accepted (its text is empty)", "U8 / G5", "server"),
     ("M15", EI, "const claims = actingAsAnother(who) ? [] : stable(", "const claims = false ? [] : stable(",
      "the idea's private claims are listed under act-as", "U10 / G7", "process"),
-    ("M16", EI, "row.idea_id && !actingAsAnother(who) ?", "row.idea_id ?", "the report's private claims are listed under act-as", "U10 / G7", "process"),
     ("M17", EI, "  if (!actingAsAnother(who)) try {", "  try {", "a run's owner-only result is read under act-as", "U10 / G16", "process"),
     ("M18", PODS, "      if (e instanceof UnknownChosen) throw new NotFound(NO_INPUT);", "      if (false) throw new NotFound(NO_INPUT);",
      "an unknown chosen id in a request is an internal error, not a missing thing", "G4", "server"),
@@ -80,6 +79,8 @@ MUTANTS = [
     ("M33", ES, "FROM public.sources s WHERE s.url = ANY($1::text[]) AND ${ACTIVE}", "FROM public.sources s WHERE s.url = ANY($1::text[])", "a hidden source a run cited is listed and can be chosen", "G13", "server"),
     ("M34", EI, "const actingAsAnother = (who: Identity): boolean => !!who.impersonating || who.actor !== who.sub;", "const actingAsAnother = (who: Identity): boolean => !!who.impersonating;", "act-as is only an impersonation record: an acting identity without one is the owner", "G16", "process"),
     ("M35", ES, "rus.refinery_id = $1::uuid", "rus.refinery_id IS NOT NULL", "the idea lists every user-added source of every idea", "G13", "server"),
+    ("M36", EI, "  if (actingAsAnother(who)) return null;\n", "", "a private report is read for an administrator acting as its owner", "R7 / G7, G16b", "process"),
+    ("M37", EI, "pre: [doc.content], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document:", "pre: [clip(doc.content)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document:", "a document is cut before compose, so the preview does not say it was cut", "R8 / G14", "server"),
 ]
 
 
@@ -89,7 +90,7 @@ def read(p):
 
 
 def run_unit():
-    r = subprocess.run(["deno", "test", "-A", "src/contracts/pod_about_test.ts"], cwd=WB, capture_output=True, text=True, timeout=900)
+    r = subprocess.run(["deno", "test", "-A", "src/contracts/pod_about_test.ts", "src/contracts/pod_about_route_test.ts"], cwd=WB, capture_output=True, text=True, timeout=900)
     return r.returncode, (r.stdout + r.stderr)
 
 
@@ -149,7 +150,7 @@ def main():
             with open(path, "wb") as f:
                 f.write(orig)
         clean = "\n".join(ln for ln in out.replace("\x1b", "").splitlines())
-        failed = sorted({ln.strip().split(":")[0].split()[-1] for ln in clean.splitlines() if "=> ./src/contracts/pod_about_test.ts" in ln and ln.strip().split(":")[0].split()})
+        failed = sorted({ln.strip().split(":")[0].split()[-1] for ln in clean.splitlines() if ("=> ./src/contracts/pod_about_test.ts" in ln or "=> ./src/contracts/pod_about_route_test.ts" in ln) and ln.strip().split(":")[0].split()})
         compiled = "TS2" not in out and "error: Type checking failed" not in out
         if code != 0 and compiled:
             lines.append(f"{mid} KILLED (unit)  by {', '.join(failed) or 'a case'}  - {what}")
