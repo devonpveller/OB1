@@ -10,6 +10,10 @@ export const FAILURE_NEXT: Record<"team" | "team_gone" | "sections" | "server", 
 export function failureView(row: { state?: unknown; error?: unknown; stage?: unknown }): { class: string; fixable: boolean; fix: string | null; step: number | null; next: string } | null;
 export const STAGES: { key: string; step: number; label: string }[];
 export const GENERIC_STAGE: string;
+export const PAUSE_SECONDS: number;
+export const GENERIC_LINE: string;
+export const UNTIMED_NOTE: string;
+export const NO_SCRIPT_NOTE: string;
 export const TAB_KEY: string;
 export const TABS: string[];
 export function stageView(row: { state?: unknown; stage?: unknown; stage_progress?: unknown; ready_in_min?: unknown }): { stage: string | null; stage_step: number | null; stage_of: number | null; progress: number | null; ready_in_min: number | null };
@@ -29,10 +33,12 @@ export function createFake(o?: { now?: () => number }): {
     page(slug: string, title: string): string;
     report(owner: string, o?: any): string;
     pin(owner: string, o?: any): string;
+    script(episodeId: string, o?: any): string;
+    thing(type: string, id: string, o?: any): string;
   };
-  t: { pins: Map<string, any>; settings: Map<string, any>; teams: Map<string, any>; episodes: Map<string, any>; requests: Map<string, any>; runs: Map<string, any>; ideas: Map<string, any>; documents: Map<string, any>; pages: Map<string, any>; reports: Map<string, any> };
+  t: { scripts: Map<string, any>; things: Map<string, any>; pins: Map<string, any>; settings: Map<string, any>; teams: Map<string, any>; episodes: Map<string, any>; requests: Map<string, any>; runs: Map<string, any>; ideas: Map<string, any>; documents: Map<string, any>; pages: Map<string, any>; reports: Map<string, any> };
   log: { method: string; url: string; who: string }[];
   people: Record<Who, { sub: string; name: string }>;
-  state: { mode: Who; failList: boolean; failPins: boolean; failRequests: boolean; retryFail: boolean; audioBytes: number; handedOff: string[] };
+  state: { mode: Who; failList: boolean; failPins: boolean; failRequests: boolean; retryFail: boolean; failScript: boolean; failAudio: boolean; audioBytes: number; handedOff: string[] };
   iso(): string;
 };

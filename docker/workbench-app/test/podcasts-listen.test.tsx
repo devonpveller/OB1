@@ -5,7 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { Podcasts } from "../src/screens/podcasts/Podcasts";
+import { WithPlayer } from "./with-player";
+import { resetPlayerForTests } from "../src/lib/player";
 import { mapProgress, mapRequest, mapPin, pinCounts, readPins, readTab, TAB_KEY, STAGE_LINES, UNCONFIRMED, TAB_UNCONFIRMED, whoIsSignedIn, type Tab } from "../src/screens/podcasts/podcasts-data";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
@@ -33,11 +34,11 @@ function stub() {
     return new Response(JSON.stringify(a.body ?? {}), { status: a.status });
   });
 }
-beforeEach(() => { seed(); who = "alice"; stub(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
+beforeEach(() => { seed(); who = "alice"; stub(); resetPlayerForTests(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
 afterEach(() => { cleanup(); });
 
 const open = async (subject = "u-alice") => {
-  const r = render(<Podcasts subject={subject} whoAnswered />);
+  const r = render(<WithPlayer subject={subject} whoAnswered />);
   await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
   await waitFor(() => expect(screen.queryByTestId("podcasts-loading")).toBeNull());
   return r;
@@ -324,13 +325,13 @@ describe("a person change without a reload clears what belongs to the person", (
     const A = fake.people.alice.sub;
     fake.seed.pin(A, { episode_id: ids.epA1, position: 1, note: `${MARK_A} pin note` });
     fake.t.settings.set("u-alice|" + TAB_KEY, { value: "pinned", version: 1 });
-    const r = render(<Podcasts subject="u-alice" whoAnswered />);
+    const r = render(<WithPlayer subject="u-alice" whoAnswered />);
     await waitFor(() => expect(tabBtn("pinned").getAttribute("aria-selected")).toBe("true"));
     await waitFor(() => expect(screen.queryAllByTestId("pin-row")).toHaveLength(1));
     fireEvent.click(within(screen.getByTestId("pin-row")).getByTestId("pin-play"));
     await screen.findByTestId("player");
     who = "bob";
-    r.rerender(<Podcasts subject="u-bob" whoAnswered />);
+    r.rerender(<WithPlayer subject="u-bob" whoAnswered />);
     await waitFor(() => expect(tabBtn("all").getAttribute("aria-selected")).toBe("true"));
     expect(screen.queryByTestId("player")).toBeNull();
     expect(page()).not.toContain(`${MARK_A} pin note`);
@@ -346,8 +347,8 @@ describe("a person change without a reload clears what belongs to the person", (
     const missing = fake.handle("GET", "/workbench/contract/podcasts/e7000000-0000-4000-8000-0000000000ff/audio", undefined, "alice");
     expect(gone).toEqual(missing);
     fireEvent.error(a);
-    expect(screen.getByTestId("player-gone").textContent).toMatch(/^This episode is not available\./);
-    expect(screen.getByTestId("player-gone").textContent).not.toMatch(/Bob|u-bob|not yours|private|shared/i);
+    expect(screen.getByTestId("player-failed").textContent).toMatch(/^What happened: The audio for this episode could not be loaded\./);
+    expect(screen.getByTestId("player-failed").textContent).not.toMatch(/Bob|u-bob|not yours|private|shared/i);
   });
 });
 

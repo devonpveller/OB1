@@ -35,6 +35,15 @@ ids.pinA2 = fake.seed.pin(A, { episode_id: ids.epA1, position: 41, note: "" });
 ids.pinA3 = fake.seed.pin(A, { episode_id: ids.epB2, position: 3, note: "" });
 ids.pinB1 = fake.seed.pin(B, { episode_id: ids.epA2, position: 5, note: "BRAVO-PIN-NOTE private to bob" });
 ids.pinB2 = fake.seed.pin(B, { episode_id: ids.epB1, position: 8, note: "" });
+// rwr-pod-player: the scripts of two episodes (12 lines of 24.65 s + the 0.35 s pause = 25 s a line = the 300 s of audio), the things they were drawn from
+// (alice's own idea, bob's private idea, a topic every signed-in person may read) and a chapter cut for alice's episode
+const LINES = (who) => Array.from({ length: 12 }, (_, i) => ({ speaker: i % 2 ? "Jamie" : "Alex", text: `${who} line ${i}: the script, one sentence of a spoken episode.`, seconds: 24.65 }));
+ids.thIdeaA = fake.seed.thing("idea", "11111111-1111-4111-8111-111111111111", { owner_sub: A, title: "ALPHA own idea" });
+ids.thIdeaB = fake.seed.thing("idea", "22222222-2222-4222-8222-222222222222", { owner_sub: B, title: "BRAVO-SECRET-IDEA" });
+ids.thTopic = fake.seed.thing("topic", "retrieval", { owner_sub: null, shared: true, title: "Retrieval" });
+fake.seed.script(ids.epA1, { lines: LINES("ALPHA"), segments: [{ title: "Intro", start_turn: 0 }, { title: "Power draw", start_turn: 6, drawn_from: [{ type: "idea", id: ids.thIdeaA }, { type: "topic", id: "retrieval" }] }], refs: [{ type: "idea", id: ids.thIdeaA }, { type: "topic", id: "retrieval" }] });
+fake.seed.script(ids.epB2, { lines: LINES("BRAVO"), refs: [{ type: "topic", id: "retrieval" }, { type: "idea", id: ids.thIdeaB }] });
+fake.seed.script(ids.epA2, { lines: LINES("ALPHA2"), untimed: true, refs: [] });
 ids.runA = fake.seed.run(A, { question: "ALPHA run question" });
 ids.runB = fake.seed.run(B, { question: "BRAVO run question" });
 ids.ideaA = fake.seed.idea(A, { title: "ALPHA idea" });

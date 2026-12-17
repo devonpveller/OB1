@@ -12,6 +12,8 @@ import { DefaultSubjectBanner } from "./shell/Banner";
 import { SearchOverlay } from "./shell/SearchOverlay";
 import { Placeholder, NotFound } from "./shell/Placeholder";
 import { Overview } from "./shell/Overview";
+import { PlayerHost } from "./shell/PlayerHost";
+import { setPlayerSubject } from "./lib/player";
 import { ToastProvider, useToast, setToastSubject } from "./shell/Toast";
 
 function Shell({ load }: { load: Load }) {
@@ -43,6 +45,7 @@ function Shell({ load }: { load: Load }) {
   // is known, and again when a different person is on the page (shell-data has just reset the local copy).
   const subject = d.who?.subject ?? null;
   useEffect(() => { setToastSubject(subject); }, [subject]); // a change of person drops every toast (rwr-lib-saved-fid review F1)
+  useEffect(() => { setPlayerSubject(subject); }, [subject]); // ... and closes the player: an episode of the last person never plays on for the next (rwr-pod-player)
   useEffect(() => {
     syncKeptSubject(subject);
     if (subject === null) resetKept(); // nobody is known (signed out, or not answered yet): no person's kept queries stay in memory
@@ -69,6 +72,8 @@ function Shell({ load }: { load: Load }) {
 
   return (
     <div className="frame">
+      {/* the ONE audio element of the app, above the router: it is never torn down when the person moves between screens (rwr-pod-player) */}
+      <PlayerHost />
       {/* the page behind the Ctrl+K dialog is inert while it is open (no focus, clicks or screen reader reach it) */}
       <div className="page" data-testid="page" inert={searching}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to the screen</a>

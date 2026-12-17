@@ -26,6 +26,18 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--sunken)
 .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.pri:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .mp-slot[hidden] { display: none; }
+/* rwr-pod-player: the mini player (canvas Podcasts.dc.html .mp). The slot is empty and hidden until an episode is loaded. At 700 px and narrower only the button is left. */
+.mp-slot { flex: 0 1 340px; min-width: 0; display: flex; }
+.mp { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 4px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--panel); min-width: 0; max-width: 340px; width: 100%; overflow: hidden; }
+.mp-b { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.mp-b:hover { background: var(--accent-strong); }
+.mp-t { display: flex; flex-direction: column; min-width: 0; flex: 1 1 120px; text-decoration: none; color: var(--fg); line-height: 1.2; }
+.mp-n { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-s { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-time { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; flex: none; }
+.mp-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--line); }
+.mp-bar span { display: block; height: 2px; background: var(--accent); }
+@media (max-width: 700px) { .mp-t, .mp-time { display: none; } .mp { padding: 0 6px 0 4px; width: auto; } .mp-slot { flex: none; } }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--fg); color: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
 .lock { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-radius: 999px; background: var(--lock-bg); color: var(--lock-fg); font-size: 13px; max-width: min(360px, 100%); }

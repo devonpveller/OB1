@@ -14,6 +14,9 @@
 //   GET  /podcast-pins         routes/pod_pins.ts + repo/pod_pins.ts allPins(): the caller's OWN pins (owner_sub = the pinner) on an episode the caller can open now
 //                              (own or shared), newest first, with the episode's title and length, and the caller's own total
 //   GET  /settings, PUT /settings/ui.podcasts_tab   (rwr-pod-listen, slot 814) the per-person versioned store of settings/store.ts for the one enum key
+//   GET  /podcasts/{id}/script (rwr-pod-script-api) routes/podcasts.ts + logic/pod_script.ts buildScript() + repo/pod_script.ts: the same door as the audio; line times derived
+//                              from per-turn seconds plus one 0.35 s pause; each segment's drawn_from names ONLY what the CALLER may read (a thing of the caller's own, or a shared
+//                              one), then ONE generic line when any was left out; the owner reads as the owner, a viewer as the viewer; private, no-store
 //   (rwr-pod-failed) a FAILED request also carries `failure` {class, fixable, fix, step, next}: logic/pod_failure.ts failureView(), copied below; null otherwise
 // The shell's own reads (whoami, auth/me, the menu counts) answer here too, for the e2e lab. Test hooks (never on the real server): hook().
 
@@ -67,6 +70,11 @@ export function stageView(row) {
   const progress = Math.round(((known.step - 1 + within) / STAGES.length) * 1000) / 1000;
   return { stage: known.label, stage_step: known.step, stage_of: STAGES.length, progress, ready_in_min: Number.isInteger(row.ready_in_min) && row.ready_in_min >= 1 ? row.ready_in_min : null };
 }
+// logic/pod_script.ts, as the server has it
+export const PAUSE_SECONDS = 0.35;
+export const GENERIC_LINE = "Something you can't open";
+export const UNTIMED_NOTE = "This episode has no line times, so you can read the script but not jump to a line.";
+export const NO_SCRIPT_NOTE = "No script is stored for this episode.";
 export const TAB_KEY = "ui.podcasts_tab";
 export const TABS = ["all", "radios", "episodes", "progress", "failed", "pinned"];
 export const NO_SUCH_PIN_ROUTE = "not found";
@@ -100,9 +108,9 @@ export function createFake({ now = () => Date.now() } = {}) {
   };
   let seq = 0;
   const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
-  const t = { pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
+  const t = { scripts: new Map(), things: new Map(), pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
   const log = [];
-  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, audioBytes: 4096, handedOff: [] };
+  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, failScript: false, failAudio: false, audioBytes: 4096, handedOff: [] };
   const mine = (m, sub, key = "owner_sub") => [...m.values()].filter((r) => r[key] === sub);
 
   const seed = {
@@ -122,6 +130,11 @@ export function createFake({ now = () => Date.now() } = {}) {
     page: (slug, title) => { t.pages.set(slug, { slug, title }); return slug; },
     // a pin: owner = the pinner (never the episode's owner); position in seconds
     pin: (sub, x = {}) => { const r = { id: uid("7a"), owner_sub: sub, episode_id: "", position: 1.5, note: "", created_at: iso(), updated_at: iso(), ...x }; t.pins.set(r.id, r); return r.id; },
+    // rwr-pod-script-api: an episode's stored script. `lines` = [{ speaker, text, seconds }] (render.json's per-turn seconds); `untimed` = no render.json;
+    // `segments` = [{ title, start_turn, drawn_from?: [{type,id}] }] (optional, as the producer writes none today); `refs` = [{type,id}] the request recorded.
+    script: (episodeId, x = {}) => { t.scripts.set(episodeId, { lines: [], untimed: false, segments: undefined, refs: [], ...x }); return episodeId; },
+    // a thing a reference can point at: readable by its owner and, when `shared`, by any signed-in person (the viewer's own owner-checked read)
+    thing: (type, id, x = {}) => { t.things.set(type + "\u0000" + id, { type, id, owner_sub: null, shared: false, title: "A thing", ...x }); return id; },
     report: (sub, x = {}) => { const r = { id: uid("c1"), owner_sub: sub, ...x }; t.reports.set(r.id, r); return r.id; },
   };
 
@@ -147,6 +160,47 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (from.kind === "document") return [...t.documents.values()].some((d) => d.owner_sub === sub && d.path === from.id);
     if (from.kind === "topic") return t.pages.has(from.id);
     return false;
+  }
+
+
+  // logic/pod_script.ts timesOf / segmentsOf / drawnFromOf / buildScript, repo/pod_script.ts (the viewer's own read decides what is named)
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  function scriptOf(e, sub) {
+    const sc = t.scripts.get(e.id);
+    const head = { episode_id: e.id, title: e.title, seconds: e.seconds };
+    if (!sc || sc.lines.length < 1) return { ...head, line_seeking: false, note: NO_SCRIPT_NOTE, lines: [], segments: [], chapters: [] };
+    const n = sc.lines.length;
+    let times = null;
+    if (!sc.untimed && sc.lines.every((l) => typeof l.seconds === "number" && Number.isFinite(l.seconds) && l.seconds > 0)) {
+      times = []; let at = 0;
+      for (const l of sc.lines) { times.push({ start: r3(at), end: r3(at + l.seconds) }); at = at + l.seconds + PAUSE_SECONDS; }
+    }
+    const letters = new Map();
+    const speakers = sc.lines.map((l) => { if (l.speaker && l.speaker.trim()) return l.speaker.trim().slice(0, 80); const k = l.presenterId ?? ""; if (!letters.has(k)) letters.set(k, letters.size); return `Host ${String.fromCharCode(65 + letters.get(k))}`; });
+    const whole = () => [{ index: 0, title: e.title.slice(0, 200), first_line: 0, last_line: n - 1, start: times ? times[0].start : null, end: times ? times[n - 1].end : null, refs: null }];
+    let segs = whole();
+    const st = sc.segments;
+    if (Array.isArray(st) && st.length >= 1 && st.length <= 200 && st.every((x) => x && typeof x.title === "string" && x.title.trim() && Number.isInteger(x.start_turn)) && st[0].start_turn === 0
+      && st.every((x, i) => i === 0 || (x.start_turn > st[i - 1].start_turn && x.start_turn < n))) {
+      segs = st.map((x, i) => { const last = i + 1 < st.length ? st[i + 1].start_turn - 1 : n - 1; return { index: i, title: x.title.trim().slice(0, 200), first_line: x.start_turn, last_line: last, start: times ? times[x.start_turn].start : null, end: times ? times[last].end : null, refs: x.drawn_from === undefined ? null : x.drawn_from }; });
+    }
+    // what the CALLER may name: its own read of each recorded reference (owner, or shared); the name is the title that read returns NOW
+    const key = (r) => r.type + "\u0000" + r.id;
+    const visible = new Map();
+    for (const r of sc.refs) { const th = t.things.get(key(r)); if (th && (th.owner_sub === sub || th.shared)) visible.set(key(r), th.title); }
+    const drawn = (refs) => {
+      const seen = new Set(); const out = []; let hidden = false;
+      for (const r of refs) { const k = key(r); if (seen.has(k)) continue; seen.add(k); const nm = visible.get(k); if (nm === undefined) hidden = true; else out.push({ readable: true, type: r.type, id: r.id, label: nm }); }
+      if (hidden) out.push({ readable: false, type: null, id: null, label: GENERIC_LINE });
+      return out;
+    };
+    const segmentOf = (line) => segs.findIndex((s) => line >= s.first_line && line <= s.last_line);
+    return {
+      ...head, line_seeking: times !== null, note: times ? null : UNTIMED_NOTE,
+      lines: sc.lines.map((l, i) => ({ index: i, speaker: speakers[i], text: l.text, start: times ? times[i].start : null, end: times ? times[i].end : null, segment: segmentOf(i) })),
+      segments: segs.map((s) => ({ index: s.index, title: s.title, first_line: s.first_line, last_line: s.last_line, start: s.start, end: s.end, drawn_from: drawn(s.refs ?? sc.refs) })),
+      chapters: segs.map((s) => ({ index: s.index, title: s.title, start: s.start, end: s.end })),
+    };
   }
 
   function createRequest(sub, b) {
@@ -241,12 +295,21 @@ export function createFake({ now = () => Date.now() } = {}) {
     }
     let m = path.match(/^\/workbench\/contract\/podcasts\/requests\/([^/]+)\/retry$/);
     if (m && method === "POST") return retry(sub, decodeURIComponent(m[1]));
+    m = path.match(/^\/workbench\/contract\/podcasts\/([^/]+)\/script$/);
+    if (m && method === "GET") {
+      const noStore = { "cache-control": AUDIO_CACHE_CONTROL };
+      const id = decodeURIComponent(m[1]);
+      const e = UUID_RE.test(id) ? t.episodes.get(id) : null;
+      if (state.failScript) return { status: 500, body: { error: "internal" }, headers: noStore };
+      if (!e || e.origin !== "render" || !(e.owner_sub === sub || e.shared)) return { status: 404, body: { error: NO_SUCH_EPISODE }, headers: noStore };
+      return { status: 200, body: scriptOf(e, sub), headers: noStore };
+    }
     m = path.match(/^\/workbench\/contract\/podcasts\/([^/]+)\/audio$/);
     if (m && (method === "GET" || method === "HEAD")) {
       const id = decodeURIComponent(m[1]);
       if (!UUID_RE.test(id)) return err(404, NO_SUCH_EPISODE);
       const e = t.episodes.get(id);
-      if (!e || e.origin !== "render" || !(e.owner_sub === sub || e.shared)) return err(404, NO_SUCH_EPISODE);
+      if (!e || e.origin !== "render" || !(e.owner_sub === sub || e.shared) || state.failAudio) return err(404, NO_SUCH_EPISODE); // failAudio: the file is gone (a test hook)
       const size = state.audioBytes;
       const r = parseRange(headers.range, size);
       const base = { "content-type": "audio/mpeg", "accept-ranges": "bytes", "cache-control": AUDIO_CACHE_CONTROL, "x-content-type-options": "nosniff", "content-disposition": "inline" };
@@ -271,6 +334,8 @@ export function createFake({ now = () => Date.now() } = {}) {
       r.updated_at = iso();
       return { state: r.state };
     }
+    if (name === "fail-audio") { state.failAudio = !!arg.on; return { failAudio: state.failAudio }; }
+    if (name === "fail-script") { state.failScript = !!arg.on; return { failScript: state.failScript }; }
     if (name === "fail-pins") { state.failPins = !!arg.on; return { failPins: state.failPins }; }
     if (name === "unshare-all") { for (const e of t.episodes.values()) e.shared = false; return { ok: true }; }
     if (name === "stage") { const r = t.requests.get(arg.id); Object.assign(r, arg.set ?? {}); return { ok: true }; }

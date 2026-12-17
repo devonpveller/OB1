@@ -196,6 +196,120 @@ const junk = await browserJson("GET", `/workbench/contract/podcasts/not-an-id/au
 ok(other.status === 404 && JSON.stringify(other) === JSON.stringify(missing) && JSON.stringify(junk) === JSON.stringify(missing) && other.body === '{"error":"no such episode"}', `another person's unshared episode is the one 404 on the audio path, the same as a missing and a malformed id: ${JSON.stringify(other)}`);
 ok((await browserFetch("GET", `/workbench/contract/podcasts/${ids.epB2}/audio`, { range: "bytes=0-9" })).status === 206, "a shared episode of bob's plays for alice (206)");
 
+// ---- 2b. rwr-pod-player: the mini player, playback across screens, Podcasts > Now playing (transcript, Follow, seek, chapters, Drawn from, strip)
+const q1 = (sel, expr) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});return e?(${expr}):null})()`);
+ok(await ev(`!document.querySelector('[data-testid=mini-player-slot]').hidden && document.querySelector('[data-testid=mp-title]').textContent.includes('ALPHA private one')`), "the mini player is in the top bar with the episode's title");
+ok(/ \/ 5:00$/.test(await ev(`document.querySelector('[data-testid=mp-time]').textContent`)), "it shows elapsed / total (the browser's own length of the 300 s file)");
+ok(await ev(`!!document.querySelector('[data-testid=mp-bar][role=progressbar]')`) && (await ev(`document.querySelectorAll('audio').length`)) === 1 && (await ev(`!document.querySelector('audio').closest('main')`)), "a hairline for how far it has played; ONE audio element, outside main (above the router)");
+await realClick("[data-testid=mp-toggle]");
+ok(await waitFor(`!document.querySelector('audio').paused && document.querySelector('[data-testid=mp-toggle]').getAttribute('aria-label')==='Pause'`), "the mini player's button resumes the episode (and then says Pause)");
+await ev(`window.__aud = document.querySelector('audio'); window.__t0 = __aud.currentTime; 1`);
+await click("[data-testid=nav-overview]");
+ok(await waitFor(`location.pathname==='/what-moved-where' && !document.querySelector('[data-testid=podcasts]')`), "the person goes to another screen (What moved where)");
+await sleep(1600);
+ok(await ev(`document.querySelector('audio')===window.__aud && !__aud.paused && __aud.currentTime > __t0 + 0.8`), "playback CONTINUED on the other screen: the same audio element, still playing, the time moving");
+ok(await ev(`!document.querySelector('[data-testid=mini-player-slot]').hidden`) && !!(await ev(`document.querySelector('[data-testid=mp-title]').textContent.includes('ALPHA private one')`)), "and the mini player is still in the top bar there");
+await realClick("[data-testid=mp-toggle]");
+ok(await waitFor(`document.querySelector('audio').paused && document.querySelector('[data-testid=mp-toggle]').getAttribute('aria-label')==='Play'`), "the mini player pauses it from the other screen");
+await click("[data-testid=mp-title]");
+ok(await waitFor(`location.pathname==='/podcasts' && location.search==='?view=now' && document.querySelectorAll('[data-testid=np-line]').length===12`, 10000), "its title opens Podcasts > Now playing, with the 12 lines of the script");
+ok(!/ALPHA private one|Line|line \d/.test(await ev(`document.title + ' ' + location.href`)), "no episode word is in the page title or the address");
+const npTxt = await read("[data-testid=np-line] [data-testid=np-text]");
+ok(npTxt[0] === "ALPHA line 0: the script, one sentence of a spoken episode." && (await read("[data-testid=np-line] [data-testid=np-speaker]")).slice(0, 2).join() === "Alex,Jamie", "the transcript is the main column: each line with its speaker and its text");
+ok(JSON.stringify(await read("[data-testid=np-chead]")) === JSON.stringify(["0:00 · Intro", "2:30 · Power draw"]), "a heading at each chapter, with its time");
+ok((await ev(`getComputedStyle(document.querySelector('[data-testid=np-text]')).fontSize`)) === "18px" && /serif/i.test(await ev(`getComputedStyle(document.querySelector('[data-testid=np-text]')).fontFamily`)), "large serif type for the lines");
+ok(await ev(`(()=>{const m=document.querySelector('[data-testid=np-main]').getBoundingClientRect(),r=document.querySelector('[data-testid=np-rail]').getBoundingClientRect(),s=document.querySelector('[data-testid=np-strip]').getBoundingClientRect();return s.right<=m.left+1 && m.right<=r.left+1 && Math.abs(r.top-m.top)<40})()`), "at desktop width: the timeline strip is left of the transcript, the rail to its right; none is below it");
+ok(await ev(`!!document.querySelector('[data-testid=np-rail]').compareDocumentPosition(document.querySelector('[data-testid=np-main]')) && !!(document.querySelector('[data-testid=np-rail]').compareDocumentPosition(document.querySelector('[data-testid=np-main]')) & Node.DOCUMENT_POSITION_FOLLOWING)`), "R1: the rail comes before the transcript in the DOM");
+ok((await ev(`getComputedStyle(document.querySelector('[data-testid=np-rail]')).order`)) === "3", "and sits to its right on a wide screen (CSS order)");
+ok((await read("[data-testid=np-strip-banner]"))[0].startsWith("All · 4") && /Every episode/.test((await read("[data-testid=np-strip-banner]"))[0]), "the strip's banner names the active tab");
+// the playhead: the current line follows it, and Follow playback keeps it in view
+const curIdx = () => ev(`document.querySelector('[data-testid=np-line][aria-current=true]')?.getAttribute('data-index')`);
+const inView = () => ev(`(()=>{const b=document.querySelector('[data-testid=np-transcript]').getBoundingClientRect();const l=document.querySelector('[data-testid=np-line][aria-current=true]');if(!l)return false;const r=l.getBoundingClientRect();return r.top>=b.top-1&&r.bottom<=b.bottom+1})()`);
+await ev(`__aud.currentTime = 280`);
+ok(await waitFor(`document.querySelector('[data-testid=np-line][aria-current=true]')?.getAttribute('data-index')==='11'`), "the current line follows the playhead (280 s = line 11)");
+ok(await waitFor(`(()=>{const b=document.querySelector('[data-testid=np-transcript]').getBoundingClientRect();const l=document.querySelector('[data-testid=np-line][aria-current=true]').getBoundingClientRect();return l.top>=b.top-1&&l.bottom<=b.bottom+1})()`), "Follow playback keeps the current line in view (the transcript's own box scrolled, not the page)");
+ok((await ev(`document.scrollingElement.scrollTop`)) === 0, "the page itself did not scroll");
+// a real wheel scroll turns Follow off
+const wheelAt = JSON.parse(await ev(`(()=>{const b=document.querySelector('[data-testid=np-transcript]').getBoundingClientRect();return JSON.stringify({x:b.x+b.width/2,y:b.y+b.height/2})})()`));
+await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: wheelAt.x, y: wheelAt.y, deltaX: 0, deltaY: -1500 });
+ok(await waitFor(`document.querySelector('[data-testid=np-follow]').getAttribute('aria-checked')==='false' && !!document.querySelector('[data-testid=np-back]')`), "a wheel scroll turns Follow playback off and shows 'Back to now'");
+const topAfterWheel = await ev(`document.querySelector('[data-testid=np-transcript]').scrollTop`);
+await ev(`__aud.currentTime = 275`); await sleep(500);
+ok((await ev(`document.querySelector('[data-testid=np-transcript]').scrollTop`)) <= topAfterWheel + 1, "with Follow off the box is left where the person put it");
+await click("[data-testid=np-back]");
+ok(await waitFor(`document.querySelector('[data-testid=np-follow]').getAttribute('aria-checked')==='true' && !document.querySelector('[data-testid=np-back]')`) && await waitFor(`(()=>{const b=document.querySelector('[data-testid=np-transcript]').getBoundingClientRect();const l=document.querySelector('[data-testid=np-line][aria-current=true]').getBoundingClientRect();return l.top>=b.top-1&&l.bottom<=b.bottom+1})()`), "'Back to now' turns Follow on again and brings the current line back into view");
+// click a line to seek: HTTP 206 range requests still work
+events.length = 0;
+await ev(`__aud.pause()`);
+await realClick("[data-testid=np-line][data-index='3']");
+ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 75) < 1.5 && !document.querySelector('audio').seeking`, 15000), "clicking line 3 seeks to its start (75 s)");
+ok(await waitFor(`!document.querySelector('audio').paused`), "and plays from there");
+await sleep(500);
+const got2 = events.filter((e) => e.method === "Network.responseReceived" && /\/audio$/.test(e.params.response.url)).map((e) => ({ s: e.params.response.status, h: lower(e.params.response.headers) }));
+ok(got2.length > 0 && got2.every((g) => g.s === 206), `the seek was served by HTTP 206 range requests (${got2.map((g) => g.s + " " + g.h["content-range"]).join("; ")})`);
+await realClick("[data-testid=np-next]");
+ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 100) < 1.5`, 8000), "Next line goes to line 4 (100 s)");
+await ev(`__aud.currentTime = 102.5`);
+await sleep(300);
+await realClick("[data-testid=np-prev]");
+ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 100) < 1.5`, 8000) , "Prev line (more than 2 s into a line) goes to the start of this line");
+await realClick("[data-testid=np-prev]");
+ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 75) < 1.5`, 8000), "and Prev again goes to the line before");
+// the chapter strip and Drawn from, at this moment
+await realClick("[data-testid=np-chapter]:nth-of-type(2)");
+ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 150) < 1.5`, 8000), "the second chapter's button seeks to its start (150 s)");
+ok(await waitFor(`document.querySelector('[data-testid=np-chapter-line]')?.textContent==='Power draw · section 2 of 2'`), "the chapter line names the chapter under the playhead");
+ok((await read("[data-testid=np-drawn-at]"))[0].startsWith("at 2:") && (await read("[data-testid=np-drawn-at]"))[0].endsWith("· Power draw"), "'Drawn from, at this moment' says where the playhead is");
+const dl = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=np-drawn-link]')].map(a=>({t:a.textContent,h:a.getAttribute('href')})))`));
+ok(JSON.stringify(dl) === JSON.stringify([{ t: "IdeaALPHA own idea", h: "/ideas?idea=11111111-1111-4111-8111-111111111111" }, { t: "TopicRetrieval", h: "/library?topic=retrieval" }]), `it lists what that part was drawn from, each with its link: ${JSON.stringify(dl)}`);
+ok(!(await ev(`!!document.querySelector('[data-testid=np-drawn-hidden]')`)), "nothing is hidden from the owner");
+ok(!(await ev(`document.documentElement.outerHTML.includes('BRAVO-SECRET')`)), "none of bob's private words is in the page");
+if (process.env.SHOTS_DIR) { // the screenshot of Now playing (light and dark) for the artboard comparison
+  const fsw = await import("node:fs");
+  await ev(`document.querySelector('[data-testid=np-transcript]').scrollTop = 0; 1`); await sleep(300);
+  for (const sch of ["light", "dark"]) {
+    await scheme(sch); await sleep(250);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    fsw.writeFileSync(`${process.env.SHOTS_DIR}/podcasts-now-playing-${sch}.png`, Buffer.from(shot.result.data, "base64"));
+  }
+  await scheme("light");
+}
+// the strip: hide / show, and another person's shared episode (two identities)
+await click("[data-testid=np-strip-hide]");
+ok(await ev(`!document.querySelector('[data-testid=np-strip]') && !!document.querySelector('[data-testid=np-strip-show]')`), "the timeline strip hides");
+await click("[data-testid=np-strip-show]");
+ok(await ev(`!!document.querySelector('[data-testid=np-strip]')`), "and shows again");
+await ev(`[...document.querySelectorAll('[data-testid=np-strip-ep]')].find(b=>b.textContent.includes('BRAVO shared')).click()`);
+ok(await waitFor(`document.querySelector('[data-testid=np-title]')?.textContent==='BRAVO shared' && document.querySelectorAll('[data-testid=np-line]').length===12 && document.querySelector('[data-testid=np-text]').textContent.startsWith('BRAVO line 0')`, 10000), "a click on another episode in the strip plays it and shows ITS script (bob's shared episode)");
+const dl2 = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=np-drawn-link]')].map(a=>a.textContent))`));
+ok(JSON.stringify(dl2) === JSON.stringify(["TopicRetrieval"]) && (await read("[data-testid=np-drawn-hidden]")).join() === "Something you can't open", `alice reads bob's episode: the topic is named and what she cannot open is ONE generic line: ${JSON.stringify(dl2)}`);
+ok(!/BRAVO-SECRET|22222222-2222|u-bob|Bob Builder/.test(await ev(`document.documentElement.outerHTML`)), "and nothing of bob's private idea (title, id, kind) is in alice's page");
+// an episode with no line times: read, not jump in
+await ev(`[...document.querySelectorAll('[data-testid=np-strip-ep]')].find(b=>b.textContent.includes('ALPHA shared two')).click()`);
+ok(await waitFor(`document.querySelector('[data-testid=np-title]')?.textContent==='ALPHA shared two' && !!document.querySelector('[data-testid=np-note]')`, 10000), "an episode with no line times shows the note");
+ok(await ev(`document.querySelectorAll('button[data-testid=np-line]').length===0 && document.querySelector('[data-testid=np-prev]').disabled && document.querySelector('[data-testid=np-next]').disabled`), "its lines are not buttons and Prev / Next are off");
+// R4: the audio cannot be loaded -> the card, with Retry; then it plays
+await fetch(`http://stub:9000/__hook/fail-audio`, { method: "POST", body: JSON.stringify({ on: true }) });
+await ev(`[...document.querySelectorAll('[data-testid=np-strip-ep]')].find(b=>b.textContent.includes('ALPHA private one')).click()`);
+ok(await waitFor(`!!document.querySelector('[data-testid=np-audio-failed]')`, 10000), "an audio load that fails shows the R4 card in the rail");
+const failCard = await ev(`document.querySelector('[data-testid=np-audio-failed]').textContent`);
+ok(/What happened/.test(failCard) && /Can you fix it\?/.test(failCard) && /What happens next/.test(failCard) && /Retry/.test(failCard) && /Show details/.test(failCard) && !/Bob|u-bob|404|no such/i.test(failCard), `with what happened, can you fix it, what happens next, Retry and Show details, and none of the server's words: ${failCard.slice(0, 160)}`);
+ok(await ev(`document.querySelector('[data-testid=mp-state]').textContent==='Could not load the audio' && document.querySelector('[data-testid=mp-toggle]').getAttribute('aria-label')==='Try again'`), "the mini player says so and offers Try again");
+await fetch(`http://stub:9000/__hook/fail-audio`, { method: "POST", body: JSON.stringify({ on: false }) });
+await realClick("[data-testid=np-audio-failed] [data-testid=fc-retry]");
+ok(await waitFor(`!document.querySelector('[data-testid=np-audio-failed]') && document.querySelector('audio').readyState>=1`, 10000), "Retry loads it again and the card goes away");
+// the mini player at 700 px: only the button; Now playing at 400 px: nothing wider than the screen
+await viewport(700, 900); await sleep(300);
+ok(await ev(`(()=>{const t=document.querySelector('[data-testid=mp-title]'),m=document.querySelector('[data-testid=mp-time]');return getComputedStyle(t).display==='none'&&getComputedStyle(m).display==='none'&&getComputedStyle(document.querySelector('[data-testid=mp-toggle]')).display!=='none'})()`), "at 700 px the mini player is the button only (title and time hidden)");
+ok(await ev(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), "and the page is not wider than 700 px");
+await viewport(400, 800); await sleep(500);
+await overflow("Now playing, with the script and the timeline strip open");
+ok(await ev(`(()=>{const r=document.querySelector('[data-testid=np-rail]').getBoundingClientRect(),m=document.querySelector('[data-testid=np-main]').getBoundingClientRect();return r.top<m.top})()`), "at 400 px the rail (controls) is above the transcript, never below the growing list");
+ok(await ev(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelector('.top').scrollWidth <= document.querySelector('.top').clientWidth + 1`), "the top bar with the mini player does not overflow at 400 px");
+await viewport(1440, 900); await sleep(300);
+await axe("Now playing");
+await go("/podcasts"); await settle(); // back to the list (a reload: the player is gone) for the sections that follow
+
 // ---- 3. Try again: once, failed -> queued; a non-owner cannot
 let st = await state();
 ok(st.requests.find((r) => r.id === ids.reqF).state === "failed" && st.handedOff.length === 0, "before: the failed request is failed and nothing was handed to the renderer");

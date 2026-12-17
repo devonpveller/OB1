@@ -4,7 +4,9 @@
 // server's own source).
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
-import { Podcasts, POLL_MS } from "../src/screens/podcasts/Podcasts";
+import { POLL_MS } from "../src/screens/podcasts/Podcasts";
+import { WithPlayer } from "./with-player";
+import { resetPlayerForTests } from "../src/lib/player";
 import { audioUrl, fromSearch, makeBody, mapRequest, makeEpisode, retryRequest, readEpisodes, readRequests, matches, beingMade, failed as failedOf, lengthText, tabCounts, timeline, dayLabel, type Episode, type Tab } from "../src/screens/podcasts/podcasts-data";
 import { App } from "../src/App";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
@@ -51,12 +53,12 @@ function stub(subject?: () => Who) {
   });
 }
 
-beforeEach(() => { seed(); who = "alice"; stub(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
+beforeEach(() => { seed(); who = "alice"; stub(); resetPlayerForTests(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
 afterEach(() => { cleanup(); });
 
 const A = () => fake.people.alice.sub;
 const open = async (subject = "u-alice") => {
-  const r = render(<Podcasts subject={subject} whoAnswered />);
+  const r = render(<WithPlayer subject={subject} whoAnswered />);
   await waitFor(() => expect(screen.queryByText("Loading the episodes...")).toBeNull());
   await waitFor(() => expect(screen.queryByTestId("podcasts-loading")).toBeNull());
   return r;
@@ -259,7 +261,7 @@ describe("the player", () => {
     fireEvent.click(screen.getAllByTestId("play")[0]);
     const a = (await screen.findByTestId("audio")) as HTMLAudioElement;
     expect(a.getAttribute("src")).toMatch(/^\/workbench\/contract\/podcasts\/[^/]+\/audio$/);
-    expect(a.hasAttribute("controls")).toBe(true);
+    expect(a.hasAttribute("controls")).toBe(false); // the shell's one element has no browser controls: the mini player and the card draw them
     await waitFor(() => expect(screen.getByTestId("player-title").textContent).toBeTruthy());
   });
   it("the server's 206 for a range, 416 past the end, and one 404 for another person's unshared episode, a missing one and a bad id", () => {
@@ -279,15 +281,18 @@ describe("the player", () => {
     expect(other.body).toEqual({ error: "no such episode" });
     expect(get(ids.epA1, "bob").status).toBe(404); // and the other way round
   });
-  it("when the audio route says no, the player says the episode is not available and goes away, naming no one", async () => {
+  it("when the audio route says no, the player shows the R4 card (what happened, Retry), naming no one, and Close puts it away", async () => {
     await open();
     fireEvent.click(screen.getAllByTestId("play")[0]);
     const a = await screen.findByTestId("audio");
     fireEvent.error(a);
-    await waitFor(() => expect(screen.getByTestId("player-gone").textContent).toMatch(/This episode is not available/));
-    expect(screen.queryByTestId("audio")).toBeNull();
+    const card = await screen.findByTestId("player-failed");
+    expect(card.textContent).toMatch(/audio for this episode could not be loaded/);
+    expect(card.textContent).not.toMatch(/Bob|u-bob|not yours|private|shared/i);
+    expect(within(card).getByRole("button", { name: "Retry" })).toBeTruthy();
     fireEvent.click(screen.getByTestId("player-close"));
     expect(screen.queryByTestId("player")).toBeNull();
+    expect(document.querySelector("audio")!.getAttribute("src")).toBeNull();
   });
   it("audioUrl encodes the id and refuses anything that is not a same-origin /workbench path", () => {
     expect(audioUrl("a b")).toBe("/workbench/contract/podcasts/a%20b/audio");
@@ -355,7 +360,7 @@ describe("Make an episode", () => {
   });
   it("from a report: offered only when the address names one of the caller's own (?from=report:<id>)", async () => {
     window.history.pushState({}, "", `/podcasts?from=report:${ids.reportA}`);
-    render(<Podcasts subject="u-alice" whoAnswered />);
+    render(<WithPlayer subject="u-alice" whoAnswered />);
     await screen.findByTestId("make-dialog");
     await waitFor(() => expect(screen.queryAllByTestId("make-team").length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.getByLabelText("A report")).toBeTruthy());
@@ -375,7 +380,7 @@ describe("Make an episode", () => {
     const ask = async (id: string) => {
       cleanup(); clearRequestLog();
       window.history.pushState({}, "", `/podcasts?from=run:${id}`);
-      render(<Podcasts subject="u-alice" whoAnswered />);
+      render(<WithPlayer subject="u-alice" whoAnswered />);
       await screen.findByTestId("make-dialog");
       await waitFor(() => expect(screen.queryAllByTestId("make-team").length).toBeGreaterThan(0));
       fireEvent.change(screen.getByTestId("make-title"), { target: { value: "x" } });
@@ -423,11 +428,11 @@ describe("Make an episode", () => {
     await waitFor(() => expect((screen.getByTestId("make-go") as HTMLButtonElement).disabled).toBe(true));
   });
   it("an address that arrives while the screen is open opens the dialog on it (a different address is a different screen)", async () => {
-    const r = render(<Podcasts subject="u-alice" whoAnswered />);
+    const r = render(<WithPlayer subject="u-alice" whoAnswered />);
     await waitFor(() => expect(titles().length).toBe(3));
     expect(screen.queryByTestId("make-dialog")).toBeNull();
     window.history.pushState({}, "", `/podcasts?from=idea:${ids.ideaA}`);
-    r.rerender(<Podcasts subject="u-alice" whoAnswered />);
+    r.rerender(<WithPlayer subject="u-alice" whoAnswered />);
     expect(await screen.findByTestId("make-dialog")).toBeTruthy();
     await waitFor(() => expect((screen.getByLabelText("An idea") as HTMLInputElement).checked).toBe(true));
   });
@@ -470,7 +475,7 @@ describe("two identities, and a switch of person", () => {
     expect(wire.mine).toBe(false);
   });
   it("a different person on the page drops the lists, the open player, the open dialog and its draft", async () => {
-    const r = render(<Podcasts subject="u-alice" whoAnswered />);
+    const r = render(<WithPlayer subject="u-alice" whoAnswered />);
     await waitFor(() => expect(titles().length).toBe(3));
     fireEvent.click(screen.getAllByTestId("play")[0]);
     await screen.findByTestId("audio");
@@ -479,7 +484,7 @@ describe("two identities, and a switch of person", () => {
     fireEvent.change(screen.getByTestId("make-title"), { target: { value: `${MARK_A} my draft title` } });
     fireEvent.change(screen.getByTestId("search"), { target: { value: MARK_A } });
     who = "bob";
-    r.rerender(<Podcasts subject="u-bob" whoAnswered />);
+    r.rerender(<WithPlayer subject="u-bob" whoAnswered />);
     await waitFor(() => expect(screen.getByTestId("tab-all").textContent).toBe("All 4"));
     expect(screen.queryByTestId("make-dialog")).toBeNull();
     expect(screen.queryByTestId("player")).toBeNull();
@@ -489,9 +494,9 @@ describe("two identities, and a switch of person", () => {
     expect(page()).not.toContain(`${MARK_A} waiting`);
   });
   it("until the shell knows who it is, nothing is shown; a person who did not answer gets a sentence and no lists", () => {
-    const r = render(<Podcasts subject={null} whoAnswered={false} />);
+    const r = render(<WithPlayer subject={null} whoAnswered={false} />);
     expect(screen.getByTestId("podcasts-waiting")).toBeTruthy();
-    r.rerender(<Podcasts subject={null} whoAnswered />);
+    r.rerender(<WithPlayer subject={null} whoAnswered />);
     expect(screen.getByTestId("podcasts-failed-who")).toBeTruthy();
     expect(screen.queryByTestId("episodes")).toBeNull();
     expect(requestLog()).toHaveLength(0);

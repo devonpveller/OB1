@@ -5,7 +5,8 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE } from "../e2e/podcasts-fake.mjs";
+import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE, PAUSE_SECONDS, GENERIC_LINE as FAKE_GENERIC_LINE, UNTIMED_NOTE as FAKE_UNTIMED, NO_SCRIPT_NOTE as FAKE_NOSCRIPT } from "../e2e/podcasts-fake.mjs";
+import { HIDDEN_LINE, NO_SCRIPT_NOTE, UNTIMED_NOTE, DRAWN_KINDS } from "../src/screens/podcasts/now-data";
 import { GENERIC_STAGE, KINDS as APP_KINDS, PINS_LIMIT, STAGE_LINES, TAB_KEY, TAB_KEYS, TABS as APP_TABS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
@@ -119,6 +120,32 @@ describe.skipIf(!have)("the fake matches the server's podcasts source", () => {
     const sch = src("schemas/pod_pins.ts");
     for (const k of ["episode_id", "episode_title", "episode_seconds", "position", "note", "created_at"]) expect(sch, k).toContain(`${k}:`);
     expect(sch).toContain("pins: z.array(PodPin)");
+  });
+  // rwr-pod-player: the timed script the Now playing view reads (rwr-pod-script-api)
+  it("the script route: the same door as the audio, its constants, and the words the app shows in place of the server's", () => {
+    const r = src("routes/podcasts.ts"), l = src("logic/pod_script.ts");
+    expect(r).toContain("`${PREFIX}/podcasts/{id}/script`");
+    expect(r).toContain('operationId: "podcastScript"');
+    expect(r).toContain("if (!UUID_RE.test(id)) return missing();");
+    expect(l).toContain(`PAUSE_SECONDS = ${PAUSE_SECONDS};`);
+    expect(l).toContain(`GENERIC_LINE = "${FAKE_GENERIC_LINE}"`);
+    expect(l).toContain(`UNTIMED_NOTE = "${FAKE_UNTIMED}"`);
+    expect(l).toContain(`NO_SCRIPT_NOTE = "${FAKE_NOSCRIPT}"`);
+    // the app's own sentences are the server's (it prints none of the server's, but they must say what the server means)
+    expect(HIDDEN_LINE).toBe(FAKE_GENERIC_LINE);
+    expect(UNTIMED_NOTE).toBe(FAKE_UNTIMED);
+    expect(NO_SCRIPT_NOTE).toBe(FAKE_NOSCRIPT);
+  });
+  it("the script: times are derived from per-turn seconds plus one pause, a viewer's drawn_from is resolved as the viewer, and the kinds the app can open are the server's", () => {
+    const l = src("logic/pod_script.ts"), repo = src("repo/pod_script.ts");
+    expect(l).toContain("out.push({ start: r3(at), end: r3(at + s) });");
+    expect(l).toContain("at = at + s + PAUSE_SECONDS;");
+    expect(l).toContain("if (hidden) out.push({ readable: false, type: null, id: null, label: GENERIC_LINE });");
+    expect(repo).toMatch(/resolveFrom/);
+    // every kind the server records as a reference is one the app can name and open (or it is shown as the one generic line)
+    const kinds = ["idea", "claim", "report", "run", "document", "topic"];
+    for (const k of kinds) expect(DRAWN_KINDS as readonly string[], k).toContain(k);
+    expect(src("schemas/podcasts.ts")).toContain("PodcastScriptDrawnFrom");
   });
   // rwr-pod-listen, slot 814: the chosen tab
   it("ui.podcasts_tab: the key, its six words and its tag are the migration's, and the fake and the app offer the same six", () => {

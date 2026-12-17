@@ -13,6 +13,8 @@ import { applySignOut, personSignedIn, resetState } from "./state";
 import { setKeptActAs } from "./kept-query";
 import { safeLogoutUrl } from "./signout";
 
+import { closePlayer } from "./player";
+
 export type Count = { n: number; more: boolean };
 export type ShellData = {
   loaded: boolean;
@@ -107,6 +109,7 @@ export function useShellData(load: Load = loadShellData): ShellData {
         // "starts empty the next time you sign in"); nobody is on the page until someone signs in
         const who = lastSubject.current;
         lastSubject.current = null;
+        closePlayer(); // before the Recently-viewed clear settles: nothing of this person plays on
         void applySignOut(who);
         next = { ...next, who: null, running: undefined, failedJobs: undefined, cleanup: undefined };
       }
