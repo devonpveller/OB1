@@ -435,7 +435,7 @@ export function OutcomeCard({ jobId, batchId }: { jobId: string; batchId: string
     })();
     return () => { live.current = false; };
   }, [jobId, batchId]);
-  if (st.s === "loading") return <p className="meta" data-testid="imp-outcome-loading">Counting what it turned into\u2026</p>;
+  if (st.s === "loading") return <p className="meta" data-testid="imp-outcome-loading">Counting what it turned into…</p>;
   if (st.s === "failed") return <p className="imp-why" role="status" data-testid="imp-outcome-failed">{st.msg}</p>;
   const { o, b, bMsg } = st;
   const note = LANDED_NOTE[o.landed.kind];

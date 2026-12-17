@@ -243,5 +243,19 @@
   "from": "      result: r.job_id ? await jobOutcome(db, sub, r.job_id) : null,",
   "to": "      result: r.job_id ? await jobOutcome(db, \"*\", r.job_id) : null,",
   "lab": true
+ },
+ {
+  "name": "claims-count-hidden-synthesis",
+  "file": "src/outcome/repo.ts",
+  "from": " AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}`",
+  "to": "`",
+  "lab": true
+ },
+ {
+  "name": "copies-shared-any-lifecycle",
+  "file": "src/outcome/repo.ts",
+  "from": "public.contract_url_key(s.url) = $2 AND ${lifecycleActive(\"s\")}))::int AS n",
+  "to": "public.contract_url_key(s.url) = $2))::int AS n",
+  "lab": true
  }
 ]

@@ -62,7 +62,7 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth" });
     const id = path.split("/").pop() ?? "";
     if (path.startsWith("/workbench/intake/outcomes/")) {
-      if (hold[id]) await hold[id];
+      if (id in hold) await hold[id];
       if (override[id]) return j(override[id].body, override[id].status);
     }
     let json: any = {};
@@ -255,7 +255,7 @@ describe("a read is used only by the card that asked: one condition at a time", 
     let release!: () => void;
     hold[ids.shared] = new Promise<void>((ok) => { release = ok; });
     render(<OutcomeCard jobId={ids.shared} batchId="" />);
-    expect(screen.getByTestId("imp-outcome-loading")).toBeTruthy();
+    expect(screen.getByTestId("imp-outcome-loading").textContent).toBe("Counting what it turned into…");
     expect(screen.queryByTestId("imp-figs")).toBeNull();
     release();
     await waitFor(() => expect(screen.getByTestId("imp-figs")).toBeTruthy());

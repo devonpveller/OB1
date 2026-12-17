@@ -124,8 +124,8 @@ Deno.test({ name: "OJ1: every number equals the rows (counted by other queries);
   state.sharedSource = S; state.sharedJob = it.job.id; state.sharedBatch = done.id;
   const tag = rnd();
   const T1 = `oj-topic-a-${tag}`, T2 = `oj-topic-b-${tag}`, P1 = `oj-person-${tag}`, L1 = `oj-tool-${tag}`;
-  const S2 = crypto.randomUUID(), S3 = crypto.randomUUID(), S4 = crypto.randomUUID();
-  const claims = { active1: crypto.randomUUID(), active2: crypto.randomUUID(), retracted: crypto.randomUUID(), inferred: crypto.randomUUID(), privOnly: crypto.randomUUID() };
+  const S2 = crypto.randomUUID(), S3 = crypto.randomUUID(), S4 = crypto.randomUUID(), S5 = crypto.randomUUID(), S6 = crypto.randomUUID();
+  const claims: Record<string, string> = { active1: crypto.randomUUID(), active2: crypto.randomUUID(), retracted: crypto.randomUUID(), inferred: crypto.randomUUID(), privOnly: crypto.randomUUID() };
   await plant(async (q) => {
     const ent: Record<string, number> = {};
     for (const [t, n] of [["topic", T1], ["topic", T2], ["person", P1], ["tool", L1]]) {
@@ -146,6 +146,16 @@ Deno.test({ name: "OJ1: every number equals the rows (counted by other queries);
     await mk(claims.retracted, `OJCLAIM3 ${tag}`, "retracted", "states");
     await mk(claims.inferred, `OJCLAIM4 ${tag}`, "active", "inferred_from");
     await mk(claims.privOnly, `OJCLAIM5 ${tag} PRIVATEOFB`, "active", "states");
+    // D1 guard: an active claim FILED FROM a withdrawn synthesis (S4) that states this source is hidden with it: it is in no figure
+    const hid = crypto.randomUUID(); claims.hidden = hid;
+    await q(`INSERT INTO public.claims (id, text, status, synthesis_id) VALUES ($1::uuid, $2, 'active', $3::uuid)`, [hid, `OJCLAIM6 ${tag} HIDDENSYN`, S4]);
+    await q(`INSERT INTO public.claim_sources (claim_id, source_id, edge_type) VALUES ($1::uuid, $2::uuid, 'states')`, [hid, S]);
+    // other copies of S's address: S6 is active (counted), S5 is withdrawn at the same address (not counted)
+    const addr = `https://lab.example/oj1-copy-${tag}`;
+    await q(`UPDATE public.sources SET url = $2 WHERE id = $1::uuid`, [S, addr]);
+    for (const [sid, withdrawn] of [[S5, true], [S6, false]] as [string, boolean][]) {
+      await q(`INSERT INTO public.sources (id, title, content, url, domain${withdrawn ? ", retraction_committed_at" : ""}) VALUES ($1, $2, 'planted copy', $3, 'lab.example'${withdrawn ? ", now()" : ""})`, [sid, `oj-copy-${sid.slice(0, 8)}`, addr]);
+    }
     const rep = (await q(`INSERT INTO public.research_private_reports (research_key, owner_sub, content) VALUES ($1, $2, 'private report of B') RETURNING id::text AS id`, [`oj-${tag}`, B]))[0].id;
     await q(`INSERT INTO public.research_private_report_claims (report_id, claim_id) VALUES ($1::uuid, $2::uuid)`, [rep, claims.privOnly]);
   });
@@ -156,7 +166,7 @@ Deno.test({ name: "OJ1: every number equals the rows (counted by other queries);
   assert(nChunks > 0, "the pipeline wrote passages");
   assertEquals(
     [r1.json.passages, r1.json.claims, r1.json.topics, r1.json.names, r1.json.matched, r1.json.duplicates],
-    [nChunks, 2, 2, 2, 2, 0], `rows: ${nChunks} passages; two active 'states' claims (not the retracted, not the inferred, not B's private-only one)`);
+    [nChunks, 2, 2, 2, 2, 1], `rows: ${nChunks} passages; two active 'states' claims (not the retracted, not the inferred, not B's private-only one, not the one filed from a withdrawn synthesis); one other copy of the address (S6 active; S5 withdrawn is not counted)`);
   assertEquals([r1.json.landed.kind, r1.json.landed.id, r1.json.who_sees, r1.json.batch], ["shared", S, "everyone", { id: done.id, position: 1 }]);
   assertEquals([r1.json.quality.outcome, r1.json.quality.reason_code, typeof r1.json.quality.score, typeof r1.json.quality.floor], ["shared", "cleared", "number", "number"]);
   assertEquals(r1.json.connections.sources.map((s: J) => s.id), [S2], "S2 shares two topics or names; S3 shares one; S4 is withdrawn");
