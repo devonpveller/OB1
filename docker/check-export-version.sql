@@ -3,7 +3,8 @@
 --   psql -X -A -t -q -f check-export-version.sql
 -- Lines: "check: <what>=<count>" for each rule, then "check: OK" or "check: FAIL (<rules>)".
 -- Rules: the three columns and the shape constraint exist; no row has a version with a malformed commit or blob, or only some of the
--- three; service_role's grants on the table are those slot 310 gave (the columns add none).
+-- three; and no PUBLIC grant exists on the table. (It does not compare service_role's grants: the columns add none, and the lab's schema
+-- dump compare covers them.)
 DO $$
 DECLARE
   bad TEXT[] := ARRAY[]::TEXT[];

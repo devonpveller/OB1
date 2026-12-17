@@ -17,6 +17,8 @@
 -- ============================================================
 
 BEGIN;
+-- ACCESS EXCLUSIVE on export_runs: give up after 10 s rather than queue behind a long reader (as slot 801 does)
+SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.export_runs
     ADD COLUMN IF NOT EXISTS doc_version INT,

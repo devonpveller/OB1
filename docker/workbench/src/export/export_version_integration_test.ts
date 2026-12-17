@@ -116,19 +116,29 @@ t("E2: version=N exports THAT version's text, never the current one (md shows th
   assert(again.text.includes(`EXPV-V2-${run}`) && !again.text.includes(`EXPV-V1-${run}`));
 });
 
-t("E3: text saved but not yet a version becomes one when exported; the run names it", async () => {
+t("E3: text saved but not yet a version is exported as it is with NO recorded version, and the export makes NO commit (a GET never writes); once saved as a version, the run names it", async () => {
   const p = await docWith(A, `expv-e3-${run}`, 2);
   await edit(p, body(`EXPV-UNSAVED-${run}`), A, false);
   const before = await versions(p);
   assertEquals([before.total, before.unsaved_changes], [2, true]);
+  const log0 = (await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.export_runs WHERE path = $1`, [p]))[0].n;
   const r = await exportPdf(p);
   assertEquals(r.status, 200, r.text.slice(0, 300));
-  assertEquals(r.headers.get("x-export-version"), "3");
+  assertEquals(r.headers.get("x-export-version"), null, "no version is named for text that is not one");
   const after = await versions(p);
-  assertEquals([after.total, after.unsaved_changes], [3, false]);
+  assertEquals([after.total, after.unsaved_changes], [2, true], "the export wrote nothing: no version was made");
+  const runs = await runsOf(p);
+  assertEquals([runs.length - log0, runs[0].version], [1, null], "the run reads 'version not recorded'");
+  const row = (await sql<{ doc_version: number | null; doc_commit: string | null }>(`SELECT doc_version, doc_commit FROM public.export_runs WHERE id = $1::uuid`, [r.headers.get("x-export-id")]))[0];
+  assertEquals([row.doc_version, row.doc_commit], [null, null]);
+  const md = await exportMd(p);
+  assert(md.text.includes(`EXPV-UNSAVED-${run}`), "the text exported is the saved text");
+  assertEquals((await versions(p)).total, 2, "an md export writes nothing either");
+  // the app saves the box as a version first (the POST door); then the run names it
+  await edit(p, body(`EXPV-UNSAVED-${run}`), A, true);
+  const saved = await exportPdf(p);
+  assertEquals(saved.headers.get("x-export-version"), "3");
   assertEquals((await runsOf(p))[0].version, 3);
-  const md = await exportMd(p, A, "&version=3");
-  assert(md.text.includes(`EXPV-UNSAVED-${run}`));
 });
 
 t("E4: bad versions are 400 with one sentence; a version that is not there is the one 404 of a missing document", async () => {
