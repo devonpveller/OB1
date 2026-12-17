@@ -6,10 +6,13 @@
 //     the run can say which version that is; a failed save sends nothing;
 //   - a past export has "Download" (the file as it was made) and "Export vN again": the document's version N, from its own text, never the
 //     current text; an export with no recorded version has no "again";
-//   - every write re-reads who is signed in first (ifSamePerson); the tab is keyed by the person and the document, so another person
-//     starts from nothing: no list, no message, no file. Nothing is kept in the browser.
+//   - the person is checked (the state epoch AND who is signed in, `same()`) before EACH step that leaves or shows something: before the first
+//     request, again before the export request that follows the save of the box, and again after the answer, before a file is downloaded or a
+//     refusal is shown (as History does). A person who changed meanwhile gets nothing of it. The tab is keyed by the person and the document,
+//     so another person starts from nothing: no list, no message, no file. Nothing is kept in the browser.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ago } from "../documents/docs-data";
+import { stateEpoch } from "../../lib/state";
 import { FORMATS, fetchRunFile, makeExport, readRuns, readStyles, type Made, type Run, type Style } from "./export-data";
 import "./details-export.css";
 
@@ -52,11 +55,15 @@ function ExportBody({ path, settle, release, ifSamePerson }: ExportProps) {
   const [now] = useState(() => Date.now());
   const alive = useRef(true);
   const working = useRef(false);
+  const epoch0 = useRef(stateEpoch()); // the state epoch this tab was opened in: a change of person bumps it
+  // still the person who opened this tab: the epoch is unchanged AND whoami still names them (either alone is not enough: the epoch moves
+  // only when the shell has noticed, whoami answers for the session as it is NOW)
+  const same = useCallback(async (): Promise<boolean> => epoch0.current === stateEpoch() && (await ifSamePerson(() => true)).ran, [ifSamePerson]);
 
   const loadRuns = useCallback(async () => {
     try {
       const rows = await readRuns(path);
-      if (alive.current) setRuns({ s: "ready", rows });
+      if (alive.current && epoch0.current === stateEpoch()) setRuns({ s: "ready", rows });
     } catch {
       if (alive.current) setRuns((r) => (r.s === "ready" ? r : { s: "failed" }));
     }
@@ -64,18 +71,21 @@ function ExportBody({ path, settle, release, ifSamePerson }: ExportProps) {
   useEffect(() => {
     alive.current = true;
     void loadRuns();
-    readStyles().then((s) => { if (alive.current) { setStyles(s); setStyle((c) => c || (s.find((x) => x.default) ?? s[0])?.key || ""); } }, () => {});
+    readStyles().then((s) => { if (alive.current && epoch0.current === stateEpoch()) { setStyles(s); setStyle((c) => c || (s.find((x) => x.default) ?? s[0])?.key || ""); } }, () => {});
     return () => { alive.current = false; };
   }, [loadRuns]);
 
-  // one export or download at a time, for the person who opened the document only
-  const act = async (f: () => Promise<Made>, then: (m: Extract<Made, { ok: true }>) => string) => {
+  // one export or download at a time, for the person who opened the document only. `f` gets `same` to ask again between its own steps and
+  // answers null when it stopped because the person changed.
+  const act = async (f: (still: () => Promise<boolean>) => Promise<Made | null>, then: (m: Extract<Made, { ok: true }>) => string) => {
     if (working.current) return;
     working.current = true; setBusy(true); setDone(""); setErr(""); setRefused(null);
     try {
-      const r = await ifSamePerson(f);
-      if (!r.ran) { setErr(NOT_SAME); return; }
-      const m = r.value;
+      if (!(await same())) { if (alive.current) setErr(NOT_SAME); return; }
+      const m = await f(same);
+      if (m === null) { if (alive.current) setErr(NOT_SAME); return; }
+      // the answer is shown, and a file is handed to the browser, only to the person who asked: after a change of person nothing is
+      if (!(await same())) return;
       if (m.ok) { download(m.blob, m.filename); setDone(then(m)); }
       else if (m.refused) setRefused({ message: m.message, reasons: m.reasons });
       else setErr(m.message);
@@ -86,16 +96,18 @@ function ExportBody({ path, settle, release, ifSamePerson }: ExportProps) {
     }
   };
 
-  const exportNow = () => void act(async () => {
+  const exportNow = () => void act(async (still) => {
     let saved = false;
     try { saved = await settle(); } finally { release?.(); }
     if (!saved) return { ok: false, refused: false, message: "Your text could not be saved first. Nothing was exported.", reasons: [] };
+    // the save took a while: the export request (it makes a version and records a run) goes only if it is still the same person
+    if (!(await still())) return null;
     return await makeExport(path, format, style || "ieee", null);
   }, (m) => `Exported as ${label(format)}${m.version ? ` from v${m.version}` : ""}. It passed the citation check.`);
 
-  const again = (r: Run) => void act(() => makeExport(path, r.format, r.style, r.version),
+  const again = (r: Run) => void act(async () => await makeExport(path, r.format, r.style, r.version),
     (m) => `Exported v${m.version ?? r.version} again as ${label(r.format)}, from that version's own text. It passed the citation check.`);
-  const fetchFile = (r: Run) => void act(() => fetchRunFile(r.id), () => "Downloaded as it was made.");
+  const fetchFile = (r: Run) => void act(async () => await fetchRunFile(r.id), () => "Downloaded as it was made.");
 
   return (
     <div className="exp" data-testid="export">

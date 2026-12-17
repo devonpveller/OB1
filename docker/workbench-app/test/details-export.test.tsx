@@ -12,6 +12,7 @@ import { bodyText, folderOf, sectionCount, wordCount } from "../src/screens/docu
 import { GENERIC, GONE } from "../src/screens/document-editor/export-data";
 import { clearRequestLog, requestLog, setFetcher } from "../src/lib/api";
 import { settle } from "./helpers";
+import { resetState } from "../src/lib/state";
 
 const PATH = "documents/k-a/Hardware/cpu.md";
 const MARK_A = "PRIVATE-EXPORT-MARKER-A-5521";
@@ -25,6 +26,7 @@ let versionsTotal = 7;
 let failHolders = false;
 let runsFor: Record<Who, any[]> = { alice: [], bob: [] };
 let created: Blob[] = [];
+let onRuns: (() => void) | null = null; // runs while the list of past exports is being read
 
 const json = (o: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", ...h } });
 const pdf = (v: number | null, filename = "cpu.pdf") => new Response("%PDF-1.7 fake", {
@@ -41,7 +43,7 @@ function stub() {
     if (path === "/workbench/documents/references") return failHolders ? json({ error: MARK_SRV }, 500) : json({ references: holders, listed: true });
     if (path === "/workbench/documents/versions") return json({ path: PATH, current_version: versionsTotal, unsaved_changes: false, total: versionsTotal, versions: [], next: null });
     if (path === "/workbench/export/about") return json({ styles: [{ key: "ieee", title: "IEEE", default: true }, { key: "apa", title: "APA", default: false }] });
-    if (path === "/workbench/exports") return json({ exports: runsFor[who] });
+    if (path === "/workbench/exports") { onRuns?.(); return json({ exports: runsFor[who] }); }
     if (/^\/workbench\/exports\/[^/]+\/file$/.test(path)) return pdf(2, "past.pdf");
     if (path === "/workbench/export") return exportReply(u);
     return json({ error: "no fake" }, 404);
@@ -58,7 +60,7 @@ beforeEach(() => {
   versionsTotal = 7; failHolders = false;
   runsFor = { alice: [], bob: [] };
   exportReply = () => pdf(3);
-  created = [];
+  created = []; onRuns = null;
   (URL as any).createObjectURL = (b: Blob) => { created.push(b); return "blob:fake"; };
   (URL as any).revokeObjectURL = () => {};
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {}); // the browser's own download is not driven here
@@ -212,6 +214,83 @@ describe("4: two identities, and what never reaches the screen", () => {
     rerender(<DetailsTab path={PATH} subject="bob" getBody={() => "# nothing"} cov={cov(1)} go={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("dtl-gaps-n").textContent).toBe("1"));
     expect(document.body.textContent).not.toContain(MARK_A);
+  });
+});
+
+// who is signed in NOW, as DocEditor's ifSamePerson reads it: the write runs only while it is still alice (the tab was opened for alice)
+const realSame = async <T,>(f: () => Promise<T> | T) => (who === "alice" ? { ran: true as const, value: await f() } : { ran: false as const });
+const noSend = () => seen.filter((r) => r.url.startsWith("/workbench/export?"));
+
+describe("4b: the person changes in the MIDDLE of the chain (each check has its own case; removing one goes red)", () => {
+  // two ways a person changes: whoami names someone else (`who`), or the shell has noticed and bumped the state epoch (resetState)
+  it.each(["whoami", "epoch"])("P1 (%s): the person changes during the save of the box: no export request leaves", async (how) => {
+    exportReply = () => pdf(3);
+    const sv = async () => { if (how === "whoami") who = "bob"; else resetState(); return true; };
+    render(<ExportTab path={PATH} subject="alice" settle={sv} ifSamePerson={realSame} />);
+    fireEvent.click(await screen.findByTestId("exp-go"));
+    await waitFor(() => expect(screen.getByTestId("exp-err").textContent).toContain("Nothing was sent"));
+    expect(noSend()).toEqual([]);
+    expect(created).toHaveLength(0);
+  });
+  it.each(["whoami", "epoch"])("P2a (%s): the person changes while the export is in flight: A's file is not downloaded", async (how) => {
+    exportReply = () => { if (how === "whoami") who = "bob"; else resetState(); return pdf(3, `${MARK_A}.pdf`); };
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    fireEvent.click(await screen.findByTestId("exp-go"));
+    await waitFor(() => expect(noSend()).toHaveLength(1));
+    await settle(20);
+    expect(created).toHaveLength(0);
+    expect(screen.queryByTestId("exp-done")).toBeNull();
+    expect(document.body.textContent).not.toContain(MARK_A);
+  });
+  it.each(["whoami", "epoch"])("P2b (%s): the person changes while the export is in flight: A's refusal reasons are not shown", async (how) => {
+    exportReply = () => { if (how === "whoami") who = "bob"; else resetState(); return json({ error: `refused ${MARK_A}`, references: [{ number: 1, reason: MARK_A }] }, 422); };
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    fireEvent.click(await screen.findByTestId("exp-go"));
+    await waitFor(() => expect(noSend()).toHaveLength(1));
+    await settle(20);
+    expect(screen.queryByTestId("exp-refused")).toBeNull();
+    expect(document.body.textContent).not.toContain(MARK_A);
+  });
+  it("P2c: the same for a re-export and for a past file's download (no save step, one request)", async () => {
+    runsFor.alice = [run("22222222-2222-4222-8222-222222222222", { version: 2, filename: `${MARK_A}.pdf` })];
+    exportReply = () => { who = "bob"; return pdf(2, `${MARK_A}.pdf`); };
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    fireEvent.click(await screen.findByTestId("exp-run-again"));
+    await waitFor(() => expect(noSend()).toHaveLength(1));
+    await settle(20);
+    expect(created).toHaveLength(0);
+  });
+  it("the first check: a person who has already changed at the click sends nothing at all", async () => {
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    const go = await screen.findByTestId("exp-go");
+    resetState();
+    fireEvent.click(go);
+    await waitFor(() => expect(screen.getByTestId("exp-err").textContent).toContain("Nothing was sent"));
+    expect(noSend()).toEqual([]);
+  });
+  it("the first check, for a step with no save before it: a re-export clicked after the person changed sends nothing", async () => {
+    runsFor.alice = [run("22222222-2222-4222-8222-222222222222", { version: 2 })];
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    const again = await screen.findByTestId("exp-run-again");
+    resetState();
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByTestId("exp-err").textContent).toContain("Nothing was sent"));
+    expect(noSend()).toEqual([]);
+  });
+  it("the list of past exports read for the previous person (the epoch moved while it was out) is not shown", async () => {
+    runsFor.alice = [run("22222222-2222-4222-8222-222222222222", { version: 2, filename: `${MARK_A}.pdf` })];
+    onRuns = () => resetState();
+    render(<ExportTab path={PATH} subject="alice" settle={async () => true} ifSamePerson={realSame} />);
+    await settle(20);
+    expect(screen.queryByTestId("exp-runs")).toBeNull();
+    expect(document.body.textContent).not.toContain("from v2");
+  });
+  it("Details: what was read for the previous person (the epoch moved while the read was out) is dropped, not shown", async () => {
+    render(<DetailsTab path={PATH} subject="alice" getBody={() => "# x"} cov={cov(4)} go={() => {}} />);
+    resetState();
+    await settle(20);
+    expect(screen.getByTestId("dtl-versions-n").textContent).toBe("not known");
+    expect(screen.getByTestId("dtl-sources-n").textContent).toBe("not known");
   });
 });
 

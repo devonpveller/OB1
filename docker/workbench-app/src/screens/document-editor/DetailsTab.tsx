@@ -8,6 +8,7 @@
 // the browser; the tab is keyed by the person and the document, so another person starts from nothing.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { folderOf, readFacts, sectionCount, wordCount, type Facts } from "./details-data";
+import { stateEpoch } from "../../lib/state";
 import type { CoverageState } from "./CoverageTab";
 import type { TabId } from "./InThisDoc";
 import "./details-export.css";
@@ -47,12 +48,13 @@ function DetailsBody({ path, getBody, cov, pending = null, go }: DetailsProps) {
   const [text, setText] = useState(() => getBody());
   const alive = useRef(true);
   const gen = useRef(0);
+  const epoch0 = useRef(stateEpoch()); // a change of person bumps it: what is read for the previous person is dropped, not shown
   const load = useCallback(async () => {
     const mine = ++gen.current;
     setText(getBody());
     try {
       const f = await readFacts(path);
-      if (alive.current && mine === gen.current) setFacts(f.sources || f.versions ? f : "failed");
+      if (alive.current && mine === gen.current && epoch0.current === stateEpoch()) setFacts(f.sources || f.versions ? f : "failed");
     } catch {
       if (alive.current && mine === gen.current) setFacts("failed");
     }
