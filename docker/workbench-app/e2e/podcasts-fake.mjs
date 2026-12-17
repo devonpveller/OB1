@@ -385,7 +385,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       return { status: 200, body: { pins: mineAll.slice(off, off + Math.min(Math.max(parseInt(q.get("limit") ?? "200", 10) || 200, 1), 500)).map(pinView), total: mineAll.length } };
     }
     if (method === "GET" && path === "/workbench/contract/teams") {
-      return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: [], formats: [] })) } };
+      return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: (x.presenters ?? []).map((n, i) => ({ position: i, presenter_id: "p" + i, name: n })), formats: [] })) } };
     }
     // the pickers' own reads: each scoped to the caller, as the real routes are
     if (method === "GET" && path === "/workbench/contract/research/runs") {

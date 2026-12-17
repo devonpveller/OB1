@@ -30,7 +30,7 @@ export type Progress = { stage: string | null; step: 1 | 2 | 3 | null; progress:
 export type RenderRequest = { id: string; teamId: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null; prog: Progress };
 // rwr-pod-pins-api: one of the caller's own pins (GET /podcast-pins), with its episode's title and length read now
 export type Pin = { id: string; episodeId: string; episodeTitle: string; episodeSeconds: number | null; position: number; note: string; createdAt: string };
-export type Team = { id: string; name: string };
+export type Team = { id: string; name: string; who: string };
 
 const STATES: RequestState[] = ["queued", "rendering", "done", "failed"];
 const str = (x: unknown) => (typeof x === "string" ? x : "");
@@ -93,7 +93,9 @@ export async function readRequests(): Promise<RenderRequest[]> {
 }
 export async function readTeams(): Promise<Team[]> {
   const { data } = await api("GET", "/workbench/contract/teams");
-  return listOf(data, "teams").map((t: any) => ({ id: str(t?.id), name: str(t?.name) })).filter((t) => t.id);
+  // who = the speakers' names in speaking order (the team's own presenters), for the About dialog's Presenters cards
+  const who = (t: any) => (Array.isArray(t?.presenters) ? [...t.presenters].sort((a: any, b: any) => (a?.position ?? 0) - (b?.position ?? 0)).map((p: any) => str(p?.name)).filter(Boolean).join(", ") : "");
+  return listOf(data, "teams").map((t: any) => ({ id: str(t?.id), name: str(t?.name), who: who(t) })).filter((t) => t.id);
 }
 
 // ---- the pins (rwr-pod-pins-api): the caller's own, newest first; each carries its episode's title and length, so no second call is needed

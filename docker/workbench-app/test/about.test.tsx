@@ -93,15 +93,16 @@ describe("it opens filled for the thing it was opened from", () => {
     const { container } = await open();
     expect(screen.getByRole("dialog").getAttribute("aria-modal")).toBe("true");
     expect(screen.getByRole("heading", { name: "Discuss it as a podcast" })).toBeTruthy();
-    expect(screen.getByTestId("about-name").textContent).toBe("Plan the CPU upgrade");
-    expect(screen.getByText("About: idea")).toBeTruthy();
+    expect(screen.getByTestId("about-name").textContent).toBe("Plan the CPU upgrade (this idea, as worded now)");
+    expect(screen.getByTestId("about-kind").textContent).toBe("About: this idea");
     expect(screen.getByTestId("scope-this")).toHaveProperty("checked", true);
     expect(previews()[0].body).toEqual({ from: { kind: "idea", id: ids.ideaA }, options: { scope: "this" } });
     expect(screen.getByTestId("goes-count").textContent).toMatch(/^1 item · untick anything to leave it out$/);
     expect(screen.getByTestId("group-head").textContent).toContain("always goes in");
     expect(container.querySelector("select, datalist")).toBeNull();
     expect(document.querySelector("select, datalist")).toBeNull();
-    expect(screen.getByText("It appears under Podcasts > In progress.")).toBeTruthy();
+    expect(screen.getByTestId("about-after").textContent).toBe("It appears under Podcasts › In progress.");
+    expect(screen.getByRole("link", { name: "Podcasts › In progress" }).getAttribute("href")).toBe("/podcasts");
     expect(screen.getByTestId("about-private").textContent).toBe("Made on the local voice server. It stays private to you until you share it.");
   });
   it("an idea offers This idea and Chosen claims and sources, and nothing deferred", async () => {
@@ -140,7 +141,7 @@ describe("it opens filled for the thing it was opened from", () => {
   });
   it("with no name given it uses the one the server's preview gives the thing (an address names a thing and no more)", async () => {
     await open({ label: "" });
-    expect(screen.getByTestId("about-name").textContent).toBe(`${MARK_A} idea`);
+    expect(screen.getByTestId("about-name").textContent).toBe(`${MARK_A} idea (this idea, as worded now)`);
     make();
     await waitFor(() => expect(makes()).toHaveLength(1));
     expect(makes()[0].body.title).toBe(`${MARK_A} idea`);
@@ -329,7 +330,7 @@ describe("Make podcast", () => {
     expect(makes()).toHaveLength(1);
     expect(makes()[0].body).toEqual({ team_id: ids.teamA, title: "Plan the CPU upgrade", from: { kind: "idea", id: ids.ideaA }, options: { scope: "this", focus: "Is the BIOS update needed?", length_minutes: 15 } });
     expect(onMade).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("toasts").textContent).toContain("Podcast requested. It appears under Podcasts > In progress.");
+    expect(screen.getByTestId("toasts").textContent).toContain("Podcast requested. It appears under Podcasts › In progress.");
     expect(screen.getByTestId("toasts").textContent).not.toContain("Plan the CPU");
     expect(fake.t.requests.size).toBe(1);
   });
@@ -627,5 +628,119 @@ describe("keys and focus", () => {
     r.unmount();
     expect(document.activeElement).toBe(b);
     b.remove();
+  });
+});
+
+describe("round 2: the 200 limit binds only a choice", () => {
+  it("after 200 ticks, leaving Chosen for 'Only the run' makes the unticked boxes tickable again (the tester's T1)", async () => {
+    for (let i = 0; i < 205; i++) fake.seed.claim(ids.runA, fake.people.alice.sub, { text: `Bulk ${String(i).padStart(3, "0")}` });
+    await open({ kind: "run", id: ids.runA, label: "q" });
+    fireEvent.click(screen.getByTestId("scope-chosen"));
+    await waitFor(() => expect(lastPreview().body.options.chosen).toHaveLength(199));
+    await settled();
+    fireEvent.click((within(screen.getByTestId("group-source")).getAllByRole("checkbox") as HTMLInputElement[])[0]);
+    await waitFor(() => expect(lastPreview().body.options.chosen).toHaveLength(200));
+    await settled();
+    fireEvent.click(screen.getByTestId("scope-this"));
+    await waitFor(() => expect(lastPreview().body.options.scope).toBe("this"));
+    await settled();
+    const boxes = within(screen.getByTestId("group-claim")).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.some((b) => !b.checked && !b.disabled)).toBe(true);
+    expect(screen.queryByTestId("goes-max")).toBeNull();
+  });
+});
+
+describe("round 2: the canvas's own pieces", () => {
+  it("Presenters are bordered cards under one meta line, with the speakers' names; the chosen one is marked", async () => {
+    for (const k of [...fake.t.teams.keys()]) fake.t.teams.delete(k);
+    ids.duo = fake.seed.team(fake.people.alice.sub, { name: "Two hosts", presenters: ["Mara", "Dev"] });
+    ids.solo = fake.seed.team(fake.people.alice.sub, { name: "One narrator", presenters: ["Mara"] });
+    await open();
+    expect(screen.getByTestId("about-teams").querySelector(".meta")!.textContent).toBe("Presenters (your teams, set up in Settings under Cast and voices)");
+    expect(screen.getAllByTestId("about-team-who").map((e) => e.textContent)).toEqual(["Mara", "Mara, Dev"]);
+    const cards = [...document.querySelectorAll(".about-card")];
+    expect(cards).toHaveLength(2);
+    expect(cards.filter((c) => c.classList.contains("on"))).toHaveLength(1);
+    fireEvent.click(within(cards[1] as HTMLElement).getByRole("radio"));
+    expect(cards[1].classList.contains("on")).toBe(true);
+    make();
+    await waitFor(() => expect(makes()).toHaveLength(1));
+    expect(makes()[0].body.team_id).toBe(ids.duo);
+  });
+  it("the footer is a link to Podcasts > In progress and closes the dialog", async () => {
+    await open();
+    const a = screen.getByRole("link", { name: "Podcasts › In progress" });
+    expect(a.getAttribute("href")).toBe("/podcasts");
+    fireEvent.click(a);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it("the tick boxes are the canvas's tick (class tkb) and still real checkboxes with a name", async () => {
+    await open();
+    const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.length).toBe(5);
+    for (const b of boxes) { expect(b.classList.contains("tkb")).toBe(true); expect(b.closest("label")!.textContent!.length).toBeGreaterThan(5); }
+  });
+  it("the grey box says what exactly is about: the scope's phrase, then the thing in words", async () => {
+    await open({ kind: "document", id: "documents/k-a/Plan.md", label: "Plan the upgrade", highlight: "The board draws 380 W under load.", section: "Power" });
+    expect(screen.getByTestId("about-kind").textContent).toBe("About: the highlight");
+    expect(screen.getByTestId("about-name").textContent).toBe("the highlighted words: \u201cThe board draws 380 W under load.\u201d");
+    fireEvent.click(screen.getByTestId("scope-section"));
+    expect(screen.getByTestId("about-kind").textContent).toBe("About: this section");
+    expect(screen.getByTestId("about-name").textContent).toBe("the section \u201cPower\u201d in Plan the upgrade");
+    fireEvent.click(screen.getByTestId("scope-whole"));
+    expect(screen.getByTestId("about-name").textContent).toBe("Plan the upgrade (the whole document)");
+  });
+});
+
+describe("round 2: a request that failed on the way may have been made", () => {
+  const fail5 = (create: boolean) => { override = (m, u, b) => {
+    if (m === "POST" && u.endsWith("/podcasts/requests")) { if (create) fake.handle(m, u, b, who); return new Response("{}", { status: 502 }); }
+    return null;
+  }; };
+  it("the card does not say nothing was sent; it says to look in Podcasts > In progress", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    expect(card.textContent).not.toMatch(/Nothing was sent/);
+    expect(card.textContent).toContain("may or may not have reached the server");
+    expect(card.textContent).toContain("Podcasts › In progress");
+  });
+  it("Retry after a 502 that DID create the request asks nothing again: it is taken as made", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    expect(fake.t.requests.size).toBe(1);
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(makes()).toHaveLength(1);
+    expect(fake.t.requests.size).toBe(1);
+    expect(onMade).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("toasts").textContent).toContain("already requested");
+  });
+  it("Retry after a 502 that did NOT create it asks again, once", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    override = null;
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(makes()).toHaveLength(2);
+    expect(fake.t.requests.size).toBe(1);
+  });
+  it("Retry that cannot read the list asks nothing and says so", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    override = (m, u) => (m === "GET" && u.includes("/podcasts/requests") ? new Response("{}", { status: 500 }) : null);
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    expect((await screen.findByTestId("about-unchecked")).textContent).toBe("We could not check Podcasts › In progress, so nothing was asked again. Look there first, then try again.");
+    expect(makes()).toHaveLength(1);
+  });
+  it("a request that is only a 4xx is told as a sentence and is not retried through the list", async () => {
+    await open();
+    override = (m, u) => (m === "POST" && u.endsWith("/podcasts/requests") ? new Response("{}", { status: 400 }) : null);
+    make();
+    await screen.findByTestId("about-fail");
+    expect(sent.filter((s) => s.method === "GET" && s.url.includes("/podcasts/requests"))).toHaveLength(0);
   });
 });

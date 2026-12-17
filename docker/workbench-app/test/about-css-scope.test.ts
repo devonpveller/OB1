@@ -37,6 +37,14 @@ describe("about.css is scoped to the About dialog", () => {
     expect(css).toMatch(/\.about \.about-name \{[^}]*overflow-wrap: anywhere/);
     for (const sel of [".about .about-main", ".about .about-tick", ".about .about-item", ".about .about-group"]) expect(css, sel).toMatch(new RegExp(sel.replace(/\./g, "\\.") + " \\{[^}]*min-width: 0"));
   });
+  it("the dialog has its own group-label style and its own tick box, so no host screen's .lab decides how it looks", () => {
+    expect(css).toMatch(/\.about \.lab \{[^}]*font-family: var\(--font-mono\)[^}]*text-transform: uppercase/);
+    expect(css).toMatch(/\.about input\.tkb \{[^}]*width: 20px; height: 20px/);
+    expect(css).toMatch(/\.about input\.tkb:checked \{ background: var\(--accent\)/);
+    expect(css).toMatch(/\.about \.about-card\.on \{/);
+    expect(css).toContain('.about input.tkb:checked::after { content: "'+String.fromCharCode(0x2713)+'";'); // a tick mark, not an escape that reads as digits
+    expect(css).not.toMatch(/\.about fieldset \{[^}]*border: 1px/);
+  });
   describe("mutants: each of these added to the stylesheet is caught", () => {
     const base = ".about .ok { color: red; }\n";
     const mutants: Record<string, string> = {

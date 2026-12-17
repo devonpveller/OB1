@@ -52,7 +52,7 @@ describe("Ideas: Discuss it as a podcast", () => {
     btn.focus();
     fireEvent.click(btn);
     await screen.findByTestId("goes-count");
-    expect(screen.getByTestId("about-name").textContent).toBe("Plan the CPU upgrade");
+    expect(screen.getByTestId("about-name").textContent).toContain("Plan the CPU upgrade");
     expect(previews()[0].body).toEqual({ from: { kind: "idea", id }, options: { scope: "this" } });
     fireEvent.click(screen.getByTestId("tick-claim"));
     await waitFor(() => expect(previews()).toHaveLength(2));
@@ -61,7 +61,7 @@ describe("Ideas: Discuss it as a podcast", () => {
     await waitFor(() => expect(makes()).toHaveLength(1));
     expect(makes()[0].body.options.chosen).toEqual([{ type: "claim", id: cid }]);
     await waitFor(() => expect(screen.queryByTestId("about-dialog")).toBeNull());
-    expect(screen.getByTestId("toasts").textContent).toContain("It appears under Podcasts > In progress.");
+    expect(screen.getByTestId("toasts").textContent).toContain("It appears under Podcasts › In progress.");
     expect(document.activeElement).toBe(btn);
   });
 });
@@ -188,7 +188,7 @@ describe("the address /podcasts?about=<kind>:<id>", () => {
     window.history.pushState({}, "", aboutHref("idea", id));
     render(<App />);
     await screen.findByTestId("goes-count");
-    expect(screen.getByTestId("about-name").textContent).toBe("ALPHA the idea");
+    expect(screen.getByTestId("about-name").textContent).toContain("ALPHA the idea");
     await waitFor(() => expect(screen.getByTestId("about-make")).toHaveProperty("disabled", false));
     await waitFor(() => expect(screen.getByTestId("being-made").textContent).toContain("In progress (0)")); // the list was read before the request is made
     fireEvent.click(screen.getByTestId("about-make"));

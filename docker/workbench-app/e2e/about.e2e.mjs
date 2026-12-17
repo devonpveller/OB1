@@ -88,7 +88,7 @@ await scheme("light"); await setMode("alice");
 await goAbout(`idea:${ids.ideaA}`);
 ok(await ev(`document.title`) === "Podcasts - Research workbench", "the page title names nothing private while the dialog is open");
 ok((await ev(`${T("about-dialog")}.getAttribute('aria-modal')`)) === "true" && (await ev(`${T("about-dialog")}.querySelector('h2').textContent`)) === "Discuss it as a podcast", "a modal dialog headed 'Discuss it as a podcast'");
-ok((await ev(`${T("about-name")}.textContent`)) === "ALPHA idea" && /About: idea/.test(await ev(`document.querySelector('.about-kind').textContent`)), "it is filled for the idea it was opened from");
+ok((await ev(`${T("about-name")}.textContent`)) .startsWith("ALPHA idea") && /About: this idea/.test(await ev(`document.querySelector('.about-kind').textContent`)), "it is filled for the idea it was opened from");
 ok(JSON.stringify(await read("[data-testid=about-scopes] label")) === JSON.stringify(["This idea", "Chosen claims and sources"]), "an idea offers This idea and Chosen claims and sources, nothing deferred");
 const listed = await read("[data-testid=goes-item] .about-label");
 ok(listed.length === 5 && listed[0] === "ALPHA idea" && listed.includes("ALPHA claim two: stock coolers throttle") && listed.includes("ALPHA vendor CPU support list"), `it lists the idea, her three claims and her source: ${JSON.stringify(listed)}`);
@@ -109,6 +109,13 @@ const shoot = async (name) => {
   await scheme("light");
 };
 await shoot("idea");
+// the canvas's pieces, as computed in the browser: the group label's own style, the 20 px teal tick, the Presenters card with the speakers, the footer link
+const px = JSON.parse(await ev(`(()=>{const l=document.querySelector('.about .lab'),k=document.querySelector('[data-testid=tick-claim]'),c=document.querySelector('.about-card'),a=document.querySelector('[data-testid=about-after] a');
+  return JSON.stringify({labFont:getComputedStyle(l).fontFamily,labCase:getComputedStyle(l).textTransform,labSize:getComputedStyle(l).fontSize,tick:[k.getBoundingClientRect().width,k.getBoundingClientRect().height],tickBorder:getComputedStyle(k).borderTopColor,cardBorder:getComputedStyle(c).borderTopWidth,who:document.querySelector('[data-testid=about-team-who]')?.textContent,href:a?.getAttribute('href'),link:a?.textContent,scopeBorder:getComputedStyle(document.querySelector('[data-testid=about-scopes]')).borderTopWidth,lenBorder:getComputedStyle(document.querySelector('[data-testid=about-length]')).borderTopWidth})})()`));
+ok(/mono|Mono|monospace/.test(px.labFont) && px.labCase === "uppercase" && px.labSize === "11px", `the group labels are the canvas's mono 11 px uppercase: ${px.labFont.slice(0, 40)} ${px.labCase} ${px.labSize}`);
+ok(px.tick[0] === 20 && px.tick[1] === 20 && px.tickBorder !== "rgba(0, 0, 0, 0)", `the tick box is the canvas's 20 px teal-edged box: ${JSON.stringify(px.tick)} ${px.tickBorder}`);
+ok(px.cardBorder === "1px" && px.who === "Mara, Dev", `Presenters are bordered cards with the speakers' names: ${px.who}`);
+ok(px.href === "/podcasts" && px.link === "Podcasts › In progress" && px.scopeBorder === "0px" && px.lenBorder === "0px", `the footer is a link "${px.link}" and Scope and Length have no border box`);
 await axe("the dialog (light)");
 await scheme("dark"); await sleep(300); await axe("the dialog (dark)"); await scheme("light");
 
@@ -130,7 +137,7 @@ const made = st.requests.at(-1);
 ok(st.requests.length === nReq + 1 && made.state === "queued" && made.requester_sub === "u-alice" && JSON.stringify(made.from) === JSON.stringify({ kind: "idea", id: ids.ideaA }), "one queued request of the idea, by alice");
 ok(JSON.stringify(made.options) === JSON.stringify({ scope: "chosen", chosen: [{ type: "claim", id: ids.c1 }, { type: "claim", id: ids.c3 }], focus: "ALPHA is the BIOS update needed?", length_minutes: 15 }), `the request body options are exactly the choices: ${JSON.stringify(made.options)}`);
 ok(JSON.stringify(made.input.items.map((i) => i.id)) === JSON.stringify([ids.ideaA, ids.c1, ids.c3]) && !/stock coolers|vendor CPU|BRAVO|HIDDEN/.test(made.input.text), "what it holds is the idea and the two ticked claims; the unticked claim and the source are in neither the items nor the text");
-ok(/Podcast requested\. It appears under Podcasts > In progress\./.test(await ev(`document.querySelector('[data-testid=toasts]').textContent`)) && !/ALPHA idea/.test(await ev(`document.querySelector('[data-testid=toasts]').textContent`)), "the toast says where it appears and names nothing private");
+ok(/Podcast requested\. It appears under Podcasts › In progress\./.test(await ev(`document.querySelector('[data-testid=toasts]').textContent`)) && !/ALPHA idea/.test(await ev(`document.querySelector('[data-testid=toasts]').textContent`)), "the toast says where it appears and names nothing private");
 await waitFor(`[...document.querySelectorAll('[data-testid=making-row] .pc-title')].some((e)=>e.textContent==="ALPHA idea")`, 10000);
 ok((await read("[data-testid=making-row] .pc-title")).includes("ALPHA idea"), "it is listed under Podcasts > In progress");
 

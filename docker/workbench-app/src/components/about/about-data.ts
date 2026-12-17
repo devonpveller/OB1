@@ -161,6 +161,7 @@ export const PREVIEW_SENTENCE = {
   0: "",
 } as const;
 export const UNCONFIRMED = "We could not confirm who is signed in, so nothing was sent.";
+export const UNCHECKED = "We could not check Podcasts › In progress, so nothing was asked again. Look there first, then try again.";
 
 // ---- lengths
 export type Len = { kind: "preset"; minutes: number } | { kind: "custom"; text: string };
@@ -176,7 +177,31 @@ export function minutesOf(len: Len, lim: Limits): number | null {
 // ---- the focus line: one line, plain text
 // the server's own refusal set (logic/pod_about.ts CONTROL): control, format and separator characters. Taken out as typed, so a pasted line is never refused for them.
 const CONTROL = /[\x00-\x1F\x7F-\x9F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/gu;
-export const oneLine = (s: string, max: number) => s.replace(/[\r\n\t]+/g, " ").replace(CONTROL, "").slice(0, max);
+/** One line of plain text, cut to at most `max` UTF-16 units (the server counts them so) but never through an emoji or any surrogate pair: the cut falls between code points. */
+export function oneLine(s: string, max: number): string {
+  let out = "";
+  for (const ch of s.replace(/[\r\n\t]+/g, " ").replace(CONTROL, "")) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
+}
+
+// ---- the grey box at the top (canvas v95): "About: <what exactly>", the thing in words
+const cutText = (s: string, n: number) => { const a = Array.from(s.replace(/\s+/g, " ").trim()); return a.length > n ? a.slice(0, n - 1).join("") + "…" : a.join(""); };
+export function aboutOf(kind: AboutKind, scope: string, name: string, passage: string | null): { kind: string; thing: string } {
+  const n = name || "(untitled)";
+  if (scope === "chosen") return { kind: "chosen claims and sources", thing: `the claims and sources you tick below, from ${n}` };
+  if (kind === "document") {
+    if (scope === "highlight") return { kind: "the highlight", thing: `the highlighted words: “${cutText(passage ?? "", 160)}”` };
+    if (scope === "section") return { kind: "this section", thing: `the section “${cutText(passage ?? "", 120)}” in ${n}` };
+    return { kind: "the whole document", thing: `${n} (the whole document)` };
+  }
+  if (kind === "idea") return { kind: "this idea", thing: `${n} (this idea, as worded now)` };
+  if (kind === "topic") return { kind: "the whole topic", thing: n };
+  const w = KIND_WORDS[kind];
+  return scope === "this" ? { kind: `the ${w} only`, thing: n } : { kind: `the whole ${w}`, thing: `${n} (and everything in it)` };
+}
 
 // ---- a document's section: the heading above a place in its text (the server finds a section by its heading, logic/pod_about.ts findSection)
 export function sectionAt(body: string, offset: number): string | null {

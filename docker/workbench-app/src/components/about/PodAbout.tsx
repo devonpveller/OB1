@@ -15,11 +15,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
 import { stateEpoch, subscribeState } from "../../lib/state";
-import { readTeams, whoIsSignedIn, type Team } from "../../screens/podcasts/podcasts-data";
+import { readRequests, readTeams, whoIsSignedIn, type Team } from "../../screens/podcasts/podcasts-data";
 import { FailureCard, words } from "../failure";
 import {
-  AboutError, canChoose, chosenFrom, firstScope, includedKeys, isTickable, keyOf, KIND_WORDS, makeBody, makePodcast, meaningOf, minutesOf, needsPassage, oneLine, PREVIEW_SENTENCE,
-  readPreview, SCOPES, SENTENCE, UNCONFIRMED, type AboutKind, type Asked, type Chosen, type Len, type Preview, type PreviewItem,
+  aboutOf, AboutError, canChoose, chosenFrom, firstScope, includedKeys, isTickable, keyOf, KIND_WORDS, makeBody, makePodcast, meaningOf, minutesOf, needsPassage, oneLine, PREVIEW_SENTENCE,
+  readPreview, SCOPES, SENTENCE, UNCHECKED, UNCONFIRMED, type AboutKind, type Asked, type Chosen, type Len, type Preview, type PreviewItem,
 } from "./about-data";
 import "./about.css";
 
@@ -81,9 +81,9 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   const [ticks, setTicks] = useState<Chosen[]>([]);
   const [focus, setFocus] = useState("");
   const [len, setLen] = useState<Len>({ kind: "preset", minutes: 10 });
-  const [team, setTeam] = useState("");
+  const [picked, setTeam] = useState(""); // the team the person chose; until they choose, the first of theirs (derived at render, never set by an effect, so the button is ready the moment the list shows)
   const [busy, setBusy] = useState(false);
-  const [fail, setFail] = useState<null | { status: 0 | 400 | 404 | 409 } | { unconfirmed: true }>(null);
+  const [fail, setFail] = useState<null | { status: 0 | 400 | 404 | 409 } | { unconfirmed: true } | { unchecked: true }>(null);
 
   const passage = scope === "highlight" ? usableHighlight : scope === "section" ? usableSection : null;
   const asked: Asked = useMemo(() => ({ scope, passage: needsPassage(scope) ? passage : null, chosen: scope === "chosen" ? ticks : [] }), [scope, passage, ticks]);
@@ -98,7 +98,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   // the thing's name: the opener's, else the one the server's preview gave the thing (an address names a thing and no more)
   const label = given || pv?.items.find((i) => !isTickable(i))?.label || "";
 
-  useEffect(() => { if (teams.state === "ok") setTeam((cur) => (teams.data.some((t) => t.id === cur) ? cur : teams.data[0]?.id ?? "")); }, [teams]);
+  const team = teams.state === "ok" ? (teams.data.some((x) => x.id === picked) ? picked : teams.data[0]?.id ?? "") : "";
 
   // a different person on the page: this dialog, its draft and any answer in flight are theirs no longer
   const closeRef = useRef(onClose);
@@ -117,7 +117,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
     moved();
     // from "everything" to a choice: start from what is in now, so unticking one leaves the rest
     const start = s === "chosen" && scope === "all" && pv && pv.asked.scope === "all" ? chosenFrom(pv.items, includedKeys(pv)) : [];
-    setTicks(start);
+    if (s === "chosen") setTicks(start); // entering a choice starts it; leaving one leaves the ticks alone (nothing reads them outside Chosen, and the limit below binds Chosen only)
     setScope(s);
   };
   const tickedNow = (): Chosen[] => (scope === "chosen" ? ticks : pv && pv.asked.scope === scope ? chosenFrom(pv.items, includedKeys(pv)) : []);
@@ -135,11 +135,13 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   };
 
   // ---- the request
+  const attempt = useRef<{ at: number; team: string; title: string } | null>(null); // the last request we sent: what a Retry looks for before it asks again
   const ready = !!pv && !pending && !!team && minutes !== null && !busy && teams.state === "ok";
   async function make() {
     if (!ready || !pv) return;
     const epoch = stateEpoch();
     const body = makeBody(pv, team, label, focus, minutes);
+    attempt.current = { at: Date.now(), team: body.team_id, title: body.title };
     setBusy(true); setFail(null);
     const who = await whoIsSignedIn(subject);
     if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said
@@ -149,7 +151,28 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
     if (!live.current || epoch !== stateEpoch()) return;
     setBusy(false);
     if (!out.ok) { setFail({ status: out.status }); return; }
-    toast({ message: "Podcast requested. It appears under Podcasts > In progress." });
+    toast({ message: "Podcast requested. It appears under Podcasts › In progress." });
+    onMade?.();
+    onClose();
+  }
+
+  // A failed request that is not a 4xx (a 5xx, a network failure) may have been made by the server. Retry first reads the person's own list: a request of the
+  // same team and title made since this attempt began is taken as made (nothing is asked twice); a list that cannot be read asks nothing and says so.
+  async function retryMake() {
+    const a = attempt.current;
+    const epoch = stateEpoch();
+    if (!a) { await make(); return; }
+    let made = false;
+    try {
+      const rs = await readRequests();
+      made = rs.some((r) => r.teamId === a.team && r.title === a.title && r.state !== "failed" && Date.parse(r.createdAt) >= a.at - 120000);
+    } catch {
+      if (live.current && epoch === stateEpoch()) setFail({ unchecked: true });
+      return;
+    }
+    if (!live.current || epoch !== stateEpoch()) return;
+    if (!made) { await make(); return; }
+    toast({ message: "It looks like the podcast was already requested. It appears under Podcasts › In progress." });
     onMade?.();
     onClose();
   }
@@ -175,6 +198,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   }, [pv]);
   const total = pv ? Object.values(pv.counts).reduce((a, b) => a + b, 0) : 0;
   const def = scopes.find((s) => s.key === scope) ?? scopes[0];
+  const about = aboutOf(kind, scope, label, passage);
   const scopeOk = (s: string) => !needsPassage(s) || (s === "highlight" ? !!usableHighlight : !!usableSection);
   const tickable = canChoose(kind);
   const sectionNote = (s: string) => (s === "highlight" && !usableHighlight ? (highlight && highlight.length > passageMax ? `A highlight can be at most ${nf(passageMax)} characters.` : "Highlight some text first.") : s === "section" && !usableSection ? "No section heading is above where you are." : "");
@@ -189,8 +213,8 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
           </div>
 
           <div className="about-thing" data-testid="about-thing">
-            <span className="about-kind">About: {KIND_WORDS[kind]}</span>
-            <strong className="about-name" data-testid="about-name">{label || "(untitled)"}</strong>
+            <span className="about-kind" data-testid="about-kind">About: {about.kind}</span>
+            <strong className="about-name" data-testid="about-name">{about.thing}</strong>
             <span className="meta" data-testid="about-scope-note">{def.note}</span>
           </div>
 
@@ -222,8 +246,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
                     <ul className="plain">
                       {groups.head.map((i) => (
                         <li key={keyOf(i)} className="about-item" data-testid="goes-item" data-type={i.type}>
-                          <span className="about-main"><span className="about-label">{i.label || "(untitled)"}</span><span className="meta">always goes in</span></span>
-                          <Marker m={i.marker} />
+                          <span className="about-main"><span className="about-label">{i.label || "(untitled)"}</span><span className="meta">always goes in · <Marker m={i.marker} /></span></span>
                         </li>
                       ))}
                     </ul>
@@ -235,7 +258,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
                   const on = list.filter(isOn).length;
                   const all = pv.candidates[t] ?? list.length;
                   const cap = t === "claim" ? pv.limit : pv.sourcesLimit;
-                  const atMax = ticks.length >= lim.chosenMax;
+                  const atMax = scope === "chosen" && ticks.length >= lim.chosenMax; // the limit binds a choice, not the other scopes
                   return (
                     <div className="about-group" key={t} data-testid={"group-" + t}>
                       <span className="lab" data-testid={"group-" + t + "-count"}>{t === "claim" ? "Claims" : "Sources"} · {nf(on)} of {nf(all)}</span>
@@ -245,10 +268,9 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
                           return (
                             <li key={keyOf(i)} className="about-item" data-testid="goes-item" data-type={i.type} data-on={checked ? "yes" : "no"}>
                               <label className="about-tick">
-                                <input type="checkbox" checked={checked} disabled={!tickable || busy || (!checked && atMax)} data-testid={"tick-" + t} onChange={() => toggle(i)} />
-                                <span className="about-main"><span className="about-label">{i.label || "(untitled)"}</span></span>
+                                <input type="checkbox" className="tkb" checked={checked} disabled={!tickable || busy || (!checked && atMax)} data-testid={"tick-" + t} onChange={() => toggle(i)} />
+                                <span className="about-main"><span className="about-label">{i.label || "(untitled)"}</span><span className="meta"><Marker m={i.marker} /></span></span>
                               </label>
-                              <Marker m={i.marker} />
                             </li>
                           );
                         })}
@@ -273,20 +295,22 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
           </div>
 
           <div className="about-team" data-testid="about-teams" role="radiogroup" aria-labelledby={heading + "-team"}>
-            <span className="pc-label" id={heading + "-team"}>Presenters</span>
-            <span className="meta">Your teams, set up in Settings under Cast and voices.</span>
+            <span className="meta" id={heading + "-team"}>Presenters (your teams, set up in Settings under Cast and voices)</span>
             {teams.state === "loading" && <p className="meta" role="status">Loading your teams...</p>}
             {teams.state === "failed" && <p className="meta" data-testid="about-teams-failed">Could not load your teams.</p>}
             {teams.state === "ok" && teams.data.length === 0 && (
               <p className="empty" data-testid="about-no-team">You have no team yet. <Link to="/cast">Set one up in Cast and voices</Link>, then come back.</p>
             )}
             {teams.state === "ok" && teams.data.map((t: Team) => (
-              <label key={t.id} className="opt"><input type="radio" name="about-team" checked={team === t.id} disabled={busy} data-testid="about-team" onChange={() => { moved(); setTeam(t.id); }} />{t.name}</label>
+              <label key={t.id} className={"about-card" + (team === t.id ? " on" : "")}>
+                <input type="radio" name="about-team" checked={team === t.id} disabled={busy} data-testid="about-team" onChange={() => { moved(); setTeam(t.id); }} />
+                <span className="about-main"><b>{t.name}</b>{t.who && <span className="meta" data-testid="about-team-who">{t.who}</span>}</span>
+              </label>
             ))}
           </div>
 
           <fieldset className="about-len" data-testid="about-length">
-            <legend>Length</legend>
+            <legend className="meta">Length</legend>
             {lim.lengthPresets.map((m) => (
               <label key={m} className="opt"><input type="radio" name="about-len" checked={len.kind === "preset" && len.minutes === m} disabled={busy} data-testid={"len-" + m}
                 onChange={() => { moved(); setLen({ kind: "preset", minutes: m }); }} />{m} min</label>
@@ -305,16 +329,17 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
           <span className="meta" data-testid="about-private">Made on the local voice server. It stays private to you until you share it.</span>
 
           {fail && "unconfirmed" in fail && <p className="note-err" role="alert" data-testid="about-unconfirmed">{UNCONFIRMED}</p>}
+          {fail && "unchecked" in fail && <p className="note-err" role="alert" data-testid="about-unchecked">{UNCHECKED}</p>}
           {fail && "status" in fail && fail.status !== 0 && <p className="note-err" role="alert" data-testid="about-fail">{SENTENCE[fail.status]}</p>}
           {fail && "status" in fail && fail.status === 0 && (
             <FailureCard testid="about-failure" what={words("The episode could not be asked for.")} fixable={false}
-              next={words("Nothing was sent. Retry asks again with the same choices.")} onRetry={async () => { await make(); }} />
+              next={words("The request may or may not have reached the server. Retry first looks in Podcasts › In progress, and asks again only if the episode is not there.")} onRetry={async () => { await retryMake(); }} />
           )}
 
           <div className="about-foot">
             <button type="button" className="btn pri" data-testid="about-make" disabled={!ready} onClick={() => void make()}>{busy ? "Asking..." : "Make podcast"}</button>
             <button type="button" className="btn" data-testid="about-cancel" disabled={busy} onClick={onClose}>Cancel</button>
-            <span className="meta about-after" data-testid="about-after">It appears under Podcasts &gt; In progress.</span>
+            <span className="meta about-after" data-testid="about-after">It appears under <Link to="/podcasts" onClick={() => { if (!busy) onClose(); }}>Podcasts › In progress</Link>.</span>
           </div>
         </section>
       </div>
@@ -323,7 +348,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
 }
 
 function Marker({ m }: { m: string }) {
-  return <span className="pill about-mark" data-testid="goes-marker" data-marker={m}>{MARKER_WORDS[m] ?? "private"}</span>;
+  return <span className="about-mark" data-testid="goes-marker" data-marker={m}>{MARKER_WORDS[m] ?? "private"}</span>;
 }
 
 function PreviewFailed({ status, onRetry }: { status: 0 | 400 | 404 | 409; onRetry: () => void }) {

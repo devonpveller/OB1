@@ -102,6 +102,15 @@ describe("length, focus and section", () => {
     expect(oneLine("a".repeat(400), 300)).toHaveLength(300);
     expect(oneLine("kept \u200D joiner", 300)).toContain("\u200D"); // a ZWJ is kept, as the server keeps it
   });
+  it("the focus is cut at a code point: never through an emoji or a surrogate pair, never past the limit", () => {
+    const smile = String.fromCodePoint(0x1f600);
+    const a = oneLine("a".repeat(299) + smile, 300);
+    expect(a).toBe("a".repeat(299));
+    expect(a.length).toBe(299);
+    expect(oneLine("a".repeat(298) + smile, 300)).toBe("a".repeat(298) + smile);
+    expect(oneLine(smile.repeat(200), 300)).toBe(smile.repeat(150));
+    for (const s of [a, oneLine("b".repeat(10) + smile, 11)]) expect(/[\uD800-\uDBFF]$/.test(s)).toBe(false);
+  });
   it("the section above a place is the nearest heading before it; none above is null", () => {
     const body = "intro\n\n# Top\ntext\n## Part A\nmore words\n### Deep ###\nlast";
     expect(sectionAt(body, body.indexOf("more"))).toBe("Part A");

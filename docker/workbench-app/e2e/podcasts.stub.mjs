@@ -14,7 +14,7 @@ const fake = createFake();
 const A = fake.people.alice.sub, B = fake.people.bob.sub;
 const LONG = "Unbroken" + "x".repeat(200);
 const ids = {};
-ids.teamA = fake.seed.team(A, { name: "ALPHA Morning team" });
+ids.teamA = fake.seed.team(A, { name: "ALPHA Morning team", presenters: ["Mara", "Dev"] });
 ids.teamB = fake.seed.team(B, { name: "BRAVO Bob's team" });
 ids.epA1 = fake.seed.episode(A, { title: "ALPHA private one", shared: false, seconds: 20 });
 ids.epA2 = fake.seed.episode(A, { title: "ALPHA shared two", shared: true, seconds: 20 });
