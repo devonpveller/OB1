@@ -185,8 +185,9 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
   const nearNodes = view.nodes.filter((n) => n.kind === "near");
   const doneSteps = steps!;
 
+  // a named group, not a region: a labelled <section> is a landmark, and the Detail <aside> would then sit in a landmark other than main (axe landmark-complementary-is-top-level)
   return (
-    <section className="fordoc" data-testid="fd" data-ready="true" data-steps={doneSteps} aria-label="The library around your document">
+    <div className="fordoc" data-testid="fd" data-ready="true" data-steps={doneSteps} role="group" aria-label="The library around your document">
       <div className="fd-bar">
         <h2 className="fd-h">Around <span className="fd-doc-name" data-testid="fd-doc-name">{doc.title}</span></h2>
         <div className="fd-hops" role="group" aria-label="How far out">
@@ -274,7 +275,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
           </aside>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 

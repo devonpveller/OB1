@@ -129,6 +129,17 @@ describe("no locked document", () => {
   });
 });
 
+describe("landmarks", () => {
+  it("the Detail aside is not nested in a landmark other than main (a labelled section is a region landmark; axe landmark-complementary-is-top-level)", async () => {
+    await boot("/library/for-document", () => lockA(1));
+    await ready();
+    const side = screen.getByTestId("fd-side");
+    expect(side.tagName).toBe("ASIDE");
+    expect(side.closest("section[aria-label],section[aria-labelledby],[role=region],nav,header,footer,form[aria-label]")).toBeNull();
+    expect(screen.getByTestId("fd").getAttribute("role")).toBe("group");
+  });
+});
+
 describe("acceptance 1: how far out", () => {
   it("at 1 step nothing beyond one hop is drawn or even asked for: the topics and the cited items, and no neighbour read at all", async () => {
     await boot("/library/for-document", () => lockA(1));
