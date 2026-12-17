@@ -13,7 +13,7 @@
 // for anyone else's row, and a refusal never says whose it was. No model is called from here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
-import { MAX_LEN, peekCached, rememberCached, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
+import { MAX_LEN, syncKeptSubject, useKeptQuery } from "../../lib/kept-query";
 import { KeptClear, KeptLine } from "../../components/kept/KeptBox";
 import { ItemPicker, type PickerItem } from "../../components/picker";
 import { ApiError } from "../../lib/api";
@@ -25,12 +25,12 @@ import {
   retryRequest, TABS, tabCounts, TAB_UNCONFIRMED, timeline, TITLE_MAX, UNCONFIRMED, when, whoIsSignedIn, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
 import { FailedCard } from "./FailedCard";
+import { useList, type Load } from "./use-list";
 import { NowPlaying } from "./NowPlaying";
 import { PlayerCard } from "./PlayerCard";
 import { stripRows } from "./now-data";
 import "./podcasts.css";
 
-type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
 export const POLL_MS = 10_000;
 
 export function Podcasts({ subject, whoAnswered, onRetry = () => window.location.reload() }: { subject: string | null; whoAnswered: boolean; onRetry?: () => void }) {
@@ -52,21 +52,6 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
   // the view (list or Now playing) is part of the address but not of the screen's identity: switching view keeps the lists, the tab and the draft
   const keySearch = (() => { const q = new URLSearchParams(search); q.delete("view"); return q.toString(); })();
   return <PodcastsScreen key={known + "|" + keySearch} search={search} subject={known} />;
-}
-
-// One list: loads on mount and on reload(); a failed RE-read keeps what is on screen (never an empty list).
-// `cached` names a list kept in memory for the box (rwr-r3-memory): shown at once on the next open, then read again.
-function useList<T>(read: () => Promise<T>, cached?: string): [Load<T>, () => void] {
-  const [s, setS] = useState<Load<T>>(() => { const c = cached ? peekCached<T>("podcasts", cached) : undefined; return c !== undefined ? { state: "ok", data: c } : { state: "loading" }; });
-  const live = useRef(true);
-  const go = useCallback(() => {
-    read().then(
-      (data) => { if (live.current) { if (cached) rememberCached("podcasts", cached, data); setS({ state: "ok", data }); } },
-      () => { if (live.current) setS((x) => (x.state === "ok" ? x : { state: "failed" })); },
-    );
-  }, [read, cached]);
-  useEffect(() => { live.current = true; go(); return () => { live.current = false; }; }, [go]);
-  return [s, go];
 }
 
 function PodcastsScreen({ search, subject }: { search: string; subject: string }) {
