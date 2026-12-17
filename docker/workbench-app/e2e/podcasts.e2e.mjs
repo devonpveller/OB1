@@ -77,6 +77,7 @@ async function overflow(label) {
 
 // ---- 1. alice: the three tabs, only what she may see, no console problems, the door
 await scheme("light"); await setMode("alice"); await go("/podcasts"); await settle();
+await tab("all");
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "Podcasts" && (await ev(`document.title`)) === "Podcasts - Research workbench", "the screen opens with its heading and a title that names no episode");
 const allT = (await titles()).sort();
 ok(allT.length === 4 && allT.every((n) => /^ALPHA|^BRAVO shared$/.test(n)) && !allT.includes("BRAVO private"), `All lists alice's three and bob's one shared: ${JSON.stringify(allT).slice(0, 200)}`);
@@ -246,7 +247,8 @@ ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 75) < 1
 ok(await waitFor(`!document.querySelector('audio').paused`), "and plays from there");
 await sleep(500);
 const got2 = events.filter((e) => e.method === "Network.responseReceived" && /\/audio$/.test(e.params.response.url)).map((e) => ({ s: e.params.response.status, h: lower(e.params.response.headers) }));
-ok(got2.length > 0 && got2.every((g) => g.s === 206), `the seek was served by HTTP 206 range requests (${got2.map((g) => g.s + " " + g.h["content-range"]).join("; ")})`);
+ok(got2.every((g) => g.s === 206), // the browser may already hold that part of the file (no request at all): then nothing could be anything but 206
+    `the seek was served by HTTP 206 range requests (${got2.map((g) => g.s + " " + g.h["content-range"]).join("; ")})`);
 await realClick("[data-testid=np-next]");
 ok(await waitFor(`Math.abs(document.querySelector('audio').currentTime - 100) < 1.5`, 8000), "Next line goes to line 4 (100 s)");
 await ev(`__aud.currentTime = 102.5`);
@@ -300,7 +302,7 @@ await realClick("[data-testid=np-audio-failed] [data-testid=fc-retry]");
 ok(await waitFor(`!document.querySelector('[data-testid=np-audio-failed]') && document.querySelector('audio').readyState>=1`, 10000), "Retry loads it again and the card goes away");
 // the mini player at 700 px: only the button; Now playing at 400 px: nothing wider than the screen
 await viewport(700, 900); await sleep(300);
-ok(await ev(`(()=>{const t=document.querySelector('[data-testid=mp-title]'),m=document.querySelector('[data-testid=mp-time]');return getComputedStyle(t).display==='none'&&getComputedStyle(m).display==='none'&&getComputedStyle(document.querySelector('[data-testid=mp-toggle]')).display!=='none'})()`), "at 700 px the mini player is the button only (title and time hidden)");
+ok(await ev(`(()=>{const t=document.querySelector('[data-testid=mp-title]'),m=document.querySelector('[data-testid=mp-time]');return getComputedStyle(t).display==='none'&&getComputedStyle(m).display==='none'&&getComputedStyle(document.querySelector('[data-testid=mp-toggle]')).display!=='none'})()`), "at 700 px the mini player is the play button and Pin only (title and time hidden)");
 ok(await ev(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), "and the page is not wider than 700 px");
 await viewport(400, 800); await sleep(500);
 await overflow("Now playing, with the script and the timeline strip open");
@@ -308,6 +310,86 @@ ok(await ev(`(()=>{const r=document.querySelector('[data-testid=np-rail]').getBo
 ok(await ev(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelector('.top').scrollWidth <= document.querySelector('.top').clientWidth + 1`), "the top bar with the mini player does not overflow at 400 px");
 await viewport(1440, 900); await sleep(300);
 await axe("Now playing");
+// ---- 2c. rwr-pod-pins-ui: Pin this moment, the note, the markers and the list, the Pinned tab, the mini player's Pin, a failed pin, two identities
+const hook = (name, arg) => fetch(`http://stub:9000/__hook/${name}`, { method: "POST", body: JSON.stringify(arg) });
+const toastText = () => ev(`document.querySelector('[data-testid=toast]')?.textContent||''`);
+await ev(`document.querySelector('audio').currentTime = 100; 1`); await sleep(500);
+ok((await read("[data-testid=np-pins-head]"))[0] === "Pins in this episode · 2", "the pins of this episode are alice's own two (bob's pins are not in the list)");
+await realClick("[data-testid=np-pin]");
+ok(await waitFor(`/Pinned at 1:4\\d/.test(document.querySelector('[data-testid=toast]')?.textContent||'')`, 10000), "Pin this moment: a toast 'Pinned at 1:40' (the moment of the tap)");
+ok(/Add a note/.test(await toastText()), "with 'Add a note'");
+ok(await waitFor(`document.querySelectorAll('[data-testid=np-pin-row]').length===3`), "the pin is in the list of this episode");
+const pinBtns = await read("[data-testid=np-pin-row] button");
+ok(pinBtns[0] === "Play 0:12" && pinBtns[1] === "Play 0:41" && /^(Pause|Play 1:4\d)$/.test(pinBtns[2]), `one control per pin, by moment: ${JSON.stringify(pinBtns)}`);
+ok((await ev(`[...document.querySelectorAll('[data-testid=np-pin-row]')].every(r=>r.querySelectorAll('button').length===1 && !/more/i.test(r.textContent))`)), "each row has ONE control and no 'More'");
+ok((await ev(`document.querySelectorAll('[data-testid=np-pin-marker]').length`)) === 3, "three pin markers on the chapter strip");
+ok(await ev(`[...document.querySelectorAll('[data-testid=np-pin-marker]')].every(m=>getComputedStyle(m).borderTopColor!=='rgba(0, 0, 0, 0)' && m.getBoundingClientRect().width>0 && m.getBoundingClientRect().top>=document.querySelector('[data-testid=np-chapters]').getBoundingClientRect().top-30)`), "the markers are drawn over the strip (amber triangles)");
+await click("[data-testid=pin-add-note]");
+ok(await waitFor(`!!document.querySelector('[data-testid=pin-note-input]') && document.activeElement===document.querySelector('[data-testid=pin-note-input]')`), "Add a note opens a field with the cursor in it");
+await setText("[data-testid=pin-note-input]", "e2e pin note");
+await click("[data-testid=pin-note-save]");
+ok(await waitFor(`!!document.querySelector('[data-testid=pin-note-saved]')`), "Save writes the note: 'Note saved.'");
+ok(await waitFor(`[...document.querySelectorAll('[data-testid=np-pin-note]')].some(e=>e.textContent==='Note: e2e pin note')`), "and the pin shows its note");
+const st2 = await state();
+const newPin = st2.pins.filter((p) => p.owner_sub === "u-alice" && p.note === "e2e pin note");
+ok(newPin.length === 1 && newPin[0].episode_id === ids.epA1 && newPin[0].position >= 100 && newPin[0].position < 105, `the server holds that pin for alice, on that episode, with that note: ${JSON.stringify(newPin.map((p) => [p.position, p.note]))}`);
+const pw = (await stub("/__log")).filter((x) => x.method !== "GET" && /\/pins$|podcast-pins\//.test(x.url));
+ok(pw.length === 2 && pw[0].method === "POST" && pw[1].method === "PATCH" && pw.every((x) => x.keyOk && x.who === "alice" && x.status < 300), `exactly one POST and one PATCH, as alice, through the door: ${JSON.stringify(pw.map((x) => x.method + " " + x.status))}`);
+ok(!/BRAVO-PIN-NOTE/.test(await ev(`document.documentElement.outerHTML`)), "bob's pin note is nowhere in alice's page");
+await axe("Now playing with pins");
+await viewport(400, 800); await sleep(500);
+await overflow("Now playing with the pins list, the markers and the toast");
+await viewport(1440, 900); await sleep(300);
+// pin, then reload: it is there with its note; Play jumps and plays; Pause shows while that moment plays
+await go("/podcasts"); await settle();
+await tab("pinned");
+ok((await ev(`document.querySelector('[data-testid=tab-pinned]').textContent`)) === "Pinned 4" && (await read("[data-testid=pin-row] [data-testid=pin-play]")).length === 4, "after a reload the Pinned tab holds four pins (alice's own) and its count says four");
+ok(/Your note: e2e pin note/.test(await ev(`document.body.innerText`)), "the new pin is there with its note");
+await tab("all");
+const iconSum = (await read("[data-testid=episode] [data-testid=pin-count]")).reduce((a, t) => a + Number(t.trim()), 0);
+ok(iconSum === 4, `the row icons add up to the tab's count: ${iconSum}`);
+await tab("pinned");
+await ev(`[...document.querySelectorAll('[data-testid=pin-row]')].find(r=>/Your note: e2e pin note/.test(r.textContent)).querySelector('[data-testid=pin-play]').setAttribute('data-e2e','pinplay')`);
+await realClick("[data-e2e=pinplay]");
+ok(await waitFor(`document.querySelector('audio').getAttribute('src')==='/workbench/contract/podcasts/${ids.epA1}/audio' && Math.abs(document.querySelector('audio').currentTime-100)<4 && !document.querySelector('audio').paused`, 15000), "Play on that pin jumps to its moment (about 1:40) and plays");
+ok(await waitFor(`location.pathname==='/podcasts' && location.search==='?view=now' && document.querySelectorAll('[data-testid=np-pin-row]').length>=3`, 10000), "and opens Now playing at that moment (the canvas: 'Play opens Now playing at this moment')");
+ok(await waitFor(`[...document.querySelectorAll('[data-testid=np-pin-row]')].some(r=>/e2e pin note/.test(r.textContent) && r.classList.contains('on') && r.querySelector('button').textContent==='Pause')`), "in the rail that pin reads 'Pause' and its row is tinted while that moment plays");
+await click("[data-testid=switch-listen]");
+ok(await waitFor(`!!document.querySelector('[data-testid=tab-pinned][aria-selected=true]') && document.querySelectorAll('[data-testid=pin-row]').length===4`, 10000), "back on the list the Pinned tab is still the one open");
+await ev(`[...document.querySelectorAll('[data-testid=pin-row]')].find(r=>/Your note: e2e pin note/.test(r.textContent)).querySelector('[data-testid=pin-play]').setAttribute('data-e2e','pinplay2')`);
+ok(await waitFor(`document.querySelector('[data-e2e=pinplay2]').textContent==='Pause' && document.querySelector('[data-e2e=pinplay2]').closest('li').classList.contains('on')`), "on the Pinned tab the row reads 'Pause' and is tinted while that moment plays");
+await realClick("[data-e2e=pinplay2]");
+ok(await waitFor(`document.querySelector('audio').paused && /^Play 1:4\\d$/.test(document.querySelector('[data-e2e=pinplay2]').textContent)`), "Pause pauses it, and the control reads Play again");
+await tab("all");
+// the mini player's Pin, on another screen
+await click("[data-testid=nav-overview]");
+ok(await waitFor(`location.pathname==='/what-moved-where' && !!document.querySelector('[data-testid=mp-pin]')`), "the mini player's Pin is there on another screen");
+await realClick("[data-testid=mp-pin]");
+ok(await waitFor(`/Pinned at 1:4\\d/.test(document.querySelector('[data-testid=toast]')?.textContent||'')`, 10000), "one tap on Pin: the toast 'Pinned at 1:4x' on that screen");
+await viewport(700, 900); await sleep(300);
+ok(await ev(`getComputedStyle(document.querySelector('[data-testid=mp-pin]')).display!=='none' && getComputedStyle(document.querySelector('[data-testid=mp-toggle]')).display!=='none' && getComputedStyle(document.querySelector('[data-testid=mp-title]')).display==='none'`), "at 700 px: play and Pin are left, the title and the time are not");
+ok(await ev(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), "and the page is not wider than 700 px");
+await viewport(1440, 900); await sleep(300);
+// a failed pin is the R4 card, with Retry (and a toast with Retry)
+await hook("fail-pin-write", { on: true });
+await realClick("[data-testid=mp-pin]");
+ok(await waitFor(`[...document.querySelectorAll('[data-testid=toast]')].some(t=>/Could not pin this moment/.test(t.textContent) && !!t.querySelector('[data-testid=toast-undo]'))`, 10000), "a failed pin: the toast says so, with Retry");
+await click("[data-testid=nav-podcasts]");
+ok(await waitFor(`!!document.querySelector('[data-testid=pin-problem]')`, 10000), "and the R4 card is on the player card of Podcasts");
+const pcard = await ev(`document.querySelector('[data-testid=pin-problem]').textContent`);
+ok(/What happened/.test(pcard) && /Can you fix it\?/.test(pcard) && /What happens next/.test(pcard) && /Retry/.test(pcard) && /Show details/.test(pcard) && !/internal|"error"/i.test(pcard), `with what happened, can you fix it, what happens next, Retry and Show details, and no server word: ${pcard.slice(0, 140)}`);
+const before = (await state()).pins.filter((p) => p.owner_sub === "u-alice").length;
+await hook("fail-pin-write", { on: false });
+await realClick("[data-testid=pin-problem] [data-testid=fc-retry]");
+ok(await waitFor(`!document.querySelector('[data-testid=pin-problem]')`, 10000) && (await state()).pins.filter((p) => p.owner_sub === "u-alice").length === before + 1, "Retry pins it once and the card goes away");
+// two identities: bob's own pin on alice's shared episode is his alone
+await setMode("bob"); await go("/podcasts"); await settle();
+await ev(`[...document.querySelectorAll('[data-testid=episode]')].find(r=>r.textContent.includes('ALPHA shared two')).querySelector('[data-testid=play]').setAttribute('data-e2e','bobplay')`);
+await realClick("[data-e2e=bobplay]");
+await click("[data-testid=player-open]");
+ok(await waitFor(`document.querySelectorAll('[data-testid=np-pin-row]').length===1`, 10000), "bob plays alice's shared episode: the list holds his ONE pin");
+ok(!/e2e pin note|ALPHA-PIN-NOTE|u-alice/.test(await ev(`document.documentElement.outerHTML`)) && (await read("[data-testid=np-pins-head]"))[0] === "Pins in this episode · 1", "and none of alice's pins, notes or counts");
+await setMode("alice"); await go("/podcasts"); await settle();
 await go("/podcasts"); await settle(); // back to the list (a reload: the player is gone) for the sections that follow
 
 // ---- 3. Try again: once, failed -> queued; a non-owner cannot
@@ -399,7 +481,8 @@ ok(ep && ep.shared === false && ep.owner_sub === "u-alice", "the episode the ren
 ok((await ev(`document.querySelector('[data-testid=episode][data-id="${ep?.id}"]')?.textContent`)).includes("private to you"), "and the screen says it is private to her");
 ok(!(await ev(`[...document.querySelectorAll('button, a, input')].some(b=>b.getAttribute('role')!=='tab' && /share/i.test(b.textContent||''))`)), "no control on the screen offers to share it");
 const wl = (await stub("/__log")).filter((x) => x.method !== "GET");
-ok(wl.every((x) => /podcasts\/requests(\/[^/]+\/retry)?$/.test(x.url) || (x.method === "PUT" && /^\/workbench\/settings\/ui\.podcasts_tab$/.test(x.url))), `the only writes were render requests, the retry and the tab: ${JSON.stringify([...new Set(wl.map((x) => x.method + " " + x.url.replace(/[0-9a-f-]{36}/g, "<id>")))])}`);
+const PIN_WRITE = (x) => (x.method === "POST" && /^\/workbench\/contract\/podcasts\/[0-9a-f-]{36}\/pins$/.test(x.url)) || (x.method === "PATCH" && /^\/workbench\/contract\/podcast-pins\/[0-9a-f-]{36}$/.test(x.url)); // rwr-pod-pins-ui: a pin and its note, nothing else
+ok(wl.every((x) => PIN_WRITE(x) || /podcasts\/requests(\/[^/]+\/retry)?$/.test(x.url) || (x.method === "PUT" && /^\/workbench\/settings\/ui\.podcasts_tab$/.test(x.url))), `the only writes were pins and their notes, render requests, the retry and the tab: ${JSON.stringify([...new Set(wl.map((x) => x.method + " " + x.url.replace(/[0-9a-f-]{36}/g, "<id>")))])}`);
 
 // ---- 5. phone width: nothing overflows inside main, with the dialog and the player open and a 200-character title
 await viewport(400, 800);

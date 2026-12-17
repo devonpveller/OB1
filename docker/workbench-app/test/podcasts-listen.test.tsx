@@ -10,6 +10,7 @@ import { resetPlayerForTests } from "../src/lib/player";
 import { mapProgress, mapRequest, mapPin, pinCounts, readPins, readTab, TAB_KEY, STAGE_LINES, UNCONFIRMED, TAB_UNCONFIRMED, whoIsSignedIn, type Tab } from "../src/screens/podcasts/podcasts-data";
 import { setFetcher, requestLog, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
+import { navigate } from "../src/lib/router";
 import { createFake, type Who } from "../e2e/podcasts-fake.mjs";
 
 let fake = createFake();
@@ -329,6 +330,8 @@ describe("a person change without a reload clears what belongs to the person", (
     await waitFor(() => expect(tabBtn("pinned").getAttribute("aria-selected")).toBe("true"));
     await waitFor(() => expect(screen.queryAllByTestId("pin-row")).toHaveLength(1));
     fireEvent.click(within(screen.getByTestId("pin-row")).getByTestId("pin-play"));
+    await waitFor(() => expect(window.location.search).toBe("?view=now")); // a pin's Play opens Now playing at its moment (rwr-pod-pins-ui)
+    act(() => navigate("/podcasts"));
     await screen.findByTestId("player");
     who = "bob";
     r.rerender(<WithPlayer subject="u-bob" whoAnswered />);

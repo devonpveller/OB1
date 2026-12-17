@@ -6,6 +6,7 @@ import { FailureCard, words } from "../../components/failure";
 import { Link } from "../../shell/Link";
 import { closePlayer, retryPlayer, togglePlay, usePlayer } from "../../lib/player";
 import { NOW_HREF } from "./now-data";
+import { PinProblemCard } from "./PinProblem";
 import { lengthText } from "./podcasts-data";
 
 /** The R4 card for a failed audio load. Retry asks for the same episode again from where it was; there is no fix link (nothing in Settings fixes it). */
@@ -26,7 +27,7 @@ export function AudioFailed({ testid = "audio-failed" }: { testid?: string }) {
   );
 }
 
-export function PlayerCard({ onClose }: { onClose: () => void }) {
+export function PlayerCard({ onClose, subject }: { onClose: () => void; subject: string | null }) {
   const p = usePlayer();
   if (!p.id) return null;
   const err = p.status === "error";
@@ -42,6 +43,7 @@ export function PlayerCard({ onClose }: { onClose: () => void }) {
           {p.status === "loading" && <span className="meta" role="status">Loading...</span>}
         </div>
       )}
+      <PinProblemCard subject={subject} />
       <div className="pc-player-row">
         <Link to={NOW_HREF} className="btn sm" data-testid="player-open">Open Now playing</Link>
         <button type="button" className="btn sm" data-testid="player-close" onClick={() => { closePlayer(); onClose(); }}>Close</button>

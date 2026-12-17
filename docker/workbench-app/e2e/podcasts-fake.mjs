@@ -13,6 +13,10 @@
 //   (rwr-pod-progress-api) a request in progress carries stage / stage_step / stage_of / progress / ready_in_min / kind_line: logic/pod_progress.ts stageView(), copied below
 //   GET  /podcast-pins         routes/pod_pins.ts + repo/pod_pins.ts allPins(): the caller's OWN pins (owner_sub = the pinner) on an episode the caller can open now
 //                              (own or shared), newest first, with the episode's title and length, and the caller's own total
+//   POST /podcasts/{id}/pins, GET /podcasts/{id}/pins, PATCH /podcast-pins/{id}, DELETE /podcast-pins/{id}   (rwr-pod-pins-api, rwr-pod-pins-ui) routes/pod_pins.ts + repo/pod_pins.ts +
+//                              logic/pod_pins.ts: the pinner's own only (owner_sub = the caller) on an episode the caller can open now (own, or shared now); a position is whole
+//                              milliseconds and refused past the end (400 PAST_END_MESSAGE; an episode of unknown length takes up to a day); 500 pins per person per episode (409);
+//                              not yours / not there / not openable / not an id are ONE 404 {error:"not found"}; the note is trimmed, 500 characters at most; private, no-store
 //   GET  /settings, PUT /settings/ui.podcasts_tab   (rwr-pod-listen, slot 814) the per-person versioned store of settings/store.ts for the one enum key
 //   GET  /podcasts/{id}/script (rwr-pod-script-api) routes/podcasts.ts + logic/pod_script.ts buildScript() + repo/pod_script.ts: the same door as the audio; line times derived
 //                              from per-turn seconds plus one 0.35 s pause; each segment's drawn_from names ONLY what the CALLER may read (a thing of the caller's own, or a shared
@@ -75,6 +79,13 @@ export const PAUSE_SECONDS = 0.35;
 export const GENERIC_LINE = "Something you can't open";
 export const UNTIMED_NOTE = "This episode has no line times, so you can read the script but not jump to a line.";
 export const NO_SCRIPT_NOTE = "No script is stored for this episode.";
+// logic/pod_pins.ts, as the server has it
+export const NOTE_MAX = 500;
+export const PINS_PER_EPISODE_MAX = 500;
+export const POSITION_CAP_SECONDS = 86_400;
+export const PAST_END_MESSAGE = "That moment is after the end of this episode.";
+export const TOO_MANY_MESSAGE = "This episode already has as many pins as one person can keep. Remove one first.";
+export const NOT_FOUND_BODY = { error: "not found" };
 export const TAB_KEY = "ui.podcasts_tab";
 export const TABS = ["all", "radios", "episodes", "progress", "failed", "pinned"];
 export const NO_SUCH_PIN_ROUTE = "not found";
@@ -110,7 +121,7 @@ export function createFake({ now = () => Date.now() } = {}) {
   const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
   const t = { scripts: new Map(), things: new Map(), pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
   const log = [];
-  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, failScript: false, failAudio: false, audioBytes: 4096, handedOff: [] };
+  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, failScript: false, failAudio: false, failPinWrite: false, audioBytes: 4096, handedOff: [] };
   const mine = (m, sub, key = "owner_sub") => [...m.values()].filter((r) => r[key] === sub);
 
   const seed = {
@@ -203,6 +214,49 @@ export function createFake({ now = () => Date.now() } = {}) {
     };
   }
 
+
+  // routes/pod_pins.ts + repo/pod_pins.ts: the pinner's own pins, on an episode the pinner can open now
+  const NO_STORE = { "cache-control": AUDIO_CACHE_CONTROL };
+  const pinMissing = () => ({ status: 404, body: NOT_FOUND_BODY, headers: NO_STORE });
+  const cleanNote = (n) => (n ?? "").replace(/\u0000/g, "").trim();
+  const msOf = (sec) => Math.round(sec * 1000);
+  const pinEpisode = (id, sub) => { const e = UUID_RE.test(id) ? t.episodes.get(id) : null; return e && e.origin === "render" && (e.owner_sub === sub || e.shared) ? e : null; };
+  const strictBody = (b, allowed, required) => b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).every((k) => allowed.includes(k)) && required.every((k) => k in b);
+  function pinsApi(method, path, body, sub) {
+    let m = path.match(/^\/workbench\/contract\/podcasts\/([^/]+)\/pins$/);
+    if (m && method === "POST") {
+      const id = decodeURIComponent(m[1]);
+      if (!UUID_RE.test(id)) return pinMissing();
+      if (state.failPinWrite) return { status: 500, body: { error: "internal" }, headers: NO_STORE };
+      if (!strictBody(body, ["position", "note"], ["position"]) || typeof body.position !== "number" || !(body.position >= 0) || (body.note !== undefined && (typeof body.note !== "string" || body.note.length > NOTE_MAX))) return { status: 400, body: { error: "invalid request" }, headers: NO_STORE };
+      const e = pinEpisode(id, sub);
+      if (!e) return pinMissing();
+      const limitMs = e.seconds === null || !Number.isFinite(e.seconds) ? POSITION_CAP_SECONDS * 1000 : msOf(e.seconds);
+      if (msOf(body.position) > limitMs) return { status: 400, body: { error: PAST_END_MESSAGE }, headers: NO_STORE };
+      if ([...t.pins.values()].filter((p) => p.owner_sub === sub && p.episode_id === id).length >= PINS_PER_EPISODE_MAX) return { status: 409, body: { error: TOO_MANY_MESSAGE }, headers: NO_STORE };
+      const pid = seed.pin(sub, { episode_id: id, position: msOf(body.position) / 1000, note: cleanNote(body.note) });
+      return { status: 201, body: pinView(t.pins.get(pid)), headers: NO_STORE };
+    }
+    if (m && method === "GET") {
+      const id = decodeURIComponent(m[1]);
+      if (!pinEpisode(id, sub)) return pinMissing();
+      const mineHere = [...t.pins.values()].filter((p) => p.owner_sub === sub && p.episode_id === id).sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      return { status: 200, body: { pins: mineHere.map(pinView), total: mineHere.length }, headers: NO_STORE };
+    }
+    m = path.match(/^\/workbench\/contract\/podcast-pins\/([^/]+)$/);
+    if (m && (method === "PATCH" || method === "DELETE")) {
+      const id = decodeURIComponent(m[1]);
+      const p = UUID_RE.test(id) ? t.pins.get(id) : null;
+      if (method === "PATCH" && state.failPinWrite) return { status: 500, body: { error: "internal" }, headers: NO_STORE };
+      if (method === "PATCH" && (!strictBody(body, ["note"], ["note"]) || typeof body.note !== "string" || body.note.length > NOTE_MAX)) return { status: 400, body: { error: "invalid request" }, headers: NO_STORE };
+      if (!p || p.owner_sub !== sub || !openable(p, sub)) return pinMissing();
+      if (method === "DELETE") { t.pins.delete(id); return { status: 200, body: { id }, headers: NO_STORE }; }
+      p.note = cleanNote(body.note); p.updated_at = iso();
+      return { status: 200, body: pinView(p), headers: NO_STORE };
+    }
+    return null;
+  }
+
   function createRequest(sub, b) {
     if (!b || typeof b !== "object" || typeof b.team_id !== "string" || !b.team_id || typeof b.title !== "string" || !b.title || b.title.length > 200) return err(400, "invalid request");
     if ((b.transcript === undefined) === (b.from === undefined)) return err(400, "send either a transcript or from, not both and not neither");
@@ -255,6 +309,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       t.settings.set(sub + "|" + TAB_KEY, { value: body.value, version: have + 1 });
       return { status: 200, body: { key: TAB_KEY, value: body.value, version: have + 1, tag: "only_you" } };
     }
+    { const pa = pinsApi(method, path, body, sub); if (pa) return pa; }
     if (method === "GET" && path === "/workbench/contract/podcast-pins") {
       if (state.failPins) return err(500, "internal");
       const off = Math.max(0, parseInt(q.get("offset") ?? "0", 10) || 0);
@@ -334,6 +389,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       r.updated_at = iso();
       return { state: r.state };
     }
+    if (name === "fail-pin-write") { state.failPinWrite = !!arg.on; return { failPinWrite: state.failPinWrite }; }
     if (name === "fail-audio") { state.failAudio = !!arg.on; return { failAudio: state.failAudio }; }
     if (name === "fail-script") { state.failScript = !!arg.on; return { failScript: state.failScript }; }
     if (name === "fail-pins") { state.failPins = !!arg.on; return { failPins: state.failPins }; }

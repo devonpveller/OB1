@@ -17,6 +17,8 @@ import {
   TAB_WORD, UNTIMED_NOTE, type Script, type StripRow,
 } from "./now-data";
 import { AudioFailed } from "./PlayerCard";
+import { PinProblemCard } from "./PinProblem";
+import { EpisodePins, PinThisButton, usePins } from "./PinsPanel";
 import { lengthText, type Tab } from "./podcasts-data";
 
 type Read = { id: string; session: number; state: "loading" | "failed" } | { id: string; session: number; state: "ok"; script: Script };
@@ -69,9 +71,10 @@ const Lines = memo(function Lines({ script, cur, follow, onPick, refs }: { scrip
   return <ol className={"plain np-lines" + (follow && cur !== null ? " follow" : "")} data-testid="np-lines">{out}</ol>;
 });
 
-export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
+export function NowPlaying({ tab, rows, subject }: { tab: Tab; rows: StripRow[]; subject: string | null }) {
   const p = usePlayer();
   const [read, reload] = useScript(p.id, p.session);
+  const [pinsRead, reloadPins] = usePins(p.id, p.session);
   const script = read && read.id === p.id && read.session === p.session && read.state === "ok" ? read.script : null;
   const failedRead = !!read && read.id === p.id && read.session === p.session && read.state === "failed";
   const [follow, setFollow] = useState(true);
@@ -123,6 +126,8 @@ export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
   const drawn = script?.segments[seg]?.drawn ?? [];
   const speakers = script ? [...new Set(script.lines.map((l) => l.speaker))].slice(0, 6) : [];
   const widths = script ? chapterWidths(script.chapters, total) : [];
+  const pinList = pinsRead && pinsRead.id === p.id && pinsRead.session === p.session && pinsRead.state === "ok" ? pinsRead.pins : [];
+  const pinMarks = pinList.map((x) => ({ id: x.id, at: lengthText(x.position) || "0:00", left: total && total > 0 ? `${Math.round(Math.max(0, Math.min(100, (x.position / total) * 100)) * 100) / 100}%` : "0%" }));
   const head = total && total > 0 ? Math.max(0, Math.min(100, (p.time / total) * 100)) : 0;
 
   return (
@@ -148,11 +153,16 @@ export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
                     aria-label={`Chapter: ${c.title}`} title={c.title} aria-current={i === chapterIdx ? "true" : undefined} disabled={c.start === null} onClick={() => c.start !== null && playEpisode(p.id!, p.title, { at: c.start })} />
                 ))}
               </div>
+ {pinMarks.map((m) => <span key={m.id} className="np-pin-marker" style={{ left: m.left }} title={`Pin at ${m.at}`} aria-hidden="true" data-testid="np-pin-marker" data-at={m.at} />)}
               {timed && <span className="np-head-mark" style={{ left: head + "%" }} aria-hidden="true" data-testid="np-playhead" />}
             </div>
             <span className="meta" data-testid="np-chapter-line">{chapter}{script.chapters.length > 1 ? ` · section ${chapterIdx + 1} of ${script.chapters.length}` : ""}</span>
           </>
         )}
+        <div className="np-pinbox">
+          <PinProblemCard subject={subject} />
+          <PinThisButton subject={subject} />
+        </div>
         <div className="np-drawn" data-testid="np-drawn">
           <span className="np-lab">Drawn from, at this moment</span>
           {script && <span className="meta" data-testid="np-drawn-at">{drawnAtText(timed ? p.time : 0, chapter)}</span>}
@@ -162,6 +172,7 @@ export function NowPlaying({ tab, rows }: { tab: Tab; rows: StripRow[] }) {
             : <p key={i} className="meta np-hidden" data-testid="np-drawn-hidden">{HIDDEN_LINE}</p>)}
           {!script && !failedRead && <span className="meta">Loading the script...</span>}
         </div>
+        <EpisodePins read={pinsRead} reload={reloadPins} script={script} title={p.title} />
         <div className="np-foot"><button type="button" className="btn sm" data-testid="np-close" onClick={() => { closePlayer(); }}>Close player</button></div>
       </aside>
 

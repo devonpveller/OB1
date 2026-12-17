@@ -5,7 +5,8 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE, PAUSE_SECONDS, GENERIC_LINE as FAKE_GENERIC_LINE, UNTIMED_NOTE as FAKE_UNTIMED, NO_SCRIPT_NOTE as FAKE_NOSCRIPT } from "../e2e/podcasts-fake.mjs";
+import { AUDIO_CACHE_CONTROL, AVAILABLE, FAILURE_NEXT, GENERIC_STAGE as FAKE_GENERIC, KINDS, STAGES as FAKE_STAGES, TABS as FAKE_TABS, TAB_KEY as FAKE_TAB_KEY, NO_INPUT, NO_SUCH_EPISODE, NO_SUCH_REQUEST, NO_SUCH_TEAM, parseRange, UUID_RE, PAUSE_SECONDS, GENERIC_LINE as FAKE_GENERIC_LINE, UNTIMED_NOTE as FAKE_UNTIMED, NO_SCRIPT_NOTE as FAKE_NOSCRIPT, NOTE_MAX as FAKE_NOTE_MAX, PINS_PER_EPISODE_MAX, POSITION_CAP_SECONDS, PAST_END_MESSAGE, TOO_MANY_MESSAGE, NOT_FOUND_BODY } from "../e2e/podcasts-fake.mjs";
+import { NOTE_MAX } from "../src/screens/podcasts/pins-data";
 import { HIDDEN_LINE, NO_SCRIPT_NOTE, UNTIMED_NOTE, DRAWN_KINDS } from "../src/screens/podcasts/now-data";
 import { GENERIC_STAGE, KINDS as APP_KINDS, PINS_LIMIT, STAGE_LINES, TAB_KEY, TAB_KEYS, TABS as APP_TABS, TITLE_MAX } from "../src/screens/podcasts/podcasts-data";
 
@@ -146,6 +147,28 @@ describe.skipIf(!have)("the fake matches the server's podcasts source", () => {
     const kinds = ["idea", "claim", "report", "run", "document", "topic"];
     for (const k of kinds) expect(DRAWN_KINDS as readonly string[], k).toContain(k);
     expect(src("schemas/podcasts.ts")).toContain("PodcastScriptDrawnFrom");
+  });
+  // rwr-pod-pins-ui: the three pin routes the screen calls, and the rules the fake copies
+  it("the pin routes and rules: POST / GET of an episode's pins, PATCH of a note, the 400 / 409 / one-404 answers, the note limit and the position rule", () => {
+    const r = src("routes/pod_pins.ts"), l = src("logic/pod_pins.ts"), repo = src("repo/pod_pins.ts");
+    expect(r).toContain('method: "post", path: `${PREFIX}/podcasts/{id}/pins`');
+    expect(r).toContain('method: "get", path: `${PREFIX}/podcasts/{id}/pins`');
+    expect(r).toContain('method: "patch", path: `${PREFIX}/podcast-pins/{id}`');
+    expect(r).toContain("if (r.refused === \"past_end\") return c.json({ error: PAST_END_MESSAGE }, 400, NO_STORE);");
+    expect(r).toContain("if (r.refused === \"full\") return c.json({ error: TOO_MANY_MESSAGE }, 409, NO_STORE);");
+    expect(l).toContain(`NOTE_MAX = ${NOTE_MAX};`);
+    expect(FAKE_NOTE_MAX).toBe(NOTE_MAX);
+    expect(l).toContain(`PINS_PER_EPISODE_MAX = ${PINS_PER_EPISODE_MAX};`);
+    expect(l).toContain("POSITION_CAP_SECONDS = 86_400;");
+    expect(POSITION_CAP_SECONDS).toBe(86_400);
+    expect(l).toContain(`PAST_END_MESSAGE = "${PAST_END_MESSAGE}"`);
+    expect(l).toContain(`TOO_MANY_MESSAGE = "${TOO_MANY_MESSAGE}"`);
+    expect(l).toContain(`NOT_FOUND_BODY = ${JSON.stringify(NOT_FOUND_BODY).replace('{"error":"not found"}', '{ error: "not found" }')}`);
+    expect(l).toContain("return ms > limitMs ? PAST_END_MESSAGE : null;");
+    // the pin is the pinner's own, on an episode the pinner can open now; the caller's own pins of one episode are ordered by moment
+    expect(repo).toContain("(e.owner_sub = $1 OR e.shared)");
+    expect(repo).toContain("ORDER BY p.position_ms, p.created_at, p.id");
+    expect(readFileSync(resolve(BASE, "schemas/pod_pins.ts"), "utf8")).toContain("note: z.string().max(500)");
   });
   // rwr-pod-listen, slot 814: the chosen tab
   it("ui.podcasts_tab: the key, its six words and its tag are the migration's, and the fake and the app offer the same six", () => {

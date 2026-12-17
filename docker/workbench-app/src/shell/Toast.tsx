@@ -23,7 +23,7 @@ export function setToastSubject(s: string | null | undefined) {
   if (was !== null && was !== s) subjectListeners.forEach((f) => f());
 }
 
-export type ToastSpec = { message: string; undoLabel?: string; onUndo?: () => void; ms?: number };
+export type ToastSpec = { message: string; undoLabel?: string; onUndo?: () => void; ms?: number; content?: (api: { dismiss: () => void }) => ReactNode }; // content: the toast's own body (rwr-pod-pins-ui: "Pinned at 12:40" and "Add a note") in place of the message line
 type Item = ToastSpec & { id: number };
 const Ctx = createContext<(t: ToastSpec) => void>(() => {});
 export const useToast = () => useContext(Ctx);
@@ -62,7 +62,7 @@ function ToastView({ t, dismiss }: { t: Item; dismiss: (id: number) => void }) {
   return (
     <div className="toast" data-testid="toast" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
-      <span>{t.message}</span>
+      {t.content ? t.content({ dismiss: () => dismiss(t.id) }) : <span>{t.message}</span>}
       {t.onUndo && (
         <button type="button" className="toast-undo" data-testid="toast-undo"
           onClick={() => { const f = t.onUndo; dismiss(t.id); f?.(); }}>{t.undoLabel ?? "Undo"}</button>

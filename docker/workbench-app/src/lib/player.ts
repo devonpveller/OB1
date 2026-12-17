@@ -130,6 +130,8 @@ export function setPlayerSubject(s: string | null | undefined) {
   subject = s;
   if (was !== null && was !== s) closePlayer();
 }
+/** Who the shell last said is signed in (null until it says). A write that follows an await asks whether this is still the person it began for. */
+export const getPlayerSubject = (): string | null => subject;
 export function resetPlayerForTests() { state = { ...IDLE, session: ++sessionN }; pendingAt = null; subject = null; epoch = stateEpoch(); if (el) { el.removeAttribute("src"); } }
 
 // ---- what the element reports (wired by the host). An event that belongs to no episode (after Close, or a person change) is ignored.
