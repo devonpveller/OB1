@@ -229,7 +229,11 @@ t("E8: nothing private from this item reaches a shared surface: a planted marker
   const p = await newDoc(A, `expv-plant-${run}`, body(marker));
   assertEquals((await exportPdf(p)).status, 200);
   const shared = await call("GET", `/workbench/search?q=${q(marker)}`, undefined, B).catch(() => null);
-  if (shared) assert(!shared.text.includes(marker), "B's search");
+  if (shared) {
+    const j = JSON.parse(shared.text || "{}");
+    for (const k of ["q", "query"]) delete j[k]; // the search echoes the question, not an answer
+    assert(!JSON.stringify(j).includes(marker), "B's search");
+  }
   const cols = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.export_runs WHERE checks::text LIKE $1 OR blocking_findings::text LIKE $1 OR warnings::text LIKE $1 OR filename LIKE $1 OR path LIKE $1`, [`%${marker}%`]);
   assertEquals(cols[0].n, 0, "no stored finding, check or warning carries the document's text");
   const others = await sql<{ n: number }>(`SELECT count(*)::int AS n FROM public.thoughts WHERE content LIKE $1`, [`%${marker}%`]).catch(() => [{ n: 0 }]);
