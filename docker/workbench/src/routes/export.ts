@@ -26,6 +26,7 @@ import { gateDepsFromEnv, runGate } from "../export/gate.ts";
 import { visionConfigFromEnv } from "../export/vision.ts";
 import { runStore } from "../export/runs.ts";
 import { exportWithRollup } from "../contracts/repo/trust.ts";
+import { docVersionWiring } from "../documents/export_version.ts";
 
 const db = poolDb(pool);
 const vision = visionConfigFromEnv();
@@ -44,8 +45,10 @@ const exportApp = createExporter({
     // research-workbench P3b: a research report's page carries its credibility roll-up at its head
     return rel.startsWith("documents/") ? await documentExportMarkdown(db, md) : await exportWithRollup(db, rel, md);
   },
-  loadRefs: async (rel, md) => {
-    if (rel.startsWith("documents/")) return await documentExportRefs(db, rel, md);
+  // rwr-doc-details-export: a user document is read at a version (the current text, or one past version's own text)
+  docVersion: docVersionWiring({ db, reg: new RegistryReader(db) }, (md) => documentExportMarkdown(db, md)),
+  loadRefs: async (rel, md, atVersion) => {
+    if (rel.startsWith("documents/")) return await documentExportRefs(db, rel, md, atVersion === true);
     if (!rel.startsWith("notes/")) return await pageExportRefs(db, md);
     await ensureLegacyNote(db, rel, md);
     return await noteExportRefs(db, rel);

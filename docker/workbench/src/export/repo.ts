@@ -115,8 +115,10 @@ export async function pageExportRefs(db: Db, md: string): Promise<ExportRef[]> {
 // rewritten to source wikilinks by documentExportMarkdown - numbered by first appearance, then the
 // references it ADDED (both fold into one References list, D12 parity item 8); each read at the
 // pin THIS document holds (its P2a record), with that record's cached resolutions.
-export async function documentExportRefs(db: Db, rel: string, md: string): Promise<ExportRef[]> {
-  const added = (await db.query<{ source_id: string }>(
+export async function documentExportRefs(db: Db, rel: string, md: string, atVersion = false): Promise<ExportRef[]> {
+  // rwr-doc-details-export: a PAST version is exported from its own text: the references attached to the document now but not cited in
+  // it are not part of that version, so they are not listed
+  const added = atVersion ? [] : (await db.query<{ source_id: string }>(
     `SELECT r.source_id::text AS source_id FROM public.reference_holders h JOIN public.reference_records r ON r.id = h.reference_id
       WHERE h.holder_kind = 'user_document' AND h.holder_ref = $1 AND h.origin = 'added' ORDER BY h.seq`,
     [rel],
@@ -137,6 +139,19 @@ export async function documentExportRefs(db: Db, rel: string, md: string): Promi
     [rel, order],
   );
   const bySource = new Map(rows.map((r) => [r.cited_ref, r]));
+  // rwr-doc-details-export: a past version may cite a source whose reference the document no longer holds (removed since). It is still that
+  // source: read as it stands, with no reference record to cache on (as a page's links are). A source that is hidden (suppressed or cut
+  // loose) comes back suppressed and one that is erased (only its tombstone is left) comes back as no source: either way the export is refused.
+  if (atVersion) {
+    const lost = order.filter((u) => !bySource.has(u) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(u));
+    if (lost.length) {
+      for (const s of await db.query<Omit<ExportRef, "number" | "cited_ref" | "reference_id" | "pinned_revision" | "cached">>(
+        `SELECT ${SOURCE_COLS}, s.title FROM public.sources s WHERE s.id::text = ANY($1::text[])`, [lost],
+      )) {
+        bySource.set(s.source_id!, { ...s, cited_ref: s.source_id!, reference_id: null, pinned_revision: null, cached: [] } as Omit<ExportRef, "number">);
+      }
+    }
+  }
   return order.map((u, i) => {
     const r = bySource.get(u);
     return r ? { ...r, number: i + 1 } : {

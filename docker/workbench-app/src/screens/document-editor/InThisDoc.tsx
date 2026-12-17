@@ -3,7 +3,7 @@
 // rwr-doc-topics, phase 4's Refine, rwr-doc-history, rwr-doc-details-export): it says what the tab will hold and
 // that it is not built yet - never an error, never a blank. A later item replaces its tab's `panel` and nothing else.
 // The strip is the WAI-ARIA tabs pattern: one tab stop, Left / Right / Home / End move between tabs.
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 
 export type TabId = "references" | "coverage" | "topics" | "refine" | "history" | "details" | "export";
 export type TabDef = { id: TabId; label: string; will: string; panel?: ReactNode };
@@ -18,8 +18,14 @@ export const DOC_TABS: TabDef[] = [
   { id: "export", label: "Export", will: "Download the document as PDF, Word or Markdown, with the citation check." },
 ];
 
-export function InThisDoc({ tabs = DOC_TABS, panels, badges }: { tabs?: TabDef[]; panels?: Partial<Record<TabId, ReactNode>>; badges?: Partial<Record<TabId, number | null>> }) {
+// `goto` (rwr-doc-details-export): the screen's way to open a tab from outside the strip (the Details rows link to the tab that holds the thing)
+export function InThisDoc({ tabs = DOC_TABS, panels, badges, goto }: { tabs?: TabDef[]; panels?: Partial<Record<TabId, ReactNode>>; badges?: Partial<Record<TabId, number | null>>; goto?: MutableRefObject<((t: TabId) => void) | null> }) {
   const [on, setOn] = useState<TabId>(tabs[0].id);
+  useEffect(() => {
+    if (!goto) return;
+    goto.current = (t) => { if (tabs.some((x) => x.id === t)) { setOn(t); setTimeout(() => refs.current[t]?.focus(), 0); } };
+    return () => { goto.current = null; };
+  }, [goto, tabs]);
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const move = (e: KeyboardEvent, i: number) => {
     const to = e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i + tabs.length - 1) % tabs.length
