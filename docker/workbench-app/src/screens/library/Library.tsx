@@ -36,6 +36,7 @@ import {
 import { Saved } from "../saved/Saved";
 import { Insights, type InsightsStatus } from "../insights/Insights";
 import { Discover } from "../discover/Discover";
+import { ForDocument } from "./ForDocument";
 import { saveItem } from "../saved/saved-data";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 import { AddToReferences } from "../../components/references/AddToReferences";
@@ -488,7 +489,8 @@ function LibraryFor({ route, subject, whoAnswered }: ScreenProps) {
       {!openItem && item !== "bad" && tab.id === "saved" && <Saved subject={subject} whoAnswered={whoAnswered} onlyMe={route.path === PRIVATE_PATH} range={range} onDates={setSavedDates} />}
       {!openItem && item !== "bad" && tab.id === "discover" && <Discover subject={subject} whoAnswered={whoAnswered === true} range={range} onHidden={setDiscoverHidden} />}
       {!openItem && item !== "bad" && tab.id === "insights" && <Insights subject={subject} range={range} onChanged={() => setInsNonce((n) => n + 1)} onStatus={setInsStatus} />}
-      {!openItem && item !== "bad" && tab.id !== "saved" && tab.id !== "insights" && tab.id !== "discover" && (
+      {!openItem && item !== "bad" && tab.id === "fordoc" && <ForDocument subject={subject} whoAnswered={whoAnswered === true} />}
+      {!openItem && item !== "bad" && tab.id !== "saved" && tab.id !== "insights" && tab.id !== "discover" && tab.id !== "fordoc" && (
         <div className="card soon" data-testid="panel-coming" data-tab={tab.id}>
           <p className="soon-line">{tab.label} is not built yet. It is coming in phase {tab.phase}, so nothing here works yet.</p>
           <p>{tab.will}</p>

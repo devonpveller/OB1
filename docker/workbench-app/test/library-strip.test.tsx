@@ -76,7 +76,7 @@ afterEach(() => { cleanup(); });
 
 describe("the strip is one slim row with one menu", () => {
   it("the row holds the chips, the count and ONE menu button; Add all, Save all, the closes and Unpin all are NOT always visible", async () => {
-    await boot("/library/for-document", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }])); // V8 integration: Discover is built (rwr-lib-discover); For my document still shows the not-built panel
+    await boot("/library/for-document", () => lib.plantAccount("alice", "library.recent", [{ kind: "source", id: SRC(1) }, { kind: "source", id: SRC(2) }])); // V8 integration: Discover is built (rwr-lib-discover); For my document is built (rwr-lib-fordoc) and with no locked document shows its lock prompt
     await waitFor(() => expect(chips()).toHaveLength(2));
     const strip = screen.getByTestId("strip");
     for (const id of ["add-all", "save-all", "close-all", "unpin-all", "act-close-left", "act-close-right", "act-close-others"]) expect(screen.queryByTestId(id)).toBeNull();
@@ -88,7 +88,7 @@ describe("the strip is one slim row with one menu", () => {
     const row = screen.getByTestId("strip-menu").parentElement!;
     expect(row.contains(chips()[0])).toBe(true);
     expect(row.contains(screen.getByTestId("strip-count"))).toBe(true);
-    expect(strip.compareDocumentPosition(screen.getByTestId("panel-coming")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip.compareDocumentPosition(await screen.findByTestId("fd-lock")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   it("the menu holds Add all / Save all / Close left / Close right / Close others / Close all / Unpin all, and Escape closes it", async () => {
     await boot();

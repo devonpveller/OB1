@@ -19,6 +19,7 @@ const gaps = createGapsFake({ ownsDocument: (w, p) => docs.db().docs.get(p)?.own
 let who: "alice" | "bob" = "alice";
 let bodies: { method: string; url: string; body: any; who: string }[] = [];
 let failHubs = false;
+let lockedPath: string | null = null;
 const CPU = "documents/k-a/Hardware/cpu.md";
 const BRAVO = "documents/k-b/bravo.md";
 const href = (p: string) => "/documents/d/" + uid(p);
@@ -68,7 +69,7 @@ function stub() {
     const me = PEOPLE[who];
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
-    if (path === "/workbench/settings") return j({ settings: [] });
+    if (path === "/workbench/settings") return j({ settings: lockedPath ? [{ key: "ui.locked_document", value: lockedPath, version: 1 }] : [] });
     if (failHubs && path === "/workbench/contract/documents/coverage") return j({ error: "internal" }, 500);
     const g = gaps.handle(me, method, u, body ?? {});
     if (g) return j(g.body, g.status);
@@ -93,7 +94,7 @@ const gapPosts = () => bodies.filter((b) => b.method === "POST" && b.url === "/w
 const ready = () => waitFor(() => expect(within(panel()).getAllByTestId("tpc-gap").length).toBeGreaterThan(0));
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); docs.reset(); gaps.reset(); who = "alice"; failHubs = false;
+  cleanup(); clearRequestLog(); resetState(); docs.reset(); gaps.reset(); who = "alice"; failHubs = false; lockedPath = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -205,13 +206,36 @@ describe("adding an inter-topic gap that already exists shows the existing gap a
   });
 });
 
-describe("See the gaps on the map is hidden until Library > For my document exists", () => {
-  it("there is no such button or link in the tab", async () => {
+describe("See the gaps on the map opens Library > For my document only for the document that is locked (rwr-lib-fordoc review 1, B1)", () => {
+  const mapLinks = () => Array.from(panel().querySelectorAll("a[href='/library/for-document']"));
+  it("this document is the locked one: the link is there and the tab it opens draws THIS document's topics", async () => {
+    lockedPath = CPU;
     plant();
     await openDoc();
     await ready();
+    await waitFor(() => expect(mapLinks().length).toBe(1));
+    expect(mapLinks()[0].textContent).toMatch(/see the gaps on the map/i);
+    fireEvent.click(mapLinks()[0]);
+    await waitFor(() => expect(screen.getByTestId("fd").getAttribute("data-ready")).toBe("true"));
+    expect(screen.getByTestId("fd-doc-name").textContent).toMatch(/ALPHA Upgrading the CPU/);
+    expect(document.body.textContent).toMatch(/ZETA Cooling/);
+  });
+  it("another document of mine is open while X is locked: no link (it would open the locked document's map, not this one)", async () => {
+    lockedPath = "documents/k-a/Stack/gateway.md";
+    plant();
+    await openDoc();
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("dpanel-topics")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 300));
+    expect(mapLinks()).toHaveLength(0);
     expect(panel().textContent).not.toMatch(/see the gaps on the map/i);
-    expect(panel().querySelector("a[href*='for-document']")).toBeNull();
+  });
+  it("nothing is locked: no link", async () => {
+    plant();
+    await openDoc();
+    await ready();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(mapLinks()).toHaveLength(0);
   });
 });
 

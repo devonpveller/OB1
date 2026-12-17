@@ -128,7 +128,8 @@ export function createGapsFake({ ownsDocument, isListed, now = () => Date.now() 
       const seen = () => true;
       const me = pages.find((x) => x.id === root && seen(x));
       const near = pages.filter((x) => seen(x) && x.id !== root && (me?.links?.includes(x.id) || x.links?.includes(root)));
-      const node = (x, d) => ({ kind: "page", id: x.id, title: x.title, page_class: x.page_class ?? "entity", state: "current", distance: d, lifecycle: null, contested: false });
+      // a hidden source (lifecycle not active) is MASKED for a non-admin, not dropped: its title becomes the id tail (repo/knowledge.ts + logic/hidden.ts reduceIfHidden)
+      const node = (x, d) => ({ kind: "page", id: x.id, title: x.lifecycle && x.lifecycle !== "active" ? String(x.id).split("/").pop() : x.title, page_class: x.page_class ?? "entity", state: "current", distance: d, lifecycle: x.lifecycle ?? null, contested: false });
       return { status: 200, body: { root, depth: 1, truncated: false, nodes: [...(me ? [node(me, 0)] : []), ...near.map((x) => node(x, 1))], links: [] } };
     }
     const rm = /^\/workbench\/contract\/references\/([^/]+)$/.exec(p);

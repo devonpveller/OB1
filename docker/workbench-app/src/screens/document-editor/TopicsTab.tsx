@@ -7,7 +7,8 @@
 // Everything here belongs to the person who opened the document: the screen is keyed by the subject (a change of person unmounts
 // it with every note), a read that comes back after the screen is gone is dropped, and every write first re-reads who is signed
 // in. Nothing is kept in the browser. "See the gaps on the map" is not shown until Library > For my document exists.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { getLockedDocument, subscribeState } from "../../lib/state";
 import { Link } from "../../shell/Link";
 import { addGap, chars, cleanText, gapProblem, GAP_MAX, normalizeGapText } from "./coverage-data";
 import type { CoverageCtx, CoverageState } from "./CoverageTab";
@@ -22,6 +23,8 @@ const NOT_SAME = "Not sent: this page could not confirm that you are still the p
 
 export function TopicsTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx }) {
   const { path, subject } = ctx;
+  // the map shows the LOCKED document: the link is offered only on that document (on any other it would open a different one)
+  const lockedHere = useSyncExternalStore(subscribeState, getLockedDocument)?.id === path;
   const [read, setRead] = useState<Read>({ s: "loading" });
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [added, setAdded] = useState<Record<string, true>>({});
@@ -85,12 +88,12 @@ export function TopicsTab({ cov, ctx }: { cov: CoverageState; ctx: CoverageCtx }
       {read.s === "failed" && (
         <p className="docs-err" role="alert" data-testid="tpc-err">Could not read your topics. Nothing was changed. <button type="button" onClick={() => { setRead({ s: "loading" }); void load(); }}>Try again</button></p>
       )}
-      {read.s === "ready" && <Body got={read.got} add={add} notes={notes} added={added} busy={busy || cov.busy} onList={(t) => existing(t)?.state ?? null} />}
+      {read.s === "ready" && <Body mapLink={lockedHere} got={read.got} add={add} notes={notes} added={added} busy={busy || cov.busy} onList={(t) => existing(t)?.state ?? null} />}
     </div>
   );
 }
 
-function Body({ got, add, notes, added, busy, onList }: { got: Got; add: (key: string, text: string) => Promise<void>; notes: Record<string, string>; added: Record<string, true>; busy: boolean; onList: (t: string) => string | null }) {
+function Body({ mapLink, got, add, notes, added, busy, onList }: { mapLink: boolean; got: Got; add: (key: string, text: string) => Promise<void>; notes: Record<string, string>; added: Record<string, true>; busy: boolean; onList: (t: string) => string | null }) {
   const { hubs, via, nearby, nearbyUnread, between, betweenFailed } = got;
   return (
     <>
@@ -150,7 +153,7 @@ function Body({ got, add, notes, added, busy, onList }: { got: Got; add: (key: s
                     {added[b.key] || there ? <span className="meta" data-testid="tpc-on-list">{added[b.key] ? "On your list" : there === "covered" ? "Already covered" : "Already on your list"}</span> : (
                       <button type="button" className="btn sm" data-testid="tpc-add" disabled={busy} onClick={() => void add(b.key, b.text)}>Add as a gap</button>
                     )}
-                    {GAPS_MAP_READY && <Link className="btn sm" to="/library/for-document">See the gaps on the map</Link>}
+                    {GAPS_MAP_READY && mapLink && <Link className="btn sm" to="/library/for-document">See the gaps on the map</Link>}
                   </div>
                   {note && <p className="meta" role="status" data-testid="tpc-note">{note}</p>}
                 </li>

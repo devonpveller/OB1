@@ -560,9 +560,10 @@ describe("the reads", () => {
     expect(walks).toHaveLength(1);
     expect(decodeURIComponent(walks[0])).toMatch(/id=content\/tool\/gasket&depth=1&limit=800/);
   });
-  it("the other tabs still say they are not built yet", async () => {
+  it("no Library tab says it is not built yet any more: For my document is built (rwr-lib-fordoc, test/fordoc.test.tsx)", async () => {
     await boot();
-    act(() => navigate("/library/for-document")); // V8 integration: Insights is built (rwr-ins-ui-a); For my document is the tab still not built
-    await waitFor(() => expect(screen.getByTestId("panel-coming")).toBeTruthy());
+    act(() => navigate("/library/for-document"));
+    await waitFor(() => expect(screen.getByTestId("tab-fordoc").getAttribute("aria-current")).toBe("page"));
+    expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
 });
