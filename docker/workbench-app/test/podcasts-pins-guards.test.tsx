@@ -437,3 +437,21 @@ describe("guards (tester attempt 2): out-of-order re-reads of the pin list withi
   });
 });
 
+describe("guards (tester attempt 3): the Listen view's pin list (useList) re-read on a pin, an older slow read answering last (T20)", () => {
+  it("T20 the first /podcast-pins read is slow; a pin from the mini player re-reads it; the OLDER read answering last must not take the new pin out of the Pinned tab", async () => {
+    holdRe = /^GET \/workbench\/contract\/podcast-pins/;
+    await mount();
+    await waitFor(() => expect(held.length).toBeGreaterThanOrEqual(1)); // R1: 0 pins, answer computed now
+    await playRow("ALPHA private one");
+    tick(12);
+    fireEvent.click(miniPin()); // POST, then pinsChanged -> reloadPins -> R2
+    await screen.findByTestId("toast");
+    await waitFor(() => expect(held.length).toBeGreaterThanOrEqual(2));
+    holdRe = null;
+    await act(async () => { held[held.length - 1].release(); await new Promise((r) => setTimeout(r, 30)); }); // R2 (1 pin) first
+    await waitFor(() => expect(screen.getByTestId("tab-pinned").textContent).toBe("Pinned 1"));
+    await act(async () => { for (const h of held.slice(0, -1)) h.release(); await new Promise((r) => setTimeout(r, 30)); }); // R1 (0 pins) late
+    expect(myPins()).toHaveLength(1);
+    expect(screen.getByTestId("tab-pinned").textContent).toBe("Pinned 1");
+  });
+});
