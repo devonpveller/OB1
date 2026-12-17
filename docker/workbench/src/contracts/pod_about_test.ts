@@ -7,7 +7,7 @@ import {
   CHOSEN_MAX, compose, defaultScope, FOCUS_MAX, findPassage, findSection, LENGTH_MAX, LENGTH_MIN, type Parts, parseOptions, PASSAGE_MAX, SCOPES, SENTENCES,
 } from "./logic/pod_about.ts";
 import { CLAIMS_LISTED_MAX, item } from "./logic/episode_inputs.ts";
-import { clipText, TEXT_MAX } from "./logic/pod_about.ts";
+import { clipText, SOURCES_LISTED_MAX, TEXT_MAX } from "./logic/pod_about.ts";
 
 const claim = (n: number, text = `claim text ${n}`, prefix = "") => ({ item: item("claim", `c-${n}`, text), block: prefix + text });
 const source = (n: number, excerpt = `excerpt ${n}`) => ({ item: item("source", `s-${n}`, `Source ${n}`, "unreachable"), block: `Source: Source ${n}\n${excerpt}` });
@@ -108,7 +108,7 @@ Deno.test("U6: parseOptions accepts the documented shapes and nothing else, with
 });
 
 Deno.test("U7: the chosen list is bounded by the most a thing lists", () => {
-  assert(CHOSEN_MAX >= CLAIMS_LISTED_MAX, "every listed claim can be ticked");
+  assert(CHOSEN_MAX >= CLAIMS_LISTED_MAX + SOURCES_LISTED_MAX, "everything a thing lists (claims and sources) can be ticked at once");
   const full = Array.from({ length: CHOSEN_MAX }, (_, i) => ({ type: "claim", id: `c-${i}` }));
   assertEquals(parseOptions({ scope: "chosen", chosen: full }, "idea").chosen?.length, CHOSEN_MAX);
 });
@@ -246,4 +246,32 @@ Deno.test("U17 (D3): a focus (and an id) with a bidi override or isolate, a zero
   }
   const ok = "caf\u00E9 na\u00EFve \u0645\u06A9\u200C\u062A\u0628 \u{1F468}\u200D\u{1F469}";
   assertEquals(parseOptions({ focus: ok }, "idea").focus, ok);
+});
+
+Deno.test("U18 (review 1 blocker): the section search is linear: a heading line of alternating spaces and tabs, or of hashes and spaces, cannot hold the process; the answer is the same as before", () => {
+  for (const n of [1500, 4000, 20_000]) {
+    const mixed = "# Intro\nhello\n\n# a" + " \t".repeat(n / 2) + "x\nbody\n";
+    const hashes = "# Intro\n\n#" + " #".repeat(n / 2) + " \n# Real\nbody\n";
+    for (const doc of [mixed, hashes, "#" + " ".repeat(n) + "\n", "# " + "\t".repeat(n) + "\n#### " + " #".repeat(n / 2)]) {
+      const t0 = performance.now();
+      assertEquals(findSection(doc, "Missing heading"), null);
+      findSection(doc, "Real");
+      const ms = performance.now() - t0;
+      assert(ms < 300, `${n}: a section search took ${Math.round(ms)} ms`);
+    }
+  }
+  // the whole clipped document at the limit, every line a long mixed-whitespace heading
+  const line = "## h" + " \t".repeat(500) + "z\n";
+  const doc = line.repeat(Math.floor(60000 / line.length));
+  const t1 = performance.now();
+  assertEquals(findSection(doc, "no such"), null);
+  assert(performance.now() - t1 < 500, "a full document of long heading lines");
+  // behaviour is unchanged: names are compared without case and spacing, a closing run of hashes is ignored, the section ends at the next heading of the same or a higher level
+  const d = "# T\nintro\n## Costs  ##\nthe costs\n### Detail\nd\n## Risks #\nr\n";
+  assertEquals(findSection(d, "costs"), "## Costs  ##\nthe costs\n### Detail\nd");
+  assertEquals(findSection(d, "## Risks"), "## Risks #\nr");
+  assertEquals(findSection(d, "Detail"), "### Detail\nd");
+  assertEquals(findSection("#NoSpace\nx", "NoSpace"), null, "a heading needs white space after its hashes");
+  assertEquals(findSection("####### seven\nx", "seven"), null, "more than six hashes is not a heading");
+  assertEquals(findSection("## a b   c\ntext", "a  b c"), "## a b   c\ntext");
 });
