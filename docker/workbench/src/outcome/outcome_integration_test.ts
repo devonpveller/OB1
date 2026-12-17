@@ -47,6 +47,8 @@ async function plant(fn: (q: (t: string, a?: unknown[]) => Promise<J[]>) => Prom
     await fn(async (t, a = []) => (await c.queryObject<J>(t, a)).rows);
   } finally {
     await c.queryObject(`ALTER TABLE public.sources ENABLE TRIGGER USER`).catch(() => {});
+    // the lab fixtures set slot 470's stamp to ENABLE ALWAYS: put it back exactly, so the test leaves the schema as it found it
+    await c.queryObject(`ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources`).catch(() => {});
     c.release();
     await pool.end();
   }
@@ -200,6 +202,9 @@ Deno.test({ name: "OJ2: an item kept as Only me connects only to A's own private
   await sql(`UPDATE public.library_private_items SET content = $2, content_hash = md5($2) WHERE id = $1::uuid`, [a2.landed.id, `${words} second item of A`]);
   await sql(`UPDATE public.library_private_items SET content = $2, content_hash = md5($2) WHERE id = $1::uuid`, [a3.landed.id, `${mark} ${words}`]);
   await sql(`UPDATE public.library_private_items SET content = $2, content_hash = md5($2), title = $3 WHERE id = $1::uuid`, [bItem, `${markB} ${words}`, `title ${markB}`]);
+  // B also holds an item with EXACTLY a1's text (the same hash): it is B's, so it is not one of A's other copies and not a connection of A's
+  const bCopy = (await addFiles("B", "only_me", [[`oj2bcopy-${tag}.pdf`, pdf("bob copy")]])).items[0].landed.id as string;
+  await sql(`UPDATE public.library_private_items SET content = $2, content_hash = md5($2), title = $3 WHERE id = $1::uuid`, [bCopy, `${mark} ${words}`, `copy ${markB}`]);
   const sharedId = crypto.randomUUID();
   await plant(async (q) => { await q(`INSERT INTO public.sources (id, title, content, url, domain) VALUES ($1::uuid, $2, $3, $4, 'lab.example')`, [sharedId, `shared ${markS}`, `${markS} ${words}`, `https://lab.example/${sharedId}`]); });
   const r = await jobOut("A", a1.job.id);
@@ -207,12 +212,13 @@ Deno.test({ name: "OJ2: an item kept as Only me connects only to A's own private
   const ids = r.json.connections.sources.map((s: J) => s.id).sort();
   assertEquals(ids, [a2.landed.id, a3.landed.id].sort(), "A's own other items, and only those");
   for (const s of r.json.connections.sources) assertEquals(s.kind, "own_private");
-  assert(!r.text.includes(markB) && !r.text.includes(markS) && !r.text.includes(bItem) && !r.text.includes(sharedId), "no shared page and nothing of B's in the connections, titles or anywhere");
+  assert(!r.text.includes(markB) && !r.text.includes(markS) && !r.text.includes(bItem) && !r.text.includes(bCopy) && !r.text.includes(sharedId), "no shared page and nothing of B's in the connections, titles or anywhere");
   assertEquals([r.json.landed.kind, r.json.passages, r.json.claims, r.json.topics, r.json.names, r.json.matched, r.json.who_sees, r.json.quality], ["own_private", null, null, null, null, null, "only_me", null]);
   assertEquals(r.json.duplicates, 1, "a3 holds exactly a1's text: one other copy of it in A's own items");
   // B reading their own item sees B's connections: not A's, not the shared page
   const rb = await jobOut("B", batchB.items[0].job.id);
-  assertEquals(rb.json.connections.sources, [], "B's item connects to none of A's items, nor to the shared page");
+  assertEquals(rb.json.connections.sources.map((x: J) => x.id), [bCopy], "B's item connects to B's own copy and to none of A's items, nor to the shared page");
+  assertEquals(rb.json.duplicates, 0, "B's own copy has other words (the hash differs): no duplicate");
   assert(!rb.text.includes(mark) && !rb.text.includes(markS) && !rb.text.includes(a1.landed.id));
   // the batch read: the three items' own figures; no figure for Only me items, which the pipeline writes no such rows for
   const b = await batchOut("A", done.id);
@@ -316,6 +322,10 @@ Deno.test({ name: "OJ5: an add into a document: held passages counted from rows,
   await call("A", "PATCH", `/workbench/contract/gaps/${gDismissed}`, { body: { state: "dismissed" } });
   const gOtherDoc = await gap("A", a2.path, `how the oj5${tag} pump seal is replaced`);
   const gB = await gap("B", b.path, `how the oj5${tag} pump seal is replaced`);
+  // a gap of B's carrying A's document's path (no route can make one: planted): it is B's, so it is not A's to read
+  const gBonA = crypto.randomUUID();
+  await sql(`INSERT INTO public.document_gaps (id, owner_sub, actor_sub, doc_path, text, text_norm) VALUES ($1::uuid, $2, $2, $3, $4, $5)`,
+    [gBonA, B, a.path, `how the oj5${tag} pump seal is replaced by B`, `how the oj5${tag} pump seal is replaced by b`]);
   const heldOf = async (who: string, refinery: string) => {
     const add = await call(who, "POST", "/workbench/intake/add", { body: { url: `https://lab.example.org/oj5-${tag}`, refinery_id: refinery } });
     assertEquals(add.status, 202, add.text);
@@ -333,7 +343,7 @@ Deno.test({ name: "OJ5: an add into a document: held passages counted from rows,
   assertEquals(r.status, 200, r.text);
   assertEquals([r.json.landed.kind, r.json.landed.id, r.json.passages, r.json.claims, r.json.topics, r.json.who_sees, r.json.batch], ["held", ha.held, nHeld, null, null, null, null]);
   assertEquals(r.json.connections.gaps.map((g: J) => g.id), [gHit], "only A's open gap of THIS document that the text speaks to");
-  assert(![gMiss, gDismissed, gOtherDoc, gB].some((id) => r.text.includes(id)), "not a gap of another document, a dismissed gap, a gap the text does not speak to, or B's");
+  assert(![gMiss, gDismissed, gOtherDoc, gB, gBonA].some((id) => r.text.includes(id)), "not a gap of another document, a dismissed gap, a gap the text does not speak to, or B's (nor one of B's that names A's document)");
   same(await jobOut("B", ha.job), await jobOut("A", MISSING), "B on A's add");
   // one person's held source is never another's: B's own add of the same address sees B's gap, never A's, and counts no copy of A's
   const hb = await heldOf("B", b.refinery);
@@ -357,14 +367,17 @@ Deno.test({ name: "OJ6: nothing private reaches a shared surface (search, shared
     for (const who of ["A", "B", "EVE"]) {
       for (const p of [`/workbench/contract/search?q=${m}`, `/workbench/contract/library/recent?days=7&limit=100`, `/workbench/search?q=${m}`, `/workbench/sources`]) {
         const r = await call(who, "GET", p);
-        assert(!r.text.includes(m), `${who} ${p} returned ${m}`);
+        // a search answer may echo the caller's own query back: that is the input, not a result
+        let body = r.text;
+        try { const j = JSON.parse(r.text); for (const k of ["query", "q", "search"]) delete j[k]; body = JSON.stringify(j); } catch { /* not json */ }
+        assert(!body.includes(m), `${who} ${p} returned ${m}`);
       }
     }
   }
   // a read writes nothing: the rows the outcome reads from do not move
-  const sig = async () => JSON.stringify((await sql(`SELECT (SELECT count(*) FROM public.import_jobs) AS j, (SELECT max(updated_at)::text FROM public.import_jobs) AS ju, (SELECT count(*) FROM public.import_batch_items) AS i,
-    (SELECT count(*) FROM public.library_private_items) AS p, (SELECT count(*) FROM public.sources) AS s, (SELECT count(*) FROM public.claims) AS c, (SELECT count(*) FROM public.document_gaps) AS g,
-    (SELECT max(updated_at)::text FROM public.document_gaps) AS gu, (SELECT count(*) FROM public.admin_audit) AS au`))[0]);
+  const sig = async () => JSON.stringify((await sql(`SELECT (SELECT count(*)::int FROM public.import_jobs) AS j, (SELECT max(updated_at)::text FROM public.import_jobs) AS ju, (SELECT count(*)::int FROM public.import_batch_items) AS i,
+    (SELECT count(*)::int FROM public.library_private_items) AS p, (SELECT count(*)::int FROM public.sources) AS s, (SELECT count(*)::int FROM public.claims) AS c, (SELECT count(*)::int FROM public.document_gaps) AS g,
+    (SELECT max(updated_at)::text FROM public.document_gaps) AS gu, (SELECT count(*)::int FROM public.admin_audit) AS au`))[0]);
   const before = await sig();
   assertEquals((await jobOut("A", state.sharedJob!)).status, 200);
   assertEquals((await batchOut("A", state.sharedBatch!)).status, 200);

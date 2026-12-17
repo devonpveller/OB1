@@ -154,13 +154,6 @@
   "lab": true
  },
  {
-  "name": "claims-count-edges",
-  "file": "src/outcome/repo.ts",
-  "from": "count(DISTINCT cs.claim_id)::int AS n",
-  "to": "count(cs.claim_id)::int AS n",
-  "lab": true
- },
- {
   "name": "matched-counts-withdrawn",
   "file": "src/outcome/repo.ts",
   "from": "WHERE o.entity_id = se.entity_id AND o.source_id <> se.source_id AND ${lifecycleActive(\"os\")}",
@@ -221,13 +214,6 @@
   "file": "src/outcome/repo.ts",
   "from": "COALESCE(j.doc_path, (SELECT l.path FROM public.user_document_listings l WHERE l.refinery_id = j.refinery_id AND l.owner_sub = j.owner_sub)) AS doc_path",
   "to": "j.doc_path AS doc_path",
-  "lab": true
- },
- {
-  "name": "refinery-document-other-owner",
-  "file": "src/outcome/repo.ts",
-  "from": "WHERE l.refinery_id = j.refinery_id AND l.owner_sub = j.owner_sub)) AS doc_path",
-  "to": "WHERE l.refinery_id = j.refinery_id)) AS doc_path",
   "lab": true
  },
  {

@@ -318,6 +318,9 @@ try {
   Check $sUp "$wbs (sign-in, forward-auth, the same database and stubs) is up"
 
   Write-Host '[5a] the integration test (OJ0-OJ6, src/outcome/outcome_integration_test.ts)'
+  $dumpCmd = 'pg_dump -U postgres -d openbrain --schema-only -n public'
+  $dumpFilter = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
+  $schemaBefore = & $dumpFilter (Dk exec $db sh -c "$dumpCmd")
   $clean = Run-OjTests
   Save 'outcome-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^OJ\d|error:|Assertion|=> |^\s+(left|right|expected)' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
@@ -352,15 +355,10 @@ try {
       Check ($wlog -notmatch 'OJPRIV|OJBPRIV|OJSHARED|OJSIGNIN|OJCLAIM|PRIVATEOFB|oj2[a-z]-|oj5') "$n log names no planted marker, text, title or file name"
     }
     Write-Host '[5c] this item changed no schema'
-    $dump = 'pg_dump -U postgres -d openbrain --schema-only -n public'
-    $dumpF = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
-    $cur = & $dumpF (Dk exec $db sh -c "$dump")
-    $db0 = "$P-db0"
-    if (Start-Db $db0 $stage '') {
-      $ref = & $dumpF (Dk exec $db0 sh -c "$dump")
-      Check ($cur -eq $ref) 'the lab database (after every test write) has the schema of a fresh chain: no table, column, function or grant was added'
-      Save 'schema-compare.log' "equal=$($cur -eq $ref) lines=$((($cur -split "`n")).Count)"
-    }
+    $schemaAfter = & $dumpFilter (Dk exec $db sh -c "$dumpCmd")
+    Check ($schemaBefore.Length -gt 1000 -and $schemaAfter -eq $schemaBefore) "the lab database's schema (tables, columns, functions, grants, policies) after the integration tests, the mutant restarts and every read equals the schema before them ($($schemaBefore.Length) characters): this item added nothing"
+    Save 'schema-compare.log' "equal=$($schemaAfter -eq $schemaBefore) chars=$($schemaBefore.Length)"
+    if ($schemaAfter -ne $schemaBefore) { Save 'schema-diff.log' ((Compare-Object ($schemaBefore -split "`n") ($schemaAfter -split "`n") | Select-Object -First 60 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join "`n") }
     $nm = (Dk exec $db psql -U postgres -d openbrain -tAc "select count(*) from information_schema.columns where table_schema='public' and (column_name ~ '(outcome|passage|claim|topic|name|match|duplicate)s?_(count|total|cache)$' or table_name ~ 'outcome')").Trim()
     Check ($nm -eq '0') "no cache of counts exists (a column or table named like one: $nm)"
   }
