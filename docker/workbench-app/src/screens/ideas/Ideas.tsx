@@ -4,7 +4,7 @@
 // known subject, so a different person on the page drops the list, the open idea, a half-typed revision and every read in
 // flight. An idea's text is shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage.
 // "Research this idea" calls the idea's own research-now (the request boundary); it never opens Start research.
-// "Refine it in chat" and "Discuss it" are not shown: their screens are not built yet.
+// "Refine it in chat" is not shown: its screen is not built yet. "Discuss it as a podcast" opens the shared About dialog (components/about).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { topicId } from "../../lib/attention";
 import { useTrackOpen } from "../../lib/use-attention";
@@ -14,6 +14,7 @@ import { navigate } from "../../lib/router";
 import { stateEpoch } from "../../lib/state";
 import { ago } from "../home/home-data";
 import { hrefOfPath } from "../documents/docs-data";
+import { PodAbout } from "../../components/about";
 import {
   approveQuestion, archive, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow,
   revise, runPrivately, STATE_LABEL, type IdeaDetail, type IdeaRow, type ResearchState, type Result,
@@ -33,12 +34,12 @@ export function Ideas({ subject, whoAnswered, onRetry = () => window.location.re
       </div>
     );
   }
-  return <IdeasScreen key={known} />;
+  return <IdeasScreen key={known} subject={known} />;
 }
 
 type ListState = { state: "loading" } | { state: "failed" } | { state: "ok"; rows: IdeaRow[] };
 
-function IdeasScreen() {
+function IdeasScreen({ subject }: { subject: string }) {
   const [list, setList] = useState<ListState>({ state: "loading" });
   // an address that names an idea (/ideas?idea=<id>, from Insights "Resume where I left off") opens it while it is listed; only an id is read from it
   const [sel, setSel] = useState<string | null>(() => { const v = new URLSearchParams(window.location.search).get("idea"); return v !== null && /^[0-9a-f-]{8,64}$/i.test(v) ? v : null; });
@@ -94,7 +95,7 @@ function IdeasScreen() {
               );
             })}
           </nav>
-          {openRow && <IdeaView key={openRow.id} row={openRow} onChanged={reload} />}
+          {openRow && <IdeaView key={openRow.id} row={openRow} subject={subject} onChanged={reload} />}
         </div>
       )}
     </div>
@@ -105,7 +106,7 @@ export const RESEARCH_POLL_MS = 5000;
 
 type Load<T> = { state: "loading" } | { state: "failed" } | { state: "gone" } | { state: "ok"; data: T };
 
-function IdeaView({ row, onChanged }: { row: IdeaRow; onChanged: () => void }) {
+function IdeaView({ row, subject, onChanged }: { row: IdeaRow; subject: string; onChanged: () => void }) {
   const id = row.id;
   const toast = useToast();
   const [d, setD] = useState<Load<IdeaDetail>>({ state: "loading" });
@@ -113,6 +114,7 @@ function IdeaView({ row, onChanged }: { row: IdeaRow; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
+  const [about, setAbout] = useState(false); // the shared About dialog ("Discuss it as a podcast"), opened for this idea
   const live = useRef(true);
   const reviseBtn = useRef<HTMLButtonElement>(null);
   // when the Revise form closes the cursor goes back to its button: asked for here, done after the commit in which the
@@ -198,6 +200,7 @@ function IdeaView({ row, onChanged }: { row: IdeaRow; onChanged: () => void }) {
             ? <Link to={docHref} className="btn" data-testid="act-document">Open its document</Link>
             : <button type="button" className="btn" disabled data-testid="act-document">Open its document</button>)
           : <button type="button" className="btn" disabled={busy || archived} onClick={doDocument} data-testid="act-document">Create a document from it</button>}
+        <button type="button" className="btn" disabled={busy} aria-haspopup="dialog" onClick={() => setAbout(true)} data-testid="act-podcast">Discuss it as a podcast</button>
         <button type="button" className="btn" ref={reviseBtn} disabled={busy || archived} aria-expanded={editing} onClick={() => setEditing(true)} data-testid="act-revise">Revise the idea</button>
         {archived
           ? <button type="button" className="btn" disabled={busy} onClick={doReopen} data-testid="act-reopen">Reopen this idea</button>
@@ -209,6 +212,7 @@ function IdeaView({ row, onChanged }: { row: IdeaRow; onChanged: () => void }) {
         Archive stops any scheduled research and moves the idea to Archived, where Reopen brings it back as it was.
       </p>
       {error && <p className="note-err" role="alert" data-testid="idea-error">{error}</p>}
+      {about && <PodAbout kind="idea" id={id} label={x.title || x.summary} subject={subject} onClose={() => setAbout(false)} />}
 
       {editing && (
         <ReviseForm current={x.summary} busy={busy}

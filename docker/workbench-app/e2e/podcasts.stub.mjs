@@ -3,7 +3,7 @@
 // fake's own status and range headers (200 / 206 / 416), so the browser plays and seeks it; every audio request is recorded with its Range.
 //   POST /__mode/<alice|bob|nobody>     who the next requests belong to
 //   POST /__hook/<name>   {json}        a test hook of the fake (render, share, fail-list, retry-fail ...)
-//   GET  /__state                       the fake's own record: episodes, requests, who the renderer was handed
+//   GET  /__state                       the fake's own record: episodes, requests (with the options and the stored input of one made from the About dialog), who the renderer was handed
 //   GET  /__ids                         the seeded ids
 //   GET  /__log                         every request seen (method, url, who, range, status, whether the door key was present)
 import http from "node:http";
@@ -39,8 +39,17 @@ ids.runA = fake.seed.run(A, { question: "ALPHA run question" });
 ids.runB = fake.seed.run(B, { question: "BRAVO run question" });
 ids.ideaA = fake.seed.idea(A, { title: "ALPHA idea" });
 ids.ideaB = fake.seed.idea(B, { title: "BRAVO idea" });
-ids.docA = fake.seed.document(A, { path: "documents/k-a/Plan.md", title: "ALPHA plan" });
+ids.docA = fake.seed.document(A, { path: "documents/k-a/Plan.md", title: "ALPHA plan", body: "ALPHA plan intro.\n\n## Power\nthe board draws 380 W under load." });
 ids.docB = fake.seed.document(B, { path: "documents/k-b/Secret.md", title: "BRAVO secret" });
+// rwr-pod-about: what could be ticked for alice's idea: her own claims (one already cloud-readable), an active source and a hidden one; bob's claim on the same
+// idea and bob's own idea's claim are planted markers that must never reach alice's page or her request
+ids.c1 = fake.seed.claim(ids.ideaA, A, { text: "ALPHA claim one: the board needs a BIOS update", marker: "private" });
+ids.c2 = fake.seed.claim(ids.ideaA, A, { text: "ALPHA claim two: stock coolers throttle", marker: "cloud" });
+ids.c3 = fake.seed.claim(ids.ideaA, A, { text: "ALPHA claim three: the part draws 380 W", marker: "private" });
+ids.cBonA = fake.seed.claim(ids.ideaA, B, { text: "BRAVO-CLAIM-ON-ALPHAS-IDEA" });
+ids.cB = fake.seed.claim(ids.ideaB, B, { text: "BRAVO-CLAIM-OF-BOBS-IDEA" });
+ids.s1 = fake.seed.source(ids.ideaA, { title: "ALPHA vendor CPU support list", marker: "cloud" });
+ids.sHidden = fake.seed.source(ids.ideaA, { title: "ALPHA-HIDDEN-SOURCE", hidden: true });
 ids.reportA = fake.seed.report(A);
 ids.reportB = fake.seed.report(B);
 fake.seed.page("retrieval", "Retrieval");

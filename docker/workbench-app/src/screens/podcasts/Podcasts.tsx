@@ -18,10 +18,11 @@ import { ApiError } from "../../lib/api";
 import { forgetSettingsRead } from "../../lib/settings-read";
 import { stateEpoch } from "../../lib/state";
 import {
-  audioUrl, beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
+  aboutSearch, audioUrl, beingMade, failed, fromSearch, KINDS, lengthText, makeBody, makeEpisode, makeRequested, ownerLabel, pinCounts, readEpisodes, readPins, readRequests, readSources, readTab, readTeams,
   retryRequest, TABS, tabCounts, TAB_UNCONFIRMED, timeline, TITLE_MAX, UNCONFIRMED, when, whoIsSignedIn, writeTab, type Episode, type Kind, type Pin, type RenderRequest, type Source, type Tab, type Team,
 } from "./podcasts-data";
 import { FailedCard } from "./FailedCard";
+import { PodAbout } from "../../components/about";
 import "./podcasts.css";
 
 type Load<T> = { state: "loading" } | { state: "failed" } | { state: "ok"; data: T };
@@ -43,7 +44,10 @@ export function Podcasts({ subject, whoAnswered, onRetry = () => window.location
   }
   syncKeptSubject(known);
   const search = window.location.search;
-  return <PodcastsScreen key={known + "|" + search} search={search} subject={known} />;
+  // ?about= opens the About dialog and is taken out of the address when it closes: it is not part of the screen's identity, so closing it never remounts the screen
+  const q = new URLSearchParams(search);
+  q.delete("about");
+  return <PodcastsScreen key={known + "|" + q.toString()} search={search} subject={known} />;
 }
 
 // One list: loads on mount and on reload(); a failed RE-read keeps what is on screen (never an empty list).
@@ -70,6 +74,13 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
   const q = kept.text;
   const [playing, setPlaying] = useState<string | null>(null);
   const [making, setMaking] = useState(() => fromSearch(search) !== null || makeRequested(search));
+  const [about, setAbout] = useState(() => aboutSearch(search)); // the shared About dialog, opened by ?about=<kind>:<id>
+  // closing the dialog (or a different person arriving) takes ?about= out of the address, so a reload or the next person does not open it again
+  const closeAbout = useCallback(() => {
+    setAbout(null);
+    const u = new URL(window.location.href);
+    if (u.searchParams.has("about")) { u.searchParams.delete("about"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash); }
+  }, []);
   const [note, setNote] = useState<string | null>(null);
   const [retryMsg, setRetryMsg] = useState<{ id: string; text: string } | null>(null);
   const live = useRef(true);
@@ -158,6 +169,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
       </div>
 
       {note && <p className="meta" role="status" data-testid="make-note">{note}</p>}
+      {about && <PodAbout kind={about.kind} id={about.id} label="" subject={subject} onClose={closeAbout} onMade={reloadReqs} />}
       {making && (
         <MakeDialog search={search} onClose={() => setMaking(false)}
           onMade={(title) => { setMaking(false); setNote(`Asked for "${title}". It is listed under In progress until it is ready.`); reloadReqs(); }} />

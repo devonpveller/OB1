@@ -140,9 +140,9 @@ describe("the open idea", () => {
     await renderApp();
     await waitFor(() => expect(screen.getByTestId("idea-view").textContent).toMatch(/from a Mattermost message/));
   });
-  it("Discuss it and Refine it in chat are not shown (their screens are not built)", async () => {
+  it("Refine it in chat and a chat Discuss it are not shown (the chat screen is not built); Discuss it as a podcast is the shared About dialog's door (rwr-pod-about)", async () => {
     await renderApp();
-    expect(screen.queryByText(/Discuss it/)).toBeNull();
+    expect(screen.queryAllByText(/Discuss it/).map((e) => e.textContent)).toEqual(["Discuss it as a podcast"]);
     expect(screen.queryByText(/Refine it in chat/)).toBeNull();
   });
 });

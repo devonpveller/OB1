@@ -248,6 +248,14 @@ export function fromSearch(search: string): { kind: Kind; id: string } | null {
   const m = v === null ? null : /^(run|idea|report):(.+)$/.exec(v);
   return m && UUID.test(m[2]) ? { kind: m[1] as Kind, id: m[2] } : null;
 }
+// ?about=<kind>:<id> opens the shared About dialog ("Discuss it as a podcast", components/about) on one of the caller's own things. Only an idea, a run or a
+// report (ids that are UUIDs): the address never carries a name, a path or a passage.
+export function aboutSearch(search: string): { kind: "idea" | "run" | "report"; id: string } | null {
+  const v = new URLSearchParams(search).get("about");
+  const m = v === null ? null : /^(run|idea|report):(.+)$/.exec(v);
+  return m && UUID.test(m[2]) ? { kind: m[1] as "idea" | "run" | "report", id: m[2] } : null;
+}
+export const aboutHref = (kind: "run" | "idea" | "report", id: string) => `/podcasts?about=${kind}:${enc(id)}`;
 export const makeHref = (kind: "run" | "idea" | "report", id: string) => `/podcasts?from=${kind}:${enc(id)}`;
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
