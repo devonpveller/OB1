@@ -1442,6 +1442,17 @@ export type PodPinRemoved = {
   id: string;
 };
 
+export type PodcastAboutOptions = {
+  scope?: string;
+  passage?: string;
+  chosen?: Array<{
+    type: string;
+    id: string;
+  }>;
+  focus?: string;
+  length_minutes?: number;
+};
+
 export type PodcastDisclosureItem = {
   type: string;
   id: string;
@@ -1458,6 +1469,41 @@ export type PodcastEpisode = {
   shared: boolean;
   mine: boolean;
   created_at: string;
+};
+
+export type PodcastInputsPreview = {
+  kind: string;
+  id: string;
+  scope: string;
+  scopes: Array<string>;
+  items: Array<{
+    type: string;
+    id: string;
+    label: string;
+    marker: string;
+    included: boolean;
+  }>;
+  counts: Record<string, number>;
+  candidates: Record<string, number>;
+  cut: boolean;
+  limit: number;
+  text_chars: number;
+  limits: {
+    focus_chars: number;
+    passage_chars: number;
+    chosen_max: number;
+    length_min: number;
+    length_max: number;
+    length_presets: Array<number>;
+  };
+};
+
+export type PodcastInputsPreviewBody = {
+  from: {
+    kind: string;
+    id: string;
+  };
+  options?: PodcastAboutOptions;
 };
 
 export type PodcastPatchBody = {
@@ -1526,6 +1572,7 @@ export type PodcastRenderRequestBody = {
     kind: string;
     id: string;
   };
+  options?: PodcastAboutOptions;
   refinery_id?: string;
 };
 

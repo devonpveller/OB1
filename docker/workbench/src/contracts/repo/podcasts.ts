@@ -9,7 +9,9 @@ import { BadRequest } from "../logic/scope.ts";
 import {
   type DisclosureItem, disclosureHash, disclosureText, type FromRef, isCloudTaggable, item, itemsOf, kindEntry, parseFrom,
 } from "../logic/episode_inputs.ts";
-import { type ResolveDeps, resolveFrom } from "./episode_inputs.ts";
+import { type ResolveDeps, resolveFrom, resolveParts, UnknownChosen } from "./episode_inputs.ts";
+import { CHOSEN_MAX, compose, defaultScope, FOCUS_MAX, LENGTH_MAX, LENGTH_MIN, LENGTH_PRESETS, type Options, parseOptions, PASSAGE_MAX, scopesOf } from "../logic/pod_about.ts";
+import { CLAIMS_LISTED_MAX } from "../logic/episode_inputs.ts";
 import { kindLine, type Medians, NO_STAGE, STAGES, stageView } from "../logic/pod_progress.ts";
 import { type FailureView, failureView } from "../logic/pod_failure.ts";
 
@@ -145,6 +147,8 @@ export interface RequestIn {
   // exactly one of these two: a room transcript (the original input), or the thing to make the episode from
   transcript?: { title: string; turns: { presenterId: string; text: string }[] };
   from?: FromRef;
+  // rwr-pod-about-api: what was chosen about `from` (scope, claims ticked, passage, focus, length); only with `from`
+  options?: unknown;
   // rw-p8a4-ideas (D17 item 6): a podcast engaged from inside an idea refinery is recorded as its member
   refinery_id?: string;
 }
@@ -153,6 +157,7 @@ export const NO_INPUT = "no such input";
 
 export async function createRequest(db: Db, who: { sub: string; actor: string }, b: RequestIn, deps?: Omit<ResolveDeps, "db">) {
   if ((b.transcript === undefined) === (b.from === undefined)) throw new BadRequest("send either a transcript or from, not both and not neither");
+  if (b.options !== undefined && b.from === undefined) throw new BadRequest("options go with from"); 
   const team = await db.query<{ id: string }>(`SELECT id FROM public.podcast_teams WHERE id = $1 AND owner_sub = $2`, [b.team_id, who.sub]);
   if (!team.length) throw new NotFound("no such team");
   let input: Record<string, unknown>;
@@ -160,9 +165,18 @@ export async function createRequest(db: Db, who: { sub: string; actor: string },
     const from = parseFrom(b.from);
     // registered, not usable yet: the same answer whatever the id (it looks nothing up)
     if (!kindEntry(from.kind)!.available) throw new Conflict("episodes from this kind are not available yet", { code: "kind-unavailable" });
-    const m = await resolveFrom({ db, ...deps }, who as Identity, from);
+    const opts = parseOptions(b.options, from.kind); // shape and bounds only: a fixed sentence, nothing looked up
+    let m;
+    try {
+      m = await resolveFrom({ db, ...deps }, who as Identity, from, opts);
+    } catch (e) {
+      if (e instanceof UnknownChosen) throw new NotFound(NO_INPUT); // a chosen id that is not the owner's own for this thing is a missing thing
+      throw e;
+    }
     if (!m) throw new NotFound(NO_INPUT); // another user's, a missing one and an id that cannot exist: one answer
-    input = { source: { kind: from.kind, id: from.id, title: b.title, text: m.text, items: m.items } };
+    // what was chosen is recorded beside what it gave: the items are exactly those the person ticked, nothing else is in `text`
+    input = { source: { kind: from.kind, id: from.id, title: b.title, text: m.text, items: m.items,
+      ...(opts.scope ? { scope: opts.scope } : {}), ...(opts.focus ? { focus: opts.focus } : {}), ...(opts.length_minutes ? { length_minutes: opts.length_minutes } : {}) } };
   } else {
     const transcript = b.transcript!;
     const members = new Set((await db.query<{ presenter_id: string }>(
@@ -374,4 +388,31 @@ export async function retryRequest(db: Db, sub: string, id: string, who?: Identi
   );
   if (!mine.length) throw new NotFound(NO_SUCH_REQUEST);
   throw new Conflict(`only a failed request can be retried: this one is ${mine[0].state}`, { state: mine[0].state });
+}
+
+// -- rwr-pod-about-api: what a request with these options would hold, BEFORE it is made ---------------------------------------
+// The same owner-checked parts and the same compose() as createRequest, so the list shown is the material recorded: nothing the person
+// did not choose is in either. Read-only. The answer is the owner's: a thing that is not theirs, a missing one, an id that cannot exist
+// and a chosen id that is not theirs for this thing are one NotFound with one sentence.
+export async function inputsPreview(db: Db, who: { sub: string; actor: string }, b: { from?: unknown; options?: unknown }, deps?: Omit<ResolveDeps, "db">) {
+  const from = parseFrom(b.from);
+  if (!kindEntry(from.kind)!.available) throw new Conflict("episodes from this kind are not available yet", { code: "kind-unavailable" });
+  const opts: Options = parseOptions(b.options, from.kind);
+  const parts = await resolveParts({ db, ...deps }, who as Identity, from);
+  if (!parts) throw new NotFound(NO_INPUT);
+  const { m, unknown } = compose(parts, from.kind, opts);
+  if (unknown.length || !m) throw new NotFound(NO_INPUT);
+  const all = [...parts.head, ...parts.candidates.map((c) => c.item)];
+  const marked = await withCloudMarkers(db, who.sub, all);
+  const key = (i: { type: string; id: string }) => `${i.type}:${i.id}`;
+  const items = marked.map((i, n) => ({ ...i, included: n < parts.head.length || m.included.has(key(i)) }));
+  const tally = (xs: { type: string }[]) => xs.reduce<Record<string, number>>((o, x) => (o[x.type] = (o[x.type] ?? 0) + 1, o), {});
+  const candidates = tally(all);
+  if (parts.claimsTotal > parts.candidates.length) candidates.claim = parts.claimsTotal;
+  return {
+    kind: from.kind, id: from.id, scope: opts.scope ?? defaultScope(from.kind), scopes: [...scopesOf(from.kind)], items,
+    counts: tally(items.filter((i) => i.included)), candidates, cut: parts.claimsTotal > parts.candidates.length, limit: CLAIMS_LISTED_MAX,
+    text_chars: Array.from(m.text).length,
+    limits: { focus_chars: FOCUS_MAX, passage_chars: PASSAGE_MAX, chosen_max: CHOSEN_MAX, length_min: LENGTH_MIN, length_max: LENGTH_MAX, length_presets: [...LENGTH_PRESETS] },
+  };
 }

@@ -20,7 +20,7 @@ import { AUDIO_CACHE_CONTROL, AudioUnavailable, type ByteRange, mayHearShared, m
 import { podScript } from "../repo/pod_script.ts";
 import { ErrorBody, limit, pathParam, UUID_RE } from "../schemas/common.ts";
 import {
-  Podcasts, PodScript, Presenters, RenderRequest, RenderRequestBody, RenderRequests, PodcastPatchBody, PodcastPatchResult, ShareDisclosure, Teams,
+  InputsPreview, InputsPreviewBody, Podcasts, PodScript, Presenters, RenderRequest, RenderRequestBody, RenderRequests, PodcastPatchBody, PodcastPatchResult, ShareDisclosure, Teams,
 } from "../schemas/podcasts.ts";
 import { EX } from "../schemas/examples.ts";
 import { FX } from "../schemas/fixtures.ts";
@@ -169,6 +169,25 @@ export function registerPodcasts(app: ContractApp, deps: ContractDeps) {
       handOff(deps, String(row.id));
       return send(c, RenderRequest, row, 202);
     } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // rwr-pod-about-api: what a request with these options would hold, before it is made (the About dialog's "Goes in" list)
+  op(app, createRoute({
+    method: "post", path: `${PREFIX}/podcasts/inputs-preview`, operationId: "podcastInputsPreview", tags: T,
+    summary: "what an episode made from one of the caller's own things would be made from, under the options chosen: the thing, every claim that could be ticked, which are included, and the counts; read-only",
+    description: "The same owner-checked parts and the same rule as POST /podcasts/requests, so the list is exactly what the request records. Another person's thing, a missing one, an id that cannot exist and a " +
+      "claim id that is not the caller's own for this thing all answer the same 404. Every answer is `Cache-Control: private, no-store`.",
+    request: { body: body(InputsPreviewBody, EX.podcastInputsPreviewBody) },
+    responses: { 200: json(InputsPreview, EX.podcastInputsPreview, "the list and the counts"), ...errors },
+  }), async (c) => {
+    try {
+      c.header("cache-control", "private, no-store"); // the list is the owner's: no shared cache keeps it, on any answer
+      const who = await identityOf(c);
+      return send(c, InputsPreview, await pod.inputsPreview(deps.db, who, c.req.valid("json"), { readOwnDocument: deps.readOwnDocument }));
+    } catch (e) {
+      c.header("cache-control", "private, no-store");
       return fail(c, e);
     }
   });
