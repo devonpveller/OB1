@@ -15,15 +15,17 @@ export const MUTANTS = [
   { name: "reader-keeps-an-older-failure", file: S, from: "(e) => { if (my === seq.current && epoch === stateEpoch()) setS({ state: \"failed\"", to: "(e) => { if (epoch === stateEpoch()) setS({ state: \"failed\"" },
   { name: "reader-drops-nothing-on-a-new-key", equivalent: true, file: S, from: "const my = ++seq.current;", to: "const my = seq.current;" },
   { name: "scope-change-does-not-re-read", file: S, from: "const askedKey = (a: Asked) => a.scope + \"|\" +", to: "const askedKey = (a: Asked) => \"\" + \"|\" +" },
-  { name: "make-ready-while-a-read-is-pending", file: S, from: "const ready = !!pv && !pending && !!team", to: "const ready = !!pv && !!team" },
+  { name: "make-ready-while-a-read-is-pending", file: S, from: "const canMake = !!pv && !pending && !!team", to: "const canMake = !!pv && !!team" },
   { name: "pending-is-never-seen", file: S, from: "const pending = pv !== null && askedKey(pv.asked) !== key;", to: "const pending = false;" },
-  { name: "make-ready-while-busy", file: S, from: "minutes !== null && !busy && teams.state === \"ok\";", to: "minutes !== null && teams.state === \"ok\";" },
-  { name: "make-ready-without-a-team", file: S, from: "const ready = !!pv && !pending && !!team && ", to: "const ready = !!pv && !pending && " },
+  { name: "make-ready-while-busy", file: S, from: "const ready = canMake && !busy;", to: "const ready = canMake;" },
+  { name: "make-ready-without-a-team", file: S, from: "const canMake = !!pv && !pending && !!team && ", to: "const canMake = !!pv && !pending && " },
   // the person
   { name: "no-who-check-before-the-write", file: S, from: "if (who === \"other\") { onClose(); return; }", to: "" },
   { name: "unknown-who-still-sends", file: S, from: "if (who === \"unknown\") { setBusy(false); setFail({ unconfirmed: true }); return; }", to: "" },
   { name: "epoch-not-rechecked-after-the-who-check", file: S, from: "if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said", to: "if (!live.current) return;" },
-  { name: "epoch-not-rechecked-after-the-write", file: S, from: "const out = await makePodcast(body);\n    if (!live.current || epoch !== stateEpoch()) return;", to: "const out = await makePodcast(body);\n    if (!live.current) return;" },
+  { name: "epoch-not-rechecked-after-the-write", file: S, from: `const out = await makePodcast(body);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `const out = await makePodcast(body);
+      if (!live.current) return;` },
   { name: "dialog-stays-for-the-next-person", file: S, from: "if (stateEpoch() !== epoch0.current) closeRef.current();", to: "if (false) { live.current = false; closeRef.current(); }" },
   { name: "toast-names-the-thing", file: S, from: "toast({ message: \"Podcast requested. It appears under Podcasts › In progress.\" });", to: "toast({ message: `Podcast about ${label} requested. It appears under Podcasts › In progress.` });" },
   // the tick list and the request
@@ -55,10 +57,8 @@ export const MUTANTS = [
   { name: "failure-card-says-fixable", file: S, from: "<FailureCard testid=\"about-failure\" what={words(\"The episode could not be asked for.\")} fixable={false}", to: "<FailureCard testid=\"about-failure\" what={words(\"The episode could not be asked for.\")} fixable fixes={[{ label: words(\"Open settings\"), to: \"/settings\" }]}" },
   // the stylesheet
   { name: "limit-binds-every-scope", file: S, from: 'const atMax = scope === "chosen" && ticks.length >= lim.chosenMax;', to: 'const atMax = ticks.length >= lim.chosenMax;' },
-  { name: "retry-asks-again-without-looking", file: S, from: "if (!made) { await make(); return; }", to: "{ await make(); return; }" },
-  { name: "retry-with-an-unreadable-list-asks-again", file: S, from: `if (live.current && epoch === stateEpoch()) setFail({ unchecked: true });
-      return;`, to: `await make();
-      return;` },
+  { name: "retry-asks-again-without-looking", file: S, from: "if (!made) { setBusy(false); await makeRef.current(); return; }", to: "{ setBusy(false); await makeRef.current(); return; }" },
+  { name: "retry-with-an-unreadable-list-asks-again", file: S, from: "if (live.current && epoch === stateEpoch()) { setBusy(false); setFail({ unchecked: true }); }", to: "await makeRef.current();" },
   { name: "card-claims-nothing-was-sent", file: S, from: "The request may or may not have reached the server. Retry first looks", to: "Nothing was sent. Retry first looks" },
   { name: "footer-is-plain-text", file: S, from: '<Link to="/podcasts" onClick={() => { if (!busy) onClose(); }}>Podcasts › In progress</Link>', to: "Podcasts › In progress" },
   { name: "focus-cut-through-a-pair", file: D, from: String.raw`for (const ch of s.replace(/[\r\n\t]+/g, " ").replace(CONTROL, "")) {
@@ -69,6 +69,15 @@ export const MUTANTS = [
   { name: "css-group-label-borrows-the-host", file: C, from: ".about .lab { font-family: var(--font-mono);", to: ".about .labx { font-family: var(--font-mono);" },
   { name: "focus-not-cut", file: D, from: "if (out.length + ch.length > max) break;", to: "" },
   { name: "focus-keeps-control-characters", file: D, from: String.raw`for (const ch of s.replace(/[\r\n\t]+/g, " ").replace(CONTROL, "")) {`, to: String.raw`for (const ch of s.replace(/[\r\n\t]+/g, " ")) {` },
+  { name: "retry-matches-by-time-window", file: S, from: "!before.has(r.id) && r.teamId === a.team", to: "Date.parse(r.createdAt) >= Date.now() - 120000 && r.teamId === a.team" },
+  { name: "retry-does-not-hold-busy", file: S, from: `    going.current = true;
+    setBusy(true);
+    let made = false;`, to: `    going.current = true;
+    let made = false;` },
+  { name: "send-has-no-single-flight-guard", file: S, from: "if (!canMake || !pv || going.current) return;", to: "if (!canMake || !pv) return;" },
+  { name: "retry-has-no-single-flight-guard", equivalent: true, file: S, from: `if (going.current) return;
+    const a = attempt.current;`, to: `const a = attempt.current;` },
+  { name: "retry-guesses-without-a-snapshot", equivalent: true, file: S, from: 'if (!a.before) throw new Error("no snapshot");', to: "" },
   { name: "css-bare-rule", file: C, from: ".about { min-width: 0; }", to: ".about { min-width: 0; }\n.about-item { gap: 1px; }" },
   { name: "css-item-does-not-wrap", file: C, from: ".about .about-item { display: flex; flex-wrap: wrap;", to: ".about .about-item { display: flex;" },
   { name: "css-dialog-scrolls-sideways", file: C, from: "padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; }", to: "padding: 18px; display: flex; flex-direction: column; gap: 14px; }" },

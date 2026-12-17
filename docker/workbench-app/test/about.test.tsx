@@ -430,6 +430,7 @@ describe("the person on the page", () => {
     g.go();
     await later();
     expect(makes()).toHaveLength(0);
+    expect(sent.filter((s) => s.url.includes("/podcasts/requests"))).toHaveLength(0); // not even the snapshot read goes out for the next person
     expect(screen.getByTestId("toasts").textContent).toBe("");
     expect(onMade).not.toHaveBeenCalled();
   });
@@ -741,6 +742,84 @@ describe("round 2: a request that failed on the way may have been made", () => {
     override = (m, u) => (m === "POST" && u.endsWith("/podcasts/requests") ? new Response("{}", { status: 400 }) : null);
     make();
     await screen.findByTestId("about-fail");
-    expect(sent.filter((s) => s.method === "GET" && s.url.includes("/podcasts/requests"))).toHaveLength(0);
+    expect(sent.filter((s) => s.method === "GET" && s.url.includes("/podcasts/requests"))).toHaveLength(1); // only the snapshot taken before the send, no Retry read
+  });
+});
+
+describe("round 3: Retry decides from a snapshot of the person's own requests, and one click is one request", () => {
+  const fail5 = (create: boolean) => { override = (m, u, b) => {
+    if (m === "POST" && u.endsWith("/podcasts/requests")) { if (create) fake.handle(m, u, b, who); return new Response("{}", { status: 502 }); }
+    return null;
+  }; };
+  it("R1: a request of the same team and title that was there BEFORE the attempt is not this attempt: Retry asks again", async () => {
+    await open();
+    fake.seed.request(fake.people.alice.sub, { team_id: ids.teamA2, title: "Plan the CPU upgrade", created_at: new Date(Date.now() - 60000).toISOString() });
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    override = null;
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(makes()).toHaveLength(2);
+    expect(screen.getByTestId("toasts").textContent).not.toContain("already requested");
+  });
+  it("no clock is compared: a request made by the attempt is taken as made even when its stamp is hours off the browser's clock", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    for (const r of fake.t.requests.values()) r.created_at = new Date(Date.now() - 6 * 3600_000).toISOString();
+    override = null;
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(makes()).toHaveLength(1);
+    expect(screen.getByTestId("toasts").textContent).toContain("already requested");
+  });
+  it("when the snapshot before the send could not be read, Retry guesses nothing: it asks nothing and says so", async () => {
+    await open();
+    let first = true;
+    override = (m, u, b) => {
+      if (m === "GET" && u.includes("/podcasts/requests") && first) { first = false; return new Response("{}", { status: 500 }); }
+      if (m === "POST" && u.endsWith("/podcasts/requests")) { fake.handle(m, u, b, who); return new Response("{}", { status: 502 }); }
+      return null;
+    };
+    make();
+    const card = await screen.findByTestId("about-failure");
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await screen.findByTestId("about-unchecked");
+    expect(makes()).toHaveLength(1);
+  });
+  it("R3: while Retry reads the list Make podcast is off and so is Retry", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    override = null;
+    const g = deferred();
+    holds.push({ re: /GET .*podcasts\/requests/, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("about-make")).toHaveProperty("disabled", true));
+    expect(within(card).getByTestId("fc-retry")).toHaveProperty("disabled", true);
+    g.go();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(makes()).toHaveLength(2);
+  });
+  it("R3b: a Make click that slips in while Retry reads the list sends nothing more; one click is one request", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    override = null;
+    const gList = deferred(), gPost = deferred();
+    holds.push({ re: /GET .*podcasts\/requests/, p: gList.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(screen.getByTestId("about-make")).toHaveProperty("disabled", true));
+    holds.push({ re: /POST .*podcasts\/requests$/, p: gPost.p });
+    // the button cannot be pressed (React drops a click on a disabled button), so call the handler it holds directly, as a stale closure would
+    const btn = screen.getByTestId("about-make");
+    const propsKey = Object.keys(btn).find((k) => k.startsWith("__reactProps"))!;
+    act(() => { (btn as any)[propsKey].onClick(); });
+    await later();
+    expect(makes()).toHaveLength(1); // nothing went out while the list was being read
+    gList.go(); gPost.go();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await later();
+    expect(makes()).toHaveLength(2); // the first (502) and exactly one more
   });
 });

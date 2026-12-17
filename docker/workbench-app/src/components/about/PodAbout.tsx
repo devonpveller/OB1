@@ -135,43 +135,63 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   };
 
   // ---- the request
-  const attempt = useRef<{ at: number; team: string; title: string } | null>(null); // the last request we sent: what a Retry looks for before it asks again
-  const ready = !!pv && !pending && !!team && minutes !== null && !busy && teams.state === "ok";
+  // the last request we sent: its team and title, and the ids of the person's own requests that existed just BEFORE it was sent (null = that read failed).
+  // A Retry takes a request as already made only when its id is not in that snapshot (and its team and title match): no clock is compared.
+  const attempt = useRef<{ team: string; title: string; before: Set<string> | null } | null>(null);
+  const going = useRef(false); // held, synchronously, from the first click until the answer: a second send cannot start however stale the click's closure is
+  const makeRef = useRef<() => Promise<void>>(async () => {});
+  const canMake = !!pv && !pending && !!team && minutes !== null && teams.state === "ok";
+  const ready = canMake && !busy;
   async function make() {
-    if (!ready || !pv) return;
-    const epoch = stateEpoch();
-    const body = makeBody(pv, team, label, focus, minutes);
-    attempt.current = { at: Date.now(), team: body.team_id, title: body.title };
-    setBusy(true); setFail(null);
-    const who = await whoIsSignedIn(subject);
-    if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said
-    if (who === "other") { onClose(); return; }
-    if (who === "unknown") { setBusy(false); setFail({ unconfirmed: true }); return; }
-    const out = await makePodcast(body);
-    if (!live.current || epoch !== stateEpoch()) return;
-    setBusy(false);
-    if (!out.ok) { setFail({ status: out.status }); return; }
-    toast({ message: "Podcast requested. It appears under Podcasts › In progress." });
-    onMade?.();
-    onClose();
+    if (!canMake || !pv || going.current) return;
+    going.current = true;
+    try {
+      const epoch = stateEpoch();
+      const body = makeBody(pv, team, label, focus, minutes);
+      setBusy(true); setFail(null);
+      const who = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said
+      if (who === "other") { onClose(); return; }
+      if (who === "unknown") { setBusy(false); setFail({ unconfirmed: true }); return; }
+      let before: Set<string> | null = null;
+      try { before = new Set((await readRequests()).map((r) => r.id)); } catch { before = null; }
+      if (!live.current || epoch !== stateEpoch()) return;
+      attempt.current = { team: body.team_id, title: body.title, before };
+      const out = await makePodcast(body);
+      if (!live.current || epoch !== stateEpoch()) return;
+      setBusy(false);
+      if (!out.ok) { setFail({ status: out.status }); return; }
+      toast({ message: "Podcast requested. It appears under Podcasts › In progress." });
+      onMade?.();
+      onClose();
+    } finally { going.current = false; }
   }
+  makeRef.current = make;
 
-  // A failed request that is not a 4xx (a 5xx, a network failure) may have been made by the server. Retry first reads the person's own list: a request of the
-  // same team and title made since this attempt began is taken as made (nothing is asked twice); a list that cannot be read asks nothing and says so.
+  // A failed request that is not a 4xx (a 5xx, a network failure) may have been made by the server. Retry first reads the person's own list: a request that was
+  // not there before the attempt, of the same team and title, is taken as made (nothing is asked twice). With no snapshot, or a list that cannot be read, it asks
+  // nothing and says so. The dialog stays busy (Make and Retry off) for the whole read.
   async function retryMake() {
+    if (going.current) return;
     const a = attempt.current;
+    if (!a) { await makeRef.current(); return; }
     const epoch = stateEpoch();
-    if (!a) { await make(); return; }
+    going.current = true;
+    setBusy(true);
     let made = false;
     try {
+      if (!a.before) throw new Error("no snapshot");
+      const before = a.before;
       const rs = await readRequests();
-      made = rs.some((r) => r.teamId === a.team && r.title === a.title && r.state !== "failed" && Date.parse(r.createdAt) >= a.at - 120000);
+      made = rs.some((r) => !before.has(r.id) && r.teamId === a.team && r.title === a.title && r.state !== "failed");
     } catch {
-      if (live.current && epoch === stateEpoch()) setFail({ unchecked: true });
+      going.current = false;
+      if (live.current && epoch === stateEpoch()) { setBusy(false); setFail({ unchecked: true }); }
       return;
     }
+    going.current = false;
     if (!live.current || epoch !== stateEpoch()) return;
-    if (!made) { await make(); return; }
+    if (!made) { setBusy(false); await makeRef.current(); return; }
     toast({ message: "It looks like the podcast was already requested. It appears under Podcasts › In progress." });
     onMade?.();
     onClose();
