@@ -202,7 +202,7 @@ try {
     & git -C $ob1 archive --format=tar -o $tar $BaseSha
     & tar -xf $tar -C $tree
     Remove-Item -Force $tar
-    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
+    $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" --build-arg "WORKBENCH_TEST_GATE=skipped" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
     $script:made.images += $wbTag
   }
