@@ -29,7 +29,7 @@ export const AVAILABLE = ["run", "report", "document", "idea", "topic"];
 export const AUDIO_CACHE_CONTROL = "private, no-store";
 export const CLAIMS_LISTED_MAX = 199;
 export const SOURCES_LISTED_MAX = 50;
-export const CHOSEN_MAX = 200;
+export const CHOSEN_MAX = 249;
 export const FOCUS_MAX = 300;
 export const PASSAGE_MAX = 4000;
 export const LENGTH_MIN = 3;
@@ -41,7 +41,7 @@ export const SCOPES = { idea: ["all", "this", "chosen"], report: ["all", "this",
 export const SENTENCES = {
   shape: "options is an object with scope, passage, chosen, focus and length_minutes",
   scope: "that scope is not available for this kind of thing",
-  chosen: "chosen is a list of {type, id}: claims only, at most 200, each once",
+  chosen: "chosen is a list of {type, id}: claims or sources, at most 249, each once",
   chosenScope: "chosen items go with the scope chosen, and only with it",
   passage: "passage is the highlighted words or the section's heading: one non-empty text within the limit",
   passageScope: "passage goes with the highlight and section scopes, and only with them",

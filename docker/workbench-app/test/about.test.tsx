@@ -80,6 +80,13 @@ const settled = async () => { await waitFor(() => expect(screen.queryByTestId("g
 const make = () => fireEvent.click(screen.getByTestId("about-make"));
 const page = () => document.body.innerHTML;
 const scopeLabels = () => [...screen.getByTestId("about-scopes").querySelectorAll("label")].map((l) => l.textContent);
+// the server's limit on ticked ids is 249 (every item a thing can list); a smaller one is put in the preview's own answer so the dialog's guard can be reached with few items
+const capAt = (n: number) => { override = (m, u, b) => {
+  if (!u.endsWith("/inputs-preview")) return null;
+  const a = fake.handle(m, u, b, who);
+  if (a.status === 200) a.body.limits.chosen_max = n;
+  return new Response(JSON.stringify(a.body), { status: a.status });
+}; };
 const later = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
 beforeEach(() => {
@@ -219,6 +226,7 @@ describe("the tick list sends exactly the ticked ids", () => {
   });
   it("at most the server's number of ids can be ticked: past 200 no box can be ticked, and it is said", async () => {
     for (let i = 0; i < 205; i++) fake.seed.claim(ids.runA, fake.people.alice.sub, { text: `Bulk ${String(i).padStart(3, "0")}` });
+    capAt(200);
     await open({ kind: "run", id: ids.runA, label: "q" });
     fireEvent.click(screen.getByTestId("scope-chosen"));
     await waitFor(() => expect(lastPreview().body.options.chosen).toHaveLength(199));
@@ -635,6 +643,7 @@ describe("keys and focus", () => {
 describe("round 2: the 200 limit binds only a choice", () => {
   it("after 200 ticks, leaving Chosen for 'Only the run' makes the unticked boxes tickable again (the tester's T1)", async () => {
     for (let i = 0; i < 205; i++) fake.seed.claim(ids.runA, fake.people.alice.sub, { text: `Bulk ${String(i).padStart(3, "0")}` });
+    capAt(200);
     await open({ kind: "run", id: ids.runA, label: "q" });
     fireEvent.click(screen.getByTestId("scope-chosen"));
     await waitFor(() => expect(lastPreview().body.options.chosen).toHaveLength(199));
