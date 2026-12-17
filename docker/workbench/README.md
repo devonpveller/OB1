@@ -348,6 +348,28 @@ as the file import does. Slot 794 (`init-import-batch.sql`, `revert-import-batch
 `import_batch_items`, `library_private_items` (RLS forced, `ob_workbench` alone) and `import_jobs.batch_id`. Lab: `contract-test/run-import-batch-tests.ps1`;
 mutants: `contract-test/import-batch-mutants.txt`, `run-import-batch-mutants.ps1`.
 
+#### What an import turned into and what it connected to (rwr-import-joinup; no migration)
+
+`GET /workbench/intake/outcomes/jobs/{id}` and `GET /workbench/intake/outcomes/batches/{id}` (`src/outcome/`, routes in
+`src/contracts/routes/import_outcome.ts`). User-only (`USER_ONLY`; a service key gets 403); no MCP tool; read-only. **Nothing is cached or stored**:
+every figure is counted from the rows the pipeline wrote, at the moment of the read, so a changed row changes the next answer and there is nothing
+to go stale (that is why the item adds no migration). Passages = `source_chunks` (shared) or `held_source_chunks` (held); claims = distinct active
+`claim_sources` `states` edges of the source that the caller may see (`claimVisibleTo`, not a hidden synthesis); topics and names = `source_entities`
+by entity type (topic, concept, theme are topics; every other type is a name); matched = those entities that another active shared source also
+carries; other copies = the caller's own items and held sources and the active shared sources with the same address (or the same exact text).
+A figure the pipeline writes no row for is `null` (an item kept as Only me is kept as text: no passages, claims, topics or names), never 0. The
+quality bar is the item's decision (slot 799). Batch totals are the items' own counts added up.
+
+Connections: an item kept as Only me, or held in an idea, connects **only to the owner's own** private items and held sources (words they share:
+`src/outcome/logic.ts`, `MIN_SHARED_TERMS` / `MIN_SHARED_SHARE`); a shared item connects **only to active shared sources** (at least
+`MIN_SHARED_ENTITIES` topics or names in common), never to any private item, the owner's included. Gaps: for an add into a document, the owner's open
+or researching gaps of THAT document (the add's `doc_path`, or the document of the refinery it joined) whose every significant word the text carries.
+
+Reader rule: only the person themselves (`readsOwn`: the subject is the actor, not impersonating, not a service, anonymous or on-behalf caller). Another
+person's job or batch, a missing one, a malformed id and an administrator acting as the person all answer the one 404 `no such import`. Lab:
+`contract-test/run-import-outcome-tests.ps1` (cases OJ0-OJ6 in `src/outcome/outcome_integration_test.ts`, a sign-in workbench for the act-as case,
+Dredd over both routes); unit mutants `contract-test/outcome-mutants.json` + `run-outcome-mutants.py`, lab mutants `run-import-outcome-tests.ps1 -Mutant <name>`.
+
 #### File score (rw-import-file-score, slot 799)
 
 A file has no address, so the D15 address score cannot judge it. For a file added to **Everyone** the research service's

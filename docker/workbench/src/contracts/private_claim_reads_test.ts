@@ -95,6 +95,7 @@ const LEDGER: Record<string, [string, Verdict, string][]> = {
     ["mc", "filtered", "quality(): own claim of a contradicting pair"],
     ["other", "filtered", "quality(): the contradicting claim's text"],
   ],
+  "outcome/repo.ts": [["c", "filtered", "sharedCounts: how many active claims a landed source states for its own importer (a count; claimVisibleTo(caller), not a hidden synthesis's)"]],
   "contracts/repo/trust.ts": [["c", "not shared", "sessionLinks: source ids of a report's claims; the claim row is not returned"]],
   "documents/hub.ts": [
     ["c", "filtered", "seedsOf: a [[claim:id]] link expands to the claim's sources only when the claim is visible to the viewer"],

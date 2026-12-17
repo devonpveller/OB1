@@ -22,6 +22,7 @@ import { registerDataExport } from "./routes/data_export.ts";
 import { registerInlets } from "./routes/inlets.ts";
 import { registerUploads } from "./routes/uploads.ts";
 import { registerImportBatch } from "./routes/import_batch.ts";
+import { registerImportOutcome } from "./routes/import_outcome.ts";
 import { registerResearchStart } from "./routes/research_start.ts";
 import { registerIdeaCapture } from "./routes/idea_capture.ts";
 import { registerIdeaArchive } from "./routes/idea_archive.ts";
@@ -61,6 +62,7 @@ export function createContractApp(deps: ContractDeps) {
   registerDataExport(app, deps); // rwr-data-export (slot 793): the caller's own data as a zip, made in the background (per user; no MCP tool)
   registerInlets(app, deps); // rwr-imports-server-api (slot 600): the caller's own inlet connections
   registerUploads(app, deps); // rwr-upload-sessions (slot 610): the caller's own large-file uploads in pieces
+  registerImportOutcome(app, deps); // rwr-import-joinup: what an import turned into and connected to (read-only, per user; no MCP tool)
   registerImportBatch(app, deps); // rwr-import-batch-api (slot 794): many links / files, Library-only landing (per user; no MCP tool)
   registerPrivate(app, deps); // rw-owner-private-view (slot 480): the owner's private views (no MCP tool)
   registerResearchStart(app, deps); // rwr-research-start-api: POST /workbench/research and /research/preview

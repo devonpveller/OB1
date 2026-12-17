@@ -1,0 +1,261 @@
+[
+ {
+  "name": "route-no-reader-rule",
+  "file": "src/contracts/routes/import_outcome.ts",
+  "from": "      const who = await identityOf(c);\n      if (!readsOwn(who)) return gone(c);\n      const r = await jobOutcome",
+  "to": "      const who = await identityOf(c);\n      const r = await jobOutcome"
+ },
+ {
+  "name": "route-batch-no-reader-rule",
+  "file": "src/contracts/routes/import_outcome.ts",
+  "from": "      if (!readsOwn(who)) return gone(c);\n      const r = await batchOutcome",
+  "to": "      const r = await batchOutcome"
+ },
+ {
+  "name": "reads-own-allows-act-as",
+  "file": "src/contracts/routes/import_outcome.ts",
+  "from": "&& !who.impersonating &&",
+  "to": "&&"
+ },
+ {
+  "name": "reads-own-allows-service",
+  "file": "src/contracts/routes/import_outcome.ts",
+  "from": "who.kind !== \"service\" && ",
+  "to": ""
+ },
+ {
+  "name": "job-not-owner-scoped",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE j.id = $1::uuid AND j.owner_sub = $2 AND j.mode",
+  "to": "WHERE j.id = $1::uuid AND $2::text IS NOT NULL AND j.mode"
+ },
+ {
+  "name": "batch-not-owner-scoped",
+  "file": "src/outcome/repo.ts",
+  "from": "FROM public.import_batches WHERE id = $1::uuid AND owner_sub = $2`, [id.toLowerCase(), sub]",
+  "to": "FROM public.import_batches WHERE id = $1::uuid AND $2::text IS NOT NULL`, [id.toLowerCase(), sub]"
+ },
+ {
+  "name": "private-item-not-owner-scoped",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE id = $1::uuid AND owner_sub = $2`,\n      [r.landed_id, sub, MAX_TEXT_CHARS]",
+  "to": "WHERE id = $1::uuid AND $2::text IS NOT NULL`,\n      [r.landed_id, sub, MAX_TEXT_CHARS]"
+ },
+ {
+  "name": "held-not-owner-scoped",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE h.id = $1::uuid AND i.owner_sub = $2`",
+  "to": "WHERE h.id = $1::uuid AND $2::text IS NOT NULL`"
+ },
+ {
+  "name": "private-candidates-all-owners",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE p.owner_sub = $1 AND p.id::text <> $2",
+  "to": "WHERE $1::text IS NOT NULL AND p.id::text <> $2"
+ },
+ {
+  "name": "private-candidates-held-all-owners",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE i.owner_sub = $1 AND h.id::text <> $2",
+  "to": "WHERE $1::text IS NOT NULL AND h.id::text <> $2"
+ },
+ {
+  "name": "private-connects-to-shared",
+  "file": "src/outcome/repo.ts",
+  "from": "       UNION ALL\n       SELECT 'held', h.id::text",
+  "to": "       UNION ALL\n       SELECT 'own_private', s.id::text, s.title, left(coalesce(s.content, ''), $3), s.created_at FROM public.sources s WHERE $1::text IS NOT NULL AND s.id::text <> $2\n       UNION ALL\n       SELECT 'held', h.id::text"
+ },
+ {
+  "name": "shared-connects-to-private",
+  "file": "src/outcome/repo.ts",
+  "from": "    return out;\n  }\n  // private connects",
+  "to": "    out.sources.push(...(await db.query<{ id: string; title: string }>(`SELECT id::text AS id, title FROM public.library_private_items LIMIT 3`)).map((r) => ({ kind: \"own_private\" as const, id: r.id, title: r.title })));\n    return out;\n  }\n  // private connects"
+ },
+ {
+  "name": "shared-sources-not-active-only",
+  "file": "src/outcome/repo.ts",
+  "from": "JOIN public.sources o ON o.id = b.source_id AND ${lifecycleActive(\"o\")}",
+  "to": "JOIN public.sources o ON o.id = b.source_id"
+ },
+ {
+  "name": "gap-any-word",
+  "file": "src/outcome/logic.ts",
+  "from": "  for (const t of g) if (!textTerms.has(t)) return false;\n  return true;",
+  "to": "  for (const t of g) if (textTerms.has(t)) return true;\n  return false;"
+ },
+ {
+  "name": "gap-one-word-enough",
+  "file": "src/outcome/logic.ts",
+  "from": "export const MIN_GAP_TERMS = 2;",
+  "to": "export const MIN_GAP_TERMS = 1;"
+ },
+ {
+  "name": "texts-connect-no-share",
+  "file": "src/outcome/logic.ts",
+  "from": "return n >= MIN_SHARED_TERMS && n / small.size >= MIN_SHARED_SHARE;",
+  "to": "return n >= 1;"
+ },
+ {
+  "name": "texts-connect-no-floor",
+  "file": "src/outcome/logic.ts",
+  "from": "return n >= MIN_SHARED_TERMS && n / small.size >= MIN_SHARED_SHARE;",
+  "to": "return n / small.size >= MIN_SHARED_SHARE;"
+ },
+ {
+  "name": "sum-drops-duplicates",
+  "file": "src/outcome/logic.ts",
+  "from": "duplicates: t.duplicates + i.duplicates",
+  "to": "duplicates: t.duplicates"
+ },
+ {
+  "name": "sum-null-as-zero",
+  "file": "src/outcome/logic.ts",
+  "from": "(a === null && b === null ? null : (a ?? 0) + (b ?? 0))",
+  "to": "((a ?? 0) + (b ?? 0))"
+ },
+ {
+  "name": "topics-as-names",
+  "file": "src/outcome/logic.ts",
+  "from": "if (isTopicType(r.entity_type)) c.topics += Number(r.n);",
+  "to": "if (false) c.topics += Number(r.n);"
+ },
+ {
+  "name": "count-from-stored-column",
+  "file": "src/outcome/repo.ts",
+  "from": "count(*)::int AS n FROM public.source_chunks WHERE source_id = $1::uuid",
+  "to": "coalesce(max((SELECT chunk_count FROM public.sources WHERE id = $1::uuid)), 0)::int AS n FROM public.source_chunks WHERE source_id = $1::uuid"
+ },
+ {
+  "name": "route-not-registered",
+  "file": "src/contracts/app.ts",
+  "from": "  registerImportOutcome(app, deps); // rwr-import-joinup: what an import turned into and connected to (read-only, per user; no MCP tool)\n",
+  "to": "  // (mutant) the outcome routes are not registered: this is the base\n",
+  "lab": true
+ },
+ {
+  "name": "claims-ignore-privacy",
+  "file": "src/outcome/repo.ts",
+  "from": "        AND ${claimVisibleTo(\"c\", \"$2\")} AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}`",
+  "to": "        AND NOT ${CLAIM_OF_HIDDEN_SYNTHESIS(\"c\")}`",
+  "lab": true
+ },
+ {
+  "name": "claims-any-edge",
+  "file": "src/outcome/repo.ts",
+  "from": "cs.edge_type = 'states' AND c.status = 'active'",
+  "to": "cs.edge_type IS NOT NULL AND c.status = 'active'",
+  "lab": true
+ },
+ {
+  "name": "claims-any-status",
+  "file": "src/outcome/repo.ts",
+  "from": "cs.edge_type = 'states' AND c.status = 'active'",
+  "to": "cs.edge_type = 'states'",
+  "lab": true
+ },
+ {
+  "name": "claims-count-edges",
+  "file": "src/outcome/repo.ts",
+  "from": "count(DISTINCT cs.claim_id)::int AS n",
+  "to": "count(cs.claim_id)::int AS n",
+  "lab": true
+ },
+ {
+  "name": "matched-counts-withdrawn",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE o.entity_id = se.entity_id AND o.source_id <> se.source_id AND ${lifecycleActive(\"os\")}",
+  "to": "WHERE o.entity_id = se.entity_id AND o.source_id <> se.source_id",
+  "lab": true
+ },
+ {
+  "name": "matched-counts-itself",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE o.entity_id = se.entity_id AND o.source_id <> se.source_id AND ${lifecycleActive(\"os\")}",
+  "to": "WHERE o.entity_id = se.entity_id AND ${lifecycleActive(\"os\")}",
+  "lab": true
+ },
+ {
+  "name": "copies-count-self",
+  "file": "src/outcome/repo.ts",
+  "from": "p.owner_sub = $1 AND p.id::text <> $4",
+  "to": "p.owner_sub = $1",
+  "lab": true
+ },
+ {
+  "name": "copies-other-owners-private",
+  "file": "src/outcome/repo.ts",
+  "from": "p.owner_sub = $1 AND p.id::text <> $4",
+  "to": "$1::text IS NOT NULL AND p.id::text <> $4",
+  "lab": true
+ },
+ {
+  "name": "copies-other-owners-held",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE i.owner_sub = $1 AND h.id::text <> $4",
+  "to": "WHERE $1::text IS NOT NULL AND h.id::text <> $4",
+  "lab": true
+ },
+ {
+  "name": "gaps-any-document",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE owner_sub = $1 AND doc_path = $2 AND state",
+  "to": "WHERE owner_sub = $1 AND $2::text IS NOT NULL AND state",
+  "lab": true
+ },
+ {
+  "name": "gaps-any-state",
+  "file": "src/outcome/repo.ts",
+  "from": "AND state IN ('open', 'researching')",
+  "to": "AND state IS NOT NULL",
+  "lab": true
+ },
+ {
+  "name": "gaps-other-owner",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE owner_sub = $1 AND doc_path = $2 AND state",
+  "to": "WHERE $1::text IS NOT NULL AND doc_path = $2 AND state",
+  "lab": true
+ },
+ {
+  "name": "refinery-document-not-resolved",
+  "file": "src/outcome/repo.ts",
+  "from": "COALESCE(j.doc_path, (SELECT l.path FROM public.user_document_listings l WHERE l.refinery_id = j.refinery_id AND l.owner_sub = j.owner_sub)) AS doc_path",
+  "to": "j.doc_path AS doc_path",
+  "lab": true
+ },
+ {
+  "name": "refinery-document-other-owner",
+  "file": "src/outcome/repo.ts",
+  "from": "WHERE l.refinery_id = j.refinery_id AND l.owner_sub = j.owner_sub)) AS doc_path",
+  "to": "WHERE l.refinery_id = j.refinery_id)) AS doc_path",
+  "lab": true
+ },
+ {
+  "name": "withdrawn-still-shown",
+  "file": "src/outcome/repo.ts",
+  "from": "    return s.active\n",
+  "to": "    return true\n",
+  "lab": true
+ },
+ {
+  "name": "shared-connects-to-withdrawn",
+  "file": "src/outcome/repo.ts",
+  "from": "JOIN public.sources o ON o.id = b.source_id AND ${lifecycleActive(\"o\")}\n        WHERE a.source_id",
+  "to": "JOIN public.sources o ON o.id = b.source_id\n        WHERE a.source_id",
+  "lab": true
+ },
+ {
+  "name": "shared-connects-on-one-entity",
+  "file": "src/outcome/logic.ts",
+  "from": "export const MIN_SHARED_ENTITIES = 2;",
+  "to": "export const MIN_SHARED_ENTITIES = 1;",
+  "lab": true
+ },
+ {
+  "name": "batch-reads-other-owner-jobs",
+  "file": "src/outcome/repo.ts",
+  "from": "      result: r.job_id ? await jobOutcome(db, sub, r.job_id) : null,",
+  "to": "      result: r.job_id ? await jobOutcome(db, \"*\", r.job_id) : null,",
+  "lab": true
+ }
+]

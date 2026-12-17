@@ -312,3 +312,66 @@ const FAILURE_KIND: Record<string, FailureKind> = {
   "the research service is not answering": "server", "the research service could not fetch it": "server", "it could not be held in the refinery": "server",
 };
 export const failureKind = (j: Job): FailureKind => FAILURE_KIND[j.error] ?? "server";
+
+// ── what an import turned into and what it connected to (rwr-import-joinup) ──────────────────────────────────────
+//   GET /workbench/intake/outcomes/jobs/{id} and /outcomes/batches/{id}: the person's own, every figure a count of rows at the moment of
+//   the read (the server stores and caches none). A null figure means the pipeline writes no such row for that kind of item.
+// A 200 that is not the expected shape is a FAILED read. No server or runtime message is ever printed: only a 400, 404 or 409 body (a short
+// fixed sentence of the server's) passes through; a 403, a 5xx and anything else is one of the fixed sentences below.
+export type OutcomeLanded = "shared" | "own_private" | "held" | "withdrawn" | "none";
+export type OutcomeConnections = {
+  gaps: { id: string; text: string; state: string }[];
+  sources: { kind: "shared" | "own_private" | "held"; id: string; title: string }[];
+};
+export type OutcomeQuality = { outcome: string; reason: string; score: number | null; floor: number | null };
+export type Outcome = {
+  jobId: string; landed: { kind: OutcomeLanded; title: string }; reading: string;
+  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
+  quality: OutcomeQuality | null; connections: OutcomeConnections; whoSees: "only_me" | "everyone" | "";
+};
+export type OutcomeTotals = {
+  lines: number; shared: number; keptPrivate: number; skipped: number; leftOut: number;
+  passages: number | null; claims: number | null; topics: number | null; names: number | null; matched: number | null; duplicates: number;
+};
+export const OUTCOME_FAILED = "What this import turned into could not be read just now. Try again in a moment.";
+export const OUTCOME_FORBIDDEN = "You cannot see what this import turned into.";
+export function outcomeProblem(e: unknown): string {
+  if (!(e instanceof ApiError)) return OUTCOME_FAILED;
+  if (e.status === 403) return OUTCOME_FORBIDDEN;
+  if ((e.status === 400 || e.status === 404 || e.status === 409) && typeof e.body?.error === "string" && e.body.error && e.body.error.length <= 300) return e.body.error;
+  return OUTCOME_FAILED;
+}
+const LANDED = new Set(["shared", "own_private", "held", "withdrawn", "none"]);
+const SOURCE_KINDS = new Set(["shared", "own_private", "held"]);
+const bad = (what: string): never => { throw new Error(`unexpected answer: ${what}`); };
+const countOrNull = (v: unknown, what: string): number | null => (v === null ? null : Number.isInteger(v) && (v as number) >= 0 ? (v as number) : bad(what));
+const countOf = (v: unknown, what: string): number => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : bad(what));
+export function outcomeOf(d: any): Outcome {
+  if (!d || typeof d !== "object" || typeof d.job_id !== "string" || !d.landed || !LANDED.has(d.landed.kind) || !d.connections) return bad("an outcome");
+  const c = d.connections;
+  if (!Array.isArray(c.gaps) || !Array.isArray(c.sources)) return bad("connections");
+  const q = d.quality;
+  return {
+    jobId: d.job_id, landed: { kind: d.landed.kind, title: str(d.landed.title) }, reading: str(d.reading),
+    passages: countOrNull(d.passages, "passages"), claims: countOrNull(d.claims, "claims"), topics: countOrNull(d.topics, "topics"),
+    names: countOrNull(d.names, "names"), matched: countOrNull(d.matched, "matched"), duplicates: countOf(d.duplicates, "duplicates"),
+    whoSees: d.who_sees === "everyone" ? "everyone" : d.who_sees === "only_me" ? "only_me" : "",
+    quality: q && typeof q === "object" && typeof q.reason === "string"
+      ? { outcome: str(q.outcome), reason: q.reason, score: typeof q.score === "number" ? q.score : null, floor: typeof q.floor === "number" ? q.floor : null } : null,
+    connections: {
+      gaps: c.gaps.map((g: any) => (g && typeof g.id === "string" && typeof g.text === "string" ? { id: g.id, text: g.text, state: str(g.state) } : bad("a gap"))),
+      sources: c.sources.map((s: any) => (s && typeof s.id === "string" && SOURCE_KINDS.has(s.kind) && typeof s.title === "string" ? { kind: s.kind, id: s.id, title: s.title } : bad("a connected source"))),
+    },
+  };
+}
+export function outcomeTotalsOf(d: any): OutcomeTotals {
+  const t = d?.totals;
+  if (!d || typeof d.id !== "string" || !t || typeof t !== "object") return bad("a batch outcome");
+  return {
+    lines: countOf(t.lines, "lines"), shared: countOf(t.shared, "shared"), keptPrivate: countOf(t.kept_private, "kept_private"), skipped: countOf(t.skipped, "skipped"),
+    leftOut: countOf(t.left_out, "left_out"), passages: countOrNull(t.passages, "passages"), claims: countOrNull(t.claims, "claims"), topics: countOrNull(t.topics, "topics"),
+    names: countOrNull(t.names, "names"), matched: countOrNull(t.matched, "matched"), duplicates: countOf(t.duplicates, "duplicates"),
+  };
+}
+export const readOutcome = async (jobId: string): Promise<Outcome> => outcomeOf((await api("GET", `/workbench/intake/outcomes/jobs/${encodeURIComponent(jobId)}`)).data);
+export const readBatchOutcome = async (batchId: string): Promise<OutcomeTotals> => outcomeTotalsOf((await api("GET", `/workbench/intake/outcomes/batches/${encodeURIComponent(batchId)}`)).data);

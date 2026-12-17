@@ -38,6 +38,7 @@ const REDUCED: Record<string, string> = {
   "routes/graph.ts": "wiki graph titles of a hidden leaf: seesHiddenSources",
   "routes/search.ts": "wiki search: hidden leaf pages are not hits",
   // V6 integration: files from items built beside rw-hidden-source-reads
+  "outcome/repo.ts": "rwr-import-joinup: a shared source is read only when active (lifecycleActive: lifecycle = 'active'; a withdrawn page answers kind withdrawn with no title, id or figure); counts and the person's own items only",
   "batch/repo.ts": "rwr-import-batch-api existingCopies: a shared source only when active (lifecycle = 'active'); otherwise the caller's own private items and held sources; an id is returned, no field",
   "contracts/repo/suggestions.ts": "rwr-cleanup-scan: only live shared sources are subjects (lifecycle active in SQL); a stored preview is re-checked on every read (liveSql), so a source hidden later drops out and no title is served",
   "contracts/repo/saved.ts": "rwr-saved: a source that is not active reads as its state and reason only (logic/saved.ts hidden()); a claim of a hidden synthesis reads unavailable to a non-admin (seesHiddenSources, CLAIM_OF_HIDDEN_SYNTHESIS)",
@@ -160,6 +161,7 @@ Deno.test("every file that reads the vault by a path is in the vault inventory, 
 const CLAIM_TEXT = /public\.claims|claim_sources|source_corroborations|claim_text|research_private_report|line_credibility|source_dependence/;
 const GUARD = /CLAIM_OF_HIDDEN_SYNTHESIS|seeHidden|seesHiddenSources|source_lifecycle_state\(y\.retraction_committed_at/;
 const CLAIM_GUARDED: Record<string, string> = {
+  "outcome/repo.ts": "rwr-import-joinup: a COUNT of the active 'states' claims of the caller's own import's source, claimVisibleTo(caller) and NOT CLAIM_OF_HIDDEN_SYNTHESIS; no claim text is returned",
   "contracts/repo/knowledge.ts": "claims list, search, timeline, neighbours contested: CLAIM_OF_HIDDEN_SYNTHESIS",
   "contracts/repo/source_reader.ts": "the reader's claims: CLAIM_OF_HIDDEN_SYNTHESIS (dropped)",
   "contracts/repo/sources.ts": "quality(): co-grounds / contradicts rows dropped, the corroboration line blanked by provenance (job) with a normalised-text backstop (CORROBORATION_LINE_OF_HIDDEN)",
