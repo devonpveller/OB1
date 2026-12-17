@@ -4939,7 +4939,7 @@
                 "nullable": true
               }
             },
-            "description": "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 200, each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)"
+            "description": "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 249 (every item a thing can list), each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)"
           },
           "focus": {
             "type": "string",
@@ -5006,7 +5006,7 @@
                 "included"
               ]
             },
-            "description": "the thing itself, then every claim the caller could tick (at most 199); `included` says which a request with these options holds"
+            "description": "the thing itself, then every claim (at most 199) and every source (at most 50) the caller could tick; `included` says which a request with these options holds"
           },
           "counts": {
             "type": "object",
@@ -5024,7 +5024,7 @@
           },
           "cut": {
             "type": "boolean",
-            "description": "more claims exist than the list holds (the limit); the rest cannot be chosen"
+            "description": "more claims or sources exist than the lists hold (199 claims, 50 sources); the rest cannot be chosen"
           },
           "limit": {
             "type": "integer"

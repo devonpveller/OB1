@@ -12,7 +12,7 @@ import { type DisclosureItem } from "./episode_inputs.ts";
 
 export const FOCUS_MAX = 300;          // characters, one line
 export const PASSAGE_MAX = 4000;       // characters of a highlight
-export const CHOSEN_MAX = 200;         // ids in one request (the most a thing lists is CLAIMS_LISTED_MAX = 199)
+export const CHOSEN_MAX = 249;         // ids in one request: every item a thing can list (CLAIMS_LISTED_MAX 199 claims + SOURCES_LISTED_MAX 50 sources), so ticking everything is allowed
 export const LENGTH_MIN = 3;           // minutes
 export const LENGTH_MAX = 60;
 export const LENGTH_PRESETS = [5, 10, 15, 25] as const;
@@ -43,7 +43,7 @@ const CONTROL = /[\x00-\x1F\x7F-\x9F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\
 export const SENTENCES = {
   shape: "options is an object with scope, passage, chosen, focus and length_minutes",
   scope: "that scope is not available for this kind of thing",
-  chosen: "chosen is a list of {type, id}: claims only, at most 200, each once",
+  chosen: "chosen is a list of {type, id}: claims or sources, at most 249, each once",
   chosenScope: "chosen items go with the scope chosen, and only with it",
   passage: "passage is the highlighted words or the section's heading: one non-empty text within the limit",
   passageScope: "passage goes with the highlight and section scopes, and only with them",
@@ -170,17 +170,36 @@ export function findPassage(doc: string, passage: string): string | null {
   return null;
 }
 
-/** The text under the heading `name` (case and spacing ignored) up to the next heading of the same or a higher level, or null. */
+/**
+ * The text under the heading `name` (case and spacing ignored) up to the next heading of the same or a higher level, or null.
+ * NO BACKTRACKING: a heading is read with a short anchored prefix test and the rest of the line is trimmed by hand, because a regular expression
+ * with a lazy group between white-space runs and an optional closing run of hashes backtracks cubically on one long line of alternating
+ * spaces and tabs (2000 characters took seconds, 4000 about a minute) and the workbench is one process.
+ */
+function headingOf(line: string): { level: number; title: string } | null {
+  let level = 0;
+  while (level < line.length && line.charCodeAt(level) === 35) level++; // '#'
+  if (level < 1 || level > 6 || level >= line.length || !/\s/.test(line[level])) return null;
+  let end = line.length;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  let e2 = end;
+  while (e2 > level && line.charCodeAt(e2 - 1) === 35) e2--; // a closing run of hashes
+  if (e2 < end && e2 > level && /\s/.test(line[e2 - 1])) end = e2; // only when it stands apart from the text (as the old rule: "title ##")
+  else if (e2 < end && e2 === level) end = e2;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  return { level, title: line.slice(level, end) };
+}
+
 export function findSection(doc: string, name: string): string | null {
   const lines = doc.split(/\r?\n/);
   const want = wsKey(name).replace(/^#+\s*/, "").toLowerCase();
   for (let i = 0; i < lines.length; i++) {
-    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
-    if (!m || wsKey(m[2]).toLowerCase() !== want) continue;
+    const m = headingOf(lines[i]);
+    if (!m || m.title.trim() === "" && want !== "" || wsKey(m.title).toLowerCase() !== want) continue;
     let end = lines.length;
     for (let j = i + 1; j < lines.length; j++) {
-      const h = /^(#{1,6})\s+\S/.exec(lines[j]);
-      if (h && h[1].length <= m[1].length) { end = j; break; }
+      const h = headingOf(lines[j]);
+      if (h && h.title.trim() !== "" && h.level <= m.level) { end = j; break; }
     }
     const body = lines.slice(i, end).join("\n").trim();
     return body || null;

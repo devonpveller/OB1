@@ -129,7 +129,7 @@ const document: Resolver = async (d, who, id) => {
   if (!d.readOwnDocument) return null;
   const doc = await d.readOwnDocument(id, who).catch(() => null);
   if (!doc) return null;
-  const title = (/^#\s+(.+)$/m.exec(doc.content)?.[1] ?? "").trim() || doc.path.split("/").pop() || "A document";
+  const title = (/^#\s+(.+)$/m.exec(clip(doc.content))?.[1] ?? "").trim() || doc.path.split("/").pop() || "A document";
   return { title, head: [item("document", doc.path, title)], pre: [doc.content], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document: clip(doc.content), sources: [], sourcesTotal: 0 };
 };
 

@@ -81,6 +81,10 @@ MUTANTS = [
     ("M35", ES, "rus.refinery_id = $1::uuid", "rus.refinery_id IS NOT NULL", "the idea lists every user-added source of every idea", "G13", "server"),
     ("M36", EI, "  if (actingAsAnother(who)) return null;\n", "", "a private report is read for an administrator acting as its owner", "R7 / G7, G16b", "process"),
     ("M37", EI, "pre: [doc.content], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document:", "pre: [clip(doc.content)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document:", "a document is cut before compose, so the preview does not say it was cut", "R8 / G14", "server"),
+    ("M38", LOGIC, "function headingOf(line: string): { level: number; title: string } | null {\n  let level = 0;", "function headingOf(line: string): { level: number; title: string } | null {\n  const mm = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line); if (mm) return { level: mm[1].length, title: mm[2] };\n  let level = 0;", "the heading is read with the old backtracking regular expression again (cubic on a long line of mixed white space)", "U18 / G17", "server"),
+    ("M39", ES, "left(s.content, ${SOURCE_EXCERPT_MAX}) AS excerpt, count(*) OVER ()::text AS n\n       FROM public.refinery_user_sources rus", "s.content AS excerpt, count(*) OVER ()::text AS n\n       FROM public.refinery_user_sources rus", "a ticked source gives its whole text, not its first 3000 characters", "G13b", "server"),
+    ("M40", ES, "sources: rows.slice(0, SOURCES_LISTED_MAX).map(", "sources: rows.map(", "a thing lists one source more than the limit (the cut is not applied)", "G13b", "server"),
+    ("M41", LOGIC, "export const CHOSEN_MAX = 249;", "export const CHOSEN_MAX = 200;", "the chosen list is shorter than the most a thing can list: ticking everything is a 400", "U7 / G13b", ""),
 ]
 
 

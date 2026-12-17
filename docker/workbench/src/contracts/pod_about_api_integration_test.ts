@@ -293,7 +293,7 @@ t("G5: bounded ids and shapes: each refusal is a 400 with one of the fixed sente
   const H = M.hostile;
   const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "claim", id: `${H}-${i}` }));
   const cases: [string, unknown][] = [
-    ["201 ids", { scope: "chosen", chosen: ids(201) }], ["a duplicate", { scope: "chosen", chosen: [{ type: "claim", id: H }, { type: "claim", id: H }] }],
+    ["250 ids", { scope: "chosen", chosen: ids(250) }], ["a duplicate", { scope: "chosen", chosen: [{ type: "claim", id: H }, { type: "claim", id: H }] }],
     ["a type that is neither a claim nor a source", { scope: "chosen", chosen: [{ type: "quote", id: H }] }], ["an empty id", { scope: "chosen", chosen: [{ type: "claim", id: "" }] }],
     ["a 601-character id", { scope: "chosen", chosen: [{ type: "claim", id: H + "x".repeat(601) }] }], ["a control character", { scope: "chosen", chosen: [{ type: "claim", id: `${H}\u0007` }] }],
     ["an extra key", { scope: "chosen", chosen: [{ type: "claim", id: "a", [H]: 1 }] }], ["chosen with the all scope", { scope: "all", chosen: [{ type: "claim", id: H }] }],
@@ -616,4 +616,83 @@ t("G16b: a private report under act-as is refused ENTIRELY (preview and request,
   assertEquals(await nRequests(A), before, "a refused request wrote nothing");
   const own = await inputsPreview(wbDb, idOf({ kind: "header" }) as any, { from: FROM().report });
   assertEquals(own.counts.report, 1, "the owner, as the owner, still gets the report");
+});
+
+const mkSource = async (marker: string, content: string) => (await sql<{ id: string }>(
+  `INSERT INTO public.sources (url, title, content, content_type) VALUES ($1, $2, $3, 'web_article') RETURNING id`, [`https://paa.example.org/x/${marker}`, `Title ${marker}`, content]))[0].id;
+
+t("G13b (tester Y1, Y4, Y5): a cut-loose source is not offered and a chosen one is a 404; a ticked source gives only its first 3000 characters; 52 sources list 50 with the cut shown and one past it is a 404", async () => {
+  await setup();
+  const R = rnd();
+  const early = `PaaEarly${R}`, late = `PaaLate${R}`, cutM = `PaaCutLoose${R}`;
+  const idea = crypto.randomUUID();
+  await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, 'Source idea', 'An idea with sources', $2)`, [idea, A]);
+  const long = await mkSource(`long-${R}`, `${early} ${"filler ".repeat(500)} ${late}`);
+  const cutLoose = await mkSource(`cut-${R}`, `Body ${cutM}`);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now(), unlinked_at = now() WHERE id = $1`, [cutLoose]);
+  for (const id of [long, cutLoose]) await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'held', $3)`, [idea, id, A]);
+  const from = { kind: "idea", id: idea };
+  // Y1: the cut-loose source is not listed and a chosen one is the same 404 as a made-up id, on the preview and on the request
+  const p = await preview(asA, from);
+  assertEquals(p.json.items.filter((i: any) => i.type === "source").map((i: any) => i.id), [long]);
+  assertEquals(p.json.candidates.source ?? 1, 1);
+  const made = await preview(asA, from, { scope: "chosen", chosen: [{ type: "source", id: crypto.randomUUID() }] });
+  for (const f of [preview, (w: typeof asA, fr: unknown, o: unknown) => request(w, W.teama, fr, o)] as const) {
+    const r = await f(asA, from, { scope: "chosen", chosen: [{ type: "source", id: cutLoose }] });
+    assertEquals(r.status, 404);
+    assertEquals(r.text, made.text);
+    assert(!r.text.includes(cutM));
+  }
+  // Y4: the ticked source gives its first 3000 characters only
+  const r = await request(asA, W.teama, from, { scope: "chosen", chosen: [{ type: "source", id: long }] });
+  assertEquals(r.status, 202, r.text);
+  const raw = JSON.stringify((await sql<{ input: unknown }>(`SELECT input FROM public.podcast_render_requests WHERE id = $1`, [r.json.id]))[0].input);
+  assert(raw.includes(early), "the early part of the source is in the material");
+  assert(!raw.includes(late), "text past the first 3000 characters is not");
+  assert(!raw.includes(cutM));
+  // Y5: 52 sources on one idea: 50 listed, the cut shown, one past it is a 404
+  const many = crypto.randomUUID();
+  await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, 'Many sources', 'An idea with many sources', $2)`, [many, A]);
+  const ids: string[] = [];
+  for (let i = 0; i < 52; i++) {
+    const id = await mkSource(`many-${R}-${String(i).padStart(2, "0")}`, `body ${i}`);
+    ids.push(id);
+    await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'held', $3)`, [many, id, A]);
+  }
+  const mp = await preview(asA, { kind: "idea", id: many });
+  assertEquals(mp.status, 200, mp.text);
+  const listed = mp.json.items.filter((i: any) => i.type === "source").map((i: any) => i.id);
+  assertEquals(listed.length, 50);
+  assertEquals(mp.json.candidates.source, 52);
+  assertEquals(mp.json.cut, true);
+  assertEquals(mp.json.sources_limit, 50);
+  const past = ids.find((id) => !listed.includes(id))!;
+  assertEquals((await preview(asA, { kind: "idea", id: many }, { scope: "chosen", chosen: [{ type: "source", id: past }] })).status, 404, "a source past the cut is not one the person could tick");
+  // everything listed can be ticked at once (CHOSEN_MAX covers the lists), and the request equals the preview
+  const opt = { scope: "chosen", chosen: listed.map((id: string) => ({ type: "source", id })) };
+  const pv = await preview(asA, { kind: "idea", id: many }, opt);
+  assertEquals(pv.status, 200, pv.text);
+  const rq = await request(asA, W.teama, { kind: "idea", id: many }, opt);
+  assertEquals(keep(await stored(rq.json.id)), included(pv.json));
+  assertEquals(pv.json.counts.source, 50);
+});
+
+t("G17 (review 1 blocker): the section search cannot be held up by long heading lines of mixed white space: a ~1 MB document of such lines answers a missing section, a section and a highlight in seconds, and the workbench answers others meanwhile", async () => {
+  await setup();
+  const line = "## h" + " \t".repeat(1500) + "x\n";
+  const body = "# Start\n\n" + line.repeat(300) + "\n## Real\nthe real section\n";
+  const d = await call("POST", "", { title: `Headings ${RUN}`, body }, A, "/workbench/documents");
+  assertEquals(d.status, 201, d.text);
+  const doc = { kind: "document", id: d.json.path };
+  for (const options of [{ scope: "section", passage: "Missing heading" }, { scope: "section", passage: "Real" }, { scope: "highlight", passage: "not in the document" }]) {
+    const t0 = performance.now();
+    const p = await preview(asA, doc, options);
+    const ms = performance.now() - t0;
+    assert(p.status === 200 || p.status === 400, `${p.status}`);
+    assert(ms < 5000, `${JSON.stringify(options)} took ${Math.round(ms)} ms`);
+  }
+  const t1 = performance.now();
+  const both = await Promise.all([request(asA, W.teama, doc, { scope: "section", passage: "Missing heading" }), asB("GET", "/podcasts/requests?limit=5")]);
+  assertEquals(both[1].status, 200);
+  assert(performance.now() - t1 < 5000);
 });
