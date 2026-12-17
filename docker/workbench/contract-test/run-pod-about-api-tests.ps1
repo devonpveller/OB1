@@ -290,7 +290,7 @@ try {
         $null = Dk rm -f -v $mw
       } else {
         # in-process mutants (the act-as case imports the repository): the mutated file mounted over the one in the test image
-        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out", '-v', "${mf}:$($m.target):ro", $wbTestTag) + $testRun + @('--filter', '/^G7/', 'src/contracts/pod_about_api_integration_test.ts'))
+        $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out", '-v', "${mf}:$($m.target):ro", $wbTestTag) + $testRun + @('--filter', '/^G(7|16)/', 'src/contracts/pod_about_api_integration_test.ts'))
         $up = $true
       }
       $c2 = ($o -replace '\x1b\[[0-9;]*m', '')

@@ -16,7 +16,7 @@ export const CHOSEN_MAX = 200;         // ids in one request (the most a thing l
 export const LENGTH_MIN = 3;           // minutes
 export const LENGTH_MAX = 60;
 export const LENGTH_PRESETS = [5, 10, 15, 25] as const;
-export const CHOSEN_TYPES = ["claim"] as const; // the only item a person can tick today: no kind's material carries a source item
+export const CHOSEN_TYPES = ["claim", "source"] as const; // what a person can tick: a claim, or an active shared source of the thing
 
 /** The scopes each kind offers, the first being the default (what a request with no options has always meant). */
 export const SCOPES: Record<string, readonly string[]> = {
@@ -37,7 +37,8 @@ export interface Options {
   length_minutes?: number;
 }
 
-const CONTROL = /[\x00-\x1F\x7F-\x9F]|\u2028|\u2029/;
+// control characters, the Unicode FORMAT characters (zero-width space, bidirectional marks, overrides and isolates, the byte-order mark, tag characters) and the line separators
+const CONTROL = /[\x00-\x1F\x7F-\x9F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u;
 
 export const SENTENCES = {
   shape: "options is an object with scope, passage, chosen, focus and length_minutes",
@@ -102,33 +103,71 @@ export function parseOptions(raw: unknown, kind: string): Options {
   return out;
 }
 
-/** A claim the owner may tick: its item for the list and its words for the script. */
-export interface Candidate { item: DisclosureItem; text: string }
+/** An item the owner may tick: its item for the list and the block of text it adds to the script when it is in. */
+export interface Candidate { item: DisclosureItem; block: string }
+
+/** The most text one request holds (the script writer reads at most this; the renderer cuts again to its own prompt size). */
+export const TEXT_MAX = 60000;
+/** The sources a thing lists to be ticked, at most; and how much of a source's own text a ticked one gives the script. */
+export const SOURCES_LISTED_MAX = 50;
+export const SOURCE_EXCERPT_MAX = 3000;
+
+/** A text cut to at most `max` UTF-16 units, never in the middle of a surrogate pair. */
+export function clipText(s: string, max = TEXT_MAX): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 
 /** What a kind resolves to BEFORE a scope is applied (repo/episode_inputs.ts fills it from the owner-checked reads). */
 export interface Parts {
   title: string;
   head: DisclosureItem[];        // the thing itself (always in)
-  pre: string[];                 // blocks of text before the claims
+  pre: string[];                 // blocks of text before the ticked items
   candidates: Candidate[];       // the claims the owner could tick (at most CLAIMS_LISTED_MAX)
   claimsTotal: number;           // how many there are before the cut
+  sources: Candidate[];          // the sources the owner could tick: active shared sources of the thing, at most SOURCES_LISTED_MAX
+  sourcesTotal: number;
   claimsInText: boolean;         // does a claim's text go into the script when ALL are in? (a report lists its claims but its text is its own)
-  claimBlock: (text: string) => string;
-  post: string[];                // blocks after the claims
-  document?: string;             // a document's whole text (for highlight and section)
+  post: string[];                // blocks after the ticked items
+  document?: string;             // a document's text, already cut to TEXT_MAX (for highlight and section)
 }
 
-export interface Composed { text: string; items: DisclosureItem[]; included: Set<string> }
+export interface Composed {
+  text: string;
+  items: DisclosureItem[];
+  included: Set<string>;
+  /** the text was cut to TEXT_MAX, or items that did not fit whole were left out of it (and so out of the items) */
+  cut: boolean;
+  leftOut: number;
+}
 
 const wsKey = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** The passage found in the document as it is WRITTEN there (any run of white space matches any other), or null. */
+/**
+ * The passage found in the document as it is WRITTEN there (any run of white space matches any other), or null. LINEAR in the document and the
+ * passage (words compared with the Knuth-Morris-Pratt table), never a regular expression built from the caller's words: a large document and
+ * a long passage that does not match cannot hold the process.
+ */
 export function findPassage(doc: string, passage: string): string | null {
-  const words = passage.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return null;
-  const rx = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
-  const m = rx.exec(doc);
-  return m ? m[0] : null;
+  const want = passage.trim().split(/\s+/).filter(Boolean);
+  if (!want.length) return null;
+  const words: { w: string; from: number; to: number }[] = [];
+  const rx = /\S+/g;
+  for (let m = rx.exec(doc); m; m = rx.exec(doc)) words.push({ w: m[0], from: m.index, to: m.index + m[0].length });
+  if (words.length < want.length) return null;
+  const fail = new Array<number>(want.length).fill(0);
+  for (let i = 1, k = 0; i < want.length; i++) {
+    while (k > 0 && want[i] !== want[k]) k = fail[k - 1];
+    if (want[i] === want[k]) k++;
+    fail[i] = k;
+  }
+  for (let i = 0, k = 0; i < words.length; i++) {
+    while (k > 0 && words[i].w !== want[k]) k = fail[k - 1];
+    if (words[i].w === want[k]) k++;
+    if (k === want.length) return doc.slice(words[i - want.length + 1].from, words[i].to);
+  }
+  return null;
 }
 
 /** The text under the heading `name` (case and spacing ignored) up to the next heading of the same or a higher level, or null. */
@@ -150,31 +189,35 @@ export function findSection(doc: string, name: string): string | null {
 }
 
 const cKey = (c: { type: string; id: string }) => `${c.type}:${c.id}`;
+const keyOf = (c: Candidate) => cKey({ type: c.item.type, id: c.item.id });
 
 /**
  * The material for these options, from these candidates. Throws BadRequest with a fixed sentence for a passage or section that is not in
  * the document, and returns `unknown` (a list of keys not among the candidates) for the CALLER to turn into one NotFound: a chosen id that
  * is not a candidate of THIS owner's thing reads as missing, never as a different error.
+ *
+ * THE TEXT LIMIT is applied HERE, so the preview and the request (which both call this) agree: the text is at most TEXT_MAX; a ticked item
+ * whose block does not fit WHOLE is left out of the text and out of the items, in the thing's order (the first that does not fit ends the
+ * list), and `cut` / `leftOut` say so. The owner is never shown an item that is not in the material.
  */
 export function compose(p: Parts, kind: string, o: Options): { m: Composed | null; unknown: string[] } {
   const scope = o.scope ?? defaultScope(kind);
-  const all = p.candidates;
+  const all = [...p.candidates, ...p.sources];
   let picked: Candidate[];
   const unknown: string[] = [];
   if (scope === "chosen") {
-    const have = new Map(all.map((c) => [cKey({ type: c.item.type, id: c.item.id }), c]));
-    picked = [];
+    const have = new Map(all.map((c) => [keyOf(c), c]));
+    const got = new Map<string, Candidate>();
     for (const c of o.chosen ?? []) {
       const hit = have.get(cKey(c));
-      if (hit) picked.push(hit); else unknown.push(cKey(c));
+      if (hit) got.set(keyOf(hit), hit); else unknown.push(cKey(c));
     }
     // in the order the thing lists them, never the order the caller named them
-    const order = new Map(all.map((c, i) => [cKey({ type: c.item.type, id: c.item.id }), i]));
-    picked.sort((a, b) => order.get(cKey({ type: a.item.type, id: a.item.id }))! - order.get(cKey({ type: b.item.type, id: b.item.id }))!);
+    picked = all.filter((c) => got.has(keyOf(c)));
   } else if (scope === "this") {
     picked = [];
   } else {
-    picked = all;
+    picked = p.candidates; // what a request has always held: the thing and its claims (never a source)
   }
   if (unknown.length) return { m: null, unknown };
   let pre = p.pre;
@@ -189,8 +232,27 @@ export function compose(p: Parts, kind: string, o: Options): { m: Composed | nul
       pre = [found];
     }
   }
-  const textual = scope === "chosen" || p.claimsInText ? picked : [];
-  const text = [...pre, ...textual.map((c) => p.claimBlock(c.text)), ...p.post].filter(Boolean).join("\n\n");
-  const items = [...p.head, ...picked.map((c) => c.item)];
-  return { m: { text, items, included: new Set(picked.map((c) => cKey({ type: c.item.type, id: c.item.id }))) }, unknown: [] };
+  const SEP = "\n\n";
+  let text = pre.filter(Boolean).join(SEP);
+  let cut = false;
+  if (text.length > TEXT_MAX) { text = clipText(text); cut = true; }
+  const kept: Candidate[] = [];
+  let leftOut = 0;
+  let full = cut;
+  for (const c of picked) {
+    const inText = scope === "chosen" || p.claimsInText || c.item.type === "source";
+    if (!inText) { kept.push(c); continue; }
+    if (full) { leftOut++; continue; }
+    const add = (text ? SEP : "") + c.block;
+    if (text.length + add.length > TEXT_MAX) { full = true; leftOut++; continue; }
+    text += add;
+    kept.push(c);
+  }
+  for (const b of p.post.filter(Boolean)) {
+    const add = (text ? SEP : "") + b;
+    if (!full && text.length + add.length <= TEXT_MAX) text += add; else cut = true;
+  }
+  if (leftOut) cut = true;
+  const items = [...p.head, ...kept.map((c) => c.item)];
+  return { m: { text, items, included: new Set(kept.map(keyOf)), cut, leftOut }, unknown: [] };
 }

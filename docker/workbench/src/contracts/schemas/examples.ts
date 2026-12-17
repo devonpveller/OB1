@@ -150,7 +150,7 @@ export const EX = {
   podcastInputsPreview: {
     kind: "topic", id: "content/tool/tool-fixture", scope: "whole", scopes: ["whole"],
     items: [{ type: "topic", id: "content/tool/tool-fixture", label: "Tool Fixture", marker: "unreachable", included: true }],
-    counts: { topic: 1 }, candidates: { topic: 1 }, cut: false, limit: 199, text_chars: 49,
+    counts: { topic: 1 }, candidates: { topic: 1 }, cut: false, limit: 199, text_chars: 49, text_clipped: false, left_out: 0, sources_limit: 50,
     limits: { focus_chars: 300, passage_chars: 4000, chosen_max: 200, length_min: 3, length_max: 60, length_presets: [5, 10, 15, 25] },
   },
   podcastPatchBody: { shared: false },

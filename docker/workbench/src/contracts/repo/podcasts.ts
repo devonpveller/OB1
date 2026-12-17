@@ -10,7 +10,7 @@ import {
   type DisclosureItem, disclosureHash, disclosureText, type FromRef, isCloudTaggable, item, itemsOf, kindEntry, parseFrom,
 } from "../logic/episode_inputs.ts";
 import { type ResolveDeps, resolveFrom, resolveParts, UnknownChosen } from "./episode_inputs.ts";
-import { CHOSEN_MAX, compose, defaultScope, FOCUS_MAX, LENGTH_MAX, LENGTH_MIN, LENGTH_PRESETS, type Options, parseOptions, PASSAGE_MAX, scopesOf } from "../logic/pod_about.ts";
+import { CHOSEN_MAX, compose, defaultScope, SOURCES_LISTED_MAX, FOCUS_MAX, LENGTH_MAX, LENGTH_MIN, LENGTH_PRESETS, type Options, parseOptions, PASSAGE_MAX, scopesOf } from "../logic/pod_about.ts";
 import { CLAIMS_LISTED_MAX } from "../logic/episode_inputs.ts";
 import { kindLine, type Medians, NO_STAGE, STAGES, stageView } from "../logic/pod_progress.ts";
 import { type FailureView, failureView } from "../logic/pod_failure.ts";
@@ -402,17 +402,19 @@ export async function inputsPreview(db: Db, who: { sub: string; actor: string },
   if (!parts) throw new NotFound(NO_INPUT);
   const { m, unknown } = compose(parts, from.kind, opts);
   if (unknown.length || !m) throw new NotFound(NO_INPUT);
-  const all = [...parts.head, ...parts.candidates.map((c) => c.item)];
+  const all = [...parts.head, ...parts.candidates.map((c) => c.item), ...parts.sources.map((c) => c.item)];
   const marked = await withCloudMarkers(db, who.sub, all);
   const key = (i: { type: string; id: string }) => `${i.type}:${i.id}`;
   const items = marked.map((i, n) => ({ ...i, included: n < parts.head.length || m.included.has(key(i)) }));
   const tally = (xs: { type: string }[]) => xs.reduce<Record<string, number>>((o, x) => (o[x.type] = (o[x.type] ?? 0) + 1, o), {});
   const candidates = tally(all);
   if (parts.claimsTotal > parts.candidates.length) candidates.claim = parts.claimsTotal;
+  if (parts.sourcesTotal > parts.sources.length) candidates.source = parts.sourcesTotal;
   return {
     kind: from.kind, id: from.id, scope: opts.scope ?? defaultScope(from.kind), scopes: [...scopesOf(from.kind)], items,
-    counts: tally(items.filter((i) => i.included)), candidates, cut: parts.claimsTotal > parts.candidates.length, limit: CLAIMS_LISTED_MAX,
-    text_chars: Array.from(m.text).length,
+    counts: tally(items.filter((i) => i.included)), candidates, cut: parts.claimsTotal > parts.candidates.length || parts.sourcesTotal > parts.sources.length, limit: CLAIMS_LISTED_MAX,
+    // the text and the items are the CLIPPED material the request stores (logic/pod_about.ts compose applies TEXT_MAX): never more than is used
+    text_chars: Array.from(m.text).length, text_clipped: m.cut, left_out: m.leftOut, sources_limit: SOURCES_LISTED_MAX,
     limits: { focus_chars: FOCUS_MAX, passage_chars: PASSAGE_MAX, chosen_max: CHOSEN_MAX, length_min: LENGTH_MIN, length_max: LENGTH_MAX, length_presets: [...LENGTH_PRESETS] },
   };
 }

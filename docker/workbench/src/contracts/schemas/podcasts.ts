@@ -52,10 +52,10 @@ const TurnIn = z.object({ presenterId: z.string().min(1), text: z.string().min(1
 // rwr-pod-about-api: what a person may choose when making an episode from one thing. Typed loosely here ON PURPOSE: every bound and every
 // refusal is logic/pod_about.ts parseOptions, which answers one fixed sentence that names no id, passage or focus (a schema message would not).
 export const PodAboutOptions = z.looseObject({
-  scope: z.string().optional().openapi({ example: "chosen", description: "idea | report | run: all (default) | this | chosen; document: whole (default) | highlight | section; topic: whole" }),
+  scope: z.string().optional().openapi({ example: "chosen", description: "idea | report | run: all (default: the thing and its claims) | this | chosen (the thing and the claims and sources ticked); document: whole (default) | highlight | section; topic: whole" }),
   passage: z.string().optional().openapi({ description: "highlight: the highlighted words (they must be in the document); section: the section's heading (at most 4000 characters)" }),
   chosen: z.array(z.looseObject({ type: z.string(), id: z.string() })).optional().openapi({
-    description: "scope chosen only: the claims ticked, each {type: 'claim', id} - at most 200, each once, each one the caller's own for this thing; any other id reads as a missing thing (404)" }),
+    description: "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 200, each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)" }),
   focus: z.string().optional().openapi({ description: "one line of plain text (at most 300 characters): what to dwell on; a steer for the script writer, never an instruction to it" }),
   length_minutes: z.number().optional().openapi({ description: "a whole number of minutes, 3 to 60 (the dialog offers 5, 10, 15, 25 and Custom)" }),
 }).openapi("PodcastAboutOptions");
@@ -119,6 +119,9 @@ export const InputsPreview = z.object({
   candidates: z.record(z.string(), z.number().int()).openapi({ description: "per type, how many there are to choose from, before the cut" }),
   cut: z.boolean().openapi({ description: "more claims exist than the list holds (the limit); the rest cannot be chosen" }),
   limit: z.number().int(),
+  text_clipped: z.boolean().openapi({ description: "the text was cut to the most a request holds (60000 characters), or items that did not fit whole were left out of it and out of the items" }),
+  left_out: z.number().int().openapi({ description: "ticked items left out because their text did not fit whole; they are not in `items` as included" }),
+  sources_limit: z.number().int().openapi({ description: "the most sources a thing lists to be ticked" }),
   text_chars: z.number().int().openapi({ description: "how many characters of text the included items give the script writer (a number only, never the text)" }),
   limits: z.object({
     focus_chars: z.number().int(), passage_chars: z.number().int(), chosen_max: z.number().int(),

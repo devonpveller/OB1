@@ -21,7 +21,8 @@ const NO_STORE = "private, no-store";
 const noStore = (h: string | null) => !!h && /no-store/.test(h) && /private/.test(h);
 
 // the statements the resolvers and the preview run, answered by their tag text with the same ownership predicates as the SQL
-function fakeDb(): Db {
+const SRC1 = "5a111111-1111-4111-8111-111111111111", SRC2 = "5a222222-2222-4222-8222-222222222222";
+function fakeDb(withSources = false): Db {
   const d: Db = {
     query: <T>(sql: string, args: unknown[] = []): Promise<T[]> => {
       const a = args as string[];
@@ -29,6 +30,7 @@ function fakeDb(): Db {
       if (/FROM public\.ideas WHERE id/.test(sql)) rows = a[0] === IDEA && a[1] === A ? [{ id: IDEA, title: "An idea", summary: `Summary ${MARK}` }] : [];
       else if (/private_report_claims_of_idea/.test(sql)) rows = a[0] === IDEA && a[1] === A ? [{ id: C1, text: `claim one ${MARK}`, confidence: 1 }, { id: C2, text: `claim two ${MARK}`, confidence: 1 }] : [];
       else if (/FROM public\.research_private_reports WHERE id/.test(sql)) rows = a[0] === REPORT && a[1] === A ? [{ id: REPORT, idea_id: IDEA, title: "A report", content: `Report ${MARK}` }] : [];
+      else if (/FROM public\.refinery_user_sources rus/.test(sql)) rows = withSources && a[0] === IDEA ? [{ id: SRC1, title: "Source one", excerpt: `text SrcExcerptSecret one`, n: "2" }, { id: SRC2, title: "Source two", excerpt: `text SrcExcerptSecret two`, n: "2" }] : [];
       else if (/SAVEPOINT|episode_cloud_state/.test(sql)) rows = [];
       return Promise.resolve(rows as T[]);
     },
@@ -37,8 +39,8 @@ function fakeDb(): Db {
   return d;
 }
 
-function served() {
-  const db = fakeDb();
+function served(withSources = false) {
+  const db = fakeDb(withSources);
   const logs: string[] = [];
   const app = createContractApp({
     db, registry: new RegistryReader(db), scorer: unavailableScorer, embed: () => Promise.reject(new Error("x")),
@@ -102,7 +104,7 @@ Deno.test("R4: every malformed option is a 400 with a fixed sentence that names 
   const H = "HostileMarker7731";
   const from = { kind: "idea", id: IDEA };
   const bad: unknown[] = [
-    { [H]: true }, { scope: H }, { scope: "whole" }, { scope: "chosen", chosen: [{ type: "claim", id: "a", [H]: 1 }] }, { scope: "chosen", chosen: [{ type: "source", id: H }] },
+    { [H]: true }, { scope: H }, { scope: "whole" }, { scope: "chosen", chosen: [{ type: "claim", id: "a", [H]: 1 }] }, { scope: "chosen", chosen: [{ type: "quote", id: H }] },
     { scope: "chosen", chosen: [{ type: "claim", id: H }, { type: "claim", id: H }] }, { chosen: [{ type: "claim", id: H }] }, { focus: `${H}\nx` }, { focus: H + "x".repeat(300) },
     { length_minutes: 2 }, { length_minutes: 61 }, { length_minutes: 7.5 }, { passage: H },
   ];
@@ -132,4 +134,24 @@ Deno.test("R5: an unexpected error answers 'internal' with no text of it, and is
   assertEquals(res.status, 500);
   assert(!text.includes(MARK) && !text.includes("database said"));
   assertEquals(res.headers.get("cache-control"), NO_STORE);
+});
+
+Deno.test("R6: A's preview lists the idea's sources as tickable; ticking one includes it; a source id that is not this idea's (or not a source) is the same 404 as a made-up one; B sees none", async () => {
+  const s = served(true);
+  const r = await s.call(A, { from: { kind: "idea", id: IDEA } });
+  assertEquals(r.status, 200, r.text);
+  assertEquals(r.json.candidates, { idea: 1, claim: 2, source: 2 });
+  assertEquals(r.json.counts, { idea: 1, claim: 2 }, "under the default scope a source is listed and not included");
+  assertEquals(r.json.items.filter((i: { type: string; included: boolean }) => i.type === "source").map((i: { included: boolean }) => i.included), [false, false]);
+  assert(!r.text.includes("SrcExcerptSecret"), "labels only: no source text in the preview");
+  const some = await s.call(A, { from: { kind: "idea", id: IDEA }, options: { scope: "chosen", chosen: [{ type: "source", id: SRC2 }] } });
+  assertEquals(some.json.counts, { idea: 1, source: 1 });
+  assertEquals(some.json.items.filter((i: { included: boolean }) => i.included).map((i: { id: string }) => i.id), [IDEA, SRC2]);
+  const other = await s.call(A, { from: { kind: "idea", id: IDEA }, options: { scope: "chosen", chosen: [{ type: "source", id: "5a999999-9999-4999-8999-999999999999" }] } });
+  const asClaim = await s.call(A, { from: { kind: "idea", id: IDEA }, options: { scope: "chosen", chosen: [{ type: "claim", id: SRC1 }] } });
+  assertEquals(other.status, 404);
+  assertEquals(other.text, asClaim.text);
+  const b = await s.call(B, { from: { kind: "idea", id: IDEA }, options: { scope: "chosen", chosen: [{ type: "source", id: SRC1 }] } });
+  assertEquals(b.status, 404);
+  assertEquals(b.text, other.text);
 });

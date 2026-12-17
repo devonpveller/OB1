@@ -256,7 +256,7 @@ Deno.test("materialOf: focus and length are read defensively; a bad one is dropp
   const base = { kind: "idea", id: "x", title: "t", text: "x", items: [] };
   assertEquals(materialOf({ source: { ...base, focus: "  a line ", length_minutes: 10 } })?.focus, "a line");
   assertEquals(materialOf({ source: { ...base, focus: "a line", length_minutes: 10 } })?.length_minutes, 10);
-  for (const f of ["", "   ", "two\nlines", "x".repeat(301), 5, null]) assertEquals(materialOf({ source: { ...base, focus: f } })?.focus, undefined, String(f).slice(0, 12));
+  for (const f of ["", "   ", "two\nlines", "x".repeat(301), 5, null, "a\u202Eb", "a\u200Bb", "a\u2066b", "a\uFEFFb", "a\u{E0041}b"]) assertEquals(materialOf({ source: { ...base, focus: f } })?.focus, undefined, String(f).slice(0, 12));
   for (const l of [0, 2, 61, 7.5, "10", null, NaN]) assertEquals(materialOf({ source: { ...base, length_minutes: l } })?.length_minutes, undefined, String(l));
 });
 Deno.test("the focus never reaches a log line or an error: a failing writer's error carries none of the material or the steer", async () => {

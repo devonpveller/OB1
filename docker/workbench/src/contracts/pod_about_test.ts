@@ -7,15 +7,18 @@ import {
   CHOSEN_MAX, compose, defaultScope, FOCUS_MAX, findPassage, findSection, LENGTH_MAX, LENGTH_MIN, type Parts, parseOptions, PASSAGE_MAX, SCOPES, SENTENCES,
 } from "./logic/pod_about.ts";
 import { CLAIMS_LISTED_MAX, item } from "./logic/episode_inputs.ts";
+import { clipText, TEXT_MAX } from "./logic/pod_about.ts";
 
-const claim = (n: number, text = `claim text ${n}`) => ({ item: item("claim", `c-${n}`, text), text });
+const claim = (n: number, text = `claim text ${n}`, prefix = "") => ({ item: item("claim", `c-${n}`, text), block: prefix + text });
+const source = (n: number, excerpt = `excerpt ${n}`) => ({ item: item("source", `s-${n}`, `Source ${n}`, "unreachable"), block: `Source: Source ${n}\n${excerpt}` });
 const ideaParts = (n = 4): Parts => ({
   title: "An idea", head: [item("idea", "i-1", "An idea")], pre: ["The idea summary."], candidates: Array.from({ length: n }, (_, i) => claim(i + 1)),
-  claimsTotal: n, claimsInText: true, claimBlock: (t) => t, post: [],
+  claimsTotal: n, claimsInText: true, post: [], sources: [], sourcesTotal: 0,
 });
+const withSources = (p: Parts, n = 3): Parts => ({ ...p, sources: Array.from({ length: n }, (_, i) => source(i + 1)), sourcesTotal: n });
 const reportParts = (): Parts => ({ ...ideaParts(3), head: [item("report", "r-1", "A report")], pre: ["The report body."], claimsInText: false });
-const runParts = (): Parts => ({ ...ideaParts(2), head: [item("run", "j-1", "A run")], pre: ["Question: q?", "The synthesis."], claimBlock: (t) => `- ${t}`, post: ["Still open: g1"] });
-const docParts = (doc: string): Parts => ({ title: "D", head: [item("document", "documents/x.md", "D")], pre: [doc], candidates: [], claimsTotal: 0, claimsInText: false, claimBlock: (t) => t, post: [], document: doc });
+const runParts = (): Parts => ({ ...ideaParts(2), head: [item("run", "j-1", "A run")], pre: ["Question: q?", "The synthesis."], candidates: [claim(1, "claim text 1", "- "), claim(2, "claim text 2", "- ")], post: ["Still open: g1"] });
+const docParts = (doc: string): Parts => ({ title: "D", head: [item("document", "documents/x.md", "D")], pre: [doc], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document: doc, sources: [], sourcesTotal: 0 });
 const ids = (m: { items: { id: string }[] }) => m.items.map((i) => i.id);
 const must = <T>(x: T | null): T => { assert(x !== null); return x; };
 
@@ -82,7 +85,7 @@ Deno.test("U6: parseOptions accepts the documented shapes and nothing else, with
     ["a scope the kind lacks", { scope: HOSTILE }, "idea"], ["document scope on an idea", { scope: "whole" }, "idea"], ["idea scope on a document", { scope: "chosen" }, "document"],
     ["chosen not a list", { scope: "chosen", chosen: HOSTILE }, "idea"], ["too many chosen", { scope: "chosen", chosen: Array.from({ length: CHOSEN_MAX + 1 }, (_, i) => ({ type: "claim", id: `${HOSTILE}${i}` })) }, "idea"],
     ["a duplicate", { scope: "chosen", chosen: [{ type: "claim", id: HOSTILE }, { type: "claim", id: HOSTILE }] }, "idea"],
-    ["a type that is not a claim", { scope: "chosen", chosen: [{ type: "source", id: HOSTILE }] }, "idea"], ["an empty id", { scope: "chosen", chosen: [{ type: "claim", id: "" }] }, "idea"],
+    ["a type that is neither a claim nor a source", { scope: "chosen", chosen: [{ type: "quote", id: HOSTILE }] }, "idea"], ["an empty id", { scope: "chosen", chosen: [{ type: "claim", id: "" }] }, "idea"],
     ["an id with a control character", { scope: "chosen", chosen: [{ type: "claim", id: `${HOSTILE}\u0000` }] }, "idea"],
     ["an extra key on an item", { scope: "chosen", chosen: [{ type: "claim", id: "a", owner: HOSTILE }] }, "idea"],
     ["chosen without the chosen scope", { chosen: [{ type: "claim", id: HOSTILE }] }, "idea"], ["chosen with scope this", { scope: "this", chosen: [{ type: "claim", id: HOSTILE }] }, "idea"],
@@ -165,4 +168,82 @@ Deno.test("U12: the route's schema types the options loosely on purpose: a refus
   const sch = await Deno.readTextFile(new URL("./schemas/podcasts.ts", import.meta.url));
   const block = sch.slice(sch.indexOf("PodAboutOptions = z.object"), sch.indexOf('.openapi("PodcastAboutOptions")'));
   assert(!/\.(min|max|int|regex|refine|enum)\(/.test(block), "no bound or refinement in the zod schema of the options");
+});
+
+// ---- tester attempt 1 (D1 D2 D3) and the operator's decision 2026-12-17: sources are tickable ----
+Deno.test("U13: a ticked source is in the items and gives its block to the text; an unticked source gives nothing; under all and this a source is never in", () => {
+  const p = withSources(ideaParts(), 3);
+  const m = must(compose(p, "idea", { scope: "chosen", chosen: [{ type: "source", id: "s-2" }, { type: "claim", id: "c-1" }] }).m);
+  assertEquals(ids(m), ["i-1", "c-1", "s-2"], "the thing, then its claims, then its sources, each in the thing's own order");
+  assert(m.text.endsWith("Source: Source 2\nexcerpt 2"));
+  assert(!m.text.includes("excerpt 1") && !m.text.includes("excerpt 3") && !m.text.includes("claim text 2"), "an unticked source or claim is not in the text");
+  for (const scope of ["all", "this"]) assertEquals(ids(must(compose(p, "idea", { scope }).m)).filter((i) => i.startsWith("s-")), [], scope);
+  assertEquals(must(compose(p, "idea", {}).m).text, must(compose(ideaParts(), "idea", {}).m).text, "no options: sources change nothing");
+});
+
+Deno.test("U14: a chosen source that is not one of THIS thing's sources (another's, hidden, erased, made up) is unknown, like a claim; the type is part of the key", () => {
+  const p = withSources(ideaParts(), 2);
+  for (const bad of [{ type: "source", id: "s-9" }, { type: "source", id: "c-1" }, { type: "claim", id: "s-1" }, { type: "source", id: "S-1" }]) {
+    const r = compose(p, "idea", { scope: "chosen", chosen: [{ type: "source", id: "s-1" }, bad] });
+    assertEquals(r.m, null, JSON.stringify(bad));
+    assertEquals(r.unknown.length, 1);
+  }
+  assertEquals(parseOptions({ scope: "chosen", chosen: [{ type: "source", id: "s-1" }, { type: "claim", id: "s-1" }] }, "idea").chosen?.length, 2, "the same id as a claim and as a source are two items");
+});
+
+Deno.test("U15 (D1): the text limit is applied in compose, so the preview and the request agree: text at most TEXT_MAX, an item that does not fit whole is left out of the text AND the items, in order", () => {
+  const big = "x".repeat(TEXT_MAX - 100);
+  const p: Parts = { ...ideaParts(0), pre: [big], candidates: [claim(1, "c".repeat(60)), claim(2, "d".repeat(60)), claim(3, "e".repeat(10))], claimsTotal: 3 };
+  const m = must(compose(p, "idea", { scope: "chosen", chosen: [1, 2, 3].map((n) => ({ type: "claim", id: `c-${n}` })) }).m);
+  assert(m.text.length <= TEXT_MAX);
+  assertEquals(ids(m), ["i-1", "c-1"], "the second claim does not fit whole: it and the one after it are out, in order");
+  assertEquals(m.leftOut, 2);
+  assert(m.cut);
+  assertEquals([...m.included], ["claim:c-1"]);
+  // the same through the legacy all scope
+  const all = must(compose(p, "idea", {}).m);
+  assertEquals(ids(all), ["i-1", "c-1"]);
+  // a thing's own text longer than the limit is cut, and nothing after it is in
+  const huge = must(compose({ ...ideaParts(2), pre: ["y".repeat(TEXT_MAX + 5000)] }, "idea", {}).m);
+  assertEquals(huge.text.length, TEXT_MAX);
+  assertEquals(ids(huge), ["i-1"]);
+  assert(huge.cut && huge.leftOut === 2);
+  // under the limit nothing is cut
+  const small = must(compose(ideaParts(), "idea", {}).m);
+  assert(!small.cut && small.leftOut === 0);
+  // a cut never splits a surrogate pair
+  const emoji = must(compose({ ...ideaParts(0), pre: ["\u{1F600}".repeat(TEXT_MAX)] }, "idea", {}).m);
+  assert(!/[\uD800-\uDBFF]$/.test(emoji.text));
+});
+
+Deno.test("U16 (D2): a passage is found in linear time: a 4 MiB document and a 4000-character passage that does not match answer in well under a second; a match is returned as written", () => {
+  const word = "lorem ";
+  const doc = word.repeat(700_000); // ~4 MiB
+  const passage = ("lorem ".repeat(660) + "ipsum").slice(0, 4000);
+  const t0 = performance.now();
+  assertEquals(findPassage(doc, passage), null);
+  const ms = performance.now() - t0;
+  assert(ms < 1500, `a non-matching highlight took ${Math.round(ms)} ms`);
+  assertEquals(findPassage("one  two\nthree   four", "two three"), "two\nthree");
+  assertEquals(findPassage("aab aab aac", "aab aac"), "aab aac", "the table backs up: a partial match is not lost");
+  assertEquals(findPassage("a b c", "c d"), null);
+  assertEquals(findPassage("a b", "a b c"), null);
+  assertEquals(findPassage("a x b", "a b"), null, "words must be adjacent: a partial match that is broken starts over");
+  assertEquals(findPassage("a a b", "a b"), "a b");
+  // the document handed to the search is already cut to TEXT_MAX by the resolver (the only text a request can hold)
+  const clipped = clipText(doc);
+  const t1 = performance.now();
+  assertEquals(findPassage(clipped, passage), null);
+  assert(performance.now() - t1 < 300);
+});
+
+Deno.test("U17 (D3): a focus (and an id) with a bidi override or isolate, a zero-width space, a byte-order mark or a tag character is refused with the fixed sentence; ordinary text, accents and a joiner stay", () => {
+  const bad = ["\u202E", "\u200B", "\u2066", "\u2069", "\uFEFF", "\u200E", "\u00AD", "\u2060", "\u{E0041}", "\u0085"];
+  for (const c of bad) {
+    const e = assertThrows(() => parseOptions({ focus: `a${c}b` }, "idea"), BadRequest, undefined, c.codePointAt(0)!.toString(16));
+    assertEquals(e.message, SENTENCES.focus);
+    assertThrows(() => parseOptions({ scope: "chosen", chosen: [{ type: "claim", id: `a${c}b` }] }, "idea"), BadRequest);
+  }
+  const ok = "caf\u00E9 na\u00EFve \u0645\u06A9\u200C\u062A\u0628 \u{1F468}\u200D\u{1F469}";
+  assertEquals(parseOptions({ focus: ok }, "idea").focus, ok);
 });

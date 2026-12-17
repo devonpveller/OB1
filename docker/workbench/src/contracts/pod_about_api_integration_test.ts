@@ -49,6 +49,8 @@ const M = {
   run: `PaaRunSecret${rnd()}`, rc1: `PaaRunClaimOne${rnd()}`, rc2: `PaaRunClaimTwo${rnd()}`, doc: `PaaDocSecret${rnd()}`, doc2: `PaaDocSecond${rnd()}`,
   bclaim: `PaaBravoClaim${rnd()}`, bidea: `PaaBravoIdea${rnd()}`, focus: `PaaFocusLine${rnd()}`, hostile: `PaaHostile${rnd()}`, title: `PaaTitle${rnd()}`,
   over: `PaaOverCut${rnd()}`,
+  s1: `PaaSourceOne${rnd()}`, s2: `PaaSourceTwo${rnd()}`, s3: `PaaSourceHidden${rnd()}`, s4: `PaaSourceLibrary${rnd()}`, s5: `PaaSourceBravo${rnd()}`, s6: `PaaSourceRun${rnd()}`,
+  tail: `PaaDocTail${rnd()}`, runp: `PaaRunPrivate${rnd()}`, rpub: `PaaRunPublic${rnd()}`,
 };
 
 interface Res { status: number; json: any; text: string; headers: Headers }
@@ -112,11 +114,30 @@ async function doSetup() {
   await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, idea_id, title, content) VALUES ($1, $2, $3, $4, 'Big report', 'Big report text')`, [bigRep, `paabig-${RUN}`, A, W.big]);
   W.bigClaims = [] as string[];
   for (let i = 0; i < 205; i++) W.bigClaims.push(await plantClaim(A, bigRep, `big claim ${String(i).padStart(3, "0")}${i === 204 ? " " + M.over : ""}`));
+  // the sources: S1 and S2 are active shared sources A added to the idea; S3 is one A added that is now hidden (suppressed); S4 is in the shared library
+  // and is NOT the idea's; S5 is B's own idea's; S7 is an erased one (a link to a row that is gone); S6 is a source the run cited
+  const mkSrc = async (marker: string, label: string) => (await sql<{ id: string }>(
+    `INSERT INTO public.sources (url, title, content, content_type) VALUES ($1, $2, $3, 'web_article') RETURNING id`,
+    [`https://paa.example.org/${marker}`, `Title ${label} ${marker}`, `Body of ${label} ${marker}. ${"filler ".repeat(30)}`]))[0].id;
+  W.s1 = await mkSrc(M.s1, "one"); W.s2 = await mkSrc(M.s2, "two"); W.s3 = await mkSrc(M.s3, "hidden"); W.s4 = await mkSrc(M.s4, "library"); W.s5 = await mkSrc(M.s5, "bravo"); W.s6 = await mkSrc(M.s6, "run");
+  W.s7 = crypto.randomUUID();
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [W.s3]);
+  for (const id of [W.s1, W.s2, W.s3, W.s7]) await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'held', $3)`, [W.idea, id, A]);
+  await sql(`INSERT INTO public.refinery_user_sources (refinery_id, source_id, status, added_by) VALUES ($1, $2, 'held', $3)`, [W.bidea, W.s5, B]);
   // A's finished run with two claims
   W.run = crypto.randomUUID();
   await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, caller, started_at, finished_at) VALUES ($1, 'done', 'workspace', $2, $3::jsonb, 'workbench', now(), now())`,
-    [W.run, `question ${M.run}`, JSON.stringify({ claims: [{ text: `run claim one ${M.rc1}` }, { text: `run claim two ${M.rc2}` }], cited_sources: [], gaps: [] })]);
+    [W.run, `question ${M.run}`, JSON.stringify({ claims: [{ text: `run claim one ${M.rc1}` }, { text: `run claim two ${M.rc2}` }], cited_sources: [{ url: `https://paa.example.org/${M.s6}`, title: "cited" }, { url: `https://paa.example.org/${M.s3}`, title: "hidden" }], gaps: [] })]);
   await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, $3)`, [W.run, A, `question ${M.run}`]);
+  // a run whose OWNER-ONLY result (slot 440's store) differs from the shared one: the private claim is A's, an administrator acting as A must not get it
+  W.runp = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_jobs (id, status, origin, query, result, caller, started_at, finished_at) VALUES ($1, 'done', 'workspace', 'a question', $2::jsonb, 'workbench', now(), now())`,
+    [W.runp, JSON.stringify({ claims: [{ text: `shared claim ${M.rpub}` }], cited_sources: [], gaps: [] })]);
+  await sql(`INSERT INTO public.research_prompts (job_id, owner_sub, actor_sub, prompt) VALUES ($1, $2, $2, 'a question')`, [W.runp, A]);
+  const batch = crypto.randomUUID();
+  await sql(`INSERT INTO public.inlet_owner_archive (batch, tbl, col, action, row_data) VALUES ($1, 'public.research_jobs', '*', 'j', $2::jsonb)`, [batch, JSON.stringify({ id: W.runp })]);
+  await sql(`INSERT INTO public.inlet_private_jobs (job_id, batch, owner_sub, row_data) VALUES ($1, $2, $3, $4::jsonb)`,
+    [W.runp, batch, A, JSON.stringify({ query: "a question", result: { claims: [{ text: `private claim ${M.runp}` }], cited_sources: [], gaps: [] } })]);
   // A's document with sections; and a topic page (shared knowledge)
   const body = `# Plan\nIntro line.\n\n## Costs\nThe costs are ${M.doc} high.\n\n## Risks\nThe risks are ${M.doc2}.\n`;
   const d = await call("POST", "", { title: `Doc ${RUN}`, body }, A, "/workbench/documents");
@@ -150,7 +171,7 @@ t("G1: A previews each kind: the thing, the claims that could be ticked, which a
   assertEquals(p.json.scopes, ["all", "this", "chosen"]);
   assertEquals(p.json.items.map((i: any) => i.type + ":" + i.included).join(","), "idea:true,claim:true,claim:true,claim:true");
   assertEquals(p.json.counts, { idea: 1, claim: 3 });
-  assertEquals(p.json.candidates, { idea: 1, claim: 3 });
+  assertEquals(p.json.candidates, { idea: 1, claim: 3, source: 2 }, "the idea's two active shared sources are listed; the hidden, the erased and the library's own are not");
   assertEquals(p.json.cut, false);
   assertEquals(p.json.limit, CLAIMS_LISTED_MAX);
   assert(p.json.limits.length_presets.join() === "5,10,15,25" && p.json.limits.focus_chars === 300);
@@ -162,6 +183,8 @@ t("G1: A previews each kind: the thing, the claims that could be ticked, which a
   }
   assertEquals((await preview(asA, FROM().run)).json.counts, { run: 1, claim: 2 });
   assertEquals((await preview(asA, FROM().report)).json.counts, { report: 1, claim: 3 });
+  assertEquals((await preview(asA, FROM().report)).json.candidates, { report: 1, claim: 3, source: 2 });
+  assertEquals((await preview(asA, FROM().run)).json.candidates, { run: 1, claim: 2, source: 1 });
   assertEquals(await nRequests(A), before);
   assertEquals(typeof p.json.text_chars, "number");
   assert(!p.text.includes(`The idea text ${M.idea}`), "the preview carries no body text");
@@ -251,7 +274,7 @@ t("G4: two identities, hostile: B's preview and request for A's thing, and with 
   const own = await preview(asB, { kind: "idea", id: W.bidea });
   assertEquals(own.status, 200);
   assertEquals(own.json.counts, { idea: 1, claim: 1 });
-  assertEquals(own.json.candidates, { idea: 1, claim: 1 });
+  assertEquals(own.json.candidates, { idea: 1, claim: 1, source: 1 });
   for (const k of ["idea", "c1", "c2", "c3", "report", "run", "doc", "doc2", "rc1", "rc2"] as const) assert(!own.text.includes(M[k]), `B's preview carries A's ${k}`);
   const aGoesB = await preview(asA, { kind: "idea", id: W.idea }, { scope: "chosen", chosen: [{ type: "claim", id: W.bc1 }] });
   assertEquals(aGoesB.status, 404);
@@ -406,6 +429,7 @@ t("G12: the planted markers live only on the requester's own request rows and th
   const tables = await sql<{ t: string }>(`SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`);
   const homes: Record<string, string[]> = {
     focus: ["podcast_render_requests"], c1: ["inlet_private_claims", "podcast_render_requests"], c2: ["inlet_private_claims", "podcast_render_requests"], c3: ["inlet_private_claims", "podcast_render_requests"],
+    runp: ["inlet_private_jobs", "podcast_render_requests"],
     idea: ["ideas", "idea_revisions", "podcast_render_requests"], doc: ["podcast_render_requests", "user_document_listings", "wiki_pages", "documents_text"],
     rc1: ["research_jobs", "podcast_render_requests"], rc2: ["research_jobs", "podcast_render_requests"],
   };
@@ -420,4 +444,148 @@ t("G12: the planted markers live only on the requester's own request rows and th
   assertNotEquals(B, A);
   const bl = await asB("GET", "/podcasts/requests?limit=200");
   for (const k of Object.keys(M) as (keyof typeof M)[]) if (k !== "hostile") assert(!bl.text.includes(M[k]), `B's request list carries ${k}`);
+});
+
+t("G13: sources are tickable: only an idea's own ACTIVE shared sources; a ticked one is in the items and the text, an unticked one nowhere; a hidden, erased, foreign or not-this-thing's source is a missing thing", async () => {
+  await setup();
+  const p = await preview(asA, FROM().idea);
+  assertEquals(p.json.items.filter((i: any) => i.type === "source").map((i: any) => i.id).sort(), [W.s1, W.s2].sort());
+  assertEquals(p.json.items.filter((i: any) => i.type === "source").every((i: any) => i.included === false), true, "under the default scope a source is listed, not included");
+  for (const k of ["s1", "s2", "s3", "s4", "s5"] as const) assert(!p.text.includes(`Body of`) && !p.text.includes(M[k] + "XX"), "labels only");
+  // a ticked source: in items and text; its sibling and the claims not ticked are in neither
+  const r = await request(asA, W.teama, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id: W.s2 }] });
+  assertEquals(r.status, 202, r.text);
+  const s2 = await stored(r.json.id);
+  assertEquals(s2.items.map((i: any) => i.type + ":" + i.id), ["idea:" + W.idea, "source:" + W.s2]);
+  assert(s2.text.includes(M.s2) && s2.text.includes("Source: Title two"), "the ticked source's title and excerpt are in the text");
+  const raw = JSON.stringify((await sql<{ input: unknown }>(`SELECT input FROM public.podcast_render_requests WHERE id = $1`, [r.json.id]))[0].input);
+  for (const k of ["s1", "s3", "s4", "s5", "c1", "c2", "c3"] as const) assert(!raw.includes(M[k]), `the whole stored row has no ${k}`);
+  // the preview equals the request, with sources in
+  const opt = { scope: "chosen", chosen: [{ type: "source", id: W.s1 }, { type: "claim", id: W.c3 }, { type: "source", id: W.s2 }] };
+  const pv = await preview(asA, FROM().idea, opt);
+  const rq = await request(asA, W.teama, FROM().idea, opt);
+  assertEquals(keep(await stored(rq.json.id)), included(pv.json));
+  assertEquals(Array.from((await stored(rq.json.id)).text as string).length, pv.json.text_chars);
+  // a report: its idea's sources; a run: the sources it cited that are active
+  assertEquals((await preview(asA, FROM().report, { scope: "chosen", chosen: [{ type: "source", id: W.s1 }] })).status, 200);
+  const rs = await preview(asA, FROM().run, { scope: "chosen", chosen: [{ type: "source", id: W.s6 }] });
+  assertEquals(rs.status, 200, rs.text);
+  assertEquals(rs.json.items.filter((i: any) => i.type === "source").map((i: any) => i.id), [W.s6], "the run's cited hidden source is not offered");
+  const rr = await stored((await request(asA, W.teama, FROM().run, { scope: "chosen", chosen: [{ type: "source", id: W.s6 }] })).json.id);
+  assert(rr.text.includes(M.s6) && !rr.text.includes(M.rc1));
+  // refused like a missing thing (404, the same words): hidden, erased, the library's own, another person's, a made-up id, a claim id given as a source, a source of ANOTHER thing
+  const missing = await preview(asA, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id: crypto.randomUUID() }] });
+  assertEquals(missing.status, 404);
+  for (const [name, id] of [["hidden", W.s3], ["erased", W.s7], ["the library's, not this idea's", W.s4], ["B's", W.s5], ["the run's (another thing's)", W.s6], ["a claim id as a source", W.c1]] as const) {
+    const a = await preview(asA, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id }] });
+    assertEquals(a.status, 404, name);
+    assertEquals(a.text, missing.text, `${name}: the same words as a made-up id`);
+    const b = await request(asA, W.teama, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id }] });
+    assertEquals(b.status, 404, name);
+    for (const k of ["s1", "s2", "s3", "s4", "s5", "s6"] as const) assert(!a.text.includes(M[k]) && !b.text.includes(M[k]), `${name}: no ${k}`);
+  }
+  // B: A's source on B's idea, B's own source on B's idea; B cannot see A's source ids or titles anywhere
+  const bOwn = await preview(asB, { kind: "idea", id: W.bidea }, { scope: "chosen", chosen: [{ type: "source", id: W.s5 }] });
+  assertEquals(bOwn.status, 200);
+  const bFor = await preview(asB, { kind: "idea", id: W.bidea }, { scope: "chosen", chosen: [{ type: "source", id: W.s1 }] });
+  assertEquals(bFor.status, 404);
+  assertEquals(bFor.text, (await preview(asB, { kind: "idea", id: W.bidea }, { scope: "chosen", chosen: [{ type: "source", id: crypto.randomUUID() }] })).text);
+  assert(!bOwn.text.includes(M.s1) && !bOwn.text.includes(W.s1));
+  // after a source is hidden, a request that named it is refused: hide S2 now, ask again, restore
+  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [W.s2]);
+  try {
+    assertEquals((await preview(asA, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id: W.s2 }] })).status, 404, "a source cut loose after it was listed is gone");
+  } finally {
+    await sql(`UPDATE public.sources SET unlinked_at = NULL WHERE id = $1`, [W.s2]);
+  }
+});
+
+t("G14 (D1): material over the text limit: the preview is computed from the SAME clipped material the request stores; an item that does not fit whole is left out of both; the cut is shown", async () => {
+  await setup();
+  // a document of about 70000 characters with a marker at the tail
+  const body = `# Big\n\n${"word ".repeat(13_900)}\n\n## Tail\nThe tail is ${M.tail}.\n`;
+  const d = await call("POST", "", { title: `Big ${RUN}`, body }, A, "/workbench/documents");
+  assertEquals(d.status, 201, d.text);
+  const big = { kind: "document", id: d.json.path };
+  const p = await preview(asA, big);
+  assertEquals(p.status, 200, p.text);
+  assertEquals(p.json.text_clipped, true);
+  assert(p.json.text_chars <= 60000, `${p.json.text_chars}`);
+  const r = await request(asA, W.teama, big);
+  const st = await stored(r.json.id);
+  assertEquals(Array.from(st.text as string).length, p.json.text_chars, "the preview counts the clipped text");
+  assert(!st.text.includes(M.tail), "the tail is not in the material");
+  // a highlight of the tail: the tail is not in the (clipped) text, so it is not found: a fixed 400, not a text the request could not hold
+  assertEquals((await preview(asA, big, { scope: "highlight", passage: `The tail is ${M.tail}.` })).status, 400);
+  // a section within the limit still works
+  assertEquals((await preview(asA, big, { scope: "section", passage: "Big" })).status, 200);
+  // an idea whose summary plus claims pass the limit: build the request FROM the preview's included list and compare
+  const idea = crypto.randomUUID();
+  await sql(`INSERT INTO public.ideas (id, title, summary, owner_sub) VALUES ($1, 'Long idea', $2, $3)`, [idea, "long ".repeat(11_900), A]);
+  const rep = crypto.randomUUID();
+  await sql(`INSERT INTO public.research_private_reports (id, research_key, owner_sub, idea_id, title, content) VALUES ($1, $2, $3, $4, 'Long report', 'x')`, [rep, `paalong-${RUN}`, A, idea]);
+  const ids: string[] = [];
+  for (let i = 0; i < 30; i++) ids.push(await plantClaim(A, rep, `long claim ${String(i).padStart(2, "0")} ${"z".repeat(200)}`));
+  const pv = await preview(asA, { kind: "idea", id: idea }, { scope: "chosen", chosen: ids.map((id) => ({ type: "claim", id })) });
+  assertEquals(pv.status, 200, pv.text);
+  assert(pv.json.text_clipped && pv.json.left_out > 0, `the cut is shown: left_out ${pv.json.left_out}`);
+  assertEquals(pv.json.counts.claim + pv.json.left_out, 30, "every ticked claim is either included or counted as left out");
+  const chosen = pv.json.items.filter((i: any) => i.type === "claim" && i.included).map((i: any) => ({ type: "claim", id: i.id }));
+  const pv2 = await preview(asA, { kind: "idea", id: idea }, { scope: "chosen", chosen });
+  assertEquals(included(pv2.json), included(pv.json), "building from the preview's own list changes nothing");
+  const rq = await request(asA, W.teama, { kind: "idea", id: idea }, { scope: "chosen", chosen: ids.map((id) => ({ type: "claim", id })) });
+  const sq = await stored(rq.json.id);
+  assertEquals(keep(sq), included(pv.json), "the request holds exactly the items the preview said were included");
+  assertEquals(Array.from(sq.text as string).length, pv.json.text_chars);
+  assert(sq.text.length <= 60000);
+  // the legacy scope too
+  const pa = await preview(asA, { kind: "idea", id: idea });
+  const ra = await stored((await request(asA, W.teama, { kind: "idea", id: idea })).json.id);
+  assertEquals(keep(ra), included(pa.json));
+  assertEquals(Array.from(ra.text as string).length, pa.json.text_chars);
+});
+
+t("G15 (D2): a large document and a non-matching highlight cannot block the workbench: a preview of a 1 MB document with a 4000-character highlight answers in seconds, and so does a request", async () => {
+  await setup();
+  const body = "# Huge\n\n" + "lorem ".repeat(166_000);
+  const d = await call("POST", "", { title: `Huge ${RUN}`, body }, A, "/workbench/documents");
+  assertEquals(d.status, 201, d.text);
+  const huge = { kind: "document", id: d.json.path };
+  const passage = ("lorem ".repeat(660) + "ipsum").slice(0, 4000);
+  const t0 = performance.now();
+  const p = await preview(asA, huge, { scope: "highlight", passage });
+  const ms = performance.now() - t0;
+  assertEquals(p.status, 400, p.text);
+  assert(FIXED.has(p.json.error));
+  assert(ms < 5000, `a non-matching highlight on a large document took ${Math.round(ms)} ms`);
+  const t1 = performance.now();
+  const r = await request(asA, W.teama, huge, { scope: "highlight", passage });
+  assertEquals(r.status, 400);
+  assert(performance.now() - t1 < 5000);
+  // the workbench still answers other people at once while it is asked
+  const both = await Promise.all([preview(asA, huge, { scope: "highlight", passage }), asB("GET", "/podcasts/requests?limit=5")]);
+  assertEquals(both[1].status, 200);
+});
+
+t("G16: act-as, the cases the first round left open: a run's owner-only result (slot 440), and an acting identity with NO impersonation record (actor is not the subject)", async () => {
+  await setup();
+  const idOf = (extra: Partial<Identity>): Identity => ({ sub: A, actor: A, name: A, key: A, kind: "user", admin: false, impersonating: null, ...extra });
+  const OWN = idOf({ kind: "header" });
+  const IMP = idOf({ admin: true, actor: "lab-paa-admin", impersonating: { reason: "support", since: "2026-12-01T00:00:00Z" } });
+  const NOREC = idOf({ actor: "lab-paa-admin", impersonating: null }); // actor is not the subject and no impersonation row: still acting as another
+  const from = { kind: "run", id: W.runp };
+  const own = await inputsPreview(appDb, OWN as any, { from });
+  assert(JSON.stringify(own).includes(M.runp), "A, as A, gets the owner-only result");
+  assert(!JSON.stringify(own).includes(M.rpub));
+  for (const [name, who] of [["impersonating", IMP], ["actor is not the subject, no record", NOREC]] as const) {
+    const v = await inputsPreview(appDb, who as any, { from });
+    assert(!JSON.stringify(v).includes(M.runp), `${name}: the owner-only claim is not offered`);
+    assert(JSON.stringify(v).includes(M.rpub), `${name}: the shared result still is`);
+    const made = await createRequest(appDb, who as any, { team_id: W.teama, title: name, from });
+    assert(!JSON.stringify(await stored(String(made.id))).includes(M.runp), `${name}: the request holds no owner-only text`);
+    const idea = await inputsPreview(appDb, who as any, { from: FROM().idea });
+    assertEquals(idea.counts, { idea: 1 }, `${name}: the idea's private claims are withheld`);
+    // the shared library's sources are still there to tick (they are not private)
+    assertEquals(idea.candidates.source, 2);
+  }
 });

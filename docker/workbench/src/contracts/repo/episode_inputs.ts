@@ -19,7 +19,8 @@ import type { Db } from "../db.ts";
 import type { Identity } from "../../middleware/identity.ts";
 import { FOREIGN_JOB } from "../../documents/ownership.ts";
 import { CLAIMS_LISTED_MAX, type DisclosureItem, type FromRef, item, labelOf } from "../logic/episode_inputs.ts";
-import { compose, type Options, type Parts } from "../logic/pod_about.ts";
+import { clipText, compose, type Options, type Parts, TEXT_MAX } from "../logic/pod_about.ts";
+import { ideaSources, runSources, type SourceList } from "./episode_sources.ts";
 import { ownPrivateReportClaims } from "./ideas.ts";
 import { OWN_QUERY } from "./sessions.ts";
 
@@ -35,9 +36,10 @@ export interface ResolveDeps {
   readOwnDocument?: (path: string, who: Identity) => Promise<{ path: string; content: string } | null>;
 }
 
-export const TEXT_MAX = 60000;
+export { TEXT_MAX };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const clip = (s: string) => (s.length > TEXT_MAX ? s.slice(0, TEXT_MAX) : s);
+const clip = (s: string) => clipText(s);
+const NO_SOURCES: SourceList = { sources: [], total: 0 };
 
 // rwr-pod-about-api: a resolver returns the PARTS of the owner's thing (the thing, the claims the owner could tick, the text blocks around
 // them); compose() (logic/pod_about.ts) turns parts and the person's options into the material. The preview and the request both go
@@ -48,7 +50,6 @@ const claimLine = (t: string) => `- ${t}`;
 // two facts of the identity seam, nothing else. The thing itself is still theirs to read through the seam as before; only the private-report
 // claims (and a run's owner-only result) are withheld, so under act-as there is nothing private to list, tick or send.
 const actingAsAnother = (who: Identity): boolean => !!who.impersonating || who.actor !== who.sub;
-const plain = (t: string) => t;
 // the owner's private-report claims come back in no stated order: a stable one (text, then id) makes the list, the cut at CLAIMS_LISTED_MAX and the
 // script text the same every time, so the preview and the request that follows it agree
 const stable = <T extends { id: string; text: string }>(xs: T[]): T[] => [...xs].sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -60,11 +61,13 @@ const idea: Resolver = async (d, who, id) => {
   ))[0];
   if (!row) return null;
   const claims = actingAsAnother(who) ? [] : stable(await ownPrivateReportClaims(d.db, row.id, who.sub));
+  const src = await ideaSources(d.db, row.id); // shared active sources the owner added to the idea: shared knowledge, nothing private
   // the script is given exactly the claims the owner is shown (never more than the list): the rest are left out of both
   const used = claims.slice(0, CLAIMS_LISTED_MAX);
   return {
     title: row.title || labelOf(row.summary), head: [item("idea", row.id, row.title || row.summary)], pre: [row.summary],
-    candidates: used.map((c) => ({ item: item("claim", c.id, c.text), text: c.text })), claimsTotal: claims.length, claimsInText: true, claimBlock: plain, post: [],
+    candidates: used.map((c) => ({ item: item("claim", c.id, c.text), block: c.text })), claimsTotal: claims.length, claimsInText: true, post: [],
+    sources: src.sources, sourcesTotal: src.total,
   };
 };
 
@@ -77,10 +80,11 @@ const report: Resolver = async (d, who, id) => {
   if (!row) return null;
   // the claims drawn from the idea's private reports are the owner's (slot 570): the owner-checked read, as the idea's own
   const claims = row.idea_id && !actingAsAnother(who) ? stable(await ownPrivateReportClaims(d.db, row.idea_id, who.sub)) : [];
+  const src = row.idea_id ? await ideaSources(d.db, row.idea_id) : NO_SOURCES; // the idea this report belongs to (the owner's: the report row is theirs)
   return {
-    title: row.title || labelOf(row.content), head: [item("report", row.id, row.title || row.content)], pre: [row.content],
-    candidates: claims.slice(0, CLAIMS_LISTED_MAX).map((c) => ({ item: item("claim", c.id, c.text), text: c.text })), claimsTotal: claims.length,
-    claimsInText: false, claimBlock: plain, post: [],
+    title: row.title || labelOf(row.content), head: [item("report", row.id, row.title || row.content)], pre: [clip(row.content)],
+    candidates: claims.slice(0, CLAIMS_LISTED_MAX).map((c) => ({ item: item("claim", c.id, c.text), block: c.text })), claimsTotal: claims.length,
+    claimsInText: false, post: [], sources: src.sources, sourcesTotal: src.total,
   };
 };
 
@@ -107,13 +111,15 @@ const run: Resolver = async (d, who, id) => {
   const claims = (Array.isArray(result?.claims) ? (result!.claims as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).filter(Boolean) : []).slice(0, CLAIMS_LISTED_MAX);
   const prose = ["synthesis", "prose_synthesis", "summary"].map((k) => result?.[k]).find((v) => typeof v === "string" && v) as string | undefined;
   const gaps = Array.isArray(result?.gaps) ? (result!.gaps as unknown[]).filter((g): g is string => typeof g === "string") : [];
+  const cited = (Array.isArray(result?.cited_sources) ? (result!.cited_sources as unknown[]) : []).map((x) => (x && typeof x === "object" ? (x as { url?: unknown }).url : null)).filter((u): u is string => typeof u === "string");
+  const src = await runSources(d.db, cited);
   const title = row.question ? labelOf(row.question) : "A research run";
   const pre = [row.question ? `Question: ${row.question}` : "", prose ?? ""];
   const post = [gaps.length ? `Still open: ${gaps.join("; ")}` : ""];
   if (![...pre, ...claims.map(claimLine), ...post].filter(Boolean).join("\n\n").trim()) return null; // nothing to talk about is the same as nothing there
   return {
-    title, head: [item("run", row.id, title)], pre, candidates: claims.map((c, i) => ({ item: item("claim", `${row.id}#${i}`, c), text: c })),
-    claimsTotal: claims.length, claimsInText: true, claimBlock: claimLine, post,
+    title, head: [item("run", row.id, title)], pre, candidates: claims.map((c, i) => ({ item: item("claim", `${row.id}#${i}`, c), block: claimLine(c) })),
+    claimsTotal: claims.length, claimsInText: true, post, sources: src.sources, sourcesTotal: src.total,
   };
 };
 
@@ -122,7 +128,7 @@ const document: Resolver = async (d, who, id) => {
   const doc = await d.readOwnDocument(id, who).catch(() => null);
   if (!doc) return null;
   const title = (/^#\s+(.+)$/m.exec(doc.content)?.[1] ?? "").trim() || doc.path.split("/").pop() || "A document";
-  return { title, head: [item("document", doc.path, title)], pre: [doc.content], candidates: [], claimsTotal: 0, claimsInText: false, claimBlock: plain, post: [], document: doc.content };
+  return { title, head: [item("document", doc.path, title)], pre: [clip(doc.content)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document: clip(doc.content), sources: [], sourcesTotal: 0 };
 };
 
 // a topic is shared knowledge (an entity or notebook page of the wiki): nothing private in it. Its page is still the input
@@ -134,7 +140,7 @@ const topic: Resolver = async (d, _who, id) => {
     `SELECT slug, title, body FROM public.wiki_pages WHERE slug = $1 AND page_class IN ('entity', 'notebook')`, [id],
   ))[0];
   if (!row || !row.body.trim()) return null;
-  return { title: row.title || row.slug, head: [item("topic", row.slug, row.title || row.slug, "unreachable")], pre: [row.body], candidates: [], claimsTotal: 0, claimsInText: false, claimBlock: plain, post: [] };
+  return { title: row.title || row.slug, head: [item("topic", row.slug, row.title || row.slug, "unreachable")], pre: [clip(row.body)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], sources: [], sourcesTotal: 0 };
 };
 
 // the resolvers by kind: the registry's workbench half (logic/episode_inputs.ts KINDS names the same kinds, and

@@ -40,7 +40,7 @@ export interface InputMaterial {
 export const FOCUS_MAX = 300;
 export const LENGTH_MIN = 3;
 export const LENGTH_MAX = 60;
-const CONTROL_CHARS = /[\x00-\x1F\x7F-\x9F]|\u2028|\u2029/;
+const CONTROL_CHARS = /[\x00-\x1F\x7F-\x9F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u;
 /** words of spoken script per minute: the writer is told a size in words, not only in minutes */
 export const WORDS_PER_MINUTE = 150;
 

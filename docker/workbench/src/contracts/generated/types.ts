@@ -1487,6 +1487,9 @@ export type PodcastInputsPreview = {
   candidates: Record<string, number>;
   cut: boolean;
   limit: number;
+  text_clipped: boolean;
+  left_out: number;
+  sources_limit: number;
   text_chars: number;
   limits: {
     focus_chars: number;

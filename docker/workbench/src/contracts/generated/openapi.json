@@ -4913,7 +4913,7 @@
           "scope": {
             "type": "string",
             "example": "chosen",
-            "description": "idea | report | run: all (default) | this | chosen; document: whole (default) | highlight | section; topic: whole"
+            "description": "idea | report | run: all (default: the thing and its claims) | this | chosen (the thing and the claims and sources ticked); document: whole (default) | highlight | section; topic: whole"
           },
           "passage": {
             "type": "string",
@@ -4939,7 +4939,7 @@
                 "nullable": true
               }
             },
-            "description": "scope chosen only: the claims ticked, each {type: 'claim', id} - at most 200, each once, each one the caller's own for this thing; any other id reads as a missing thing (404)"
+            "description": "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 200, each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)"
           },
           "focus": {
             "type": "string",
@@ -5029,6 +5029,18 @@
           "limit": {
             "type": "integer"
           },
+          "text_clipped": {
+            "type": "boolean",
+            "description": "the text was cut to the most a request holds (60000 characters), or items that did not fit whole were left out of it and out of the items"
+          },
+          "left_out": {
+            "type": "integer",
+            "description": "ticked items left out because their text did not fit whole; they are not in `items` as included"
+          },
+          "sources_limit": {
+            "type": "integer",
+            "description": "the most sources a thing lists to be ticked"
+          },
           "text_chars": {
             "type": "integer",
             "description": "how many characters of text the included items give the script writer (a number only, never the text)"
@@ -5078,6 +5090,9 @@
           "candidates",
           "cut",
           "limit",
+          "text_clipped",
+          "left_out",
+          "sources_limit",
           "text_chars",
           "limits"
         ]
@@ -18721,6 +18736,9 @@
                   "cut": false,
                   "limit": 199,
                   "text_chars": 49,
+                  "text_clipped": false,
+                  "left_out": 0,
+                  "sources_limit": 50,
                   "limits": {
                     "focus_chars": 300,
                     "passage_chars": 4000,

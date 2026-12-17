@@ -14,6 +14,7 @@ Two layers, one list:
 
 Exit 0 = every mutant killed.
 """
+BS = chr(92)
 import argparse
 import json
 import os
@@ -28,9 +29,11 @@ EI = os.path.join(C, "repo", "episode_inputs.ts")
 PODS = os.path.join(C, "repo", "podcasts.ts")
 ROUTE = os.path.join(C, "routes", "podcasts.ts")
 MW = os.path.join(WB, "src", "middleware", "private_no_store.ts")
+ES = os.path.join(C, "repo", "episode_sources.ts")
 IN_IMAGE = {LOGIC: "/app/src/contracts/logic/pod_about.ts", EI: "/app/src/contracts/repo/episode_inputs.ts", PODS: "/app/src/contracts/repo/podcasts.ts",
             ROUTE: "/app/src/contracts/routes/podcasts.ts"}
 IN_IMAGE[MW] = "/app/src/middleware/private_no_store.ts"
+IN_IMAGE[ES] = "/app/src/contracts/repo/episode_sources.ts"
 
 # (id, file, old, new, what, the case that must kill it, where in the lab: "server" | "process" | "" = unit only)
 MUTANTS = [
@@ -46,19 +49,16 @@ MUTANTS = [
     ("M7", LOGIC, "typeof o.focus !== \"string\" || o.focus.length > FOCUS_MAX || CONTROL.test(o.focus)", "typeof o.focus !== \"string\" || CONTROL.test(o.focus)",
      "a focus has no length bound", "U6 / G5", "server"),
     ("M8", LOGIC, "!Number.isInteger(n) || n < LENGTH_MIN || n > LENGTH_MAX", "!Number.isInteger(n) || n > LENGTH_MAX", "a length below the minimum is accepted", "U6 / G5", "server"),
-    ("M9", LOGIC, "      if (hit) picked.push(hit); else unknown.push(cKey(c));", "      if (hit) picked.push(hit);",
-     "a chosen id that is not one of the owner's candidates is dropped silently instead of refused", "U5 / G4", "server"),
+    ("M9", LOGIC, "      if (hit) got.set(keyOf(hit), hit); else unknown.push(cKey(c));", "      if (hit) got.set(keyOf(hit), hit);", "a chosen id that is not one of the owner's candidates is dropped silently instead of refused", "U5 / G4", "server"),
     ("M10", LOGIC, "  if (unknown.length) return { m: null, unknown };\n", "", "an unknown chosen id does not withhold the answer: the rest is returned", "U5 / G4", "server"),
-    ("M11", LOGIC, "    picked = [];\n    for (const c of o.chosen ?? []) {", "    picked = all;\n    for (const c of o.chosen ?? []) {",
-     "scope chosen holds every claim", "U3 / G3", "server"),
+    ("M11", LOGIC, "picked = all.filter((c) => got.has(keyOf(c)));", "picked = all;", "scope chosen holds every claim and source", "U3 / G3", "server"),
     ("M12", LOGIC, "  } else if (scope === \"this\") {\n    picked = [];", "  } else if (scope === \"this\") {\n    picked = all;", "scope this holds every claim", "U3 / G3", "server"),
-    ("M13", LOGIC, "const textual = scope === \"chosen\" || p.claimsInText ? picked : [];", "const textual = p.claimsInText ? picked : [];",
-     "a report's chosen claims are listed but not in the script text", "U4 / G3", "server"),
+    ("M13", LOGIC, "const inText = scope === \"chosen\" || p.claimsInText || c.item.type === \"source\";", "const inText = p.claimsInText || c.item.type === \"source\";", "a report's chosen claims are listed but not in the script text", "U4 / G3", "server"),
     ("M14", LOGIC, "      if (found === null) throw new BadRequest(SENTENCES.notFoundPassage);\n      pre = [found];", "      pre = [found ?? String()];", "a highlight that is not in the document is accepted (its text is empty)", "U8 / G5", "server"),
     ("M15", EI, "const claims = actingAsAnother(who) ? [] : stable(", "const claims = false ? [] : stable(",
      "the idea's private claims are listed under act-as", "U10 / G7", "process"),
     ("M16", EI, "row.idea_id && !actingAsAnother(who) ?", "row.idea_id ?", "the report's private claims are listed under act-as", "U10 / G7", "process"),
-    ("M17", EI, "  if (!actingAsAnother(who)) try {", "  try {", "a run's owner-only result is read under act-as", "U10", ""),
+    ("M17", EI, "  if (!actingAsAnother(who)) try {", "  try {", "a run's owner-only result is read under act-as", "U10 / G16", "process"),
     ("M18", PODS, "      if (e instanceof UnknownChosen) throw new NotFound(NO_INPUT);", "      if (false) throw new NotFound(NO_INPUT);",
      "an unknown chosen id in a request is an internal error, not a missing thing", "G4", "server"),
     ("M19", PODS, "m = await resolveFrom({ db, ...deps }, who as Identity, from, opts);", "m = await resolveFrom({ db, ...deps }, who as Identity, from);",
@@ -72,6 +72,14 @@ MUTANTS = [
      "a refusal of the preview may be kept by a shared cache (the route sets the header again in its catch; Hono keeps the first one, so only the source scan U10 can see it)", "U10", ""),
     ("M25", PODS, "if (parts.claimsTotal > parts.candidates.length) candidates.claim = parts.claimsTotal;", "", "the count of what there is to choose from hides the cut", "G9", "server"),
     ("M27", MW, "(?:private|podcasts\/inputs-preview)", "(?:private)", "an early refusal of the preview (owner-scope net, requireKey) may be kept by a shared cache", "U10 / G4", "server"),
+    ("M28", LOGIC, "const all = [...p.candidates, ...p.sources];", "const all = [...p.candidates];", "a source cannot be chosen (every source id reads as missing)", "U13", ""),
+    ("M29", LOGIC, "if (text.length + add.length > TEXT_MAX) { full = true; leftOut++; continue; }", "if (text.length + add.length > TEXT_MAX * 10) { full = true; leftOut++; continue; }", "an item that does not fit whole is kept past the text limit (the preview shows more than the request holds)", "U15 / G14", "server"),
+    ("M30", LOGIC, "while (k > 0 && words[i].w !== want[k]) k = fail[k - 1];", "while (false && words[i].w !== want[k]) k = fail[k - 1];", "the passage search loses a partial match (no backing up)", "U16", ""),
+    ("M31", LOGIC, "%su2028-%su202E%su2060-%su206F" % (BS, BS, BS, BS), "%su2028%su2029" % (BS, BS), "a focus may carry bidi overrides, isolates and word joiners", "U17", ""),
+    ("M32", ES, "WHERE rus.refinery_id = $1::uuid AND ${ACTIVE}", "WHERE rus.refinery_id = $1::uuid", "a hidden or cut-loose source of the idea is listed and can be chosen", "G13", "server"),
+    ("M33", ES, "FROM public.sources s WHERE s.url = ANY($1::text[]) AND ${ACTIVE}", "FROM public.sources s WHERE s.url = ANY($1::text[])", "a hidden source a run cited is listed and can be chosen", "G13", "server"),
+    ("M34", EI, "const actingAsAnother = (who: Identity): boolean => !!who.impersonating || who.actor !== who.sub;", "const actingAsAnother = (who: Identity): boolean => !!who.impersonating;", "act-as is only an impersonation record: an acting identity without one is the owner", "G16", "process"),
+    ("M35", ES, "rus.refinery_id = $1::uuid", "rus.refinery_id IS NOT NULL", "the idea lists every user-added source of every idea", "G13", "server"),
 ]
 
 
