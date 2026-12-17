@@ -3,7 +3,7 @@
 # figure is counted from the pipeline's rows at the moment of the read, so the initdb chain is the real one unchanged.
 #
 #   powershell -NoProfile -File OB1\docker\workbench\contract-test\run-import-outcome-tests.ps1 -Subnet <x.y.z.0/24> [-Id <owner>] [-Evidence <dir>]
-#     [-Prebuilt] [-KeepImages] [-Mutant <name>]
+#     [-Prebuilt] [-KeepImages] [-Mutant <name>] [-AllLabMutants]
 #
 # -Subnet is REQUIRED (harness-subnet.ps1: exactly a /24 outside Docker's default pools and 192.168.0.0/16); -Evidence must be absent or empty.
 # -Prebuilt uses images already built under this run's :wt-<id> tags (so a plane lease is held only while the lab runs).
@@ -15,6 +15,9 @@
 # this run's, a network create that is not --internal on the pinned subnet, a macvlan / ipvlan driver, any 192.168.x address, any ai-stack_* /
 # open-brain_* name, any :local image, docker compose, and a build tag that is not :wt-<id>[-suffix]. Everything is labelled
 # ai-stack.harness.owner=<Id> and removed at the end; the run checks nothing labelled <Id> is left and no :local image changed.
+#
+# -AllLabMutants: after the green run, every row with "lab": true is run against the SAME database (only the two workbench containers are restarted,
+# with the mutated file mounted over their copy) and each must fail the integration test; the RED run (route-not-registered) is one of them.
 #
 # What it does:
 #   1. stages the REAL initdb chain from docker-compose.yml     2. one internal network on the pinned /24
@@ -34,6 +37,7 @@ param(
   [string]$PgrstImage = 'postgrest/postgrest:v12.2.3',
   [string]$CaddyImage = 'caddy:2-alpine',
   [string]$Mutant = '',
+  [switch]$AllLabMutants,
   [switch]$Prebuilt,
   [switch]$KeepImages
 )
@@ -182,6 +186,25 @@ if ($Mutant) {
   Write-Host "MUTANT $Mutant : $($mutRow.file)"
 }
 
+function Run-OjTests {
+  $o = Lab-Docker 3000 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/outcome/outcome_integration_test.ts'):/app/src/outcome/outcome_integration_test.ts:ro",
+    '-e', "OJ_BASE=http://$P-wb:8000", '-e', "OJ_KEY=$key", '-e', "OJ_SVC=$svcKey", '-e', "OJ_WB=http://${wbs}:8000", '-e', "OJ_DOOR=$door",
+    '-e', "OJ_FA_ISSUER=$faIssuer", '-e', "OJ_FA_CLIENT=$faClient", '-e', "OJ_FA_SECRET=$faSecret",
+    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
+    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/outcome/outcome_integration_test.ts')
+  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
+  foreach ($x in @($key, $door, $svcKey, $wsKey, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
+  return $clean
+}
+# (re)start the two workbenches, optionally with ONE mutated source file mounted over their copy
+function Start-OjWorkbenches([string]$mutPath = '', [string]$mfile = '') {
+  foreach ($n in @("$P-wb", $wbs)) { $null = Dk rm -f -v $n }
+  $mount = @(); if ($mutPath) { $mount = @('-v', "${mutPath}:/app/${mfile}:ro") }
+  $null = Run-Detached "$P-wb" (@('--network-alias', 'openbrain-workbench') + $wbArgs + $mount + @($wbTag))
+  $null = Run-Detached $wbs (@('--network-alias', $wbs) + $wbsArgs + $mount + @($wbTag))
+  return ((Wait-Http "http://$P-wb:8000/health" 90) -and (Wait-Http "http://${wbs}:8000/health" 90))
+}
+
 try {
   Write-Host "== rwr-import-joinup lab run  owner=$Id  net=$net  mutant=$Mutant  evidence=$Evidence"
   $sha = (& git -C $ob1 rev-parse HEAD).Trim()
@@ -295,18 +318,31 @@ try {
   Check $sUp "$wbs (sign-in, forward-auth, the same database and stubs) is up"
 
   Write-Host '[5a] the integration test (OJ0-OJ6, src/outcome/outcome_integration_test.ts)'
-  $o = Lab-Docker 3000 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/outcome/outcome_integration_test.ts'):/app/src/outcome/outcome_integration_test.ts:ro",
-    '-e', "OJ_BASE=http://$P-wb:8000", '-e', "OJ_KEY=$key", '-e', "OJ_SVC=$svcKey", '-e', "OJ_WB=http://${wbs}:8000", '-e', "OJ_DOOR=$door",
-    '-e', "OJ_FA_ISSUER=$faIssuer", '-e', "OJ_FA_CLIENT=$faClient", '-e', "OJ_FA_SECRET=$faSecret",
-    '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
-    $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/outcome/outcome_integration_test.ts')
-  $clean = ($o -replace '\x1b\[[0-9;]*m', '')
-  foreach ($x in @($key, $door, $svcKey, $wsKey, $faSecret)) { $clean = $clean -replace [regex]::Escape($x), '<redacted>' }
+  $clean = Run-OjTests
   Save 'outcome-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \||^OJ\d|error:|Assertion|=> |^\s+(left|right|expected)' }) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "MUTANT $Mutant is killed ($($sum.Value))" }
   else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 7) "the integration test ($($sum.Value))" }
+
+  if ($AllLabMutants -and -not $Mutant) {
+    Write-Host '[5e] every lab mutant, against the same database (the two workbenches restart with ONE mutated file mounted)'
+    $allRows = Get-Content -Raw (Join-Path $PSScriptRoot 'outcome-mutants.json') | ConvertFrom-Json
+    foreach ($row in @($allRows | Where-Object { $_.lab })) {
+      $origM = ((Get-Content -Raw (Join-Path $wb $row.file)) -replace "`r`n", "`n")
+      if (-not $origM.Contains($row.from)) { Fail "mutant $($row.name) does not apply to $($row.file)"; continue }
+      $mf = Join-Path $env:TEMP "$P-m-$($row.name).ts"
+      [System.IO.File]::WriteAllText($mf, $origM.Replace($row.from, $row.to), (New-Object System.Text.UTF8Encoding $false))
+      $script:made.dirs += $mf
+      if (-not (Start-OjWorkbenches $mf $row.file)) { Fail "mutant $($row.name): the mutated workbench did not start"; continue }
+      $mc = Run-OjTests
+      $ms = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($mc)
+      $failedCases = @(($mc -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -split ' \.\.\. ')[0].Trim() -replace '^(OJ\d+).*', '$1' } | Select-Object -Unique)
+      Save "mutant-$($row.name).log" ((($mc -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)|^(ok|FAILED) \|' }) -join "`n")
+      Check ($ms.Success -and [int]$ms.Groups[3].Value -ge 1) "MUTANT $($row.name) is killed ($($ms.Value); fails: $($failedCases -join ' '))"
+    }
+    $null = Start-OjWorkbenches
+  }
 
   if (-not $Mutant) {
     Write-Host '[5b] the workbench logs name no planted marker'
