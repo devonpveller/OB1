@@ -178,14 +178,23 @@ try {
   $script:made.net = $true
 
   Write-Host '[3] images'
+  $buildBase = $false
   if ($Prebuilt) {
-    foreach ($t in @($wbTag, $wbTestTag) + $(if ($Red -or $NoSweep) { @() } else { @($viewerTag) })) {
+    # -Prebuilt with -Red reuses this tree's test image and builds only the base image (it has no prebuilt form)
+    foreach ($t in @($(if ($Red) { $wbTestTag } else { $wbTag, $wbTestTag })) + $(if ($Red -or $NoSweep) { @() } else { @($viewerTag) })) {
       $null = Dk image inspect $t
       Check ($script:rc -eq 0) "prebuilt image $t is present"
       if ($script:rc -ne 0) { throw "prebuilt $t" }
       $script:made.images += $t
     }
+    if ($Red) {
+      $null = Dk image inspect $wbTag
+      if ($script:rc -eq 0) { Pass "prebuilt base image $wbTag is present"; $script:made.images += $wbTag } else { $buildBase = $true }
+    }
   } elseif ($Red) {
+    $buildBase = $true
+  }
+  if ($buildBase) {
     $tree = Join-Path $env:TEMP "$P-tree-$BaseSha"
     New-Item -ItemType Directory -Force $tree | Out-Null
     $script:made.dirs += $tree
@@ -196,7 +205,8 @@ try {
     $o = DkLong build --label $label --build-arg "OB1_SHA=$BaseSha" -t $wbTag (Join-Path $tree 'docker/workbench'); Save 'build-workbench-base.log' ($o -split "`n" | Select-Object -Last 40 | Out-String)
     Check ($script:rc -eq 0) "RED: $wbTag built from OB1 $BaseSha"
     $script:made.images += $wbTag
-  } else {
+  }
+  if (-not $Prebuilt -and -not $Red) {
     $o = DkLong build --label $label --build-arg "OB1_SHA=$sha" -t $wbTag $wb
     $clean = ($o -replace '\x1b\[[0-9;]*m', '')
     Save 'build-workbench.log' ((($clean -split "`n") | Where-Object { $_ -match 'rooms/|ok \||FAILED|passed|error' } | Select-Object -Last 120) -join "`n")
