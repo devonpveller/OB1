@@ -136,6 +136,8 @@ const keep = (s: any) => s.items.map((i: any) => [i.type, i.id, i.label]);
 const nRequests = async (sub: string) => Number((await sql<{ n: string }>(`SELECT count(*)::text AS n FROM public.podcast_render_requests WHERE requester_sub = $1`, [sub]))[0].n);
 const FIXED = new Set<string>(Object.values(SENTENCES));
 const NO_STORE = "private, no-store";
+// the route says "private, no-store"; a refusal that comes before the route (the owner-scope net, requireKey) says "no-store, private": both mean the same
+const noStore = (h: string | null) => !!h && /no-store/.test(h) && /private/.test(h);
 const options400 = (r: Res) => r.status === 400 && FIXED.has(r.json?.error) && !r.text.includes(M.hostile);
 
 t("G1: A previews each kind: the thing, the claims that could be ticked, which are included, counts, scopes; read-only; no-store", async () => {
@@ -230,7 +232,7 @@ t("G4: two identities, hostile: B's preview and request for A's thing, and with 
     const absent = await preview(asB, gone);
     assertEquals(foreign.status, 404, `${name}: ${foreign.text}`);
     assertEquals(foreign.text, absent.text, `${name}: the same body as a missing thing`);
-    assertEquals(foreign.headers.get("cache-control"), NO_STORE, `${name}: no-store on the refusal`);
+    assert(noStore(foreign.headers.get("cache-control")), `${name}: no-store on the refusal (cache-control codes: ${[...(foreign.headers.get("cache-control") ?? "-")].map((c) => c.charCodeAt(0)).join(".")}; names: ${[...foreign.headers.keys()].map((k) => k.length).join(",")})`);
     const opt = { scope: name === "document" ? "whole" : "all" };
     const r = await request(asB, W.teamb, from, opt);
     assertEquals(r.status, 404);
@@ -386,7 +388,7 @@ t("G11: the preview is the owner's alone: no-store on the answer and on every re
   await setup();
   for (const [who, from, opt] of [[asA, FROM().idea, undefined], [asB, FROM().idea, undefined], [asA, FROM().idea, { scope: "zz" }], [asA, { kind: "discussion", id: "x" }, undefined]] as const) {
     const r = await preview(who as typeof asA, from, opt);
-    assertEquals(r.headers.get("cache-control"), NO_STORE, `${r.status}`);
+    assert(noStore(r.headers.get("cache-control")), `${r.status}`);
   }
   const disc = await preview(asA, { kind: "discussion", id: W.idea });
   assertEquals(disc.status, 409, "discussion is registered and not usable");

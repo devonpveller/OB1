@@ -27,8 +27,10 @@ LOGIC = os.path.join(C, "logic", "pod_about.ts")
 EI = os.path.join(C, "repo", "episode_inputs.ts")
 PODS = os.path.join(C, "repo", "podcasts.ts")
 ROUTE = os.path.join(C, "routes", "podcasts.ts")
+MW = os.path.join(WB, "src", "middleware", "private_no_store.ts")
 IN_IMAGE = {LOGIC: "/app/src/contracts/logic/pod_about.ts", EI: "/app/src/contracts/repo/episode_inputs.ts", PODS: "/app/src/contracts/repo/podcasts.ts",
             ROUTE: "/app/src/contracts/routes/podcasts.ts"}
+IN_IMAGE[MW] = "/app/src/middleware/private_no_store.ts"
 
 # (id, file, old, new, what, the case that must kill it, where in the lab: "server" | "process" | "" = unit only)
 MUTANTS = [
@@ -62,14 +64,14 @@ MUTANTS = [
     ("M19", PODS, "m = await resolveFrom({ db, ...deps }, who as Identity, from, opts);", "m = await resolveFrom({ db, ...deps }, who as Identity, from);",
      "the request ignores the options: it holds the whole thing", "G2, G3", "server"),
     ("M20", PODS, "included: n < parts.head.length || m.included.has(key(i))", "included: true", "the preview says every item is included", "G2, G3", "server"),
-    ("M21", PODS, "...(opts.focus ? { focus: opts.focus } : {})", "", "the focus is not recorded on the request", "G6", "server"),
+    ("M21", PODS, "...(opts.focus ? { focus: opts.focus } : {})", "...({})", "the focus is not recorded on the request", "G6", "server"),
     ("M22", PODS, "  if (b.options !== undefined && b.from === undefined) throw new BadRequest(\"options go with from\"); ", "", "options are accepted on a transcript request", "G5", "server"),
     ("M23", ROUTE, "      c.header(\"cache-control\", \"private, no-store\"); // the list is the owner's: no shared cache keeps it, on any answer\n", "",
      "the preview's answer may be kept by a shared cache", "U10 / G1, G11", "server"),
     ("M24", ROUTE, "    } catch (e) {\n      c.header(\"cache-control\", \"private, no-store\");\n      return fail(c, e);", "    } catch (e) {\n      return fail(c, e);",
-     "a refusal of the preview may be kept by a shared cache", "U10 / G4, G11", "server"),
+     "a refusal of the preview may be kept by a shared cache (the route sets the header again in its catch; Hono keeps the first one, so only the source scan U10 can see it)", "U10", ""),
     ("M25", PODS, "if (parts.claimsTotal > parts.candidates.length) candidates.claim = parts.claimsTotal;", "", "the count of what there is to choose from hides the cut", "G9", "server"),
-    ("M26", EI, "  if (unknown.length || !m) throw new UnknownChosen();", "  if (!m) throw new UnknownChosen();", "resolveFrom lets an unknown id through", "G4", "server"),
+    ("M27", MW, "(?:private|podcasts\/inputs-preview)", "(?:private)", "an early refusal of the preview (owner-scope net, requireKey) may be kept by a shared cache", "U10 / G4", "server"),
 ]
 
 

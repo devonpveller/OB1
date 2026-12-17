@@ -71,6 +71,19 @@ Deno.test("every refusal on a private route's path is no-store, private (require
   } finally { s.stop(); }
 });
 
+Deno.test("rwr-pod-about-api: the inputs-preview path is private too: its early refusals (no key, a bad Host) are no-store, private", async () => {
+  const s = await serve(true);
+  try {
+    for (const [name, h, host, want] of [["no key", {}, "h", 401], ["a wrong key", { "x-brain-key": "wrong" }, "h", 401], ["a bad Host", { "x-brain-key": SVC }, "h@x", 400]] as const) {
+      const r = await s.raw("POST", "/workbench/contract/podcasts/inputs-preview", { ...h }, host);
+      assertEquals(r.status, want, name);
+      assertEquals(r.cache, NO_STORE, `${name}: Cache-Control`);
+    }
+    const near = await s.raw("GET", "/workbench/contract/podcasts", {});
+    assert(near.cache === null || !/no-store/.test(near.cache), "the podcasts list is not given the header");
+  } finally { s.stop(); }
+});
+
 Deno.test("a path that is not a private route is not given the header (no blanket)", async () => {
   const s = await serve(true);
   try {

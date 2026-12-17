@@ -17,6 +17,8 @@ const REPORT = "22222222-2222-4222-8222-222222222222";
 const C1 = "c1111111-1111-4111-8111-111111111111", C2 = "c2222222-2222-4222-8222-222222222222";
 const MARK = "PaaUnitSecret";
 const NO_STORE = "private, no-store";
+// the route says "private, no-store"; a refusal that comes before the route (the owner-scope net, requireKey) says "no-store, private": both mean the same
+const noStore = (h: string | null) => !!h && /no-store/.test(h) && /private/.test(h);
 
 // the statements the resolvers and the preview run, answered by their tag text with the same ownership predicates as the SQL
 function fakeDb(): Db {

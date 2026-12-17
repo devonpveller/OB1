@@ -5,7 +5,9 @@
 // set the same value again themselves.
 import type { Context, Next } from "hono";
 
-const PRIVATE = /^\/workbench\/contract\/private(?:[/?#%;]|$)/i;
+// rwr-pod-about-api: the preview of what an episode would be made from is the owner's alone too: the owner-scope net (a document path of another
+// person in the body) and requireKey answer it before the route runs
+const PRIVATE = /^\/workbench\/contract\/(?:private|podcasts\/inputs-preview)(?:[/?#%;]|$)/i;
 
 export function privateNoStore() {
   return async (c: Context, next: Next) => {

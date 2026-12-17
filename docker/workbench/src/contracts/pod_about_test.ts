@@ -145,6 +145,8 @@ Deno.test("U10: the repo and the route keep the guards in the source: the act-as
   assert(/return fail\(c, e\)/.test(block));
   const pod = await Deno.readTextFile(new URL("./repo/podcasts.ts", import.meta.url));
   assert(!/fetch\(|chat\/completions|LITELLM/.test(pod + repo), "this item opens no route to a model");
+  const mw = await Deno.readTextFile(new URL("../middleware/private_no_store.ts", import.meta.url));
+  assert(/podcasts.{1,3}inputs-preview/.test(mw), "the private no-store net covers the preview path, so a refusal before the route is no-store too");
   const logic = await Deno.readTextFile(new URL("./logic/pod_about.ts", import.meta.url));
   assert(!/Deno\.|fetch\(|import .*db/.test(logic), "the logic is pure");
 });

@@ -32,6 +32,7 @@ param(
   [switch]$Prebuilt,
   [switch]$Red,
   [switch]$Mutants,
+  [string]$TestOverride = '',   # a path to a pod_about_api_integration_test.ts mounted over the image's copy (a quick look without a rebuild)
   [switch]$KeepImages
 )
 $ErrorActionPreference = 'Continue'
@@ -243,7 +244,8 @@ try {
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     '-e', 'CONTRACT_TEST_APP_USER=ob_app_memory', '-e', "CONTRACT_TEST_APP_PASSWORD=$appPw")
   $testRun = @('deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write=/out')
-  $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out", $wbTestTag) + $testRun + @('src/contracts/pod_about_api_integration_test.ts'))
+  $ovr = @(); if ($TestOverride) { $ovr = @('-v', "$((Resolve-Path $TestOverride).Path):/app/src/contracts/pod_about_api_integration_test.ts:ro") }
+  $o = Lab-Docker 900 (@('run', '--rm', '--label', $label, '--network', $net) + $testEnv + @('-v', "${outDir}:/out") + $ovr + @($wbTestTag) + $testRun + @('src/contracts/pod_about_api_integration_test.ts'))
   $clean = ($o -replace '\x1b\[[0-9;]*m', '')
   Save 'pod-about-api-integration.log' ((($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(ok|FAILED) \||^G\d+:|error:|Assertion|=> |^\s+at |Error' } | Select-Object -First 300) -join "`n")
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)' }) { Write-Host "    $l" }
