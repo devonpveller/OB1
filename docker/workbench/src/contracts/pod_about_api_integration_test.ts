@@ -26,6 +26,9 @@ const mk = (user: string, password: string) =>
 const pool = ignore ? null : mk(Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres", Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "");
 const appPool = ignore ? null : mk(Deno.env.get("CONTRACT_TEST_APP_USER") ?? "ob_app_memory", Deno.env.get("CONTRACT_TEST_APP_PASSWORD") ?? "");
 const appDb: Db = ignore ? (null as unknown as Db) : poolDb(appPool!);
+// the workbench's OWN role (ob_workbench): the run's owner-only result (slot 440, inlet_private_job) is readable by it alone, so the act-as cases that depend on that read run as it
+const wbPool = ignore || !Deno.env.get("CONTRACT_TEST_WB_USER") ? null : mk(Deno.env.get("CONTRACT_TEST_WB_USER")!, Deno.env.get("CONTRACT_TEST_WB_PASSWORD") ?? "");
+const wbDb: Db = wbPool ? poolDb(wbPool) : appDb;
 const t = (name: string, fn: () => Promise<void>) => Deno.test({ name, ignore, fn, sanitizeOps: false, sanitizeResources: false });
 
 // deno-lint-ignore no-explicit-any
@@ -169,7 +172,7 @@ t("G1: A previews each kind: the thing, the claims that could be ticked, which a
   assertEquals(p.headers.get("cache-control"), NO_STORE);
   assertEquals(p.json.scope, "all");
   assertEquals(p.json.scopes, ["all", "this", "chosen"]);
-  assertEquals(p.json.items.map((i: any) => i.type + ":" + i.included).join(","), "idea:true,claim:true,claim:true,claim:true");
+  assertEquals(p.json.items.map((i: any) => i.type + ":" + i.included).join(","), "idea:true,claim:true,claim:true,claim:true,source:false,source:false");
   assertEquals(p.json.counts, { idea: 1, claim: 3 });
   assertEquals(p.json.candidates, { idea: 1, claim: 3, source: 2 }, "the idea's two active shared sources are listed; the hidden, the erased and the library's own are not");
   assertEquals(p.json.cut, false);
@@ -241,7 +244,8 @@ t("G3: an unticked item never reaches the stored input or the script writer's te
   const sec = await stored((await request(asA, W.teama, FROM().document, { scope: "section", passage: "Risks" })).json.id);
   assert(sec.text.includes(M.doc2) && !sec.text.includes(M.doc));
   const p = await preview(asA, FROM().idea, { scope: "chosen", chosen: [{ type: "claim", id: W.c2 }] });
-  assertEquals(p.json.items.filter((i: any) => !i.included).length, 2);
+  assertEquals(p.json.items.filter((i: any) => !i.included && i.type === "claim").length, 2);
+  assertEquals(p.json.items.filter((i: any) => !i.included && i.type === "source").length, 2, "the sources are listed and not ticked");
 });
 
 t("G4: two identities, hostile: B's preview and request for A's thing, and with A's claim ids, read exactly as a missing thing, byte for byte; nothing is written", async () => {
@@ -290,7 +294,7 @@ t("G5: bounded ids and shapes: each refusal is a 400 with one of the fixed sente
   const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "claim", id: `${H}-${i}` }));
   const cases: [string, unknown][] = [
     ["201 ids", { scope: "chosen", chosen: ids(201) }], ["a duplicate", { scope: "chosen", chosen: [{ type: "claim", id: H }, { type: "claim", id: H }] }],
-    ["a source id", { scope: "chosen", chosen: [{ type: "source", id: H }] }], ["an empty id", { scope: "chosen", chosen: [{ type: "claim", id: "" }] }],
+    ["a type that is neither a claim nor a source", { scope: "chosen", chosen: [{ type: "quote", id: H }] }], ["an empty id", { scope: "chosen", chosen: [{ type: "claim", id: "" }] }],
     ["a 601-character id", { scope: "chosen", chosen: [{ type: "claim", id: H + "x".repeat(601) }] }], ["a control character", { scope: "chosen", chosen: [{ type: "claim", id: `${H}\u0007` }] }],
     ["an extra key", { scope: "chosen", chosen: [{ type: "claim", id: "a", [H]: 1 }] }], ["chosen with the all scope", { scope: "all", chosen: [{ type: "claim", id: H }] }],
     ["chosen with no scope", { chosen: [{ type: "claim", id: H }] }], ["an unknown scope", { scope: H }], ["a document scope on an idea", { scope: "whole" }],
@@ -343,9 +347,11 @@ t("G7: act-as: an administrator acting as A is shown A's idea and no private cla
   assertEquals(ownView.counts, { idea: 1, claim: 3 }, "A, as A, sees the three claims");
   const actAs = await inputsPreview(appDb, ADMIN as any, { from: FROM().idea });
   assertEquals(actAs.counts, { idea: 1 }, "an admin acting as A sees no private claim");
-  assertEquals(actAs.candidates, { idea: 1 });
+  assertEquals(actAs.candidates, { idea: 1, source: 2 }, "the idea's shared sources are still there to tick; only the private claims are withheld");
   assert(!JSON.stringify(actAs).includes(M.c1), "no claim text");
-  assertEquals((await inputsPreview(appDb, ADMIN as any, { from: FROM().report })).counts, { report: 1 });
+  let reportRefused = "";
+  try { await inputsPreview(appDb, ADMIN as any, { from: FROM().report }); } catch (e) { reportRefused = (e as Error).constructor.name + ":" + (e as Error).message; }
+  assertEquals(reportRefused, "NotFound:no such input", "a private report is refused entirely to an admin acting as its owner");
   let refused = "";
   try {
     await inputsPreview(appDb, ADMIN as any, { from: FROM().idea, options: { scope: "chosen", chosen: [{ type: "claim", id: W.c1 }] } });
@@ -492,11 +498,11 @@ t("G13: sources are tickable: only an idea's own ACTIVE shared sources; a ticked
   assertEquals(bFor.text, (await preview(asB, { kind: "idea", id: W.bidea }, { scope: "chosen", chosen: [{ type: "source", id: crypto.randomUUID() }] })).text);
   assert(!bOwn.text.includes(M.s1) && !bOwn.text.includes(W.s1));
   // after a source is hidden, a request that named it is refused: hide S2 now, ask again, restore
-  await sql(`UPDATE public.sources SET unlinked_at = now() WHERE id = $1`, [W.s2]);
+  await sql(`UPDATE public.sources SET retraction_committed_at = now() WHERE id = $1`, [W.s2]);
   try {
     assertEquals((await preview(asA, FROM().idea, { scope: "chosen", chosen: [{ type: "source", id: W.s2 }] })).status, 404, "a source cut loose after it was listed is gone");
   } finally {
-    await sql(`UPDATE public.sources SET unlinked_at = NULL WHERE id = $1`, [W.s2]);
+    await sql(`UPDATE public.sources SET retraction_committed_at = NULL WHERE id = $1`, [W.s2]);
   }
 });
 
@@ -574,18 +580,40 @@ t("G16: act-as, the cases the first round left open: a run's owner-only result (
   const IMP = idOf({ admin: true, actor: "lab-paa-admin", impersonating: { reason: "support", since: "2026-12-01T00:00:00Z" } });
   const NOREC = idOf({ actor: "lab-paa-admin", impersonating: null }); // actor is not the subject and no impersonation row: still acting as another
   const from = { kind: "run", id: W.runp };
-  const own = await inputsPreview(appDb, OWN as any, { from });
+  const own = await inputsPreview(wbDb, OWN as any, { from });
   assert(JSON.stringify(own).includes(M.runp), "A, as A, gets the owner-only result");
+  const viaServer = await preview(asA, from);
+  assert(viaServer.text.includes(M.runp) && !viaServer.text.includes(M.rpub), "over HTTP, as the workbench's own role, A gets the owner-only result too");
   assert(!JSON.stringify(own).includes(M.rpub));
   for (const [name, who] of [["impersonating", IMP], ["actor is not the subject, no record", NOREC]] as const) {
-    const v = await inputsPreview(appDb, who as any, { from });
+    const v = await inputsPreview(wbDb, who as any, { from });
     assert(!JSON.stringify(v).includes(M.runp), `${name}: the owner-only claim is not offered`);
     assert(JSON.stringify(v).includes(M.rpub), `${name}: the shared result still is`);
-    const made = await createRequest(appDb, who as any, { team_id: W.teama, title: name, from });
+    const made = await createRequest(wbDb, who as any, { team_id: W.teama, title: name, from });
     assert(!JSON.stringify(await stored(String(made.id))).includes(M.runp), `${name}: the request holds no owner-only text`);
-    const idea = await inputsPreview(appDb, who as any, { from: FROM().idea });
+    const idea = await inputsPreview(wbDb, who as any, { from: FROM().idea });
     assertEquals(idea.counts, { idea: 1 }, `${name}: the idea's private claims are withheld`);
     // the shared library's sources are still there to tick (they are not private)
     assertEquals(idea.candidates.source, 2);
   }
+});
+
+t("G16b: a private report under act-as is refused ENTIRELY (preview and request, with and without options), exactly as a missing report; the owner still gets it", async () => {
+  await setup();
+  const idOf = (extra: Partial<Identity>): Identity => ({ sub: A, actor: A, name: A, key: A, kind: "user", admin: false, impersonating: null, ...extra });
+  const IMP = idOf({ admin: true, actor: "lab-paa-admin", impersonating: { reason: "support", since: "2026-12-01T00:00:00Z" } });
+  const NOREC = idOf({ actor: "lab-paa-admin", impersonating: null });
+  const words = async (f: () => Promise<unknown>) => { try { await f(); return "no error"; } catch (e) { return (e as Error).constructor.name + ":" + (e as Error).message; } };
+  const missingWords = await words(() => inputsPreview(wbDb, idOf({ kind: "header" }) as any, { from: { kind: "report", id: crypto.randomUUID() } }));
+  assertEquals(missingWords, "NotFound:no such input");
+  const before = await nRequests(A);
+  for (const [name, who] of [["impersonating", IMP], ["actor is not the subject, no record", NOREC]] as const) {
+    assertEquals(await words(() => inputsPreview(wbDb, who as any, { from: FROM().report })), missingWords, `${name}: preview`);
+    assertEquals(await words(() => inputsPreview(wbDb, who as any, { from: FROM().report, options: { scope: "this" } })), missingWords, `${name}: preview with options`);
+    assertEquals(await words(() => createRequest(wbDb, who as any, { team_id: W.teama, title: name, from: FROM().report })), missingWords, `${name}: the old no-options request`);
+    assertEquals(await words(() => createRequest(wbDb, who as any, { team_id: W.teama, title: name, from: FROM().report, options: { scope: "this" } })), missingWords, `${name}: a request with options`);
+  }
+  assertEquals(await nRequests(A), before, "a refused request wrote nothing");
+  const own = await inputsPreview(wbDb, idOf({ kind: "header" }) as any, { from: FROM().report });
+  assertEquals(own.counts.report, 1, "the owner, as the owner, still gets the report");
 });

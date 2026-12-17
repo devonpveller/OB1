@@ -10,6 +10,8 @@ import { unavailableScorer } from "./logic/reopen.ts";
 import type { Db } from "./db.ts";
 import { identitySeam, seamDeps } from "../middleware/identity.ts";
 import { SENTENCES } from "./logic/pod_about.ts";
+import { resolveParts } from "./repo/episode_inputs.ts";
+import type { Identity } from "../middleware/identity.ts";
 
 const A = "paa-unit-a", B = "paa-unit-b";
 const IDEA = "11111111-1111-4111-8111-111111111111";
@@ -154,4 +156,33 @@ Deno.test("R6: A's preview lists the idea's sources as tickable; ticking one inc
   const b = await s.call(B, { from: { kind: "idea", id: IDEA }, options: { scope: "chosen", chosen: [{ type: "source", id: SRC1 }] } });
   assertEquals(b.status, 404);
   assertEquals(b.text, other.text);
+});
+
+Deno.test("R7: a private report is refused ENTIRELY to an administrator acting as its owner (impersonating, or actor not the subject with no record): the same null as a missing report; the owner still gets it", async () => {
+  const db = fakeDb();
+  const who = (extra: Partial<Identity>): Identity => ({ sub: A, actor: A, name: A, key: A, kind: "user", admin: false, impersonating: null, ...extra });
+  const from = { kind: "report", id: REPORT };
+  const own = await resolveParts({ db }, who({ kind: "header" }), from);
+  assert(own && own.head[0].type === "report" && own.pre[0].includes(MARK), "the owner gets the report");
+  const imp = who({ admin: true, actor: "paa-admin", impersonating: { reason: "x", since: "2026-12-01T00:00:00Z" } });
+  const norec = who({ actor: "paa-admin" });
+  const missing = await resolveParts({ db }, who({}), { kind: "report", id: "99999999-9999-4999-8999-999999999999" });
+  assertEquals(missing, null);
+  assertEquals(await resolveParts({ db }, imp, from), null, "impersonating: refused like a missing report");
+  assertEquals(await resolveParts({ db }, norec, from), null, "actor is not the subject, no record: refused too");
+});
+
+Deno.test("R8 (D1): a document or a report over the text limit is cut by compose, so the preview says so: text_clipped is true, the text is the limit, and a highlight is searched in the cut text only", async () => {
+  const { compose, TEXT_MAX } = await import("./logic/pod_about.ts");
+  const doc = "word ".repeat(14_000) + "TAILMARK";
+  const db = fakeDb();
+  const parts = await resolveParts({ db, readOwnDocument: () => Promise.resolve({ path: "documents/x/y.md", content: doc }) }, { sub: A, actor: A, name: A, key: A, kind: "header", admin: false, impersonating: null } as Identity, { kind: "document", id: "documents/x/y.md" });
+  assert(parts);
+  const m = compose(parts, "document", {}).m!;
+  assertEquals(m.text.length, TEXT_MAX);
+  assert(m.cut, "the cut is shown");
+  assert(!m.text.includes("TAILMARK"));
+  let refused = "";
+  try { compose(parts, "document", { scope: "highlight", passage: "TAILMARK" }); } catch (e) { refused = (e as Error).message; }
+  assertEquals(refused, SENTENCES.notFoundPassage, "text beyond the limit cannot be highlighted: it is not in the material");
 });

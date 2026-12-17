@@ -73,16 +73,18 @@ const idea: Resolver = async (d, who, id) => {
 
 const report: Resolver = async (d, who, id) => {
   if (!UUID.test(id)) return null;
+  // operator 2026-12-17: a PRIVATE report is the person's alone: an administrator acting as them is refused it entirely, a missing thing to them (preview and request)
+  if (actingAsAnother(who)) return null;
   const row = (await d.db.query<{ id: string; idea_id: string | null; title: string; content: string }>(
     `SELECT id::text AS id, idea_id::text AS idea_id, title, content FROM public.research_private_reports WHERE id = $1::uuid AND owner_sub = $2`,
     [id, who.sub],
   ))[0];
   if (!row) return null;
   // the claims drawn from the idea's private reports are the owner's (slot 570): the owner-checked read, as the idea's own
-  const claims = row.idea_id && !actingAsAnother(who) ? stable(await ownPrivateReportClaims(d.db, row.idea_id, who.sub)) : [];
+  const claims = row.idea_id ? stable(await ownPrivateReportClaims(d.db, row.idea_id, who.sub)) : [];
   const src = row.idea_id ? await ideaSources(d.db, row.idea_id) : NO_SOURCES; // the idea this report belongs to (the owner's: the report row is theirs)
   return {
-    title: row.title || labelOf(row.content), head: [item("report", row.id, row.title || row.content)], pre: [clip(row.content)],
+    title: row.title || labelOf(row.content), head: [item("report", row.id, row.title || row.content)], pre: [row.content],
     candidates: claims.slice(0, CLAIMS_LISTED_MAX).map((c) => ({ item: item("claim", c.id, c.text), block: c.text })), claimsTotal: claims.length,
     claimsInText: false, post: [], sources: src.sources, sourcesTotal: src.total,
   };
@@ -128,7 +130,7 @@ const document: Resolver = async (d, who, id) => {
   const doc = await d.readOwnDocument(id, who).catch(() => null);
   if (!doc) return null;
   const title = (/^#\s+(.+)$/m.exec(doc.content)?.[1] ?? "").trim() || doc.path.split("/").pop() || "A document";
-  return { title, head: [item("document", doc.path, title)], pre: [clip(doc.content)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document: clip(doc.content), sources: [], sourcesTotal: 0 };
+  return { title, head: [item("document", doc.path, title)], pre: [doc.content], candidates: [], claimsTotal: 0, claimsInText: false, post: [], document: clip(doc.content), sources: [], sourcesTotal: 0 };
 };
 
 // a topic is shared knowledge (an entity or notebook page of the wiki): nothing private in it. Its page is still the input
@@ -140,7 +142,7 @@ const topic: Resolver = async (d, _who, id) => {
     `SELECT slug, title, body FROM public.wiki_pages WHERE slug = $1 AND page_class IN ('entity', 'notebook')`, [id],
   ))[0];
   if (!row || !row.body.trim()) return null;
-  return { title: row.title || row.slug, head: [item("topic", row.slug, row.title || row.slug, "unreachable")], pre: [clip(row.body)], candidates: [], claimsTotal: 0, claimsInText: false, post: [], sources: [], sourcesTotal: 0 };
+  return { title: row.title || row.slug, head: [item("topic", row.slug, row.title || row.slug, "unreachable")], pre: [row.body], candidates: [], claimsTotal: 0, claimsInText: false, post: [], sources: [], sourcesTotal: 0 };
 };
 
 // the resolvers by kind: the registry's workbench half (logic/episode_inputs.ts KINDS names the same kinds, and
