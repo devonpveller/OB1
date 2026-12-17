@@ -75,9 +75,9 @@ export const MUTANTS = [
     let made = false;`, to: `    going.current = true;
     let made = false;` },
   { name: "send-has-no-single-flight-guard", file: S, from: "if (!canMake || !pv || going.current) return;", to: "if (!canMake || !pv) return;" },
-  { name: "retry-has-no-single-flight-guard", equivalent: true, file: S, from: `if (going.current) return;
+  { name: "retry-has-no-single-flight-guard", file: S, from: `if (going.current) return;
     const a = attempt.current;`, to: `const a = attempt.current;` },
-  { name: "retry-guesses-without-a-snapshot", equivalent: true, file: S, from: 'if (!a.before) throw new Error("no snapshot");', to: "" },
+  { name: "retry-guesses-without-a-snapshot", file: S, from: 'if (!a.before) throw new Error("no snapshot");', to: "" },
   { name: "css-bare-rule", file: C, from: ".about { min-width: 0; }", to: ".about { min-width: 0; }\n.about-item { gap: 1px; }" },
   { name: "css-item-does-not-wrap", file: C, from: ".about .about-item { display: flex; flex-wrap: wrap;", to: ".about .about-item { display: flex;" },
   { name: "css-dialog-scrolls-sideways", file: C, from: "padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; }", to: "padding: 18px; display: flex; flex-direction: column; gap: 14px; }" },

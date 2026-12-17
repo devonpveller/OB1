@@ -832,3 +832,49 @@ describe("round 3: Retry decides from a snapshot of the person's own requests, a
     expect(makes()).toHaveLength(2); // the first (502) and exactly one more
   });
 });
+
+describe("round 4: the two guards the tester showed are not equivalent", () => {
+  const LISTGET = /GET .*podcasts\/requests\?/;
+  const gets = () => sent.filter((s) => s.method === "GET" && /podcasts\/requests\?/.test(s.url));
+  it("E1: the snapshot read failed and the request 502'd having made nothing; the list now reads empty: Retry asks nothing, reads nothing and says it could not check", async () => {
+    await open();
+    let n = 0;
+    override = (m, u) => {
+      if (m === "GET" && /podcasts\/requests\?/.test(u)) { n++; if (n === 1) return new Response("{}", { status: 500 }); return null; }
+      if (m === "POST" && u.endsWith("/podcasts/requests")) return new Response("{}", { status: 502 });
+      return null;
+    };
+    make();
+    const card = await screen.findByTestId("about-failure");
+    const before = gets().length;
+    override = null;
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await screen.findByTestId("about-unchecked");
+    await later(); await later();
+    expect(makes()).toHaveLength(1);
+    expect(gets().length).toBe(before); // not even the list read: with no snapshot there is nothing to compare it with
+  });
+  it("E2: the card unlocks its Retry after 30 s while the first Retry's list read still hangs; a second Retry starts no second read and sends nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await open();
+      override = (m, u) => (m === "POST" && u.endsWith("/podcasts/requests") ? new Response("{}", { status: 502 }) : null);
+      make();
+      const card = await screen.findByTestId("about-failure");
+      override = null;
+      const g = deferred();
+      holds.push({ re: LISTGET, p: g.p });
+      fireEvent.click(within(card).getByTestId("fc-retry"));
+      await waitFor(() => expect(gets().length).toBeGreaterThan(1));
+      const reads = gets().length;
+      await act(async () => { vi.advanceTimersByTime(31000); });
+      fireEvent.click(within(screen.getByTestId("about-failure")).getByTestId("fc-retry"));
+      await act(async () => { vi.advanceTimersByTime(50); });
+      await later();
+      g.go();
+      await act(async () => { vi.advanceTimersByTime(50); }); await later(); await later();
+      expect(gets().length).toBeLessThanOrEqual(reads + 1); // the second Retry read nothing: at most the snapshot of the ONE send the first Retry makes
+      expect(makes().length).toBeLessThanOrEqual(2); // the failed one, and at most the one the first Retry sends once its read answers
+    } finally { vi.useRealTimers(); }
+  });
+});
