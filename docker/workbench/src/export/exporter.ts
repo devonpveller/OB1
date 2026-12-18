@@ -41,7 +41,7 @@ import type { Limits } from "./markdown.ts";
 import { judgeSecret } from "./credentials.ts";
 import { bibliographyEntries } from "./biborder.ts";
 import { frontmatterOf, type GateInput, type GateResult, type RequiredSection } from "./gate.ts";
-import type { RunStore } from "./runs.ts";
+import type { ExportedVersion, RunStore } from "./runs.ts";
 import type { Context } from "hono";
 
 // research-workbench P6b (rw-p6b-gate): a format whose registry row says `gate: true` (the PDF) is
@@ -55,13 +55,22 @@ export interface GateWiring {
   whoOf(c: Context): Promise<{ sub: string; actor: string }>;
 }
 
+// rwr-doc-details-export: a user document is exported AT A VERSION. `want` null = the document as it stands (its newest text, made a
+// version first if it was saved but not yet a version); a number = that version's own text, never the current one. `md` is the text as the
+// export reads it (the document grammar already rewritten); `at` is the version recorded on the run (null: none could be: a document in the
+// trash or archive with unsaved text). null = no such document or no such version (one answer for both, and for another person's).
+export interface DocVersionWiring {
+  resolve(c: Context, rel: string, want: number | null): Promise<{ md: string; at: ExportedVersion | null } | null>;
+}
+
 export interface ExporterDeps {
   reg: { entries(registry: string): Promise<RegistryEntry[]> };
   resolver: Resolver;
   cslDir: string;
   vaultDir: string;
   readNote(rel: string): Promise<string | null>; // null: no such note
-  loadRefs(rel: string, md: string): Promise<ExportRef[]>; // may throw MigrationRefused
+  loadRefs(rel: string, md: string, atVersion?: boolean): Promise<ExportRef[]>; // may throw MigrationRefused; atVersion: an explicit past version (no attached-only references)
+  docVersion?: DocVersionWiring; // rwr-doc-details-export: a user document is read at a version (documents/ only)
   cache(referenceId: string, identifier: string, csl: CslItem, via: string): Promise<void>;
   render?: typeof realRender;
   log?: (m: string) => void;
@@ -260,13 +269,30 @@ export function createExporter(deps: ExporterDeps): Hono {
       return json({ error: publicError(e, "not a valid note path", "export") }, 400);
     }
     if (!rel.endsWith(".md")) return json({ error: "only .md notes can be exported" }, 400);
-    const md = await deps.readNote(rel);
+    // rwr-doc-details-export: `version` is a whole number from 1, and only a user document has versions
+    const versionQ = c.req.query("version");
+    let want: number | null = null;
+    if (versionQ !== undefined) {
+      if (!/^[1-9][0-9]{0,6}$/.test(versionQ)) return json({ error: "version must be a whole number from 1" }, 400);
+      want = Number(versionQ);
+    }
+    const isDoc = rel.startsWith("documents/") && !!deps.docVersion;
+    if (want !== null && !isDoc) return json({ error: "only a document has versions" }, 400);
+    let md: string | null;
+    let at: ExportedVersion | null = null;
+    if (isDoc) {
+      const r = await deps.docVersion!.resolve(c, rel, want);
+      md = r ? r.md : null;
+      at = r ? r.at : null;
+    } else {
+      md = await deps.readNote(rel);
+    }
     if (md === null) return json({ error: "note not found" }, 404);
     const base = (rel.split("/").pop() || "note").replace(/\.md$/, "");
 
     let refs: ExportRef[];
     try {
-      refs = await deps.loadRefs(rel, md);
+      refs = await deps.loadRefs(rel, md, want !== null);
     } catch (e) {
       if (e instanceof MigrationRefused) return json({ error: e.message, detail: e.detail }, 409);
       throw e;
@@ -322,7 +348,7 @@ export function createExporter(deps: ExporterDeps): Hono {
         const id = await g.runs.record({
           owner_sub: who.sub, actor_sub: who.actor, path: rel, format: format.key, style: styleEntry.key, status: result.status,
           blocking_findings: result.blocking_findings, warnings: result.warnings, checks: result.checks,
-          filename, mime: format.mime, file: result.status === "passed" ? out.bytes : null,
+          filename, mime: format.mime, file: result.status === "passed" ? out.bytes : null, doc: at,
         });
         if (result.status === "blocked") {
           return json({
@@ -340,6 +366,7 @@ export function createExporter(deps: ExporterDeps): Hono {
           "content-disposition": copy ? "inline" : `attachment; filename="${base}.${format.ext}"`,
           "content-length": String(out.bytes.byteLength),
           "x-citation-style": styleEntry.key,
+          ...(at ? { "x-export-version": String(at.version) } : {}),
           ...gateHeaders,
           ...(copy ? { "x-export-mode": "copy", "x-export-unresolved": String(unresolved.length) } : {}),
         },

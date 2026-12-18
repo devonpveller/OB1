@@ -18,6 +18,14 @@ export interface ExportRunInput {
   filename: string;
   mime: string;
   file: Uint8Array | null; // passed only
+  // rwr-doc-details-export: the version of a user document this export was made from (null: not a user document, or no version)
+  doc?: ExportedVersion | null;
+}
+
+export interface ExportedVersion {
+  version: number;
+  commit: string;
+  blob: string;
 }
 
 export interface ExportRunRow {
@@ -33,6 +41,7 @@ export interface ExportRunRow {
   mime: string;
   sha256: string | null;
   bytes: number | null;
+  version: number | null; // the version of the document this export came from (null: none recorded); never the commit or the blob
   created_at: string;
 }
 
@@ -44,7 +53,7 @@ export interface RunStore {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const COLS = `id::text AS id, path, format, style, status, blocking_findings, warnings, checks, filename, mime, sha256, bytes,
+const COLS = `id::text AS id, path, format, style, status, blocking_findings, warnings, checks, filename, mime, sha256, bytes, doc_version AS version,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at`;
 
 const sha256Hex = async (b: Uint8Array) =>
@@ -55,10 +64,11 @@ export function runStore(db: Db): RunStore {
     async record(r) {
       const rows = await db.query<{ id: string }>(
         `INSERT INTO public.export_runs (owner_sub, actor_sub, path, format, style, status, blocking_findings, warnings, checks,
-                                         filename, mime, sha256, bytes, file)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14) RETURNING id::text AS id`,
+                                         filename, mime, sha256, bytes, file, doc_version, doc_commit, doc_blob)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id::text AS id`,
         [r.owner_sub, r.actor_sub, r.path, r.format, r.style, r.status, JSON.stringify(r.blocking_findings), JSON.stringify(r.warnings),
-          JSON.stringify(r.checks), r.filename, r.mime, r.file ? await sha256Hex(r.file) : null, r.file ? r.file.byteLength : null, r.file],
+          JSON.stringify(r.checks), r.filename, r.mime, r.file ? await sha256Hex(r.file) : null, r.file ? r.file.byteLength : null, r.file,
+          r.doc?.version ?? null, r.doc?.commit ?? null, r.doc?.blob ?? null],
       );
       return rows[0].id;
     },

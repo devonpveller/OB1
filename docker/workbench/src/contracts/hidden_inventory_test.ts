@@ -124,6 +124,7 @@ const VAULT: Record<string, string> = {
   "documents/repo.ts": "documents/ paths of the caller's own documents (ownedPath)",
   "documents/seed.ts": "the caller's own seeded document",
   "documents/versions.ts": "documents/ paths of the caller's own documents (ownedPath)",
+  "documents/export_version.ts": "documents/ paths of the caller's own documents (ownedPath, then the route's ownedPathParam)",
   "repositories/notes.ts": "every path is notes/-prefixed (notesRel); a note is not a source leaf",
   "routes/documents.ts": "documents/ paths (ownedPath)",
   "rooms/subjects.ts": "documents/ path of the caller's own document only: the listing row is read by id and must be the caller's (owner_sub), never a path from the request",

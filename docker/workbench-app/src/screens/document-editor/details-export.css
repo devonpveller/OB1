@@ -1,0 +1,21 @@
+/* The Details and Export tabs (rwr-doc-details-export). Every rule applies only inside .dtl or .exp; colours come from the shared tokens (light and dark).
+   Nothing is wider than the side panel: rows wrap and long words break (the 400 px rule). */
+.dtl, .exp { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dtl *, .exp * { min-width: 0; }
+.dtl .dtl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dtl .dtl-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.dtl .dtl-what { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.dtl .dtl-num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.dtl .btn.link, .exp .btn.sm { min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; }
+.dtl .docs-err, .exp .docs-err { color: var(--danger); margin: 0; overflow-wrap: anywhere; }
+.exp .exp-sec { display: flex; flex-direction: column; gap: 8px; }
+.exp .exp-h { margin: 0; font-size: 13px; font-weight: 600; }
+.exp fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.exp legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 4px; }
+.exp label { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; overflow-wrap: anywhere; }
+.exp .exp-refused { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 6px; background: var(--amber-soft); border: 1px solid var(--amber-line); color: var(--amber-text); overflow-wrap: anywhere; }
+.exp .exp-refused ul { margin: 0; padding-left: 18px; }
+.exp .exp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.exp .exp-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.exp .exp-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; overflow-wrap: anywhere; }
+.exp .exp-acts { display: flex; flex-wrap: wrap; gap: 6px 8px; }

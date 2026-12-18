@@ -17,3 +17,12 @@ export function privateNoStore() {
     await next();
   };
 }
+
+// rwr-doc-details-export: the export routes answer one person's documents and runs. Every answer - the file, a refusal, the 404 of a document
+// that is not theirs - is no-store, private. Set AFTER the route has answered so a file served as a bare Response carries it too.
+export function noStoreAfter() {
+  return async (c: Context, next: Next) => {
+    await next();
+    try { c.res.headers.set("cache-control", "no-store, private"); } catch { /* an immutable response: the route set it itself */ }
+  };
+}

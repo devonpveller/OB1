@@ -28,3 +28,6 @@ check-podcasts-tab.sql text eol=lf
 init-show-suggestions.sql text eol=lf
 revert-show-suggestions.sql text eol=lf
 check-show-suggestions.sql text eol=lf
+init-export-version.sql text eol=lf
+revert-export-version.sql text eol=lf
+check-export-version.sql text eol=lf
