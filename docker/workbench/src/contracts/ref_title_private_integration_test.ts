@@ -111,7 +111,8 @@ interface Plant { id: string; title: string; url: string }
 async function plantSource(title: string): Promise<Plant> {
   const p = { id: uuid(), title, url: `https://example.org/rt-${R}-${uuid().slice(0, 8)}` };
   const content = `RTQUOTE${R} ${"x".repeat(600)} tail`;
-  await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, $4, 'web_article', 'example.org', '{}')`, [p.id, p.url, p.title, content]);
+  await sql(`INSERT INTO public.sources (id, url, title, content, content_type, domain, metadata) VALUES ($1, $2, $3, $4, 'web_article', 'example.org', $5::jsonb)`,
+    [p.id, p.url, p.title, content, JSON.stringify({ doi: `10.1234/rt-${R}` })]); // (the identifier the cached resolution is keyed by: the panel's `listed` reads the cache only for it)
   await sql(`INSERT INTO public.source_chunks (source_id, idx, content) VALUES ($1, 0, $2)`, [p.id, content]);
   await sql(`INSERT INTO public.source_revisions (source_id, revision, content, title) VALUES ($1, 1, $2, $3)`, [p.id, content, p.title]);
   await sql(`INSERT INTO public.wiki_pages (slug, page_class, title, body, links) VALUES ($1, 'source', $2, $3, '[]'::jsonb)`, [`content/source/${p.id}`, p.title, content]);
@@ -148,17 +149,17 @@ const MOVED_ADMIN = { src: null as unknown as Plant, path: "", ref: "" };
 const RETITLED = { src: null as unknown as Plant, path: "", ref: "" };
 
 t("setup: B cites a shared source whose CSL is cached with the marker; another of B's sources is retitled after the pin; an admin cites one too", async () => {
-  SHARED.src = await plantSource(`rt-shared-${R}`);
+  SHARED.src = await plantSource(`RTSRC-shared-${R}`);
   SHARED.path = await newDoc(B, "shared");
   SHARED.ref = await cite(B, SHARED.path, SHARED.src, MARK);
-  RETITLED.src = await plantSource(`rt-pinned-title-${R}`);
+  RETITLED.src = await plantSource(`RTSRC-pinned-${R}`);
   RETITLED.path = await newDoc(B, "retitled");
   RETITLED.ref = await cite(B, RETITLED.path, RETITLED.src, null);
-  await sql(`UPDATE public.sources SET title = $2 WHERE id = $1`, [RETITLED.src.id, `rt-new-title-${R}`]);
-  MOVED_B.src = await plantSource(`rt-moved-b-${R}`);
+  await sql(`UPDATE public.sources SET title = $2 WHERE id = $1`, [RETITLED.src.id, `RTSRC-new-${R}`]);
+  MOVED_B.src = await plantSource(`RTSRC-moved-b-${R}`);
   MOVED_B.path = await newDoc(B, "moved");
   MOVED_B.ref = await cite(B, MOVED_B.path, MOVED_B.src, MARK);
-  MOVED_ADMIN.src = await plantSource(`rt-moved-admin-${R}`);
+  MOVED_ADMIN.src = await plantSource(`RTSRC-moved-admin-${R}`);
   MOVED_ADMIN.path = await newDoc(ADMIN, "moved");
   MOVED_ADMIN.ref = await cite(ADMIN, MOVED_ADMIN.path, MOVED_ADMIN.src, MARK);
 });
@@ -205,7 +206,7 @@ t("RT3 the same for an ADMIN owner (the arm is not an admin's to skip), and a re
 });
 
 t("RT4 any other caller asks for that document and gets the same 404 as a made-up path: no body, no marker", async () => {
-  const miss = await ask(A, "GET", PANEL(`${MOVED_B.path}.nope`));
+  const miss = await ask(A, "GET", PANEL(MOVED_B.path.replace(/\.md$/, "-nope.md")));
   for (const c of [A, ADMIN, SERVICE]) {
     const r = await ask(c, "GET", PANEL(MOVED_B.path));
     assert(r.status >= 400, `${c.name}: ${r.status}`);
