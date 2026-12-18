@@ -380,7 +380,7 @@ try {
   Write-Host '[4a3] rw-hidden-source-reads: the hidden-source read tests + the mutants (database A, as ob_workbench)'
   $hsEnv = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', "CONTRACT_TEST_DB_USER=$($script:wbRole[$dbA].role)", '-e', "CONTRACT_TEST_DB_PASSWORD=$($script:wbRole[$dbA].pw)",
     '-e', 'HS_ADMIN_USER=postgres', '-e', "HS_ADMIN_PASSWORD=$pw", '-e', "DB_HOST=$dbA", '-e', "DB_USER=$($script:wbRole[$dbA].role)", '-e', "DB_PASSWORD=$($script:wbRole[$dbA].pw)", '-e', 'WIKI_GIT_DIR=/tmp/hs-wiki')
-  $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts')
+  $hsFiles = @('src/contracts/hidden_test.ts', 'src/contracts/hidden_source_reads_integration_test.ts', 'src/contracts/ref_title_private_integration_test.ts', 'src/routes/documents_ref_title_private_test.ts')   # (rw-ref-title-private: the cached title of a source that left public.sources; mutants RT-M1/RT-M2 in hidden-source-mutants.json)
   $o = Dk run --rm --label $label --network $net @hsEnv $testTag deno test --allow-net --allow-env --allow-read --allow-write --allow-run @hsFiles
   SaveParts 'hidden-source-reads.log' $o
   $hsClean = ($o -replace '\x1b\[[0-9;]*m', '')

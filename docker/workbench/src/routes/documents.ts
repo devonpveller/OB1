@@ -32,6 +32,27 @@ import { citeKey, type StyleDef } from "../export/render.ts";
 import { bibliographyOrder } from "../export/biborder.ts";
 import { isValidatorMessage } from "../util/public-error.ts";
 
+// GET /references' row query ($1 holder kind, $2 holder path, $3 caller sub, $4 sees hidden sources). Exported so a test can pin the
+// withholding rules (rw-hidden-source-reads, rw-ref-title-private) against the text actually sent.
+export const REFERENCE_ROWS_SQL = `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id,
+              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
+                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN NULL
+                ELSE r.pinned_revision END AS pinned_revision, r.scope,
+              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
+                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''
+                -- rw-ref-title-private: a source in NONE of sources / the caller's visible held / tombstones is no longer shared (it was moved
+                -- private, or discarded). The cached CSL survives the move (reference_records has no foreign key onto sources), so its title is
+                -- withheld from everyone, the owner of the document too: the person cannot read that source any more. The same positive rule
+                -- as flags.ts (the workbench role cannot read inlet_private_sources, so "private" is never asked, only "not shared").
+                WHEN s.id IS NULL AND hs.id IS NULL AND NOT EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id) THEN ''
+                ELSE COALESCE(NULLIF(rr.csl ->> 'title', ''), NULLIF(rv.title, ''), s.title, hs.title, '') END AS title
+         FROM public.reference_holders h JOIN public.reference_records r ON r.id = h.reference_id
+         LEFT JOIN public.sources s ON s.id = r.source_id LEFT JOIN public.held_sources hs ON hs.id = r.source_id AND NOT ${FOREIGN_IDEA("hs.refinery_id", "$3")}
+         LEFT JOIN public.source_revisions rv ON rv.source_id = s.id AND rv.revision = r.pinned_revision
+         LEFT JOIN LATERAL (SELECT x.csl FROM public.reference_resolutions x WHERE x.reference_id = r.id
+                             ORDER BY x.resolved_at DESC LIMIT 1) rr ON true
+        WHERE h.holder_kind = $1 AND h.holder_ref = $2 ORDER BY h.seq`;
+
 export type DocumentsDeps = refinery.RefineryDeps;
 
 // the CSL styles directory (the export's: EXPORT_CSL_DIR, else the image's csl/)
@@ -162,19 +183,7 @@ export function documentsRouter(rdeps: DocumentsDeps) {
     // source's (or held source's) current title. Before P6b the panel showed the current title, so a
     // source retitled after the pin read differently on screen and in the file.
     const rows = await db.query(
-      `SELECT h.origin, h.seq, r.id::text AS reference_id, r.source_id::text AS source_id,
-              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
-                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN NULL
-                ELSE r.pinned_revision END AS pinned_revision, r.scope,
-              CASE WHEN NOT $4::boolean AND (s.retraction_committed_at IS NOT NULL
-                   OR (s.id IS NULL AND hs.id IS NULL AND EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id))) THEN ''
-                ELSE COALESCE(NULLIF(rr.csl ->> 'title', ''), NULLIF(rv.title, ''), s.title, hs.title, '') END AS title
-         FROM public.reference_holders h JOIN public.reference_records r ON r.id = h.reference_id
-         LEFT JOIN public.sources s ON s.id = r.source_id LEFT JOIN public.held_sources hs ON hs.id = r.source_id AND NOT ${FOREIGN_IDEA("hs.refinery_id", "$3")}
-         LEFT JOIN public.source_revisions rv ON rv.source_id = s.id AND rv.revision = r.pinned_revision
-         LEFT JOIN LATERAL (SELECT x.csl FROM public.reference_resolutions x WHERE x.reference_id = r.id
-                             ORDER BY x.resolved_at DESC LIMIT 1) rr ON true
-        WHERE h.holder_kind = $1 AND h.holder_ref = $2 ORDER BY h.seq`,
+      REFERENCE_ROWS_SQL,
       [HOLDER_KIND, rel, who.sub, seesHiddenSources(who)], // rw-hidden-source-reads: a hidden or erased source's title is an admin's
     );
     // research-workbench P6b round 2 (tester D4, coordinator ruling): `listed` is what the export's
