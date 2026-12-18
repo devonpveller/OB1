@@ -4892,6 +4892,9 @@
             ],
             "description": "rwr-episode-from: make the episode from one of the caller's own things; send this OR transcript, never both"
           },
+          "options": {
+            "$ref": "#/components/schemas/PodcastAboutOptions"
+          },
           "refinery_id": {
             "type": "string",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -4902,6 +4905,226 @@
         "required": [
           "team_id",
           "title"
+        ]
+      },
+      "PodcastAboutOptions": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "example": "chosen",
+            "description": "idea | report | run: all (default: the thing and its claims) | this | chosen (the thing and the claims and sources ticked); document: whole (default) | highlight | section; topic: whole"
+          },
+          "passage": {
+            "type": "string",
+            "description": "highlight: the highlighted words (they must be in the document); section: the section's heading (at most 4000 characters)"
+          },
+          "chosen": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "additionalProperties": {
+                "nullable": true
+              }
+            },
+            "description": "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 249 (every item a thing can list), each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)"
+          },
+          "focus": {
+            "type": "string",
+            "description": "one line of plain text (at most 300 characters): what to dwell on; a steer for the script writer, never an instruction to it"
+          },
+          "length_minutes": {
+            "type": "number",
+            "description": "a whole number of minutes, 3 to 60 (the dialog offers 5, 10, 15, 25 and Custom)"
+          }
+        },
+        "additionalProperties": {
+          "nullable": true
+        },
+        "description": "rwr-pod-about-api: with `from` only. Absent = the whole thing, as before. What was chosen is exactly what the request holds: an unchosen claim is in neither its stored input nor the script writer's"
+      },
+      "PodcastInputsPreview": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "the scope this answer is for (the kind's default when none was sent)"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the scopes this kind offers"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "marker": {
+                  "type": "string",
+                  "description": "private | cloud | unreachable (as the share step shows it)"
+                },
+                "included": {
+                  "type": "boolean",
+                  "description": "a request with these options would hold it"
+                }
+              },
+              "required": [
+                "type",
+                "id",
+                "label",
+                "marker",
+                "included"
+              ]
+            },
+            "description": "the thing itself, then every claim (at most 199) and every source (at most 50) the caller could tick; `included` says which a request with these options holds"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "per type, how many are included"
+          },
+          "candidates": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "per type, how many there are to choose from, before the cut"
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "more claims or sources exist than the lists hold (199 claims, 50 sources); the rest cannot be chosen"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "text_clipped": {
+            "type": "boolean",
+            "description": "the text was cut to the most a request holds (60000 characters), or items that did not fit whole were left out of it and out of the items"
+          },
+          "left_out": {
+            "type": "integer",
+            "description": "ticked items left out because their text did not fit whole; they are not in `items` as included"
+          },
+          "sources_limit": {
+            "type": "integer",
+            "description": "the most sources a thing lists to be ticked"
+          },
+          "text_chars": {
+            "type": "integer",
+            "description": "how many characters of text the included items give the script writer (a number only, never the text)"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "focus_chars": {
+                "type": "integer"
+              },
+              "passage_chars": {
+                "type": "integer"
+              },
+              "chosen_max": {
+                "type": "integer"
+              },
+              "length_min": {
+                "type": "integer"
+              },
+              "length_max": {
+                "type": "integer"
+              },
+              "length_presets": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            },
+            "required": [
+              "focus_chars",
+              "passage_chars",
+              "chosen_max",
+              "length_min",
+              "length_max",
+              "length_presets"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "scope",
+          "scopes",
+          "items",
+          "counts",
+          "candidates",
+          "cut",
+          "limit",
+          "text_clipped",
+          "left_out",
+          "sources_limit",
+          "text_chars",
+          "limits"
+        ]
+      },
+      "PodcastInputsPreviewBody": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          },
+          "options": {
+            "$ref": "#/components/schemas/PodcastAboutOptions"
+          }
+        },
+        "required": [
+          "from"
         ]
       },
       "PodcastShareDisclosure": {
@@ -19232,6 +19455,136 @@
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PodcastRenderRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/contract/podcasts/inputs-preview": {
+      "post": {
+        "operationId": "podcastInputsPreview",
+        "tags": [
+          "podcasts (P7a)"
+        ],
+        "summary": "what an episode made from one of the caller's own things would be made from, under the options chosen: the thing, every claim that could be ticked, which are included, and the counts; read-only",
+        "description": "The same owner-checked parts and the same rule as POST /podcasts/requests, so the list is exactly what the request records. Another person's thing, a missing one, an id that cannot exist and a claim id that is not the caller's own for this thing all answer the same 404. Every answer is `Cache-Control: private, no-store`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "from": {
+                  "kind": "topic",
+                  "id": "content/tool/tool-fixture"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PodcastInputsPreviewBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the list and the counts",
+            "content": {
+              "application/json": {
+                "example": {
+                  "kind": "topic",
+                  "id": "content/tool/tool-fixture",
+                  "scope": "whole",
+                  "scopes": [
+                    "whole"
+                  ],
+                  "items": [
+                    {
+                      "type": "topic",
+                      "id": "content/tool/tool-fixture",
+                      "label": "Tool Fixture",
+                      "marker": "unreachable",
+                      "included": true
+                    }
+                  ],
+                  "counts": {
+                    "topic": 1
+                  },
+                  "candidates": {
+                    "topic": 1
+                  },
+                  "cut": false,
+                  "limit": 199,
+                  "text_chars": 49,
+                  "text_clipped": false,
+                  "left_out": 0,
+                  "sources_limit": 50,
+                  "limits": {
+                    "focus_chars": 300,
+                    "passage_chars": 4000,
+                    "chosen_max": 200,
+                    "length_min": 3,
+                    "length_max": 60,
+                    "length_presets": [
+                      5,
+                      10,
+                      15,
+                      25
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastInputsPreview"
                 }
               }
             }

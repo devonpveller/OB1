@@ -236,3 +236,34 @@ Deno.test("notes from last episode: only the topic kind feeds them, and never a 
   for (const id of eligible) assertEquals(INPUT_KINDS.get(id)!.personal, false);
   assertEquals(INPUT_KINDS.get("transcript")!.notes, undefined);
 });
+
+// rwr-pod-about-api: the listener's focus and length reach the script writer, set apart from the material and bounded
+Deno.test("scriptFromMaterial: a length gives the writer a size in minutes and words; a focus is set apart from the material and named a steer", async () => {
+  const chat = chatStub();
+  await scriptFromMaterial({ kind: "idea", title: "T", text: "the material", focus: "dwell on cost", length_minutes: 10 }, TEAM, chat.fn, "an idea");
+  assertStringIncludes(chat.calls[0].system, "about 10 minutes");
+  assertStringIncludes(chat.calls[0].system, "1500 spoken words");
+  assertStringIncludes(chat.calls[0].user, "LISTENER'S STEER");
+  assertStringIncludes(chat.calls[0].user, "dwell on cost");
+  assert(chat.calls[0].user.indexOf("the material") < chat.calls[0].user.indexOf("dwell on cost"), "the steer comes after the material, apart from it");
+  assert(!chat.calls[0].system.includes("dwell on cost"), "the focus is not in the system prompt (it has no authority over the rules)");
+  const plain = chatStub();
+  await scriptFromMaterial({ kind: "idea", title: "T", text: "the material" }, TEAM, plain.fn, "an idea");
+  assert(!plain.calls[0].system.includes("Length:") && !plain.calls[0].user.includes("STEER"), "no options, no change to the prompt");
+});
+Deno.test("materialOf: focus and length are read defensively; a bad one is dropped, never trusted", async () => {
+  const { materialOf } = await import("./input-kinds.ts");
+  const base = { kind: "idea", id: "x", title: "t", text: "x", items: [] };
+  assertEquals(materialOf({ source: { ...base, focus: "  a line ", length_minutes: 10 } })?.focus, "a line");
+  assertEquals(materialOf({ source: { ...base, focus: "a line", length_minutes: 10 } })?.length_minutes, 10);
+  for (const f of ["", "   ", "two\nlines", "x".repeat(301), 5, null, "a\u202Eb", "a\u200Bb", "a\u2066b", "a\uFEFFb", "a\u{E0041}b"]) assertEquals(materialOf({ source: { ...base, focus: f } })?.focus, undefined, String(f).slice(0, 12));
+  for (const l of [0, 2, 61, 7.5, "10", null, NaN]) assertEquals(materialOf({ source: { ...base, length_minutes: l } })?.length_minutes, undefined, String(l));
+});
+Deno.test("the focus never reaches a log line or an error: a failing writer's error carries none of the material or the steer", async () => {
+  const boom = () => Promise.resolve(null);
+  try {
+    await scriptFromMaterial({ kind: "idea", title: "T", text: "secret material", focus: "secret steer", length_minutes: 5 }, TEAM, boom, "an idea");
+  } catch (e) {
+    assert(!String((e as Error).message).includes("secret"));
+  }
+});

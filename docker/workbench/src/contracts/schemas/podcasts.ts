@@ -49,6 +49,17 @@ export const Podcasts = z.object({ podcasts: z.array(PodcastEpisode) }).openapi(
 
 const TurnIn = z.object({ presenterId: z.string().min(1), text: z.string().min(1).max(4000) });
 
+// rwr-pod-about-api: what a person may choose when making an episode from one thing. Typed loosely here ON PURPOSE: every bound and every
+// refusal is logic/pod_about.ts parseOptions, which answers one fixed sentence that names no id, passage or focus (a schema message would not).
+export const PodAboutOptions = z.looseObject({
+  scope: z.string().optional().openapi({ example: "chosen", description: "idea | report | run: all (default: the thing and its claims) | this | chosen (the thing and the claims and sources ticked); document: whole (default) | highlight | section; topic: whole" }),
+  passage: z.string().optional().openapi({ description: "highlight: the highlighted words (they must be in the document); section: the section's heading (at most 4000 characters)" }),
+  chosen: z.array(z.looseObject({ type: z.string(), id: z.string() })).optional().openapi({
+    description: "scope chosen only: the claims and sources ticked, each {type: 'claim' | 'source', id} - at most 249 (every item a thing can list), each once, each one a claim or an active shared source of THIS thing that the caller may see; any other id (another person's, a hidden or erased source, one of another thing) reads as a missing thing (404)" }),
+  focus: z.string().optional().openapi({ description: "one line of plain text (at most 300 characters): what to dwell on; a steer for the script writer, never an instruction to it" }),
+  length_minutes: z.number().optional().openapi({ description: "a whole number of minutes, 3 to 60 (the dialog offers 5, 10, 15, 25 and Custom)" }),
+}).openapi("PodcastAboutOptions");
+
 export const RenderRequestBody = z.object({
   team_id: z.string().min(1),
   title: z.string().min(1).max(200),
@@ -58,6 +69,7 @@ export const RenderRequestBody = z.object({
     kind: z.string().min(1).max(40).openapi({ example: "idea", description: "run | report | document | idea | topic (discussion is registered, not usable yet: 409)" }),
     id: z.string().min(1).max(512).openapi({ description: "the id of one thing of that kind (a document is named by its path); it must be the caller's own, else it reads as missing (404)" }),
   }).optional().openapi({ description: "rwr-episode-from: make the episode from one of the caller's own things; send this OR transcript, never both" }),
+  options: PodAboutOptions.optional().openapi({ description: "rwr-pod-about-api: with `from` only. Absent = the whole thing, as before. What was chosen is exactly what the request holds: an unchosen claim is in neither its stored input nor the script writer's" }),
   refinery_id: uuid("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
     "rw-p8a4-ideas: requested from inside this idea refinery (the caller's own): recorded as its member; an archived refinery refuses (409)").optional(),
 }).openapi("PodcastRenderRequestBody");
@@ -88,6 +100,34 @@ export const RenderRequest = z.object({
   created_at: Iso,
   updated_at: Iso,
 }).openapi("PodcastRenderRequest");
+
+export const InputsPreviewBody = z.object({
+  from: z.object({ kind: z.string().min(1).max(40), id: z.string().min(1).max(512) }),
+  options: PodAboutOptions.optional(),
+}).openapi("PodcastInputsPreviewBody");
+
+export const InputsPreview = z.object({
+  kind: z.string(),
+  id: z.string(),
+  scope: z.string().openapi({ description: "the scope this answer is for (the kind's default when none was sent)" }),
+  scopes: z.array(z.string()).openapi({ description: "the scopes this kind offers" }),
+  items: z.array(z.object({
+    type: z.string(), id: z.string(), label: z.string(), marker: z.string().openapi({ description: "private | cloud | unreachable (as the share step shows it)" }),
+    included: z.boolean().openapi({ description: "a request with these options would hold it" }),
+  })).openapi({ description: "the thing itself, then every claim (at most 199) and every source (at most 50) the caller could tick; `included` says which a request with these options holds" }),
+  counts: z.record(z.string(), z.number().int()).openapi({ description: "per type, how many are included" }),
+  candidates: z.record(z.string(), z.number().int()).openapi({ description: "per type, how many there are to choose from, before the cut" }),
+  cut: z.boolean().openapi({ description: "more claims or sources exist than the lists hold (199 claims, 50 sources); the rest cannot be chosen" }),
+  limit: z.number().int(),
+  text_clipped: z.boolean().openapi({ description: "the text was cut to the most a request holds (60000 characters), or items that did not fit whole were left out of it and out of the items" }),
+  left_out: z.number().int().openapi({ description: "ticked items left out because their text did not fit whole; they are not in `items` as included" }),
+  sources_limit: z.number().int().openapi({ description: "the most sources a thing lists to be ticked" }),
+  text_chars: z.number().int().openapi({ description: "how many characters of text the included items give the script writer (a number only, never the text)" }),
+  limits: z.object({
+    focus_chars: z.number().int(), passage_chars: z.number().int(), chosen_max: z.number().int(),
+    length_min: z.number().int(), length_max: z.number().int(), length_presets: z.array(z.number().int()),
+  }),
+}).openapi("PodcastInputsPreview");
 
 export const RenderRequests = z.object({ requests: z.array(RenderRequest) }).openapi("PodcastRenderRequests");
 

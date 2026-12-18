@@ -20,6 +20,7 @@ const REDUCED: Record<string, string> = {
   "contracts/repo/sources.ts": "reference(), chunkContext(), quality(), tombstone reads: reduceReference / reduceTombstone / reducedStateDetail; hiddenSourceIds, hiddenSourceUrls",
   "contracts/repo/references.ts": "referenceById, holderReferences, diffCheck (maskHidden), noteRefsView, anyTarget (a hidden source is not a target): maskSourceRow / reduceIfHidden",
   "contracts/repo/source_reader.ts": "the reader's reduced answer: maskSourceRow",
+  "contracts/repo/episode_sources.ts": "rwr-pod-about-api: the sources an episode may be made from are the ACTIVE rows only (source_lifecycle_state = 'active'): a hidden, cut-loose or erased source is not listed, cannot be chosen and reads as missing",
   "contracts/repo/knowledge.ts": "neighbours, search (hidden excluded), claims edges, timeline, trail, leads, sourceStates: reduceIfHidden, reduceContext, SQL filters",
   "contracts/repo/ideas.ts": "userSources, produced sources, dossier, document links, context graph: reduceIfHidden",
   "contracts/repo/cleanup.ts": "listSources, candidates: reduceIfHidden",
