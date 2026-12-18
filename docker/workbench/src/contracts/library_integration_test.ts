@@ -693,8 +693,9 @@ t("topics (rw-discover-topics-speed): the shared list catches a hidden source wi
 // workbench's own write routes: a topic whose only source is hidden, and one whose only source is erased, drop out of the SHARED list on
 // the very next read (the list's bound is 60 s here, so its age cannot be what drops them); plus the race: a refresh running while the
 // erase commits never puts the pre-erase list back.
-async function writeRoute(method: string, path: string, body: unknown) {
-  const r = await front!.request("/workbench/contract" + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+async function writeRoute(method: string, path: string, body: unknown, as: string | null = null) {
+  // as = null: no identity header (the unsigned branch); as = "alice": X-Test-Sub, a SIGNED-IN caller (rw-discover-follow-r2)
+  const r = await front!.request("/workbench/contract" + path, { method, headers: { "content-type": "application/json", ...(as === null ? {} : { "X-Test-Sub": as }) }, body: JSON.stringify(body) });
   return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, any> };
 }
 t("topics (clear on change): hiding a topic's only source and erasing another topic's only source through the workbench drop both topics from the shared list on the next read, for every caller", async () => {
@@ -728,6 +729,98 @@ t("topics (clear on change): hiding a topic's only source and erasing another to
     }
   } finally {
     for (const id of tombs) await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [id]).catch(() => {});
+    await cleanupPages();
+  }
+});
+
+// ---- rw-discover-follow-r2: the three call sites the first clear-on-change test did not reach. Each one is a way a hidden source could stay
+// listed in the shared topics list until its bound: (1) the contract's suppress door as a SIGNED-IN caller (its own branch, inside a
+// transaction, lifecycle.ts), (2) the legacy purge door DELETE /workbench/sources/:id (routes/sources.ts), (3) the legacy restore door
+// POST /workbench/sources/:id/restore (a restore brings a topic back; a list that kept the hide would hide it for up to the bound).
+// The legacy router runs over the workbench's own pool, which reads DB_* at import: they are set from CONTRACT_TEST_* first (as
+// integration_test.ts does). The router is driven in-process at "/<id>", the way integration_test.ts drives it.
+const legacy = HOST
+  ? await (async () => {
+    Deno.env.set("DB_HOST", HOST);
+    Deno.env.set("DB_PORT", Deno.env.get("CONTRACT_TEST_DB_PORT") ?? "5432");
+    Deno.env.set("DB_USER", Deno.env.get("CONTRACT_TEST_DB_USER") ?? "postgres");
+    Deno.env.set("DB_PASSWORD", Deno.env.get("CONTRACT_TEST_DB_PASSWORD") ?? "");
+    Deno.env.set("DB_POOL_SIZE", "2");
+    Deno.env.set("WIKI_GIT_DIR", "/tmp/rwdfr2-legacy-vault"); // the Changes log is best-effort
+    return await import("../routes/sources.ts");
+  })()
+  : null;
+async function legacyCall(method: string, path: string, body: unknown) {
+  const r = await legacy!.sources.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json().catch(() => ({})) as Record<string, any> };
+}
+const listed = (body: string, slug: string) => (JSON.parse(body).topics as { slug: string }[]).some((x) => x.slug === slug);
+
+t("topics (clear on change, signed in): a SIGNED-IN caller's hide through the contract's suppress door drops the topic from the shared list on the next read, for every caller", async () => {
+  let sh = "";
+  try {
+    sh = await source("sig hide");
+    const keep = await source("sig keep");
+    const th = await topicPage("sighide", "entity", [await leafPage(sh)]);
+    const tk = await topicPage("sigkeep", "entity", [await leafPage(keep)]);
+    const g = cachedGet(60_000);
+    const warm = await g("/topics?limit=300", "bob");
+    assert(listed(warm.body, th) && listed(warm.body, tk), "fixture: both topics are listed");
+    const h = await writeRoute("POST", `/sources/${sh}/suppress`, { reason: "signed-in clear-on-change test" }, "alice");
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    // the signed-in branch ran: the trail names the hider by a private action ref, never by the subject (the unsigned branch would name "operator")
+    const ev = await sql<{ actor: string | null }>(`SELECT actor FROM public.source_trail_events WHERE source_id = $1 AND kind = 'suppressed'`, [sh]);
+    assertEquals(ev.length, 1);
+    assert(/^cleanup-action:/.test(String(ev[0].actor)), `the signed-in branch ran (actor ${ev[0].actor})`);
+    for (const who of ["alice", "bob", null]) {
+      const a = await g("/topics?limit=300", who);
+      assertEquals([listed(a.body, th), listed(a.body, tk)], [false, true], `as ${who}: the hidden-only topic is still in the shared list after a signed-in hide`);
+      assertEquals(a.body, (await plainGet("/topics?limit=300", who)).body, `as ${who}: the shared list differs from the plain read`);
+    }
+  } finally {
+    if (sh) await sql(`DELETE FROM public.cleanup_actions WHERE source_id = $1`, [sh]).catch(() => {});
+    await cleanupPages();
+  }
+});
+
+t("topics (clear on change, legacy purge): DELETE /workbench/sources/:id (the legacy purge = a D5 suppress) drops the topic from the shared list on the next read", async () => {
+  try {
+    const sp = await source("legacy purge"), keep = await source("legacy keep");
+    const tp = await topicPage("legacypurge", "entity", [await leafPage(sp)]);
+    const tk = await topicPage("legacykeep", "entity", [await leafPage(keep)]);
+    const g = cachedGet(60_000);
+    const warm = await g("/topics?limit=300", "bob");
+    assert(listed(warm.body, tp) && listed(warm.body, tk), "fixture: both topics are listed");
+    const r = await legacyCall("DELETE", `/${sp}`, { confirm: true, reason_type: "deliberate", note: "clear-on-change test" });
+    assertEquals([r.status, r.json.purged], [200, true], JSON.stringify(r.json));
+    for (const who of ["alice", "bob", null]) {
+      const a = await g("/topics?limit=300", who);
+      assertEquals([listed(a.body, tp), listed(a.body, tk)], [false, true], `as ${who}: the purged-only topic is still in the shared list after the legacy purge`);
+      assertEquals(a.body, (await plainGet("/topics?limit=300", who)).body, `as ${who}: the shared list differs from the plain read`);
+    }
+  } finally {
+    await cleanupPages();
+  }
+});
+
+t("topics (clear on change, restore): POST /workbench/sources/:id/restore of a hidden source brings its topic back into the shared list on the next read", async () => {
+  try {
+    const sr = await source("restore me");
+    const tr = await topicPage("restoreme", "entity", [await leafPage(sr)]);
+    const g = cachedGet(60_000);
+    assert(listed((await g("/topics?limit=300", "bob")).body, tr), "fixture: the topic is listed");
+    const h = await writeRoute("POST", `/sources/${sr}/suppress`, { reason: "restore test" });
+    assertEquals(h.status, 200, JSON.stringify(h.json));
+    assert(!listed((await g("/topics?limit=300", "bob")).body, tr), "fixture: the hide dropped the topic (warms the list WITHOUT it)");
+    const r = await legacyCall("POST", `/${sr}/restore`, {});
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    assert(r.json.transition !== null && r.json.transition !== undefined, `the restore was a transition: ${JSON.stringify(r.json)}`);
+    for (const who of ["alice", "bob", null]) {
+      const a = await g("/topics?limit=300", who);
+      assert(listed(a.body, tr), `as ${who}: the restored source's topic is still missing from the shared list`);
+      assertEquals(a.body, (await plainGet("/topics?limit=300", who)).body, `as ${who}: the shared list differs from the plain read`);
+    }
+  } finally {
     await cleanupPages();
   }
 });

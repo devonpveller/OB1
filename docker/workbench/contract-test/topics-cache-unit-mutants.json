@@ -208,5 +208,45 @@
         "replace": "if (false) this.refresh().catch((e) => this.log(`[topics] refresh after a change failed"
       }
     ]
+  },
+  {
+    "name": "U-h1 (rw-discover-follow-r2) the abandoned load does not hold its slot: a new load starts while it is pending (the base behaviour)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (this.hung && this.now() - this.hung.since < this.hungGraceMs) {",
+        "replace": "if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "U-h2 (rw-discover-follow-r2) a timed-out load is never recorded as pending",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (!settled) { mine.since = this.now(); this.hung = mine; }",
+        "replace": "/* not recorded */"
+      }
+    ]
+  },
+  {
+    "name": "U-h3 (rw-discover-follow-r2) the pending record is never cleared when the load settles (the list never recovers)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "        settled = true;\n        if (this.hung === mine) this.hung = null;\n        if (gen",
+        "replace": "        settled = true;\n        if (gen"
+      }
+    ]
+  },
+  {
+    "name": "U-h4 (rw-discover-follow-r2) no grace: a connect that never settles holds the list down for good",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.now() - this.hung.since < this.hungGraceMs",
+        "replace": "true"
+      }
+    ]
   }
 ]

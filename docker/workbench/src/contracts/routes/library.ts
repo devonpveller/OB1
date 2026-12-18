@@ -61,13 +61,14 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
   op(app, createRoute({
     method: "get", path: `${PREFIX}/library/topics`, operationId: "libraryTopics", tags: T,
     summary: "the library's topics (entity and notebook pages with source pages linked), most sources first, with the exact total",
-    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is at most 5 minutes old " +
-      "(WORKBENCH_TOPICS_MAX_AGE_MS, default 300000). The workbench refreshes it when it starts and then every 2.5 minutes in the " +
-      "background; a read of a list 2.5 minutes or older also starts a background refresh (that read is still answered from the current " +
-      "list), and a read of a list 5 minutes or older, or with none yet, waits for a fresh read. So a source that is hidden, cut loose or " +
-      "erased moves from `sources` to `not_active` within 5 minutes. A hide, cut-loose, erase, restore or tombstone lift made through the " +
-      "workbench clears the list at once (the next read gets a list read after it); the 5-minute bound is the backstop for changes made " +
-      "outside the workbench.",
+    description: "Shared knowledge: one list for every caller. The answer comes from a shared list that is, by default, at most 5 minutes old " +
+      "(the bound is WORKBENCH_TOPICS_MAX_AGE_MS, 300000 ms by default; a deployment may set another). The workbench refreshes the list " +
+      "when it starts and then every half bound (by default every 2.5 minutes) in the background; a read of a list half a bound old or " +
+      "older (by default 2.5 minutes) also starts a background refresh (that read is still answered from the current list), and a read " +
+      "of a list a whole bound old (by default 5 minutes), or with none yet, waits for a fresh read. So a source that is hidden, cut " +
+      "loose or erased moves from `sources` to `not_active` within one bound (by default 5 minutes). A hide, cut-loose, erase, restore or " +
+      "tombstone lift made through the workbench clears the list at once (the next read gets a list read after it); the bound is the " +
+      "backstop for changes made outside the workbench. Each workbench process holds its own list.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {

@@ -144,7 +144,7 @@ Deno.test("topics cache (F1): ages come from a monotonic clock - a wall clock st
   }
 });
 
-Deno.test("topics cache (F2): a refresh that never answers fails the waiting reads at its own time limit; the next read starts a new one; a late answer is dropped", async () => {
+Deno.test("topics cache (F2): a refresh that never answers fails the waiting reads at its own time limit; a late answer is dropped; the next read after it settled starts a new one", async () => {
   let t = 0;
   const pending: ((v: TopicsAnswer) => void)[] = [];
   let loads = 0;
@@ -157,12 +157,61 @@ Deno.test("topics cache (F2): a refresh that never answers fails the waiting rea
   const waiting = [c.get(5), c.get(10), c.get(300)];
   for (const w of waiting) await assertRejects(() => w, Error, "took over 50 ms"); // every expired read is released, none waits forever
   assertEquals(loads, 1);
-  assertEquals(tag(await c.get(5)), "r2"); // a new refresh, not the hung one
-  assertEquals(loads, 2);
-  pending[0](list("late")); // the abandoned refresh answers at last
+  // rw-discover-follow-r2: while the abandoned load is still pending no second one is started (it used to be: "a new refresh, not the hung one")
+  await assertRejects(() => c.get(5), Error, "still pending");
+  assertEquals(loads, 1);
+  pending[0](list("late")); // the abandoned refresh answers at last: dropped, and its slot is free again
   await flush();
+  assertEquals(tag(await c.get(5)), "r2"); // a new refresh, never the late answer
+  assertEquals(loads, 2);
   t += 1000;
-  assertEquals(tag(await c.get(5)), "r2"); // and does not replace the newer list
+  assertEquals(tag(await c.get(5)), "r2"); // and the late answer never replaced it
+});
+
+Deno.test("topics cache (rw-discover-follow-r2): a connect that never answers leaves at most ONE pending load across many ticks and reads; the reads fail; an older list is never served", async () => {
+  let t = 0, loads = 0;
+  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 1000, () => t, () => {}, 40);
+  // a cold read: the one load starts, the read fails at the time limit
+  await assertRejects(() => c.get(5), Error, "took over 40 ms");
+  assertEquals(loads, 1);
+  // many more reads, each after the clock moved on (still inside the grace of 6 x 40 ms of the monotonic clock)
+  for (let i = 0; i < 8; i++) {
+    t += 10;
+    await assertRejects(() => c.get(5), Error, "still pending");
+    await assertRejects(() => Promise.all([c.get(5), c.get(300)]), Error, "still pending");
+  }
+  // background ticks and a change are refresh attempts too
+  c.invalidate();
+  assertEquals(loads, 1, "no second load while the abandoned one is pending");
+  // past the grace the abandoned load no longer holds the slot: ONE more attempt (a connect that never settles cannot wedge the list for good)
+  t += 400;
+  await assertRejects(() => c.get(5), Error, "took over 40 ms");
+  assertEquals(loads, 2);
+});
+
+Deno.test("topics cache (rw-discover-follow-r2): the background ticks of a kept-warm list over a hung connect start ONE load, not one per tick", async () => {
+  let loads = 0;
+  const logs: string[] = [];
+  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 100, undefined, (m) => logs.push(m), 20, 60_000).start();
+  await new Promise((r) => setTimeout(r, 330)); // about six ticks (every 50 ms)
+  c.stop();
+  assertEquals(loads, 1);
+  assert(logs.length >= 3, "the later ticks failed fast and were logged, not left pending");
+});
+
+Deno.test("topics cache (rw-discover-follow-r2): a hung connect never lets an older list be served after the bound", async () => {
+  let t = 0, loads = 0;
+  let hang = false;
+  const c = new TopicsCache(() => { loads++; return hang ? new Promise<TopicsAnswer>(() => {}) : Promise.resolve(list("old")); }, 1000, () => t, () => {}, 40, 10_000);
+  assertEquals(tag(await c.get(5)), "old");
+  hang = true;
+  t += 600; // half the bound: the read is served from the list and starts the background refresh, which hangs
+  assertEquals(tag(await c.get(5)), "old");
+  await new Promise((r) => setTimeout(r, 80)); // the refresh is abandoned at its time limit; its load is still pending
+  assertEquals(loads, 2);
+  t += 500; // past the bound
+  await assertRejects(() => c.get(5), Error, "still pending"); // fails as before; the old list is not served; no third load
+  assertEquals(loads, 2);
 });
 
 Deno.test("topics cache: start() warms the list at once and keeps refreshing it every half bound with nobody reading; a read during the warm-up joins it", async () => {

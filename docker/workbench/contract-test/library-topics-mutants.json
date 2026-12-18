@@ -178,5 +178,45 @@
         "replace": "if (cur) return cur.p;"
       }
     ]
+  },
+  {
+    "name": "S-n (rw-discover-follow-r2) the SIGNED-IN suppress branch of the contract door does not clear the list (lifecycle.ts, inside the transaction branch)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "return send(c, SuppressResult, afterTopicsChange(await deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress(",
+        "replace": "return send(c, SuppressResult, (await deps.db.tx(async (t) => {\n        const aid = crypto.randomUUID();\n        const r = await lc.suppress("
+      }
+    ]
+  },
+  {
+    "name": "S-o (rw-discover-follow-r2) the legacy purge door (DELETE /workbench/sources/:id) does not clear the list",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "  topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)\n  await logChange({\n    action: `purge",
+        "replace": "  await logChange({\n    action: `purge"
+      }
+    ]
+  },
+  {
+    "name": "S-p (rw-discover-follow-r2) the legacy restore door does not clear the list (a restored source's topic stays missing)",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "if (res.transition) topicsChanged();",
+        "replace": "if (res.transition) { /* no clear */ }"
+      }
+    ]
+  },
+  {
+    "name": "S-q (rw-discover-follow-r2) the contract's tombstone-lift door does not clear the list (structural test only: a lift brings no topic back by itself)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "      topicsChanged(); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)\n      return send(c, Tombstone,",
+        "replace": "      return send(c, Tombstone,"
+      }
+    ]
   }
 ]
