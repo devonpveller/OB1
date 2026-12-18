@@ -1,5 +1,5 @@
 -- ============================================================
--- Revert of init-own-thoughts-label.sql (rwr-search-label-r2): puts slot 818's owner_private_thoughts_search back (the space-only blank test).
+-- Revert of init-own-thoughts-label.sql (slot 820, rwr-search-label-r2): puts slot 818's owner_private_thoughts_search back (the space-only blank test).
 -- Re-runnable. Refused (nothing changed) when slot 818 is not applied. No row was ever changed.
 --   psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -f revert-own-thoughts-label.sql
 -- ============================================================

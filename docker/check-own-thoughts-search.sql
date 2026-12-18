@@ -8,6 +8,7 @@
 --   check: stray grant: <signature> executable by <role>     (any role but ob_workbench, the function owner and superusers,
 --                                                              PUBLIC included - one line per grantee)
 --   check: 818 not applied: owner_private_thoughts_search returns no source column (rwr-search-source)
+--   check: 820 not applied: owner_private_thoughts_search still has the space-only source-label rule (slot 820, rwr-search-label-r2)
 --   check: FAIL <n> | check: OK
 --   psql -X -A -t -v ON_ERROR_STOP=1 -U postgres -d openbrain -f check-own-thoughts-search.sql
 -- Covers this one function; check-owner-private-view.sql (slot 480) covers the nine of 480.
@@ -48,6 +49,12 @@ lines AS (
     SELECT 6, 'check: 818 not applied: owner_private_thoughts_search returns no source column (slot 818, rwr-search-source)', true
       FROM f JOIN pg_proc p ON p.oid = f.oid
      WHERE NOT ('source' = ANY(coalesce(p.proargnames, ARRAY[]::text[])))
+    UNION ALL
+    -- slot 820's rule is the one regex that lists the blank-looking characters (it carries ­, the soft hyphen); slot 818's body has none. A later 818 re-run puts the space-only rule back and this line then fails.
+    SELECT 7, 'check: 820 not applied: owner_private_thoughts_search still has the space-only source-label rule (slot 820, rwr-search-label-r2)', true
+      FROM f JOIN pg_proc p ON p.oid = f.oid
+     WHERE 'source' = ANY(coalesce(p.proargnames, ARRAY[]::text[]))
+       AND strpos(p.prosrc, '­') = 0
 )
 SELECT l FROM (
     SELECT o, l FROM lines

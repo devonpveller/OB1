@@ -114,7 +114,8 @@ try {
   Write-Host '[3] the grant check'
   $feat = Join-Path $dockerDir 'check-own-thoughts-search.sql'
   $o = PsqlFile $feat
-  Check (($o -split "`n" | Where-Object { $_ -match '^check: OK' }).Count -eq 1) "check-own-thoughts-search.sql: OK ($(($o -split "`n" | Where-Object { $_ -match '^check:' }) -join ' | '))"
+  # slot 820 (the label rule) is not applied yet at this point (it is applied in [7]): the check says so, and that is its ONLY finding
+  Check ((($o -split "`n" | Where-Object { $_ -match '^check: FAIL 1$' }).Count -eq 1) -and ($o -match '820 not applied')) "check-own-thoughts-search.sql: with 818 alone the one finding is '820 not applied' ($(($o -split "`n" | Where-Object { $_ -match '^check:' }) -join ' | '))"
   $null = Psql 'GRANT EXECUTE ON FUNCTION public.owner_private_thoughts_search(text,text,integer) TO PUBLIC'
   $o = PsqlFile $feat
   Check (($o -match 'stray grant: owner_private_thoughts_search executable by PUBLIC') -and ($o -match 'check: FAIL')) 'a grant to PUBLIC is CAUGHT'
@@ -249,6 +250,8 @@ try {
   Check ((FnState) -eq $fnLabel) 'a second init of the label slot changes nothing (idempotent)'
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label.sql')
   Check (($script:rc -eq 0) -and ((FnStateLF) -eq $fn818)) 'the label revert puts slot 818 back: definition (line endings aside), ACL and comment'
+  $o = PsqlFile $feat
+  Check (($o -match '820 not applied') -and ($o -match 'check: FAIL')) "the check names '820 not applied' after the label revert (a later 818 re-run cannot silently restore the space-only rule)"
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label.sql')
   Check (($script:rc -eq 0) -and ((FnStateLF) -eq $fn818)) 'the label revert is re-runnable'
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')

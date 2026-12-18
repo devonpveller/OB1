@@ -1,6 +1,6 @@
 -- ============================================================
 -- A source label with nothing visible is no label (research-workbench redesign, rwr-search-label-r2; follow-up F-G to rwr-search-source, slot 818).
--- SLOT NUMBER: the operator picks it (draft: the next free one after 818); the file name carries none.
+-- SLOT NUMBER: 820 (mounted in docker-compose.yml as 820-init-own-thoughts-label.sql; named in run-private-sources-list-tests.ps1 knownLater; the file name carries none).
 -- LIVE ORDER: AFTER slot 818 (init-own-thoughts-source.sql) - it replaces that file's function body and is refused (nothing changed) without it.
 --
 -- owner_private_thoughts_search keeps its signature, result type, grants and every rule of 818. TWO changes:
