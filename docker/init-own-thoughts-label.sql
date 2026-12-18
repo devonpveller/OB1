@@ -10,7 +10,8 @@
 --     space, soft hyphen, combining diacriticals (U+0300-036F; CGJ is U+034F), U+0378, ALM, the Hangul fillers (U+115F, U+1160, U+3164,
 --     U+FFA0), U+17B4-17B5, Mongolian free variation selectors and vowel separator (U+180B-180F), format characters U+206A-206F, braille
 --     blank (U+2800), private use (U+E000-F8FF, planes 15-16), variation selectors (U+FE00-FE0F, U+E0100-E01EF via the tag block
---     U+E0000-E0FFF), U+FFF9-FFFB, U+FFFE-FFFF, U+1BCA0-1BCA3, U+1D173-1D17A and the tag characters. The route (routes/own_thoughts.ts
+--     U+E0000-E0FFF), U+2065, U+FFF0-FFFB (rwr-label-drift-gate: FFF0-FFF8 are unassigned, FFF9-FFFB the interlinear marks), U+FFFE-FFFF,
+--     U+13430-1343F (Egyptian hieroglyph format controls), U+1BCA0-1BCA3, U+1D173-1D17A and the tag characters. The route (routes/own_thoughts.ts
 --     sourceLabel) blanks by Unicode class (no letter, number, punctuation or symbol); Postgres has no \p classes, so this list is the
 --     SQL side. It is at least as strict as the route for every listed code point; a lone combining mark of another script (e.g. U+0902)
 --     or another unassigned code point cannot be listed and passes here, and the route (the last wall) blanks it.
@@ -47,7 +48,7 @@ AS $$
            substr(th.content, greatest(1, strpos(lower(th.content), lower(q.t)) - 250), 600),
            th.created_at,
            CASE WHEN jsonb_typeof(th.metadata->'source') = 'string'
-                 AND left(s.v, 60) ~ '[^[:space:]\u0080-\u009f\u00a0\u00ad\u0300-\u036f\u0378\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2000-\u200a\u2028\u2029\u202f\u205f\u206a-\u206f\u2800\u3000\u3164\ue000-\uf8ff\ufe00-\ufe0f\uffa0\ufff9-\ufffb\ufffe\uffff\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]'
+                 AND left(s.v, 60) ~ '[^[:space:]\u0080-\u009f\u00a0\u00ad\u0300-\u036f\u0378\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2000-\u200a\u2028\u2029\u202f\u205f\u2065\u206a-\u206f\u2800\u3000\u3164\ue000-\uf8ff\ufe00-\ufe0f\uffa0\ufff0-\ufffb\ufffe\uffff\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]'
                 THEN btrim(left(s.v, 60)) END
       FROM public.thoughts th CROSS JOIN q
       CROSS JOIN LATERAL (SELECT btrim(regexp_replace(regexp_replace(th.metadata->>'source',
