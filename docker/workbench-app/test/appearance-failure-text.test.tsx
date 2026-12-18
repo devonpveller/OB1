@@ -80,7 +80,7 @@ describe("Settings > Appearance: a failed save never prints the server's text", 
     it(`saving a named theme while the write answers ${mode}: the result and the page say a fixed sentence`, async () => {
       await openAppearance();
       writeFail = mode;
-      const r = await saveTheme("My look");
+      const r = await saveTheme("My look", async () => null);
       expect(r.ok).toBe(false);
       if (!r.ok) {
         expect(r.message).toBe(mode === "throw" ? "Not saved: could not reach the server" : "Not saved: the server could not complete this");
