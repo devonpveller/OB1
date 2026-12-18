@@ -24,7 +24,7 @@
 #   3. builds openbrain-workbench:wt-<id> (its FULL build test gate: ai-stack.lab.gate=full) and its test stage
 #   4. the lab: database (chain + fixtures.sql; the workbench as ob_workbench), stubs, PostgREST + the OB1 rest Caddy, ONE header-mode workbench
 #      (WORKSPACE_IDENTITY_HEADER=X-Test-Sub) and ONE sign-in workbench (forward-auth, for an administrator acting as a person)
-#   5a. the integration test src/outcome/outcome_integration_test.ts (OJ0-OJ6)    5b. the workbench logs name no planted marker
+#   5a. the integration test src/outcome/outcome_integration_test.ts (OJ0-OJ7)    5b. the workbench logs name no planted marker
 #   5c. no table, column or function was added by this item (the schema equals the chain's), and the contract has no cache of counts
 #   5d. Dredd over the two outcome operations (the hooks seed a batch of the caller's own)
 #   6. the evidence gate, then teardown and the leftover checks
@@ -317,7 +317,7 @@ try {
   $sUp = Wait-Http "http://${wbs}:8000/health" 90
   Check $sUp "$wbs (sign-in, forward-auth, the same database and stubs) is up"
 
-  Write-Host '[5a] the integration test (OJ0-OJ6, src/outcome/outcome_integration_test.ts)'
+  Write-Host '[5a] the integration test (OJ0-OJ7, src/outcome/outcome_integration_test.ts)'
   $dumpCmd = 'pg_dump -U postgres -d openbrain --schema-only -n public'
   $dumpFilter = { param($x) (($x -split "`n") | Where-Object { $_ -notmatch '^\\(un)?restrict ' }) -join "`n" }
   $schemaBefore = & $dumpFilter (Dk exec $db sh -c "$dumpCmd")
@@ -326,7 +326,7 @@ try {
   foreach ($l in ($clean -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED)' }) { Write-Host "    $l" }
   $sum = ([regex]'(ok|FAILED) \| (\d+) passed \| (\d+) failed').Match($clean)
   if ($Mutant) { Check ($sum.Success -and [int]$sum.Groups[3].Value -ge 1) "MUTANT $Mutant is killed ($($sum.Value))" }
-  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 7) "the integration test ($($sum.Value))" }
+  else { Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 8) "the integration test ($($sum.Value))" }
 
   if ($AllLabMutants -and -not $Mutant) {
     Write-Host '[5e] every lab mutant, against the same database (the two workbenches restart with ONE mutated file mounted)'

@@ -150,7 +150,28 @@ async function copies(db: Db, sub: string, it: Item): Promise<number> {
   ))[0].n;
 }
 
-async function connections(db: Db, sub: string, it: Item, docPath: string | null): Promise<Connections> {
+// The person's other private texts, read ONCE per read (rwr-joinup-batch-speed). They are the same for every line of a batch (the owner's newest
+// MAX_PRIVATE_CANDIDATES + 1 items and held sources: one more than shown, so a line that is itself among them still has MAX_PRIVATE_CANDIDATES
+// others), so a batch read asks for them once and each line only drops itself. Each text is turned into words the first time a line needs it and
+// kept: a batch of 100 lines costs 200 tokenisations and one 4 MB read, not 20,000 tokenisations and 400 MB.
+interface Cand { kind: "own_private" | "held"; id: string; title: string; text: string; words?: Set<string> }
+export interface Reads { cands: Promise<Cand[]> | null }
+export const newReads = (): Reads => ({ cands: null });
+function candidates(db: Db, sub: string, reads: Reads): Promise<Cand[]> {
+  reads.cands ??= db.query<Cand>(
+    `SELECT kind, id, title, text FROM (
+       SELECT 'own_private' AS kind, p.id::text AS id, p.title, left(p.content, $2) AS text, p.created_at FROM public.library_private_items p
+        WHERE p.owner_sub = $1
+       UNION ALL
+       SELECT 'held', h.id::text, h.title, left(h.content, $2), h.created_at FROM public.held_sources h JOIN public.ideas i ON i.id = h.refinery_id
+        WHERE i.owner_sub = $1
+     ) x ORDER BY created_at DESC, id LIMIT $3`,
+    [sub, MAX_TEXT_CHARS, MAX_PRIVATE_CANDIDATES + 1],
+  );
+  return reads.cands;
+}
+
+async function connections(db: Db, sub: string, it: Item, docPath: string | null, reads: Reads): Promise<Connections> {
   const out: Connections = { gaps: [], sources: [] };
   if (it.kind === "none" || it.kind === "withdrawn") return out;
   const mine = terms(it.text);
@@ -175,24 +196,15 @@ async function connections(db: Db, sub: string, it: Item, docPath: string | null
     return out;
   }
   // private connects to the person's own private only: their other items and their held sources, by the words they share
-  const cands = await db.query<{ kind: "own_private" | "held"; id: string; title: string; text: string }>(
-    `SELECT * FROM (
-       SELECT 'own_private' AS kind, p.id::text AS id, p.title, left(p.content, $3) AS text, p.created_at FROM public.library_private_items p
-        WHERE p.owner_sub = $1 AND p.id::text <> $2
-       UNION ALL
-       SELECT 'held', h.id::text, h.title, left(h.content, $3), h.created_at FROM public.held_sources h JOIN public.ideas i ON i.id = h.refinery_id
-        WHERE i.owner_sub = $1 AND h.id::text <> $2
-     ) x ORDER BY created_at DESC, id LIMIT $4`,
-    [sub, it.id, MAX_TEXT_CHARS, MAX_PRIVATE_CANDIDATES],
-  );
+  const cands = (await candidates(db, sub, reads)).filter((c) => c.id !== it.id).slice(0, MAX_PRIVATE_CANDIDATES);
   for (const c of cands) {
     if (out.sources.length >= MAX_SOURCES_SHOWN) break;
-    if (textsConnect(mine, terms(c.text))) out.sources.push({ kind: c.kind, id: c.id, title: c.title });
+    if (textsConnect(mine, c.words ??= terms(c.text))) out.sources.push({ kind: c.kind, id: c.id, title: c.title });
   }
   return out;
 }
 
-export async function jobOutcome(db: Db, sub: string, jobId: string): Promise<JobOutcome | null> {
+export async function jobOutcome(db: Db, sub: string, jobId: string, reads: Reads = newReads()): Promise<JobOutcome | null> {
   if (!sub || !isUuid(jobId)) return null;
   const r = (await db.query<JobRow>(JOB_SQL, [jobId.toLowerCase(), sub]))[0];
   if (!r) return null;
@@ -210,7 +222,7 @@ export async function jobOutcome(db: Db, sub: string, jobId: string): Promise<Jo
   return {
     job_id: r.id, status: r.status, batch: r.batch_id && r.item_position !== null ? { id: r.batch_id, position: r.item_position } : null, who_sees: whoSees,
     landed: { kind: it.kind, id: it.id, title: it.title }, reading, ...counts, duplicates: await copies(db, sub, it),
-    quality: r.decision ? decisionOf(r) : null, connections: await connections(db, sub, it, r.doc_path),
+    quality: r.decision ? decisionOf(r) : null, connections: await connections(db, sub, it, r.doc_path, reads),
   };
 }
 
@@ -225,11 +237,12 @@ export async function batchOutcome(db: Db, sub: string, id: string): Promise<Bat
     [b.id],
   );
   const items: BatchOutcomeItem[] = [];
+  const reads = newReads(); // the person's other texts are read once for the whole batch
   for (const r of rows) { // one at a time: the pool is small and a batch is at most 100 lines
     items.push({
       position: r.position, input: r.input, outcome: r.outcome, reason: r.reason,
       existing: r.existing_kind && r.existing_id ? { kind: r.existing_kind, id: r.existing_id } : null,
-      result: r.job_id ? await jobOutcome(db, sub, r.job_id) : null,
+      result: r.job_id ? await jobOutcome(db, sub, r.job_id, reads) : null,
     });
   }
   const done = items.flatMap((i) => (i.result ? [i.result] : []));

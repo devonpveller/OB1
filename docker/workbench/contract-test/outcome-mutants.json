@@ -50,20 +50,20 @@
  {
   "name": "private-candidates-all-owners",
   "file": "src/outcome/repo.ts",
-  "from": "WHERE p.owner_sub = $1 AND p.id::text <> $2",
-  "to": "WHERE $1::text IS NOT NULL AND p.id::text <> $2"
+  "from": "WHERE p.owner_sub = $1\n       UNION ALL",
+  "to": "WHERE $1::text IS NOT NULL\n       UNION ALL"
  },
  {
   "name": "private-candidates-held-all-owners",
   "file": "src/outcome/repo.ts",
-  "from": "WHERE i.owner_sub = $1 AND h.id::text <> $2",
-  "to": "WHERE $1::text IS NOT NULL AND h.id::text <> $2"
+  "from": "WHERE i.owner_sub = $1\n     ) x",
+  "to": "WHERE $1::text IS NOT NULL\n     ) x"
  },
  {
   "name": "private-connects-to-shared",
   "file": "src/outcome/repo.ts",
   "from": "       UNION ALL\n       SELECT 'held', h.id::text",
-  "to": "       UNION ALL\n       SELECT 'own_private', s.id::text, s.title, left(coalesce(s.content, ''), $3), s.created_at FROM public.sources s WHERE $1::text IS NOT NULL AND s.id::text <> $2\n       UNION ALL\n       SELECT 'held', h.id::text"
+  "to": "       UNION ALL\n       SELECT 'own_private', s.id::text, s.title, left(coalesce(s.content, ''), $2), s.created_at FROM public.sources s WHERE $1::text IS NOT NULL\n       UNION ALL\n       SELECT 'held', h.id::text"
  },
  {
   "name": "shared-connects-to-private",
@@ -240,8 +240,8 @@
  {
   "name": "batch-reads-other-owner-jobs",
   "file": "src/outcome/repo.ts",
-  "from": "      result: r.job_id ? await jobOutcome(db, sub, r.job_id) : null,",
-  "to": "      result: r.job_id ? await jobOutcome(db, \"*\", r.job_id) : null,",
+  "from": "      result: r.job_id ? await jobOutcome(db, sub, r.job_id, reads) : null,",
+  "to": "      result: r.job_id ? await jobOutcome(db, \"*\", r.job_id, reads) : null,",
   "lab": true
  },
  {
@@ -257,5 +257,47 @@
   "from": "public.contract_url_key(s.url) = $2 AND ${lifecycleActive(\"s\")}))::int AS n",
   "to": "public.contract_url_key(s.url) = $2))::int AS n",
   "lab": true
+ },
+ {
+  "name": "batch-rereads-candidates",
+  "file": "src/outcome/repo.ts",
+  "from": "await jobOutcome(db, sub, r.job_id, reads) : null",
+  "to": "await jobOutcome(db, sub, r.job_id) : null"
+ },
+ {
+  "name": "candidates-self-not-dropped",
+  "file": "src/outcome/repo.ts",
+  "from": ".filter((c) => c.id !== it.id).slice(0, MAX_PRIVATE_CANDIDATES)",
+  "to": ".slice(0, MAX_PRIVATE_CANDIDATES)"
+ },
+ {
+  "name": "candidates-no-spare-for-self",
+  "file": "src/outcome/repo.ts",
+  "from": "[sub, MAX_TEXT_CHARS, MAX_PRIVATE_CANDIDATES + 1]",
+  "to": "[sub, MAX_TEXT_CHARS, MAX_PRIVATE_CANDIDATES]"
+ },
+ {
+  "name": "candidates-one-too-many",
+  "file": "src/outcome/repo.ts",
+  "from": ".filter((c) => c.id !== it.id).slice(0, MAX_PRIVATE_CANDIDATES)",
+  "to": ".filter((c) => c.id !== it.id)"
+ },
+ {
+  "name": "candidates-text-uncut",
+  "file": "src/outcome/repo.ts",
+  "from": "left(p.content, $2) AS text, p.created_at",
+  "to": "p.content AS text, p.created_at"
+ },
+ {
+  "name": "candidates-words-not-kept",
+  "file": "src/outcome/repo.ts",
+  "from": "c.words ??= terms(c.text)",
+  "to": "terms(c.text)"
+ },
+ {
+  "name": "candidates-read-per-batch-line",
+  "file": "src/outcome/repo.ts",
+  "from": "reads.cands ??= db.query<Cand>(",
+  "to": "reads.cands = db.query<Cand>("
  }
 ]
