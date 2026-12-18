@@ -17,10 +17,13 @@ const HL_OPEN = "<<HL>>", HL_CLOSE = "<</HL>>";
 const strip = (s) => s.split(HL_OPEN).join("").split(HL_CLOSE).join("");
 const SNIPPET = 300;
 // the route's sourceLabel (routes/own_thoughts.ts): a string, zero-width and bidi characters, markers and control characters out, 60 code points, '' when no visible character
-const sourceLabel = (v) => {
+const SOURCE_BLANKISH = /[\u0085\u00ad\u034f\u061c\u115f\u1160\u180e\u2800\u3164\ufe0f\uffa0\u{e0000}-\u{e007f}]/gu;
+const SOURCE_VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+export const sourceLabel = (v) => {
   if (typeof v !== "string") return "";
-  const s = strip(v.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "").replace(/[\u0000-\u001f\u007f]+/g, " ")).trim();
-  return /\S/.test(s) ? Array.from(s).slice(0, 60).join("").trim() : "";
+  const s = strip(v.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "").replace(/[\u0000-\u001f\u007f]+/g, " ")).replace(/^ +| +$/g, "");
+  const cut = Array.from(s).slice(0, 60).join("").trim(); // cut first, then decide (same order as the route)
+  return SOURCE_VISIBLE.test(cut.replace(SOURCE_BLANKISH, "")) ? cut : "";
 };
 const snippetOf = (src, q) => {
   const text = strip(src);

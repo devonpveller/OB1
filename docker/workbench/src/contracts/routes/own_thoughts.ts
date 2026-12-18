@@ -52,11 +52,16 @@ const SOURCE_MAX = 60;
 // deno-lint-ignore no-control-regex
 const SOURCE_CONTROL = /[\u0000-\u001f\u007f]+/g;
 const SOURCE_INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+// Characters that look blank though some are letters or symbols: NEL, soft hyphen, CGJ, ALM, the Hangul fillers, Mongolian vowel separator,
+// braille blank, VS16, tag characters. A label of nothing but these (and spaces) is no label. docker/init-own-thoughts-label.sql keeps the same list.
+const SOURCE_BLANKISH = /[\u0085\u00ad\u034f\u061c\u115f\u1160\u180e\u2800\u3164\ufe0f\uffa0\u{e0000}-\u{e007f}]/gu;
+const SOURCE_VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 export function sourceLabel(v: unknown): string {
   if (typeof v !== "string") return "";
-  const s = strip(v.replace(SOURCE_INVISIBLE, "").replace(SOURCE_CONTROL, " ")).trim();
-  if (!/\S/.test(s)) return "";
-  return Array.from(s).slice(0, SOURCE_MAX).join("").trim();
+  // ASCII-space trim, cut to 60 code points, THEN decide: a visible character beyond the cap does not make 60 invisible ones a label
+  const s = strip(v.replace(SOURCE_INVISIBLE, "").replace(SOURCE_CONTROL, " ")).replace(/^ +| +$/g, "");
+  const cut = Array.from(s).slice(0, SOURCE_MAX).join("").trim();
+  return SOURCE_VISIBLE.test(cut.replace(SOURCE_BLANKISH, "")) ? cut : "";
 }
 
 export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {
