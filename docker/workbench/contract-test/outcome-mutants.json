@@ -299,5 +299,11 @@
   "file": "src/outcome/repo.ts",
   "from": "reads.cands ??= db.query<Cand>(",
   "to": "reads.cands = db.query<Cand>("
+ },
+ {
+  "name": "candidates-read-for-none-line",
+  "file": "src/outcome/repo.ts",
+  "from": "  if (it.kind === \"none\" || it.kind === \"withdrawn\") return out;\n  const mine = terms(it.text);",
+  "to": "  if (it.kind === \"none\") await candidates(db, sub, reads);\n  if (it.kind === \"none\" || it.kind === \"withdrawn\") return out;\n  const mine = terms(it.text);"
  }
 ]

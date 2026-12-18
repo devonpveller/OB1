@@ -244,6 +244,7 @@ Deno.test("the person's other texts are read for THIS person only, and a batch o
   assertEquals(stats.candidateReads, 1);
   const stranger = lab(items, items.slice(0, 2), "ann");
   assertEquals((await batchOutcome(stranger.db, "bob", BATCH))!.items.map((i) => i.result?.landed.kind), ["none", "none"], "bob's read of ann's lines resolves none of them");
+  assertEquals(stranger.stats.candidateReads, 0, "and reads none of ann's other texts for bob (rwr-joinup-gate-r2)");
 });
 
 Deno.test("exactly the newest MAX_PRIVATE_CANDIDATES others are looked at: the 200th is offered, the 201st never (whether or not the line is among the newest)", async () => {
