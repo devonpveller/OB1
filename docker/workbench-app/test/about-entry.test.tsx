@@ -116,6 +116,48 @@ describe("the writing surface: Discuss as a podcast", () => {
     expect(document.title).not.toMatch(/ALPHA|Upgrading/);
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
   });
+  it("typed since the last save and refused: the dialog says to save first (the editor passes unsaved)", async () => {
+    const docs = createDocs({ now: () => Date.now() });
+    docs.reset();
+    const pod = createPod();
+    const CPU = "documents/k-a/Hardware/cpu.md";
+    pod.seed.document(pod.people.alice.sub, { path: CPU, title: "ALPHA Upgrading the CPU", body: "ALPHA body of the CPU plan.\nSecond line.\n## Power\nlast words go here" });
+    pod.seed.team(pod.people.alice.sub, { name: "Morning team" });
+    const me = PEOPLE.alice;
+    setFetcher(async (u, init) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      sent.push({ method, url: u, body });
+      const path = u.split("?")[0];
+      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
+      if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+      if (path === "/workbench/settings") return j({ settings: [] });
+      if (path === "/workbench/contract/documents/pending-refs") return j({ path: "", pending_refs: [], total: 0 });
+      if (path === "/workbench/documents/references") return j({ path: "", style: "ieee", references: [], listed: [] });
+      const r = docs.handle("alice", method, u, body ?? {});
+      if (r) return j(r.body, r.status);
+      if (path === "/workbench/contract/sessions") return j({ sessions: [] });
+      if (path === "/workbench/intake/jobs") return j({ jobs: [] });
+      if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
+      if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
+      return j({ error: "not found" }, 404);
+    });
+    window.history.pushState({}, "", "/documents/d/" + uid(CPU));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v\d/));
+    const view = () => EditorView.findFromDOM(screen.getByTestId("doc-editor").querySelector(".cm-editor") as HTMLElement)!;
+    const end = view().state.doc.length;
+    act(() => { view().dispatch({ changes: { from: end, insert: "\n## Power\nbrand new words" } }); });
+    const at = view().state.doc.toString().indexOf("brand new words");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "brand new words".length } }); });
+    await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/15 characters selected/));
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe("Save the document first, then choose this scope again.");
+    expect(previews()[0].body.options).toEqual({ scope: "highlight", passage: "brand new words" });
+    expect(screen.getByTestId("about-dialog")).toBeTruthy();
+  });
 });
 
 describe("Research: Discuss it as a podcast", () => {

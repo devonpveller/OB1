@@ -160,6 +160,8 @@ export const PREVIEW_SENTENCE = {
   409: "An episode from that kind of thing is not available yet.",
   0: "",
 } as const;
+/** a highlight or section refused while the editor holds text the server has not been given: the cause is the save, not the scope */
+export const PREVIEW_UNSAVED = "Save the document first, then choose this scope again.";
 export const UNCONFIRMED = "We could not confirm who is signed in, so nothing was sent.";
 export const UNCHECKED = "We could not check Podcasts › In progress, so nothing was asked again. Look there first, then try again.";
 

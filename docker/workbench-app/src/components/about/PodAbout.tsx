@@ -18,7 +18,7 @@ import { stateEpoch, subscribeState } from "../../lib/state";
 import { readRequests, readTeams, whoIsSignedIn, type Team } from "../../screens/podcasts/podcasts-data";
 import { FailureCard, words } from "../failure";
 import {
-  aboutOf, AboutError, canChoose, chosenFrom, firstScope, includedKeys, isTickable, keyOf, KIND_WORDS, makeBody, makePodcast, meaningOf, minutesOf, needsPassage, oneLine, PREVIEW_SENTENCE,
+  aboutOf, AboutError, canChoose, chosenFrom, firstScope, includedKeys, isTickable, keyOf, KIND_WORDS, makeBody, makePodcast, meaningOf, minutesOf, needsPassage, oneLine, PREVIEW_SENTENCE, PREVIEW_UNSAVED,
   readPreview, SCOPES, SENTENCE, UNCHECKED, UNCONFIRMED, type AboutKind, type Asked, type Chosen, type Len, type Preview, type PreviewItem,
 } from "./about-data";
 import "./about.css";
@@ -35,6 +35,8 @@ export type PodAboutProps = {
   section?: string | null;
   /** a document: the heading name occurs more than once, so "This section" cannot say which one (the server takes the first of that name) */
   sectionRepeats?: boolean;
+  /** a document: the editor held text newer than the last save when this opened (the server reads the saved file, so a highlight or section can be refused for that alone) */
+  unsaved?: boolean;
   onClose: () => void;
   /** after the request was accepted (the Podcasts screen reads its In progress list again) */
   onMade?: () => void;
@@ -67,7 +69,7 @@ const MARKER_WORDS: Record<string, string> = { private: "private", cloud: "cloud
 const nf = (n: number) => n.toLocaleString("en-US");
 const askedKey = (a: Asked) => a.scope + "|" + (a.passage ?? "") + "|" + (a.scope === "chosen" ? a.chosen.map(keyOf).sort().join(",") : "");
 
-export function PodAbout({ kind, id, label: given, subject, highlight = null, section = null, sectionRepeats = false, onClose, onMade }: PodAboutProps) {
+export function PodAbout({ kind, id, label: given, subject, highlight = null, section = null, sectionRepeats = false, unsaved = false, onClose, onMade }: PodAboutProps) {
   const toast = useToast();
   const heading = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -268,7 +270,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
               {pv && !pending && <span className="meta" data-testid="goes-count">{nf(total)} {total === 1 ? "item" : "items"}{tickable ? " · untick anything to leave it out" : ""}</span>}
               {(prev.state === "loading" || pending) && <span className="meta" role="status" data-testid="goes-loading">Reading what goes in...</span>}
             </div>
-            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} />}
+            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} saveFirst={unsaved && (scope === "highlight" || scope === "section")} />}
             {pv && (
               <div className={"about-groups" + (pending ? " stale" : "")}>
                 {groups.head.length > 0 && (
@@ -382,9 +384,9 @@ function Marker({ m }: { m: string }) {
   return <span className="about-mark" data-testid="goes-marker" data-marker={m}>{MARKER_WORDS[m] ?? "private"}</span>;
 }
 
-function PreviewFailed({ status, onRetry }: { status: 0 | 400 | 404 | 409; onRetry: () => void }) {
+function PreviewFailed({ status, onRetry, saveFirst }: { status: 0 | 400 | 404 | 409; onRetry: () => void; saveFirst: boolean }) {
   if (status !== 0) {
-    return <p className="note-err" role="alert" data-testid="goes-failed-said">{PREVIEW_SENTENCE[status]}</p>;
+    return <p className="note-err" role="alert" data-testid="goes-failed-said">{status === 400 && saveFirst ? PREVIEW_UNSAVED : PREVIEW_SENTENCE[status]}</p>;
   }
   return (
     <FailureCard testid="goes-failed" what={words("What goes in could not be read.")} fixable={false}
