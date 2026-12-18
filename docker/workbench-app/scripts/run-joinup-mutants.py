@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""rwr-import-joinup: apply each mutant in e2e/joinup-mutants.json, run vitest on test/imports-joinup.test.tsx, require a FAILED run, restore the file.
+Usage (from workbench-app): python scripts/run-joinup-mutants.py [name ...]"""
+import json, os, subprocess, sys, shutil
+app = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+muts = json.load(open(os.path.join(app, "e2e", "joinup-mutants.json"), encoding="utf-8"))
+want = set(sys.argv[1:]); bad = 0
+npx = shutil.which("npx") or "npx"
+for m in muts:
+    if want and m["name"] not in want: continue
+    p = os.path.join(app, m["file"])
+    orig = open(p, encoding="utf-8", newline="").read(); norm = orig.replace("\r\n", "\n")
+    if m["from"] not in norm:
+        print(f"{m['name']}: DOES NOT APPLY"); bad += 1; continue
+    open(p, "w", encoding="utf-8", newline="").write(norm.replace(m["from"], m["to"], 1))
+    try:
+        r = subprocess.run([npx, "vitest", "run", "test/imports-joinup.test.tsx"], cwd=app, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+        killed = r.returncode != 0
+        fails = [l.strip() for l in (r.stdout + r.stderr).splitlines() if "FAIL" in l or "\u00d7" in l][:2]
+    finally:
+        open(p, "w", encoding="utf-8", newline="").write(orig)
+    print(f"{m['name']}: {'KILLED' if killed else 'SURVIVED'}  {fails[0][:110] if killed and fails else ''}")
+    if not killed: bad += 1
+print("all killed" if not bad else f"{bad} problem(s)")
+sys.exit(1 if bad else 0)

@@ -1096,6 +1096,30 @@ export type ImportBatchItemJob = {
   error: string | null;
 } | null;
 
+export type ImportBatchLineOutcome = {
+  job_id: string;
+  status: string;
+  batch: {
+    id: string;
+    position: number;
+  } | null;
+  who_sees: string | null;
+  landed: {
+    kind: string;
+    id: string | null;
+    title: string | null;
+  };
+  reading: string | null;
+  passages: number | null;
+  claims: number | null;
+  topics: number | null;
+  names: number | null;
+  matched: number | null;
+  duplicates: number;
+  quality: ImportOutcomeQuality;
+  connections: ImportOutcomeConnections;
+} | null;
+
 export type ImportBatchLinks = {
   text: string;
   who_sees: string;
@@ -1103,6 +1127,25 @@ export type ImportBatchLinks = {
 
 export type ImportBatchList = {
   batches: Array<ImportBatchSummary>;
+};
+
+export type ImportBatchOutcome = {
+  id: string;
+  kind: string;
+  who_sees: string;
+  created_at: string;
+  totals: ImportOutcomeTotals;
+  items: Array<{
+    position: number;
+    input: string;
+    outcome: string;
+    reason: string | null;
+    existing: {
+      kind: string;
+      id: string;
+    } | null;
+    result: ImportBatchLineOutcome;
+  }>;
 };
 
 export type ImportBatchOverrideRequest = {
@@ -1135,6 +1178,80 @@ export type ImportBatchTotals = {
   landed: number;
   failed: number;
   cancelled: number;
+};
+
+export type ImportJobOutcome = {
+  job_id: string;
+  status: string;
+  batch: {
+    id: string;
+    position: number;
+  } | null;
+  who_sees: string | null;
+  landed: {
+    kind: string;
+    id: string | null;
+    title: string | null;
+  };
+  reading: string | null;
+  passages: number | null;
+  claims: number | null;
+  topics: number | null;
+  names: number | null;
+  matched: number | null;
+  duplicates: number;
+  quality: ImportOutcomeQuality;
+  connections: ImportOutcomeConnections;
+};
+
+export type ImportOutcomeConnections = {
+  gaps: Array<ImportOutcomeGap>;
+  sources: Array<ImportOutcomeSource>;
+};
+
+export type ImportOutcomeFactor = {
+  term: string;
+  label: string;
+  value: number;
+  weight: number;
+};
+
+export type ImportOutcomeGap = {
+  id: string;
+  text: string;
+  state: string;
+};
+
+export type ImportOutcomeQuality = {
+  outcome: string;
+  reason_code: string;
+  reason: string;
+  score: number | null;
+  floor: number | null;
+  version: string | null;
+  factors: Array<ImportOutcomeFactor>;
+  rescored: number;
+  can_rescore: boolean;
+} | null;
+
+export type ImportOutcomeSource = {
+  kind: string;
+  id: string;
+  title: string;
+};
+
+export type ImportOutcomeTotals = {
+  lines: number;
+  shared: number;
+  kept_private: number;
+  skipped: number;
+  left_out: number;
+  passages: number | null;
+  claims: number | null;
+  topics: number | null;
+  names: number | null;
+  matched: number | null;
+  duplicates: number;
 };
 
 export type InletConnection = {

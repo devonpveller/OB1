@@ -8997,6 +8997,593 @@
           "cancelled"
         ]
       },
+      "ImportJobOutcome": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "5e1d0c00-0000-4000-8000-0000000000b1",
+            "description": "the import job"
+          },
+          "status": {
+            "type": "string",
+            "example": "done",
+            "description": "the job's state"
+          },
+          "batch": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "string",
+                "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+              },
+              "position": {
+                "type": "integer",
+                "example": 1
+              }
+            },
+            "required": [
+              "id",
+              "position"
+            ],
+            "description": "the batch and line it came from; null for an add that was not a batch"
+          },
+          "who_sees": {
+            "type": "string",
+            "nullable": true,
+            "example": "everyone",
+            "description": "only_me | everyone for a batch item; null otherwise"
+          },
+          "landed": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "example": "shared",
+                "description": "shared | own_private | held | withdrawn (the shared page was since withdrawn: no figure is shown) | none (nothing landed yet or it failed)"
+              },
+              "id": {
+                "type": "string",
+                "nullable": true,
+                "example": "5e1d0c00-0000-4000-8000-0000000000c1"
+              },
+              "title": {
+                "type": "string",
+                "nullable": true,
+                "example": "Pump maintenance guide"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "title"
+            ],
+            "description": "what the job turned into"
+          },
+          "reading": {
+            "type": "string",
+            "nullable": true,
+            "example": "complete",
+            "description": "for a shared page, the state of the topic and name reading (pending | processing | complete | failed ...); null otherwise"
+          },
+          "passages": {
+            "type": "integer",
+            "nullable": true,
+            "example": 12,
+            "description": "passages it was cut into (counted from the stored passages)"
+          },
+          "claims": {
+            "type": "integer",
+            "nullable": true,
+            "example": 3,
+            "description": "claims pulled out of it (active claims it states that you may see)"
+          },
+          "topics": {
+            "type": "integer",
+            "nullable": true,
+            "example": 4,
+            "description": "topics found in it"
+          },
+          "names": {
+            "type": "integer",
+            "nullable": true,
+            "example": 6,
+            "description": "names found in it (people, tools, projects, organisations)"
+          },
+          "matched": {
+            "type": "integer",
+            "nullable": true,
+            "example": 2,
+            "description": "of those, how many were already linked to another shared page you had"
+          },
+          "duplicates": {
+            "type": "integer",
+            "example": 0,
+            "description": "other copies of this address or text you can see (your own items, your held sources, the shared library)"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/ImportOutcomeQuality"
+          },
+          "connections": {
+            "$ref": "#/components/schemas/ImportOutcomeConnections"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "batch",
+          "who_sees",
+          "landed",
+          "reading",
+          "passages",
+          "claims",
+          "topics",
+          "names",
+          "matched",
+          "duplicates",
+          "quality",
+          "connections"
+        ]
+      },
+      "ImportOutcomeQuality": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "example": "kept_private",
+            "description": "shared | kept_private"
+          },
+          "reason_code": {
+            "type": "string",
+            "example": "kept_private",
+            "description": "cleared | kept_private | kept_checks | override - a fixed set"
+          },
+          "reason": {
+            "type": "string",
+            "example": "kept as Only me: it did not clear the bar for Everyone",
+            "description": "the fixed sentence for the code"
+          },
+          "score": {
+            "type": "number",
+            "nullable": true,
+            "example": 0.31
+          },
+          "floor": {
+            "type": "number",
+            "nullable": true,
+            "example": 0.6
+          },
+          "version": {
+            "type": "string",
+            "nullable": true,
+            "example": "file-score v7.1"
+          },
+          "factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportOutcomeFactor"
+            }
+          },
+          "rescored": {
+            "type": "integer",
+            "example": 0
+          },
+          "can_rescore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason_code",
+          "reason",
+          "score",
+          "floor",
+          "version",
+          "factors",
+          "rescored",
+          "can_rescore"
+        ],
+        "description": "the quality bar result for an item added to Everyone; null where no bar applied"
+      },
+      "ImportOutcomeFactor": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "example": "readable"
+          },
+          "label": {
+            "type": "string",
+            "example": "how much readable text it holds",
+            "description": "a fixed sentence for the factor, never the file's own text"
+          },
+          "value": {
+            "type": "number",
+            "example": 0.9
+          },
+          "weight": {
+            "type": "number",
+            "example": 0.3
+          }
+        },
+        "required": [
+          "term",
+          "label",
+          "value",
+          "weight"
+        ]
+      },
+      "ImportOutcomeConnections": {
+        "type": "object",
+        "properties": {
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportOutcomeGap"
+            },
+            "description": "gaps in the target document (yours) that this item's text speaks to: every significant word of the gap is in it"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportOutcomeSource"
+            },
+            "description": "what it connected to: an item kept as Only me (or held in an idea) connects only to your own private items and held sources; a shared item connects only to active shared sources, never to anyone's private item"
+          }
+        },
+        "required": [
+          "gaps",
+          "sources"
+        ]
+      },
+      "ImportOutcomeGap": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "5e1d0c00-0000-4000-8000-0000000000d1",
+            "description": "the gap's id"
+          },
+          "text": {
+            "type": "string",
+            "example": "how the pump seal is replaced",
+            "description": "the gap as the person wrote it (their own document's)"
+          },
+          "state": {
+            "type": "string",
+            "example": "open",
+            "description": "open | researching"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "state"
+        ]
+      },
+      "ImportOutcomeSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "example": "shared",
+            "description": "shared (a page in the shared library) | own_private (your Library only) | held (in one of your ideas)"
+          },
+          "id": {
+            "type": "string",
+            "example": "5e1d0c00-0000-4000-8000-0000000000c1"
+          },
+          "title": {
+            "type": "string",
+            "example": "Pump maintenance guide"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title"
+        ]
+      },
+      "ImportBatchOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "5e1d0c00-0000-4000-8000-0000000000a1",
+            "description": "batch id"
+          },
+          "kind": {
+            "type": "string",
+            "example": "links"
+          },
+          "who_sees": {
+            "type": "string",
+            "example": "only_me"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-10-17T12:00:00.000Z",
+            "description": "ISO-8601 timestamp"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ImportOutcomeTotals"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "integer",
+                  "example": 1
+                },
+                "input": {
+                  "type": "string",
+                  "example": "https://example.org/a"
+                },
+                "outcome": {
+                  "type": "string",
+                  "example": "job",
+                  "description": "job | left_out | skipped"
+                },
+                "reason": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "existing": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "example": "shared"
+                    },
+                    "id": {
+                      "type": "string",
+                      "example": "5e1d0c00-0000-4000-8000-0000000000c1"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ]
+                },
+                "result": {
+                  "$ref": "#/components/schemas/ImportBatchLineOutcome"
+                }
+              },
+              "required": [
+                "position",
+                "input",
+                "outcome",
+                "reason",
+                "existing",
+                "result"
+              ]
+            },
+            "description": "every line, in order"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "who_sees",
+          "created_at",
+          "totals",
+          "items"
+        ]
+      },
+      "ImportOutcomeTotals": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "type": "integer",
+            "example": 3
+          },
+          "shared": {
+            "type": "integer",
+            "example": 1,
+            "description": "items that landed in the shared library"
+          },
+          "kept_private": {
+            "type": "integer",
+            "example": 1,
+            "description": "items kept for you as Only me"
+          },
+          "skipped": {
+            "type": "integer",
+            "example": 1
+          },
+          "left_out": {
+            "type": "integer",
+            "example": 0
+          },
+          "passages": {
+            "type": "integer",
+            "nullable": true,
+            "example": 12,
+            "description": "the items' passages added up; null when no item has any"
+          },
+          "claims": {
+            "type": "integer",
+            "nullable": true,
+            "example": 3,
+            "description": "the items' claims added up"
+          },
+          "topics": {
+            "type": "integer",
+            "nullable": true,
+            "example": 4,
+            "description": "the items' topics added up"
+          },
+          "names": {
+            "type": "integer",
+            "nullable": true,
+            "example": 6,
+            "description": "the items' names added up"
+          },
+          "matched": {
+            "type": "integer",
+            "nullable": true,
+            "example": 2,
+            "description": "the items' matches added up"
+          },
+          "duplicates": {
+            "type": "integer",
+            "example": 1,
+            "description": "items skipped as already imported, plus the other copies of each item that landed"
+          }
+        },
+        "required": [
+          "lines",
+          "shared",
+          "kept_private",
+          "skipped",
+          "left_out",
+          "passages",
+          "claims",
+          "topics",
+          "names",
+          "matched",
+          "duplicates"
+        ]
+      },
+      "ImportBatchLineOutcome": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "example": "5e1d0c00-0000-4000-8000-0000000000b1",
+            "description": "the import job"
+          },
+          "status": {
+            "type": "string",
+            "example": "done",
+            "description": "the job's state"
+          },
+          "batch": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "string",
+                "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+              },
+              "position": {
+                "type": "integer",
+                "example": 1
+              }
+            },
+            "required": [
+              "id",
+              "position"
+            ],
+            "description": "the batch and line it came from; null for an add that was not a batch"
+          },
+          "who_sees": {
+            "type": "string",
+            "nullable": true,
+            "example": "everyone",
+            "description": "only_me | everyone for a batch item; null otherwise"
+          },
+          "landed": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "example": "shared",
+                "description": "shared | own_private | held | withdrawn (the shared page was since withdrawn: no figure is shown) | none (nothing landed yet or it failed)"
+              },
+              "id": {
+                "type": "string",
+                "nullable": true,
+                "example": "5e1d0c00-0000-4000-8000-0000000000c1"
+              },
+              "title": {
+                "type": "string",
+                "nullable": true,
+                "example": "Pump maintenance guide"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "title"
+            ],
+            "description": "what the job turned into"
+          },
+          "reading": {
+            "type": "string",
+            "nullable": true,
+            "example": "complete",
+            "description": "for a shared page, the state of the topic and name reading (pending | processing | complete | failed ...); null otherwise"
+          },
+          "passages": {
+            "type": "integer",
+            "nullable": true,
+            "example": 12,
+            "description": "passages it was cut into (counted from the stored passages)"
+          },
+          "claims": {
+            "type": "integer",
+            "nullable": true,
+            "example": 3,
+            "description": "claims pulled out of it (active claims it states that you may see)"
+          },
+          "topics": {
+            "type": "integer",
+            "nullable": true,
+            "example": 4,
+            "description": "topics found in it"
+          },
+          "names": {
+            "type": "integer",
+            "nullable": true,
+            "example": 6,
+            "description": "names found in it (people, tools, projects, organisations)"
+          },
+          "matched": {
+            "type": "integer",
+            "nullable": true,
+            "example": 2,
+            "description": "of those, how many were already linked to another shared page you had"
+          },
+          "duplicates": {
+            "type": "integer",
+            "example": 0,
+            "description": "other copies of this address or text you can see (your own items, your held sources, the shared library)"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/ImportOutcomeQuality"
+          },
+          "connections": {
+            "$ref": "#/components/schemas/ImportOutcomeConnections"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "batch",
+          "who_sees",
+          "landed",
+          "reading",
+          "passages",
+          "claims",
+          "topics",
+          "names",
+          "matched",
+          "duplicates",
+          "quality",
+          "connections"
+        ]
+      },
       "ImportBatch": {
         "type": "object",
         "properties": {
@@ -26679,6 +27266,278 @@
           },
           "503": {
             "description": "uploads are not configured on this workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/outcomes/jobs/{id}": {
+      "get": {
+        "operationId": "importJobOutcome",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "what one import turned into and what it connected to, counted from the rows it wrote",
+        "description": "Passages, claims, topics, names, matches to what you already had, other copies, the quality bar result and what it connected to (gaps it speaks to in the target document; for an item kept as Only me, only your own private items). Every number is counted from rows at the moment of the read. The person's own: another person's job, a missing one and an administrator acting as you all answer 404.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "import job id"
+            },
+            "required": true,
+            "description": "import job id",
+            "name": "id",
+            "in": "path",
+            "example": "5e1d0c00-0000-4000-8000-0000000000b1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the job's outcome",
+            "content": {
+              "application/json": {
+                "example": {
+                  "job_id": "5e1d0c00-0000-4000-8000-0000000000b1",
+                  "status": "done",
+                  "batch": {
+                    "id": "5e1d0c00-0000-4000-8000-0000000000a1",
+                    "position": 1
+                  },
+                  "who_sees": "only_me",
+                  "landed": {
+                    "kind": "own_private",
+                    "id": "5e1d0c00-0000-4000-8000-0000000000c1",
+                    "title": "Pump maintenance guide"
+                  },
+                  "reading": null,
+                  "passages": null,
+                  "claims": null,
+                  "topics": null,
+                  "names": null,
+                  "matched": null,
+                  "duplicates": 0,
+                  "quality": null,
+                  "connections": {
+                    "gaps": [],
+                    "sources": [
+                      {
+                        "kind": "own_private",
+                        "id": "5e1d0c00-0000-4000-8000-0000000000c2",
+                        "title": "My pump notes"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportJobOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such import: it does not exist, or it is not yours, or you are an administrator acting as someone (always the same words)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workbench/intake/outcomes/batches/{id}": {
+      "get": {
+        "operationId": "importBatchOutcome",
+        "tags": [
+          "import-batches"
+        ],
+        "summary": "what a whole batch turned into: every line's outcome and the totals",
+        "description": "The totals are the items' own counts added up, never a stored figure. The person's own: another person's batch, a missing one and an administrator acting as you all answer 404.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "batch id"
+            },
+            "required": true,
+            "description": "batch id",
+            "name": "id",
+            "in": "path",
+            "example": "5e1d0c00-0000-4000-8000-0000000000a1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the batch's outcome",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "5e1d0c00-0000-4000-8000-0000000000a1",
+                  "kind": "links",
+                  "who_sees": "only_me",
+                  "created_at": "2026-01-01T00:00:00.000Z",
+                  "totals": {
+                    "lines": 2,
+                    "shared": 0,
+                    "kept_private": 1,
+                    "skipped": 0,
+                    "left_out": 1,
+                    "passages": null,
+                    "claims": null,
+                    "topics": null,
+                    "names": null,
+                    "matched": null,
+                    "duplicates": 0
+                  },
+                  "items": [
+                    {
+                      "position": 1,
+                      "input": "https://example.org/a",
+                      "outcome": "job",
+                      "reason": null,
+                      "existing": null,
+                      "result": {
+                        "job_id": "5e1d0c00-0000-4000-8000-0000000000b1",
+                        "status": "done",
+                        "batch": {
+                          "id": "5e1d0c00-0000-4000-8000-0000000000a1",
+                          "position": 1
+                        },
+                        "who_sees": "only_me",
+                        "landed": {
+                          "kind": "own_private",
+                          "id": "5e1d0c00-0000-4000-8000-0000000000c1",
+                          "title": "Pump maintenance guide"
+                        },
+                        "reading": null,
+                        "passages": null,
+                        "claims": null,
+                        "topics": null,
+                        "names": null,
+                        "matched": null,
+                        "duplicates": 0,
+                        "quality": null,
+                        "connections": {
+                          "gaps": [],
+                          "sources": [
+                            {
+                              "kind": "own_private",
+                              "id": "5e1d0c00-0000-4000-8000-0000000000c2",
+                              "title": "My pump notes"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "position": 2,
+                      "input": "not a link",
+                      "outcome": "left_out",
+                      "reason": "not a web link: a link starts with http:// or https://",
+                      "existing": null,
+                      "result": null
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such import: it does not exist, or it is not yours, or you are an administrator acting as someone (always the same words)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "refused by the lifecycle (the body says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "a value is not a key of its registry, or a reference the selector rule refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal error or a response that violated its schema",
             "content": {
               "application/json": {
                 "schema": {

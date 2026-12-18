@@ -122,6 +122,12 @@ const UPLOAD_OP = /^\/workbench\/contract\/uploads\/\{id\}(\/(pieces|finish))? >
 const BATCH_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-0000000000a1';
 const BATCH_BY_ID = /^\/workbench\/intake\/batches\/\{id\} > /;
 const BATCH_FILES = /^\/workbench\/intake\/batch\/files > /;
+// rwr-import-joinup: the two outcome reads (GET /workbench/intake/outcomes/jobs/{id} and /batches/{id}) need a batch and a job of the transaction's own
+// caller: the hook SEEDS one through the real API (a failed seed FAILS the transaction, never skips it) and points the path at it. A queued job's outcome
+// is a real answer (landed none, no figure, no connection); the figures are counted from rows by outcome_integration_test.ts.
+const OUTCOME_JOB_EXAMPLE_ID = '5e1d0c00-0000-4000-8000-0000000000b1';
+const OUTCOME_JOB = /^\/workbench\/intake\/outcomes\/jobs\/\{id\} > /;
+const OUTCOME_BATCH = /^\/workbench\/intake\/outcomes\/batches\/\{id\} > /;
 // rw-import-file-score: the rescore needs a FILE kept as Only me (an Everyone file the lab's file-score stub scores 0.2), seeded the same way
 const BATCH_RESCORE = /^\/workbench\/intake\/batches\/\{id\}\/items\/\{position\}\/rescore > /;
 // rw-import-admin-override (slot 806): the uploader's accept and decline need a file kept as Only me WITH an administrator's request waiting. The
@@ -317,6 +323,18 @@ hooks.beforeEach((transaction, done) => {
       transaction.fullPath = String(transaction.fullPath || '').replace(BATCH_EXAMPLE_ID, j.id);
       transaction.request.uri = String(transaction.request.uri || '').replace(BATCH_EXAMPLE_ID, j.id);
     })().then(() => done(), (e) => { transaction.fail = String(e && e.message || e); done(); });
+    return;
+  }
+  if (OUTCOME_JOB.test(name) || OUTCOME_BATCH.test(name)) {
+    seedCall(transaction, 'POST', '/workbench/intake/batch', { text: 'https://example.org/dredd-outcome-seed' + String.fromCharCode(10) + 'not a link', who_sees: 'only_me' }).then((r) => {
+      if (r.status !== 202) throw new Error(`seed: batch answered ${r.status}: ${r.text.slice(0, 200)}`);
+      const job = (r.json.items || []).find((i) => i.job);
+      if (!job) throw new Error('seed: the batch made no job');
+      const swap = (t) => String(t || '').replace(OUTCOME_JOB.test(name) ? OUTCOME_JOB_EXAMPLE_ID : BATCH_EXAMPLE_ID, OUTCOME_JOB.test(name) ? job.job.id : r.json.id);
+      transaction.fullPath = swap(transaction.fullPath);
+      transaction.request.uri = swap(transaction.request.uri);
+      done();
+    }).catch((e) => { transaction.fail = String(e && e.message || e); done(); });
     return;
   }
   if (!BATCH_BY_ID.test(name)) return done();

@@ -1,0 +1,98 @@
+[
+ {
+  "name": "ui-no-epoch",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "live.current && epoch.current === mine",
+  "to": "live.current"
+ },
+ {
+  "name": "ui-no-unmount-guard",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "live.current && epoch.current === mine",
+  "to": "epoch.current === mine"
+ },
+ {
+  "name": "ui-batch-read-after-drop",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "      if (!current()) return;\n      let b: OutcomeTotals",
+  "to": "      let b: OutcomeTotals"
+ },
+ {
+  "name": "ui-prints-error-message",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "setSt({ s: \"failed\", msg: outcomeProblem(e) })",
+  "to": "setSt({ s: \"failed\", msg: String((e as Error).message) })"
+ },
+ {
+  "name": "ui-batch-prints-error-message",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "bMsg = outcomeProblem(e); }",
+  "to": "bMsg = String((e as Error).message); }"
+ },
+ {
+  "name": "problem-passes-5xx-body",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "if ((e.status === 400 || e.status === 404 || e.status === 409) && typeof",
+  "to": "if (typeof"
+ },
+ {
+  "name": "problem-passes-403-body",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  if (e.status === 403) return OUTCOME_FORBIDDEN;\n",
+  "to": ""
+ },
+ {
+  "name": "problem-passes-long-body",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": " && e.body.error.length <= 300",
+  "to": ""
+ },
+ {
+  "name": "problem-nonapi-error-text",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "  if (!(e instanceof ApiError)) return OUTCOME_FAILED;",
+  "to": "  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : OUTCOME_FAILED;"
+ },
+ {
+  "name": "shape-counts-unchecked",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "(v === null ? null : Number.isInteger(v) && (v as number) >= 0 ? (v as number) : bad(what))",
+  "to": "(v as number | null)"
+ },
+ {
+  "name": "shape-landed-unchecked",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "|| !LANDED.has(d.landed.kind) ||",
+  "to": "||"
+ },
+ {
+  "name": "shape-source-kind-unchecked",
+  "file": "src/screens/imports/imports-data.ts",
+  "from": "&& SOURCE_KINDS.has(s.kind) &&",
+  "to": "&&"
+ },
+ {
+  "name": "dash-becomes-zero",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "const fig = (n: number | null) => (n === null ? \"",
+  "to": "const fig = (n: number | null) => (n === null ? \"0\" || \""
+ },
+ {
+  "name": "quality-bar-hidden",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "      {o.quality ? (\n        <p data-testid=\"imp-quality\">",
+  "to": "      {false ? (\n        <p data-testid=\"imp-quality\">"
+ },
+ {
+  "name": "gaps-not-drawn",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "{c.gaps.length > 0 && (",
+  "to": "{false && ("
+ },
+ {
+  "name": "batch-totals-not-read",
+  "file": "src/screens/imports/Imports.tsx",
+  "from": "if (batchId) { try { b = await readBatchOutcome(batchId); }",
+  "to": "if (false) { try { b = await readBatchOutcome(batchId); }"
+ }
+]

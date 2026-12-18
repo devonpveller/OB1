@@ -25,6 +25,16 @@ fake.seed("u-alice", { filename: "ALPHA-notes.pdf", status: "failed", error: "th
 fake.seed("u-alice", { mode: "import", url: LONG, status: "done", source_id: "aaaaaaaa-0000-4000-8000-000000000002", created: ago(9 * D) });
 fake.seed("u-bob", { url: "https://bravo.example/own", status: "held", doc_path: "documents/k-b/bravo.md", created: ago(H) });
 
+// rwr-import-joinup: what the held article turned into (a held add: passages and a gap of its document), and what bob's own import turned into (kept as text).
+// alice's long-address import has NO outcome row: the fake answers 500, so the screen must show its fixed sentence, never the server's words.
+const jobOf = (owner, part) => [...fake.jobs.values()].find((x) => x.owner === owner && String(x.url ?? x.filename).includes(part));
+fake.outcomes.set(jobOf("u-alice", "held-article").id, { job_id: jobOf("u-alice", "held-article").id, status: "held", batch: null, who_sees: null,
+  landed: { kind: "held", id: "aaaaaaaa-0000-4000-8000-000000000001", title: "Held article" }, reading: null, passages: 5, claims: null, topics: null, names: null, matched: null, duplicates: 1,
+  quality: null, connections: { gaps: [{ id: "dddddddd-0000-4000-8000-000000000001", text: "how the ALPHA pump seal is replaced", state: "open" }], sources: [{ kind: "own_private", id: "cccccccc-0000-4000-8000-000000000001", title: "ALPHA field notes" }] } });
+fake.outcomes.set(jobOf("u-bob", "bravo.example/own").id, { job_id: jobOf("u-bob", "bravo.example/own").id, status: "held", batch: null, who_sees: null,
+  landed: { kind: "held", id: "bbbbbbbb-0000-4000-8000-000000000001", title: "BRAVO held page" }, reading: null, passages: 2, claims: null, topics: null, names: null, matched: null, duplicates: 0,
+  quality: null, connections: { gaps: [], sources: [] } });
+
 fake.inlets.push({ owner: "u-alice", kind: "gmail", created: Date.now() - 5 * D }, { owner: "u-alice", kind: "vault", created: Date.now() - 4 * D }, { owner: "u-bob", kind: "gmail", created: Date.now() - D });
 const UI_KEYS = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
 let mode = "alice";

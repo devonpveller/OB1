@@ -12,8 +12,8 @@ import { ago } from "../home/home-data";
 import {
   addOne, cancelUpload, canRetry, canCancel, inletName, beingSent, forgetAborted, isAbortedHere, percentOf, POLL_IDLE_MS, POLL_MS, readUploads, reconcileAborted, rememberAborted, resumable, sameUpload, UPLOAD_LIMIT_BYTES,
   cancelJob, failureKind, fileProblem, FILE_TYPES, FILTERS, fromOf, hrefOfPath, isActive, JOBS_LIMIT, landedIn, linkProblem, passes, pasteLines, readInlets, readJobs, readLandings,
-  reasonOf, retriedAlready, retryJob, startFiles, startLinks, statusOf, stepsOf, titleOf, weekOf, whoSees, isPrivate, MAX_BATCH_FILES, MAX_BATCH_LINES, BATCH_FILE_LIMIT_BYTES,
-  type BatchMade, type Filter, type Inlet, type Job, type JobsRead, type Landing, type LandingOption, type UploadRow, type WhoSees,
+  reasonOf, retriedAlready, retryJob, readOutcome, readBatchOutcome, outcomeProblem, startFiles, startLinks, statusOf, stepsOf, titleOf, weekOf, whoSees, isPrivate, MAX_BATCH_FILES, MAX_BATCH_LINES, BATCH_FILE_LIMIT_BYTES,
+  type BatchMade, type Filter, type Outcome as OutcomeRead, type OutcomeTotals, type Inlet, type Job, type JobsRead, type Landing, type LandingOption, type UploadRow, type WhoSees,
 } from "./imports-data";
 import { needsPieces } from "../../lib/uploads";
 import { readAttention } from "../../lib/attention";
@@ -383,6 +383,7 @@ function Details({ job, jobs, onChanged }: { job: Job | null; jobs: Job[]; onCha
         <dd>{finished ? (docHref && docHref.path === job.docPath && docHref.href ? <Link to={docHref.href}>{landed.text}</Link> : landed.text) : <span>{landed.text} <span className="meta">(when it finishes)</span></span>}</dd>
         <dt>Who sees it</dt><dd>{w.long}</dd>
       </dl>
+      {finished && <OutcomeCard key={job.id} jobId={job.id} batchId={job.batchId} />}
       {job.status === "failed" && <FailedImport job={job} onRetry={showRetry ? () => act("retry") : undefined} />}
       {job.status === "cancelled" && job.error && <p className="meta" data-testid="imp-why">Cancelled. Nothing was kept.</p>}
       {retriedAlready(job) && (
@@ -400,6 +401,76 @@ function Details({ job, jobs, onChanged }: { job: Job | null; jobs: Job[]; onCha
         </div>
       )}
     </section>
+  );
+}
+
+// What the import turned into and what it connected to (rwr-import-joinup). Read for the ONE open job, from the person's own rows (the server counts
+// them at the moment of the read; nothing is kept here or in the browser). An answer is used only while this card is still the one for this job
+// (its epoch), still mounted, and - because the whole body is keyed by the person - still for the same person; otherwise it is dropped, never drawn.
+type OutcomeState = { s: "loading" } | { s: "failed"; msg: string } | { s: "ok"; o: OutcomeRead; b: OutcomeTotals | null; bMsg: string };
+const fig = (n: number | null) => (n === null ? "\u2013" : String(n));
+const KIND_LABEL: Record<string, string> = { shared: "Shared page", own_private: "Your private item", held: "Held in one of your ideas" };
+const LANDED_NOTE: Record<string, string> = {
+  own_private: "Kept as text for you only: it is not cut into passages, and no claims, topics or names are pulled out of it.",
+  held: "Held in your idea: it is cut into passages, and nothing else is pulled out of it until it is admitted.",
+  withdrawn: "The shared page was withdrawn, so no figures are shown for it.",
+  none: "Nothing has landed from this job, so there is nothing to count.",
+};
+export function OutcomeCard({ jobId, batchId }: { jobId: string; batchId: string }) {
+  const [st, setSt] = useState<OutcomeState>({ s: "loading" });
+  const live = useRef(true);
+  const epoch = useRef(0);
+  useEffect(() => {
+    live.current = true;
+    const mine = ++epoch.current;
+    const current = () => live.current && epoch.current === mine;
+    setSt({ s: "loading" });
+    void (async () => {
+      let o: OutcomeRead;
+      try { o = await readOutcome(jobId); } catch (e) { if (current()) setSt({ s: "failed", msg: outcomeProblem(e) }); return; }
+      if (!current()) return;
+      let b: OutcomeTotals | null = null, bMsg = "";
+      if (batchId) { try { b = await readBatchOutcome(batchId); } catch (e) { bMsg = outcomeProblem(e); } }
+      if (current()) setSt({ s: "ok", o, b, bMsg });
+    })();
+    return () => { live.current = false; };
+  }, [jobId, batchId]);
+  if (st.s === "loading") return <p className="meta" data-testid="imp-outcome-loading">Counting what it turned into…</p>;
+  if (st.s === "failed") return <p className="imp-why" role="status" data-testid="imp-outcome-failed">{st.msg}</p>;
+  const { o, b, bMsg } = st;
+  const note = LANDED_NOTE[o.landed.kind];
+  const c = o.connections;
+  const none = o.landed.kind === "shared" ? "No shared page shares enough topics or names with it yet." : "No other private item of yours shares enough with it.";
+  return (
+    <div className="imp-outcome" data-testid="imp-outcome">
+      <h3 className="imp-lab">What it turned into</h3>
+      <dl className="imp-figs" data-testid="imp-figs">
+        <dt>Passages</dt><dd data-testid="fig-passages">{fig(o.passages)}</dd>
+        <dt>Claims</dt><dd data-testid="fig-claims">{fig(o.claims)}</dd>
+        <dt>Topics</dt><dd data-testid="fig-topics">{fig(o.topics)}</dd>
+        <dt>Names</dt><dd data-testid="fig-names">{fig(o.names)}</dd>
+        <dt>Matched to what you had</dt><dd data-testid="fig-matched">{fig(o.matched)}</dd>
+        <dt>Other copies</dt><dd data-testid="fig-duplicates">{o.duplicates}</dd>
+      </dl>
+      {note && <p className="meta" data-testid="imp-outcome-note">{note}</p>}
+      {(o.reading === "pending" || o.reading === "processing") && <p className="meta" data-testid="imp-outcome-reading">Still reading it for topics and names; these figures can grow.</p>}
+      {o.quality ? (
+        <p data-testid="imp-quality"><strong>Quality bar:</strong> {o.quality.reason}{o.quality.score !== null && o.quality.floor !== null ? ` (score ${o.quality.score.toFixed(2)}, ${o.quality.floor.toFixed(2)} needed)` : ""}</p>
+      ) : o.whoSees === "only_me" ? <p className="meta" data-testid="imp-quality-none">No quality bar applied: it is kept for you only.</p> : null}
+      <h3 className="imp-lab">What it connected to</h3>
+      {c.gaps.length > 0 && (
+        <ul className="imp-conn" data-testid="imp-gaps">{c.gaps.map((g) => <li key={g.id}>Speaks to a gap in your document: {g.text}</li>)}</ul>
+      )}
+      {c.sources.length > 0 ? (
+        <ul className="imp-conn" data-testid="imp-conn-sources">{c.sources.map((s) => <li key={s.kind + s.id}><span className="meta">{KIND_LABEL[s.kind]}: </span>{s.title || "Untitled"}</li>)}</ul>
+      ) : c.gaps.length === 0 ? <p className="meta" data-testid="imp-conn-none">{o.landed.kind === "none" || o.landed.kind === "withdrawn" ? "Nothing to connect." : none}</p> : null}
+      {batchId && (b ? (
+        <p className="meta" data-testid="imp-batch-totals">
+          This batch: {b.lines} {b.lines === 1 ? "line" : "lines"}, {b.shared} shared, {b.keptPrivate} kept for you only, {b.skipped} skipped as already imported, {b.leftOut} left out.
+          {" "}Passages {fig(b.passages)}, claims {fig(b.claims)}, topics {fig(b.topics)}, names {fig(b.names)}, matched {fig(b.matched)}, duplicates {b.duplicates}.
+        </p>
+      ) : bMsg ? <p className="meta" data-testid="imp-batch-failed">{bMsg}</p> : null)}
+    </div>
   );
 }
 

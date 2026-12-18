@@ -153,6 +153,15 @@ Tests: `test/imports.test.tsx` (vitest against `e2e/imports-fake.mjs`, a fake of
 `test/imports-drift.test.ts` (the fake against the server's source), `e2e/imports.e2e.mjs` run by `e2e/run-imports-e2e.ps1`
 (lab subnet 10.250.113.0/24).
 
+
+**What it turned into (item `rwr-import-joinup`).** A finished job's Details panel reads `GET /workbench/intake/outcomes/jobs/{id}` (and its batch's
+`/outcomes/batches/{id}`) for the one open job: passages, claims, topics, names, matches and other copies (the server's row counts at the moment of the
+read; a dash where the pipeline writes no such row, never a zero), the quality bar sentence with its score and floor, and what it connected to (the gaps
+of the target document it speaks to; for an item kept as Only me only your own private items). A read is used only by the card that asked (a changed job
+or an unmounted card drops it; the whole body is keyed by the person). Only a 400, 404 or 409 body is shown; a 403 and any 5xx get fixed sentences
+(`outcomeProblem`); a 200 of the wrong shape is a failed read. Nothing is stored in the browser. Tests: `test/imports-joinup.test.tsx`; mutants:
+`e2e/joinup-mutants.json` with `scripts/run-joinup-mutants.py`.
+
 ## Flag for cleanup (item `rwr-flag-buttons`)
 
 `src/components/flag/` is THE flag button: `<FlagForCleanup item from subject what/>` (`item` = `{kind: source|claim|reference, id}`,
