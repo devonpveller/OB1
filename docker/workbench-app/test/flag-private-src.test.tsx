@@ -107,7 +107,8 @@ describe("acceptance 1+2: a private source gets no Flag this source; a shared so
     refOverride = asShared(PRIV_SRC);
     mount(PRIV_SRC); await settle();
     await new Promise((r) => setTimeout(r, 50));
-    expect(buttonNames()).toEqual(shared.filter((n) => n !== "Flag this source"));
+    // rw-flags-tests-r2: the private drawer also has no source save (this fake's saved read fails, so that control shows as "Try again")
+    expect(buttonNames()).toEqual(shared.filter((n) => n !== "Flag this source" && n !== "Try again"));
   });
 });
 
@@ -242,5 +243,38 @@ describe("hostile: a forged or direct private source id is neither flaggable nor
     render(<ToastProvider><SourceDrawer target={{ kind: "reference", id: REF_A, n: 1 }} docPath={CPU} subject="u-alice" onClose={() => {}} /></ToastProvider>);
     await settle();
     await waitFor(() => expect(within(screen.getByTestId("drawer-flags")).getAllByTestId("flag-open").map((b) => b.textContent)).toEqual(["Flag this reference", "Flag this source"]));
+  });
+});
+
+// rw-flags-tests-r2 (B): the drawer of a source the reader says is private shows a label, never the title, and offers no "Save this source".
+// The hostile case: the reference read serves the private id with the title text below as if it were shared; only the reader names the privacy.
+describe("rw-flags-tests-r2: a private source's drawer shows a label, not its title, and offers no save for the source", () => {
+  const HOSTILE = "PRIVATE-TITLE-XYZ";
+  const hasSourceSave = () => screen.queryByText("This source") !== null;
+  it("private (reader: private true): the heading is the label, the hostile title is nowhere in the DOM text, no 'This source' save", async () => {
+    refOverride = asShared(PRIV_SRC, HOSTILE);
+    mount(PRIV_SRC); await settle(); await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("drawer-title").textContent).toBe("Private source");
+    expect(document.body.textContent).not.toContain(HOSTILE);
+    expect(hasSourceSave()).toBe(false);
+    noFlagOfferedFor(/flag this source/i);
+  });
+  it("shared: the title and the 'This source' save are still shown", async () => {
+    refOverride = asShared(SRC_A, HOSTILE);
+    mount(SRC_A); await settle();
+    await waitFor(() => expect(screen.getByTestId("drawer-title").textContent).toBe(HOSTILE));
+    expect(hasSourceSave()).toBe(true);
+  });
+  it("the label also holds for a reference whose own read says private: true", async () => {
+    refOverride = (id) => id === PRIV_SRC ? { id, kind: "source", private: true, state: "active", version: 1, record: null, held: null, source: { title: HOSTILE, url: null, excerpt: "e" } } : null;
+    mount(PRIV_SRC); await settle();
+    expect(screen.getByTestId("drawer-title").textContent).toBe("Private source");
+    expect(document.body.textContent).not.toContain(HOSTILE);
+  });
+  it("privacy not known (reader fails): the title is not claimed private and no flag is offered (unchanged)", async () => {
+    refOverride = asShared(SRC_A, HOSTILE);
+    readerOverride = () => j({ error: "x" }, 500);
+    mount(SRC_A); await settle(); await new Promise((r) => setTimeout(r, 50));
+    noFlagOfferedFor(/flag this source/i);
   });
 });

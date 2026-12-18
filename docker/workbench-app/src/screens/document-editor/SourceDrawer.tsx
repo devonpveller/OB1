@@ -9,6 +9,7 @@ import { FlagForCleanup } from "../../components/flag/FlagForCleanup";
 import { stateEpoch, subscribeState } from "../../lib/state";
 import { SaveButtons } from "../../components/saved/SaveButtons";
 
+export const PRIVATE_LABEL = "Private source";
 export type DrawerTarget = { kind: "reference" | "source"; id: string; n: number };
 type View = { s: "loading" } | { s: "missing" } | { s: "failed" } | { s: "ready"; c: Cited; epoch: number; subject: string | null | undefined };
 
@@ -28,6 +29,8 @@ export function SourceDrawer({ target, onClose, docPath, subject }: { target: Dr
   useEffect(() => {
     let live = true;
     const asked = { epoch: stateEpoch(), subject };
+    // `same()` (effect time) and the render-time `stale` check below are deliberately redundant: same() stops a late answer from being
+    // stored, stale stops the one render between a person change and the effect that drops the stored view. Keep both.
     const same = () => live && stateEpoch() === asked.epoch && who.current === asked.subject;
     setView({ s: "loading" });
     readCited(target.id).then(
@@ -40,12 +43,14 @@ export function SourceDrawer({ target, onClose, docPath, subject }: { target: Dr
 
   // the render that follows a person change, before the effect has dropped the view: a view read for another person is not shown
   const stale = view.s === "ready" && (view.epoch !== epoch || view.subject !== subject);
+  // a source the reader says is private to the person shows a label, never the title (the server's title is not shown for it)
+  const privateSrc = view.s === "ready" && !stale && view.c.priv === true;
   const label = target.n > 0 ? `Source [${target.n}]` : "Source";
   return (
     <section className="drawer" aria-label={label} data-testid="source-drawer"
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className="drawer-head">
-        <h2 tabIndex={-1} ref={head} data-testid="drawer-title">{view.s === "ready" && !stale ? view.c.title : label}</h2>
+        <h2 tabIndex={-1} ref={head} data-testid="drawer-title">{view.s === "ready" && !stale ? (privateSrc ? PRIVATE_LABEL : view.c.title) : label}</h2>
         <button type="button" className="btn sm" data-testid="drawer-close" onClick={onClose}>Close</button>
       </div>
       {(view.s === "loading" || stale) && <p className="meta" role="status">Loading the source...</p>}
@@ -73,7 +78,8 @@ export function SourceDrawer({ target, onClose, docPath, subject }: { target: Dr
               {target.kind === "reference" && view.c.referenceId && (
                 <div><span className="meta">This reference</span><SaveButtons item={{ kind: "reference", id: view.c.referenceId }} subject={subject} what="this reference" /></div>
               )}
-              {view.c.sourceId && (
+              {/* a private source is not offered for saving here (the Library's rule): hidden, not disabled */}
+              {view.c.sourceId && !privateSrc && (
                 <div><span className="meta">This source</span><SaveButtons item={{ kind: "source", id: view.c.sourceId }} subject={subject} what="this source" /></div>
               )}
             </div>

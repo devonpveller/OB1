@@ -445,4 +445,69 @@ t("PR1: flag on a reference into a private source - the same 404 for owner, anot
   }
 });
 
+// rw-flags-tests-r2: the other two arms of the reference rule that PR1 leaves unpinned. SHARED_HELD_OR_ERASED_SOURCE (repo/flags.ts)
+// admits a reference whose source is HELD or ERASED (tombstoned). Dropping either clause would fail closed (404), so nothing else catches it:
+//  - TOMB: the source row is gone and a tombstone remains - the reference stays flaggable, for the owner, another person and an admin;
+//  - HELD: the held source's own person can flag its reference (201); another person and an admin get the made-up-id 404 (the foreign-held rule).
+const refSql = `INSERT INTO public.reference_records (id, source_id, scope, selectors, provenance, pinned_revision, chunk_idx, created_by)
+  VALUES ($1, $2, 'span', '{"quote": {"exact": "x", "prefix": "", "suffix": ""}, "position": {"start": 0, "end": 1}}', 'user', 1, 0, $3)`;
+t("PR2 TOMB: flag on a reference into an ERASED source (row gone, tombstone kept) still flags - 201 for owner, another person and admin", async () => {
+  const E = crypto.randomUUID();
+  const RE = crypto.randomUUID();
+  const MARK = rnd();
+  const c = await pool!.connect();
+  try {
+    await c.queryObject(`ALTER TABLE public.sources DISABLE TRIGGER trg_inlet_stamp_sources`);
+    await c.queryObject(`INSERT INTO public.sources SELECT (jsonb_populate_record(NULL::public.sources, to_jsonb(s) || jsonb_build_object(
+      'id', $1::uuid, 'url', 'https://erased.example/' || $2::text, 'content_hash', md5($2::text)))).* FROM public.sources s WHERE s.id = $3::uuid`, [E, MARK, SRC]);
+    await c.queryObject(`ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources`);
+  } finally { c.release(); }
+  try {
+    await sql(refSql, [RE, E, A]); // valid while the source still exists
+    await sql(`INSERT INTO public.source_tombstones (source_id, url, url_key, title, reason_type, eraser_kind)
+      VALUES ($1, 'https://erased.example/' || $2::text, public.contract_url_key('https://erased.example/' || $2::text), 't', 'debunked', 'automation')`, [E, MARK]);
+    await sql(`DELETE FROM public.sources WHERE id = $1`, [E]);
+    assertEquals((await sql(`SELECT 1 FROM public.sources WHERE id = $1`, [E])).length, 0, "the source row is gone");
+    assertEquals((await sql(`SELECT 1 FROM public.source_tombstones WHERE source_id = $1`, [E])).length, 1, "its tombstone remains");
+    for (const who of [A, B, "admin"]) {
+      const r = await mk(who, { item_kind: "reference", item_id: RE });
+      assertEquals(r.status, 201, `${who}: ${r.text}`);
+    }
+    assertEquals((await sql(`SELECT 1 FROM public.user_flags WHERE item_id = $1`, [RE])).length, 3, "one flag row per caller");
+  } finally {
+    await sql(`DELETE FROM public.user_flags WHERE item_id = $1`, [RE]);
+    await sql(`DELETE FROM public.reference_records WHERE id = $1`, [RE]);
+    await sql(`DELETE FROM public.source_tombstones WHERE source_id = $1`, [E]);
+    await sql(`DELETE FROM public.sources WHERE id = $1`, [E]);
+  }
+});
+
+t("PR2 HELD: flag on a reference into a HELD source - 201 for the held source's person, the made-up-id 404 for another person and admin", async () => {
+  const OWNER = `flag-ho-${rnd()}`;
+  const IDEA = crypto.randomUUID();
+  const H = crypto.randomUUID();
+  const RH = crypto.randomUUID();
+  await sql(`INSERT INTO public.ideas (id, title, summary, status, current_revision, owner_sub, actor_sub) VALUES ($1, 'flags idea', 's', 'engaged', 1, $2, $2)`, [IDEA, OWNER]);
+  await sql(`INSERT INTO public.held_sources (id, refinery_id, url, title, content, added_by) VALUES ($1, $2, 'https://held.example/' || $3::text, 'held', 'held body', $4)`, [H, IDEA, rnd(), OWNER]);
+  try {
+    await sql(refSql, [RH, H, OWNER]);
+    const ghost = crypto.randomUUID();
+    for (const who of [B, "admin"]) {
+      const r = await mk(who, { item_kind: "reference", item_id: RH });
+      const m = await mk(who, { item_kind: "reference", item_id: ghost });
+      assertEquals(r.status, 404, `${who}: ${r.text}`);
+      assertEquals([r.status, r.text], [m.status, m.text], `${who}: byte-identical to a made-up id`);
+    }
+    assertEquals((await sql(`SELECT 1 FROM public.user_flags WHERE item_id = $1`, [RH])).length, 0, "no flag row from the refused callers");
+    const own = await mk(OWNER, { item_kind: "reference", item_id: RH });
+    assertEquals(own.status, 201, own.text);
+    assertEquals((await sql(`SELECT 1 FROM public.user_flags WHERE item_id = $1`, [RH])).length, 1);
+  } finally {
+    await sql(`DELETE FROM public.user_flags WHERE item_id = $1`, [RH]);
+    await sql(`DELETE FROM public.reference_records WHERE id = $1`, [RH]);
+    await sql(`DELETE FROM public.held_sources WHERE id = $1`, [H]);
+    await sql(`DELETE FROM public.ideas WHERE id = $1`, [IDEA]);
+  }
+});
+
 Deno.test({ name: "close the pool", ignore, sanitizeOps: false, sanitizeResources: false, fn: async () => { await pool?.end(); } });
