@@ -41,7 +41,7 @@ describe("useList: ordered reads", () => {
     await act(async () => { pending[0].reject(new Error("late")); });
     expect(text()).toBe("new");
   });
-  it("a failed newer read keeps what is on screen, and an older answer after it does not replace it", async () => {
+  it("a failed newer read keeps what is on screen; a slow read in between that was issued AFTER what is applied is fresher and is shown (rwr-list-reload-r2)", async () => {
     const { pending, View } = harness();
     render(<View />);
     await act(async () => { pending[0].resolve(["first"]); });
@@ -49,8 +49,8 @@ describe("useList: ordered reads", () => {
     fireEvent.click(screen.getByTestId("reload"));
     await act(async () => { pending[2].reject(new Error("x")); });
     expect(text()).toBe("first");
-    await act(async () => { pending[1].resolve(["stale"]); });
-    expect(text()).toBe("first");
+    await act(async () => { pending[1].resolve(["fresher"]); }); // issued after "first" was applied
+    expect(text()).toBe("fresher");
   });
   it("nothing arrives after the screen is gone", async () => {
     const { pending, View } = harness();
@@ -74,6 +74,46 @@ describe("useList: ordered reads", () => {
     const r = render(<View />);
     r.unmount();
     await act(async () => { pending[0].resolve(["PREVIOUS-PERSONS-EPISODE"]); });
+    expect(peekCached("podcasts", "episodes")).toBeUndefined();
+  });
+  it("rwr-list-reload-r2: read A is slow, read B (a reload) FAILS, then A answers 200: the list shows A's data, not the failed card", async () => {
+    const { pending, View } = harness();
+    render(<View />);
+    fireEvent.click(screen.getByTestId("reload"));
+    await act(async () => { pending[1].reject(new Error("b failed")); });
+    await act(async () => { pending[0].resolve(["A-DATA"]); });
+    expect(text()).toBe("A-DATA");
+  });
+  it("rwr-list-reload-r2: a slow older SUCCESS after a newer success never replaces the newer data (mutant: accept-any-success)", async () => {
+    const { pending, View } = harness();
+    render(<View />);
+    fireEvent.click(screen.getByTestId("reload"));
+    await act(async () => { pending[1].resolve(["newer"]); });
+    await act(async () => { pending[0].resolve(["older"]); });
+    expect(text()).toBe("newer");
+  });
+  it("rwr-list-reload-r2: a newer failure after the list loaded keeps the list (mutant: failure-always-applies)", async () => {
+    const { pending, View } = harness();
+    render(<View />);
+    await act(async () => { pending[0].resolve(["loaded"]); });
+    fireEvent.click(screen.getByTestId("reload"));
+    await act(async () => { pending[1].reject(new Error("x")); });
+    expect(text()).toBe("loaded");
+  });
+  it("rwr-list-reload-r2: the only read fails -> failed; a failure with nothing applied and no newer read is the card", async () => {
+    const { pending, View } = harness();
+    render(<View />);
+    await act(async () => { pending[0].reject(new Error("x")); });
+    expect(text()).toBe("failed");
+  });
+  it("rwr-list-reload-r2: an unmount takes the sequence: an older answer that arrives after it is neither shown nor cached", async () => {
+    resetKept();
+    const { pending, View } = harness("episodes");
+    const r = render(<View />);
+    fireEvent.click(screen.getByTestId("reload"));
+    r.unmount();
+    await act(async () => { pending[0].resolve(["late-a"]); pending[1].resolve(["late-b"]); });
+    expect(screen.queryByTestId("s")).toBeNull();
     expect(peekCached("podcasts", "episodes")).toBeUndefined();
   });
   it("every list of the Podcasts screen is a useList (none reads around the ordering)", () => {

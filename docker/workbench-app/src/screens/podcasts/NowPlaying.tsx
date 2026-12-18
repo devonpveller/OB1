@@ -153,7 +153,7 @@ export function NowPlaying({ tab, rows, subject }: { tab: Tab; rows: StripRow[];
                     aria-label={`Chapter: ${c.title}`} title={c.title} aria-current={i === chapterIdx ? "true" : undefined} disabled={c.start === null} onClick={() => c.start !== null && playEpisode(p.id!, p.title, { at: c.start })} />
                 ))}
               </div>
- {pinMarks.map((m) => <span key={m.id} className="np-pin-marker" style={{ left: m.left }} title={`Pin at ${m.at}`} aria-hidden="true" data-testid="np-pin-marker" data-at={m.at} />)}
+              {pinMarks.map((m) => <span key={m.id} className="np-pin-marker" style={{ left: m.left }} title={`Pin at ${m.at}`} aria-hidden="true" data-testid="np-pin-marker" data-at={m.at} />)}
               {timed && <span className="np-head-mark" style={{ left: head + "%" }} aria-hidden="true" data-testid="np-playhead" />}
             </div>
             <span className="meta" data-testid="np-chapter-line">{chapter}{script.chapters.length > 1 ? ` · section ${chapterIdx + 1} of ${script.chapters.length}` : ""}</span>

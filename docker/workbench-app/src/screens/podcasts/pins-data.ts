@@ -24,7 +24,9 @@ export type NoteOutcome = { ok: true; pin: Pin } | { ok: false; kind: "gone" | "
 /** A moment as the route takes it: seconds in whole milliseconds, never negative or not a number. */
 export const momentOf = (seconds: number): number => (Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) / 1000 : 0);
 
-export async function createPin(episodeId: string, position: number, note = ""): Promise<PinOutcome> {
+/** `knownLength`: the length the route checks against, the episode's STORED seconds (not the decoded audio length; null when the page has not read it). A 400 is "past the end" only when the moment is past that
+ *  known length; any other 400 (a body the route refused for another reason) is the generic "Could not pin", never the past-end sentence. */
+export async function createPin(episodeId: string, position: number, note = "", knownLength: number | null = null): Promise<PinOutcome> {
   try {
     const body: { position: number; note?: string } = { position: momentOf(position) };
     if (note.trim()) body.note = note.trim().slice(0, NOTE_MAX);
@@ -34,7 +36,7 @@ export async function createPin(episodeId: string, position: number, note = ""):
     return { ok: true, pin };
   } catch (e) {
     if (e instanceof ApiError) {
-      if (e.status === 400) return { ok: false, kind: "past_end", status: 400 };
+      if (e.status === 400) return { ok: false, kind: knownLength !== null && Number.isFinite(knownLength) && momentOf(position) > knownLength ? "past_end" : "failed", status: 400 };
       if (e.status === 409) return { ok: false, kind: "full", status: 409 };
       if (e.status === 404) return { ok: false, kind: "gone", status: 404 };
       return { ok: false, kind: "failed", status: e.status };

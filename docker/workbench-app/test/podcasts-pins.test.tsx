@@ -501,6 +501,36 @@ describe("R4: a failed pin is the card with Retry (and says what happened and wh
     expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
     expect(myPins()).toHaveLength(0);
   });
+  it("rwr-list-reload-r2 fix 2: stored 60 s, decoded audio 60.4 s, pin at 60.3 -> the server's 400 is the past-end sentence with NO Retry (the length is the stored one, not the audio's)", async () => {
+    await mount();
+    await playRow("ALPHA private one"); // stored 60 s
+    media(60.4);
+    fire("durationchange");
+    tick(60.3); // inside the decoded audio, past the stored length
+    fireEvent.click(miniPin());
+    const card = await screen.findByTestId("pin-problem");
+    expect(within(card).getByTestId("fc-what").textContent).toContain("That moment is after the end of this episode.");
+    expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(myPins()).toHaveLength(0);
+  });
+  it("rwr-list-reload-r2: a 400 that is NOT past the end shows the generic 'Could not pin' sentence, with Retry, and never the past-end one", async () => {
+    await mount();
+    await playRow("ALPHA private one"); // 60 s
+    tick(20); // well inside the episode
+    const real = fake.handle;
+    setFetcher(async (u, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "POST" && /\/pins$/.test(u)) return new Response(JSON.stringify({ error: "BAD-BODY-SERVER-TEXT" }), { status: 400 });
+      const a = real(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, who);
+      return new Response(JSON.stringify(a.body ?? {}), { status: a.status, headers: a.headers });
+    });
+    fireEvent.click(miniPin());
+    const card = await screen.findByTestId("pin-problem");
+    expect(within(card).getByTestId("fc-what").textContent).toContain("Could not pin this moment.");
+    expect(card.textContent).not.toContain("after the end of this episode");
+    expect(card.textContent).not.toContain("BAD-BODY-SERVER-TEXT");
+    expect(within(card).queryByRole("button", { name: "Retry" })).not.toBeNull();
+  });
   it("as many pins as one person can keep (409): the app's sentence, no Retry", async () => {
     await mount();
     await playRow("ALPHA private one");
