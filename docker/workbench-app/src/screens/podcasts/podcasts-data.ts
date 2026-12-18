@@ -30,7 +30,7 @@ export type Progress = { stage: string | null; step: 1 | 2 | 3 | null; progress:
 export type RenderRequest = { id: string; teamId: string; title: string; state: RequestState; episodeId: string | null; createdAt: string; updatedAt: string; error: string | null; failure: Failure | null; prog: Progress };
 // rwr-pod-pins-api: one of the caller's own pins (GET /podcast-pins), with its episode's title and length read now
 export type Pin = { id: string; episodeId: string; episodeTitle: string; episodeSeconds: number | null; position: number; note: string; createdAt: string };
-export type Team = { id: string; name: string };
+export type Team = { id: string; name: string; who: string };
 
 const STATES: RequestState[] = ["queued", "rendering", "done", "failed"];
 const str = (x: unknown) => (typeof x === "string" ? x : "");
@@ -93,7 +93,9 @@ export async function readRequests(): Promise<RenderRequest[]> {
 }
 export async function readTeams(): Promise<Team[]> {
   const { data } = await api("GET", "/workbench/contract/teams");
-  return listOf(data, "teams").map((t: any) => ({ id: str(t?.id), name: str(t?.name) })).filter((t) => t.id);
+  // who = the speakers' names in speaking order (the team's own presenters), for the About dialog's Presenters cards
+  const who = (t: any) => (Array.isArray(t?.presenters) ? [...t.presenters].sort((a: any, b: any) => (a?.position ?? 0) - (b?.position ?? 0)).map((p: any) => str(p?.name)).filter(Boolean).join(", ") : "");
+  return listOf(data, "teams").map((t: any) => ({ id: str(t?.id), name: str(t?.name), who: who(t) })).filter((t) => t.id);
 }
 
 // ---- the pins (rwr-pod-pins-api): the caller's own, newest first; each carries its episode's title and length, so no second call is needed
@@ -245,6 +247,14 @@ export function fromSearch(search: string): { kind: Kind; id: string } | null {
   const m = v === null ? null : /^(run|idea|report):(.+)$/.exec(v);
   return m && UUID.test(m[2]) ? { kind: m[1] as Kind, id: m[2] } : null;
 }
+// ?about=<kind>:<id> opens the shared About dialog ("Discuss it as a podcast", components/about) on one of the caller's own things. Only an idea, a run or a
+// report (ids that are UUIDs): the address never carries a name, a path or a passage.
+export function aboutSearch(search: string): { kind: "idea" | "run" | "report"; id: string } | null {
+  const v = new URLSearchParams(search).get("about");
+  const m = v === null ? null : /^(run|idea|report):(.+)$/.exec(v);
+  return m && UUID.test(m[2]) ? { kind: m[1] as "idea" | "run" | "report", id: m[2] } : null;
+}
+export const aboutHref = (kind: "run" | "idea" | "report", id: string) => `/podcasts?about=${kind}:${enc(id)}`;
 export const makeHref = (kind: "run" | "idea" | "report", id: string) => `/podcasts?from=${kind}:${enc(id)}`;
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();

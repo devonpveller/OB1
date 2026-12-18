@@ -35,6 +35,7 @@ import { TopicsTab } from "./TopicsTab";
 import { HistoryTab } from "./HistoryTab";
 import { useChanges } from "./changes-data";
 import { SourceDrawer, type DrawerTarget } from "./SourceDrawer";
+import { PodAbout, sectionAt, sectionRepeats, snapToWords } from "../../components/about";
 
 type Load = { s: "loading" } | { s: "gone" } | { s: "failed" } | { s: "ready"; doc: Loaded };
 type Save = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
@@ -116,6 +117,8 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const [researchErr, setResearchErr] = useState("");
   const [lockErr, setLockErr] = useState("");
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
+  // the shared About dialog ("Discuss it as a podcast"): the highlight and the section heading are taken when it opens, so the dialog holds what was chosen then
+  const [about, setAbout] = useState<{ highlight: string | null; section: string | null; repeats: boolean } | null>(null);
   const selRef = useRef("");
   // rwr-doc-coverage: the Coverage tab's state lives here so its number shows on the tab while another tab is open
   const covCtx = { path, subject, selection, locate: (t: string, nth?: number, id?: string) => locatePassage(view.current, t, nth, id), startOfSelection: () => startOfSelection(view.current), remember: (id: string, pos: number) => rememberPlace(view.current, id, pos) };
@@ -226,6 +229,20 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
     const order = [...new Set(protectedSpans(body.current).map((x) => x.reference_id))];
     setDrawer({ kind: "reference", id: s.reference_id, n: order.indexOf(s.reference_id) + 1 });
   }, []);
+  // Discuss as a podcast: the server matches a highlight by whole words and a section by its first heading of that name, so the selection is widened to
+  // the words it touches (a mid-word start or a stop before punctuation would be refused) and a repeated heading name turns "This section" off
+  const openAbout = () => {
+    const st = view.current?.state;
+    const text = st ? st.doc.toString() : body.current;
+    const sel = st?.selection.main;
+    const at = sel?.head ?? 0;
+    const section = sectionAt(text, at);
+    setAbout({
+      highlight: sel && !sel.empty ? snapToWords(text, sel.from, sel.to) : (selRef.current.trim() || null),
+      section,
+      repeats: section !== null && sectionRepeats(text, section),
+    });
+  };
   const research = useCallback(() => {
     const text = selRef.current.trim();
     if (!text) return;
@@ -448,6 +465,8 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
             <button type="button" className="btn sm" data-testid="research-this" disabled={!selection.trim()} aria-keyshortcuts="Control+Alt+R"
               onClick={research}>Research this</button>
             <span className="meta">{selection.trim() ? `${selection.trim().length} characters selected` : "Select some text to research it."}</span>
+            <button type="button" className="btn sm" data-testid="podcast-this" aria-haspopup="dialog"
+              onClick={openAbout}>Discuss as a podcast</button>
             {researchErr && <span className="docs-err" role="alert" data-testid="research-err">{researchErr}</span>}
           </div>
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
@@ -455,6 +474,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
         </div>
         <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} /> }} badges={{ coverage: cov.open, history: changes.count }} />
       </div>
+      {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} onClose={() => setAbout(null)} />}
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>
   );

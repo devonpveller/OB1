@@ -22,6 +22,9 @@
 //                              from per-turn seconds plus one 0.35 s pause; each segment's drawn_from names ONLY what the CALLER may read (a thing of the caller's own, or a shared
 //                              one), then ONE generic line when any was left out; the owner reads as the owner, a viewer as the viewer; private, no-store
 //   (rwr-pod-failed) a FAILED request also carries `failure` {class, fixable, fix, step, next}: logic/pod_failure.ts failureView(), copied below; null otherwise
+//   (rwr-pod-about) POST /podcasts/inputs-preview and `options` on POST /podcasts/requests: logic/pod_about.ts parseOptions() / compose() and
+//                              repo/podcasts.ts inputsPreview(), copied below. The preview and the request come out of ONE function (composeFor), as on the
+//                              server; a chosen id that is not one of the caller's own candidates for THIS thing is the one 404 "no such input"
 // The shell's own reads (whoami, auth/me, the menu counts) answer here too, for the e2e lab. Test hooks (never on the real server): hook().
 
 export const NO_SUCH_EPISODE = "no such episode";
@@ -31,6 +34,31 @@ export const NO_INPUT = "no such input";
 export const KINDS = ["run", "report", "document", "idea", "topic", "discussion"];
 export const AVAILABLE = ["run", "report", "document", "idea", "topic"];
 export const AUDIO_CACHE_CONTROL = "private, no-store";
+export const CLAIMS_LISTED_MAX = 199;
+export const SOURCES_LISTED_MAX = 50;
+export const CHOSEN_MAX = 249;
+export const FOCUS_MAX = 300;
+export const PASSAGE_MAX = 4000;
+export const LENGTH_MIN = 3;
+export const LENGTH_MAX = 60;
+export const LENGTH_PRESETS = [5, 10, 15, 25];
+export const TEXT_MAX = 60000;
+// logic/pod_about.ts: the scopes each kind offers (the first is the default) and the fixed sentences of a refusal
+export const SCOPES = { idea: ["all", "this", "chosen"], report: ["all", "this", "chosen"], run: ["all", "this", "chosen"], document: ["whole", "highlight", "section"], topic: ["whole"] };
+export const SENTENCES = {
+  shape: "options is an object with scope, passage, chosen, focus and length_minutes",
+  scope: "that scope is not available for this kind of thing",
+  chosen: "chosen is a list of {type, id}: claims or sources, at most 249, each once",
+  chosenScope: "chosen items go with the scope chosen, and only with it",
+  passage: "passage is the highlighted words or the section's heading: one non-empty text within the limit",
+  passageScope: "passage goes with the highlight and section scopes, and only with them",
+  focus: "focus is one line of plain text within the limit",
+  length: "length_minutes is a whole number of minutes within the limit",
+  notFoundPassage: "the highlighted words are not in the document",
+  notFoundSection: "that section is not in the document",
+};
+const CONTROL = /[\x00-\x1F\x7F-\x9F\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u;
+class Bad extends Error {}
 export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 // logic/pod_failure.ts, as the server has it: the class is read from the stored error by WHOLE-LINE shapes; the text itself is never in the view
@@ -109,6 +137,60 @@ export function parseRange(header, size) {
   return { kind: "partial", start, end: Math.min(end, size - 1) };
 }
 
+const wsKey = (x) => x.replace(/\s+/g, " ").trim();
+// the server's own passage and section rules (logic/pod_about.ts findPassage, headingOf, findSection), copied as they are: the drift test runs both over the same documents
+export function findPassage(doc, passage) {
+  const want = passage.trim().split(/\s+/).filter(Boolean);
+  if (!want.length) return null;
+  const words = [];
+  const rx = /\S+/g;
+  for (let m = rx.exec(doc); m; m = rx.exec(doc)) words.push({ w: m[0], from: m.index, to: m.index + m[0].length });
+  if (words.length < want.length) return null;
+  const fail = new Array(want.length).fill(0);
+  for (let i = 1, k = 0; i < want.length; i++) {
+    while (k > 0 && want[i] !== want[k]) k = fail[k - 1];
+    if (want[i] === want[k]) k++;
+    fail[i] = k;
+  }
+  for (let i = 0, k = 0; i < words.length; i++) {
+    while (k > 0 && words[i].w !== want[k]) k = fail[k - 1];
+    if (words[i].w === want[k]) k++;
+    if (k === want.length) return doc.slice(words[i - want.length + 1].from, words[i].to);
+  }
+  return null;
+}
+
+function headingOf(line) {
+  let level = 0;
+  while (level < line.length && line.charCodeAt(level) === 35) level++; // '#'
+  if (level < 1 || level > 6 || level >= line.length || !/\s/.test(line[level])) return null;
+  let end = line.length;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  let e2 = end;
+  while (e2 > level && line.charCodeAt(e2 - 1) === 35) e2--; // a closing run of hashes
+  if (e2 < end && e2 > level && /\s/.test(line[e2 - 1])) end = e2; // only when it stands apart from the text (as the old rule: "title ##")
+  else if (e2 < end && e2 === level) end = e2;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  return { level, title: line.slice(level, end) };
+}
+
+export function findSection(doc, name) {
+  const lines = doc.split(/\r?\n/);
+  const want = wsKey(name).replace(/^#+\s*/, "").toLowerCase();
+  for (let i = 0; i < lines.length; i++) {
+    const m = headingOf(lines[i]);
+    if (!m || m.title.trim() === "" && want !== "" || wsKey(m.title).toLowerCase() !== want) continue;
+    let end = lines.length;
+    for (let j = i + 1; j < lines.length; j++) {
+      const h = headingOf(lines[j]);
+      if (h && h.title.trim() !== "" && h.level <= m.level) { end = j; break; }
+    }
+    const body = lines.slice(i, end).join("\n").trim();
+    return body || null;
+  }
+  return null;
+}
+
 export function createFake({ now = () => Date.now() } = {}) {
   let tick = 0;
   const iso = () => new Date(now() + ++tick * 1000).toISOString();
@@ -119,9 +201,9 @@ export function createFake({ now = () => Date.now() } = {}) {
   };
   let seq = 0;
   const uid = (p) => `${p}000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
-  const t = { scripts: new Map(), things: new Map(), pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map() };
+  const t = { scripts: new Map(), things: new Map(), pins: new Map(), settings: new Map(), teams: new Map(), episodes: new Map(), requests: new Map(), runs: new Map(), ideas: new Map(), documents: new Map(), pages: new Map(), reports: new Map(), claims: [], sources: [] };
   const log = [];
-  const state = { mode: "alice", failPins: false, failList: false, failRequests: false, retryFail: false, failScript: false, failAudio: false, failPinWrite: false, audioBytes: 4096, handedOff: [] };
+  const state = { mode: "alice", failPins: false, failPreview: 0, failMake: 0, failList: false, failRequests: false, retryFail: false, failScript: false, failAudio: false, failPinWrite: false, audioBytes: 4096, handedOff: [] };
   const mine = (m, sub, key = "owner_sub") => [...m.values()].filter((r) => r[key] === sub);
 
   const seed = {
@@ -137,7 +219,11 @@ export function createFake({ now = () => Date.now() } = {}) {
     },
     run: (sub, x = {}) => { const r = { id: uid("a2"), owner_sub: sub, question: "A question", status: "done", group: "done", created_at: iso(), archived: false, ...x }; t.runs.set(r.id, r); return r.id; },
     idea: (sub, x = {}) => { const r = { id: uid("b1"), owner_sub: sub, title: "An idea", status: "researched", summary: "", ...x }; t.ideas.set(r.id, r); return r.id; },
-    document: (sub, x = {}) => { const r = { id: uid("d1"), owner_sub: sub, path: "documents/k-1/Note.md", title: "A note", ...x }; t.documents.set(r.id, r); return r.id; },
+    document: (sub, x = {}) => { const r = { id: uid("d1"), owner_sub: sub, path: "documents/k-1/Note.md", title: "A note", body: "", ...x }; t.documents.set(r.id, r); return r.id; },
+    // a claim the owner could tick for one thing (idea, run or report id): owner-checked on read, like repo/episode_inputs.ts
+    claim: (thing, sub, x = {}) => { const r = { id: uid("c2"), thing, owner_sub: sub, text: "A claim", marker: "private", ...x }; t.claims.push(r); return r.id; },
+    // a source of one thing: an ACTIVE row of the shared library that belongs to it (repo/episode_sources.ts); `hidden` is a suppressed, cut-loose or erased one
+    source: (thing, x = {}) => { const r = { id: uid("5c"), thing, title: "A source", marker: "cloud", hidden: false, ...x }; t.sources.push(r); return r.id; },
     page: (slug, title) => { t.pages.set(slug, { slug, title }); return slug; },
     // a pin: owner = the pinner (never the episode's owner); position in seconds
     pin: (sub, x = {}) => { const r = { id: uid("7a"), owner_sub: sub, episode_id: "", position: 1.5, note: "", created_at: iso(), updated_at: iso(), ...x }; t.pins.set(r.id, r); return r.id; },
@@ -257,7 +343,137 @@ export function createFake({ now = () => Date.now() } = {}) {
     return null;
   }
 
+
+  // ---- rwr-pod-about-api: logic/pod_about.ts parseOptions() + compose(), repo/podcasts.ts inputsPreview() / createRequest(), as the server has them
+  function parseOptions(raw, kind) {
+    if (raw === undefined || raw === null) return {};
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Bad(SENTENCES.shape);
+    const known = new Set(["scope", "passage", "chosen", "focus", "length_minutes"]);
+    if (Object.keys(raw).some((k) => !known.has(k))) throw new Bad(SENTENCES.shape);
+    const out = {};
+    if (raw.scope !== undefined) {
+      if (typeof raw.scope !== "string" || !(SCOPES[kind] ?? []).includes(raw.scope)) throw new Bad(SENTENCES.scope);
+      out.scope = raw.scope;
+    }
+    const scope = out.scope ?? (SCOPES[kind]?.[0] ?? "whole");
+    if (raw.chosen !== undefined) {
+      if (!Array.isArray(raw.chosen) || raw.chosen.length > CHOSEN_MAX) throw new Bad(SENTENCES.chosen);
+      const seen = new Set();
+      const list = [];
+      for (const c of raw.chosen) {
+        if (!c || typeof c !== "object" || typeof c.type !== "string" || typeof c.id !== "string" || !["claim", "source"].includes(c.type) || !c.id || c.id.length > 600 || CONTROL.test(c.id) || Object.keys(c).some((k) => k !== "type" && k !== "id")) throw new Bad(SENTENCES.chosen);
+        const k = `${c.type}:${c.id}`;
+        if (seen.has(k)) throw new Bad(SENTENCES.chosen);
+        seen.add(k);
+        list.push({ type: c.type, id: c.id });
+      }
+      if (list.length && scope !== "chosen") throw new Bad(SENTENCES.chosenScope);
+      out.chosen = list;
+    }
+    if (raw.passage !== undefined) {
+      if (typeof raw.passage !== "string" || !raw.passage.trim() || raw.passage.length > PASSAGE_MAX) throw new Bad(SENTENCES.passage);
+      if (scope !== "highlight" && scope !== "section") throw new Bad(SENTENCES.passageScope);
+      out.passage = raw.passage;
+    } else if (scope === "highlight" || scope === "section") {
+      throw new Bad(SENTENCES.passage);
+    }
+    if (raw.focus !== undefined) {
+      if (typeof raw.focus !== "string" || raw.focus.length > FOCUS_MAX || CONTROL.test(raw.focus)) throw new Bad(SENTENCES.focus);
+      const f = raw.focus.trim();
+      if (f) out.focus = f;
+    }
+    if (raw.length_minutes !== undefined) {
+      const n = raw.length_minutes;
+      if (typeof n !== "number" || !Number.isInteger(n) || n < LENGTH_MIN || n > LENGTH_MAX) throw new Bad(SENTENCES.length);
+      out.length_minutes = n;
+    }
+    if (out.scope === undefined && (out.chosen || out.passage)) out.scope = scope;
+    return out;
+  }
+  // the owner-checked parts of a thing (repo/episode_inputs.ts resolveParts): its head, its claims (the caller's own, at most CLAIMS_LISTED_MAX) and its active sources (at most SOURCES_LISTED_MAX)
+  function partsOf(sub, from) {
+    if (!resolves(sub, from)) return null;
+    const head = (type, id, label) => ({ type, id, label, marker: "private" });
+    if (from.kind === "document") {
+      const d = [...t.documents.values()].find((x) => x.owner_sub === sub && x.path === from.id);
+      return { head: [head("document", from.id, d.title)], candidates: [], claimsTotal: 0, sources: [], sourcesTotal: 0, document: d.body.slice(0, TEXT_MAX), claimsInText: false };
+    }
+    if (from.kind === "topic") return { head: [head("topic", from.id, t.pages.get(from.id).title)], candidates: [], claimsTotal: 0, sources: [], sourcesTotal: 0, claimsInText: false };
+    const row = from.kind === "run" ? t.runs.get(from.id) : from.kind === "idea" ? t.ideas.get(from.id) : t.reports.get(from.id);
+    const title = from.kind === "run" ? row.question : from.kind === "idea" ? row.title : row.title ?? "A report";
+    const claims = [...t.claims].filter((c) => c.thing === from.id && c.owner_sub === sub).sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : a.id < b.id ? -1 : 1));
+    const srcs = t.sources.filter((x) => x.thing === from.id && !x.hidden).sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : a.id < b.id ? -1 : 1));
+    return {
+      head: [head(from.kind, from.id, title)],
+      candidates: claims.slice(0, CLAIMS_LISTED_MAX).map((c) => ({ item: { type: "claim", id: c.id, label: c.text.slice(0, 120), marker: c.marker }, block: c.text })), claimsTotal: claims.length,
+      sources: srcs.slice(0, SOURCES_LISTED_MAX).map((x) => ({ item: { type: "source", id: x.id, label: x.title.slice(0, 120), marker: x.marker }, block: x.title })), sourcesTotal: srcs.length,
+      claimsInText: from.kind !== "report",
+    };
+  }
+  // compose(): ONE function for the preview and the request. A chosen id that is not a candidate of THIS owner's thing is `unknown`.
+  function compose(p, kind, o) {
+    const scope = o.scope ?? (SCOPES[kind]?.[0] ?? "whole");
+    const all = [...p.candidates, ...p.sources];
+    let picked;
+    const unknown = [];
+    const keyOf = (c) => `${c.item.type}:${c.item.id}`;
+    if (scope === "chosen") {
+      const have = new Map(all.map((c) => [keyOf(c), c]));
+      const got = new Map();
+      for (const c of o.chosen ?? []) { const hit = have.get(`${c.type}:${c.id}`); if (hit) got.set(keyOf(hit), hit); else unknown.push(`${c.type}:${c.id}`); }
+      picked = all.filter((c) => got.has(keyOf(c)));
+    } else if (scope === "this") picked = [];
+    else picked = p.candidates;
+    if (unknown.length) return { m: null, unknown };
+    let pre = [];
+    if (p.document !== undefined) {
+      if (scope === "highlight") {
+        const found = findPassage(p.document, o.passage ?? "");
+        if (found === null) throw new Bad(SENTENCES.notFoundPassage);
+        pre = [found];
+      } else if (scope === "section") {
+        const found = findSection(p.document, o.passage ?? "");
+        if (found === null) throw new Bad(SENTENCES.notFoundSection);
+        pre = [found];
+      } else pre = [p.document];
+    }
+    const kept = picked;
+    const text = [...pre, ...kept.map((c) => c.block)].join("\n\n");
+    return { m: { text, items: [...p.head, ...kept.map((c) => c.item)], included: new Set(kept.map(keyOf)), cut: false, leftOut: 0 }, unknown: [] };
+  }
+  function previewOf(sub, b) {
+    if (!b || typeof b !== "object" || !b.from || typeof b.from.kind !== "string" || typeof b.from.id !== "string" || !b.from.id.trim() || b.from.id.length > 512) return err(400, "from is {kind, id}");
+    const from = b.from;
+    if (!KINDS.includes(from.kind)) return err(400, `from.kind is one of ${KINDS.join(", ")}`);
+    if (!AVAILABLE.includes(from.kind)) return err(409, "episodes from this kind are not available yet");
+    let opts;
+    try { opts = parseOptions(b.options, from.kind); } catch (e) { if (e instanceof Bad) return err(400, e.message); throw e; }
+    const parts = partsOf(sub, from);
+    if (!parts) return err(404, NO_INPUT);
+    let c;
+    try { c = compose(parts, from.kind, opts); } catch (e) { if (e instanceof Bad) return err(400, e.message); throw e; }
+    if (c.unknown.length || !c.m) return err(404, NO_INPUT);
+    const all = [...parts.head, ...parts.candidates.map((x) => x.item), ...parts.sources.map((x) => x.item)];
+    const key = (i) => `${i.type}:${i.id}`;
+    const items = all.map((i, n) => ({ ...i, included: n < parts.head.length || c.m.included.has(key(i)) }));
+    const tally = (xs) => xs.reduce((o, x) => ((o[x.type] = (o[x.type] ?? 0) + 1), o), {});
+    const candidates = tally(all);
+    if (parts.claimsTotal > parts.candidates.length) candidates.claim = parts.claimsTotal;
+    if (parts.sourcesTotal > parts.sources.length) candidates.source = parts.sourcesTotal;
+    return {
+      status: 200,
+      headers: { "cache-control": "private, no-store" },
+      body: {
+        kind: from.kind, id: from.id, scope: opts.scope ?? (SCOPES[from.kind]?.[0] ?? "whole"), scopes: [...(SCOPES[from.kind] ?? [])], items,
+        counts: tally(items.filter((i) => i.included)), candidates, cut: parts.claimsTotal > parts.candidates.length || parts.sourcesTotal > parts.sources.length, limit: CLAIMS_LISTED_MAX,
+        text_chars: Array.from(c.m.text).length, text_clipped: c.m.cut, left_out: c.m.leftOut, sources_limit: SOURCES_LISTED_MAX,
+        limits: { focus_chars: FOCUS_MAX, passage_chars: PASSAGE_MAX, chosen_max: CHOSEN_MAX, length_min: LENGTH_MIN, length_max: LENGTH_MAX, length_presets: [...LENGTH_PRESETS] },
+      },
+    };
+  }
+
   function createRequest(sub, b) {
+    if (state.failMake) return err(state.failMake, "internal");
     if (!b || typeof b !== "object" || typeof b.team_id !== "string" || !b.team_id || typeof b.title !== "string" || !b.title || b.title.length > 200) return err(400, "invalid request");
     if ((b.transcript === undefined) === (b.from === undefined)) return err(400, "send either a transcript or from, not both and not neither");
     if (t.teams.get(b.team_id)?.owner_sub !== sub) return err(404, NO_SUCH_TEAM);
@@ -268,7 +484,17 @@ export function createFake({ now = () => Date.now() } = {}) {
       if (!AVAILABLE.includes(f.kind)) return err(409, "episodes from this kind are not available yet");
       if (!resolves(sub, f)) return err(404, NO_INPUT);
     }
-    const id = seed.request(sub, { team_id: b.team_id, title: b.title, from: b.from ?? null });
+    let input = null;
+    if (b.options !== undefined && b.from !== undefined) {
+      let opts, c;
+      try {
+        opts = parseOptions(b.options, b.from.kind);
+        c = compose(partsOf(sub, b.from), b.from.kind, opts);
+      } catch (e) { if (e instanceof Bad) return err(400, e.message); throw e; }
+      if (c.unknown.length || !c.m) return err(404, NO_INPUT);
+      input = { scope: opts.scope ?? null, focus: opts.focus ?? null, length_minutes: opts.length_minutes ?? null, items: c.m.items.map((i) => ({ type: i.type, id: i.id })), text: c.m.text };
+    }
+    const id = seed.request(sub, { team_id: b.team_id, title: b.title, from: b.from ?? null, options: b.options ?? null, input });
     state.handedOff.push(id);
     return { status: 202, body: requestView(t.requests.get(id)) };
   }
@@ -310,6 +536,10 @@ export function createFake({ now = () => Date.now() } = {}) {
       return { status: 200, body: { key: TAB_KEY, value: body.value, version: have + 1, tag: "only_you" } };
     }
     { const pa = pinsApi(method, path, body, sub); if (pa) return pa; }
+    if (method === "POST" && path === "/workbench/contract/podcasts/inputs-preview") {
+      if (state.failPreview) return err(state.failPreview, "internal");
+      return previewOf(sub, body);
+    }
     if (method === "GET" && path === "/workbench/contract/podcast-pins") {
       if (state.failPins) return err(500, "internal");
       const off = Math.max(0, parseInt(q.get("offset") ?? "0", 10) || 0);
@@ -317,7 +547,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       return { status: 200, body: { pins: mineAll.slice(off, off + Math.min(Math.max(parseInt(q.get("limit") ?? "200", 10) || 200, 1), 500)).map(pinView), total: mineAll.length } };
     }
     if (method === "GET" && path === "/workbench/contract/teams") {
-      return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: [], formats: [] })) } };
+      return { status: 200, body: { teams: mine(t.teams, sub).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ id: x.id, name: x.name, description: "", origin: "operator", presenters: (x.presenters ?? []).map((n, i) => ({ position: i, presenter_id: "p" + i, name: n })), formats: [] })) } };
     }
     // the pickers' own reads: each scoped to the caller, as the real routes are
     if (method === "GET" && path === "/workbench/contract/research/runs") {
@@ -392,6 +622,8 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (name === "fail-pin-write") { state.failPinWrite = !!arg.on; return { failPinWrite: state.failPinWrite }; }
     if (name === "fail-audio") { state.failAudio = !!arg.on; return { failAudio: state.failAudio }; }
     if (name === "fail-script") { state.failScript = !!arg.on; return { failScript: state.failScript }; }
+    if (name === "fail-preview") { state.failPreview = arg.status ?? 0; return { failPreview: state.failPreview }; }
+    if (name === "fail-make") { state.failMake = arg.status ?? 0; return { failMake: state.failMake }; }
     if (name === "fail-pins") { state.failPins = !!arg.on; return { failPins: state.failPins }; }
     if (name === "unshare-all") { for (const e of t.episodes.values()) e.shared = false; return { ok: true }; }
     if (name === "stage") { const r = t.requests.get(arg.id); Object.assign(r, arg.set ?? {}); return { ok: true }; }

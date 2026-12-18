@@ -31,6 +31,7 @@ import {
 import { Failure } from "./Failure";
 import { statusDetails, type Details } from "./details";
 import { PrivateJobs } from "./PrivateJobs";
+import { PodAbout } from "../../components/about";
 import "./research.css";
 
 export const RECONNECT_MS = 1500;
@@ -52,7 +53,7 @@ export function Research({ subject, whoAnswered }: Pick<ScreenProps, "subject" |
     );
   }
   syncKeptSubject(known);
-  return <ResearchFor key={known} />;
+  return <ResearchFor key={known} subject={known} />;
 }
 
 type Filter = Group | "archived" | null;
@@ -78,7 +79,7 @@ function useRuns(): [ListState, () => void] {
   return [list, () => { setList((s) => (s.state === "ok" ? s : { state: "loading" })); reload(); }];
 }
 
-function ResearchFor() {
+function ResearchFor({ subject }: { subject: string }) {
   const [list, reload] = useRuns();
   const [filter, setFilter] = useState<Filter>(null);
   const kept = useKeptQuery("runs"); // Find a run: its last query and recent ones are kept for me on the server (rwr-r3-memory)
@@ -141,7 +142,7 @@ function ResearchFor() {
             <p className="meta rs-foot">Archived runs keep their sources and claims in the library.</p>
           </aside>
           {selected
-            ? <RunView key={selected} id={selected} view={view} onView={setView} changed={reload} />
+            ? <RunView key={selected} id={selected} subject={subject} view={view} onView={setView} changed={reload} />
             : <div className="rs-card rs-span" id="rs-p" role="tabpanel" aria-labelledby={"rs-t-" + view} data-testid="run-detail-area"><p className="meta" data-testid="pick-run">Pick a run to see its tree.</p></div>}
         </div>
       )}
@@ -208,7 +209,7 @@ function RunRowButton({ r, on, open }: { r: RunRow; on: boolean; open: (id: stri
 type RunState = { state: "loading" } | { state: "gone" } | { state: "failed"; details: Details } | { state: "ok"; d: RunDetail };
 type Note = { what: string; next: string; details: Details; retry: () => void };
 
-function RunView({ id, view, onView, changed }: { id: string; view: View; onView: (v: View) => void; changed: () => void }) {
+function RunView({ id, subject, view, onView, changed }: { id: string; subject: string; view: View; onView: (v: View) => void; changed: () => void }) {
   const toast = useToast();
   const [state, setState] = useState<RunState>({ state: "loading" });
   const [sel, setSel] = useState<string | null>(null);
@@ -216,6 +217,7 @@ function RunView({ id, view, onView, changed }: { id: string; view: View; onView
   const [draft, setDraft] = useState("");
   const [confirmFor, setConfirmFor] = useState<string | null>(null); // the run the Stop question was opened on (never another run's)
   const [busy, setBusy] = useState(false);
+  const [about, setAbout] = useState(false); // the shared About dialog ("Discuss it as a podcast") for this run
   const [note, setNote] = useState<Note | null>(null);
   const alive = useRef(true);
   const token = useRef(0);
@@ -320,6 +322,7 @@ function RunView({ id, view, onView, changed }: { id: string; view: View; onView
 
   return (
     <>
+      {about && <PodAbout kind="run" id={id} label={d.run.question} subject={subject} onClose={() => setAbout(false)} />}
       <section className="rs-card rs-run" data-testid="run" data-run={id}>
         <div className="rs-run-head">
           <span className="rs-tag">research run</span>
@@ -396,6 +399,7 @@ function RunView({ id, view, onView, changed }: { id: string; view: View; onView
           <div className="rs-actions" role="group" aria-label="This run">
             {steerable && <button type="button" onClick={() => { setForm(!form); setNote(null); }} aria-expanded={form} data-testid="act-steer">Steer</button>}
             {report}
+            {d.run.group === "done" && !d.run.archived && <button type="button" onClick={() => setAbout(true)} aria-haspopup="dialog" data-testid="act-podcast">Discuss it as a podcast</button>}
             {d.can_act && d.running && <button type="button" onClick={() => setConfirmFor(id)} disabled={confirming} data-testid="act-stop">Stop run…</button>}
             {d.run.archived
               ? <button type="button" className="rs-quiet" onClick={doUnarchive} disabled={busy || confirming} data-testid="act-unarchive">Unarchive</button>
