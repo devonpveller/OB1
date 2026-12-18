@@ -178,13 +178,13 @@ describe("the tree and the node details (acceptance 1, live)", () => {
     fireEvent.click(screen.getAllByTestId("run-row").find((r) => /compare/.test(r.textContent!))!);
     await screen.findByTestId("run");
     expect(window.location.search).toBe("?run=" + RUN);
-    const nodes = screen.getAllByTestId("tree-node");
-    expect(nodes.map((n) => n.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Question.*ALPHA how do the sensors compare/), expect.stringMatching(/Follow-up.*focus on noise/), expect.stringMatching(/Gap pass.*calibration/)]));
+    // the run card is not its tree: wait for the nodes themselves (a pure read; the click comes once, below)
+    await waitFor(() => expect(screen.getAllByTestId("tree-node").map((n) => n.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Question.*ALPHA how do the sensors compare/), expect.stringMatching(/Follow-up.*focus on noise/), expect.stringMatching(/Gap pass.*calibration/)])));
     await waitFor(() => expect(screen.getByTestId("sources").textContent).toMatch(/Page A/));
     await waitFor(() => expect(screen.getByTestId("claims").textContent).toMatch(/A shared claim about sensors/));
     await waitFor(() => expect(screen.getByTestId("claim-count").textContent).toBe("1"));
     expect(document.body.textContent).not.toMatch(new RegExp(PRIV + "|k-private"));
-    fireEvent.click(nodes.find((n) => /focus on noise/.test(n.textContent!))!);
+    fireEvent.click(screen.getAllByTestId("tree-node").find((n) => /focus on noise/.test(n.textContent!))!);
     await waitFor(() => expect(screen.getByTestId("sources").textContent).toMatch(/example\.org\/b/));
     await waitFor(() => expect(screen.getByTestId("no-claims")).toBeTruthy());
   });
@@ -488,10 +488,12 @@ describe("fidelity: three columns, the node panel beside the tree", () => {
     await openAt("/research?run=" + RUN);
     await screen.findByTestId("run");
     const panel = () => screen.getByTestId("node-details");
-    expect(panel().textContent).toMatch(/Page A/);
-    fireEvent.click(screen.getAllByTestId("tree-node").find((n) => /focus on noise/.test(n.textContent!))!);
-    expect(within(panel()).getByTestId("panel-question").textContent).toMatch(/ALPHA focus on noise/);
-    expect(within(panel()).getByTestId("src-count").textContent).toBe("1");
+    await waitFor(() => expect(panel().textContent).toMatch(/Page A/));
+    // the panel is not the tree: wait for the node itself, then click it once
+    const noise = await waitFor(() => { const n = screen.getAllByTestId("tree-node").find((x) => /focus on noise/.test(x.textContent!)); expect(n).toBeTruthy(); return n!; });
+    fireEvent.click(noise);
+    await waitFor(() => expect(within(panel()).getByTestId("panel-question").textContent).toMatch(/ALPHA focus on noise/));
+    await waitFor(() => expect(within(panel()).getByTestId("src-count").textContent).toBe("1"));
   });
   it("the run's own title, the 'attached to' line and the tree live in the tree card", async () => {
     await openAt("/research?run=" + RUN);
