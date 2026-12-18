@@ -2,11 +2,11 @@
 // The table is a byte-equal copy of workbench/src/contracts/own_thoughts_label_cases.json (separate Docker build contexts);
 // the route's own test (own_thoughts_test.ts) pins the same expectations, and run-own-thoughts-tests.ps1 checks the two copies are equal.
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import cases from "../e2e/own_thoughts_label_cases.json";
 import { sourceLabel } from "../e2e/thoughts-fake.mjs";
 
 type C = { name: string; cps: number[] };
-const table = JSON.parse(readFileSync(new URL("../e2e/own_thoughts_label_cases.json", import.meta.url), "utf8")) as { blank: C[]; kept: C[]; routeOnly: C[] };
+const table = cases as { blank: C[]; kept: C[]; routeOnly: C[] };
 const s = (c: C) => String.fromCodePoint(...c.cps);
 
 describe("thoughts fake sourceLabel (the route's rule)", () => {
