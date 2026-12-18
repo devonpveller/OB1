@@ -3,11 +3,18 @@
 -- SLOT NUMBER: the operator picks it (draft: the next free one after 818); the file name carries none.
 -- LIVE ORDER: AFTER slot 818 (init-own-thoughts-source.sql) - it replaces that file's function body and is refused (nothing changed) without it.
 --
--- owner_private_thoughts_search keeps its signature, result type, grants and every rule of 818. ONE change: besides spaces, a label whose
--- every character is one of NEL (U+0085), soft hyphen (U+00AD), CGJ (U+034F), ALM (U+061C), the Hangul fillers (U+115F, U+1160, U+3164,
--- U+FFA0), Mongolian vowel separator (U+180E), braille blank (U+2800), VS16 (U+FE0F) or a tag character (U+E0000-E007F) is NULL, as one
--- with no letter, number, punctuation or symbol is in the route (routes/own_thoughts.ts sourceLabel keeps the same list). A label with
--- one visible character plus these is returned as before. The result type is the same, so CREATE OR REPLACE keeps the owner and the grants.
+-- owner_private_thoughts_search keeps its signature, result type, grants and every rule of 818. TWO changes:
+-- (1) the visibility test runs on the CUT text (left(s.v, 60), the 60 characters that would be returned), so a visible character beyond
+--     the cap never makes 60 invisible ones a label;
+-- (2) the test wants one character that is NOT a space and NOT in this blank-looking list: C1 controls (U+0080-009F, incl. NEL), no-break
+--     space, soft hyphen, combining diacriticals (U+0300-036F; CGJ is U+034F), U+0378, ALM, the Hangul fillers (U+115F, U+1160, U+3164,
+--     U+FFA0), U+17B4-17B5, Mongolian free variation selectors and vowel separator (U+180B-180F), format characters U+206A-206F, braille
+--     blank (U+2800), private use (U+E000-F8FF, planes 15-16), variation selectors (U+FE00-FE0F, U+E0100-E01EF via the tag block
+--     U+E0000-E0FFF), U+FFF9-FFFB, U+FFFE-FFFF, U+1BCA0-1BCA3, U+1D173-1D17A and the tag characters. The route (routes/own_thoughts.ts
+--     sourceLabel) blanks by Unicode class (no letter, number, punctuation or symbol); Postgres has no \p classes, so this list is the
+--     SQL side. It is at least as strict as the route for every listed code point; a lone combining mark of another script (e.g. U+0902)
+--     or another unassigned code point cannot be listed and passes here, and the route (the last wall) blanks it.
+-- A label with one visible character plus these is returned as before. The result type is the same, so CREATE OR REPLACE keeps the owner and the grants.
 --
 --   psql -v ON_ERROR_STOP=1 -U postgres -d openbrain -f init-own-thoughts-label.sql
 -- Writes and moves NO row. Idempotent. One transaction, lock_timeout 10s.
@@ -40,7 +47,7 @@ AS $$
            substr(th.content, greatest(1, strpos(lower(th.content), lower(q.t)) - 250), 600),
            th.created_at,
            CASE WHEN jsonb_typeof(th.metadata->'source') = 'string'
-                 AND s.v ~ '[^[:space:]\u0085\u00a0\u00ad\u034f\u061c\u115f\u1160\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u2800\u3000\u3164\ufe0f\uffa0\U000e0000-\U000e007f]'
+                 AND left(s.v, 60) ~ '[^[:space:]\u0080-\u009f\u00a0\u00ad\u0300-\u036f\u0378\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2000-\u200a\u2028\u2029\u202f\u205f\u206a-\u206f\u2800\u3000\u3164\ue000-\uf8ff\ufe00-\ufe0f\uffa0\ufff9-\ufffb\ufffe\uffff\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]'
                 THEN btrim(left(s.v, 60)) END
       FROM public.thoughts th CROSS JOIN q
       CROSS JOIN LATERAL (SELECT btrim(regexp_replace(regexp_replace(th.metadata->>'source',

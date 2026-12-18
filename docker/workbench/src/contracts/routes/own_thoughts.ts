@@ -58,9 +58,10 @@ const SOURCE_BLANKISH = /[\u0085\u00ad\u034f\u061c\u115f\u1160\u180e\u2800\u3164
 const SOURCE_VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 export function sourceLabel(v: unknown): string {
   if (typeof v !== "string") return "";
-  const s = strip(v.replace(SOURCE_INVISIBLE, "").replace(SOURCE_CONTROL, " ")).trim();
-  if (!SOURCE_VISIBLE.test(s.replace(SOURCE_BLANKISH, ""))) return "";
-  return Array.from(s).slice(0, SOURCE_MAX).join("").trim();
+  // ASCII-space trim, cut to 60 code points, THEN decide: a visible character beyond the cap does not make 60 invisible ones a label
+  const s = strip(v.replace(SOURCE_INVISIBLE, "").replace(SOURCE_CONTROL, " ")).replace(/^ +| +$/g, "");
+  const cut = Array.from(s).slice(0, SOURCE_MAX).join("").trim();
+  return SOURCE_VISIBLE.test(cut.replace(SOURCE_BLANKISH, "")) ? cut : "";
 }
 
 export function registerOwnThoughts(app: ContractApp, deps: ContractDeps) {

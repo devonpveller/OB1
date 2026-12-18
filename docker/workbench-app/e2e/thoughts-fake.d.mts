@@ -7,3 +7,4 @@ export function createThoughtsFake(opts?: { now?: () => number }): {
   plant(owner: string, text: string, source?: unknown): string;
   rows(): ThoughtRow[];
 };
+export function sourceLabel(v: unknown): string;

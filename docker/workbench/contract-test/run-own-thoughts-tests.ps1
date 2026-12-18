@@ -158,8 +158,9 @@ try {
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
 
   Write-Host '[6] slot 818 revert is slot 530 byte for byte; the 530 revert and re-init'
-  function DumpMd5 { return (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E "^.(un)?restrict " | md5sum').Trim() }
+  function DumpMd5 { $h = (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E ''^.(un)?restrict '' | md5sum').Trim(); if ($h -notmatch '^[0-9a-f]{32}') { return "DUMP-FAILED: $h" }; return $h.Substring(0, 32) }  # 2026-12-18: the old double-quoted grep arg was eaten by PowerShell 5.1 and every comparison saw the same error text
   $d818 = DumpMd5
+  Check ($d818 -match '^[0-9a-f]{32}$') "the schema dump hash works ($d818)"
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
   Check ($script:rc -eq 0) 'revert-own-thoughts-source.sql runs'
   $cols = (Psql "SELECT array_to_string(proargnames, ',') FROM pg_proc WHERE oid = to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')").Trim()
@@ -204,6 +205,8 @@ try {
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check ((FnState) -eq $fnGood) 'restored after the refusal test'
   Write-Host '[7] rwr-search-label-r2: the label slot (init-own-thoughts-label.sql): a label with nothing visible is NULL in SQL; visible text is kept'
+  $same = (Get-FileHash (Join-Path $wb 'src/contracts/own_thoughts_label_cases.json')).Hash -eq (Get-FileHash (Join-Path (Split-Path -Parent $wb) 'workbench-app/e2e/own_thoughts_label_cases.json')).Hash
+  Check $same 'the route''s and the app fake''s copies of the label case table are byte-equal'
   $cases = Get-Content -Raw -Encoding UTF8 (Join-Path $wb 'src/contracts/own_thoughts_label_cases.json') | ConvertFrom-Json
   function CpExpr($cps) { return ((@($cps) | ForEach-Object { "chr($_)" }) -join ' || ') }
   # a working tree with CRLF checkout (autocrlf) runs slot 818 with CRs inside the function text and the new LF files without: compare with CR removed

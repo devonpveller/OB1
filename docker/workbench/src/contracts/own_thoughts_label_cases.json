@@ -1,5 +1,5 @@
 {
- "_note": "Shared case table for rwr-search-label-r2: the route (own_thoughts_test.ts), the e2e fake (drift test) and the DB lab (run-own-thoughts-tests.ps1) all read it. Strings are code point lists. kept: the label stays as given.",
+ "_note": "Shared case table for rwr-search-label-r2. Two identical copies (the Docker build contexts are separate): workbench/src/contracts/own_thoughts_label_cases.json and workbench-app/e2e/own_thoughts_label_cases.json; run-own-thoughts-tests.ps1 checks they are byte-equal. Strings are code point lists. blank: no label in the route, the fake AND the SQL function. kept: stays as given. routeOnly: blank in the route and the fake, not asserted for SQL (a lone combining mark of any script cannot be listed in a Postgres regexp).",
  "blank": [
   {
    "name": "NEL",
@@ -93,6 +93,468 @@
     917569,
     32
    ]
+  },
+  {
+   "name": "combining grave U+0300",
+   "cps": [
+    768
+   ]
+  },
+  {
+   "name": "variation selector U+FE00",
+   "cps": [
+    65024
+   ]
+  },
+  {
+   "name": "variation selector U+FE0E",
+   "cps": [
+    65038
+   ]
+  },
+  {
+   "name": "variation selector U+E0100",
+   "cps": [
+    917760
+   ]
+  },
+  {
+   "name": "variation selector U+E01EF",
+   "cps": [
+    917999
+   ]
+  },
+  {
+   "name": "C1 control U+0080",
+   "cps": [
+    128
+   ]
+  },
+  {
+   "name": "C1 control U+009F",
+   "cps": [
+    159
+   ]
+  },
+  {
+   "name": "format U+206A",
+   "cps": [
+    8298
+   ]
+  },
+  {
+   "name": "format U+206F",
+   "cps": [
+    8303
+   ]
+  },
+  {
+   "name": "musical format U+1D173",
+   "cps": [
+    119155
+   ]
+  },
+  {
+   "name": "musical format U+1D17A",
+   "cps": [
+    119162
+   ]
+  },
+  {
+   "name": "Khmer inherent U+17B4",
+   "cps": [
+    6068
+   ]
+  },
+  {
+   "name": "Khmer inherent U+17B5",
+   "cps": [
+    6069
+   ]
+  },
+  {
+   "name": "Mongolian FVS U+180B",
+   "cps": [
+    6155
+   ]
+  },
+  {
+   "name": "Mongolian FVS U+180D",
+   "cps": [
+    6157
+   ]
+  },
+  {
+   "name": "Mongolian FVS U+180F",
+   "cps": [
+    6159
+   ]
+  },
+  {
+   "name": "shorthand format U+1BCA0",
+   "cps": [
+    113824
+   ]
+  },
+  {
+   "name": "interlinear U+FFF9",
+   "cps": [
+    65529
+   ]
+  },
+  {
+   "name": "private use U+E000",
+   "cps": [
+    57344
+   ]
+  },
+  {
+   "name": "private use U+F8FF",
+   "cps": [
+    63743
+   ]
+  },
+  {
+   "name": "private use plane U+F0000",
+   "cps": [
+    983040
+   ]
+  },
+  {
+   "name": "unassigned U+0378",
+   "cps": [
+    888
+   ]
+  },
+  {
+   "name": "cap: 60 Hangul fillers then x",
+   "cps": [
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    120
+   ]
+  },
+  {
+   "name": "cap: 60 braille blanks then x",
+   "cps": [
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    10240,
+    120
+   ]
+  },
+  {
+   "name": "cap: 60 soft hyphens then x",
+   "cps": [
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    173,
+    120
+   ]
+  },
+  {
+   "name": "cap: 60 no-break spaces then x",
+   "cps": [
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    160,
+    120
+   ]
+  },
+  {
+   "name": "cap: 60 combining graves then x",
+   "cps": [
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    768,
+    120
+   ]
   }
  ],
  "kept": [
@@ -159,6 +621,86 @@
    "name": "symbol alone",
    "cps": [
     9733
+   ]
+  },
+  {
+   "name": "letter with a combining mark",
+   "cps": [
+    101,
+    769
+   ]
+  },
+  {
+   "name": "59 fillers then x (60 code points, x is inside the cap)",
+   "cps": [
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    12644,
+    120
+   ]
+  }
+ ],
+ "routeOnly": [
+  {
+   "name": "Devanagari sign anusvara U+0902 (a mark; arguable, decided blank in the route)",
+   "cps": [
+    2306
    ]
   }
  ]
