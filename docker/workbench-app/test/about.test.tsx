@@ -989,12 +989,94 @@ describe("round 5: a repeated heading turns 'This section' off", () => {
     await open(doc({ highlight: null, section: "Power", sectionRepeats: true }));
     expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", true);
     expect(screen.getByTestId("scope-whole")).toHaveProperty("checked", true);
-    expect(screen.getByTestId("about-scopes").textContent).toContain("More than one section here has this heading, so the one you are in cannot be told from the others.");
+    expect(screen.getByTestId("about-scopes").textContent).toContain("This heading cannot be told from another section's (it repeats, or it starts with #), so the one you are in cannot be picked out.");
     expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
   });
   it("without it the section is offered as before", async () => {
     await open(doc({ highlight: null, section: "Power" }));
     expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", false);
     expect(screen.getByTestId("scope-section")).toHaveProperty("checked", true);
+  });
+});
+
+describe("round 6: the signed-in person is asked again before EACH write (no reset signal at all)", () => {
+  const listRead = /GET .*podcasts\/requests/;
+  const reads = () => sent.filter((s) => s.method === "GET" && s.url.includes("/podcasts/requests"));
+  const fail5 = (create: boolean) => { override = (m, u, b) => {
+    if (m === "POST" && u.endsWith("/podcasts/requests")) { if (create) fake.handle(m, u, b, who); return new Response("{}", { status: 502 }); }
+    return null;
+  }; };
+  // whoami answers as the page's person until `switchTo` is called, then as someone else (or fails); resetState is NEVER called
+  const flip = (to: "bob" | "broken") => { override = (_m, u) => (u.endsWith("/workspace/whoami") ? (to === "bob" ? new Response(JSON.stringify({ subject_sub: "u-bob" }), { status: 200 }) : new Response("<html>x</html>", { status: 502 })) : null); };
+  const quiet = () => { expect(screen.getByTestId("toasts").textContent).toBe(""); expect(onMade).not.toHaveBeenCalled(); };
+  it("another person signs in while the snapshot read is out: the request with the first person's team and thing is not sent", async () => {
+    await open();
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    make();
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    flip("bob");
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(0);
+    expect(onClose).toHaveBeenCalled();
+    quiet();
+  });
+  it("the person cannot be confirmed after the snapshot read: nothing is sent and the person is told", async () => {
+    await open();
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    make();
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    flip("broken");
+    g.go();
+    expect((await screen.findByTestId("about-unconfirmed")).textContent).toContain("could not confirm who is signed in");
+    expect(makes()).toHaveLength(0);
+  });
+  it("Retry: another person signs in while the list read is out: no 'already requested' toast, no list refresh, nothing asked again", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    const before = reads().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    flip("bob");
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(1);
+    expect(onClose).toHaveBeenCalled();
+    quiet();
+  });
+  it("Retry: the person cannot be confirmed after the list read: no toast, no refresh, and it says to look in In progress", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    const before = reads().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    flip("broken");
+    g.go();
+    expect(await screen.findByTestId("about-unchecked")).toBeTruthy();
+    expect(makes()).toHaveLength(1);
+    quiet();
+  });
+  it("Retry that finds the request not made: another person signs in during the list read: no second request", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    const before = reads().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    flip("bob");
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(1);
+    quiet();
   });
 });

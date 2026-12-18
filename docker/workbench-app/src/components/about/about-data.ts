@@ -230,6 +230,8 @@ export function sectionAt(body: string, offset: number): string | null {
 /** True when more than one heading of the document has this name. The server takes the FIRST heading of a name, so for a repeated name "This section" could
  * mean another section than the one the person is in; the dialog turns it off (the API takes no occurrence yet). */
 export function sectionRepeats(body: string, name: string): boolean {
+  // the server strips leading hashes from the name it is given (findSection), so a heading whose title starts with # is looked up as another name: it cannot be addressed
+  if (/^#/.test(name.trim())) return true;
   const want = headKey(name);
   let n = 0;
   for (const line of body.split(/\r?\n/)) {

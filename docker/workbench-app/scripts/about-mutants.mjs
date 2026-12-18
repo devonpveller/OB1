@@ -84,14 +84,14 @@ export const MUTANTS = [
   { name: "css-label-cannot-break", file: C, from: ".about .about-label { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }", to: ".about .about-label { font-weight: 500; font-size: 13px; }" },
   // round 5: the person AND the dialog are re-checked before EACH awaited write (one condition removed at a time)
   { name: "live-not-rechecked-after-the-who-check", file: S, from: "if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said", to: "if (epoch !== stateEpoch()) return;" },
-  { name: "epoch-not-rechecked-after-the-snapshot-read", file: S, from: `catch { before = null; }
-      if (!live.current || epoch !== stateEpoch()) return;`, to: `catch { before = null; }
+  { name: "epoch-not-rechecked-after-the-snapshot-read", file: S, from: `const again = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `const again = await whoIsSignedIn(subject);
       if (!live.current) return;` },
-  { name: "live-not-rechecked-after-the-snapshot-read", file: S, from: `catch { before = null; }
-      if (!live.current || epoch !== stateEpoch()) return;`, to: `catch { before = null; }
+  { name: "live-not-rechecked-after-the-snapshot-read", file: S, from: `const again = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `const again = await whoIsSignedIn(subject);
       if (epoch !== stateEpoch()) return;` },
-  { name: "snapshot-read-recheck-removed", file: S, from: `catch { before = null; }
-      if (!live.current || epoch !== stateEpoch()) return;`, to: "catch { before = null; }" },
+  { name: "snapshot-read-recheck-removed", file: S, from: `const again = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: "const again = await whoIsSignedIn(subject);" },
   { name: "live-not-rechecked-after-the-write", file: S, from: `const out = await makePodcast(body);
       if (!live.current || epoch !== stateEpoch()) return;`, to: `const out = await makePodcast(body);
       if (epoch !== stateEpoch()) return;` },
@@ -100,7 +100,7 @@ export const MUTANTS = [
     if (!made)`, to: `    going.current = false;
     if (!live.current) return;
     if (!made)` },
-  { name: "live-not-rechecked-after-retrys-list-read", file: S, from: `    going.current = false;
+  { name: "live-not-rechecked-after-retrys-list-read", equivalent: true /* a gone dialog is stopped by the person check after the list read, or by make()'s own checks on the re-ask path */, file: S, from: `    going.current = false;
     if (!live.current || epoch !== stateEpoch()) return;
     if (!made)`, to: `    going.current = false;
     if (epoch !== stateEpoch()) return;
@@ -109,6 +109,16 @@ export const MUTANTS = [
     if (!live.current || epoch !== stateEpoch()) return;
     if (!made)`, to: `    going.current = false;
     if (!made)` },
+  // round 6: the signed-in person is asked again before EACH write, with no reset signal needed
+  { name: "person-not-asked-again-before-the-write", file: S, from: `const again = await whoIsSignedIn(subject);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `const again = "same" as string;
+      if (!live.current || epoch !== stateEpoch()) return;` },
+  { name: "other-person-not-stopped-before-the-write", file: S, from: 'if (again === "other") { onClose(); return; }', to: "" },
+  { name: "unknown-person-still-sends-before-the-write", file: S, from: 'if (again === "unknown") { setBusy(false); setFail({ unconfirmed: true }); return; }', to: "" },
+  { name: "person-not-asked-again-after-retrys-list-read", file: S, from: "const whoNow = await whoIsSignedIn(subject);", to: 'const whoNow = "same" as string;' },
+  { name: "other-person-not-stopped-after-retrys-list-read", file: S, from: 'if (whoNow === "other") { onClose(); return; }', to: "" },
+  { name: "unknown-person-still-toasted-after-retrys-list-read", file: S, from: 'if (whoNow === "unknown") { setBusy(false); setFail({ unchecked: true }); return; }', to: "" },
+  { name: "hash-heading-offered-as-a-section", file: D, from: "if (/^#/.test(name.trim())) return true;", to: "" },
   // round 5: only a highlight the server will accept is sent; a repeated heading is not one section
   { name: "selection-sent-as-it-is", file: E, from: "sel && !sel.empty ? snapToWords(text, sel.from, sel.to) :", to: "sel && !sel.empty ? text.slice(sel.from, sel.to).trim() :" },
   { name: "snap-keeps-a-half-word-at-the-end", file: D, from: "while (b < body.length && /\\S/.test(body[b])) b++;", to: "" },

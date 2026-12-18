@@ -152,3 +152,13 @@ describe("round 5: a highlight is whole words, and a repeated heading is not one
     expect(sectionAt("#NoSpace\ntext", 12)).toBeNull();
   });
 });
+
+describe("round 6: a heading the server cannot look up by its own name is not offered as a section", () => {
+  it("a title that starts with # (the server strips leading hashes from the name it is given, so it would find a different heading)", () => {
+    const b = "# Plan\n## #tag\nx\n## tag\ny";
+    expect(sectionAt(b, b.indexOf("x") + 1)).toBe("#tag");
+    expect(sectionRepeats(b, "#tag")).toBe(true);
+    expect(sectionRepeats(b, "tag")).toBe(false);
+    expect(sectionRepeats("## #only\nx", "#only")).toBe(true);
+  });
+});

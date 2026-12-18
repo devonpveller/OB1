@@ -275,7 +275,7 @@ describe("round 5: the writing surface sends only what the server will accept", 
     fireEvent.click(screen.getByTestId("podcast-this"));
     await screen.findByTestId("goes-count");
     expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", true);
-    expect(screen.getByTestId("about-scopes").textContent).toContain("More than one section here has this heading");
+    expect(screen.getByTestId("about-scopes").textContent).toContain("This heading cannot be told from another section");
     expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
     fireEvent.click(screen.getByTestId("about-close"));
     await waitFor(() => expect(screen.queryByTestId("about-dialog")).toBeNull());
@@ -284,5 +284,48 @@ describe("round 5: the writing surface sends only what the server will accept", 
     fireEvent.click(screen.getByTestId("podcast-this"));
     await screen.findByTestId("goes-count");
     expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", false);
+  });
+});
+
+describe("round 6: a '#tag' heading is not offered as This section", () => {
+  it("the cursor under '## #tag' with a '## tag' elsewhere: This section is off, so the server cannot use the other one", async () => {
+    const T = "intro words\n\n## #tag\nunder the hash tag\n\n## tag\nunder the plain tag";
+    const docs = createDocs({ now: () => Date.now() });
+    docs.reset();
+    const pod = createPod();
+    const P = "documents/k-a/Hardware/cpu.md";
+    pod.seed.document(pod.people.alice.sub, { path: P, title: "ALPHA Upgrading the CPU", body: T });
+    pod.seed.team(pod.people.alice.sub, { name: "Morning team" });
+    const me = PEOPLE.alice;
+    setFetcher(async (u, init) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      sent.push({ method, url: u, body });
+      const path = u.split("?")[0];
+      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
+      if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+      if (path === "/workbench/settings") return j({ settings: [] });
+      if (path === "/workbench/contract/documents/pending-refs") return j({ path: "", pending_refs: [], total: 0 });
+      if (path === "/workbench/documents/references") return j({ path: "", style: "ieee", references: [], listed: [] });
+      const r = docs.handle("alice", method, u, body ?? {});
+      if (r) return j(r.body, r.status);
+      if (path === "/workbench/contract/sessions") return j({ sessions: [] });
+      if (path === "/workbench/intake/jobs") return j({ jobs: [] });
+      if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
+      if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
+      return j({ error: "not found" }, 404);
+    });
+    window.history.pushState({}, "", "/documents/d/" + uid(P));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v\d/));
+    const view = EditorView.findFromDOM(screen.getByTestId("doc-editor").querySelector(".cm-editor") as HTMLElement)!;
+    act(() => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: T } }); });
+    act(() => { view.dispatch({ selection: { anchor: T.indexOf("under the hash") } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    await screen.findByTestId("goes-count");
+    expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", true);
+    expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
   });
 });

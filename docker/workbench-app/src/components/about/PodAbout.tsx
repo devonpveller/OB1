@@ -157,7 +157,11 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
       if (who === "unknown") { setBusy(false); setFail({ unconfirmed: true }); return; }
       let before: Set<string> | null = null;
       try { before = new Set((await readRequests()).map((r) => r.id)); } catch { before = null; }
+      // the person is asked again just before the write: the page's person can change with no signal (another tab signs in), and the snapshot read took time
+      const again = await whoIsSignedIn(subject);
       if (!live.current || epoch !== stateEpoch()) return;
+      if (again === "other") { onClose(); return; }
+      if (again === "unknown") { setBusy(false); setFail({ unconfirmed: true }); return; }
       attempt.current = { team: body.team_id, title: body.title, before };
       const out = await makePodcast(body);
       if (!live.current || epoch !== stateEpoch()) return;
@@ -194,6 +198,11 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
     going.current = false;
     if (!live.current || epoch !== stateEpoch()) return;
     if (!made) { setBusy(false); await makeRef.current(); return; }
+    // taken as made: the toast and the list refresh belong to the person it was made for
+    const whoNow = await whoIsSignedIn(subject);
+    if (!live.current || epoch !== stateEpoch()) return;
+    if (whoNow === "other") { onClose(); return; }
+    if (whoNow === "unknown") { setBusy(false); setFail({ unchecked: true }); return; }
     toast({ message: "It looks like the podcast was already requested. It appears under Podcasts › In progress." });
     onMade?.();
     onClose();
@@ -223,7 +232,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   const about = aboutOf(kind, scope, label, passage);
   const scopeOk = (s: string) => !needsPassage(s) || (s === "highlight" ? !!usableHighlight : !!usableSection);
   const tickable = canChoose(kind);
-  const sectionNote = (s: string) => (s === "highlight" && !usableHighlight ? (highlight && highlight.length > passageMax ? `A highlight can be at most ${nf(passageMax)} characters.` : "Highlight some text first.") : s === "section" && !usableSection ? (sectionRepeats ? "More than one section here has this heading, so the one you are in cannot be told from the others." : "No section heading is above where you are.") : "");
+  const sectionNote = (s: string) => (s === "highlight" && !usableHighlight ? (highlight && highlight.length > passageMax ? `A highlight can be at most ${nf(passageMax)} characters.` : "Highlight some text first.") : s === "section" && !usableSection ? (sectionRepeats ? "This heading cannot be told from another section's (it repeats, or it starts with #), so the one you are in cannot be picked out." : "No section heading is above where you are.") : "");
 
   return (
     <div className="about" data-testid="about" ref={root} onKeyDown={onKeyDown}>
