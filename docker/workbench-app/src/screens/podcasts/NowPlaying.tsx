@@ -100,7 +100,7 @@ export function NowPlaying({ tab, rows, subject }: { tab: Tab; rows: StripRow[];
     const l = script?.lines[i];
     if (!l || l.start === null || !p.id) return;
     setFollow(true);
-    playEpisode(p.id, p.title, { at: l.start });
+    playEpisode(p.id, p.title, { at: l.start, seconds: script?.episodeId === p.id ? script.seconds : null });
   };
   const pickRef = useRef(pick);
   pickRef.current = pick;
@@ -184,7 +184,7 @@ export function NowPlaying({ tab, rows, subject }: { tab: Tab; rows: StripRow[];
             {rows.map((r) => (
               <li key={r.key}>
                 {r.episodeId
-                  ? <button type="button" className={"np-ep" + (r.episodeId === p.id ? " on" : "")} data-testid="np-strip-ep" aria-pressed={r.episodeId === p.id} onClick={() => playEpisode(r.episodeId!, r.title)}>
+                  ? <button type="button" className={"np-ep" + (r.episodeId === p.id ? " on" : "")} data-testid="np-strip-ep" aria-pressed={r.episodeId === p.id} onClick={() => playEpisode(r.episodeId!, r.title, { seconds: r.seconds })}>
                     <span className="np-ep-t">{r.title}</span><span className="meta">{r.line}</span>{r.pins > 0 && <span className="pill pc-pins" aria-label={`${r.pins} pinned`}>{r.pins}</span>}
                   </button>
                   : <div className="np-ep static" data-testid="np-strip-ep-static"><span className="np-ep-t">{r.title}</span><span className="meta">{r.line}</span></div>}

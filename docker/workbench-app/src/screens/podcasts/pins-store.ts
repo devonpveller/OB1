@@ -17,6 +17,7 @@ export const usePinProblem = (): PinProblem | null => useSyncExternalStore(on, (
 export const usePinBusy = (): boolean => useSyncExternalStore(on, () => busy);
 export const usePinsVersion = (): number => useSyncExternalStore(on, () => version);
 export const getPinBusy = () => busy;
+export const getPinProblem = (): PinProblem | null => problem;
 export function setPinBusy(b: boolean) { if (busy !== b) { busy = b; emit(); } }
 export function setPinProblem(p: PinProblem | null) { problem = p; emit(); }
 export const dismissPinProblem = () => setPinProblem(null);

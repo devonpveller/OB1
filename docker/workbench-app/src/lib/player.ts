@@ -14,8 +14,8 @@ import { isWorkbenchUrl } from "./api";
 import { stateEpoch, subscribeState } from "./state";
 
 export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "error";
-export type PlayerState = { id: string | null; title: string | null; status: PlayerStatus; time: number; duration: number | null; code: number | null; session: number }; // session: counts every fresh load and every close, so a read made for an earlier one can be told from this one even for the SAME episode
-const IDLE: PlayerState = { id: null, title: null, status: "idle", time: 0, duration: null, code: null, session: 0 };
+export type PlayerState = { id: string | null; title: string | null; status: PlayerStatus; time: number; duration: number | null; code: number | null; session: number; storedSeconds: number | null }; // storedSeconds: the episode's STORED length (what the server checks a pin against), carried with the player by whoever played it; null = not known. session: counts every fresh load and every close, so a read made for an earlier one can be told from this one even for the SAME episode
+const IDLE: PlayerState = { id: null, title: null, status: "idle", time: 0, duration: null, code: null, session: 0, storedSeconds: null };
 let sessionN = 0;
 
 /** The address of an episode's audio: the id is encoded, and the result must be a same-origin /workbench/* path (the same guard every fetch passes).
@@ -73,18 +73,22 @@ export function registerAudio(a: HTMLAudioElement | null) {
   if (a && state.id && state.status === "loading" && !a.getAttribute("src")) load();
 }
 
-/** Play an episode from the start, or from `at` seconds. The episode already loaded is not loaded again: it only seeks (if asked) and plays. */
-export function playEpisode(id: string, title: string | null, opts: { at?: number } = {}) {
+/** Play an episode from the start, or from `at` seconds. The episode already loaded is not loaded again: it only seeks (if asked) and plays.
+ *  `seconds` is the episode's stored length from the row the caller holds (null / left out = not known): it travels with the player so a pin is judged
+ *  against the length the server checks, whichever list or slot the episode came from. A play of the loaded episode fills it in only when it was missing. */
+export function playEpisode(id: string, title: string | null, opts: { at?: number; seconds?: number | null } = {}) {
   if (!id) return;
   const at = finite(opts.at) && opts.at >= 0 ? opts.at : null;
+  const stored = finite(opts.seconds) && opts.seconds >= 0 ? opts.seconds : null;
   if (state.id === id && state.status !== "error") {
     if (title && !state.title) set({ title });
+    if (stored !== null && state.storedSeconds === null) set({ storedSeconds: stored });
     if (at !== null) seekTo(at);
     start();
     return;
   }
   pendingAt = at;
-  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null, session: ++sessionN });
+  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null, session: ++sessionN, storedSeconds: stored });
   load();
 }
 export function togglePlay() {
