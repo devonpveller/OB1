@@ -405,18 +405,27 @@ const BATCH_MS = 5_000;           // well under the 30 s a caller waits, and a f
 const BATCH_CHARS = 8_000_000;    // 301 texts of 20,000 characters (6.02 M) and the small rows around them
 Deno.test({ name: "OJ7: a 100-line Only-me batch of an owner with 200+ big private items: the Details read is quick and reads a bounded amount", ...opts, fn: async () => {
   const tag = rnd();
-  const mk = await call("A", "POST", "/workbench/intake/batch/files", { form: filesForm("only_me", Array.from({ length: 100 }, (_, i) => [`oj7-${tag}-${i}.pdf`, pdf(`seven ${i} ${tag}`)] as [string, string])) });
-  assertEquals(mk.status, 202, mk.text);
-  let done: J = {};
-  for (let i = 0; i < 600; i++) { // 100 files take longer than the other cases' few
-    const r = await call("A", "GET", `/workbench/intake/batches/${mk.json.id}`);
-    assertEquals(r.status, 200, r.text);
-    done = r.json;
-    if (done.totals.queued + done.totals.running === 0) break;
-    await new Promise((ok) => setTimeout(ok, 500));
-  }
-  assertEquals(done.items.length, 100);
-  for (const x of done.items) assertEquals(x.landed?.kind, "own_private", `line ${x.position}: ${JSON.stringify(x.decision)}`);
+  // the route takes at most 20 files to a batch: add 20 for real (the pipeline writes every row), then clone those rows to 100 lines in SQL (the rows are copied whole, with new ids)
+  const done0 = await addFiles("A", "only_me", Array.from({ length: 20 }, (_, i) => [`oj7-${tag}-${i}.pdf`, pdf(`seven ${i} ${tag}`)] as [string, string]));
+  assertEquals(done0.items.length, 20);
+  for (const x of done0.items) assertEquals(x.landed?.kind, "own_private", `line ${x.position}: ${JSON.stringify(x.decision)}`);
+  const mk = { json: { id: done0.id as string } };
+  await sql(`DO $$
+    DECLARE n int; pos int; rj public.import_jobs%ROWTYPE; ri public.import_batch_items%ROWTYPE; rp public.library_private_items%ROWTYPE; nj uuid; np uuid;
+    BEGIN
+      FOR n IN 1..80 LOOP
+        SELECT * INTO ri FROM public.import_batch_items WHERE batch_id = '${mk.json.id}'::uuid AND position = ((n - 1) % 20) + 1;
+        SELECT * INTO rj FROM public.import_jobs WHERE id = ri.job_id;
+        SELECT * INTO rp FROM public.library_private_items WHERE id = ri.landed_id;
+        nj := gen_random_uuid(); np := gen_random_uuid();
+        rj.id := nj; INSERT INTO public.import_jobs SELECT rj.*;
+        rp.id := np; rp.content_hash := md5(np::text); INSERT INTO public.library_private_items SELECT rp.*;
+        ri.id := gen_random_uuid(); ri.position := 20 + n; ri.job_id := nj; ri.landed_id := np; INSERT INTO public.import_batch_items SELECT ri.*;
+      END LOOP;
+    END $$`);
+  const lines = await sql<{ position: number; job_id: string }>(`SELECT position, job_id::text AS job_id FROM public.import_batch_items WHERE batch_id = $1::uuid ORDER BY position`, [mk.json.id]);
+  assertEquals(lines.length, 100);
+  const done = { items: lines.map((l) => ({ position: l.position, job: { id: l.job_id } })) } as J;
   // every line's text and 200 more private items of the owner: 20,000 characters each, words nobody else carries (a line connects to nothing, so every candidate is looked at)
   const text = `(SELECT string_agg('oj7w${tag}' || $2::text || 'x' || k, ' ') FROM generate_series(1, 2300) k)`;
   await sql(`UPDATE public.library_private_items p SET content = left(replace(${text.replace("$2::text", "p.id::text")}, '-', ''), 20000), content_hash = md5(p.id::text) WHERE p.batch_id = $1::uuid`, [mk.json.id]);
