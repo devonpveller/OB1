@@ -201,6 +201,19 @@ export async function loadAppearance(): Promise<void> {
   }
 }
 
+// A write guard (rwr-settings-guards-r2): asked RIGHT BEFORE a queued request leaves (after any earlier write on its key has settled), so a write that
+// waited behind another is still judged for the person who asked. null = go; a sentence = stop and say it (the page's own, never the server's); "" = stop,
+// nothing to say (the person changed: the page resets itself). A caller with no guard (the shell, tests of the store) writes as before.
+export type WriteGuard = () => Promise<string | null>;
+// true = the write may leave. The refusal sentence, if any, is shown the way a refused write is (snap.error) while the same person is still here.
+async function mayWrite(my: number, guard: WriteGuard | undefined): Promise<boolean> {
+  if (!guard) return true;
+  const stop = await guard();
+  if (stop === null && epoch === my) return true;
+  if (stop && epoch === my) { snap.error = stop; emit(); }
+  return false;
+}
+
 // one queued write per key, so two quick choices never refuse each other
 function push(key: string, run: () => Promise<void>): Promise<void> {
   const prev = chains[key] ?? Promise.resolve();
@@ -235,7 +248,7 @@ async function failed(my: number, e: unknown, key: string) {
 
 // Change some of the four look choices: applied at once, then saved (a value equal to the default is still a stored choice).
 // Resolves true when stored.
-export function chooseLook(patch: Partial<Look>): Promise<boolean> {
+export function chooseLook(patch: Partial<Look>, guard?: WriteGuard): Promise<boolean> {
   const my = epoch;
   const next: Look = { ...snap.look };
   const keys: LookKey[] = [];
@@ -249,8 +262,10 @@ export function chooseLook(patch: Partial<Look>): Promise<boolean> {
   for (const k of keys) touched[KEY_OF[k]] = (touched[KEY_OF[k]] ?? 0) + 1;
   applyLook(next);
   emit();
+  let denied = false;
   return Promise.all(keys.map((k) => push(KEY_OF[k], async () => {
     if (epoch !== my) return;
+    if (!(await mayWrite(my, guard))) { denied = true; return; }
     try {
       const v = await write(KEY_OF[k], WIRE_OF[k](next));
       if (epoch !== my) return;
@@ -258,7 +273,7 @@ export function chooseLook(patch: Partial<Look>): Promise<boolean> {
       snap.stored = { ...snap.stored, [k]: true };
       emit();
     } catch (e) { await failed(my, e, KEY_OF[k]); throw e; }
-  }).then(() => true, () => false))).then((r) => r.every(Boolean));
+  }).then(() => true, () => false))).then((r) => r.every(Boolean) && !denied);
 }
 
 // ── saved themes ──
@@ -280,7 +295,7 @@ async function writeSaved(my: number, list: SavedTheme[]): Promise<{ ok: true } 
 }
 
 // Save the current look under a name. Refused before any request: a bad name, a repeated name, the cap.
-export async function saveTheme(name: string): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function saveTheme(name: string, guard?: WriteGuard): Promise<{ ok: true } | { ok: false; message: string }> {
   const my = epoch;
   const refuse = (m: string) => { snap.error = m; emit(); return { ok: false as const, message: m }; };
   const problem = nameProblem(name);
@@ -297,23 +312,25 @@ export async function saveTheme(name: string): Promise<{ ok: true } | { ok: fals
     // re-judged inside the queue: an earlier queued save (a double Enter) may have taken the name or the last place
     const again = dupOrFull();
     if (again) { res = { ok: false, message: again }; snap.error = again; emit(); return; }
+    if (!(await mayWrite(my, guard))) { res = { ok: false, message: snap.error ?? "not saved" }; return; }
     res = await writeSaved(my, [...snap.saved, { name: clean, look: { ...snap.look } }]);
   });
   return res;
 }
-export async function deleteSavedTheme(name: string): Promise<boolean> {
+export async function deleteSavedTheme(name: string, guard?: WriteGuard): Promise<boolean> {
   const my = epoch;
   if (!snap.saved.some((t) => t.name === name)) return false;
   let ok = false;
   await push(APPEARANCE_KEYS.saved, async () => {
     if (epoch !== my) return;
+    if (!(await mayWrite(my, guard))) return;
     ok = (await writeSaved(my, snap.saved.filter((t) => t.name !== name))).ok;
   });
   return ok;
 }
 // Apply a saved theme: its four choices become the current look (and are stored). A theme another device has since deleted is
 // not applied: the account is read again and the person is told.
-export async function applySavedTheme(name: string): Promise<boolean> {
+export async function applySavedTheme(name: string, guard?: WriteGuard): Promise<boolean> {
   const my = epoch;
   const t = snap.saved.find((s) => s.name === name);
   if (!t) return false;
@@ -333,26 +350,28 @@ export async function applySavedTheme(name: string): Promise<boolean> {
   // the person may have changed while the read was out (a failed read lands here too): chooseLook takes the NEW epoch,
   // so without this check the earlier person's saved look would be applied and stored for the next one
   if (epoch !== my) return false;
-  return chooseLook(t.look);
+  return chooseLook(t.look, guard);
 }
 
 // "Workbench default": every stored look choice goes back to the default (a delete is versioned) and the look is applied at once.
 // The Settings section also puts the start screen back (it is a registry row the generic frame owns). Saved themes are the
 // person's own list and stay.
-export async function resetToWorkbenchDefault(): Promise<boolean> {
+export async function resetToWorkbenchDefault(guard?: WriteGuard): Promise<boolean> {
   const my = epoch;
   const keys = LOOK_KEYS.filter((k) => snap.stored[k]);
   snap = { ...snap, look: { ...DEFAULT_LOOK }, error: null };
   for (const k of LOOK_KEYS) touched[KEY_OF[k]] = (touched[KEY_OF[k]] ?? 0) + 1;
   applyLook(DEFAULT_LOOK);
   emit();
+  let denied = false;
   const results = await Promise.all(keys.map((k) => push(KEY_OF[k], async () => {
     if (epoch !== my) return;
+    if (!(await mayWrite(my, guard))) { denied = true; return; }
     try {
       versions[KEY_OF[k]] = await write(KEY_OF[k], null);
       snap.stored = { ...snap.stored, [k]: false };
       emit();
     } catch (e) { await failed(my, e, KEY_OF[k]); throw e; }
   }).then(() => true, () => false)));
-  return results.every(Boolean);
+  return results.every(Boolean) && !denied;
 }
