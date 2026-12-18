@@ -79,3 +79,11 @@
 @media (max-width: 900px) {
   .imp-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* rwr-import-joinup: what an import turned into (figures as tiles) and what it connected to */
+.imp-outcome { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 8px; }
+.imp-outcome h3.imp-lab { margin: 8px 0 0; }
+.imp-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin: 0; }
+.imp-figs dt { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.imp-figs dd { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+.imp-conn { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }

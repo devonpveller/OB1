@@ -34,6 +34,7 @@ export const WHO_SEES_ASK = "choose who sees what you add: who_sees is only_me o
 export const NOT_A_LINK = "not a web link: a link starts with http:// or https://";
 export const MAX_BATCH_LINES = 100;
 export const MAX_BATCH_FILES = 20;
+export const NO_SUCH_IMPORT = "no such import"; // rwr-import-joinup: the outcome routes' one 404 (another person's, a missing one, a malformed id)
 const UP = "/workbench/contract/uploads";
 
 export function createFake() {
@@ -41,6 +42,8 @@ export function createFake() {
   const uploads = new Map(); // id -> { owner, filename, size, sha256, state, reason, job_id, pieces: Map<offset,{length,head}>, created }
   const jobs = new Map();
   const batches = new Map(); // id -> { id, owner, kind, who_sees }
+  const outcomes = new Map(); // job id -> the outcome body the real route would answer (rwr-import-joinup); the test sets it
+  const batchOutcomes = new Map(); // batch id -> the batch outcome body
   const attention = new Map(); // owner -> "on" | "paused" | "off" (absent = off: the caller's switch is off until they turn it on)
   const docs = []; // { owner, path, title, refinery: bool }
   const ideas = []; // { owner, id, title, status }
@@ -271,6 +274,23 @@ export function createFake() {
       return { status: 202, body: { id: batch.id, kind: batch.kind, who_sees: batch.who_sees, created_at: iso(Date.now()),
         totals: { lines: out.length, jobs: n("job"), left_out: n("left_out"), skipped: n("skipped"), queued: n("job"), running: 0, landed: 0, failed: 0, cancelled: 0 }, items: out } };
     }
+    const om = /^\/workbench\/intake\/outcomes\/(jobs|batches)\/([^/]+)$/.exec(path);
+    if (method === "GET" && om) {
+      // the person's own only: another person's, a missing one and a malformed id are one and the same 404 (workbench/src/outcome/repo.ts)
+      const miss = { status: 404, body: { error: NO_SUCH_IMPORT } };
+      const key = UUID.test(om[2]) ? om[2].toLowerCase() : null;
+      if (!key) return miss;
+      if (om[1] === "jobs") {
+        const j = jobs.get(key);
+        if (!j || j.owner !== who) return miss;
+        const o = outcomes.get(key);
+        return o ? { status: 200, body: o } : { status: 500, body: { error: "internal" } };
+      }
+      const b = batches.get(key);
+      if (!b || b.owner !== who) return miss;
+      const bo = batchOutcomes.get(key);
+      return bo ? { status: 200, body: bo } : { status: 500, body: { error: "internal" } };
+    }
     if (method === "GET" && path === "/workbench/contract/inlets/connections") {
       // kind and stamps only, the caller's rows only (slot 600); a person with none gets an empty list
       return { status: 200, body: { connections: inlets.filter((i) => i.owner === who).sort((a, b) => a.created - b.created).map((i) => ({ kind: i.kind, created_at: iso(i.created), updated_at: iso(i.created) })) } };
@@ -288,5 +308,5 @@ export function createFake() {
     }
     return null;
   }
-  return { handle, seed, set, jobs, batches, attention, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
+  return { handle, seed, set, jobs, batches, outcomes, batchOutcomes, attention, docs, ideas, inlets, log, shape, uploads, busy, startFinishing };
 }

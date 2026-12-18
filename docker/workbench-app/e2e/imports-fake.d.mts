@@ -10,6 +10,7 @@ export const WHO_SEES_ASK: string;
 export const NOT_A_LINK: string;
 export const MAX_BATCH_LINES: number;
 export const MAX_BATCH_FILES: number;
+export const NO_SUCH_IMPORT: string;
 export function actionsOf(status: string): { actions: string[]; primary: string };
 export function createFake(): {
   handle(req: { who: string; method: string; path: string; query?: Record<string, string>; json?: any; form?: any; bytes?: { length: number; head: string } | null }): { status: number; body: any } | null;
@@ -17,6 +18,8 @@ export function createFake(): {
   set(id: string, status: string, error?: string | null): any;
   jobs: Map<string, any>;
   batches: Map<string, { id: string; owner: string; kind: string; who_sees: string }>;
+  outcomes: Map<string, any>;
+  batchOutcomes: Map<string, any>;
   attention: Map<string, string>;
   uploads: Map<string, any>;
   busy: { offset: number; times: number }[];

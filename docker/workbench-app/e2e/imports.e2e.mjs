@@ -306,6 +306,37 @@ for (const [w, h] of [[1100, 900], [400, 800]]) {
 }
 await viewport(1440, 900);
 
+// ---- 9c. rwr-import-joinup: what an import turned into and what it connected to (Details panel), per person
+await setMode("alice");
+await go("/imports");
+await pickRow("held-article");
+ok(await waitFor(`!!document.querySelector('[data-testid=imp-outcome]')`), "a finished job's Details panel shows what it turned into");
+ok((await txt("[data-testid=fig-passages]")) === "5" && (await txt("[data-testid=fig-duplicates]")) === "1", "the passages and the other copies are the server's counts (5 and 1)");
+ok((await txt("[data-testid=fig-claims]")) === "–" && (await txt("[data-testid=fig-topics]")) === "–" && (await txt("[data-testid=fig-matched]")) === "–", "figures the pipeline does not write are a dash, never a zero");
+ok(/Speaks to a gap in your document: how the ALPHA pump seal is replaced/.test(await txt("[data-testid=imp-gaps]")), "what it connected to: the gap of the target document it speaks to");
+ok(/Your private item: ALPHA field notes/.test(await txt("[data-testid=imp-conn-sources]")), "... and the person's own private item");
+ok(/Held in your idea/.test(await txt("[data-testid=imp-outcome-note]")), "the held note says what a held add is");
+await shot("imports-outcome-held");
+await axeBoth("Imports outcome card (held add)");
+await pickRow("unbroken-address");
+ok(await waitFor(`!!document.querySelector('[data-testid=imp-outcome-failed]')`), "a read that fails is a sentence on the card");
+{
+  const t = await txt("[data-testid=imp-outcome-failed]");
+  ok(t === "What this import turned into could not be read just now. Try again in a moment." && !/internal|500|error/i.test(t), `the failed read is the fixed sentence, never the server's words (${t})`);
+  ok(!(await ev(`!!document.querySelector('[data-testid=imp-figs]')`)), "no figure is drawn for a failed read (no zero)");
+}
+{
+  const aliceJob = await ev(`fetch('/workbench/intake/jobs?kinds=import,add').then(r=>r.json()).then(j=>j.jobs.find(x=>x.detail.url&&x.detail.url.includes('held-article')).id)`);
+  await setMode("bob");
+  const miss = await ev(`fetch('/workbench/intake/outcomes/jobs/00000000-0000-4000-8000-00000000beef').then(async r=>JSON.stringify([r.status, await r.text()]))`);
+  const theirs = await ev(`fetch('/workbench/intake/outcomes/jobs/${aliceJob}').then(async r=>JSON.stringify([r.status, await r.text()]))`);
+  ok(theirs === miss && JSON.parse(theirs)[0] === 404 && !/ALPHA/.test(theirs), `bob asking for alice's outcome gets the missing row's answer (${theirs})`);
+  await go("/imports");
+  await pickRow("bravo.example/own");
+  ok(await waitFor(`!!document.querySelector('[data-testid=imp-outcome]')`) && (await txt("[data-testid=fig-passages]")) === "2" && !/ALPHA/.test(await ev(`document.body.innerText`)), "bob's own outcome shows his figures and nothing of alice's");
+  await setMode("alice");
+}
+
 // ---- 10. an explicit theme choice, the end state
 await ev(`localStorage.setItem('workbench.theme','dark')`); await go("/imports"); await axe("explicit dark choice on Imports");
 await ev(`localStorage.removeItem('workbench.theme')`);
