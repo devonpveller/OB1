@@ -11,7 +11,8 @@ import { useLibrarySearch } from "../src/components/picker";
 import { problem } from "../src/screens/documents/docs-data";
 import { reviewProblem } from "../src/screens/review/review-data";
 import { reasonOf } from "../src/screens/imports/imports-data";
-import { saveSetting, type Setting } from "../src/screens/settings/settings-data";
+import { why as refsWhy } from "../src/screens/document-editor/refs-data";
+import { saveSetting, resetSetting, applyPreset, resetGroup, type Setting } from "../src/screens/settings/settings-data";
 
 const PG = "permission denied for table user_settings";
 const HOST = "db-primary.internal:5432";
@@ -144,5 +145,28 @@ describe("the other sites judged 'same shape' (findings list)", () => {
   it("imports reasonOf shows a 400/409/413 body but not a 403 or a 5xx", () => {
     for (const s of [400, 409, 413, 415, 422]) expect(reasonOf(new ApiError(s, { error: "own words" }), "fb")).toBe("own words");
     for (const s of [401, 403, 429, 500]) expect(reasonOf(new ApiError(s, { error: PG }), "fb")).toBe("fb");
+  });
+});
+
+describe("fix round 1: References-tab why() and a 200 that cannot be read is not a save", () => {
+  const T = "permission denied for table document_references";
+  it("why(): 400/409 words kept; 401/403/413/422/429/5xx give the fallback", () => {
+    expect(refsWhy(new ApiError(409, { error: "already attached" }), "fb")).toBe("already attached");
+    expect(refsWhy(new ApiError(422, { error: "the claim states from no source to place a reference on" }), "fb")).toMatch(/states from no source/);
+    expect(refsWhy(new ApiError(422, { error: "the quote is not in revision 4 of s-1" }), "fb")).toMatch(/not in revision 4/);
+    for (const s of [401, 403, 413, 422, 429, 500]) expect(refsWhy(new ApiError(s, { error: T }), "fb")).toBe("fb");
+  });
+  it("a settings save, reset, preset and group reset answered by a 200 HTML body fail with 'the answer could not be read'", async () => {
+    setFetcher(answer("html200"));
+    for (const r of [await saveSetting(row, false), await resetSetting(row), await applyPreset("g", "p"), await resetGroup("g")]) {
+      expect(r).toMatchObject({ ok: false, message: "the answer could not be read" });
+    }
+  });
+  it("an account-state save answered by a 200 HTML body is an error, not a save", async () => {
+    setFetcher(answer("html200"));
+    let ok = true;
+    await act(async () => { ok = await setStartScreenSaved("home" as never); });
+    expect(ok).toBe(false);
+    expect(getAccountError()).toBe("the answer could not be read");
   });
 });

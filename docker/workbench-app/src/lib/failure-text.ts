@@ -21,6 +21,12 @@ export class UnreadableAnswer extends Error {
   constructor(what: string) { super(`unexpected answer: ${what}`); this.name = "UnreadableAnswer"; }
 }
 
+// api() turns a body that is not JSON into {text}; a write answered that way (a 200 from a sign-in or proxy page) is NOT a save
+export function readable<T>(data: T): T {
+  if (data && typeof data === "object" && typeof (data as { text?: unknown }).text === "string") throw new UnreadableAnswer("not JSON");
+  return data;
+}
+
 export function failureText(e: unknown): { status: number; message: string } {
   if (e instanceof ApiError) {
     if (ownWords(e)) return { status: e.status, message: e.message };

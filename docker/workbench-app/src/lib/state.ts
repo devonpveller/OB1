@@ -19,7 +19,7 @@
 // (stateEpoch() unchanged?) can tell it must not restore the previous person's document.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
-import { failureText } from "./failure-text";
+import { failureText, readable } from "./failure-text";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 
 export const UI_KEYS = {
@@ -200,10 +200,10 @@ export async function loadUiState(): Promise<UiState> {
 async function write<T>(key: UiKey, value: T | null, version: number): Promise<Versioned<T>> {
   try {
     if (value === null) {
-      const { data } = await api<{ version?: number }>("DELETE", `${settingsUrl(key)}?version=${version}`);
+      const data = readable((await api<{ version?: number }>("DELETE", `${settingsUrl(key)}?version=${version}`)).data);
       return { value: null, version: typeof data.version === "number" ? data.version : version + 1 };
     }
-    const { data } = await api<{ version?: number }>("PUT", settingsUrl(key), { value, version });
+    const data = readable((await api<{ version?: number }>("PUT", settingsUrl(key), { value, version })).data);
     return { value, version: typeof data.version === "number" ? data.version : version + 1 };
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) throw new StaleVersion(key, e.message);

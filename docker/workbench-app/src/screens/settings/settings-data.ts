@@ -4,7 +4,7 @@
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
 import { api } from "../../lib/api";
-import { failureText, UnreadableAnswer } from "../../lib/failure-text";
+import { failureText, UnreadableAnswer, readable } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -145,7 +145,7 @@ const fail = (e: unknown): SaveResult => failure(e);
 export async function saveSetting(s: Setting, value: unknown): Promise<SaveResult> {
   try {
     const { data } = await api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version });
-    return { ok: true, row: { ...s, ...data } };
+    return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     return fail(e);
   }
@@ -156,7 +156,7 @@ export async function resetSetting(s: Setting): Promise<SaveResult> {
   try {
     const q = s.tier === "admin" ? "" : `?version=${s.version}`;
     const { data } = await api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q);
-    return { ok: true, row: { ...s, ...data } };
+    return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     return fail(e);
   }
@@ -178,7 +178,7 @@ const limitFail = (e: unknown): LimitResult => failure(e);
 export async function applyPreset(group: string, preset: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset });
-    return { ok: true, group: data };
+    return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }
@@ -186,7 +186,7 @@ export async function applyPreset(group: string, preset: string): Promise<LimitR
 export async function resetGroup(group: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`);
-    return { ok: true, group: data };
+    return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }
