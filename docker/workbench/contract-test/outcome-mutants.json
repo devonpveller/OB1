@@ -287,5 +287,17 @@
   "file": "src/outcome/repo.ts",
   "from": "left(p.content, $2) AS text, p.created_at",
   "to": "p.content AS text, p.created_at"
+ },
+ {
+  "name": "candidates-words-not-kept",
+  "file": "src/outcome/repo.ts",
+  "from": "c.words ??= terms(c.text)",
+  "to": "terms(c.text)"
+ },
+ {
+  "name": "candidates-read-per-batch-line",
+  "file": "src/outcome/repo.ts",
+  "from": "reads.cands ??= db.query<Cand>(",
+  "to": "reads.cands = db.query<Cand>("
  }
 ]
