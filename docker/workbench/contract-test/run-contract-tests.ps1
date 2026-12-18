@@ -394,7 +394,7 @@ try {
   Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0' -and [int]$sum.Groups[2].Value -ge 30) "hidden-source read tests (unit + two identities, an admin, an impersonating admin, the mcp lane, a service, anonymous): $($sum.Value)"
   $hsGreen = ($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0'
   if (-not $hsGreen) { Fail 'the hidden-source tests are not green on the tree, so no mutant can be judged (a red baseline kills every mutant)' }
-  $mutants = if ($hsGreen) { Get-Content -Raw (Join-Path $ct 'hidden-source-mutants.json') | ConvertFrom-Json | Where-Object { $_.name -like $MutantFilter } } else { @() }
+  $mutants = if ($hsGreen) { (Get-Content -Raw (Join-Path $ct 'hidden-source-mutants.json') | ConvertFrom-Json) | Where-Object { $_.name -like $MutantFilter } } else { @() }
   $mutLog = @()
   foreach ($m in $mutants) {
     $mdir = Join-Path $env:TEMP "rwp0-hsmut-$rand"
