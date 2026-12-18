@@ -258,5 +258,305 @@
         "replace": "    if (this.hung && this.now() < 60_000) {"
       }
     ]
+  },
+  {
+    "name": "U-b1 (rw-topics-pool-bound) the abandoned load is never told (abandon.abort() removed): a silent connection is never dropped, the slot stays pending",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "        abandon.abort();\n",
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "name": "U-b2 (rw-topics-pool-bound) topicsWrite clears on success only (the base behaviour)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "  try {\n    return await write;\n  } finally {\n    topicsChanged();\n  }",
+        "replace": "  const v = await write;\n  topicsChanged();\n  return v;"
+      }
+    ]
+  },
+  {
+    "name": "U-b3 (rw-topics-pool-bound) the signal is handed an already-fired controller (every load looks abandoned at once)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "this.load(abandon.signal)",
+        "replace": "this.load(AbortSignal.abort())"
+      }
+    ]
+  },
+  {
+    "name": "P-1 (rw-topics-pool-bound) pool bound removed: poolDb ignores the signal (a silent connection hangs for good)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  if (signal) {\n    return {\n      query:",
+        "replace": "  if (false as boolean) {\n    return {\n      query:"
+      }
+    ]
+  },
+  {
+    "name": "P-2 (rw-topics-pool-bound) the abandoned connection is released but not closed (end() skipped: it would be reused)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  c.end().catch(() => {}).finally(() => {",
+        "replace": "  Promise.resolve().finally(() => {"
+      }
+    ]
+  },
+  {
+    "name": "P-3 (rw-topics-pool-bound) a connect that answers after the abandon is used and handed back, not closed",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "      drop(c); // the connect answered after the abandon: never used\n      throw new Error(ABANDONED);",
+        "replace": "      c.release();\n      throw new Error(ABANDONED);"
+      }
+    ]
+  },
+  {
+    "name": "P-4 (rw-topics-pool-bound) the abandon is not raced against the work (a silent query is waited for)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "return await Promise.race([work, aborted]);",
+        "replace": "return await work;"
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle suppress (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(deps.db.tx(",
+        "replace": "SuppressResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle suppress (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(deps.db.tx(",
+        "replace": "SuppressResult, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle suppress (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(lc.suppress(",
+        "replace": "SuppressResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(lc.suppress("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle suppress (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SuppressResult, await topicsWrite(lc.suppress(",
+        "replace": "SuppressResult, await (lc.suppress("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle sever (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(deps.db.tx(",
+        "replace": "SeverResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle sever (signed-in)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(deps.db.tx(",
+        "replace": "SeverResult, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle sever (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(lc.sever(",
+        "replace": "SeverResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(lc.sever("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle sever (unsigned)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "SeverResult, await topicsWrite(lc.sever(",
+        "replace": "SeverResult, await (lc.sever("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle erase (tx)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "hideTomb(who, await topicsWrite(deps.db.tx(",
+        "replace": "hideTomb(who, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle erase (tx)",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "hideTomb(who, await topicsWrite(deps.db.tx(",
+        "replace": "hideTomb(who, await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at lifecycle lift",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const lifted = await topicsWrite(deps.db.tx(",
+        "replace": "const lifted = await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })(deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at lifecycle lift",
+    "edits": [
+      {
+        "file": "contracts/routes/lifecycle.ts",
+        "find": "const lifted = await topicsWrite(deps.db.tx(",
+        "replace": "const lifted = await (deps.db.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup sever",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupSevered, await topicsWrite(",
+        "replace": "CleanupSevered, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup sever",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupSevered, await topicsWrite(",
+        "replace": "CleanupSevered, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup erase",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupErased, await topicsWrite(",
+        "replace": "CleanupErased, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup erase",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupErased, await topicsWrite(",
+        "replace": "CleanupErased, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup process-all",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "ProcessAllResult, await topicsWrite(",
+        "replace": "ProcessAllResult, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup process-all",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "ProcessAllResult, await topicsWrite(",
+        "replace": "ProcessAllResult, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-s (rw-topics-pool-bound) success-only clear at cleanup lift",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupLifted, await topicsWrite(",
+        "replace": "CleanupLifted, await (async (p) => { const v = await p; (await import(\"../logic/topics_cache.ts\")).topicsChanged(); return v; })("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at cleanup lift",
+    "edits": [
+      {
+        "file": "contracts/routes/cleanup.ts",
+        "find": "CleanupLifted, await topicsWrite(",
+        "replace": "CleanupLifted, await ("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at legacy restore",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "await topicsWrite(repo.restore(",
+        "replace": "await (repo.restore("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at legacy purge",
+    "edits": [
+      {
+        "file": "routes/sources.ts",
+        "find": "res = await topicsWrite(contractDb.tx(",
+        "replace": "res = await (contractDb.tx("
+      }
+    ]
+  },
+  {
+    "name": "E-r (rw-topics-pool-bound) clear removed at the note-row delete",
+    "edits": [
+      {
+        "file": "repositories/notes.ts",
+        "find": "await topicsWrite(query(",
+        "replace": "await (query("
+      }
+    ]
   }
 ]

@@ -21,8 +21,83 @@ export interface PoolLike {
   connect(): Promise<PoolClient>;
 }
 
+// rw-topics-pool-bound: a read that can be abandoned. deno-postgres v0.19.3 sets neither a TCP keepalive nor a per-query timeout, so a
+// half-open connection that never answers would keep its caller waiting for good. A Db built with a signal races every connect and
+// query against it; when the signal fires, the connection in use is CLOSED (end()) - not handed back - and the call rejects. The pool
+// reconnects a closed client the next time it hands it out (DeferredAccessStack checks `connected`), so a dropped connection costs one
+// reconnect and a hung one is never reused. A connect that answers after the abandon is closed at once.
+export const ABANDONED = "database read abandoned: its connection was dropped";
+function dropClient(c: PoolClient): void {
+  // end() writes a Terminate and closes the socket; on a dead peer it can still stall, so nothing waits for it
+  c.end().catch(() => {}).finally(() => {
+    try {
+      c.release();
+    } catch { /* already back in the pool */ }
+  });
+}
+async function boundedUse<T>(pool: PoolLike, signal: AbortSignal, use: (c: PoolClient) => Promise<T>): Promise<T> {
+  if (signal.aborted) throw new Error(ABANDONED);
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error(ABANDONED));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  aborted.catch(() => {});
+  let client: PoolClient | undefined;
+  let dropped = false;
+  const drop = (c: PoolClient) => {
+    if (dropped) return;
+    dropped = true;
+    dropClient(c);
+  };
+  const connecting = pool.connect().then((c) => {
+    client = c;
+    if (signal.aborted) {
+      drop(c); // the connect answered after the abandon: never used
+      throw new Error(ABANDONED);
+    }
+    return c;
+  });
+  connecting.catch(() => {});
+  try {
+    const c = await Promise.race([connecting, aborted]);
+    const work = use(c);
+    work.catch(() => {}); // an answer or failure after the abandon is dropped
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    if (client) {
+      if (signal.aborted) drop(client);
+      else client.release();
+    }
+  }
+}
+
 // A Db over a pool: every query takes a connection; tx() is BEGIN/COMMIT on one connection.
-export function poolDb(pool: PoolLike): Db {
+// With a `signal` (rw-topics-pool-bound) each call is abandonable as described above: abort = the connection is closed and the call rejects.
+export function poolDb(pool: PoolLike, signal?: AbortSignal): Db {
+  if (signal) {
+    return {
+      query: <T>(sql: string, args: unknown[] = []) =>
+        boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),
+      tx: <T>(fn: (db: Db) => Promise<T>) =>
+        boundedUse(pool, signal, async (c) => {
+          await c.queryObject("BEGIN");
+          try {
+            const out = await fn(clientDb(c));
+            await c.queryObject("COMMIT");
+            return out;
+          } catch (e) {
+            if (!signal.aborted) {
+              try {
+                await c.queryObject("ROLLBACK");
+              } catch { /* connection already broken */ }
+            }
+            throw e;
+          }
+        }),
+    };
+  }
   return {
     query: async <T>(sql: string, args: unknown[] = []) => {
       const c = await pool.connect();

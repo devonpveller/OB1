@@ -28,9 +28,12 @@
 // with the "still pending" error, and the reads fail with it (the old list is still never served past the bound). So a database
 // that hangs gets ONE pending connect however long it hangs. When the abandoned load settles (its answer is dropped) the next read
 // or tick starts a new refresh as usual. There is deliberately no timed escape: any escape would start a second pending load.
+// The load is not left to hang (rw-topics-pool-bound): it is handed an AbortSignal that fires when its refresh is abandoned. The production
+// load reads through a Db built on that signal (contracts/db.ts poolDb), which CLOSES the connection in use and rejects, so the load
+// settles, `hung` clears, and the next read starts one new load on a fresh connection. A load that ignores the signal behaves as above.
 // Cleared on hide / erase (operator decision 2026-12-16, after tester attempt 2): every workbench path that hides, cuts loose, erases,
-// restores or lifts a source, or deletes a wiki page, calls topicsChanged() AFTER its transaction committed (the call sites are listed in
-// the findings). That empties every list at once (the next read waits for a fresh one, or joins the refresh a kept-warm list starts) and
+// restores or lifts a source, or deletes a wiki page, clears through topicsWrite() once its write has SETTLED - on success and on an error alike,
+// since a COMMIT that landed while the client saw an error has hidden the source (rw-topics-pool-bound; the call sites are listed in the findings). That empties every list at once (the next read waits for a fresh one, or joins the refresh a kept-warm list starts) and
 // moves the data generation on, so a refresh that was already running - it may have read the pre-change rows - can never put its answer
 // back (the same late-answer rule as F2), and a read that arrives after the change waits for a refresh that STARTED after it. The
 // maxAgeMs bound stays the backstop for changes made outside the workbench (the wiki service, a migration, an operator's SQL).
@@ -45,10 +48,16 @@ export function topicsChanged(): void {
     if (c) c.invalidate(); else live.delete(r);
   }
 }
-// for a write path: `return send(c, X, afterTopicsChange(await write(...)))` - clears the lists only once the write has returned
-export function afterTopicsChange<T>(v: T): T {
-  topicsChanged();
-  return v;
+// for a write path: `return send(c, X, await topicsWrite(write(...)))` - clears the lists once the write has SETTLED, whichever way
+// (rw-topics-pool-bound): a COMMIT that reached the server while the client saw an error (the reply was lost) has hidden the source
+// just the same, and a retry would be refused (409) without ever reaching a clear. A clear is cheap and idempotent, so a write that
+// failed before its commit clears too. A request refused before it reaches the write does not call this.
+export async function topicsWrite<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } finally {
+    topicsChanged();
+  }
 }
 
 export const TOPICS_REFRESH_TIMEOUT_MS = 10_000;
@@ -64,7 +73,7 @@ export class TopicsCache {
   refreshes = 0; // how many refreshes were started (tests and the load check read it)
 
   constructor(
-    private readonly load: () => Promise<TopicsAnswer>,
+    private readonly load: (signal: AbortSignal) => Promise<TopicsAnswer>,
     readonly maxAgeMs: number,
     private readonly now: () => number = () => performance.now(),
     private readonly log: (msg: string) => void = () => {},
@@ -96,13 +105,17 @@ export class TopicsCache {
     const started = this.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
+    const abandon = new AbortController();
     const answer = new Promise<TopicsAnswer>((resolve, reject) => {
       timer = setTimeout(() => {
         if (gen === this.generation) this.generation++; // abandon it: a late answer is dropped
         if (!settled) this.hung = true; // its load is still pending: no new load until it settles
         reject(new Error(`topics refresh took over ${this.refreshTimeoutMs} ms`));
+        // rw-topics-pool-bound: tell the load it was abandoned, so a Db built on the signal (db.ts poolDb) drops its connection and the
+        // load rejects: `hung` clears (below) and the next read starts ONE new load. A load that ignores the signal stays pending.
+        abandon.abort();
       }, this.refreshTimeoutMs);
-      this.load().then((value) => {
+      this.load(abandon.signal).then((value) => {
         settled = true;
         this.hung = false; // only one load is ever pending, so whichever settles is the one that held the slot
         if (gen === this.generation) this.list = { at: started, value }; // an abandoned or pre-change refresh never sets the list
