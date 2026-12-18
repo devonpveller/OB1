@@ -5,10 +5,20 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CHOSEN_MAX, CLAIMS_LISTED_MAX, FOCUS_MAX, LENGTH_MAX, LENGTH_MIN, LENGTH_PRESETS, PASSAGE_MAX, SCOPES as FAKE_SCOPES, SENTENCES, SOURCES_LISTED_MAX, TEXT_MAX } from "../e2e/podcasts-fake.mjs";
+import { transformSync } from "esbuild";
+import { findPassage as fakePassage, findSection as fakeSection, createFake, CHOSEN_MAX, CLAIMS_LISTED_MAX, FOCUS_MAX, LENGTH_MAX, LENGTH_MIN, LENGTH_PRESETS, PASSAGE_MAX, SCOPES as FAKE_SCOPES, SENTENCES, SOURCES_LISTED_MAX, TEXT_MAX } from "../e2e/podcasts-fake.mjs";
 import { SCOPES as APP_SCOPES, SENTENCE, PREVIEW_SENTENCE, TITLE_MAX } from "../src/components/about/about-data";
 
 const BASE = resolve(__dirname, "../../workbench/src/contracts");
+// The server's own functions, compiled from its source here: the app's type-check and its image build never resolve the server tree, and the test runner's module loader
+// does not read outside the app. Only the runtime import (BadRequest) is stood in for.
+type Srv = { findPassage(doc: string, p: string): string | null; findSection(doc: string, n: string): string | null };
+const getSrv = async (): Promise<Srv> => {
+  const code = transformSync(src("logic/pod_about.ts").replace(/^import .*$/gm, ""), { loader: "ts", format: "cjs" }).code;
+  const mod: { exports: Srv } = { exports: {} as Srv };
+  new Function("module", "exports", "BadRequest", code)(mod, mod.exports, class BadRequest extends Error {});
+  return mod.exports;
+};
 const have = existsSync(resolve(BASE, "logic/pod_about.ts"));
 const src = (f: string) => readFileSync(resolve(BASE, f), "utf8").replace(/\r\n/g, "\n");
 const FAKE = readFileSync(resolve(__dirname, "../e2e/podcasts-fake.mjs"), "utf8").replace(/\r\n/g, "\n");
@@ -100,5 +110,53 @@ describe.skipIf(!have)("the fake and the dialog match the server's About source"
     for (const k of [400, 404, 409] as const) { expect(SENTENCE[k].length).toBeGreaterThan(20); expect(PREVIEW_SENTENCE[k].length).toBeGreaterThan(20); }
     expect(Object.keys(SENTENCE).sort()).toEqual(["0", "400", "404", "409"]);
     for (const v of Object.values(SENTENCES)) { expect(Object.values(SENTENCE)).not.toContain(v); expect(Object.values(PREVIEW_SENTENCE)).not.toContain(v); }
+  });
+});
+
+// round 5: the fake's passage and section rules are the server's, run side by side over the same documents (the fake once took a highlight found anywhere in the
+// text, which the server refuses: the lab said yes where the real thing says no)
+describe.skipIf(!have)("the fake's highlight and section rules ARE the server's (behaviour, not text)", () => {
+  const DOC = "The quick brown fox jumps over the lazy dog.\n\n# Overview\nThe overview  words\tlive here.\n\n## Power\nThe board draws 380 W under load.\n\n## Notes\nfirst notes\n\n## Notes\nsecond notes\n\n# C#\nsharp words\n\n## Closed ##\nclosed body\n\n### Deep\ndeep body\n\n#NoSpace\nnot a heading\n\n#\n\n# Cooling #\nStock coolers throttle.";
+  const PASSAGES = ["lazy dog", "lazy dog.", "uick brown", "The quick", "quick brown fox", "quick   brown\nfox", "The quick brown fox jumps over the lazy dog.", "dog", "dog.", "", "   ", "overview words", "overview  words live", "380 W", "W under", "xyz", "The", "he quick"];
+  const NAMES = ["Overview", "overview", "  OVERVIEW ", "# Overview", "Power", "Notes", "C#", "C", "Closed", "Closed ##", "Deep", "NoSpace", "#NoSpace", "", "Cooling", "Nothing", "Intro"];
+  it("findPassage: the same answer for every passage, including the part-word and the stops-before-punctuation ones the server refuses", async () => {
+    const srv = await getSrv();
+    for (const p of PASSAGES) expect(fakePassage(DOC, p), JSON.stringify(p)).toBe(srv.findPassage(DOC, p));
+    expect(srv.findPassage(DOC, "lazy dog")).toBeNull(); // the pinned fact the fake used to get wrong
+    expect(srv.findPassage(DOC, "uick brown")).toBeNull();
+    expect(fakePassage(DOC, "lazy dog")).toBeNull();
+    expect(fakePassage(DOC, "uick brown")).toBeNull();
+  });
+  it("findSection: the same answer for every heading name, a repeated name takes the first, and an empty or unknown one is null", async () => {
+    const srv = await getSrv();
+    for (const n of NAMES) expect(fakeSection(DOC, n), JSON.stringify(n)).toBe(srv.findSection(DOC, n));
+    expect(srv.findSection(DOC, "Notes")).toContain("first notes");
+    expect(srv.findSection(DOC, "Notes")).not.toContain("second notes");
+  });
+  it("through the fake's own preview: a part-word highlight is a 400, a whole-word one is counted, a section counts its body (not its heading name)", async () => {
+    const srv = await getSrv();
+    const f = createFake();
+    const sub = f.people.alice.sub;
+    const path = "documents/k-a/Drift.md";
+    f.seed.document(sub, { path, title: "Drift", body: DOC });
+    const prev = (options: object) => f.handle("POST", "/workbench/contract/podcasts/inputs-preview", { from: { kind: "document", id: path }, options }, "alice");
+    expect(prev({ scope: "highlight", passage: "lazy dog" }).status).toBe(400);
+    expect(prev({ scope: "highlight", passage: "uick brown" }).status).toBe(400);
+    const ok = prev({ scope: "highlight", passage: "lazy dog." });
+    expect(ok.status).toBe(200);
+    expect(ok.body.text_chars).toBe(Array.from(srv.findPassage(DOC, "lazy dog.")!).length);
+    const sec = prev({ scope: "section", passage: "Power" });
+    expect(sec.status).toBe(200);
+    expect(sec.body.text_chars).toBe(Array.from(srv.findSection(DOC, "Power")!).length);
+    expect(prev({ scope: "section", passage: "Nothing" }).status).toBe(400);
+  });
+  it("what the dialog's selection snap sends is always accepted by the server's rule (a selection that starts mid-word or stops before punctuation)", async () => {
+    const srv = await getSrv();
+    const { snapToWords } = await import("../src/components/about/about-data");
+    const D = "The quick brown fox jumps over the lazy dog.";
+    for (const [a, b] of [[5, 15], [35, 43], [4, 9], [0, 3], [10, 44], [36, 40]] as const) {
+      const snapped = snapToWords(D, a, b)!;
+      expect(srv.findPassage(D, snapped), `${a}-${b} -> ${snapped}`).not.toBeNull();
+    }
   });
 });

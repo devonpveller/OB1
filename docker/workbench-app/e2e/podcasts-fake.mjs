@@ -118,6 +118,60 @@ export function parseRange(header, size) {
   return { kind: "partial", start, end: Math.min(end, size - 1) };
 }
 
+const wsKey = (x) => x.replace(/\s+/g, " ").trim();
+// the server's own passage and section rules (logic/pod_about.ts findPassage, headingOf, findSection), copied as they are: the drift test runs both over the same documents
+export function findPassage(doc, passage) {
+  const want = passage.trim().split(/\s+/).filter(Boolean);
+  if (!want.length) return null;
+  const words = [];
+  const rx = /\S+/g;
+  for (let m = rx.exec(doc); m; m = rx.exec(doc)) words.push({ w: m[0], from: m.index, to: m.index + m[0].length });
+  if (words.length < want.length) return null;
+  const fail = new Array(want.length).fill(0);
+  for (let i = 1, k = 0; i < want.length; i++) {
+    while (k > 0 && want[i] !== want[k]) k = fail[k - 1];
+    if (want[i] === want[k]) k++;
+    fail[i] = k;
+  }
+  for (let i = 0, k = 0; i < words.length; i++) {
+    while (k > 0 && words[i].w !== want[k]) k = fail[k - 1];
+    if (words[i].w === want[k]) k++;
+    if (k === want.length) return doc.slice(words[i - want.length + 1].from, words[i].to);
+  }
+  return null;
+}
+
+function headingOf(line) {
+  let level = 0;
+  while (level < line.length && line.charCodeAt(level) === 35) level++; // '#'
+  if (level < 1 || level > 6 || level >= line.length || !/\s/.test(line[level])) return null;
+  let end = line.length;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  let e2 = end;
+  while (e2 > level && line.charCodeAt(e2 - 1) === 35) e2--; // a closing run of hashes
+  if (e2 < end && e2 > level && /\s/.test(line[e2 - 1])) end = e2; // only when it stands apart from the text (as the old rule: "title ##")
+  else if (e2 < end && e2 === level) end = e2;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  return { level, title: line.slice(level, end) };
+}
+
+export function findSection(doc, name) {
+  const lines = doc.split(/\r?\n/);
+  const want = wsKey(name).replace(/^#+\s*/, "").toLowerCase();
+  for (let i = 0; i < lines.length; i++) {
+    const m = headingOf(lines[i]);
+    if (!m || m.title.trim() === "" && want !== "" || wsKey(m.title).toLowerCase() !== want) continue;
+    let end = lines.length;
+    for (let j = i + 1; j < lines.length; j++) {
+      const h = headingOf(lines[j]);
+      if (h && h.title.trim() !== "" && h.level <= m.level) { end = j; break; }
+    }
+    const body = lines.slice(i, end).join("\n").trim();
+    return body || null;
+  }
+  return null;
+}
+
 export function createFake({ now = () => Date.now() } = {}) {
   let tick = 0;
   const iso = () => new Date(now() + ++tick * 1000).toISOString();
@@ -228,7 +282,6 @@ export function createFake({ now = () => Date.now() } = {}) {
     if (out.scope === undefined && (out.chosen || out.passage)) out.scope = scope;
     return out;
   }
-  const wsKey = (x) => x.replace(/\s+/g, " ").trim();
   // the owner-checked parts of a thing (repo/episode_inputs.ts resolveParts): its head, its claims (the caller's own, at most CLAIMS_LISTED_MAX) and its active sources (at most SOURCES_LISTED_MAX)
   function partsOf(sub, from) {
     if (!resolves(sub, from)) return null;
@@ -267,13 +320,13 @@ export function createFake({ now = () => Date.now() } = {}) {
     let pre = [];
     if (p.document !== undefined) {
       if (scope === "highlight") {
-        if (!wsKey(p.document).includes(wsKey(o.passage ?? ""))) throw new Bad(SENTENCES.notFoundPassage);
-        pre = [o.passage];
+        const found = findPassage(p.document, o.passage ?? "");
+        if (found === null) throw new Bad(SENTENCES.notFoundPassage);
+        pre = [found];
       } else if (scope === "section") {
-        const want = wsKey(o.passage ?? "").replace(/^#+\s*/, "").toLowerCase();
-        const hit = p.document.split(/\r?\n/).some((l) => { const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l); return !!m && wsKey(m[2]).toLowerCase() === want; });
-        if (!hit) throw new Bad(SENTENCES.notFoundSection);
-        pre = [o.passage];
+        const found = findSection(p.document, o.passage ?? "");
+        if (found === null) throw new Bad(SENTENCES.notFoundSection);
+        pre = [found];
       } else pre = [p.document];
     }
     const kept = picked;

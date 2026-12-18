@@ -204,11 +204,48 @@ export function aboutOf(kind: AboutKind, scope: string, name: string, passage: s
 }
 
 // ---- a document's section: the heading above a place in its text (the server finds a section by its heading, logic/pod_about.ts findSection)
+// headingOf is the server's own reading of a heading line (logic/pod_about.ts headingOf), so the name this sends is the one the server looks for.
+function headingOf(line: string): { level: number; title: string } | null {
+  let level = 0;
+  while (level < line.length && line.charCodeAt(level) === 35) level++;
+  if (level < 1 || level > 6 || level >= line.length || !/\s/.test(line[level])) return null;
+  let end = line.length;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  let e2 = end;
+  while (e2 > level && line.charCodeAt(e2 - 1) === 35) e2--;
+  if (e2 < end && e2 > level && /\s/.test(line[e2 - 1])) end = e2;
+  else if (e2 < end && e2 === level) end = e2;
+  while (end > level && /\s/.test(line[end - 1])) end--;
+  return { level, title: line.slice(level, end) };
+}
+const headKey = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
 export function sectionAt(body: string, offset: number): string | null {
   const upTo = body.slice(0, Math.max(0, offset)).split(/\r?\n/);
   for (let i = upTo.length - 1; i >= 0; i--) {
-    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(upTo[i]);
-    if (m && m[2].trim()) return m[2].trim();
+    const m = headingOf(upTo[i]);
+    if (m && m.title.trim()) return m.title.trim();
   }
   return null;
+}
+/** True when more than one heading of the document has this name. The server takes the FIRST heading of a name, so for a repeated name "This section" could
+ * mean another section than the one the person is in; the dialog turns it off (the API takes no occurrence yet). */
+export function sectionRepeats(body: string, name: string): boolean {
+  const want = headKey(name);
+  let n = 0;
+  for (const line of body.split(/\r?\n/)) {
+    const m = headingOf(line);
+    if (m && m.title.trim() !== "" && headKey(m.title) === want && ++n > 1) return true;
+  }
+  return false;
+}
+
+// ---- a highlight the server will accept: the server matches WHOLE whitespace-separated words, punctuation included (logic/pod_about.ts findPassage).
+// A selection that starts or stops inside a word is widened to the words it touches, so what is sent is words of the document as they are written there.
+/** The selected span [from, to) of `body` widened to whole words, or null when it holds no word. */
+export function snapToWords(body: string, from: number, to: number): string | null {
+  let a = Math.max(0, Math.min(from, to)), b = Math.min(body.length, Math.max(from, to));
+  if (!/\S/.test(body.slice(a, b))) return null;
+  while (a > 0 && /\S/.test(body[a - 1])) a--;
+  while (b < body.length && /\S/.test(body[b])) b++;
+  return body.slice(a, b).trim() || null;
 }

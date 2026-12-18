@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
-const S = "src/components/about/PodAbout.tsx", D = "src/components/about/about-data.ts", C = "src/components/about/about.css", F = "e2e/podcasts-fake.mjs", P = "src/screens/podcasts/Podcasts.tsx";
+const S = "src/components/about/PodAbout.tsx", D = "src/components/about/about-data.ts", C = "src/components/about/about.css", F = "e2e/podcasts-fake.mjs", P = "src/screens/podcasts/Podcasts.tsx", E = "src/screens/document-editor/DocEditor.tsx";
 export const MUTANTS = [
   // the ordered reader
   { name: "reader-keeps-an-older-answer", file: S, from: "if (my === seq.current && epoch === stateEpoch()) setS({ state: \"ok\", data });", to: "if (epoch === stateEpoch()) setS({ state: \"ok\", data });" },
@@ -82,6 +82,42 @@ export const MUTANTS = [
   { name: "css-item-does-not-wrap", file: C, from: ".about .about-item { display: flex; flex-wrap: wrap;", to: ".about .about-item { display: flex;" },
   { name: "css-dialog-scrolls-sideways", file: C, from: "padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; }", to: "padding: 18px; display: flex; flex-direction: column; gap: 14px; }" },
   { name: "css-label-cannot-break", file: C, from: ".about .about-label { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }", to: ".about .about-label { font-weight: 500; font-size: 13px; }" },
+  // round 5: the person AND the dialog are re-checked before EACH awaited write (one condition removed at a time)
+  { name: "live-not-rechecked-after-the-who-check", file: S, from: "if (!live.current || epoch !== stateEpoch()) return; // a different person is on the page: nothing is sent, nothing is said", to: "if (epoch !== stateEpoch()) return;" },
+  { name: "epoch-not-rechecked-after-the-snapshot-read", file: S, from: `catch { before = null; }
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `catch { before = null; }
+      if (!live.current) return;` },
+  { name: "live-not-rechecked-after-the-snapshot-read", file: S, from: `catch { before = null; }
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `catch { before = null; }
+      if (epoch !== stateEpoch()) return;` },
+  { name: "snapshot-read-recheck-removed", file: S, from: `catch { before = null; }
+      if (!live.current || epoch !== stateEpoch()) return;`, to: "catch { before = null; }" },
+  { name: "live-not-rechecked-after-the-write", file: S, from: `const out = await makePodcast(body);
+      if (!live.current || epoch !== stateEpoch()) return;`, to: `const out = await makePodcast(body);
+      if (epoch !== stateEpoch()) return;` },
+  { name: "epoch-not-rechecked-after-retrys-list-read", file: S, from: `    going.current = false;
+    if (!live.current || epoch !== stateEpoch()) return;
+    if (!made)`, to: `    going.current = false;
+    if (!live.current) return;
+    if (!made)` },
+  { name: "live-not-rechecked-after-retrys-list-read", file: S, from: `    going.current = false;
+    if (!live.current || epoch !== stateEpoch()) return;
+    if (!made)`, to: `    going.current = false;
+    if (epoch !== stateEpoch()) return;
+    if (!made)` },
+  { name: "retrys-list-read-recheck-removed", file: S, from: `    going.current = false;
+    if (!live.current || epoch !== stateEpoch()) return;
+    if (!made)`, to: `    going.current = false;
+    if (!made)` },
+  // round 5: only a highlight the server will accept is sent; a repeated heading is not one section
+  { name: "selection-sent-as-it-is", file: E, from: "sel && !sel.empty ? snapToWords(text, sel.from, sel.to) :", to: "sel && !sel.empty ? text.slice(sel.from, sel.to).trim() :" },
+  { name: "snap-keeps-a-half-word-at-the-end", file: D, from: "while (b < body.length && /\\S/.test(body[b])) b++;", to: "" },
+  { name: "snap-keeps-a-half-word-at-the-start", file: D, from: "while (a > 0 && /\\S/.test(body[a - 1])) a--;", to: "" },
+  { name: "repeated-heading-not-looked-for", file: E, from: "repeats: section !== null && sectionRepeats(text, section),", to: "repeats: false," },
+  { name: "dialog-ignores-a-repeated-heading", file: S, from: "section.length <= passageMax && !sectionRepeats ? section : null;", to: "section.length <= passageMax ? section : null;" },
+  { name: "repeat-count-says-one-is-many", file: D, from: "headKey(m.title) === want && ++n > 1) return true;", to: "headKey(m.title) === want && ++n > 0) return true;" },
+  { name: "fake-highlight-found-anywhere", file: F, from: 'const found = findPassage(p.document, o.passage ?? "");', to: 'const found = wsKey(p.document).includes(wsKey(o.passage ?? "")) ? o.passage : null;' },
+  { name: "fake-section-is-the-heading-name", file: F, from: 'const found = findSection(p.document, o.passage ?? "");', to: 'const found = findSection(p.document, o.passage ?? "") === null ? null : o.passage;' },
   // the entry points
   { name: "ideas-button-removed", file: "src/screens/ideas/Ideas.tsx", from: "data-testid=\"act-podcast\">Discuss it as a podcast</button>", to: "data-testid=\"act-podcast-x\">Discuss it as a podcast</button>" },
   { name: "research-offers-it-for-a-running-run", file: "src/screens/research/Research.tsx", from: "{d.run.group === \"done\" && !d.run.archived && <button", to: "{<button" },

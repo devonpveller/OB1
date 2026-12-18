@@ -33,6 +33,8 @@ export type PodAboutProps = {
   /** a document: the words the person highlighted, and the heading of the section they are in */
   highlight?: string | null;
   section?: string | null;
+  /** a document: the heading name occurs more than once, so "This section" cannot say which one (the server takes the first of that name) */
+  sectionRepeats?: boolean;
   onClose: () => void;
   /** after the request was accepted (the Podcasts screen reads its In progress list again) */
   onMade?: () => void;
@@ -65,7 +67,7 @@ const MARKER_WORDS: Record<string, string> = { private: "private", cloud: "cloud
 const nf = (n: number) => n.toLocaleString("en-US");
 const askedKey = (a: Asked) => a.scope + "|" + (a.passage ?? "") + "|" + (a.scope === "chosen" ? a.chosen.map(keyOf).sort().join(",") : "");
 
-export function PodAbout({ kind, id, label: given, subject, highlight = null, section = null, onClose, onMade }: PodAboutProps) {
+export function PodAbout({ kind, id, label: given, subject, highlight = null, section = null, sectionRepeats = false, onClose, onMade }: PodAboutProps) {
   const toast = useToast();
   const heading = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -76,7 +78,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   const scopes = SCOPES[kind];
   const passageMax = 4000;
   const usableHighlight = highlight && highlight.trim() && highlight.length <= passageMax ? highlight : null;
-  const usableSection = section && section.trim() && section.length <= passageMax ? section : null;
+  const usableSection = section && section.trim() && section.length <= passageMax && !sectionRepeats ? section : null;
   const [scope, setScope] = useState(() => firstScope(kind, { highlight: usableHighlight, section: usableSection }));
   const [ticks, setTicks] = useState<Chosen[]>([]);
   const [focus, setFocus] = useState("");
@@ -221,7 +223,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   const about = aboutOf(kind, scope, label, passage);
   const scopeOk = (s: string) => !needsPassage(s) || (s === "highlight" ? !!usableHighlight : !!usableSection);
   const tickable = canChoose(kind);
-  const sectionNote = (s: string) => (s === "highlight" && !usableHighlight ? (highlight && highlight.length > passageMax ? `A highlight can be at most ${nf(passageMax)} characters.` : "Highlight some text first.") : s === "section" && !usableSection ? "No section heading is above where you are." : "");
+  const sectionNote = (s: string) => (s === "highlight" && !usableHighlight ? (highlight && highlight.length > passageMax ? `A highlight can be at most ${nf(passageMax)} characters.` : "Highlight some text first.") : s === "section" && !usableSection ? (sectionRepeats ? "More than one section here has this heading, so the one you are in cannot be told from the others." : "No section heading is above where you are.") : "");
 
   return (
     <div className="about" data-testid="about" ref={root} onKeyDown={onKeyDown}>

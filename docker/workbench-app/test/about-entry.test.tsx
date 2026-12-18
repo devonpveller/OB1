@@ -217,3 +217,72 @@ describe("the address /podcasts?about=<kind>:<id>", () => {
     expect(window.location.pathname).toBe("/podcasts");
   });
 });
+
+describe("round 5: the writing surface sends only what the server will accept", () => {
+  const TEXT = "The quick brown fox jumps over the lazy dog.\n\n## Notes\nfirst notes\n\n## Power\nthe power words here\n\n## Notes\nsecond notes here";
+  async function writing(): Promise<() => EditorView> {
+    const docs = createDocs({ now: () => Date.now() });
+    docs.reset();
+    const pod = createPod();
+    const P = "documents/k-a/Hardware/cpu.md";
+    pod.seed.document(pod.people.alice.sub, { path: P, title: "ALPHA Upgrading the CPU", body: TEXT });
+    pod.seed.team(pod.people.alice.sub, { name: "Morning team" });
+    const me = PEOPLE.alice;
+    setFetcher(async (u, init) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      sent.push({ method, url: u, body });
+      const path = u.split("?")[0];
+      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
+      if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+      if (path === "/workbench/settings") return j({ settings: [] });
+      if (path === "/workbench/contract/documents/pending-refs") return j({ path: "", pending_refs: [], total: 0 });
+      if (path === "/workbench/documents/references") return j({ path: "", style: "ieee", references: [], listed: [] });
+      const r = docs.handle("alice", method, u, body ?? {});
+      if (r) return j(r.body, r.status);
+      if (path === "/workbench/contract/sessions") return j({ sessions: [] });
+      if (path === "/workbench/intake/jobs") return j({ jobs: [] });
+      if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
+      if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
+      return j({ error: "not found" }, 404);
+    });
+    window.history.pushState({}, "", "/documents/d/" + uid(P));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v\d/));
+    const view = () => EditorView.findFromDOM(screen.getByTestId("doc-editor").querySelector(".cm-editor") as HTMLElement)!;
+    act(() => { view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: TEXT } }); });
+    return view;
+  }
+  const select = async (view: () => EditorView, from: number, to: number) => {
+    act(() => { view().dispatch({ selection: { anchor: from, head: to } }); });
+    await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/characters selected/));
+  };
+  it.each([["uick brown", "quick brown"], ["lazy dog", "lazy dog."], ["dog", "dog."], ["The qu", "The quick"]])("a selection of %j (part of a word, or stopping before the full stop) is sent as %j, and the server's rule takes it", async (picked, sentAs) => {
+    const view = await writing();
+    const at = TEXT.indexOf(picked);
+    await select(view, at, at + picked.length);
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    await screen.findByTestId("goes-count");
+    expect(previews()[0].body.options).toEqual({ scope: "highlight", passage: sentAs });
+    expect(screen.queryByTestId("goes-failed-said")).toBeNull();
+  });
+  it("in the second of two '## Notes' sections 'This section' is off with its reason, and no section is asked for; in a heading that occurs once it is on", async () => {
+    const view = await writing();
+    const at = TEXT.lastIndexOf("second notes");
+    act(() => { view().dispatch({ selection: { anchor: at } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    await screen.findByTestId("goes-count");
+    expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("about-scopes").textContent).toContain("More than one section here has this heading");
+    expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
+    fireEvent.click(screen.getByTestId("about-close"));
+    await waitFor(() => expect(screen.queryByTestId("about-dialog")).toBeNull());
+    const p = TEXT.indexOf("power words");
+    act(() => { view().dispatch({ selection: { anchor: p } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    await screen.findByTestId("goes-count");
+    expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", false);
+  });
+});

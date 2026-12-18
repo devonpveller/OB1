@@ -24,6 +24,9 @@ export const GENERIC_STAGE: string;
 export const TAB_KEY: string;
 export const TABS: string[];
 export function stageView(row: { state?: unknown; stage?: unknown; stage_progress?: unknown; ready_in_min?: unknown }): { stage: string | null; stage_step: number | null; stage_of: number | null; progress: number | null; ready_in_min: number | null };
+/** the server's own highlight and section rules (logic/pod_about.ts), copied; test/about-drift.test.ts runs both over the same documents */
+export function findPassage(doc: string, passage: string): string | null;
+export function findSection(doc: string, name: string): string | null;
 export function parseRange(header: string | undefined | null, size: number): { kind: "full" } | { kind: "partial"; start: number; end: number } | { kind: "unsatisfiable" };
 export type Who = "alice" | "bob" | "nobody";
 export type Answer = { status: number; body?: any; audio?: { start: number; end: number; size: number }; headers?: Record<string, string> };

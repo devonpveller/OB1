@@ -878,3 +878,123 @@ describe("round 4: the two guards the tester showed are not equivalent", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("round 5: the person AND the dialog are re-checked before EACH awaited write", () => {
+  const listRead = /GET .*podcasts\/requests/;
+  const readsOfList = () => sent.filter((s) => s.method === "GET" && s.url.includes("/podcasts/requests"));
+  const fail5 = (create: boolean) => { override = (m, u, b) => {
+    if (m === "POST" && u.endsWith("/podcasts/requests")) { if (create) fake.handle(m, u, b, who); return new Response("{}", { status: 502 }); }
+    return null;
+  }; };
+  const quiet = () => { expect(screen.getByTestId("toasts").textContent).toBe(""); expect(onMade).not.toHaveBeenCalled(); };
+  it("the person changes while the snapshot read is out: no request is sent with the earlier person's team and thing", async () => {
+    await open();
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    make();
+    await waitFor(() => expect(readsOfList()).toHaveLength(1));
+    act(() => resetState());
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(0);
+    quiet();
+  });
+  it("the dialog is gone while the snapshot read is out: nothing is sent", async () => {
+    const r = await open();
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    make();
+    await waitFor(() => expect(readsOfList()).toHaveLength(1));
+    r.unmount();
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(0);
+    expect(onMade).not.toHaveBeenCalled();
+  });
+  it("the dialog is gone while the who-check is out: not even the snapshot read goes out", async () => {
+    const r = await open();
+    const g = deferred();
+    holds.push({ re: /GET .*whoami/, p: g.p });
+    make();
+    r.unmount();
+    g.go();
+    await later();
+    expect(readsOfList()).toHaveLength(0);
+    expect(makes()).toHaveLength(0);
+  });
+  it("the dialog is gone while the request is out: no toast and no list refresh", async () => {
+    const r = await open();
+    const g = deferred();
+    holds.push({ re: /POST .*podcasts\/requests$/, p: g.p });
+    make();
+    await waitFor(() => expect(makes()).toHaveLength(1));
+    r.unmount();
+    g.go();
+    await later();
+    expect(onMade).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("Retry: the person changes while the list read is out: the 'already requested' toast and the list refresh do not reach the next person, and nothing is asked again", async () => {
+    await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    const before = readsOfList().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(readsOfList()).toHaveLength(before + 1));
+    act(() => resetState());
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(1);
+    quiet();
+  });
+  it("Retry: the dialog is gone while the list read is out: no toast, no list refresh, nothing asked again", async () => {
+    const r = await open();
+    fail5(true); make();
+    const card = await screen.findByTestId("about-failure");
+    const before = readsOfList().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(readsOfList()).toHaveLength(before + 1));
+    r.unmount();
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(1);
+    expect(onMade).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("Retry that finds the request NOT made: the person changes while the list read is out and no second request is sent for the next person", async () => {
+    await open();
+    fail5(false); make();
+    const card = await screen.findByTestId("about-failure");
+    override = null;
+    const before = readsOfList().length;
+    const g = deferred();
+    holds.push({ re: listRead, p: g.p });
+    fireEvent.click(within(card).getByTestId("fc-retry"));
+    await waitFor(() => expect(readsOfList()).toHaveLength(before + 1));
+    act(() => resetState());
+    g.go();
+    await later();
+    expect(makes()).toHaveLength(1);
+    quiet();
+  });
+});
+
+describe("round 5: a repeated heading turns 'This section' off", () => {
+  const doc = (more: Partial<PodAboutProps> = {}) => ({ kind: "document" as const, id: "documents/k-a/Plan.md", label: "Plan the upgrade", ...more });
+  it("with sectionRepeats the section is off, with a plain reason, and the dialog opens on the next scope", async () => {
+    await open(doc({ highlight: null, section: "Power", sectionRepeats: true }));
+    expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("scope-whole")).toHaveProperty("checked", true);
+    expect(screen.getByTestId("about-scopes").textContent).toContain("More than one section here has this heading, so the one you are in cannot be told from the others.");
+    expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
+  });
+  it("without it the section is offered as before", async () => {
+    await open(doc({ highlight: null, section: "Power" }));
+    expect(screen.getByTestId("scope-section")).toHaveProperty("disabled", false);
+    expect(screen.getByTestId("scope-section")).toHaveProperty("checked", true);
+  });
+});

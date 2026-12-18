@@ -2,7 +2,7 @@
 // trusted, the request built from it, the length, the focus line and a document's section.
 import { describe, it, expect } from "vitest";
 import {
-  canChoose, chosenFrom, firstScope, includedKeys, keyOf, makeBody, mapPreview, meaningOf, minutesOf, needsPassage, oneLine, optionsOf, sectionAt, SCOPES, SENTENCE, PREVIEW_SENTENCE,
+  canChoose, chosenFrom, firstScope, includedKeys, keyOf, makeBody, mapPreview, meaningOf, minutesOf, needsPassage, oneLine, optionsOf, sectionAt, sectionRepeats, snapToWords, SCOPES, SENTENCE, PREVIEW_SENTENCE,
   type Asked, type Preview,
 } from "../src/components/about/about-data";
 
@@ -123,5 +123,32 @@ describe("length, focus and section", () => {
   it("only 400, 404 and 409 mean something; the sentences are the app's own", () => {
     expect([400, 404, 409, 403, 500, 0, 502].map(meaningOf)).toEqual([400, 404, 409, 0, 0, 0, 0]);
     for (const s of [SENTENCE[400], SENTENCE[404], SENTENCE[409], PREVIEW_SENTENCE[400], PREVIEW_SENTENCE[404], PREVIEW_SENTENCE[409]]) expect(s.length).toBeGreaterThan(20);
+  });
+});
+
+describe("round 5: a highlight is whole words, and a repeated heading is not one section", () => {
+  const D = "The quick brown fox jumps over the lazy dog.";
+  it("snapToWords widens a selection to the words it touches: a mid-word start and a stop before the full stop", () => {
+    const at = (s: string) => D.indexOf(s);
+    expect(snapToWords(D, at("uick"), at("uick") + "uick brown".length)).toBe("quick brown");
+    expect(snapToWords(D, at("lazy"), at("lazy") + "lazy dog".length)).toBe("lazy dog.");
+    expect(snapToWords(D, at("dog"), at("dog") + 3)).toBe("dog.");
+    expect(snapToWords(D, at("brown"), at("brown") + 5)).toBe("brown");
+    expect(snapToWords(D, 5, 3)).toBe("The quick"); // a backwards selection
+    expect(snapToWords(D, 3, 4)).toBeNull(); // only a space
+    expect(snapToWords(D, 7, 7)).toBeNull();
+    expect(snapToWords("a\nsecond line here", 0, 6)).toBe("a\nsecond");
+  });
+  it("sectionRepeats: true when two headings read the same (case and spacing ignored), false for a name that occurs once", () => {
+    const b = "# Plan\nx\n## Notes\na\n## notes  \nb\n## Power\nc";
+    expect(sectionRepeats(b, "Notes")).toBe(true);
+    expect(sectionRepeats(b, "Power")).toBe(false);
+    expect(sectionRepeats(b, "Plan")).toBe(false);
+    expect(sectionRepeats("# A\n## A ##\n", "A")).toBe(true);
+  });
+  it("sectionAt reads a heading as the server does: a closing run of hashes goes, a hash glued to the text stays", () => {
+    expect(sectionAt("## Closed ##\ntext", 20)).toBe("Closed");
+    expect(sectionAt("# C#\ntext", 9)).toBe("C#");
+    expect(sectionAt("#NoSpace\ntext", 12)).toBeNull();
   });
 });
