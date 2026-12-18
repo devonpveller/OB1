@@ -5,7 +5,7 @@
 // <select>: one-picker rule). The start screen row is the frame's own generic row, passed in as children.
 import { useId, useRef, useState } from "react";
 import { TagChip } from "./TagChip";
-import { resetSetting, type Setting } from "./settings-data";
+import { guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
   ACCENTS, DENSITIES, appearanceEpoch, SAVED_CAP, TEXT_SIZES, THEMES, DEFAULT_LOOK, NAME_MAX,
   applySavedTheme, chooseLook, deleteSavedTheme, resetToWorkbenchDefault, saveTheme, useAppearance,
@@ -46,11 +46,12 @@ function Row({ row, stored, children, help, id }: { row: Setting | undefined; st
   );
 }
 
-export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: (r: Setting) => void; children?: React.ReactNode }) {
+export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; children?: React.ReactNode }) {
   const ap = useAppearance();
   const gid = useId();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [guardMsg, setGuardMsg] = useState(""); // "could not confirm who is signed in": one plain sentence, never the server's text
   const by = (k: string) => rows.find((r) => r.key === k);
   const startRow = by("ui.start_screen");
   const { look, saved, stored } = ap;
@@ -60,15 +61,20 @@ export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: 
   const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
   const pick = (patch: Partial<Look>) => void chooseLook(patch);
   const resetAll = () => void run(async () => {
-    // startRow is the row of the person who pressed the button; if the person changes while the look keys are being
-    // reset, the start-screen DELETE (versioned for them) must not go out under the next person's identity
+    // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
+    // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
+    // reset, the start-screen DELETE (versioned for them) must not go out under the next person's identity.
+    setGuardMsg("");
+    const w = who();
     const mine = appearanceEpoch();
-    await resetToWorkbenchDefault();
-    if (mine !== appearanceEpoch()) return;
+    const first = await guardedWrite(w, who, () => resetToWorkbenchDefault());
+    if (first.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+    if (first.kind === "other" || mine !== appearanceEpoch()) return;
     if (startRow && !startRow.is_default) {
-      const r = await resetSetting(startRow);
-      if (mine !== appearanceEpoch()) return; // answered for the earlier person: nothing of it is merged into the next one's list
-      if (r.ok) onRow(r.row);
+      const second = await guardedWrite(w, who, () => resetSetting(startRow));
+      if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+      if (second.kind === "other" || mine !== appearanceEpoch()) return; // answered for the earlier person: nothing of it is merged into the next one's list
+      if (second.value.ok) onRow(second.value.row);
     }
   });
   const save = () => void run(async () => { const r = await saveTheme(name); if (r.ok) setName(""); });
@@ -154,6 +160,7 @@ export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: 
 
       <div className="s-state" aria-live="polite">
         {ap.error && <span role="alert" className="err" data-testid="ap-error">{ap.error}</span>}
+        {guardMsg && <span role="alert" className="err" data-testid="ap-guard">{guardMsg}</span>}
       </div>
     </div>
   );

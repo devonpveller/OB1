@@ -134,6 +134,21 @@ export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
   return sub === w.subject ? "same" : "other";
 }
 
+// The one sentence a save says when it could not be tied to the person who clicked (signed out, or whoami could not be read): never the server's text.
+export const NOT_CONFIRMED = "Not saved: could not confirm who is signed in. Nothing was changed.";
+// ONE awaited write, judged for the person who clicked (rwr-settings-guards-r2): ask whoami first (nothing is sent for "other" or "unknown"), run the
+// write, and ask the page again afterwards ("other" = the person changed meanwhile: the answer is dropped, never shown or merged). A chain of writes
+// calls this once per write, so the check is made again before EACH one.
+export type Guarded<T> = { kind: "ran"; value: T } | { kind: "other" } | { kind: "unknown" };
+export async function guardedWrite<T>(w: Who, now: () => Who, run: () => Promise<T>): Promise<Guarded<T>> {
+  const c = await checkSignedIn(w, now);
+  if (c === "other") return { kind: "other" };
+  if (c === "unknown") return { kind: "unknown" };
+  const value = await run();
+  if (!sameWho(w, now())) return { kind: "other" };
+  return { kind: "ran", value };
+}
+
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
 // What a failed write says: lib/failure-text.ts (4xx keeps the registry words, 5xx and no answer say a fixed sentence, never the body).
 const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });

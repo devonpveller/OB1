@@ -247,6 +247,7 @@ describe("the admin research limits are presets, never numbers", () => {
     const gate = new Promise<void>((r) => { release = r; });
     srv.hold = { path: /limits\/run_size$/, release, gate };
     srv.admin = true;
+    srv.who = "u-root"; // the server's person is the page's (the write asks whoami first, rwr-settings-guards-r2)
     connect(srv);
     const { rerender } = render(<Settings subject="u-root" whoAnswered />);
     await screen.findByTestId("spanel");
