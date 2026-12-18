@@ -208,5 +208,55 @@
         "replace": "if (false) this.refresh().catch((e) => this.log(`[topics] refresh after a change failed"
       }
     ]
+  },
+  {
+    "name": "U-h1 (rw-discover-follow-r2) no pending-load guard: a new load starts while the abandoned one is pending (the base behaviour)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    if (this.hung) {",
+        "replace": "    if (false) {"
+      }
+    ]
+  },
+  {
+    "name": "U-h2 (rw-discover-follow-r2) a timed-out load is never recorded as pending",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "if (!settled) this.hung = true;",
+        "replace": "/* not recorded */"
+      }
+    ]
+  },
+  {
+    "name": "U-h3 (rw-discover-follow-r2) the pending flag is not cleared when the load ANSWERS (the list never recovers)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "        settled = true;\n        this.hung = false; // only one load is ever pending, so whichever settles is the one that held the slot\n        if (gen",
+        "replace": "        settled = true;\n        if (gen"
+      }
+    ]
+  },
+  {
+    "name": "U-h5 (rw-discover-follow-r2) the pending flag is not cleared when the load REJECTS (tester X5)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "        settled = true;\n        this.hung = false; // only one load is ever pending, so whichever settles is the one that held the slot\n        reject(e);",
+        "replace": "        settled = true;\n        reject(e);"
+      }
+    ]
+  },
+  {
+    "name": "U-h6 (rw-discover-follow-r2) a timed escape: a hung load older than 60 s no longer holds the slot (the first design; two pending loads at production settings)",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "    if (this.hung) {",
+        "replace": "    if (this.hung && this.now() < 60_000) {"
+      }
+    ]
   }
 ]

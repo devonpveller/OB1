@@ -98,12 +98,13 @@ try {
   Check (($script:rc -eq 0) -and ($o -cnotmatch 'ERROR:')) 'fixtures applied'
   $null = Dk exec $dbA psql -U postgres -d openbrain -X -q -c "DO `$`$ BEGIN IF to_regclass('public.inlet_connections') IS NOT NULL THEN ALTER TABLE public.thoughts ENABLE ALWAYS TRIGGER trg_inlet_stamp_thoughts; ALTER TABLE public.sources ENABLE ALWAYS TRIGGER trg_inlet_stamp_sources; END IF; END `$`$"
 
-  $testFile = 'src/contracts/library_integration_test.ts'
+  # rw-discover-follow-r2: the structural writers test (no DB) runs beside the integration file
+  $testFiles = @('src/contracts/library_integration_test.ts', 'src/contracts/topics_writers_test.ts')
   $envA = @('-e', "CONTRACT_TEST_DB_HOST=$dbA", '-e', 'CONTRACT_TEST_DB_USER=ob_app_memory', '-e', "CONTRACT_TEST_DB_PASSWORD=$appPw")
   function Run-Test([string]$mount) {
     $a = @('run', '--rm', '--label', $label, '--network', $net) + $envA
     if ($mount) { $a += @('-v', "${mount}:/app/src:ro") }
-    $a += @($testTag, 'deno', 'test') + $(if ($mount) { @('--no-check') } else { @() }) + @('--allow-net', '--allow-env', '--allow-read', $testFile)
+    $a += @($testTag, 'deno', 'test') + $(if ($mount) { @('--no-check') } else { @() }) + @('--allow-net', '--allow-env', '--allow-read') + $testFiles
     $o = Dk @a
     return @{ rc = $script:rc; out = (Clean $o) }
   }
@@ -122,7 +123,7 @@ try {
   $s = Sum $r.out
   Note ("library integration tests as ob_app_memory: " + $s.Value + " (exit $($r.rc))")
   Note ("  FAILED cases: " + ((Failed-Names $r.out) -join ' | '))
-  if ($r.rc -ne 0) { $r.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|\[Diff\]|^\s+[-+] |onlyhidden|onlycut|onlyerased|library_integration_test.ts:\d+' } | Select-Object -First 20 | ForEach-Object { Note "    $_" } }
+  if ($r.rc -ne 0) { $r.out -split "`n" | Where-Object { $_ -match 'AssertionError|Values are not equal|\[Diff\]|^\s+[-+] |onlyhidden|onlycut|onlyerased|library_integration_test.ts:\d+|^error: |Download ' } | Select-Object -First 20 | ForEach-Object { Note "    $_" } }
   if ($Base) {
     Check (($r.rc -ne 0) -and (Failed-Names $r.out).Count -gt 0) 'RED on the pre-fix library.ts: the new case fails'
   } else {
