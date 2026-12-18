@@ -41,7 +41,9 @@ describe("the archive Undo's epoch check", () => {
     const again = fake.addIdea(fake.people.alice.sub, { title: "Two", summary: "more", status: "researched" });
     view.rerender(<Ideas subject="u-alice" whoAnswered />);
     await screen.findByTestId("idea-view");
-    fireEvent.click(screen.getAllByTestId("idea-row").find((r) => r.textContent!.startsWith("Two"))!);
+    // the view is not the list: wait for the row itself (a pure read), then click it once
+    const two = await waitFor(() => { const r = screen.getAllByTestId("idea-row").find((x) => x.textContent!.startsWith("Two")); expect(r).toBeTruthy(); return r!; });
+    fireEvent.click(two);
     await waitFor(() => expect(screen.getByTestId("idea-title").textContent).toBe("Two"));
     fireEvent.click(screen.getByTestId("act-archive"));
     await waitFor(() => expect(specs.length).toBe(1));
