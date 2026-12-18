@@ -70,8 +70,10 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [added, setAdded] = useState<Record<string, true>>({});
   const [busy, setBusy] = useState(false);
+  const [betweenBusy, setBetweenBusy] = useState(false); // the gaps-between-topics read is being retried
   const alive = useRef(true);
   const gen = useRef(0);
+  const betweenSeq = useRef(0); // the newest Try again of the gaps-between-topics read: an older answer is dropped
   const working = useRef(false);
   const epoch = useRef(stateEpoch());
 
@@ -79,6 +81,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
 
   const load = useCallback(async () => {
     const mine = ++gen.current;
+    betweenSeq.current++; setBetweenBusy(false); // a retry still on its way belongs to the old read
     setRead({ s: "loading" }); setNearRead({ s: "idle" });
     try {
       const [ctx, start] = await Promise.all([readContext(path), readSteps()]);
@@ -123,7 +126,11 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
     if (read.s !== "ready") return;
     const mine = gen.current;
     const runs = read.v.runs;
+    const seq = ++betweenSeq.current;
+    setBetweenBusy(true);
     const b = await readBetween(runs).then((x) => ({ x, failed: false }), () => ({ x: [] as Between[], failed: true }));
+    if (seq !== betweenSeq.current) return; // a newer press (or a fresh load) owns the answer now: this older one, however slow, is not drawn
+    if (alive.current) setBetweenBusy(false);
     if (live(mine)) setRead((r) => (r.s === "ready" ? { s: "ready", v: { ...r.v, between: b.x, betweenFailed: b.failed } } : r));
   };
 
@@ -249,7 +256,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
             ) : <p className="meta" data-testid="fd-pick">Pick a dot, a topic or a gap to see what it is.</p>}
 
             <h3 className="fd-sub">Gaps between its topics <span className="meta">{gapRows.length}</span></h3>
-            {v.betweenFailed && <p className="fd-err" role="alert" data-testid="fd-between-err">Could not read what your research runs found between topics. Nothing was changed. <button type="button" data-testid="fd-between-retry" onClick={() => void retryBetween()}>Try again</button></p>}
+            {v.betweenFailed && <p className="fd-err" role="alert" data-testid="fd-between-err">Could not read what your research runs found between topics. Nothing was changed. <button type="button" data-testid="fd-between-retry" disabled={betweenBusy} onClick={() => void retryBetween()}>Try again</button></p>}
             {!v.betweenFailed && gapRows.length === 0 && <p className="meta" data-testid="fd-gaps-none">No open gaps between topics from your research runs on this document.</p>}
             {gapRows.length > 0 && (
               <ul className="fd-list" data-testid="fd-gaps">
@@ -289,10 +296,13 @@ function GapDetail({ g, topics, hubs, nodes, pick, note, done, there, busy, add,
     const h = hubs.find((x) => x.slug === slug);
     // the items your document cites that lead to this topic (each is drawn once, so one shared by two topics is listed under both)
     const rows = (h?.links ?? []).map((l) => nodes.find((n) => n.key === "cited:" + l.kind + ":" + l.id)).filter((n): n is Node => !!n);
+    // only the items drawn can be listed (at most CITED_PER_TOPIC per topic): say how many are not, text only, no new read
+    const more = Math.max(0, (h?.links.length ?? 0) - rows.length);
     return (
       <div data-testid={id}>
         <p className="meta">{t.title}: {t.cited} {t.cited === 1 ? "reference" : "references"} of yours lead there</p>
         {rows.length > 0 && <ul className="fd-list">{rows.map((n) => <li key={n.key}><button type="button" data-testid="fd-side-row" onClick={() => pick(n.key)}>{n.label}</button></li>)}</ul>}
+        {more > 0 && <p className="meta" data-testid="fd-side-more">{more} more {more === 1 ? "reference" : "references"} not listed here.</p>}
       </div>
     );
   };

@@ -39,6 +39,8 @@ let holdWho: Promise<void> | null = null;
 let failSessions = 0;
 let failNear = 0;
 let holdAdd: Promise<void> | null;
+let manyCooling = 0; // extra cited sources planted under the ZETA Cooling topic
+let sessionQueue: { hold?: Promise<void>; fail?: boolean; n: number }[] = []; // scripted answers to the running-sessions read
 
 const hub = (slug: string, title: string, links: { kind: string; id: string }[], extra: any = {}) => ({
   centre: { slug, title, page_class: "entity", in_degree: 3, lifecycle: null }, seeds: links.map((l) => "content/source/" + l.id), links,
@@ -47,8 +49,13 @@ const hub = (slug: string, title: string, links: { kind: string; id: string }[],
 const plant = () => {
   gaps.plantSourceTitle(SRC1, "ZETA Heatsink Handbook", A.sub);
   gaps.plantSourceTitle(SRC2, "ZETA Fan Curve Study", A.sub);
+  const extra = Array.from({ length: manyCooling }, (_, i) => {
+    const id = `c0de0000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`;
+    gaps.plantSourceTitle(id, `ZETA Extra Source ${i + 1}`, A.sub);
+    return { kind: "source", id };
+  });
   gaps.plantHubs(A, CPU, [
-    hub("pages/cooling", "ZETA Cooling", [{ kind: "source", id: SRC1 }, { kind: "source", id: SRC2 }], { thin: true }),
+    hub("pages/cooling", "ZETA Cooling", [{ kind: "source", id: SRC1 }, { kind: "source", id: SRC2 }, ...extra], { thin: true }),
     hub("pages/noise", "ZETA Acoustics", [{ kind: "claim", id: "d0000000-0000-4000-8000-000000000009" }], { contested: true }),
   ]);
   // thermal-paste is one step from a topic; fins is TWO steps from it (the third step from the document): it must never be drawn
@@ -83,6 +90,12 @@ function wire() {
     if (p === "/workbench/contract/cleanup/sources") return j(200, { sources: [], total: 0 });
     if (p === "/workbench/contract/cleanup/reopen-candidates") return j(200, { candidates: [] });
     if (failHubs && p === "/workbench/contract/documents/coverage") return j(failHubs.status, failHubs.body);
+    if (sessionQueue.length && p === "/workbench/contract/sessions" && /state=running/.test(url)) {
+      const e = sessionQueue[0];
+      if (--e.n <= 0) sessionQueue.shift();
+      if (e.hold) await e.hold;
+      if (e.fail) return j(500, { error: "HOSTILE-SESSIONS" });
+    }
     if (failSessions && p === "/workbench/contract/sessions" && /state=running/.test(url)) { failSessions--; return j(500, { error: "HOSTILE-SESSIONS" }); }
     if (failNear && p === "/workbench/contract/neighbours") { failNear--; return j(500, { error: "HOSTILE-NEAR" }); }
     if (p === "/workbench/contract/gaps" && method === "POST") {
@@ -98,9 +111,9 @@ function wire() {
   });
 }
 
-async function boot(path = "/library/for-document", pre?: () => void) {
+async function boot(path = "/library/for-document", pre?: () => void, many = 0) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null; failSessions = 0; failNear = 0;
+  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null; failSessions = 0; failNear = 0; manyCooling = many; sessionQueue = [];
   window.localStorage.clear(); window.sessionStorage.clear();
   plant();
   pre?.();
@@ -408,6 +421,87 @@ describe("review 1: sources on each side, an active neighbour, Try again, and a 
     fireEvent.click(screen.getByTestId("fd-near-retry"));
     await waitFor(() => expect(screen.queryByTestId("fd-near-partial")).toBeNull());
     await waitFor(() => expect(document.body.textContent).toMatch(/ZETA Thermal Paste/));
+  });
+});
+
+describe("review 2 (R2-F1, R2-F2): Try again cannot be overtaken by an older answer; a side with many references says there are more", () => {
+  const sessionReads = () => reads(/contract\/sessions\?.*state=running/);
+  const pressBypassingDisabled = (el: HTMLElement) => {
+    const k = Object.keys(el).find((x) => x.startsWith("__reactProps"))!;
+    (el as any)[k].onClick();
+  };
+  it("R2-F1: while the read runs the gaps Try again is disabled and a second press sends nothing; when it ends the button is pressable again", async () => {
+    await boot("/library/for-document", () => { lockA(2); failSessions = 50; });
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("fd-between-err")).toBeTruthy());
+    failSessions = 0;
+    const slow = hold();
+    sessionQueue = [{ hold: slow.p, fail: true, n: 1 }];
+    const before = sessionReads().length;
+    const btn = screen.getByTestId("fd-between-retry") as HTMLButtonElement;
+    fireEvent.click(btn);
+    await waitFor(() => expect((screen.getByTestId("fd-between-retry") as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.click(screen.getByTestId("fd-between-retry"));
+    fireEvent.click(screen.getByTestId("fd-between-retry"));
+    expect(sessionReads().length - before).toBe(1);
+    await act(async () => { slow.release(); });
+    await waitFor(() => expect((screen.getByTestId("fd-between-retry") as HTMLButtonElement).disabled).toBe(false));
+    // pressable again, and it works
+    fireEvent.click(screen.getByTestId("fd-between-retry"));
+    await waitFor(() => expect(screen.getAllByTestId("fd-gap").length).toBe(2));
+  });
+  it("R2-F1: an older slow FAILING answer that arrives after a newer good one is dropped (the second press forced past the disabled button)", async () => {
+    await boot("/library/for-document", () => { lockA(2); failSessions = 50; });
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("fd-between-err")).toBeTruthy());
+    failSessions = 0;
+    const slow = hold();
+    sessionQueue = [{ hold: slow.p, fail: true, n: 1 }];
+    const first = screen.getByTestId("fd-between-retry");
+    fireEvent.click(first);
+    await waitFor(() => expect(sessionReads().length).toBeGreaterThan(0));
+    await waitFor(() => expect((screen.getByTestId("fd-between-retry") as HTMLButtonElement).disabled).toBe(true));
+    await act(async () => { pressBypassingDisabled(screen.getByTestId("fd-between-retry")); });
+    await waitFor(() => expect(screen.getAllByTestId("fd-gap").length).toBe(2));
+    expect(screen.queryByTestId("fd-between-err")).toBeNull();
+    await act(async () => { slow.release(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getAllByTestId("fd-gap").length).toBe(2);
+    expect(screen.queryByTestId("fd-between-err")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/HOSTILE/);
+  });
+  it("R2-F1: the step-2 Try again is offered only once the read has ended, and one press sends one round of neighbour reads", async () => {
+    await boot("/library/for-document", () => { lockA(2); failNear = 50; });
+    await ready();
+    await waitFor(() => expect(screen.getByTestId("fd-near-partial")).toBeTruthy());
+    failNear = 0;
+    const before = reads(/contract\/neighbours/).length;
+    fireEvent.click(screen.getByTestId("fd-near-retry"));
+    expect(screen.queryByTestId("fd-near-retry")).toBeNull();
+    await waitFor(() => expect(document.body.textContent).toMatch(/ZETA Thermal Paste/));
+    expect(reads(/contract\/neighbours/).length - before).toBe(2);
+  });
+  it("R2-F2: a topic with 12 references shows 10 rows and '2 more'; the count line says 12", async () => {
+    await boot("/library/for-document", () => { lockA(2); }, 10);
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const a = screen.getByTestId("fd-side-a");
+    expect(a.textContent).toMatch(/12 references of yours lead there/);
+    expect(within(a).getAllByTestId("fd-side-row")).toHaveLength(10);
+    expect(within(a).getByTestId("fd-side-more").textContent).toMatch(/^2 more/);
+  });
+  it("R2-F2: exactly 10 references, or fewer, show no 'more' line, and the count and the rows agree", async () => {
+    await boot("/library/for-document", () => { lockA(2); }, 8);
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const a = screen.getByTestId("fd-side-a");
+    expect(a.textContent).toMatch(/10 references of yours lead there/);
+    expect(within(a).getAllByTestId("fd-side-row")).toHaveLength(10);
+    expect(within(a).queryByTestId("fd-side-more")).toBeNull();
+    pickGap("ZETA Acoustics");
+    expect(within(screen.getByTestId("fd-side-b")).queryByTestId("fd-side-more")).toBeNull();
   });
 });
 
