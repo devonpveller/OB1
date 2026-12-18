@@ -151,3 +151,33 @@ function Same-Dump([string]$label, [string]$a, [string]$b, [string]$msg) {
   $d = @(Compare-Object $la $lb | Select-Object -First 20)
   foreach ($x in $d) { Write-Host ("    {0} {1}" -f $(if ($x.SideIndicator -eq '<=') { '-' } else { '+' }), $x.InputObject) }
 }
+
+# rw-dump-compare-fix: the "<md5>/<bytes>" signature of a schema-only dump, for the slot runners that compare the schema after
+# revert / init steps (chat-subjects 800, doc-changes 790, doc-versions 620). The old inline scriptblock redirected into a file
+# and then hashed the file: when pg_dump failed the file was empty and EVERY failed dump read d41d8cd98f00b204e9800998ecf8427e/0,
+# a "32-hex" value that equalled every other failed dump. A signature is now only md5 + a NON-ZERO byte count taken from a
+# command chain that succeeded (&&, the stale file removed first, pg_dump's own completion line required); anything else is
+# 'DUMP-FAILED #n: <text>', unique per call so two failures never compare equal, and is a Fail of its own.
+# (The double quotes of the old string were NOT the problem here: Invoke-LabDockerProc escapes them. They are in
+# run-own-thoughts-tests.ps1, whose Dk is `& docker @a`.)
+$script:LabDumpSigSeq = 0
+function ConvertTo-DumpSig([string]$Text, [int]$Rc) {
+  $md5 = $null; $size = $null
+  foreach ($l in (($Text -replace "`r", '') -split "`n")) {
+    $t = $l.Trim()
+    if ($t -cmatch '^([0-9a-f]{32})\s+-$') { $md5 = $Matches[1] }
+    elseif ($t -match '^(\d+)$') { $size = [long]$Matches[1] }
+  }
+  if ($Rc -eq 0 -and $md5 -and $size -gt 0) { return "$md5/$size" }
+  $script:LabDumpSigSeq++
+  $why = ($Text -replace '\s+', ' ').Trim(); if ($why.Length -gt 200) { $why = $why.Substring(0, 200) }
+  return "DUMP-FAILED #$($script:LabDumpSigSeq): rc=$Rc $why"
+}
+function Get-DumpSig([string]$c) {
+  $cmd = 'rm -f /tmp/schema.sql /tmp/raw.sql; pg_dump -U postgres -d openbrain --schema-only --no-owner > /tmp/raw.sql && grep -v -E ''^.(un)?restrict '' /tmp/raw.sql > /tmp/schema.sql && grep -q ''dump complete'' /tmp/schema.sql && md5sum < /tmp/schema.sql && wc -c < /tmp/schema.sql'
+  $o = Dk exec $c sh -c $cmd
+  $txt = if ($null -ne $script:LabStdout -and $script:rc -eq 0) { [string]$script:LabStdout } else { [string]$o }
+  $sig = ConvertTo-DumpSig $txt $script:rc
+  if ($sig -like 'DUMP-FAILED*') { Write-LabEngineFail "a schema dump signature of $c could not be taken: $sig" }
+  return $sig
+}

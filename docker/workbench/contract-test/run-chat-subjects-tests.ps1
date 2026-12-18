@@ -341,7 +341,7 @@ try {
     Write-Host '[5b] check-chat-subjects.sql, then revert / init / revert in turn with a schema-only pg_dump byte-compared, init again (slot 800)'
     $q = { param($x) (Dk exec $db psql -U postgres -d openbrain -X -tAc $x).Trim() }
     $run800 = { param($f) $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/rv800.sql"; $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv800.sql; [pscustomobject]@{ rc = $script:rc; out = $o } }
-    $dump = { $null = Dk exec $db sh -c 'pg_dump -U postgres -d openbrain --schema-only --no-owner | grep -v -E "^.(un)?restrict " > /tmp/schema.sql'; ((Dk exec $db sh -c 'md5sum < /tmp/schema.sql; wc -c < /tmp/schema.sql') -split "`n" | ForEach-Object { ($_ -split '\s+')[0] }) -join '/' }
+    $dump = { Get-DumpSig $db }   # rw-dump-compare-fix: md5/bytes or DUMP-FAILED (lab-docker.ps1)
     $kindSql = "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c WHERE c.conrelid = 'public.workspace_rooms'::regclass AND c.conname = 'workspace_rooms_subject_kind_check'"
     $null = Dk cp (Join-Path $dockerDir 'check-chat-subjects.sql') "${db}:/tmp/check800.sql"
     $chk = Dk exec $db psql -X -A -t -q -U postgres -d openbrain -f /tmp/check800.sql
