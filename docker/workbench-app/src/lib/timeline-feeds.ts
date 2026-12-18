@@ -8,6 +8,7 @@
 //   For my document  no per-item join date is read yet: the feed says "none" and the strip says so.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
+import { failureText, UnreadableAnswer } from "./failure-text";
 import { stateEpoch } from "./state";
 import { dayOfInstant, dayToIso, isoToDay, type Day } from "./timeline";
 import type { Failure } from "./timeline-span";
@@ -57,7 +58,7 @@ export function useInsightsFeed(first: Day, last: Day, enabled: boolean, nonce =
     api<Days>("GET", `/workbench/contract/attention/insights/days?from=${dayToIso(from)}&to=${dayToIso(last)}`).then(
       ({ data }) => {
         if (!live || !alive.current) return;
-        if (!data || !Array.isArray(data.days)) throw new Error("unexpected answer");
+        if (!data || !Array.isArray(data.days)) throw new UnreadableAnswer("no days");
         if (data.learning === false || data.state === "off") { setView({ state: "off", perDay: EMPTY, total: 0, noun: POINTS }); return; }
         const m = new Map<Day, number>();
         let total = 0;
@@ -70,7 +71,7 @@ export function useInsightsFeed(first: Day, last: Day, enabled: boolean, nonce =
       },
     ).catch((e: unknown) => {
       if (!live || !alive.current) return;
-      const detail = e instanceof ApiError ? `Reading GET /workbench/contract/attention/insights/days: HTTP ${e.status}` : `Reading GET /workbench/contract/attention/insights/days: ${e instanceof Error ? e.message : "no answer"}`;
+      const detail = e instanceof ApiError ? `Reading GET /workbench/contract/attention/insights/days: HTTP ${e.status}` : `Reading GET /workbench/contract/attention/insights/days: ${failureText(e).message}`;
       setView({ state: "failed", perDay: EMPTY, total: 0, noun: POINTS, failure: { what: e instanceof ApiError ? "the server answered with a problem" : "the answer was not what was expected", detail }, retry });
     });
     return () => { live = false; };

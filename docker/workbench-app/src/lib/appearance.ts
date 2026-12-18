@@ -169,8 +169,8 @@ export function syncAppearanceSubject(next: string | null): void {
   if (next !== null) void loadAppearance();
 }
 
-// never the server's or the network's own text on a 5xx / no answer (lib/failure-text.ts); the fallback `d` is kept for a signature that has none
-const message = (e: unknown, _d: string) => failureText(e).message;
+// never the server's or the network's own text except the registry's own refusals (lib/failure-text.ts)
+const message = (e: unknown) => failureText(e).message;
 
 export async function loadAppearance(): Promise<void> {
   const my = epoch;
@@ -197,7 +197,7 @@ export async function loadAppearance(): Promise<void> {
     subs.forEach((f) => f());
   } catch (e) {
     if (epoch !== my) return;
-    snap.status = "failed"; snap.error = message(e, "your appearance could not be read"); emit();
+    snap.status = "failed"; snap.error = message(e); emit();
   }
 }
 
@@ -229,7 +229,7 @@ async function failed(my: number, e: unknown, key: string) {
     if (epoch === my) { snap.error = STALE; emit(); }
     return;
   }
-  snap.error = `Not saved (${key}): ${message(e, "could not reach the server")}. It applies on this device only until it is saved.`;
+  snap.error = `Not saved (${key}): ${message(e)}. It applies on this device only until it is saved.`;
   emit();
 }
 
@@ -273,7 +273,7 @@ async function writeSaved(my: number, list: SavedTheme[]): Promise<{ ok: true } 
     return { ok: true };
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) { await failed(my, e, APPEARANCE_KEYS.saved); return { ok: false, message: STALE }; }
-    const m = `Not saved: ${message(e, "could not reach the server")}`;
+    const m = `Not saved: ${message(e)}`;
     if (epoch === my) { snap.error = m; emit(); }
     return { ok: false, message: m };
   }

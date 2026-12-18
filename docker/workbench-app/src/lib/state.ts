@@ -19,6 +19,7 @@
 // (stateEpoch() unchanged?) can tell it must not restore the previous person's document.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
+import { failureText } from "./failure-text";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 
 export const UI_KEYS = {
@@ -402,7 +403,8 @@ export async function clearForSignOut(subject: string, my: number, whoNow: () =>
   } catch { return "failed"; }
 }
 
-const msg = (e: unknown, d: string) => (e instanceof Error ? e.message : d);
+// a RangeError is the app's own path check (docPathProblem), written for the person; everything else goes through lib/failure-text.ts
+const msg = (e: unknown) => (e instanceof RangeError ? e.message : failureText(e).message);
 
 // Reads the account into the page's copy. A document that is no longer live shows as "none"; a read that fails
 // (a 5xx, no network, signed out) keeps what the page had and reports an error. A reset during the read drops it.
@@ -432,7 +434,7 @@ export async function loadAccountState(): Promise<void> {
     loadedOnce = true;
     accountError = null;
   } catch (e) {
-    if (epoch === my) accountError = msg(e, "the saved state could not be read");
+    if (epoch === my) accountError = msg(e);
   } finally {
     if (epoch === my) { loading = false; emit(); }
   }
@@ -453,7 +455,7 @@ function push<T>(key: UiKey, save: (version: number) => Promise<Versioned<T>>): 
     } catch (e) {
       if (epoch !== my) return false;
       if (e instanceof StaleVersion) { touched[key] = 0; await loadAccountState(); return false; }
-      accountError = msg(e, "the change was not saved"); emit();
+      accountError = msg(e); emit();
       return false;
     }
   };

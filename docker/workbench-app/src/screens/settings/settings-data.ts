@@ -4,7 +4,7 @@
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
 import { api } from "../../lib/api";
-import { failureText } from "../../lib/failure-text";
+import { failureText, UnreadableAnswer } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -107,6 +107,7 @@ const keyUrl = (key: string, admin: boolean) => `${URL}${admin ? "/admin" : ""}/
 
 export async function loadSettings(): Promise<Loaded> {
   const { data } = await api<{ admin?: boolean; settings?: Setting[] }>("GET", URL);
+  if (!data || typeof data !== "object" || (typeof (data as { text?: unknown }).text === "string" && !Array.isArray(data.settings))) throw new UnreadableAnswer("no settings");
   const admin = data.admin === true; // the server's answer, never a guess
   const user = Array.isArray(data.settings) ? data.settings : [];
   let shared: Setting[] = [];
