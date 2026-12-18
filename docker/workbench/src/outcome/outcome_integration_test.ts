@@ -14,8 +14,12 @@
 //        service key and a malformed id get no more; A reads both
 //   OJ5  an add into a document: held passages counted, the gaps of THAT document that the text speaks to (A's, open, only), never B's
 //   OJ6  nothing private reaches a shared surface (search, shared rows, the ops corpus), checked with a planted marker; a read writes nothing
+//   OJ7  (rwr-joinup-batch-speed) a 100-line Only-me batch of an owner with 200+ private items of 20,000 characters: the batch read answers within
+//        BATCH_MS and reads at most BATCH_CHARS characters (counted on a counting seam over the real database), its lines equal their own reads
 import { assert, assertEquals, assertNotEquals } from "jsr:@std/assert@1";
 import { Pool } from "postgres";
+import { batchOutcome } from "./repo.ts";
+import type { Db } from "../contracts/db.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const BASE = env("OJ_BASE").replace(/\/+$/, "");
@@ -393,4 +397,68 @@ Deno.test({ name: "OJ6: nothing private reaches a shared surface (search, shared
   assertEquals((await batchOut("A", state.sharedBatch!)).status, 200);
   assertEquals(await sig(), before, "reading an outcome writes no row");
   assertNotEquals(before, "");
+}});
+
+// the stated bounds (rwr-joinup-batch-speed): the batch read of 100 Only-me lines against 200 other private items of 20,000 characters.
+// It was ~20,000 word counts, ~13 s of CPU and ~400 MB read; now the person's other texts are read once: (201 + 100 own) x 20,000 = ~6 MB.
+const BATCH_MS = 5_000;           // well under the 30 s a caller waits, and a full second under what the old read needed for CPU alone
+const BATCH_CHARS = 8_000_000;    // 301 texts of 20,000 characters (6.02 M) and the small rows around them
+Deno.test({ name: "OJ7: a 100-line Only-me batch of an owner with 200+ big private items: the Details read is quick and reads a bounded amount", ...opts, fn: async () => {
+  const tag = rnd();
+  const mk = await call("A", "POST", "/workbench/intake/batch/files", { form: filesForm("only_me", Array.from({ length: 100 }, (_, i) => [`oj7-${tag}-${i}.pdf`, pdf(`seven ${i} ${tag}`)] as [string, string])) });
+  assertEquals(mk.status, 202, mk.text);
+  let done: J = {};
+  for (let i = 0; i < 600; i++) { // 100 files take longer than the other cases' few
+    const r = await call("A", "GET", `/workbench/intake/batches/${mk.json.id}`);
+    assertEquals(r.status, 200, r.text);
+    done = r.json;
+    if (done.totals.queued + done.totals.running === 0) break;
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  assertEquals(done.items.length, 100);
+  for (const x of done.items) assertEquals(x.landed?.kind, "own_private", `line ${x.position}: ${JSON.stringify(x.decision)}`);
+  // every line's text and 200 more private items of the owner: 20,000 characters each, words nobody else carries (a line connects to nothing, so every candidate is looked at)
+  const text = `(SELECT string_agg('oj7w${tag}' || $2::text || 'x' || k, ' ') FROM generate_series(1, 2300) k)`;
+  await sql(`UPDATE public.library_private_items p SET content = left(replace(${text.replace("$2::text", "p.id::text")}, '-', ''), 20000), content_hash = md5(p.id::text) WHERE p.batch_id = $1::uuid`, [mk.json.id]);
+  await sql(`INSERT INTO public.library_private_items (owner_sub, batch_id, title, content, content_type, content_hash)
+             SELECT owner_sub, batch_id, 'oj7 other ' || g, left(replace((SELECT string_agg('oj7o${tag}' || g::text || 'x' || k, ' ') FROM generate_series(1, 2300) k), '-', ''), 20000), content_type, md5('oj7other' || g::text || $2::text)
+               FROM generate_series(1, 200) g, (SELECT owner_sub, batch_id, content_type FROM public.library_private_items WHERE batch_id = $1::uuid LIMIT 1) one`, [mk.json.id, tag]);
+  const total = Number((await sql(`SELECT count(*)::int AS n FROM public.library_private_items WHERE owner_sub = $1`, [A]))[0].n);
+  assert(total >= 300, `A holds ${total} private items`);
+  // 1. over the real route, as the app asks: quick
+  const t0 = performance.now();
+  const r = await batchOut("A", mk.json.id);
+  const ms = performance.now() - t0;
+  assertEquals(r.status, 200, r.text.slice(0, 300));
+  assertEquals(r.json.items.length, 100);
+  assert(ms < BATCH_MS, `the batch read took ${Math.round(ms)} ms (bound ${BATCH_MS})`);
+  // 2. over a counting seam on the real database: how much text one batch read takes out of it
+  const pool = poolOf();
+  const c = await pool.connect();
+  const stats = { chars: 0, candidateReads: 0 };
+  const db: Db = {
+    query: async <T>(q: string, a: unknown[] = []) => {
+      const rows = (await c.queryObject<J>(q, a)).rows;
+      if (q.includes("UNION ALL") && q.includes("ORDER BY created_at DESC")) stats.candidateReads++;
+      for (const row of rows) for (const v of Object.values(row)) if (typeof v === "string") stats.chars += v.length;
+      return rows as T[];
+    },
+    tx: () => Promise.reject(new Error("no tx")),
+  };
+  try {
+    const direct = await batchOutcome(db, A, mk.json.id);
+    assertEquals(direct!.items.length, 100);
+    assertEquals(stats.candidateReads, 1, "the owner's other texts are read once for the whole batch");
+    assert(stats.chars <= BATCH_CHARS, `the batch read took ${stats.chars} characters out of the database (bound ${BATCH_CHARS})`);
+  } finally { c.release(); await pool.end(); }
+  // 3. nothing changed in what a line says: the batch's line is the line's own read (first, middle, last), and no figure is lost
+  for (const i of [0, 49, 99]) {
+    const one = await jobOut("A", done.items[i].job.id);
+    assertEquals(one.status, 200, one.text);
+    assertEquals(r.json.items[i].result, one.json, `line ${i + 1}`);
+  }
+  assertEquals(r.json.totals.kept_private, 100);
+  assertEquals(r.json.totals.lines, 100);
+  // 4. another person's batch read of A's batch is still the missing row's answer (the read did not loosen)
+  same(await batchOut("B", mk.json.id), await batchOut("B", MISSING), "B reads A's big batch as a missing one");
 }});

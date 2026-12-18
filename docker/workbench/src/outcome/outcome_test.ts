@@ -140,7 +140,8 @@ Deno.test("a shared item connects only to shared sources; a private item only to
   const shared = src.slice(src.indexOf('if (it.kind === "shared") {'), src.indexOf("// private connects"));
   assert(!shared.includes("library_private_items") && !shared.includes("held_sources"), "the shared branch names no private table");
   assert(shared.includes('JOIN public.sources o ON o.id = b.source_id AND ${lifecycleActive("o")}'), "the shared branch connects to ACTIVE sources only (a withdrawn page is not offered)");
-  const priv = src.slice(src.indexOf("// private connects"), src.indexOf("export async function jobOutcome"));
+  // the private branch's read of the person's other texts (read once per batch: rwr-joinup-batch-speed) and the loop that uses them
+  const priv = src.slice(src.indexOf("// The person's other private texts"), src.indexOf("async function connections")) + src.slice(src.indexOf("// private connects"), src.indexOf("export async function jobOutcome"));
   assert(!priv.includes("public.sources") && !priv.includes("source_entities"), "the private branch names no shared table");
   assert(priv.includes("p.owner_sub = $1") && priv.includes("i.owner_sub = $1"), "the private branch is owner-scoped on both tables");
 });
@@ -156,4 +157,106 @@ Deno.test("the contract documents both routes as user-only reads with no MCP too
     assertEquals(o["x-mcp-tool"], undefined);
     assert(USER_ONLY.test(p.replace("{id}", JOB)), `${p} is not user-only`);
   }
+});
+
+// ── rwr-joinup-batch-speed: a batch read reads the person's other texts ONCE and tokenises each once, and answers what each line's own read answers ──
+const MAXC = 20_000;
+interface FakeItem { id: string; title: string; text: string; kind: "own_private" | "held"; at: number }
+// a database seam holding one owner's private items. Candidates are answered the way the SQL does: newest first, the owner's only, the excluded id dropped, LIMIT last.
+function lab(items: FakeItem[], lines: FakeItem[], who = "ann") {
+  const stats = { candidateReads: 0, chars: 0, queries: 0 };
+  const jobs = new Map(lines.map((l, i) => [`5e1d0c00-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, l]));
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const db: Db = {
+    query: <T>(sql: string, args: unknown[] = []) => {
+      stats.queries++;
+      let rows: unknown[] = [];
+      const sub = args.includes(who);
+      if (sql.includes("FROM public.import_batches WHERE id")) rows = [{ id: BATCH, kind: "files", who_sees: "only_me", created_at: "2026-12-17T00:00:00Z" }];
+      else if (sql.includes("FROM public.import_batch_items WHERE batch_id")) {
+        rows = [...jobs.keys()].map((j, i) => ({ position: i + 1, input: `f${i}`, outcome: "job", reason: null, job_id: j, existing_kind: null, existing_id: null }));
+      } else if (sql.includes("FROM public.import_jobs j")) {
+        const l = jobs.get(String(args[0]));
+        rows = l ? [{ id: args[0], status: "done", mode: "add", url: null, filename: null, source_id: null, held_source_id: null, doc_path: null, batch_id: BATCH, item_position: 1,
+          landed_kind: "own_private", landed_id: l.id, who_sees: "only_me", decision: null }] : [];
+      } else if (sql.includes("FROM public.library_private_items WHERE id = $1::uuid")) {
+        const i = byId.get(String(args[0]));
+        rows = i && sub ? [{ id: i.id, title: i.title, url_key: null, content_hash: i.id, text: i.text.slice(0, MAXC) }] : [];
+      } else if (sql.includes("UNION ALL") && sql.includes("ORDER BY created_at DESC")) {
+        stats.candidateReads++;
+        const skip = args.find((a) => typeof a === "string" && byId.has(a));
+        const limit = Number(args[args.length - 1]);
+        rows = !sub ? [] : [...items].sort((a, b) => b.at - a.at).filter((i) => i.id !== skip).slice(0, limit).map((i) => ({ kind: i.kind, id: i.id, title: i.title, text: sql.includes("left(p.content, $2)") ? i.text.slice(0, MAXC) : i.text }));
+      } else if (sql.includes("count(*)")) rows = [{ n: 0 }];
+      for (const r of rows) for (const v of Object.values(r as Record<string, unknown>)) if (typeof v === "string") stats.chars += v.length;
+      return Promise.resolve(rows as T[]);
+    },
+    tx: () => Promise.reject(new Error("no tx")),
+  };
+  return { db, stats, jobIds: [...jobs.keys()] };
+}
+const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+// a text of about 20,000 characters whose words are nobody else's (so a line connects to nothing and every candidate is looked at)
+const own = (n: number, size = MAXC) => { let t = ""; for (let k = 0; t.length < size; k++) t += `zq${n}x${k} `; return t; };
+
+Deno.test("a 100-line Only-me batch against 250 private items of 20,000 characters: the candidates are read once and the characters read stay bounded", async () => {
+  // the 100 lines are the owner's NEWEST items, so each line is itself among the candidates it must drop
+  const items: FakeItem[] = Array.from({ length: 250 }, (_, i) => ({ id: uid(i + 1), title: `t${i}`, text: own(i, 30_000), kind: "own_private" as const, at: i < 100 ? 1000 - i : 500 - i }));
+  const { db, stats, jobIds } = lab(items, items.slice(0, 100));
+  const t0 = performance.now();
+  const out = await batchOutcome(db, "ann", BATCH);
+  const ms = performance.now() - t0;
+  assertEquals(out!.items.length, 100);
+  assertEquals(jobIds.length, 100);
+  assertEquals(stats.candidateReads, 1, "the person's other texts are read once for the whole batch, not once per line");
+  // bounds (stated): at most one read of MAX_PRIVATE_CANDIDATES + 1 texts, plus each line's own text: (201 + 100) x 20,000 characters (~6 MB; was ~400 MB)
+  assert(stats.chars <= (201 + 100) * MAXC + 100_000, `read ${stats.chars} characters`);
+  // host CPU bound (stated): the batch is worked out in well under 3 s (was ~13 s); the route's own timeout is far above it
+  assert(ms < 3000, `${Math.round(ms)} ms`);
+  for (const i of out!.items) assertEquals(i.result!.connections, { gaps: [], sources: [] });
+});
+
+Deno.test("a batch read answers exactly what each line's own read answers (connections, the person's own item dropped, the newest 200 others)", async () => {
+  // shared words make some lines connect: item n carries a 10-word phrase shared with its neighbours, so connections exist and the cut at ten shown is reached
+  const phrase = (g: number) => Array.from({ length: 10 }, (_, k) => `phrase${g}word${k}`).join(" ");
+  const items: FakeItem[] = Array.from({ length: 230 }, (_, i) => ({
+    id: uid(i + 1), title: `t${i}`, text: `${phrase(i % 5)} ${phrase(100 + (i % 3))} ${own(i, 400)}`, kind: i % 4 === 0 ? "held" as const : "own_private" as const, at: 2000 - i,
+  }));
+  const lines = items.slice(0, 30);
+  const { db, jobIds } = lab(items, lines);
+  const batch = await batchOutcome(db, "ann", BATCH);
+  assert(batch!.items.some((i) => i.result!.connections.sources.length > 0), "the fixture connects");
+  assert(batch!.items.some((i) => i.result!.connections.sources.length === 10), "the cut at ten shown is reached");
+  for (let i = 0; i < jobIds.length; i++) {
+    const one = await jobOutcome(db, "ann", jobIds[i]); // its own read, its own candidates
+    assertEquals(batch!.items[i].result, one, `line ${i + 1}`);
+    assert(!one!.connections.sources.some((s) => s.id === lines[i].id), "a line never connects to itself");
+  }
+  // the 201st candidate is never offered: only MAX_PRIVATE_CANDIDATES others are read for a line, as before
+  const far = batch!.items.flatMap((i) => i.result!.connections.sources.map((s) => Number(s.id.slice(-12))));
+  assert(far.every((n) => n <= 201), "no candidate beyond the newest 200 others");
+});
+
+Deno.test("the person's other texts are read for THIS person only, and a batch of lines that are not private reads none", async () => {
+  const items: FakeItem[] = Array.from({ length: 5 }, (_, i) => ({ id: uid(i + 1), title: `t${i}`, text: own(i, 500), kind: "own_private" as const, at: i }));
+  const { db, stats } = lab(items, items.slice(0, 2));
+  await batchOutcome(db, "ann", BATCH);
+  assertEquals(stats.candidateReads, 1);
+  const stranger = lab(items, items.slice(0, 2), "ann");
+  assertEquals((await batchOutcome(stranger.db, "bob", BATCH))!.items.map((i) => i.result?.landed.kind), ["none", "none"], "bob's read of ann's lines resolves none of them");
+});
+
+Deno.test("exactly the newest MAX_PRIVATE_CANDIDATES others are looked at: the 200th is offered, the 201st never (whether or not the line is among the newest)", async () => {
+  const shared = Array.from({ length: 12 }, (_, k) => `sharedword${k}`).join(" ");
+  const mk = (rank: number, withShared: boolean): FakeItem => ({ id: uid(rank + 1), title: `rank${rank}`, text: `${withShared ? shared : ""} ${own(rank, 300)}`, kind: "own_private", at: 5000 - rank });
+  // 230 items, rank 0 newest. The line is the OLDEST (not among the 201 newest): its others are ranks 0..199. Rank 199 shares its words, rank 200 does too.
+  const items = Array.from({ length: 230 }, (_, r) => mk(r, r === 199 || r === 200 || r === 229));
+  const a = lab(items, [items[229]]);
+  const o1 = await batchOutcome(a.db, "ann", BATCH);
+  assertEquals(o1!.items[0].result!.connections.sources.map((s) => s.title), ["rank199"], "rank 199 is the 200th other and is offered; rank 200 is the 201st and is not");
+  // the line is the NEWEST (among the candidates itself): it drops itself and its others are ranks 1..200
+  const items2 = Array.from({ length: 230 }, (_, r) => mk(r, r === 0 || r === 200 || r === 201));
+  const b = lab(items2, [items2[0]]);
+  const o2 = await batchOutcome(b.db, "ann", BATCH);
+  assertEquals(o2!.items[0].result!.connections.sources.map((s) => s.title), ["rank200"], "rank 200 is the 200th other of the newest line; rank 201 is not offered");
 });

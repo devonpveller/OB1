@@ -365,9 +365,15 @@ Connections: an item kept as Only me, or held in an idea, connects **only to the
 `MIN_SHARED_ENTITIES` topics or names in common), never to any private item, the owner's included. Gaps: for an add into a document, the owner's open
 or researching gaps of THAT document (the add's `doc_path`, or the document of the refinery it joined) whose every significant word the text carries.
 
+Cost of a batch read (rwr-joinup-batch-speed): the owner's newest `MAX_PRIVATE_CANDIDATES + 1` other private texts (each cut to `MAX_TEXT_CHARS`) are read ONCE per batch read
+(`Reads`, `candidates()` in `repo.ts`) and each is turned into words once, the first time a line needs it; a line drops itself from them. A 100-line Only-me batch
+against 200+ big private items costs about 6 MB read and 300 word counts (it was ~400 MB and ~20,000, ~13 s of CPU on the event loop). The per-job read uses the
+same code with its own `Reads`, so the two answers cannot drift; the response shape is unchanged (no contract change). Bounds are pinned in `outcome_test.ts`
+(host) and lab case OJ7 (`BATCH_MS`, `BATCH_CHARS`).
+
 Reader rule: only the person themselves (`readsOwn`: the subject is the actor, not impersonating, not a service, anonymous or on-behalf caller). Another
 person's job or batch, a missing one, a malformed id and an administrator acting as the person all answer the one 404 `no such import`. Lab:
-`contract-test/run-import-outcome-tests.ps1` (cases OJ0-OJ6 in `src/outcome/outcome_integration_test.ts`, a sign-in workbench for the act-as case,
+`contract-test/run-import-outcome-tests.ps1` (cases OJ0-OJ7 in `src/outcome/outcome_integration_test.ts`, a sign-in workbench for the act-as case,
 Dredd over both routes); unit mutants `contract-test/outcome-mutants.json` + `run-outcome-mutants.py`, lab mutants `run-import-outcome-tests.ps1 -Mutant <name>`.
 
 #### File score (rw-import-file-score, slot 799)
