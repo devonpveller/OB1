@@ -4,17 +4,25 @@
 // The write follows an await (the who-is-signed-in check), so the tap captures the state epoch and the person the page was showing, and BOTH are checked
 // again before the write and again before anything is shown: a different person on the page (with or without the shell's reset) gets none of it, and the
 // next person is told nothing of this one's pin. A failure is the R4 card (PinProblem) and a toast with Retry; nothing a server wrote is shown.
+import { peekCached } from "../../lib/kept-query";
 import { getPlayer, getPlayerSubject } from "../../lib/player";
 import { stateEpoch } from "../../lib/state";
 import type { ToastSpec } from "../../shell/Toast";
 import { PinToast } from "./PinToast";
 import { createPin, momentOf } from "./pins-data";
 import { getPinBusy, pinsChanged, setPinBusy, setPinProblem } from "./pins-store";
-import { lengthText, whoIsSignedIn } from "./podcasts-data";
+import { lengthText, whoIsSignedIn, type Episode } from "./podcasts-data";
 
 export { resetPinsForTests } from "./pins-store";
 /** The page is still showing the person this began for (no answer yet from the shell counts as the same: a test, or a page before sign-in resolves). */
 export const stillThisPerson = (subject: string): boolean => { const s = getPlayerSubject(); return s === null || s === subject; };
+
+/** The length the SERVER checks a pin against: the episode's stored seconds, as the list of episodes read them (not the decoded audio length, which can be longer).
+ *  An episode of unknown length takes a day, like the route; an episode this page has not read has no known length (null). */
+export function storedLength(episodeId: string): number | null {
+  const e = peekCached<Episode[]>("podcasts", "episodes")?.find((x) => x.id === episodeId);
+  return !e ? null : e.seconds === null ? 86_400 : e.seconds;
+}
 
 export async function pinThisMoment(subject: string | null, toast: (t: ToastSpec) => void, again?: { episodeId: string; at: number }): Promise<void> {
   const pl = getPlayer();
@@ -28,7 +36,7 @@ export async function pinThisMoment(subject: string | null, toast: (t: ToastSpec
     const who = await whoIsSignedIn(subject);
     if (!live() || who === "other") return; // a different person: nothing is sent, and nothing is said to them about this one
     if (who === "unknown") { setPinProblem({ episodeId, at, kind: "unconfirmed", status: null }); return; }
-    const out = await createPin(episodeId, at, "", pl.id === episodeId ? pl.duration : null);
+    const out = await createPin(episodeId, at, "", storedLength(episodeId));
     if (!live()) return;
     if (!out.ok) {
       setPinProblem({ episodeId, at, kind: out.kind, status: out.status });

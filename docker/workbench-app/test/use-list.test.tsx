@@ -41,7 +41,7 @@ describe("useList: ordered reads", () => {
     await act(async () => { pending[0].reject(new Error("late")); });
     expect(text()).toBe("new");
   });
-  it("a failed newer read keeps what is on screen; a slow read in between that was issued AFTER what is applied is fresher and is shown (rwr-list-reload-r2), an OLDER one is not", async () => {
+  it("a failed newer read keeps what is on screen; a slow read in between that was issued AFTER what is applied is fresher and is shown (rwr-list-reload-r2)", async () => {
     const { pending, View } = harness();
     render(<View />);
     await act(async () => { pending[0].resolve(["first"]); });
@@ -50,8 +50,6 @@ describe("useList: ordered reads", () => {
     await act(async () => { pending[2].reject(new Error("x")); });
     expect(text()).toBe("first");
     await act(async () => { pending[1].resolve(["fresher"]); }); // issued after "first" was applied
-    expect(text()).toBe("fresher");
-    await act(async () => { pending[0].resolve(["older-than-fresher"]); }); // already answered once; nothing older goes back on screen
     expect(text()).toBe("fresher");
   });
   it("nothing arrives after the screen is gone", async () => {

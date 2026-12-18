@@ -501,6 +501,18 @@ describe("R4: a failed pin is the card with Retry (and says what happened and wh
     expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
     expect(myPins()).toHaveLength(0);
   });
+  it("rwr-list-reload-r2 fix 2: stored 60 s, decoded audio 60.4 s, pin at 60.3 -> the server's 400 is the past-end sentence with NO Retry (the length is the stored one, not the audio's)", async () => {
+    await mount();
+    await playRow("ALPHA private one"); // stored 60 s
+    media(60.4);
+    fire("durationchange");
+    tick(60.3); // inside the decoded audio, past the stored length
+    fireEvent.click(miniPin());
+    const card = await screen.findByTestId("pin-problem");
+    expect(within(card).getByTestId("fc-what").textContent).toContain("That moment is after the end of this episode.");
+    expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(myPins()).toHaveLength(0);
+  });
   it("rwr-list-reload-r2: a 400 that is NOT past the end shows the generic 'Could not pin' sentence, with Retry, and never the past-end one", async () => {
     await mount();
     await playRow("ALPHA private one"); // 60 s
