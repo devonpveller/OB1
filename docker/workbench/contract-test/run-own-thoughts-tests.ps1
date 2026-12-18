@@ -109,7 +109,7 @@ try {
   $mem = (Psql "SELECT pg_has_role('ob_workbench', 'ob_app_memory', 'MEMBER')").Trim()
   Check ($mem -eq 't') '480 run again after ob_app_memory exists: ob_workbench is its member (the live order)'
   Check ((FnState) -ne 'absent') 'owner_private_thoughts_search exists after the chain (530 ran after 480)'
-  $fnChain = FnState   # the compose chain mounts 818 and 820: this is slot 820's body (the label rule on top of 818's)
+  $fnChain = FnState   # the compose chain mounts 818, 820 and 821: this is slot 821's body (the label rule widened by 821, on 820's, on 818's)
   $fnGood = $fnChain
 
   Write-Host '[3] the grant check'
@@ -156,7 +156,8 @@ try {
   Check ($clean -notmatch 'PLANTED-A-[A-Z]+-[0-9a-f]{6}.*PLANTED-B') 'still no marker pair in the output'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
-  Check ((FnState) -eq $fnChain) 'init-own-thoughts-source.sql (slot 818, DROP + CREATE) then init-own-thoughts-label.sql (slot 820) restore the chain function exactly (the mutant is gone)'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  Check ((FnState) -eq $fnChain) 'init-own-thoughts-source.sql (slot 818, DROP + CREATE), then init-own-thoughts-label.sql (820), then init-own-thoughts-label-2.sql (821) restore the chain function exactly (the mutant is gone)'
   $out = RunTest
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
   # [6] and [7] work from slot 818 alone (the label slot is applied again inside them on purpose): 818 re-run on top of 820 gives 818's body back
@@ -200,7 +201,10 @@ try {
   Check (($o -match '(?m)^check: FAIL 1$') -and ($o -match '820 not applied')) "with 818 alone (no label slot) the check's one finding is '820 not applied'"
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
   $o = PsqlFile $feat
-  Check ($o -match '(?m)^check: OK$') 'the check is OK again with the label slot applied on 818'
+  Check (($o -match '(?m)^check: FAIL 1$') -and ($o -match '821 not applied') -and ($o -notmatch '820 not applied')) "with 820 on 818 (no slot 821) the check's one finding is '821 not applied'"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  $o = PsqlFile $feat
+  Check ($o -match '(?m)^check: OK$') 'the check is OK again with 820 and 821 applied on 818'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check ((FnState) -eq $fnGood) 'slot 818 re-run on top of 820 restores 818 exactly (the baseline for the rest of [6])'
   # a function without the source column is reported by the check (the 530 shape)
@@ -251,15 +255,30 @@ try {
   }
   $b = LabelRun $false
   Check ((@($cases.blank).Count - $b.Count) -ge 1) "on slot 818 alone some listed labels are not NULL (the ones that are NULL already: $($b -join ', ')): the SQL-rule-absent mutant is visible"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  Check (($script:rc -ne 0) -and ((FnStateLF) -eq $fn818)) 'slot 821 is refused (nothing changed) without slot 820'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
   Check ($script:rc -eq 0) 'init-own-thoughts-label.sql runs'
+  $fn820 = FnState
+  $b = LabelRun $true
+  Check (($b.Count -eq 8) -and (@($b | Where-Object { $_ -notmatch '2065|FFF0|FFF8|13430|1343F' }).Count -eq 0)) "on slot 820 alone exactly the eight rwr-label-drift-gate blank cases are still labels (the red of slot 821): $($b -join ', ')"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  Check ($script:rc -eq 0) 'init-own-thoughts-label-2.sql runs'
   $fnLabel = FnState
   $b = LabelRun $true
   Check ($b.Count -eq 0) "every blank-looking label is NULL and every visible one is kept ($($b -join ', '))"
   $o = PsqlFile $feat
-  Check (($o -match 'check: OK') -and ($o -notmatch '818 not applied')) 'check-own-thoughts-search.sql: OK, no check-6 line, with the label slot applied'
-  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
-  Check ((FnState) -eq $fnLabel) 'a second init of the label slot changes nothing (idempotent)'
+  Check (($o -match 'check: OK') -and ($o -notmatch '818 not applied') -and ($o -notmatch 'not applied')) 'check-own-thoughts-search.sql: OK, no not-applied line, with the label slots applied'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  Check ((FnState) -eq $fnLabel) 'a second init of slot 821 changes nothing (idempotent)'
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label-2.sql')
+  Check (($script:rc -eq 0) -and ((FnState) -eq $fn820)) 'the 821 revert puts slot 820 back: definition, ACL and comment (md5, byte for byte)'
+  $o = PsqlFile $feat
+  Check (($o -match '821 not applied') -and ($o -match 'check: FAIL 1')) "the check names '821 not applied' after the 821 revert"
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label-2.sql')
+  Check (($script:rc -eq 0) -and ((FnState) -eq $fn820)) 'the 821 revert is re-runnable'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label-2.sql')
+  Check ((FnState) -eq $fnLabel) 'init 821 again restores 821 exactly'
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label.sql')
   Check (($script:rc -eq 0) -and ((FnStateLF) -eq $fn818)) 'the label revert puts slot 818 back: definition (line endings aside), ACL and comment'
   $o = PsqlFile $feat

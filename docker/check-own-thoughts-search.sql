@@ -9,6 +9,7 @@
 --                                                              PUBLIC included - one line per grantee)
 --   check: 818 not applied: owner_private_thoughts_search returns no source column (rwr-search-source)
 --   check: 820 not applied: owner_private_thoughts_search still has the space-only source-label rule (slot 820, rwr-search-label-r2)
+--   check: 821 not applied: owner_private_thoughts_search has slot 820's label rule but not slot 821's added ranges (rwr-label-drift-gate)
 --   check: FAIL <n> | check: OK
 --   psql -X -A -t -v ON_ERROR_STOP=1 -U postgres -d openbrain -f check-own-thoughts-search.sql
 -- Covers this one function; check-owner-private-view.sql (slot 480) covers the nine of 480.
@@ -55,6 +56,13 @@ lines AS (
       FROM f JOIN pg_proc p ON p.oid = f.oid
      WHERE 'source' = ANY(coalesce(p.proargnames, ARRAY[]::text[]))
        AND strpos(p.prosrc, chr(92) || 'u00ad') = 0
+    UNION ALL
+    -- slot 821 adds U+2065 to the class; its text is the six characters backslash u 2 0 6 5 (built with chr(92) like line 7). Slot 820's body has none. Only when 820 is live (the soft hyphen text is there), so 818 alone reports one finding (820), not two.
+    SELECT 8, 'check: 821 not applied: owner_private_thoughts_search has slot 820''s source-label rule but not slot 821''s added ranges (U+2065, U+FFF0-FFF8, U+13430-1343F; rwr-label-drift-gate)', true
+      FROM f JOIN pg_proc p ON p.oid = f.oid
+     WHERE 'source' = ANY(coalesce(p.proargnames, ARRAY[]::text[]))
+       AND strpos(p.prosrc, chr(92) || 'u00ad') > 0
+       AND strpos(p.prosrc, chr(92) || 'u2065') = 0
 )
 SELECT l FROM (
     SELECT o, l FROM lines
