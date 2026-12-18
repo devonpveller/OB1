@@ -15,7 +15,7 @@ import { FailureCard, words } from "../../components/failure";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
+  HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
   type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
@@ -162,14 +162,16 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
 
 // Hidden suggestions are app state (a list of identifiers the Library writes as you hide things); here a person sees how many are
 // hidden and can show them all again. The count is the stored list's length, never its contents.
-function HiddenSuggestions({ row, onRow, onStale, epoch }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; epoch: () => number }) {
+function HiddenSuggestions({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const n = row.is_default || !Array.isArray(row.value) ? 0 : row.value.length;
   const showAgain = async () => {
     setStatus({ kind: "saving" });
-    const mine = epoch();
-    const r = await resetSetting(row);
-    if (mine !== epoch()) return;
+    // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
+    const g = await guardedWrite(who(), who, () => resetSetting(row));
+    if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; }
+    if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }
+    const r = g.value;
     if (r.ok) { onRow(r.row); setStatus({ kind: "saved" }); }
     else if (r.status === 409) { setStatus({ kind: "error", message: "Changed on another browser. Showing the latest value." }); onStale(); }
     else setStatus({ kind: "error", message: `Not saved: ${r.message}` });
@@ -201,7 +203,7 @@ const showValue = (v: unknown) => (v === null || v === undefined ? "nothing stor
 // Admin only: the research limits as named presets, never a number typed in. Each group (how big a run is, how strict it is about
 // evidence, how claims are filed) is a set of radio choices; the server writes the preset's values inside their fixed ranges and
 // logs the change (who, what, old, new). A person change while a call is in flight drops its answer (epoch).
-function LimitsPanel({ epoch }: { epoch: () => number }) {
+function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
   const [groups, setGroups] = useState<LimitGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -221,10 +223,12 @@ function LimitsPanel({ epoch }: { epoch: () => number }) {
     if (busy) return;
     setBusy(g.group);
     setMsg((m) => ({ ...m, [g.group]: "" }));
-    const mine = epoch();
-    const r = preset === null ? await resetGroup(g.group) : await applyPreset(g.group, preset);
-    if (mine !== epoch()) return; // the person changed: nothing of this answer is shown
+    // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
+    const w = await guardedWrite(who(), who, () => (preset === null ? resetGroup(g.group) : applyPreset(g.group, preset)));
     setBusy(null);
+    if (w.kind === "other") { setMsg((m) => ({ ...m, [g.group]: "" })); onStale(); return; } // the person changed: nothing of this answer is shown, the page reads again
+    if (w.kind === "unknown") { setMsg((m) => ({ ...m, [g.group]: NOT_CONFIRMED })); return; }
+    const r = w.value;
     if (r.ok) {
       setGroups((all) => (all ?? []).map((x) => (x.group === g.group ? r.group : x)));
       setMsg((m) => ({ ...m, [g.group]: "Saved" }));
@@ -479,27 +483,27 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
             {onAttention ? (
               <>
                 <h2 id="h-section" data-testid="section-title">Attention</h2>
-                <Attention epoch={epoch} />
+                <Attention epoch={epoch} who={who} onStale={load} />
               </>
             ) : current ? (
               <>
                 <h2 id="h-section" data-testid="section-title">{current.title}</h2>
                 {current.tier === "admin" && <p className="meta">These settings are one value for everybody.</p>}
                 {current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
-                  <Appearance rows={current.keys} onRow={onRow}>
+                  <Appearance rows={current.keys} onRow={onRow} who={who}>
                     {current.keys.filter((k) => !APPEARANCE_ROWS.includes(k.key)).map((k) => (
                       <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
                     ))}
                   </Appearance>
                 ) : current.tier === "user" && current.section === NOTIFY_SECTION ? (
-                  <Notifications rows={current.keys} onRow={onRow} onStale={load} epoch={epoch} />
+                  <Notifications rows={current.keys} onRow={onRow} onStale={load} who={who} />
                 ) : (
                   <>
-                    {current.tier === "admin" && current.section === "research" && <LimitsPanel key={current.id} epoch={epoch} />}
+                    {current.tier === "admin" && current.section === "research" && <LimitsPanel key={current.id} epoch={epoch} who={who} onStale={load} />}
                     {/* rwr-research-sources: research.community_allowed is a plain admin switch, shown beside the limits panel */}
                     {current.keys.filter((k) => !(current.tier === "admin" && current.section === "research" && k.key !== "research.community_allowed")).map((k) => (
                       k.key === HIDDEN_SUGGESTIONS
-                        ? <HiddenSuggestions key={k.key} row={k} onRow={onRow} onStale={load} epoch={epoch} />
+                        ? <HiddenSuggestions key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
                         : <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who}
                             lock={k.key === "research.sources_default" && current.tier === "user" ? srcLock : null} />
                     ))}

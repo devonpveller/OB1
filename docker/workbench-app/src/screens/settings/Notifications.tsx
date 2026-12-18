@@ -4,16 +4,16 @@
 // or can post that event today): its switch is shown on and disabled, and the SERVER
 // refuses an off anyway (its registry row is an enum of "on" only). Every value is the account's, read from the registry list
 // the frame already holds and written through the frame's own versioned save (saveSetting): nothing is kept in the browser.
-// `epoch` reads which person this screen is for right now: an answer that lands after the person changed is dropped, so an
-// earlier person's save never writes into, or shows in, the next person's list (checked again after the await, before any state).
+// `who` reads which person this screen is for right now (turn, state epoch, subject): the save asks whoami first and is judged again after the
+// await (rwr-settings-guards-r2), so an earlier person's save is never sent for the next person and never writes into, or shows in, the next person's list.
 import { useCallback, useId, useRef, useState } from "react";
-import { saveSetting, show, TAG_LABEL, type Setting } from "./settings-data";
+import { guardedWrite, NOT_CONFIRMED, saveSetting, show, TAG_LABEL, type Setting, type Who } from "./settings-data";
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
 const MAIL_NOTE = "Needs a mail service";
 
-function Row({ row, onRow, onStale, epoch }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; epoch: () => number }) {
+function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   const id = useId();
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const busyRef = useRef(false); // a second click before the first save's render finds the switch still enabled
@@ -26,10 +26,12 @@ function Row({ row, onRow, onStale, epoch }: { row: Setting; onRow: (r: Setting)
     if (busyRef.current) return;
     busyRef.current = true;
     setStatus({ kind: "saving" });
-    const mine = epoch();
-    const r = await saveSetting(row, next);
+    // judged for the person who clicked: whoami before the write, the turn, state epoch and subject again after it
+    const g = await guardedWrite(who(), who, () => saveSetting(row, next));
     busyRef.current = false;
-    if (mine !== epoch()) return; // the person changed while this was in flight: nothing of it is shown or merged
+    if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; } // the person changed: nothing of it is shown or merged, and the page reads again
+    if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }
+    const r = g.value;
     if (r.ok) {
       onRow(r.row);
       setStatus({ kind: "saved" });
@@ -39,7 +41,7 @@ function Row({ row, onRow, onStale, epoch }: { row: Setting; onRow: (r: Setting)
     } else {
       setStatus({ kind: "error", message: `Not saved: ${r.message}` });
     }
-  }, [row, onRow, onStale, epoch]);
+  }, [row, onRow, onStale, who]);
 
   const busy = status.kind === "saving";
   const tag = row.tag !== null && row.tag in TAG_LABEL ? row.tag : null;
@@ -91,7 +93,7 @@ function Row({ row, onRow, onStale, epoch }: { row: Setting; onRow: (r: Setting)
   );
 }
 
-export function Notifications({ rows, onRow, onStale, epoch }: { rows: Setting[]; onRow: (r: Setting) => void; onStale: () => void; epoch: () => number }) {
+export function Notifications({ rows, onRow, onStale, who }: { rows: Setting[]; onRow: (r: Setting) => void; onStale: () => void; who: () => Who }) {
   return (
     <div data-testid="notifications">
       <p className="meta">
@@ -99,7 +101,7 @@ export function Notifications({ rows, onRow, onStale, epoch }: { rows: Setting[]
         Sign-in from a new device is reserved and always on, but it is not detected yet: this server does not track sign-in devices, so no such alert is sent today. Email is not available yet: no mail is sent.
       </p>
       {rows.map((r) => (
-        <Row key={r.key} row={r} onRow={onRow} onStale={onStale} epoch={epoch} />
+        <Row key={r.key} row={r} onRow={onRow} onStale={onStale} who={who} />
       ))}
     </div>
   );

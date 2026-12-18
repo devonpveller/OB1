@@ -5,10 +5,10 @@
 // <select>: one-picker rule). The start screen row is the frame's own generic row, passed in as children.
 import { useId, useRef, useState } from "react";
 import { TagChip } from "./TagChip";
-import { resetSetting, type Setting } from "./settings-data";
+import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
   ACCENTS, DENSITIES, appearanceEpoch, SAVED_CAP, TEXT_SIZES, THEMES, DEFAULT_LOOK, NAME_MAX,
-  applySavedTheme, chooseLook, deleteSavedTheme, resetToWorkbenchDefault, saveTheme, useAppearance,
+  applySavedTheme, chooseLook, deleteSavedTheme, resetToWorkbenchDefault, saveTheme, useAppearance, type WriteGuard,
   type Look, type SavedTheme,
 } from "../../lib/appearance";
 
@@ -46,11 +46,12 @@ function Row({ row, stored, children, help, id }: { row: Setting | undefined; st
   );
 }
 
-export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: (r: Setting) => void; children?: React.ReactNode }) {
+export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; children?: React.ReactNode }) {
   const ap = useAppearance();
   const gid = useId();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [guardMsg, setGuardMsg] = useState(""); // "could not confirm who is signed in": one plain sentence, never the server's text
   const by = (k: string) => rows.find((r) => r.key === k);
   const startRow = by("ui.start_screen");
   const { look, saved, stored } = ap;
@@ -58,20 +59,31 @@ export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: 
 
   const busyRef = useRef(false); // a second Enter before the first save's render finds the button still enabled
   const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
-  const pick = (patch: Partial<Look>) => void chooseLook(patch);
+  // The guard of ONE click: the person who clicked (turn, state epoch, subject) is asked about again right before each request leaves, however long it
+  // waited in the lib's per-key queue (rwr-settings-guards-r2). "other" stops silently (the page resets for the next person); unreadable says one sentence.
+  const guardFor = (w: Who): WriteGuard => async () => {
+    const c = await checkSignedIn(w, who);
+    return c === "same" ? null : c === "other" ? "" : NOT_CONFIRMED;
+  };
+  const pick = (patch: Partial<Look>) => void chooseLook(patch, guardFor(who()));
   const resetAll = () => void run(async () => {
-    // startRow is the row of the person who pressed the button; if the person changes while the look keys are being
-    // reset, the start-screen DELETE (versioned for them) must not go out under the next person's identity
+    // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
+    // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
+    // reset, the start-screen DELETE (versioned for them) must not go out under the next person's identity.
+    setGuardMsg("");
+    const w = who();
     const mine = appearanceEpoch();
-    await resetToWorkbenchDefault();
-    if (mine !== appearanceEpoch()) return;
+    const first = await guardedWrite(w, who, () => resetToWorkbenchDefault(guardFor(w)));
+    if (first.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+    if (first.kind === "other" || mine !== appearanceEpoch()) return;
     if (startRow && !startRow.is_default) {
-      const r = await resetSetting(startRow);
-      if (mine !== appearanceEpoch()) return; // answered for the earlier person: nothing of it is merged into the next one's list
-      if (r.ok) onRow(r.row);
+      const second = await guardedWrite(w, who, () => resetSetting(startRow));
+      if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
+      if (second.kind === "other" || mine !== appearanceEpoch()) return; // answered for the earlier person: nothing of it is merged into the next one's list
+      if (second.value.ok) onRow(second.value.row);
     }
   });
-  const save = () => void run(async () => { const r = await saveTheme(name); if (r.ok) setName(""); });
+  const save = () => void run(async () => { const r = await saveTheme(name, guardFor(who())); if (r.ok) setName(""); });
   const mean = (list: readonly { id: string; means: string }[], id: string) => list.find((x) => x.id === id)?.means;
 
   return (
@@ -127,8 +139,8 @@ export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: 
                   <span className="ap-name">{t.name}</span>
                   <span className="meta ap-sum">{lookSummary(t.look)}</span>
                   <span className="ap-acts">
-                    <button type="button" disabled={busy} aria-label={`Apply ${t.name}`} onClick={() => void run(() => applySavedTheme(t.name))}>Apply</button>
-                    <button type="button" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => void run(() => deleteSavedTheme(t.name))}>Delete</button>
+                    <button type="button" disabled={busy} aria-label={`Apply ${t.name}`} onClick={() => void run(() => applySavedTheme(t.name, guardFor(who())))}>Apply</button>
+                    <button type="button" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => void run(() => deleteSavedTheme(t.name, guardFor(who())))}>Delete</button>
                   </span>
                 </li>
               ))}
@@ -154,6 +166,7 @@ export function Appearance({ rows, onRow, children }: { rows: Setting[]; onRow: 
 
       <div className="s-state" aria-live="polite">
         {ap.error && <span role="alert" className="err" data-testid="ap-error">{ap.error}</span>}
+        {guardMsg && <span role="alert" className="err" data-testid="ap-guard">{guardMsg}</span>}
       </div>
     </div>
   );

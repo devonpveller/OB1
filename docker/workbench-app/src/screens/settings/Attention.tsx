@@ -4,13 +4,15 @@
 // description is the server's (the `notice` of GET contract/attention), shown as it is. Nothing is kept in the browser.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
+import { guardedWrite, sameWho, type Who } from "./settings-data";
 import { CLEAR_PHRASE, clearAttention, dontTrack, readAttention, setAttention, toSlug, trackAgain, type AttentionState } from "../../lib/attention";
 
 type Mode = { s: "loading" } | { s: "failed" } | { s: "ok"; a: AttentionState };
 
+const NOT_CONFIRMED_ATTENTION = "Could not confirm who is signed in. Nothing was changed.";
 const plain = (e: unknown) => e instanceof ApiError && e.status === 400 ? "That was not accepted. Nothing was changed." : "That did not work. Nothing was changed.";
 
-export function Attention({ epoch }: { epoch: () => number }) {
+export function Attention({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
   const [mode, setMode] = useState<Mode>({ s: "loading" });
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,15 +29,17 @@ export function Attention({ epoch }: { epoch: () => number }) {
   const act = async (run: () => Promise<string | void>) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setMsg("");
-    const mine = epoch();
+    const w = who(); // the person who clicked (turn, state epoch, subject): whoami before the write, the page again after it and before the re-read
     try {
-      const said = await run();
-      if (mine !== epoch()) return;
+      const g = await guardedWrite(w, who, run);
+      if (g.kind === "other") { onStale(); return; } // nothing of it is shown, and the page reads again for whoever is there
+      if (g.kind === "unknown") { setMsg(NOT_CONFIRMED_ATTENTION); return; }
+      const said = g.value;
       if (said) setMsg(said);
       const a = await readAttention();
-      if (mine === epoch()) setMode({ s: "ok", a });
+      if (sameWho(w, who())) setMode({ s: "ok", a });
     } catch (e) {
-      if (mine === epoch()) setMsg(plain(e));
+      if (sameWho(w, who())) setMsg(plain(e));
     } finally {
       busyRef.current = false; setBusy(false);
     }
