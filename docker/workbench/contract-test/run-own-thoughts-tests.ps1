@@ -158,7 +158,7 @@ try {
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
 
   Write-Host '[6] slot 818 revert is slot 530 byte for byte; the 530 revert and re-init'
-  function DumpMd5 { $h = (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E ''^.(un)?restrict '' | md5sum').Trim(); if ($h -notmatch '^[0-9a-f]{32}') { return "DUMP-FAILED: $h" }; return $h.Substring(0, 32) }  # 2026-12-18: the old double-quoted grep arg was eaten by PowerShell 5.1 and every comparison saw the same error text
+  function DumpMd5 { $h = (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E ''^.(un)?restrict '' | md5sum') | Out-String; if ($h -match '(?m)^([0-9a-f]{32})\s+-') { return $Matches[1] }; return "DUMP-FAILED: $h" }  # 2026-12-18: the old double-quoted grep arg was eaten by PowerShell 5.1 and every comparison saw the same error text
   $d818 = DumpMd5
   Check ($d818 -match '^[0-9a-f]{32}$') "the schema dump hash works ($d818)"
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
