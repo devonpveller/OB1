@@ -7,7 +7,7 @@
 --   check: ob_workbench can EXECUTE it | ob_workbench cannot EXECUTE it
 --   check: stray grant: <signature> executable by <role>     (any role but ob_workbench, the function owner and superusers,
 --                                                              PUBLIC included - one line per grantee)
---   check: ... returns no source column     (slot 818 not applied: the fifth column, source)
+--   check: 818 not applied: owner_private_thoughts_search returns no source column (rwr-search-source)
 --   check: FAIL <n> | check: OK
 --   psql -X -A -t -v ON_ERROR_STOP=1 -U postgres -d openbrain -f check-own-thoughts-search.sql
 -- Covers this one function; check-owner-private-view.sql (slot 480) covers the nine of 480.
@@ -45,7 +45,7 @@ lines AS (
                 AND x.grantee::regrole::text <> 'ob_workbench'
                 AND NOT (SELECT r.rolsuper FROM pg_roles r WHERE r.oid = x.grantee)))
     UNION ALL
-    SELECT 6, 'check: owner_private_thoughts_search returns no source column (slot 818, rwr-search-source, not applied)', true
+    SELECT 6, 'check: 818 not applied: owner_private_thoughts_search returns no source column (slot 818, rwr-search-source)', true
       FROM f JOIN pg_proc p ON p.oid = f.oid
      WHERE NOT ('source' = ANY(coalesce(p.proargnames, ARRAY[]::text[])))
 )

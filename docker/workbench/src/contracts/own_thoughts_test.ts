@@ -306,3 +306,25 @@ Deno.test("sourceLabel: zero-width and bidi characters are removed, a label with
   assertEquals(cut, "a".repeat(59) + "😀", "the cap never splits a surrogate pair");
   assert(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(cut), "no lone surrogate");
 });
+
+// rwr-search-label-r2: one case table (own_thoughts_label_cases.json) for the route, the e2e fake and the DB lab's SQL wall.
+import labelCases from "./own_thoughts_label_cases.json" with { type: "json" };
+const cpStr = (cps: number[]) => String.fromCodePoint(...cps);
+export const BLANK_LABEL_CASES: [string, string][] = labelCases.blank.map((c) => [c.name, cpStr(c.cps)]);
+export const KEPT_LABEL_CASES: [string, string, string][] = labelCases.kept.map((c) => [c.name, cpStr(c.cps), cpStr(c.cps)]);
+
+Deno.test("sourceLabel: a label with only blank-looking characters (NEL, soft hyphen, CGJ, ALM, Hangul fillers, braille blank, tag characters, VS16, U+180E) is no label; visible text is kept", async () => {
+  const { sourceLabel } = await import("./routes/own_thoughts.ts");
+  for (const [name, v] of BLANK_LABEL_CASES) assertEquals(sourceLabel(v), "", name);
+  for (const [name, v, want] of KEPT_LABEL_CASES) assertEquals(sourceLabel(v), want, name);
+  assertEquals(Array.from(sourceLabel("x".repeat(500))).length, 60, "the cap is unchanged");
+  assertEquals(sourceLabel("a\u0000b\nc\u001bd"), "a b c d", "control characters unchanged");
+});
+
+Deno.test("sourceLabel: the e2e fake's copy answers every case exactly as the route (drift test)", async () => {
+  const route = await import("./routes/own_thoughts.ts");
+  const fake = await import("../../../workbench-app/e2e/thoughts-fake.mjs");
+  const all = [...BLANK_LABEL_CASES.map(([n, v]) => [n, v]), ...KEPT_LABEL_CASES.map(([n, v]) => [n, v]),
+    ["x500", "x".repeat(500)], ["controls", "a\u0000b\nc\u001bd"], ["marker", "<<HL>>Claude<</HL>>"], ["zero width", "\u200b\u200c"], ["spaces", "   "], ["null", null], ["num", 7]];
+  for (const [n, v] of all) assertEquals(fake.sourceLabel(v), route.sourceLabel(v), String(n));
+});

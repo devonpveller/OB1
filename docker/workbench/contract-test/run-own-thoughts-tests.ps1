@@ -192,7 +192,7 @@ try {
   # a function without the source column is reported by the check (the 530 shape)
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
   $o = PsqlFile $feat
-  Check (($o -match 'returns no source column') -and ($o -match 'check: FAIL')) 'the check says so when slot 818 is not applied'
+  Check (($o -match '818 not applied') -and ($o -match 'returns no source column') -and ($o -match 'check: FAIL')) 'the check says so when slot 818 is not applied'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   # 530 refuses without 480: drop the role dependency check by running it where owner_private_subject_ok is absent
   $null = Psql 'DROP FUNCTION public.owner_private_thoughts_search(text,text,integer)'
@@ -203,6 +203,59 @@ try {
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-search.sql')
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check ((FnState) -eq $fnGood) 'restored after the refusal test'
+  Write-Host '[7] rwr-search-label-r2: the label slot (init-own-thoughts-label.sql): a label with nothing visible is NULL in SQL; visible text is kept'
+  $cases = Get-Content -Raw -Encoding UTF8 (Join-Path $wb 'src/contracts/own_thoughts_label_cases.json') | ConvertFrom-Json
+  function CpExpr($cps) { return ((@($cps) | ForEach-Object { "chr($_)" }) -join ' || ') }
+  # a working tree with CRLF checkout (autocrlf) runs slot 818 with CRs inside the function text and the new LF files without: compare with CR removed
+  function FnStateLF { return (Psql "SELECT coalesce(md5(replace(pg_get_functiondef(to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')), chr(13), '') || coalesce((SELECT proacl::text FROM pg_proc WHERE oid = to_regprocedure('public.owner_private_thoughts_search(text,text,integer)')),'') || coalesce(obj_description(to_regprocedure('public.owner_private_thoughts_search(text,text,integer)'), 'pg_proc'),'')), 'absent')").Trim() }
+  $fn818 = FnStateLF
+  $lblUser = 'lab-label-user'
+  $sqlPlant = "ALTER TABLE public.thoughts DISABLE TRIGGER trg_inlet_stamp_thoughts; DELETE FROM public.thoughts WHERE content LIKE 'LBLCASE-%';"
+  $k = 0
+  foreach ($c in @($cases.blank) + @($cases.kept)) {
+    $k++
+    $sqlPlant += " INSERT INTO public.thoughts (content, metadata, exposure, user_id) VALUES ('LBLCASE-$k-note', jsonb_build_object('source', $(CpExpr $c.cps)), 'ops', '$lblUser');"
+  }
+  $sqlPlant += ' ALTER TABLE public.thoughts ENABLE TRIGGER trg_inlet_stamp_thoughts;'
+  $null = Psql $sqlPlant
+  Check ($script:rc -eq 0) "planted $k labels from the shared case table (own_thoughts_label_cases.json)"
+  function LabelRun([bool]$wantLabelRule) {
+    $bad = @(); $k = 0
+    foreach ($c in @($cases.blank)) {
+      $k++
+      $r = (Psql "SELECT coalesce(source, '<NULL>') = '<NULL>' FROM public.owner_private_thoughts_search('$lblUser', 'LBLCASE-$k-', 5)").Trim()
+      if (($r -eq 't') -ne $wantLabelRule) { $bad += $c.name }
+    }
+    foreach ($c in @($cases.kept)) {
+      $k++
+      $r = (Psql "SELECT source = ($(CpExpr $c.cps)) FROM public.owner_private_thoughts_search('$lblUser', 'LBLCASE-$k-', 5)").Trim()
+      if ($r -ne 't') { $bad += "kept: $($c.name)" }
+    }
+    return ,$bad
+  }
+  $b = LabelRun $false
+  Check ((@($cases.blank).Count - $b.Count) -ge 1) "on slot 818 alone some listed labels are not NULL (the ones that are NULL already: $($b -join ', ')): the SQL-rule-absent mutant is visible"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
+  Check ($script:rc -eq 0) 'init-own-thoughts-label.sql runs'
+  $fnLabel = FnState
+  $b = LabelRun $true
+  Check ($b.Count -eq 0) "every blank-looking label is NULL and every visible one is kept ($($b -join ', '))"
+  $o = PsqlFile $feat
+  Check (($o -match 'check: OK') -and ($o -notmatch '818 not applied')) 'check-own-thoughts-search.sql: OK, no check-6 line, with the label slot applied'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
+  Check ((FnState) -eq $fnLabel) 'a second init of the label slot changes nothing (idempotent)'
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label.sql')
+  Check (($script:rc -eq 0) -and ((FnStateLF) -eq $fn818)) 'the label revert puts slot 818 back: definition (line endings aside), ACL and comment'
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-label.sql')
+  Check (($script:rc -eq 0) -and ((FnStateLF) -eq $fn818)) 'the label revert is re-runnable'
+  $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
+  Check (($script:rc -ne 0) -and ((FnState) -ne $fnLabel)) 'the label slot is refused (nothing changed) without slot 818'
+  $o = PsqlFile $feat
+  Check (($o -match '818 not applied') -and ($o -match 'check: FAIL')) "the check names '818 not applied' after an 818 revert"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check ((FnStateLF) -eq $fn818) 'restored to slot 818'
+  $null = Psql "DELETE FROM public.thoughts WHERE content LIKE 'LBLCASE-%'"
 } finally {
   $null = Dk rm -f -v $db; $null = Dk network rm $net
   Remove-Item -Recurse -Force $stage, $chk480 -ErrorAction SilentlyContinue

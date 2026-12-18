@@ -1,0 +1,165 @@
+{
+ "_note": "Shared case table for rwr-search-label-r2: the route (own_thoughts_test.ts), the e2e fake (drift test) and the DB lab (run-own-thoughts-tests.ps1) all read it. Strings are code point lists. kept: the label stays as given.",
+ "blank": [
+  {
+   "name": "NEL",
+   "cps": [
+    133
+   ]
+  },
+  {
+   "name": "soft hyphen",
+   "cps": [
+    173
+   ]
+  },
+  {
+   "name": "CGJ",
+   "cps": [
+    847
+   ]
+  },
+  {
+   "name": "ALM",
+   "cps": [
+    1564
+   ]
+  },
+  {
+   "name": "Hangul choseong filler",
+   "cps": [
+    4447
+   ]
+  },
+  {
+   "name": "Hangul jungseong filler",
+   "cps": [
+    4448
+   ]
+  },
+  {
+   "name": "Hangul filler",
+   "cps": [
+    12644
+   ]
+  },
+  {
+   "name": "halfwidth Hangul filler",
+   "cps": [
+    65440
+   ]
+  },
+  {
+   "name": "braille blank",
+   "cps": [
+    10240
+   ]
+  },
+  {
+   "name": "tag characters",
+   "cps": [
+    917505,
+    917536,
+    917631
+   ]
+  },
+  {
+   "name": "VS16",
+   "cps": [
+    65039
+   ]
+  },
+  {
+   "name": "Mongolian vowel separator",
+   "cps": [
+    6158
+   ]
+  },
+  {
+   "name": "all of them with spaces",
+   "cps": [
+    32,
+    133,
+    173,
+    847,
+    1564,
+    4447,
+    4448,
+    12644,
+    65440,
+    10240,
+    65039,
+    6158,
+    917569,
+    32
+   ]
+  }
+ ],
+ "kept": [
+  {
+   "name": "plain",
+   "cps": [
+    67,
+    108,
+    97,
+    117,
+    100,
+    101
+   ]
+  },
+  {
+   "name": "emoji only",
+   "cps": [
+    128512
+   ]
+  },
+  {
+   "name": "CJK",
+   "cps": [
+    26085,
+    26412,
+    35486
+   ]
+  },
+  {
+   "name": "soft hyphen inside",
+   "cps": [
+    97,
+    173,
+    98
+   ]
+  },
+  {
+   "name": "filler after a visible letter",
+   "cps": [
+    67,
+    108,
+    97,
+    117,
+    100,
+    101,
+    12644
+   ]
+  },
+  {
+   "name": "digit alone",
+   "cps": [
+    55
+   ]
+  },
+  {
+   "name": "punctuation alone",
+   "cps": [
+    46,
+    46,
+    46
+   ]
+  },
+  {
+   "name": "symbol alone",
+   "cps": [
+    9733
+   ]
+  }
+ ]
+}
