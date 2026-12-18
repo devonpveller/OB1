@@ -12,6 +12,7 @@ import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
+import { failureText } from "../../lib/failure-text";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
@@ -325,7 +326,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
     const mine = ++turn.current;
     loadSettings().then(
       (data) => { if (mine === turn.current) setMode({ state: "ok", data }); },
-      (e) => { if (mine === turn.current) setMode({ state: "failed", why: e instanceof Error ? e.message : "" }); },
+      (e) => { if (mine === turn.current) setMode({ state: "failed", why: failureText(e).message }); },
     );
   }, []);
   // the person's look is kept in lib/appearance (the shell tells it the same thing; it is idempotent)

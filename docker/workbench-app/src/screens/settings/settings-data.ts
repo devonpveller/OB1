@@ -4,7 +4,7 @@
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
 import { api } from "../../lib/api";
-import { failureText } from "../../lib/failure-text";
+import { failureText, UnreadableAnswer, readable } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
 
@@ -107,6 +107,7 @@ const keyUrl = (key: string, admin: boolean) => `${URL}${admin ? "/admin" : ""}/
 
 export async function loadSettings(): Promise<Loaded> {
   const { data } = await api<{ admin?: boolean; settings?: Setting[] }>("GET", URL);
+  if (!data || typeof data !== "object" || (typeof (data as { text?: unknown }).text === "string" && !Array.isArray(data.settings))) throw new UnreadableAnswer("no settings");
   const admin = data.admin === true; // the server's answer, never a guess
   const user = Array.isArray(data.settings) ? data.settings : [];
   let shared: Setting[] = [];
@@ -150,7 +151,7 @@ export async function guardedWrite<T>(w: Who, now: () => Who, run: () => Promise
 }
 
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
-// What a failed write says: lib/failure-text.ts (4xx keeps the registry words, 5xx and no answer say a fixed sentence, never the body).
+// What a failed write says: lib/failure-text.ts (only a 400, 404 or 409 keeps the registry words; a 403 and every other 4xx, a 5xx, no answer and an unreadable 200 say a fixed sentence, never the body).
 const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
 const fail = (e: unknown): SaveResult => failure(e);
 
@@ -159,7 +160,7 @@ const fail = (e: unknown): SaveResult => failure(e);
 export async function saveSetting(s: Setting, value: unknown): Promise<SaveResult> {
   try {
     const { data } = await api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version });
-    return { ok: true, row: { ...s, ...data } };
+    return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     return fail(e);
   }
@@ -170,7 +171,7 @@ export async function resetSetting(s: Setting): Promise<SaveResult> {
   try {
     const q = s.tier === "admin" ? "" : `?version=${s.version}`;
     const { data } = await api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q);
-    return { ok: true, row: { ...s, ...data } };
+    return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
     return fail(e);
   }
@@ -192,7 +193,7 @@ const limitFail = (e: unknown): LimitResult => failure(e);
 export async function applyPreset(group: string, preset: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset });
-    return { ok: true, group: data };
+    return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }
@@ -200,7 +201,7 @@ export async function applyPreset(group: string, preset: string): Promise<LimitR
 export async function resetGroup(group: string): Promise<LimitResult> {
   try {
     const { data } = await api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`);
-    return { ok: true, group: data };
+    return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }

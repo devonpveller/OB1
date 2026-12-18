@@ -4,7 +4,6 @@
 // body, so they are dropped with it when a different person is on the page (no global toast, no dialog).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "../../shell/Link";
-import { ApiError } from "../../lib/api";
 import { setLeaveGuard } from "../../lib/router";
 import { getLockedDocument } from "../../lib/state";
 import type { ScreenProps } from "../../routes";
@@ -15,7 +14,7 @@ import {
   reasonOf, retriedAlready, retryJob, readOutcome, readBatchOutcome, outcomeProblem, startFiles, startLinks, statusOf, stepsOf, titleOf, weekOf, whoSees, isPrivate, MAX_BATCH_FILES, MAX_BATCH_LINES, BATCH_FILE_LIMIT_BYTES,
   type BatchMade, type Filter, type Outcome as OutcomeRead, type OutcomeTotals, type Inlet, type Job, type JobsRead, type Landing, type LandingOption, type UploadRow, type WhoSees,
 } from "./imports-data";
-import { needsPieces } from "../../lib/uploads";
+import { needsPieces, UploadLocalError, UploadRefused } from "../../lib/uploads";
 import { readAttention } from "../../lib/attention";
 import { FailureCard, words } from "../../components/failure";
 import { settingsHref, useSearch } from "../../lib/fixlink";
@@ -121,7 +120,7 @@ function ImportsBody({ subject }: { subject: string }) {
       if (!live.current || ctl.signal.aborted) return;
       if (resumable(e)) patch(key, { state: "paused", reason: "The connection dropped. Your file is not lost: Resume carries on where it stopped." });
       else {
-        patch(key, { state: "failed", reason: e instanceof Error && !(e instanceof ApiError) ? e.message : reasonOf(e, "That did not work. Try again in a moment.") });
+        patch(key, { state: "failed", reason: e instanceof UploadLocalError || e instanceof UploadRefused ? e.message : reasonOf(e, "That did not work. Try again in a moment.") });
         loadSessions();
       }
     } finally {

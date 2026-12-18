@@ -8,6 +8,7 @@
 //   POST /workbench/intake/add                                JSON {url, path | refinery_id} or multipart (file): the upload path itself
 // A job's `detail` carries what the screen shows; `detail.actions` says what the server would allow now.
 import { api, apiForm, ApiError, serverNow } from "../../lib/api";
+import { ownWords } from "../../lib/failure-text";
 import { needsPieces, uploadInPieces, SINGLE_REQUEST_LIMIT, UploadLocalError, UploadRefused } from "../../lib/uploads";
 export { hrefOfPath } from "../documents/docs-data";
 
@@ -152,8 +153,9 @@ export const FILTERS: [Filter, string][] = [["all", "All"], ["run", "In progress
 export const passes = (f: Filter, j: Job) => f === "all" || (f === "run" && isActive(j)) || (f === "fail" && needsLook(j)) || (f === "mine" && isPrivate(j));
 
 // ── the writes ───────────────────────────────────────────────────────────────────────────────────────────────
+// the server's own words only for the refusals the app expects (lib/failure-text.ts ownWords, plus 413 too large, 415 unsupported type, 422 refused piece); a 403 or a 5xx body is never shown
 export const reasonOf = (e: unknown, fallback: string): string =>
-  e instanceof ApiError && typeof e.body?.error === "string" && e.body.error ? e.body.error : fallback;
+  e instanceof ApiError && (ownWords(e) || [413, 415, 422].includes(e.status)) && typeof e.body?.error === "string" && e.body.error ? e.body.error : fallback;
 
 const jobPath = (j: Job, verb: "retry" | "cancel") => `/workbench/intake/jobs/${j.kind}/${encodeURIComponent(j.id)}/${verb}`;
 export const retryJob = (j: Job) => api("POST", jobPath(j, "retry"));

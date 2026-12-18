@@ -8,6 +8,7 @@
 // folders, POST documents (new), documents/folders (new folder), archive, unarchive, trash, restore,
 // delete-forever and empty-trash (both need confirm: true), documents/state and documents/file.
 import { api, ApiError } from "../../lib/api";
+import { ownWords } from "../../lib/failure-text";
 import { readSettings } from "../../lib/settings-read";
 
 export type Tab = "active" | "archived" | "trash";
@@ -127,7 +128,7 @@ export function goesText(trashedAt: string, now = Date.now()): string {
 export function problem(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 404) return NOT_FOUND;
-    if (e.status >= 400 && e.status < 500 && e.message && e.message.length < 200) return e.message;
+    if (ownWords(e) && e.message && e.message.length < 200) return e.message;
   }
   return fallback;
 }

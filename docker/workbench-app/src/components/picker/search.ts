@@ -4,6 +4,7 @@
 // store, no browser storage - a private result lives only in the state of the component showing it.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { failureText, UnreadableAnswer } from "../../lib/failure-text";
 import { itemFromHit, type PickerItem, type PickerScope, type SearchHit } from "./model";
 
 export const MIN_QUERY = 2; // the route's own minimum (q min 2)
@@ -28,7 +29,7 @@ export async function searchLibrary(spec: SearchSpec): Promise<PickerItem[]> {
   // A 200 that is not the expected JSON (an expired sign-in page, a proxy page, a wrong shape: api() turns unparsable
   // text into {text}) is a FAILED search, never an empty one - the same rule as Home's listOf (rwr-picker-r2 F1).
   const results = r.data && typeof r.data === "object" ? (r.data as { results?: unknown }).results : undefined;
-  if (!Array.isArray(results)) throw new Error("unexpected answer: no results");
+  if (!Array.isArray(results)) throw new UnreadableAnswer("no results");
   return (results as SearchHit[]).map(itemFromHit);
 }
 
@@ -79,7 +80,7 @@ export function useLibrarySearch(q: string, scope: PickerScope, opts: { mineSear
         setState({ items, loading: false, error: null, query, mineUnavailable: wantMine && (!mineSearch || mine === null), ownUnavailable: own === null });
       } catch (e) {
         if (my !== seq.current) return;
-        setState({ items: [], loading: false, error: e instanceof Error ? e.message : "search failed", query, mineUnavailable: false, ownUnavailable: false });
+        setState({ items: [], loading: false, error: failureText(e).message, query, mineUnavailable: false, ownUnavailable: false });
       }
     }, debounceMs);
     return () => {

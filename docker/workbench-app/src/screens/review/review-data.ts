@@ -8,6 +8,7 @@
 //   POST documents/changes/:id/merge                { version, applied, cites_to_place, cites_queued, change }
 //   POST documents/changes/:id/discard              -> the change again (state discarded, kept readable)
 import { api, ApiError } from "../../lib/api";
+import { ownWords } from "../../lib/failure-text";
 
 export const COMMENT_MAX = 2000;       // the server's limit on a comment (characters)
 export const LIST_LIMIT = 200;         // the server's maximum page of changes
@@ -103,7 +104,7 @@ export async function discardChange(id: string): Promise<Change> {
 export function reviewProblem(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 404) return NO_CHANGE;
-    if (e.status >= 400 && e.status < 500 && e.message && e.message.length < 300) return e.message;
+    if (ownWords(e) && e.message && e.message.length < 300) return e.message;
   }
   return fallback;
 }

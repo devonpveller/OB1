@@ -235,7 +235,7 @@ describe("the picker", () => {
     setFetcher(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
     render(<ItemPicker {...props} />);
     type("vrm");
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/boom/));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/did not answer \(the server could not complete this\)/));
   });
 });
 
