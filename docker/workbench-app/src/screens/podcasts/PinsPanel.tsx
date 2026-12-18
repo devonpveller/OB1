@@ -5,7 +5,7 @@
 //
 // Every read is for the episode the PLAYER holds and the person the page showed when it began: an answer that arrives late (another episode, another person,
 // a reset) is dropped, and the list is read again when a pin was made or its note changed.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FailureCard, words } from "../../components/failure";
 import { playEpisode, togglePlay, usePlayer } from "../../lib/player";
 import { useToast } from "../../shell/Toast";
@@ -18,21 +18,27 @@ import { lengthText, type Pin } from "./podcasts-data";
 export type PinsRead = { id: string; session: number; state: "loading" | "failed" } | { id: string; session: number; state: "ok"; pins: Pin[] };
 
 /** The caller's own pins on the episode the player holds. [read, reload]. Read again for every fresh load of the player (`session`: the same episode played
- *  again by the next person is a new read) and whenever a pin was made or changed; the effect that asked is cleaned up when any of them changes, and only an
- *  answer to the live effect is kept (a reset or a different person closes the player, which moves the session). */
+ *  again by the next person is a new read) and whenever a pin was made or changed; reads are ordered (see below): an older answer is kept when no newer one was
+ *  applied, and an answer for another episode or session is dropped (a reset or a different person closes the player, which moves the session). */
 export function usePins(episodeId: string | null, session: number): [PinsRead | null, () => void] {
   const [r, setR] = useState<PinsRead | null>(null);
   const [tick, setTick] = useState(0);
   const version = usePinsVersion();
+  // Ordered reads (rwr-list-reload-r2, as useList): every read takes the next number; a success is kept when it is above the last APPLIED one and still belongs to
+  // this episode and session, a failure only when it is the latest read (and never over a list that is on screen). A different episode or session, and an
+  // unmount, take every number issued so far.
+  const seq = useRef(0), applied = useRef(0), scope = useRef(""), mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
+    const key = episodeId ? `${episodeId}|${session}` : "";
+    if (key !== scope.current) { scope.current = key; applied.current = seq.current; }
     if (!episodeId) { setR(null); return; }
-    let live = true;
+    const mine = ++seq.current;
     setR((cur) => (cur && cur.id === episodeId && cur.session === session && cur.state === "ok" ? cur : { id: episodeId, session, state: "loading" })); // a re-read keeps what is on screen
     readEpisodePins(episodeId).then(
-      (pins) => { if (live) setR({ id: episodeId, session, state: "ok", pins }); },
-      () => { if (live) setR((cur) => (cur && cur.id === episodeId && cur.session === session && cur.state === "ok" ? cur : { id: episodeId, session, state: "failed" })); },
+      (pins) => { if (mounted.current && scope.current === key && mine > applied.current) { applied.current = mine; setR({ id: episodeId, session, state: "ok", pins }); } },
+      () => { if (mounted.current && scope.current === key && mine === seq.current && mine > applied.current) setR((cur) => (cur && cur.id === episodeId && cur.session === session && cur.state === "ok" ? cur : { id: episodeId, session, state: "failed" })); },
     );
-    return () => { live = false; };
   }, [episodeId, session, tick, version]);
   return [r, () => setTick((n) => n + 1)];
 }

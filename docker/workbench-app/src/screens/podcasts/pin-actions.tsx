@@ -28,7 +28,7 @@ export async function pinThisMoment(subject: string | null, toast: (t: ToastSpec
     const who = await whoIsSignedIn(subject);
     if (!live() || who === "other") return; // a different person: nothing is sent, and nothing is said to them about this one
     if (who === "unknown") { setPinProblem({ episodeId, at, kind: "unconfirmed", status: null }); return; }
-    const out = await createPin(episodeId, at);
+    const out = await createPin(episodeId, at, "", pl.id === episodeId ? pl.duration : null);
     if (!live()) return;
     if (!out.ok) {
       setPinProblem({ episodeId, at, kind: out.kind, status: out.status });
