@@ -68,7 +68,9 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
       "of a list a whole bound old (by default 5 minutes), or with none yet, waits for a fresh read. So a source that is hidden, cut " +
       "loose or erased moves from `sources` to `not_active` within one bound (by default 5 minutes). A hide, cut-loose, erase, restore or " +
       "tombstone lift made through the workbench clears the list at once (the next read gets a list read after it); the bound is the " +
-      "backstop for changes made outside the workbench. Each workbench process holds its own list.",
+      "backstop for changes made outside the workbench. Each workbench process holds its own list. " +
+      "While a database read abandoned at its time limit (10 seconds) is still pending, a read that needs a fresh list fails at once " +
+      "with an error (still pending) instead of starting another read; reads served from a list that is still inside its bound are not affected.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },
   }), async (c) => {

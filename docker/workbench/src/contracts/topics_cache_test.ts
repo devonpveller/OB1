@@ -183,26 +183,53 @@ Deno.test("topics cache (rw-discover-follow-r2): a connect that never answers le
   // background ticks and a change are refresh attempts too
   c.invalidate();
   assertEquals(loads, 1, "no second load while the abandoned one is pending");
-  // past the grace the abandoned load no longer holds the slot: ONE more attempt (a connect that never settles cannot wedge the list for good)
-  t += 400;
-  await assertRejects(() => c.get(5), Error, "took over 40 ms");
-  assertEquals(loads, 2);
+  // no clock releases the slot: ten minutes later (several production ticks of 150 s) still ONE load, the reads still fail
+  for (let i = 0; i < 4; i++) {
+    t += 150_000;
+    await assertRejects(() => c.get(5), Error, "still pending");
+  }
+  assertEquals(loads, 1);
 });
 
 Deno.test("topics cache (rw-discover-follow-r2): the background ticks of a kept-warm list over a hung connect start ONE load, not one per tick", async () => {
   let loads = 0;
   const logs: string[] = [];
-  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 100, undefined, (m) => logs.push(m), 20, 60_000).start();
+  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 100, undefined, (m) => logs.push(m), 20).start();
   await new Promise((r) => setTimeout(r, 330)); // about six ticks (every 50 ms)
   c.stop();
   assertEquals(loads, 1);
   assert(logs.length >= 3, "the later ticks failed fast and were logged, not left pending");
 });
 
+Deno.test("topics cache (rw-discover-follow-r2): a hung load that later REJECTS frees the slot; the next read starts a new load", async () => {
+  let t = 0, loads = 0;
+  let rejectFirst: (e: Error) => void = () => {};
+  const c = new TopicsCache(() => {
+    loads++;
+    if (loads === 1) return new Promise<TopicsAnswer>((_r, rej) => { rejectFirst = rej; });
+    return Promise.resolve(list(`r${loads}`));
+  }, 60_000, () => t, () => {}, 30);
+  await assertRejects(() => c.get(5), Error, "took over 30 ms");
+  await assertRejects(() => c.get(5), Error, "still pending");
+  assertEquals(loads, 1);
+  rejectFirst(new Error("connect refused")); // the hung connect finally gives up
+  await flush();
+  assertEquals(tag(await c.get(5)), "r2");
+  assertEquals(loads, 2);
+});
+
+Deno.test("topics cache (rw-discover-follow-r2): the hung slot is not released by the production clock: ticks every 150 s and reads for an hour start no second load", async () => {
+  let t = 0, loads = 0;
+  const c = new TopicsCache(() => { loads++; return new Promise<TopicsAnswer>(() => {}); }, 300_000, () => t, () => {}, 25); // the production bound (5 min), default everything else
+  await assertRejects(() => c.get(5), Error, "took over 25 ms");
+  for (let i = 0; i < 24; i++) { t += 150_000; await assertRejects(() => c.get(5), Error, "still pending"); }
+  assertEquals(loads, 1);
+});
+
 Deno.test("topics cache (rw-discover-follow-r2): a hung connect never lets an older list be served after the bound", async () => {
   let t = 0, loads = 0;
   let hang = false;
-  const c = new TopicsCache(() => { loads++; return hang ? new Promise<TopicsAnswer>(() => {}) : Promise.resolve(list("old")); }, 1000, () => t, () => {}, 40, 10_000);
+  const c = new TopicsCache(() => { loads++; return hang ? new Promise<TopicsAnswer>(() => {}) : Promise.resolve(list("old")); }, 1000, () => t, () => {}, 40);
   assertEquals(tag(await c.get(5)), "old");
   hang = true;
   t += 600; // half the bound: the read is served from the list and starts the background refresh, which hangs

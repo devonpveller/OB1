@@ -22,12 +22,12 @@
 // A refresh has its own time limit (refreshTimeoutMs, default 10 s: above the statement's 8 s timeout, so it only fires when the
 // statement never got to run, e.g. a pool connect that hangs). Past it the waiting reads fail as a failed refresh does, the single flight
 // is cleared so the next read starts a new one, and a late answer of the abandoned refresh is dropped (tester attempt 1, F2).
-// One abandoned refresh at most (rw-discover-follow-r2): a refresh whose load never answered is abandoned at the time limit, but
-// the load itself is still pending (a hung pool connect holds its slot). While such a load is pending and younger than
-// hungGraceMs (default 6 x the time limit = 60 s) no new load is started: a refresh attempt fails at once with the error below, so
-// a database that hangs gets ONE pending connect, not one per read and per tick. When the abandoned load settles (its answer is
-// dropped) the next read starts a new refresh as usual; one still pending after the grace no longer counts, so a connect that
-// never settles cannot hold the list down for good (at most one more attempt per grace).
+// One pending load at most, ever (rw-discover-follow-r2): a refresh whose load never answered is abandoned at the time limit, but
+// the load itself is still pending (a hung pool connect holds its slot). Until that load settles (answers, fails, or the connect
+// gives up) NO new load starts - not from a read, not from a background tick, not from a change: a refresh attempt fails at once
+// with the "still pending" error, and the reads fail with it (the old list is still never served past the bound). So a database
+// that hangs gets ONE pending connect however long it hangs. When the abandoned load settles (its answer is dropped) the next read
+// or tick starts a new refresh as usual. There is deliberately no timed escape: any escape would start a second pending load.
 // Cleared on hide / erase (operator decision 2026-12-16, after tester attempt 2): every workbench path that hides, cuts loose, erases,
 // restores or lifts a source, or deletes a wiki page, calls topicsChanged() AFTER its transaction committed (the call sites are listed in
 // the findings). That empties every list at once (the next read waits for a fresh one, or joins the refresh a kept-warm list starts) and
@@ -59,8 +59,8 @@ export class TopicsCache {
   // the data generation: moved on by invalidate() (a hide / erase) and by an abandoned (timed-out) refresh; a refresh may set the
   // list only while the generation it started in is still the current one
   private generation = 0;
-  // the one abandoned load that has not settled yet (its refresh timed out), with the time it was abandoned
-  private hung: { since: number } | null = null;
+  // true while an abandoned load (its refresh timed out) has not settled yet: at most one load is ever pending
+  private hung = false;
   refreshes = 0; // how many refreshes were started (tests and the load check read it)
 
   constructor(
@@ -69,7 +69,6 @@ export class TopicsCache {
     private readonly now: () => number = () => performance.now(),
     private readonly log: (msg: string) => void = () => {},
     private readonly refreshTimeoutMs: number = TOPICS_REFRESH_TIMEOUT_MS,
-    private readonly hungGraceMs: number = refreshTimeoutMs * 6,
   ) {
     if (!(maxAgeMs > 0)) throw new Error("TopicsCache: maxAgeMs must be positive");
     if (!(refreshTimeoutMs > 0)) throw new Error("TopicsCache: refreshTimeoutMs must be positive");
@@ -89,7 +88,7 @@ export class TopicsCache {
     // a refresh that started before an invalidation is still running: its answer is dropped; wait it out and read afresh (never two
     // statements at once - the readers that arrive meanwhile all chain onto the same next refresh)
     if (cur) return cur.p.then(() => this.refresh(), () => this.refresh());
-    if (this.hung && this.now() - this.hung.since < this.hungGraceMs) {
+    if (this.hung) {
       return Promise.reject(new Error(`topics refresh not started: an earlier read of the database was abandoned after ${this.refreshTimeoutMs} ms and is still pending`));
     }
     this.refreshes++;
@@ -97,21 +96,20 @@ export class TopicsCache {
     const started = this.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
-    const mine = { since: 0 };
     const answer = new Promise<TopicsAnswer>((resolve, reject) => {
       timer = setTimeout(() => {
         if (gen === this.generation) this.generation++; // abandon it: a late answer is dropped
-        if (!settled) { mine.since = this.now(); this.hung = mine; } // its load is still pending: no new load until it settles
+        if (!settled) this.hung = true; // its load is still pending: no new load until it settles
         reject(new Error(`topics refresh took over ${this.refreshTimeoutMs} ms`));
       }, this.refreshTimeoutMs);
       this.load().then((value) => {
         settled = true;
-        if (this.hung === mine) this.hung = null;
+        this.hung = false; // only one load is ever pending, so whichever settles is the one that held the slot
         if (gen === this.generation) this.list = { at: started, value }; // an abandoned or pre-change refresh never sets the list
         resolve(value); // no-op once the time limit rejected
       }, (e) => {
         settled = true;
-        if (this.hung === mine) this.hung = null;
+        this.hung = false; // only one load is ever pending, so whichever settles is the one that held the slot
         reject(e);
       });
     });
