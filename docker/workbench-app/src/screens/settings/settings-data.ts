@@ -136,7 +136,7 @@ export async function checkSignedIn(w: Who, now: () => Who): Promise<WhoCheck> {
 }
 
 export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
-// What a failed write says: lib/failure-text.ts (4xx keeps the registry words, 5xx and no answer say a fixed sentence, never the body).
+// What a failed write says: lib/failure-text.ts (only a 400, 404 or 409 keeps the registry words; a 403 and every other 4xx, a 5xx, no answer and an unreadable 200 say a fixed sentence, never the body).
 const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
 const fail = (e: unknown): SaveResult => failure(e);
 

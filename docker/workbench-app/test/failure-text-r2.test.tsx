@@ -169,4 +169,23 @@ describe("fix round 1: References-tab why() and a 200 that cannot be read is not
     expect(ok).toBe(false);
     expect(getAccountError()).toBe("the answer could not be read");
   });
+  const ALLOWED = [
+    "the claim states from no source to place a reference on",
+    "the source has neither text nor title to anchor a quote in",
+    "the quote is not in revision 4 of s-1",
+    "position 3-9 does not select the quote in revision 2 of s-1",
+  ];
+  it("every app-written 422 sentence the References tab can reach is shown whole (incl. the empty-quote one)", () => {
+    for (const t of ALLOWED) expect(refsWhy(new ApiError(422, { error: t }), "fb")).toBe(t);
+  });
+  it("a 422 sentence with a prefix or a suffix of database text gives the fallback (pins ^ and $)", () => {
+    for (const t of ALLOWED) {
+      expect(refsWhy(new ApiError(422, { error: `${t}\npermission denied for table x` }), "fb")).toBe("fb");
+      expect(refsWhy(new ApiError(422, { error: `permission denied for table x\n${t}` }), "fb")).toBe("fb");
+      expect(refsWhy(new ApiError(422, { error: `${t} OBR01 trigger says no` }), "fb")).toBe("fb");
+    }
+  });
+  it("a 403/409-shaped allowed sentence is not special: only 422 reaches the list, and a 403 with an allowed sentence is the fallback", () => {
+    expect(refsWhy(new ApiError(403, { error: ALLOWED[0] }), "fb")).toBe("fb");
+  });
 });

@@ -117,12 +117,21 @@ export function sectionOf(body: string, referenceId: string): string | null {
   return heading;
 }
 
+const SELECTOR_REFUSED: RegExp[] = [
+  /^the claim states from no source to place a reference on$/,
+  /^the source has neither text nor title to anchor a quote in$/,
+  /^the quote is not in revision \d+ of [\w.:-]+$/,
+  /^position \d+-\d+ does not select the quote in revision \d+ of [\w.:-]+$/,
+];
+
 // why a write failed, in words (the server's own short sentence when it gave one for the caller's mistake)
 export function why(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 404) return "That is not available any more: it may have been removed. The lists have been refreshed.";
-    // a 422 is the references contract's SelectorRefused (workbench/src/contracts/repo/pending_refs.ts:165, references.ts:575): only those two fixed sentences are shown
-    if (e.status === 422 && /^(the claim states from no source to place a reference on|the quote is not in revision \d+ of [\w.:-]+)$/.test(e.message)) return e.message;
+    // a 422 is the references contract's SelectorRefused (the only app-written 422 text the References tab can reach: workbench/src/contracts/repo/
+    // pending_refs.ts:165, references.ts:232, :569, :575): exactly these four sentences, whole-string anchored, are shown. Anything else on a 422 (a contracts
+    // fail() carrying a database trigger's own message) gives the fallback.
+    if (e.status === 422 && SELECTOR_REFUSED.some((re) => re.test(e.message))) return e.message;
     if (ownWords(e) && e.message && e.message.length < 200 && !/^HTTP \d+$/.test(e.message)) return e.message;
   }
   return fallback;
