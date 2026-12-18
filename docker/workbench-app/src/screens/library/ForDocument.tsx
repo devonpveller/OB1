@@ -19,7 +19,7 @@ import { isSamePerson } from "../document-editor/editor-data";
 import { existingOf, type Hub } from "../document-editor/topics-data";
 import { startResearchHref } from "../research-start/start-data";
 import { itemUrl } from "./library-data";
-import { DOC, H, MAX_STEPS, W, cutLabel, mapOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { DOC, H, MAX_STEPS, W, cutLabel, distinctLinks, mapOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
 import { gapProblem, readBetween, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
 import "./fordoc.css";
 
@@ -295,9 +295,10 @@ function GapDetail({ g, topics, hubs, nodes, pick, note, done, there, busy, add,
     if (!t) return <p className="meta" data-testid={id}>{name ? `${name}: not a topic your document touches` : "Not named in the question"}</p>;
     const h = hubs.find((x) => x.slug === slug);
     // the items your document cites that lead to this topic (each is drawn once, so one shared by two topics is listed under both)
-    const rows = (h?.links ?? []).map((l) => nodes.find((n) => n.key === "cited:" + l.kind + ":" + l.id)).filter((n): n is Node => !!n);
+    const mine = distinctLinks(h?.links ?? []);
+    const rows = mine.map((l) => nodes.find((n) => n.key === "cited:" + l.kind + ":" + l.id)).filter((n): n is Node => !!n);
     // only the items drawn can be listed (at most CITED_PER_TOPIC per topic): say how many are not, text only, no new read
-    const more = Math.max(0, (h?.links.length ?? 0) - rows.length);
+    const more = Math.max(0, mine.length - rows.length);
     return (
       <div data-testid={id}>
         <p className="meta">{t.title}: {t.cited} {t.cited === 1 ? "reference" : "references"} of yours lead there</p>

@@ -28,6 +28,12 @@ export function cutLabel(s: string, max = 26): string {
   return parts.length > max ? parts.slice(0, max - 1).join("") + "…" : s;
 }
 
+// rwr-fordoc-distinct: a hub's cited links, each kind+id once in first order (an older server answer can list one twice); every count and key reads this
+export function distinctLinks<T extends { kind: string; id: string }>(links: T[]): T[] {
+  const seen = new Set<string>();
+  return links.filter((l) => { const k = l.kind + ":" + l.id; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 export type Node = {
   key: string; kind: "topic" | "cited" | "near"; hop: 1 | 2; label: string; cited: boolean;
   topic: string;              // the topic (its slug) it is drawn around
@@ -70,7 +76,8 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2): Pic
     const cx = DOC.x + Math.cos(ang) * ringR, cy = DOC.y + Math.sin(ang) * ringR + (shown.length <= 1 ? -170 : 0);
     nodes.push({ key: "topic:" + h.slug, kind: "topic", hop: 1, label: h.title, cited: false, topic: h.slug, x: cx, y: cy, r: 17, thin: h.thin, contested: h.contested });
     let n = 0;
-    for (const l of h.links) {
+    const links = distinctLinks(h.links);
+    for (const l of links) {
       const k = l.kind + ":" + l.id;
       if (seenCited.has(k)) continue;
       if (n >= CITED_PER_TOPIC) { cappedCited++; continue; }
@@ -94,7 +101,7 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2): Pic
   const clamp = (n: Node): Node => ({ ...n, x: Math.min(W - 12, Math.max(12, n.x)), y: Math.min(H - 12, Math.max(12, n.y)) });
   return {
     nodes: nodes.map(clamp), edges,
-    topics: shown.map((h) => ({ slug: h.slug, title: h.title, thin: h.thin, contested: h.contested, cited: h.links.length })),
+    topics: shown.map((h) => ({ slug: h.slug, title: h.title, thin: h.thin, contested: h.contested, cited: distinctLinks(h.links).length })),
     moreTopics: Math.max(0, hubs.length - shown.length), cappedCited,
   };
 }
