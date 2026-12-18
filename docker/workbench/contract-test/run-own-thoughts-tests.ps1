@@ -109,13 +109,14 @@ try {
   $mem = (Psql "SELECT pg_has_role('ob_workbench', 'ob_app_memory', 'MEMBER')").Trim()
   Check ($mem -eq 't') '480 run again after ob_app_memory exists: ob_workbench is its member (the live order)'
   Check ((FnState) -ne 'absent') 'owner_private_thoughts_search exists after the chain (530 ran after 480)'
-  $fnGood = FnState
+  $fnChain = FnState   # the compose chain mounts 818 and 820: this is slot 820's body (the label rule on top of 818's)
+  $fnGood = $fnChain
 
   Write-Host '[3] the grant check'
   $feat = Join-Path $dockerDir 'check-own-thoughts-search.sql'
   $o = PsqlFile $feat
-  # slot 820 (the label rule) is not applied yet at this point (it is applied in [7]): the check says so, and that is its ONLY finding
-  Check ((($o -split "`n" | Where-Object { $_ -match '^check: FAIL 1$' }).Count -eq 1) -and ($o -match '820 not applied')) "check-own-thoughts-search.sql: with 818 alone the one finding is '820 not applied' ($(($o -split "`n" | Where-Object { $_ -match '^check:' }) -join ' | '))"
+  # the compose chain mounts 818 AND 820 (the label rule): on that chain the check must say OK, with no 818 and no 820 line. The 818-only and 818-over-820 states are asserted in [5], [6] and [7].
+  Check (($o -match '(?m)^check: OK$') -and ($o -notmatch 'not applied') -and ($o -notmatch '(?m)^check: FAIL')) "check-own-thoughts-search.sql: on the compose chain (818 + 820) the check is OK ($(($o -split "`n" | Where-Object { $_ -match '^check:' }) -join ' | '))"
   $null = Psql 'GRANT EXECUTE ON FUNCTION public.owner_private_thoughts_search(text,text,integer) TO PUBLIC'
   $o = PsqlFile $feat
   Check (($o -match 'stray grant: owner_private_thoughts_search executable by PUBLIC') -and ($o -match 'check: FAIL')) 'a grant to PUBLIC is CAUGHT'
@@ -154,9 +155,15 @@ try {
   Check ($script:rc -ne 0 -and $clean -match '1 failed' -and $clean -match 'not theirs|B saw|Values are not equal') 'the mutant (no user_id = subject) makes the integration test FAIL on the isolation assertion (not on something else)'
   Check ($clean -notmatch 'PLANTED-A-[A-Z]+-[0-9a-f]{6}.*PLANTED-B') 'still no marker pair in the output'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
-  Check ((FnState) -eq $fnGood) 'init-own-thoughts-source.sql (slot 818, DROP + CREATE) restores the function exactly (the mutant is gone)'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
+  Check ((FnState) -eq $fnChain) 'init-own-thoughts-source.sql (slot 818, DROP + CREATE) then init-own-thoughts-label.sql (slot 820) restore the chain function exactly (the mutant is gone)'
   $out = RunTest
   Check ($script:rc -eq 0 -and (($out -replace '\x1b\[[0-9;]*m', '') -match '1 passed \| 0 failed')) 'the test passes again after the restore'
+  # [6] and [7] work from slot 818 alone (the label slot is applied again inside them on purpose): 818 re-run on top of 820 gives 818's body back
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  $o = PsqlFile $feat
+  Check (($o -match '(?m)^check: FAIL 1$') -and ($o -match '820 not applied')) "818 re-run on top of 820 puts the space-only rule back, and the check's one finding is '820 not applied'"
+  $fnGood = FnState   # slot 818's body: the baseline of [6]
 
   Write-Host '[6] slot 818 revert is slot 530 byte for byte; the 530 revert and re-init'
   function DumpMd5 { $h = (Dk exec $db sh -c 'pg_dump -s -U postgres -d openbrain | grep -v -E ''^.(un)?restrict '' | md5sum') | Out-String; if ($h -match '(?m)^([0-9a-f]{32})\s+-') { return $Matches[1] }; return "DUMP-FAILED: $h" }  # 2026-12-18: the old double-quoted grep arg was eaten by PowerShell 5.1 and every comparison saw the same error text
@@ -174,7 +181,7 @@ try {
   Check ((FnState) -eq $r818) 'revert-818 equals a fresh slot 530 init: definition, ACL and comment (md5)'
   Check ((DumpMd5) -eq $dRev) 'revert-818 equals a fresh slot 530 init: pg_dump -s of the whole database, byte for byte'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
-  Check (((FnState) -eq $fnGood) -and ((DumpMd5) -eq $d818)) 'init 818 again: the function and the whole schema dump are what the chain made'
+  Check (((FnState) -eq $fnGood) -and ((DumpMd5) -eq $d818)) 'init 818 again: the function and the whole schema dump are what slot 818 made'
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check (((FnState) -eq $fnGood) -and ((DumpMd5) -eq $d818)) 'a second init of 818 changes nothing (idempotent)'
   $before = Snapshot
@@ -190,7 +197,12 @@ try {
   $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
   Check (((FnState) -eq $fnGood) -and ((Snapshot) -eq $before)) 'init 530 then 818 restores the function exactly'
   $o = PsqlFile $feat
-  Check ($o -match 'check: OK') 'the check is OK again'
+  Check (($o -match '(?m)^check: FAIL 1$') -and ($o -match '820 not applied')) "with 818 alone (no label slot) the check's one finding is '820 not applied'"
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-label.sql')
+  $o = PsqlFile $feat
+  Check ($o -match '(?m)^check: OK$') 'the check is OK again with the label slot applied on 818'
+  $null = PsqlFile (Join-Path $dockerDir 'init-own-thoughts-source.sql')
+  Check ((FnState) -eq $fnGood) 'slot 818 re-run on top of 820 restores 818 exactly (the baseline for the rest of [6])'
   # a function without the source column is reported by the check (the 530 shape)
   $null = PsqlFile (Join-Path $dockerDir 'revert-own-thoughts-source.sql')
   $o = PsqlFile $feat

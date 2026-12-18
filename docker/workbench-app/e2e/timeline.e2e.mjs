@@ -99,7 +99,7 @@ for (const [path, meaning] of tabs) {
   await go(path); await stripReady(); await sleep(300);
   ok((await text(T2("tl-meaning"))) === meaning, `${path}: the strip says "${meaning}"`);
   const s = await rect(T2("timeline")), rv = await rect(T2("strip"));
-  const below = await ev(`(()=>{const t=document.querySelector('[data-testid=timeline]');const l=document.querySelector('[data-testid=saved], [data-testid=panel-coming], [data-testid=discover], [data-testid=ins], [data-testid=ins-optin]');return l? (t.compareDocumentPosition(l)&4)!==0 : false})()`);
+  const below = await ev(`(()=>{const t=document.querySelector('[data-testid=timeline]');const l=document.querySelector('[data-testid=saved], [data-testid=fd-lock], [data-testid=fd], [data-testid=discover], [data-testid=ins], [data-testid=ins-optin]');return l? (t.compareDocumentPosition(l)&4)!==0 : false})()`);
   ok(s && rv && s.b <= rv.t + 1 && below, `${path}: the strip (bottom ${Math.round(s?.b)}) is above Recently viewed (top ${Math.round(rv?.t)}) and above the list`);
   ok((await count(T2("timeline"))) === 1, `${path}: exactly one strip`);
   ok(s.h < 140, `${path}: the strip is slim (${Math.round(s.h)} px with its notes)`);

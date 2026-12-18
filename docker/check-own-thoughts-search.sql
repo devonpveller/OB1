@@ -50,11 +50,11 @@ lines AS (
       FROM f JOIN pg_proc p ON p.oid = f.oid
      WHERE NOT ('source' = ANY(coalesce(p.proargnames, ARRAY[]::text[])))
     UNION ALL
-    -- slot 820's rule is the one regex that lists the blank-looking characters (it carries ­, the soft hyphen); slot 818's body has none. A later 818 re-run puts the space-only rule back and this line then fails.
+    -- slot 820's rule is the one regex that lists the blank-looking characters. Slot 820 is pure ASCII: its prosrc holds the soft hyphen as the six characters backslash u 0 0 a d (never the character U+00AD), so this line looks for that text, built with chr(92) so it does not depend on standard_conforming_strings. Slot 818's body has none. A later 818 re-run puts the space-only rule back and this line then fails.
     SELECT 7, 'check: 820 not applied: owner_private_thoughts_search still has the space-only source-label rule (slot 820, rwr-search-label-r2)', true
       FROM f JOIN pg_proc p ON p.oid = f.oid
      WHERE 'source' = ANY(coalesce(p.proargnames, ARRAY[]::text[]))
-       AND strpos(p.prosrc, '­') = 0
+       AND strpos(p.prosrc, chr(92) || 'u00ad') = 0
 )
 SELECT l FROM (
     SELECT o, l FROM lines
