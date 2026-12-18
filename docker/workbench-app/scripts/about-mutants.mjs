@@ -100,7 +100,7 @@ export const MUTANTS = [
     if (!made)`, to: `    going.current = false;
     if (!live.current) return;
     if (!made)` },
-  { name: "live-not-rechecked-after-retrys-list-read", equivalent: true /* a gone dialog is stopped by the person check after the list read, or by make()'s own checks on the re-ask path */, file: S, from: `    going.current = false;
+  { name: "live-not-rechecked-after-retrys-list-read", file: S, from: `    going.current = false;
     if (!live.current || epoch !== stateEpoch()) return;
     if (!made)`, to: `    going.current = false;
     if (epoch !== stateEpoch()) return;

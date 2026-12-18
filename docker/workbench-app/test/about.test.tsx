@@ -418,6 +418,7 @@ describe("the person on the page", () => {
     make();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(makes()).toHaveLength(0);
+    expect(sent.filter((s) => s.url.includes("/podcasts/requests"))).toHaveLength(0); // not even the snapshot list read goes out for another person
     expect(screen.getByTestId("toasts").textContent).toBe("");
     expect(onMade).not.toHaveBeenCalled();
   });
@@ -427,6 +428,7 @@ describe("the person on the page", () => {
     make();
     expect((await screen.findByTestId("about-unconfirmed")).textContent).toBe("We could not confirm who is signed in, so nothing was sent.");
     expect(makes()).toHaveLength(0);
+    expect(sent.filter((s) => s.url.includes("/podcasts/requests"))).toHaveLength(0); // nor any list read for a person who could not be confirmed
     expect(screen.getByTestId("about-make")).toHaveProperty("disabled", false);
   });
   it("the person changes while the check is out: the epoch is checked again, so nothing is sent, shown or toasted", async () => {
@@ -958,10 +960,13 @@ describe("round 5: the person AND the dialog are re-checked before EACH awaited 
     holds.push({ re: listRead, p: g.p });
     fireEvent.click(within(card).getByTestId("fc-retry"));
     await waitFor(() => expect(readsOfList()).toHaveLength(before + 1));
+    const whoamis = () => sent.filter((s) => s.url.endsWith("/workspace/whoami")).length;
+    const w0 = whoamis();
     r.unmount();
     g.go();
     await later();
     expect(makes()).toHaveLength(1);
+    expect(whoamis()).toBe(w0); // a gone dialog asks nothing more, not even who is signed in
     expect(onMade).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
