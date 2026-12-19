@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { getPlayer, subscribePlayer } from "../../lib/player";
 import type { PinFailKind } from "./pins-data";
 
-export type PinProblem = { episodeId: string; at: number; kind: PinFailKind; status: number | null };
+export type PinProblem = { episodeId: string; at: number; kind: PinFailKind; status: number | null; knownLength: number | null }; // knownLength: the stored seconds known at the tap (null: unknown), for Retry
 let problem: PinProblem | null = null;
 let busy = false;
 let version = 0;
