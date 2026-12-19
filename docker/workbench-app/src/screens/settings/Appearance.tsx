@@ -7,7 +7,7 @@ import { useId, useRef, useState } from "react";
 import { TagChip } from "./TagChip";
 import { checkSignedIn, guardedWrite, NOT_CONFIRMED, resetSetting, type Setting, type Who } from "./settings-data";
 import {
-  ACCENTS, DENSITIES, appearanceEpoch, SAVED_CAP, TEXT_SIZES, THEMES, DEFAULT_LOOK, NAME_MAX,
+  ACCENTS, DENSITIES, appearanceEpoch, refreshAppearance, SAVED_CAP, TEXT_SIZES, THEMES, DEFAULT_LOOK, NAME_MAX,
   applySavedTheme, chooseLook, deleteSavedTheme, resetToWorkbenchDefault, saveTheme, useAppearance, type WriteGuard,
   type Look, type SavedTheme,
 } from "../../lib/appearance";
@@ -46,7 +46,7 @@ function Row({ row, stored, children, help, id }: { row: Setting | undefined; st
   );
 }
 
-export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; children?: React.ReactNode }) {
+export function Appearance({ rows, onRow, who, onStale, children }: { rows: Setting[]; onRow: (r: Setting) => void; who: () => Who; onStale: () => void; children?: React.ReactNode }) {
   const ap = useAppearance();
   const gid = useId();
   const [name, setName] = useState("");
@@ -60,12 +60,19 @@ export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; on
   const busyRef = useRef(false); // a second Enter before the first save's render finds the button still enabled
   const run = async (f: () => Promise<unknown>) => { if (busyRef.current) return; busyRef.current = true; setBusy(true); try { await f(); } finally { busyRef.current = false; setBusy(false); } };
   // The guard of ONE click: the person who clicked (turn, state epoch, subject) is asked about again right before each request leaves, however long it
-  // waited in the lib's per-key queue (rwr-settings-guards-r2). "other" stops silently (the page resets for the next person); unreadable says one sentence.
-  const guardFor = (w: Who): WriteGuard => async () => {
-    const c = await checkSignedIn(w, who);
-    return c === "same" ? null : c === "other" ? "" : NOT_CONFIRMED;
+  // waited in the lib's per-key queue (rwr-settings-guards-r2). "other" (rwr-appearance-guard-r3): nothing more is sent, ONE stale() per click clears the
+  // sentence, drops the unsaved look this page still shows and makes the page read again for whoever is there; unreadable says one sentence.
+  const click = (w: Who) => {
+    let told = false;
+    const stale = () => { if (told) return; told = true; setGuardMsg(""); void refreshAppearance(); onStale(); };
+    const guard: WriteGuard = async () => {
+      const c = await checkSignedIn(w, who);
+      if (c === "other") stale();
+      return c === "same" ? null : c === "other" ? "" : NOT_CONFIRMED;
+    };
+    return { guard, stale };
   };
-  const pick = (patch: Partial<Look>) => void chooseLook(patch, guardFor(who()));
+  const pick = (patch: Partial<Look>) => void chooseLook(patch, click(who()).guard);
   const resetAll = () => void run(async () => {
     // Two awaited writes, each judged for the person who pressed the button (rwr-settings-guards-r2): whoami is asked before EACH one and the page
     // (turn, state epoch, subject) is looked at again after it. startRow is that person's row; if the person changes while the look keys are being
@@ -73,17 +80,20 @@ export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; on
     setGuardMsg("");
     const w = who();
     const mine = appearanceEpoch();
-    const first = await guardedWrite(w, who, () => resetToWorkbenchDefault(guardFor(w)));
+    const { guard, stale } = click(w);
+    const first = await guardedWrite(w, who, () => resetToWorkbenchDefault(guard));
     if (first.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
-    if (first.kind === "other" || mine !== appearanceEpoch()) return;
+    if (first.kind === "other" || mine !== appearanceEpoch()) { stale(); return; }
+    // the look reset was refused or partly failed (false): the store has already said why, once (snap.error); the start screen stays as it is
+    if (!first.value) return;
     if (startRow && !startRow.is_default) {
       const second = await guardedWrite(w, who, () => resetSetting(startRow));
       if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
-      if (second.kind === "other" || mine !== appearanceEpoch()) return; // answered for the earlier person: nothing of it is merged into the next one's list
+      if (second.kind === "other" || mine !== appearanceEpoch()) { stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
       if (second.value.ok) onRow(second.value.row);
     }
   });
-  const save = () => void run(async () => { const r = await saveTheme(name, guardFor(who())); if (r.ok) setName(""); });
+  const save = () => void run(async () => { const r = await saveTheme(name, click(who()).guard); if (r.ok) setName(""); });
   const mean = (list: readonly { id: string; means: string }[], id: string) => list.find((x) => x.id === id)?.means;
 
   return (
@@ -139,8 +149,8 @@ export function Appearance({ rows, onRow, who, children }: { rows: Setting[]; on
                   <span className="ap-name">{t.name}</span>
                   <span className="meta ap-sum">{lookSummary(t.look)}</span>
                   <span className="ap-acts">
-                    <button type="button" disabled={busy} aria-label={`Apply ${t.name}`} onClick={() => void run(() => applySavedTheme(t.name, guardFor(who())))}>Apply</button>
-                    <button type="button" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => void run(() => deleteSavedTheme(t.name, guardFor(who())))}>Delete</button>
+                    <button type="button" disabled={busy} aria-label={`Apply ${t.name}`} onClick={() => void run(() => applySavedTheme(t.name, click(who()).guard))}>Apply</button>
+                    <button type="button" disabled={busy} aria-label={`Delete ${t.name}`} onClick={() => void run(() => deleteSavedTheme(t.name, click(who()).guard))}>Delete</button>
                   </span>
                 </li>
               ))}

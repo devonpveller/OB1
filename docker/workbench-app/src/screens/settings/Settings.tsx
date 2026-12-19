@@ -491,7 +491,7 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                 <h2 id="h-section" data-testid="section-title">{current.title}</h2>
                 {current.tier === "admin" && <p className="meta">These settings are one value for everybody.</p>}
                 {current.tier === "user" && current.section === "ui" && hasAppearance(current.keys) ? (
-                  <Appearance rows={current.keys} onRow={onRow} who={who}>
+                  <Appearance rows={current.keys} onRow={onRow} who={who} onStale={load}>
                     {current.keys.filter((k) => !APPEARANCE_ROWS.includes(k.key)).map((k) => (
                       <Field key={k.key} row={k} onRow={onRow} onStale={load} who={who} />
                     ))}

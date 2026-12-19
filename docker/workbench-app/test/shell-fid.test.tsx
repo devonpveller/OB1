@@ -129,7 +129,7 @@ describe("the Colours toggle is gone from the rail; the theme is still settable"
     const settings = readFileSync("src/screens/settings/Settings.tsx", "utf8");
     expect(settings).toContain('import { Appearance } from "./Appearance"');
     expect(readFileSync("src/screens/settings/Appearance.tsx", "utf8")).toMatch(/theme/i);
-    await chooseLook({ theme: "dark" });
+    await chooseLook({ theme: "dark" }, async () => null);
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 });

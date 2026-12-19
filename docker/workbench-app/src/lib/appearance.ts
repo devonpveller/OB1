@@ -169,14 +169,41 @@ export function syncAppearanceSubject(next: string | null): void {
   if (next !== null) void loadAppearance();
 }
 
+// A write was refused because the person changed in another tab and the shell has not heard (rwr-appearance-guard-r3): forget everything this page holds
+// (an unsaved pick, the earlier look, the saved list; local only, nothing is written) and read the account again, but only for the person this page is FOR.
+// The read is bound to that subject (whoami before and after it): while the server person is someone else, nothing of theirs is merged into this page's store,
+// so a later write under this subject can never be built from another person's list. The shell's own sync loads for whoever it hears.
+export function refreshAppearance(): Promise<void> {
+  const keep = subject;
+  resetAppearance();
+  subject = keep;
+  return keep === null ? Promise.resolve() : loadAppearance(true);
+}
+
 // never the server's or the network's own text except the registry's own refusals (lib/failure-text.ts)
 const message = (e: unknown) => failureText(e).message;
 
-export async function loadAppearance(): Promise<void> {
+// who the server says is signed in, against this page's subject: "same", "other", or "unknown" (whoami unreadable)
+async function whoamiIs(sub: string): Promise<"same" | "other" | "unknown"> {
+  try {
+    const got = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub;
+    return typeof got !== "string" ? "unknown" : got === sub ? "same" : "other";
+  } catch { return "unknown"; }
+}
+// true only when the server's signed-in person is the one this page is for (the subject); unreadable = no
+async function serverIsMySubject(): Promise<boolean> {
+  return subject !== null && (await whoamiIs(subject)) === "same";
+}
+
+export async function loadAppearance(bound = false): Promise<void> {
   const my = epoch;
   snap.status = "loading"; emit();
   try {
+    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; }
+    if (epoch !== my) return;
     const data = (await readSettings()) as { settings?: Row[] };
+    if (epoch !== my) return;
+    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; } // the person changed while the read was out: none of it is merged
     if (epoch !== my) return;
     const rows = Array.isArray(data.settings) ? data.settings : [];
     for (const r of rows) if (r && typeof r.key === "string" && Object.values(APPEARANCE_KEYS).includes(r.key as never)) versions[r.key] = typeof r.version === "number" ? r.version : 0;
@@ -203,11 +230,15 @@ export async function loadAppearance(): Promise<void> {
 
 // A write guard (rwr-settings-guards-r2): asked RIGHT BEFORE a queued request leaves (after any earlier write on its key has settled), so a write that
 // waited behind another is still judged for the person who asked. null = go; a sentence = stop and say it (the page's own, never the server's); "" = stop,
-// nothing to say (the person changed: the page resets itself). A caller with no guard (the shell, tests of the store) writes as before.
+// nothing to say (the person changed: the page resets itself). The guard is REQUIRED on every write (rwr-appearance-guard-r3): a look or a theme can
+// never be written under the wrong person's name by a caller that forgot it. Tests of the store pass `async () => null`.
 export type WriteGuard = () => Promise<string | null>;
+// A JS caller (or a cast) that leaves the guard out is refused LOUDLY, before anything changes locally or leaves the page: the compiler is the first gate, this is the second.
+function needGuard(guard: unknown, fn: string): asserts guard is WriteGuard {
+  if (typeof guard !== "function") throw new TypeError(`${fn}: a write guard is required`);
+}
 // true = the write may leave. The refusal sentence, if any, is shown the way a refused write is (snap.error) while the same person is still here.
-async function mayWrite(my: number, guard: WriteGuard | undefined): Promise<boolean> {
-  if (!guard) return true;
+async function mayWrite(my: number, guard: WriteGuard): Promise<boolean> {
   const stop = await guard();
   if (stop === null && epoch === my) return true;
   if (stop && epoch === my) { snap.error = stop; emit(); }
@@ -238,7 +269,8 @@ async function failed(my: number, e: unknown, key: string) {
   if (epoch !== my) return;
   if (e instanceof ApiError && e.status === 409) {
     for (const k of Object.keys(touched)) delete touched[k];
-    await loadAppearance();
+    // bound to this page's person (rwr-appearance-guard-r3): the server person may have changed during the write, and nothing of theirs may be merged
+    await loadAppearance(subject !== null);
     if (epoch === my) { snap.error = STALE; emit(); }
     return;
   }
@@ -248,7 +280,8 @@ async function failed(my: number, e: unknown, key: string) {
 
 // Change some of the four look choices: applied at once, then saved (a value equal to the default is still a stored choice).
 // Resolves true when stored.
-export function chooseLook(patch: Partial<Look>, guard?: WriteGuard): Promise<boolean> {
+export function chooseLook(patch: Partial<Look>, guard: WriteGuard): Promise<boolean> {
+  needGuard(guard, "chooseLook");
   const my = epoch;
   const next: Look = { ...snap.look };
   const keys: LookKey[] = [];
@@ -295,7 +328,8 @@ async function writeSaved(my: number, list: SavedTheme[]): Promise<{ ok: true } 
 }
 
 // Save the current look under a name. Refused before any request: a bad name, a repeated name, the cap.
-export async function saveTheme(name: string, guard?: WriteGuard): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function saveTheme(name: string, guard: WriteGuard): Promise<{ ok: true } | { ok: false; message: string }> {
+  needGuard(guard, "saveTheme");
   const my = epoch;
   const refuse = (m: string) => { snap.error = m; emit(); return { ok: false as const, message: m }; };
   const problem = nameProblem(name);
@@ -317,7 +351,8 @@ export async function saveTheme(name: string, guard?: WriteGuard): Promise<{ ok:
   });
   return res;
 }
-export async function deleteSavedTheme(name: string, guard?: WriteGuard): Promise<boolean> {
+export async function deleteSavedTheme(name: string, guard: WriteGuard): Promise<boolean> {
+  needGuard(guard, "deleteSavedTheme");
   const my = epoch;
   if (!snap.saved.some((t) => t.name === name)) return false;
   let ok = false;
@@ -330,21 +365,33 @@ export async function deleteSavedTheme(name: string, guard?: WriteGuard): Promis
 }
 // Apply a saved theme: its four choices become the current look (and are stored). A theme another device has since deleted is
 // not applied: the account is read again and the person is told.
-export async function applySavedTheme(name: string, guard?: WriteGuard): Promise<boolean> {
+export async function applySavedTheme(name: string, guard: WriteGuard): Promise<boolean> {
+  needGuard(guard, "applySavedTheme");
   const my = epoch;
   const t = snap.saved.find((s) => s.name === name);
   if (!t) return false;
-  // is it still there? (another device may have deleted it): one read, then apply
+  // is it still there? (another device may have deleted it): one read, then apply. The read is bound to this page's person (rwr-appearance-guard-r3
+  // amendment): whoami before AND after it must name the subject, or none of it is merged (another person's saved names never reach this page);
+  // a different person tells the page once, through the guard (its stale()), and nothing is applied. An unreadable whoami merges nothing either,
+  // and the write guard below then decides.
   try {
+    const before = subject === null ? "same" : await whoamiIs(subject);
+    if (epoch !== my) return false;
+    if (before === "other") { await guard(); return false; }
     const { data } = await api<{ settings?: Row[] }>("GET", "/workbench/settings");
     if (epoch !== my) return false;
-    const rows = Array.isArray(data.settings) ? data.settings : [];
-    const now = parseSaved(valueOf(rows, APPEARANCE_KEYS.saved));
-    if (!now.some((s) => s.name === name)) {
-      versions[APPEARANCE_KEYS.saved] = rowOf(rows, APPEARANCE_KEYS.saved)?.version ?? 0;
-      snap = { ...snap, saved: now, error: `"${name}" is no longer in your saved themes (it was changed on another device).` };
-      emit();
-      return false;
+    const after = subject === null ? "same" : await whoamiIs(subject);
+    if (epoch !== my) return false;
+    if (after === "other") { await guard(); return false; }
+    if (before === "same" && after === "same") {
+      const rows = Array.isArray(data.settings) ? data.settings : [];
+      const now = parseSaved(valueOf(rows, APPEARANCE_KEYS.saved));
+      if (!now.some((s) => s.name === name)) {
+        versions[APPEARANCE_KEYS.saved] = rowOf(rows, APPEARANCE_KEYS.saved)?.version ?? 0;
+        snap = { ...snap, saved: now, error: `"${name}" is no longer in your saved themes (it was changed on another device).` };
+        emit();
+        return false;
+      }
     }
   } catch { /* the read failed: apply what this page holds; the writes below report any trouble */ }
   // the person may have changed while the read was out (a failed read lands here too): chooseLook takes the NEW epoch,
@@ -356,7 +403,8 @@ export async function applySavedTheme(name: string, guard?: WriteGuard): Promise
 // "Workbench default": every stored look choice goes back to the default (a delete is versioned) and the look is applied at once.
 // The Settings section also puts the start screen back (it is a registry row the generic frame owns). Saved themes are the
 // person's own list and stay.
-export async function resetToWorkbenchDefault(guard?: WriteGuard): Promise<boolean> {
+export async function resetToWorkbenchDefault(guard: WriteGuard): Promise<boolean> {
+  needGuard(guard, "resetToWorkbenchDefault");
   const my = epoch;
   const keys = LOOK_KEYS.filter((k) => snap.stored[k]);
   snap = { ...snap, look: { ...DEFAULT_LOOK }, error: null };

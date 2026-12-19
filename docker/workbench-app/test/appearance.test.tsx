@@ -381,7 +381,7 @@ describe("saved themes (per account, at most 10)", () => {
     await waitFor(() => expect(within(ap).getAllByTestId("saved-theme")).toHaveLength(10));
     expect((stored("u-alice", "ui.saved_themes") as unknown[]).length).toBe(10);
     // the library call (what the button calls) goes to the server regardless of the page: the server's 400 is the real guard
-    const r = await saveTheme("Eleventh");
+    const r = await saveTheme("Eleventh", async () => null);
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.message).toMatch(/10/);
     expect((stored("u-alice", "ui.saved_themes") as unknown[]).length).toBe(10);
@@ -512,7 +512,7 @@ describe("the person changes mid-session (no reload)", () => {
     let release: () => void = () => {};
     const held = new Promise<void>((r) => { release = r; });
     hold = (method) => (method === "PUT" ? held : null);
-    const pending = chooseLook({ accent: "rose" });   // Alice's PUT is held
+    const pending = chooseLook({ accent: "rose" }, async () => null);   // Alice's PUT is held
     await waitFor(() => expect(html().getAttribute("data-accent")).toBe("rose"));
     who = "u-bob";
     syncAppearanceSubject("u-bob");
@@ -599,7 +599,7 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
     const held = new Promise<void>((_, rej) => { fail = () => rej(new Error("network down")); });
     held.catch(() => {});
     hold = (method, url) => (method === "GET" && url === "/workbench/settings" && who === "u-alice" ? held : null);
-    const pending = applySavedTheme("Work");        // Alice's read is held
+    const pending = applySavedTheme("Work", async () => null);        // Alice's read is held
     who = "u-bob";
     syncAppearanceSubject("u-bob");
     hold = null;
@@ -618,7 +618,7 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
     let release: () => void = () => {};
     const held = new Promise<void>((r) => { release = r; });
     hold = (method, url) => (method === "GET" && url === "/workbench/settings" && who === "u-alice" ? held : null);
-    const pending = applySavedTheme("Work");
+    const pending = applySavedTheme("Work", async () => null);
     who = "u-bob";
     syncAppearanceSubject("u-bob");
     hold = null;
@@ -632,39 +632,39 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
     FAKE.plant("u-alice", "ui.saved_themes", [{ ...T, name: EMOJI(21) }]);
     await boot();
     await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual([EMOJI(21)]));
-    expect((await saveTheme("Other")).ok).toBe(true);
+    expect((await saveTheme("Other", async () => null)).ok).toBe(true);
     await waitFor(() => expect(savedNames()).toEqual([EMOJI(21), "Other"]));
-    expect(await deleteSavedTheme("Other")).toBe(true);
+    expect(await deleteSavedTheme("Other", async () => null)).toBe(true);
     await waitFor(() => expect(savedNames()).toEqual([EMOJI(21)]));
   });
 
   it("F2: a name of 41 code points is still refused", async () => {
     await boot();
-    expect((await saveTheme(EMOJI(41))).ok).toBe(false);
+    expect((await saveTheme(EMOJI(41), async () => null)).ok).toBe(false);
   });
 
   it("F3: 'Work' and 'Work'+NBSP are two themes to the server (btrim strips only the ASCII space); both are kept and survive a save", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [T, { ...T, name: "Work\u00a0" }]);
     await boot();
     await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual(["Work", "Work\u00a0"]));
-    expect((await saveTheme("Other")).ok).toBe(true);
+    expect((await saveTheme("Other", async () => null)).ok).toBe(true);
     await waitFor(() => expect(savedNames()).toEqual(["Work", "Work\u00a0", "Other"]));
   });
 
   it("F3: 'Work' and ' work ' (ASCII spaces) are the same name for the page, as for the server", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [T]);
     await boot();
-    expect((await saveTheme(" work ")).ok).toBe(false);
+    expect((await saveTheme(" work ", async () => null)).ok).toBe(false);
   });
 
   it("F7: credential prefixes are case-sensitive like the server's: 'Aizawa days' saves and a stored 'Aizawa' survives; 'AIza' and 'Bearer' are still refused", async () => {
     FAKE.plant("u-alice", "ui.saved_themes", [{ ...T, name: "Aizawa" }]);
     await boot();
     await waitFor(() => expect(getAppearance().saved.map((t) => t.name)).toEqual(["Aizawa"]));
-    expect((await saveTheme("Aizawa days")).ok).toBe(true);
+    expect((await saveTheme("Aizawa days", async () => null)).ok).toBe(true);
     await waitFor(() => expect(savedNames()).toEqual(["Aizawa", "Aizawa days"]));
-    expect((await saveTheme("my AIza key")).ok).toBe(false);
-    expect((await saveTheme("my Bearer token")).ok).toBe(false);
+    expect((await saveTheme("my AIza key", async () => null)).ok).toBe(false);
+    expect((await saveTheme("my Bearer token", async () => null)).ok).toBe(false);
   });
 
   it("parseSaved keeps every entry slot 700 accepts, unchanged (names are not trimmed on read)", () => {
@@ -674,7 +674,7 @@ describe("review 1: R1 (a person switch during Apply) and the saved-theme read/w
 
   it("F1: two quick saves of the same name send one write: the second is judged again inside the queue", async () => {
     await boot();
-    const [a, b] = await Promise.all([saveTheme("Same"), saveTheme("Same")]);
+    const [a, b] = await Promise.all([saveTheme("Same", async () => null), saveTheme("Same", async () => null)]);
     expect([a.ok, b.ok].sort()).toEqual([false, true]);
     await waitFor(() => expect(savedNames()).toEqual(["Same"]));
   });
@@ -722,10 +722,10 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
       syncAppearanceSubject("u-alice");
       await waitFor(() => expect(getAppearance().status).toBe("ready"));
       await waitFor(() => expect(getAppearance().saved.map((t) => t.name), "listed").toEqual(names));
-      const r = await saveTheme("Zzz Other");
+      const r = await saveTheme("Zzz Other", async () => null);
       expect(r.ok, JSON.stringify(r)).toBe(true);
       expect(storedNames(), "after a save").toEqual([...names, "Zzz Other"]);
-      expect(await deleteSavedTheme("Zzz Other")).toBe(true);
+      expect(await deleteSavedTheme("Zzz Other", async () => null)).toBe(true);
       expect(storedNames(), "after a delete").toEqual(names);
     }
   });
@@ -733,22 +733,22 @@ describe("review 2: A (Workbench default across a person switch), B (nothing is 
   it("B: a NEW name is still judged: bearer + ASCII or ideographic space is refused; bearer + no-break space is accepted, as by the server", async () => {
     connect(); syncAppearanceSubject("u-alice");
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
-    expect((await saveTheme("my bearer x")).ok).toBe(false);
-    expect((await saveTheme("my bearer　x")).ok).toBe(false);
-    expect((await saveTheme("my bearer x")).ok).toBe(true);
+    expect((await saveTheme("my bearer x", async () => null)).ok).toBe(false);
+    expect((await saveTheme("my bearer　x", async () => null)).ok).toBe(false);
+    expect((await saveTheme("my bearer x", async () => null)).ok).toBe(true);
   });
 
   it("F1 wire count: two same-tick saves of one name send exactly ONE PUT (removing the in-queue re-judge turns this red)", async () => {
     connect(); syncAppearanceSubject("u-alice");
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
-    await Promise.all([saveTheme("Same"), saveTheme("same ")]);
+    await Promise.all([saveTheme("Same", async () => null), saveTheme("same ", async () => null)]);
     expect(wire("u-alice", "PUT", "ui.saved_themes").length).toBe(1);
   });
 
   it("F1 wire count: twelve racing saves send exactly ten PUTs and keep ten", async () => {
     connect(); syncAppearanceSubject("u-alice");
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
-    await Promise.all(Array.from({ length: 12 }, (_, i) => saveTheme("t" + i)));
+    await Promise.all(Array.from({ length: 12 }, (_, i) => saveTheme("t" + i, async () => null)));
     expect(wire("u-alice", "PUT", "ui.saved_themes").length).toBe(10);
     await waitFor(() => expect(getAppearance().saved.length).toBe(10));
   });

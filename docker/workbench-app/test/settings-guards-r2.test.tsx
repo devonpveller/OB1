@@ -287,7 +287,7 @@ describe("Appearance: a look-key DELETE queued behind an in-flight theme pick (F
     plant("bob", "ui.theme", "light"); plant("bob", "ui.theme", "dark"); // bob's version 2 = alice's after her pick
     await mount(APPEARANCE);
     const release = hold("ui.theme", "PUT");
-    act(() => { void chooseLook({ theme: "light" }); }); // the radio's own call
+    act(() => { void chooseLook({ theme: "light" }, async () => null); }); // the radio's own call
     await waitFor(() => expect(writes().filter((w) => w.method === "PUT").length).toBe(1));
     APPEARANCE.go(); // Workbench default while the pick is in flight: whoami says alice, the DELETE waits behind the held PUT
     await settle(200);
@@ -300,7 +300,7 @@ describe("Appearance: a look-key DELETE queued behind an in-flight theme pick (F
   it("the state moves (resetState, same subject) while the DELETE waits: it is not sent", async () => {
     await mount(APPEARANCE);
     const release = hold("ui.theme", "PUT");
-    act(() => { void chooseLook({ theme: "light" }); });
+    act(() => { void chooseLook({ theme: "light" }, async () => null); });
     await waitFor(() => expect(writes().filter((w) => w.method === "PUT").length).toBe(1));
     APPEARANCE.go();
     await settle(200);
