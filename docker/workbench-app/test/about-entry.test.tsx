@@ -379,7 +379,8 @@ describe("the writing surface: save-first is said only while something is unsave
   const CPU = "documents/k-a/Hardware/cpu.md";
   const BODY = "ALPHA body of the CPU plan.\nSecond line.\n## Power\nlast words go here";
   let slowPut = 0;
-  afterEach(() => { slowPut = 0; });
+  let slowPreview = 0;
+  afterEach(() => { slowPut = 0; slowPreview = 0; });
   function setup(podBody: string) {
     const docs = createDocs({ now: () => Date.now() });
     docs.reset();
@@ -393,7 +394,7 @@ describe("the writing surface: save-first is said only while something is unsave
       sent.push({ method, url: u, body });
       const path = u.split("?")[0];
       if (slowPut && method === "PUT" && path === "/workbench/documents/file") await new Promise((res) => setTimeout(res, slowPut));
-      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
+      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); if (slowPreview && path.endsWith("/inputs-preview")) await new Promise((res) => setTimeout(res, slowPreview)); return j(a.body, a.status); }
       if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
       if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
       if (path === "/workbench/settings") return j({ settings: [] });
@@ -470,5 +471,18 @@ describe("the writing surface: save-first is said only while something is unsave
     const said = (await screen.findByTestId("goes-failed-said")).textContent;
     expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saving");
     expect(said).toBe(SAVE_FIRST);
+  }, 20000);
+  it("P-F: the preview is SENT while unsaved, the autosave lands while the answer is on its way, then the refusal arrives: save-first (the flag belongs to the request)", async () => {
+    setup(BODY);
+    slowPreview = 3500;
+    const view = await openEditor();
+    const end = view().state.doc.length;
+    act(() => { view().dispatch({ changes: { from: end, insert: "\nbrand new words" } }); });
+    const at = view().state.doc.toString().indexOf("brand new words");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "brand new words".length } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    await waitFor(() => expect(previews().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saved"), { timeout: 3000 });
+    expect((await screen.findByTestId("goes-failed-said", {}, { timeout: 6000 })).textContent).toBe(SAVE_FIRST);
   }, 20000);
 });

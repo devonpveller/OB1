@@ -145,6 +145,7 @@ export const MUTANTS = [
   { name: "editor-says-unsaved-always", file: E, from: "unsaved={() => dirty.current}", to: "unsaved={() => true}" },
   { name: "flag-read-at-open-only", file: S, edits: [["    const unsavedNow = typeof unsaved === \"function\" ? unsaved() : unsaved;", "    const unsavedNow = atOpen.current;"], ["  const key = askedKey(asked);\n", "  const key = askedKey(asked);\n  const atOpen = useRef(typeof unsaved === \"function\" ? unsaved() : unsaved);\n"]] },
   { name: "flag-read-at-render-not-at-send", file: S, edits: [["e.saveFirst = unsavedNow && reads;", "e.saveFirst = (typeof unsaved === \"function\" ? unsaved() : unsaved) && reads;"], ["saveFirst={prev.saveFirst}", "saveFirst={(typeof unsaved === \"function\" ? unsaved() : unsaved) && (scope === \"highlight\" || scope === \"section\")}"]] },
+  { name: "flag-read-at-response-not-at-send", file: S, edits: [["    const unsavedNow = typeof unsaved === \"function\" ? unsaved() : unsaved;\n", ""], ["e.saveFirst = unsavedNow && reads;", "e.saveFirst = (typeof unsaved === \"function\" ? unsaved() : unsaved) && reads;"]] },
   { name: "editor-says-unsaved-by-status", file: E, from: "unsaved={() => dirty.current}", to: "unsaved={() => status === \"dirty\"}" },
   { name: "save-first-said-without-unsaved", file: S, from: "e.saveFirst = unsavedNow && reads;", to: "e.saveFirst = reads;" },
   { name: "save-first-said-for-any-scope", file: S, from: "e.saveFirst = unsavedNow && reads;", to: "e.saveFirst = unsavedNow;" },
