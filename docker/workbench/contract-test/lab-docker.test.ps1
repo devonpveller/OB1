@@ -343,7 +343,7 @@ $null = Get-DumpSig 'db'
 $sent = (Get-Content $script:log) -join "`n"
 Ok (($sent -match 'rm -f /tmp/schema\.sql') -and ($sent -match 'pg_dump[^&]*> /tmp/raw\.sql &&') -and ($sent -match "grep -q 'dump complete'") -and ($sent -notmatch 'restrict "')) 'the command removes the stale file, chains with &&, requires "dump complete" and has no double-quoted grep argument'
 
-$runnersT11 = @('run-chat-subjects-tests.ps1', 'run-doc-changes-tests.ps1', 'run-doc-versions-tests.ps1')
+$runnersT11 = @('run-chat-subjects-tests.ps1', 'run-doc-changes-tests.ps1', 'run-doc-versions-tests.ps1', 'run-doc-details-export-tests.ps1')
 foreach ($rn in $runnersT11) {
   $t = [System.IO.File]::ReadAllText((Join-Path $here $rn))
   Ok (($t -match '(?m)^\s*\$dump = \{ Get-DumpSig \$db \}') -and ($t -notmatch 'Dk exec \$db sh -c ''pg_dump')) "$rn takes its [5b] dump with Get-DumpSig and keeps no inline pg_dump string"

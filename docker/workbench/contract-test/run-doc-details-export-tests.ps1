@@ -114,6 +114,8 @@ function Test-LabDockerArgs([string[]]$a) {
   }
   return ''
 }
+# rw-dump-compare-fix: Get-DumpSig / ConvertTo-DumpSig only (this runner keeps its private Lab-Docker and Dk below; its adoption of lab-docker.ps1 is a separate item)
+. (Join-Path $PSScriptRoot 'lab-docker.ps1')
 function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   $why = Test-LabDockerArgs $a
   if ($why) { Write-Host "  SHIM REFUSED: $why :: docker $($a -join ' ')"; $script:rc = 2; $script:fail++; return "REFUSED: $why" }
@@ -308,7 +310,7 @@ try {
     Write-Host '[5b] check-export-version.sql, then revert / init / revert in turn with a schema-only pg_dump byte-compared, init again (slot 819)'
     $q = { param($x) (Dk exec $db psql -U postgres -d openbrain -X -tAc $x).Trim() }
     $run819 = { param($f) $null = Dk cp (Join-Path $dockerDir $f) "${db}:/tmp/rv819.sql"; $o = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -f /tmp/rv819.sql; [pscustomobject]@{ rc = $script:rc; out = $o } }
-    $dump = { $null = Dk exec $db sh -c 'pg_dump -U postgres -d openbrain --schema-only --no-owner | grep -v -E "^.(un)?restrict " > /tmp/schema.sql'; ((Dk exec $db sh -c 'md5sum < /tmp/schema.sql; wc -c < /tmp/schema.sql') -split "`n" | ForEach-Object { ($_ -split '\s+')[0] }) -join '/' }
+    $dump = { Get-DumpSig $db }   # rw-dump-compare-fix: md5/bytes or DUMP-FAILED (lab-docker.ps1)
     $mineSql = "SELECT string_agg(column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, ''), ',' ORDER BY ordinal_position) || ' / ' || (SELECT count(*)::text FROM pg_indexes WHERE tablename = 'export_runs') || ' idx / ' || (SELECT count(*)::text FROM pg_policies WHERE tablename = 'export_runs') || ' pol / ' || (SELECT count(*)::text FROM pg_constraint WHERE conrelid = 'public.export_runs'::regclass) || ' con / ' || (SELECT string_agg(a.privilege_type, ',' ORDER BY a.privilege_type) FROM pg_class cl, aclexplode(cl.relacl) a WHERE cl.oid = 'public.export_runs'::regclass) || ' grants' FROM information_schema.columns WHERE table_name = 'export_runs'"
     $null = Dk cp (Join-Path $dockerDir 'check-export-version.sql') "${db}:/tmp/check819.sql"
     $chk = Dk exec $db psql -X -A -t -q -U postgres -d openbrain -f /tmp/check819.sql
