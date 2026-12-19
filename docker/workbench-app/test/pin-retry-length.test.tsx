@@ -119,6 +119,17 @@ describe("a Retry is judged against the length known at the tap", () => {
     await tap();
     expect(getPinProblem()).toMatchObject({ episodeId: ids.a60, kind: "failed", knownLength: 60 });
   });
+  it("a null captured at the tap is not frozen: tap on A with no length known, a 500, the player goes to B and back to A from a row that knows 60 s, Retry at 70 s -> past-end, no Retry (on e7b73f2b: failed with Retry again)", async () => {
+    act(() => playEpisode(ids.a60, "t", { at: 70 })); // nothing carried, nothing cached
+    script.pin = [500, 400];
+    await tap();
+    expect(getPinProblem()).toMatchObject({ episodeId: ids.a60, kind: "failed", knownLength: null });
+    act(() => playEpisode(ids.b90, "t", { at: 1, seconds: 90 }));
+    act(() => playEpisode(ids.a60, "t", { at: 2, seconds: 60 })); // back on A, now with its stored length
+    await retryFromToast();
+    expect(getPinProblem()).toMatchObject({ episodeId: ids.a60, kind: "past_end", status: 400, knownLength: 60 });
+    expect(toasts.map((t) => t.undoLabel)).toEqual(["Retry", undefined]);
+  });
   it("a first tap with no retry behaves as before: unknown length is null (no past-end), the player's value wins over the cache, a cached null-seconds row is a day", async () => {
     act(() => playEpisode(ids.a60, "t", { at: 70 }));
     script.pin = [400];

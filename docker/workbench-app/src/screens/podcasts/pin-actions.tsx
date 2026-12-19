@@ -33,8 +33,9 @@ export async function pinThisMoment(subject: string | null, toast: (t: ToastSpec
   if (!episodeId || !subject || getPinBusy()) return;
   const at = momentOf(again?.at ?? pl.time); // the moment of the tap
   // The length this pin is judged against is read ONCE, here at the tap, before any await (rwr-pin-retry-length): a Retry hands back the length known at the
-  // ORIGINAL tap (a 0 is a length), so it is not re-read once the player moved to another episode or the list dropped the row.
-  const knownLength = again?.knownLength !== undefined ? again.knownLength : storedLength(episodeId);
+  // ORIGINAL tap (a 0 is a length), so it is not re-read once the player moved to another episode or the list dropped the row. A null (nothing known at the tap) is not a length: the
+  // Retry asks again, by THIS episode's id, so it can never be another episode's length.
+  const knownLength = again?.knownLength ?? storedLength(episodeId);
   const epoch = stateEpoch();
   const live = () => epoch === stateEpoch() && stillThisPerson(subject);
   setPinBusy(true);
