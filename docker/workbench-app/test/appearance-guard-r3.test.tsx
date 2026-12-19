@@ -7,7 +7,7 @@ import { Appearance } from "../src/screens/settings/Appearance";
 import { setFetcher, clearRequestLog, requestLog } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import {
-  resetAppearance, syncAppearanceSubject, getAppearance, chooseLook, saveTheme, deleteSavedTheme, applySavedTheme, resetToWorkbenchDefault,
+  resetAppearance, syncAppearanceSubject, getAppearance, chooseLook, saveTheme, deleteSavedTheme, applySavedTheme, resetToWorkbenchDefault, APPEARANCE_OTHER_PERSON,
 } from "../src/lib/appearance";
 import { NOT_CONFIRMED, type Setting } from "../src/screens/settings/settings-data";
 
@@ -173,7 +173,10 @@ describe("R2: the person changed in another tab and the shell has not heard", ()
       expect(writes()).toEqual([]);
       expect(stale).toBe(1);
       expect(screen.queryByTestId("ap-guard")).toBeNull();
-      expect(screen.queryByTestId("ap-error")).toBeNull();
+      // no sentence about the refused write; the bound re-read for alice (the shell has not heard bob yet) may say, once, that someone else is signed in
+      // (rwr-appear-other-heals): that is the only text allowed here, and the shell's reset (onStale -> bob heard) clears it
+      const err = screen.queryByTestId("ap-error");
+      if (err) expect(err.textContent).toContain(APPEARANCE_OTHER_PERSON);
       expect((screen.getByRole("button", { name: "Workbench default" }) as HTMLButtonElement).disabled).toBe(false);
       expect((screen.getByRole("button", { name: "Save as theme" }) as HTMLButtonElement).disabled).toBe(false);
     });
