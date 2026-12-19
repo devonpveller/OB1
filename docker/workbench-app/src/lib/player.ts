@@ -88,7 +88,7 @@ export function playEpisode(id: string, title: string | null, opts: { at?: numbe
     return;
   }
   pendingAt = at;
-  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null, session: ++sessionN, storedSeconds: stored });
+  set({ id, title, status: "loading", time: at ?? 0, duration: null, code: null, session: ++sessionN, storedSeconds: stored ?? (state.id === id ? state.storedSeconds : null) }); // a reload of the SAME episode (after an error) keeps what it carried; another episode never inherits it
   load();
 }
 export function togglePlay() {

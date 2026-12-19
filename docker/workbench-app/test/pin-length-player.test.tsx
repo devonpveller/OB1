@@ -139,4 +139,43 @@ describe("every Play hands the player the row's stored seconds", () => {
     fireEvent.click(screen.getAllByTestId("np-strip-ep").find((b) => b.textContent!.includes("LONG"))!);
     expect(getPlayer()).toMatchObject({ id: ids.long, storedSeconds: 90 });
   });
+  // rwr-pin-length-player round 2 (tester evidence test1): the error-state replay and the two sites no test touched
+  const fireAudio = (type: string) => act(() => { (document.querySelector("audio") as HTMLAudioElement).dispatchEvent(new Event(type)); });
+  const toNow = async () => {
+    act(() => { window.history.pushState({}, "", "/podcasts?view=now"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await waitFor(() => expect(screen.getByTestId("now")).toBeTruthy());
+  };
+  it("a replay of the SAME episode after an error (a fresh load) keeps the carried seconds when the caller passes none (the chapter button's call)", async () => {
+    await mountApp();
+    act(() => playEpisode(ids.short, "t", { seconds: 60 }));
+    fireAudio("error");
+    expect(getPlayer().status).toBe("error");
+    act(() => playEpisode(ids.short, "t", { at: 5 }));
+    expect(getPlayer()).toMatchObject({ id: ids.short, status: "loading", storedSeconds: 60 });
+    act(() => playEpisode(ids.long, "t", { seconds: 90 })); // ANOTHER episode never inherits it
+    act(() => playEpisode(ids.short, "t"));
+    expect(getPlayer().storedSeconds).toBeNull();
+  });
+  it("the rail's pin row fills the seconds in when the player had none, and keeps them after an error replay", async () => {
+    fake.seed.pin(SUB, { episode_id: ids.short, position: 12, note: "" });
+    await mountApp();
+    act(() => playEpisode(ids.short, "t")); // no seconds carried
+    await toNow();
+    await waitFor(() => expect(screen.getAllByTestId("np-pin-row").length).toBe(1));
+    fireEvent.click(screen.getByTestId("np-pin-play"));
+    expect(getPlayer().storedSeconds).toBe(60); // the pin's own episode_seconds (kills: the rail drops `seconds`)
+    fireAudio("error");
+    fireEvent.click(screen.getByTestId("np-pin-play"));
+    expect(getPlayer()).toMatchObject({ status: "loading", storedSeconds: 60 });
+  });
+  it("a line pick of Now playing fills the seconds in from the script when the player had none", async () => {
+    const lines = [4, 5, 6].map((seconds, i) => ({ speaker: "Alex", text: `Line ${i}`, seconds }));
+    fake.seed.script(ids.short, { lines, segments: [{ title: "Intro", start_turn: 0 }], refs: [] });
+    await mountApp();
+    act(() => playEpisode(ids.short, "t")); // no seconds carried
+    await toNow();
+    await waitFor(() => expect(screen.getAllByTestId("np-line").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTestId("np-line")[1]);
+    expect(getPlayer().storedSeconds).toBe(60); // kills: the line pick drops `seconds`
+  });
 });
