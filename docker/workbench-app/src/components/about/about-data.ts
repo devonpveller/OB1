@@ -108,6 +108,8 @@ export function mapPreview(data: any, kind: AboutKind, id: string, asked: Asked)
 }
 
 export class AboutError extends Error {
+  /** set by the dialog on a preview refusal: the editor held unsaved text when THIS request was sent, for a scope that reads it */
+  saveFirst = false;
   constructor(public status: number) { super("about " + status); }
 }
 /** the only statuses whose meaning the dialog tells; everything else (403, 5xx, a network failure) is one "could not" with no body */

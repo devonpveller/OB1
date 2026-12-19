@@ -378,6 +378,8 @@ describe("the writing surface: save-first is said only while something is unsave
   const KEEP = "That scope cannot be used with this text. Choose another scope.";
   const CPU = "documents/k-a/Hardware/cpu.md";
   const BODY = "ALPHA body of the CPU plan.\nSecond line.\n## Power\nlast words go here";
+  let slowPut = 0;
+  afterEach(() => { slowPut = 0; });
   function setup(podBody: string) {
     const docs = createDocs({ now: () => Date.now() });
     docs.reset();
@@ -390,6 +392,7 @@ describe("the writing surface: save-first is said only while something is unsave
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       sent.push({ method, url: u, body });
       const path = u.split("?")[0];
+      if (slowPut && method === "PUT" && path === "/workbench/documents/file") await new Promise((res) => setTimeout(res, slowPut));
       if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
       if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
       if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
@@ -438,5 +441,34 @@ describe("the writing surface: save-first is said only while something is unsave
     fireEvent.click(screen.getByTestId("scope-highlight"));
     await waitFor(() => expect(previews().length).toBe(3));
     expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(KEEP);
+  }, 20000);
+  it("P-D: unsaved at open, the autosave lands and the person does nothing: the refusal on screen keeps saying to save first", async () => {
+    setup(BODY);
+    const view = await openEditor();
+    const end = view().state.doc.length;
+    act(() => { view().dispatch({ changes: { from: end, insert: "\nbrand new words" } }); });
+    const at = view().state.doc.toString().indexOf("brand new words");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "brand new words".length } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    const n = previews().length;
+    await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saved"), { timeout: 6000 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(previews().length).toBe(n); // nothing was asked again
+    expect(screen.getByTestId("goes-failed-said").textContent).toBe(SAVE_FIRST);
+  }, 20000);
+  it("P-E: the refusal shown while the save is still in flight (status saving, text not yet written) says to save first", async () => {
+    setup(BODY);
+    slowPut = 4000;
+    const view = await openEditor();
+    const end = view().state.doc.length;
+    act(() => { view().dispatch({ changes: { from: end, insert: "\nbrand new words" } }); });
+    await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saving"), { timeout: 4000 });
+    const at = view().state.doc.toString().indexOf("brand new words");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "brand new words".length } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    const said = (await screen.findByTestId("goes-failed-said")).textContent;
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saving");
+    expect(said).toBe(SAVE_FIRST);
   }, 20000);
 });

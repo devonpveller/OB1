@@ -35,14 +35,14 @@ export type PodAboutProps = {
   section?: string | null;
   /** a document: the heading name occurs more than once, so "This section" cannot say which one (the server takes the first of that name) */
   sectionRepeats?: boolean;
-  /** a document: the editor holds text newer than the last save (a function is asked when a refusal is shown, so an autosave that landed since the dialog opened counts) (the server reads the saved file, so a highlight or section can be refused for that alone) */
+  /** a document: the editor holds text newer than the last save (a function is asked when each preview request is sent) (the server reads the saved file, so a highlight or section can be refused for that alone) */
   unsaved?: boolean | (() => boolean);
   onClose: () => void;
   /** after the request was accepted (the Podcasts screen reads its In progress list again) */
   onMade?: () => void;
 };
 
-type Load<T> = { state: "loading" } | { state: "failed"; status: 0 | 400 | 404 | 409 } | { state: "ok"; data: T };
+type Load<T> = { state: "loading" } | { state: "failed"; status: 0 | 400 | 404 | 409; saveFirst: boolean } | { state: "ok"; data: T };
 
 // The ordered reader: `key` says WHAT is asked; a new key, a retry and the unmount each bump the number, and only the answer that carries the
 // latest number (and the epoch it was asked in) is kept. A re-read keeps the last good answer on screen while it runs.
@@ -58,7 +58,7 @@ function useOrdered<T>(read: () => Promise<T>, key: string): [Load<T>, () => voi
     setS((x) => (x.state === "ok" ? x : { state: "loading" }));
     readRef.current().then(
       (data) => { if (my === seq.current && epoch === stateEpoch()) setS({ state: "ok", data }); },
-      (e) => { if (my === seq.current && epoch === stateEpoch()) setS({ state: "failed", status: e instanceof AboutError ? meaningOf(e.status) : 0 }); },
+      (e) => { if (my === seq.current && epoch === stateEpoch()) setS({ state: "failed", status: e instanceof AboutError ? meaningOf(e.status) : 0, saveFirst: e instanceof AboutError && e.saveFirst }); },
     );
     return () => { seq.current++; };
   }, [key, tries]);
@@ -93,7 +93,12 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
   const asked: Asked = useMemo(() => ({ scope, passage: needsPassage(scope) ? passage : null, chosen: scope === "chosen" ? ticks : [] }), [scope, passage, ticks]);
   const key = askedKey(asked);
 
-  const [prev, reloadPrev] = useOrdered(() => readPreview(kind, id, asked), key);
+  // whether the editor held unsaved text is taken when each request is SENT and belongs to that request's answer: a later autosave does not change what an earlier refusal was caused by
+  const [prev, reloadPrev] = useOrdered(() => {
+    const unsavedNow = typeof unsaved === "function" ? unsaved() : unsaved;
+    const reads = asked.scope === "highlight" || asked.scope === "section";
+    return readPreview(kind, id, asked).catch((e) => { if (e instanceof AboutError) e.saveFirst = unsavedNow && reads; throw e; });
+  }, key);
   const [teams] = useOrdered(readTeams, "teams");
   const pv: Preview | null = prev.state === "ok" ? prev.data : null;
   const pending = pv !== null && askedKey(pv.asked) !== key;
@@ -270,7 +275,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
               {pv && !pending && <span className="meta" data-testid="goes-count">{nf(total)} {total === 1 ? "item" : "items"}{tickable ? " · untick anything to leave it out" : ""}</span>}
               {(prev.state === "loading" || pending) && <span className="meta" role="status" data-testid="goes-loading">Reading what goes in...</span>}
             </div>
-            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} saveFirst={(typeof unsaved === "function" ? unsaved() : unsaved) && (scope === "highlight" || scope === "section")} />}
+            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} saveFirst={prev.saveFirst} />}
             {pv && (
               <div className={"about-groups" + (pending ? " stale" : "")}>
                 {groups.head.length > 0 && (
