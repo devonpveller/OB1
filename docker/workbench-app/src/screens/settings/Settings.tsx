@@ -220,8 +220,8 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
   const load = useCallback(() => {
     const mine = epoch();
     setFailed(false);
-    loadLimits().then((g) => { if (mine === epoch()) setGroups(g); }, () => { if (mine === epoch()) setFailed(true); });
-  }, [epoch]);
+    loadLimits(who().subject).then((g) => { if (mine === epoch()) setGroups(g); }, () => { if (mine === epoch()) setFailed(true); });
+  }, [epoch, who]);
   useEffect(() => { load(); }, [load]);
 
   const run = async (g: LimitGroup, preset: string | null) => {
@@ -229,7 +229,8 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
     setBusy(g.group);
     setMsg((m) => ({ ...m, [g.group]: "" }));
     // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
-    const w = await guardedWrite(who(), who, () => (preset === null ? resetGroup(g.group) : applyPreset(g.group, preset)));
+    const click = who(); // the person who clicked: the write carries THEIR subject (a later who() may already name someone else)
+    const w = await guardedWrite(click, who, () => (preset === null ? resetGroup(g.group, click.subject) : applyPreset(g.group, preset, click.subject)));
     setBusy(null);
     if (w.kind === "other") { setMsg((m) => ({ ...m, [g.group]: "" })); onStale(); return; } // the person changed: nothing of this answer is shown, the page reads again
     if (w.kind === "unknown") { setMsg((m) => ({ ...m, [g.group]: NOT_CONFIRMED })); return; }
@@ -243,7 +244,7 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
   const showLog = () => {
     const mine = epoch();
     setLogFailed(false);
-    loadLog().then((l) => { if (mine === epoch()) setLog(l); }, () => { if (mine === epoch()) setLogFailed(true); });
+    loadLog(who().subject).then((l) => { if (mine === epoch()) setLog(l); }, () => { if (mine === epoch()) setLogFailed(true); });
   };
   const label = (k: string) => (groups ?? []).flatMap((g) => g.values).find((v) => v.key === k)?.label ?? k;
 

@@ -12,6 +12,7 @@
 // Nothing here calls a model: the screen asks for a render and the existing local pipeline does the rest.
 import { api, ApiError } from "../../lib/api";
 import { readSettings } from "../../lib/settings-read";
+import { pageSubject, subjectOpts } from "../../lib/page-subject";
 import { readIdeas } from "../ideas/ideas-data";
 import { readRuns } from "../research/runs-data";
 import { readMyDocuments } from "../research-start/start-data";
@@ -184,13 +185,13 @@ export async function whoIsSignedIn(subject: string): Promise<Who> {
 // ---- the chosen tab, kept for the person ON THE SERVER (ui.podcasts_tab, slot 814), nowhere in the browser
 export const TAB_KEY = "ui.podcasts_tab";
 export async function readTab(): Promise<{ tab: Tab | null; version: number }> {
-  const data = (await readSettings()) as { settings?: { key: string; value: unknown; version: number }[] };
+  const data = (await readSettings(pageSubject())) as { settings?: { key: string; value: unknown; version: number }[] };
   const row = (Array.isArray(data.settings) ? data.settings : []).find((x) => x?.key === TAB_KEY);
   return { tab: isTab(row?.value) ? row!.value as Tab : null, version: typeof row?.version === "number" ? row.version : 0 };
 }
 /** the new version; a stale one is a 409 (the caller reads again and tries once more) */
 export async function writeTab(tab: Tab, version: number): Promise<number> {
-  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(TAB_KEY)}`, { value: tab, version });
+  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(TAB_KEY)}`, { value: tab, version }, subjectOpts());
   return typeof data?.version === "number" ? data.version : version + 1;
 }
 export const beingMade = (rs: RenderRequest[]) => rs.filter((r) => r.state === "queued" || r.state === "rendering");

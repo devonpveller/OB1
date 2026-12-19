@@ -1,3 +1,4 @@
+import { setPageSubject } from "./lib/page-subject";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { syncAppearanceSubject, useAppearance } from "./lib/appearance";
 import { useRoute } from "./lib/router";
@@ -44,6 +45,7 @@ function Shell({ load }: { load: Load }) {
   // The locked / last document and the rest of the per-person state live in the ACCOUNT: read them once the person
   // is known, and again when a different person is on the page (shell-data has just reset the local copy).
   const subject = d.who?.subject ?? null;
+  setPageSubject(subject); // rwr-callers-subject: set while rendering, so a screen's mount effect (which runs before this component's) already sends the right subject
   useEffect(() => { setToastSubject(subject); }, [subject]); // a change of person drops every toast (rwr-lib-saved-fid review F1)
   useEffect(() => { setPlayerSubject(subject); }, [subject]); // ... and closes the player: an episode of the last person never plays on for the next (rwr-pod-player)
   // The person's look (theme, accent, density, text size) is kept with the account too: read when the person is known, and
