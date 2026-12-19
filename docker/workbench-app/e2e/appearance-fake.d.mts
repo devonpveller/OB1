@@ -6,9 +6,13 @@ export function problem(k: Key, value: unknown): string | null;
 export type Fake = {
   store: Map<string, { value: unknown; version: number }>;
   tomb: Map<string, number>;
-  wire: { sub: string; method: string; url: string; status: number; body: string }[];
+  wire: { sub: string; method: string; url: string; status: number; body: string; expect?: string | null }[];
   registry: Key[];
   plant(sub: string, key: string, value: unknown): void;
-  handle(req: { method: string; url: string; sub: string; body?: any }): { status: number; body: any } | null;
+  handle(req: { method: string; url: string; sub: string; body?: any; expect?: string | null }): { status: number; body: any } | null;
 };
 export function createFake(): Fake;
+export const EXPECT_SUBJECT_HEADER: string;
+export const SUBJECT_CHANGED_STATUS: number;
+export const SUBJECT_CHANGED: { error: string; code: string };
+export function expectedSubject(raw: string, sub: string): "same" | "other" | "bad";

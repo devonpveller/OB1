@@ -13,16 +13,19 @@ import { Attention } from "./Attention";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
 import { failureText } from "../../lib/failure-text";
+import { isSubjectChanged } from "../../lib/api";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
+  isOther, HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
   type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
 import { stateEpoch } from "../../lib/state";
 
 const ATTENTION_ID = "user-attention-tracking";
+// rwr-settings-subject: the read was refused because the session is no longer the person this page is for (the page's own words; nobody is named)
+const SUBJECT_MOVED = "The signed-in person changed. Nothing was read.";
 type Mode = { state: "loading" } | { state: "failed"; why: string } | { state: "ok"; data: Loaded };
 
 // the highest a number field takes: the registry's max, or the admin's ceiling when that is lower
@@ -62,6 +65,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
     if (c === "unknown") { setStatus({ kind: "error", message: "Not saved: could not confirm who is signed in. Nothing was changed." }); return; }
     const r = await run();
     if (!sameWho(w, who())) { setStatus({ kind: "idle" }); onStale(); return; } // the person changed while this was in flight: nothing of it is shown, and the page reads again
+    if (isOther(r)) { setStatus({ kind: "idle" }); onStale(); return; } // rwr-settings-subject: the server said the session is someone else's: nothing was written, the page reads again
     if (r.ok) {
       onRow(r.row);
       setStatus({ kind: "saved" });
@@ -74,8 +78,8 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
     }
   }, [effective, onRow, onStale]);
 
-  const save = (value: unknown) => void apply(() => saveSetting(row, value));
-  const reset = () => void apply(() => resetSetting(row));
+  const save = (value: unknown) => void apply(() => saveSetting(row, value, who().subject));
+  const reset = () => void apply(() => resetSetting(row, who().subject));
   const busy = status.kind === "saving";
 
   const commit = () => {
@@ -169,7 +173,7 @@ function HiddenSuggestions({ row, onRow, onStale, who }: { row: Setting; onRow: 
   const showAgain = async () => {
     setStatus({ kind: "saving" });
     // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
-    const g = await guardedWrite(who(), who, () => resetSetting(row));
+    const g = await guardedWrite(who(), who, () => resetSetting(row, who().subject));
     if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; }
     if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }
     const r = g.value;
@@ -324,9 +328,10 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
 
   const load = useCallback(() => {
     const mine = ++turn.current;
-    loadSettings().then(
+    loadSettings(subjectRef.current).then(
       (data) => { if (mine === turn.current) setMode({ state: "ok", data }); },
-      (e) => { if (mine === turn.current) setMode({ state: "failed", why: failureText(e).message }); },
+      // rwr-settings-subject: the session is someone else's (subject_changed): nothing was read; the page's own sentence, naming nobody
+      (e) => { if (mine === turn.current) setMode({ state: "failed", why: isSubjectChanged(e) ? SUBJECT_MOVED : failureText(e).message }); },
     );
   }, []);
   // the person's look is kept in lib/appearance (the shell tells it the same thing; it is idempotent)

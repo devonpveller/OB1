@@ -3,7 +3,7 @@
 // settings and `admin: true|false`; the shared settings are asked for (GET /workbench/settings/admin) only when that
 // says true, and the server refuses everyone else, so nothing here hides an admin key - it never receives one.
 // Every key says who can see it by `tag`, a column of its registry row (slot 550); the legend below names the four tags.
-import { api } from "../../lib/api";
+import { api, isSubjectChanged } from "../../lib/api";
 import { failureText, UnreadableAnswer, readable } from "../../lib/failure-text";
 
 export type Tag = "only_you" | "on_server" | "cloud" | "admin_all";
@@ -105,14 +105,19 @@ export function notAppliedNote(s: Pick<Setting, "read_by">): string | null {
 const URL = "/workbench/settings";
 const keyUrl = (key: string, admin: boolean) => `${URL}${admin ? "/admin" : ""}/${encodeURIComponent(key)}`;
 
-export async function loadSettings(): Promise<Loaded> {
-  const { data } = await api<{ admin?: boolean; settings?: Setting[] }>("GET", URL);
+// rwr-settings-subject: `subject` is the person the screen is for (the whoami subject_sub the shell handed it); every read and write below carries it
+// (x-ob-expect-subject) and the server refuses one whose session is someone else's (412 subject_changed) before reading or writing anything.
+// A refused read throws (the screen says it could not read, naming nobody); a refused write answers { other: true }: nothing of it is shown or
+// merged, and the screen reads again (onStale). null = no header, as before.
+export async function loadSettings(subject: string | null = null): Promise<Loaded> {
+  const opts = { expectSubject: subject };
+  const { data } = await api<{ admin?: boolean; settings?: Setting[] }>("GET", URL, undefined, opts);
   if (!data || typeof data !== "object" || (typeof (data as { text?: unknown }).text === "string" && !Array.isArray(data.settings))) throw new UnreadableAnswer("no settings");
   const admin = data.admin === true; // the server's answer, never a guess
   const user = Array.isArray(data.settings) ? data.settings : [];
   let shared: Setting[] = [];
   if (admin) {
-    const r = await api<{ settings?: Setting[] }>("GET", `${URL}/admin`);
+    const r = await api<{ settings?: Setting[] }>("GET", `${URL}/admin`, undefined, opts);
     shared = Array.isArray(r.data.settings) ? r.data.settings : [];
   }
   return { admin, user, shared };
@@ -147,32 +152,38 @@ export async function guardedWrite<T>(w: Who, now: () => Who, run: () => Promise
   if (c === "unknown") return { kind: "unknown" };
   const value = await run();
   if (!sameWho(w, now())) return { kind: "other" };
+  if (isOther(value)) return { kind: "other" }; // rwr-settings-subject: the server said the session is someone else's: nothing ran
   return { kind: "ran", value };
 }
 
-export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string };
+export type SaveResult = { ok: true; row: Setting } | { ok: false; status: number; message: string; other?: true };
+// a write the server refused as subject_changed: "other" (never a failure sentence, never "Saved")
+export const isOther = (r: unknown): boolean => !!r && typeof r === "object" && (r as { ok?: unknown }).ok === false && (r as { other?: unknown }).other === true;
+const otherResult = (e: unknown) => ({ ok: false as const, status: (e as { status: number }).status, message: "", other: true as const });
 // What a failed write says: lib/failure-text.ts (only a 400, 404 or 409 keeps the registry words; a 403 and every other 4xx, a 5xx, no answer and an unreadable 200 say a fixed sentence, never the body).
 const failure = (e: unknown): { ok: false; status: number; message: string } => ({ ok: false, ...failureText(e) });
 const fail = (e: unknown): SaveResult => failure(e);
 
 // One write, versioned: the version is the one this screen last read, so a change made on another browser meanwhile is
 // refused (409) instead of overwritten; the answer is the row as stored.
-export async function saveSetting(s: Setting, value: unknown): Promise<SaveResult> {
+export async function saveSetting(s: Setting, value: unknown, subject: string | null = null): Promise<SaveResult> {
   try {
-    const { data } = await api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version });
+    const { data } = await api<Setting>("PUT", keyUrl(s.key, s.tier === "admin"), s.tier === "admin" ? { value } : { value, version: s.version }, { expectSubject: subject });
     return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
+    if (isSubjectChanged(e)) return otherResult(e);
     return fail(e);
   }
 }
 
 // Back to the default: a user key is deleted at the version last read (a delete is itself a version).
-export async function resetSetting(s: Setting): Promise<SaveResult> {
+export async function resetSetting(s: Setting, subject: string | null = null): Promise<SaveResult> {
   try {
     const q = s.tier === "admin" ? "" : `?version=${s.version}`;
-    const { data } = await api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q);
+    const { data } = await api<Setting>("DELETE", keyUrl(s.key, s.tier === "admin") + q, undefined, { expectSubject: subject });
     return { ok: true, row: { ...s, ...readable(data) } };
   } catch (e) {
+    if (isSubjectChanged(e)) return otherResult(e);
     return fail(e);
   }
 }

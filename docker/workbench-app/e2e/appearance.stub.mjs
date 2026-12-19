@@ -34,7 +34,7 @@ http.createServer((req, res) => {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const body = raw ? JSON.parse(raw) : undefined;
-      const r = fake.handle({ method: req.method, url: req.url, sub: SUB[mode], body });
+      const r = fake.handle({ method: req.method, url: req.url, sub: SUB[mode], body, expect: req.headers["x-ob-expect-subject"] });
       if (r) return json(r.body, r.status);
       json({ error: "not found" }, 404);
     });

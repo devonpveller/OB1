@@ -65,11 +65,12 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
   const click = (w: Who) => {
     let told = false;
     const stale = () => { if (told) return; told = true; setGuardMsg(""); void refreshAppearance(); onStale(); };
-    const guard: WriteGuard = async () => {
+    // rwr-settings-subject: the server's own "the session is someone else's" (subject_changed) on a write of this click calls the same stale()
+    const guard: WriteGuard = Object.assign(async () => {
       const c = await checkSignedIn(w, who);
       if (c === "other") stale();
       return c === "same" ? null : c === "other" ? "" : NOT_CONFIRMED;
-    };
+    }, { stale });
     return { guard, stale };
   };
   const pick = (patch: Partial<Look>) => void chooseLook(patch, click(who()).guard);
@@ -87,7 +88,7 @@ export function Appearance({ rows, onRow, who, onStale, children }: { rows: Sett
     // the look reset was refused or partly failed (false): the store has already said why, once (snap.error); the start screen stays as it is
     if (!first.value) return;
     if (startRow && !startRow.is_default) {
-      const second = await guardedWrite(w, who, () => resetSetting(startRow));
+      const second = await guardedWrite(w, who, () => resetSetting(startRow, w.subject));
       if (second.kind === "unknown") { setGuardMsg(NOT_CONFIRMED); return; }
       if (second.kind === "other" || mine !== appearanceEpoch()) { stale(); return; } // answered for the earlier person: nothing of it is merged into the next one's list
       if (second.value.ok) onRow(second.value.row);

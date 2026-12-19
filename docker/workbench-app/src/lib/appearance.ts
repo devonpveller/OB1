@@ -16,7 +16,7 @@
 // The person changing under a mounted page (no reload): resetAppearance() forgets everything held for the earlier person and
 // bumps an epoch, so a read or a save that was in flight for them lands on nothing and never writes to the next person.
 import { useSyncExternalStore } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, isSubjectChanged } from "./api";
 import { forgetSettingsRead, readSettings } from "./settings-read";
 import { applyTheme, readTheme, type ThemeChoice } from "./theme";
 import { failureText } from "./failure-text";
@@ -232,7 +232,8 @@ export async function loadAppearance(bound = false): Promise<void> {
       if (w === "unknown") return failUnconfirmed(my, seq);
       if (w === "other") { snap.status = "idle"; emit(); return; }
     }
-    const data = (await readSettings()) as { settings?: Row[] };
+    // rwr-settings-subject: the read carries the page's subject; a session that is someone else's is refused by the server (subject_changed)
+    const data = (await readSettings(subject)) as { settings?: Row[] };
     if (stale()) return;
     if (bound) { // the person changed while the read was out: none of it is merged
       const w = subject === null ? "other" : await whoamiIs(subject);
@@ -261,6 +262,8 @@ export async function loadAppearance(bound = false): Promise<void> {
     subs.forEach((f) => f());
   } catch (e) {
     if (stale()) return;
+    // "other" (rwr-settings-subject): the session is someone else's; none of it is merged and nothing is said (it is not a failure)
+    if (isSubjectChanged(e)) { snap.status = "idle"; emit(); return; }
     snap.status = "failed"; snap.error = message(e); emit();
   }
 }
@@ -269,7 +272,10 @@ export async function loadAppearance(bound = false): Promise<void> {
 // waited behind another is still judged for the person who asked. null = go; a sentence = stop and say it (the page's own, never the server's); "" = stop,
 // nothing to say (the person changed: the page resets itself). The guard is REQUIRED on every write (rwr-appearance-guard-r3): a look or a theme can
 // never be written under the wrong person's name by a caller that forgot it. Tests of the store pass `async () => null`.
-export type WriteGuard = () => Promise<string | null>;
+// rwr-settings-subject: a guard may also carry the page's `stale` (its one-shot "the person changed" handler): a write the SERVER refuses as
+// subject_changed (the request itself went out with another person's session, after whoami said this one) is "other" and calls it, exactly
+// as the guard answering "other" does. A guard without one (a store test's `async () => null`) gets the store's own refresh instead.
+export type WriteGuard = (() => Promise<string | null>) & { stale?: () => void };
 // A JS caller (or a cast) that leaves the guard out is refused LOUDLY, before anything changes locally or leaves the page: the compiler is the first gate, this is the second.
 function needGuard(guard: unknown, fn: string): asserts guard is WriteGuard {
   if (typeof guard !== "function") throw new TypeError(`${fn}: a write guard is required`);
@@ -282,6 +288,13 @@ async function mayWrite(my: number, guard: WriteGuard): Promise<boolean> {
   return false;
 }
 
+// The server said subject_changed for a write (or the Apply pre-read): nothing was written or read for anybody. "other": nothing of it is merged,
+// nothing is said, the unsaved pick is dropped and the page is told once (the guard's stale(), which also re-reads bound to this page's person).
+function otherPerson(my: number, guard: WriteGuard) {
+  if (epoch !== my) return;
+  if (typeof guard.stale === "function") guard.stale(); else void refreshAppearance();
+}
+
 // one queued write per key, so two quick choices never refuse each other
 function push(key: string, run: () => Promise<void>): Promise<void> {
   const prev = chains[key] ?? Promise.resolve();
@@ -292,11 +305,13 @@ function push(key: string, run: () => Promise<void>): Promise<void> {
 async function write(key: string, value: unknown | null): Promise<number> {
   const version = versions[key] ?? 0;
   const url = `/workbench/settings/${encodeURIComponent(key)}`;
+  // rwr-settings-subject: every write carries the page's subject; the server refuses it (subject_changed) if the session is someone else's
+  const opts = { expectSubject: subject };
   if (value === null) {
-    const { data } = await api<{ version?: number }>("DELETE", `${url}?version=${version}`);
+    const { data } = await api<{ version?: number }>("DELETE", `${url}?version=${version}`, undefined, opts);
     return typeof data.version === "number" ? data.version : version + 1;
   }
-  const { data } = await api<{ version?: number }>("PUT", url, { value, version });
+  const { data } = await api<{ version?: number }>("PUT", url, { value, version }, opts);
   return typeof data.version === "number" ? data.version : version + 1;
 }
 const STALE = "Changed on another browser. Showing the latest values.";
@@ -342,12 +357,15 @@ export function chooseLook(patch: Partial<Look>, guard: WriteGuard): Promise<boo
       versions[KEY_OF[k]] = v;
       snap.stored = { ...snap.stored, [k]: true };
       emit();
-    } catch (e) { await failed(my, e, KEY_OF[k]); throw e; }
+    } catch (e) {
+      if (isSubjectChanged(e)) { denied = true; otherPerson(my, guard); return; }
+      await failed(my, e, KEY_OF[k]); throw e;
+    }
   }).then(() => true, () => false))).then((r) => r.every(Boolean) && !denied);
 }
 
 // ── saved themes ──
-async function writeSaved(my: number, list: SavedTheme[]): Promise<{ ok: true } | { ok: false; message: string }> {
+async function writeSaved(my: number, list: SavedTheme[], guard: WriteGuard): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     const v = await write(APPEARANCE_KEYS.saved, toWire(list));
     if (epoch !== my) return { ok: false, message: "The person changed." };
@@ -357,6 +375,7 @@ async function writeSaved(my: number, list: SavedTheme[]): Promise<{ ok: true } 
     emit();
     return { ok: true };
   } catch (e) {
+    if (isSubjectChanged(e)) { otherPerson(my, guard); return { ok: false, message: "" }; }
     if (e instanceof ApiError && e.status === 409) { await failed(my, e, APPEARANCE_KEYS.saved); return { ok: false, message: STALE }; }
     const m = `Not saved: ${message(e)}`;
     if (epoch === my) { snap.error = m; emit(); }
@@ -384,7 +403,7 @@ export async function saveTheme(name: string, guard: WriteGuard): Promise<{ ok: 
     const again = dupOrFull();
     if (again) { res = { ok: false, message: again }; snap.error = again; emit(); return; }
     if (!(await mayWrite(my, guard))) { res = { ok: false, message: snap.error ?? "not saved" }; return; }
-    res = await writeSaved(my, [...snap.saved, { name: clean, look: { ...snap.look } }]);
+    res = await writeSaved(my, [...snap.saved, { name: clean, look: { ...snap.look } }], guard);
   });
   return res;
 }
@@ -396,7 +415,7 @@ export async function deleteSavedTheme(name: string, guard: WriteGuard): Promise
   await push(APPEARANCE_KEYS.saved, async () => {
     if (epoch !== my) return;
     if (!(await mayWrite(my, guard))) return;
-    ok = (await writeSaved(my, snap.saved.filter((t) => t.name !== name))).ok;
+    ok = (await writeSaved(my, snap.saved.filter((t) => t.name !== name), guard)).ok;
   });
   return ok;
 }
@@ -415,7 +434,7 @@ export async function applySavedTheme(name: string, guard: WriteGuard): Promise<
     const before = subject === null ? "same" : await whoamiIs(subject);
     if (epoch !== my) return false;
     if (before === "other") { await guard(); return false; }
-    const { data } = await api<{ settings?: Row[] }>("GET", "/workbench/settings");
+    const { data } = await api<{ settings?: Row[] }>("GET", "/workbench/settings", undefined, { expectSubject: subject });
     if (epoch !== my) return false;
     const after = subject === null ? "same" : await whoamiIs(subject);
     if (epoch !== my) return false;
@@ -430,7 +449,11 @@ export async function applySavedTheme(name: string, guard: WriteGuard): Promise<
         return false;
       }
     }
-  } catch { /* the read failed: apply what this page holds; the writes below report any trouble */ }
+  } catch (e) {
+    // rwr-settings-subject: the session is someone else's (the server refused the read before reading anything): nothing is applied or merged
+    if (isSubjectChanged(e)) { otherPerson(my, guard); return false; }
+    /* the read failed: apply what this page holds; the writes below report any trouble */
+  }
   // the person may have changed while the read was out (a failed read lands here too): chooseLook takes the NEW epoch,
   // so without this check the earlier person's saved look would be applied and stored for the next one
   if (epoch !== my) return false;
@@ -459,7 +482,10 @@ export async function resetToWorkbenchDefault(guard: WriteGuard): Promise<boolea
       versions[KEY_OF[k]] = await write(KEY_OF[k], null);
       snap.stored = { ...snap.stored, [k]: false };
       emit();
-    } catch (e) { await failed(my, e, KEY_OF[k]); throw e; }
+    } catch (e) {
+      if (isSubjectChanged(e)) { denied = true; otherPerson(my, guard); return; }
+      await failed(my, e, KEY_OF[k]); throw e;
+    }
   }).then(() => true, () => false)));
   return results.every(Boolean) && !denied;
 }

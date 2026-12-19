@@ -73,10 +73,39 @@ export function withholdKept<T extends { type: string; key: string }>(rows: T[])
 
 const KEY_RX = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 
+// rwr-settings-subject: the page says WHO it is reading or writing for. A page learns its person from whoami (subject_sub) and then sends
+// that same opaque subject id, percent-encoded, in this header; the session that carries the request is judged by the identity seam as
+// always (the key gate and the seam run first: the header never names an identity, never grants anything, and a service is refused on
+// this path before it gets here). When the header names someone other than the seam's subject (the person changed between the page's
+// whoami and this request: a second sign-in in another tab), the request is refused BEFORE any read or write - no key lookup, no row -
+// with one fixed body that names nobody (neither the page's person nor the session's) and is never logged. No header: exactly as before.
+// Under act-as the seam's subject is the person acted as (whoami answers the same), so the page's subject matches; the actor never does.
+export const EXPECT_SUBJECT_HEADER = "x-ob-expect-subject";
+export const SUBJECT_CHANGED_STATUS = 412;
+export const SUBJECT_CHANGED = { error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" } as const;
+const EXPECT_UNUSABLE = { error: "x-ob-expect-subject is not a subject id (send the whoami subject_sub, percent-encoded)" } as const;
+// "same" | "other" (a different subject) | "bad" (not a usable value: not percent-decodable, empty, too long, a control character)
+export function expectedSubject(raw: string, sub: string): "same" | "other" | "bad" {
+  if (raw.length === 0 || raw.length > 1024) return "bad";
+  let v: string;
+  try { v = decodeURIComponent(raw); } catch { return "bad"; }
+  if (v.length === 0 || /[\x00-\x1f\x7f]/.test(v)) return "bad";
+  return v === sub ? "same" : "other";
+}
+
 export function settingsRouter(deps: SettingsDeps) {
   const r = new Hono();
   r.use("*", async (c, next) => {
     c.header("cache-control", "no-store");
+    await next();
+  });
+  // rwr-settings-subject: every route of this router (the user tier and the admin tier) is judged here, before its handler runs
+  r.use("*", async (c, next) => {
+    const raw = c.req.header(EXPECT_SUBJECT_HEADER);
+    if (raw === undefined) return await next();
+    const v = expectedSubject(raw, (await identityOf(c)).sub);
+    if (v === "bad") return c.json(EXPECT_UNUSABLE, 400);
+    if (v === "other") return c.json(SUBJECT_CHANGED, SUBJECT_CHANGED_STATUS);
     await next();
   });
 

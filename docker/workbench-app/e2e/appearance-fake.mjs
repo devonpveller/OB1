@@ -9,6 +9,10 @@
 //     a name of 1..max_name characters with no control or invisible character and no credential shape, no repeated name);
 //     init-ui-state.sql for ui.start_screen. A value longer than 4096 characters of jsonb text is refused.
 //   - the identity: a person is whoever `sub` says (the lab's identity header); every row belongs to its owner.
+//   - rwr-settings-subject: routes.ts's expected-subject check, ported: `expect` is the x-ob-expect-subject header as sent (undefined = no
+//     header, exactly as before); not percent-decodable / empty / a control character / over 1024 = 400; a decoded subject other than `sub`
+//     = 412 SUBJECT_CHANGED (one fixed body, naming nobody), BEFORE anything is read or written. test/settings-subject-drift.test.ts pins
+//     the header, status and body to the server's.
 // The fake is not the server: the server's own rules are tested by the database lab ([5j4], run-workspace-tests.ps1).
 export const OFFERED = {
   themes: ["light", "dark", "system"],
@@ -68,6 +72,19 @@ export function problem(k, value) {
   }
 }
 
+export const EXPECT_SUBJECT_HEADER = "x-ob-expect-subject";
+export const SUBJECT_CHANGED_STATUS = 412;
+export const SUBJECT_CHANGED = { error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" };
+const EXPECT_UNUSABLE = { error: "x-ob-expect-subject is not a subject id (send the whoami subject_sub, percent-encoded)" };
+// routes.ts expectedSubject(): "same" | "other" | "bad"
+export function expectedSubject(raw, sub) {
+  if (raw.length === 0 || raw.length > 1024) return "bad";
+  let v;
+  try { v = decodeURIComponent(raw); } catch { return "bad"; }
+  if (v.length === 0 || /[\x00-\x1f\x7f]/.test(v)) return "bad";
+  return v === sub ? "same" : "other";
+}
+
 // One fake server. `handle({ method, url, sub, body })` -> { status, body }. `store` holds "<sub>|<key>" -> { value, version }.
 export function createFake() {
   const registry = structuredClone(REGISTRY); // each fake has its own registry (a test may change one)
@@ -83,9 +100,16 @@ export function createFake() {
     store, tomb, wire, registry,
     // plant a stored value directly (an odd, old or hostile value the routes would refuse: the app must still cope)
     plant(sub, key, value) { const id = sub + "|" + key; store.set(id, { value, version: verOf(id) + 1 }); },
-    handle({ method, url, sub, body }) {
+    handle({ method, url, sub, body, expect }) {
       const [path, qs] = url.split("?");
-      const send = (status, b) => { wire.push({ sub, method, url, status, body: JSON.stringify(b) }); return { status, body: b }; };
+      const send = (status, b) => { wire.push({ sub, method, url, status, body: JSON.stringify(b), expect }); return { status, body: b }; };
+      if (!path.startsWith("/workbench/settings")) return null;
+      // the router-wide check (routes.ts): before any read or write
+      if (expect !== undefined && expect !== null) {
+        const v = expectedSubject(String(expect), sub);
+        if (v === "bad") return send(400, EXPECT_UNUSABLE);
+        if (v === "other") return send(SUBJECT_CHANGED_STATUS, SUBJECT_CHANGED);
+      }
       if (path === "/workbench/settings" && method === "GET") {
         return send(200, { admin: false, settings: registry.map((k) => out(k, sub + "|" + k.key)) });
       }
