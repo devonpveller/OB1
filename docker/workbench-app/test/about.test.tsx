@@ -576,6 +576,44 @@ describe("a document: the highlight, the section and the whole", () => {
     fireEvent.click(screen.getByTestId("scope-whole"));
     await screen.findByTestId("goes-count");
   });
+  const SAVE_FIRST = "Save the document first, then choose this scope again.";
+  const KEEP = "That scope cannot be used with this text. Choose another scope.";
+  it("words typed since the last save that the server refuses say to save first, in one fixed sentence", async () => {
+    mount(doc({ highlight: "words that are not there at all", unsaved: true }));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    expect(screen.getByTestId("about-make")).toHaveProperty("disabled", true);
+  });
+  const LEAK = "LEAK-sk-lab-9 /srv/app.py:12 BRAVO secret text";
+  it("a section refused with unsaved text says to save first too; the hostile body is never shown", async () => {
+    override = (_m, u) => (u.endsWith("/inputs-preview") ? new Response(JSON.stringify({ error: LEAK }), { status: 400 }) : null);
+    mount(doc({ section: "Power", unsaved: true }));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    expect(page()).not.toContain("LEAK");
+  });
+  it("the same refusal with nothing unsaved, and a refusal of another scope, keep the old sentence; 404 and 409 are unchanged", async () => {
+    mount(doc({ highlight: "words that are not there at all" }));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(KEEP);
+    cleanup();
+    override = (_m, u) => (u.endsWith("/inputs-preview") ? new Response("{}", { status: 400 }) : null);
+    mount(doc({ highlight: "x", unsaved: true }));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    fireEvent.click(screen.getByTestId("scope-whole"));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(KEEP);
+    for (const [status, text] of [[404, "This is not available any more. Close this and open it again from where it is."], [409, "An episode from that kind of thing is not available yet."]] as [number, string][]) {
+      cleanup();
+      override = (_m, u) => (u.endsWith("/inputs-preview") ? new Response("{}", { status }) : null);
+      mount(doc({ highlight: "x", unsaved: true }));
+      expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(text);
+    }
+  });
+  it("after the save, choosing the scope again asks again and a good answer shows no refusal", async () => {
+    mount(doc({ highlight: "words that are not there at all", section: "Power", unsaved: true }));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    fireEvent.click(screen.getByTestId("scope-section"));
+    await screen.findByTestId("goes-count");
+    expect(screen.queryByTestId("goes-failed-said")).toBeNull();
+    expect(screen.getByTestId("about-dialog")).toBeTruthy();
+  });
   it("another person's document is the same sentence as a missing one", async () => {
     mount(doc({ id: "documents/k-b/Secret.md", label: "" }));
     const a = (await screen.findByTestId("goes-failed-said")).textContent;

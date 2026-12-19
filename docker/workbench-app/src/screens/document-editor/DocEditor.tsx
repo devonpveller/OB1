@@ -477,7 +477,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
         </div>
         <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open, history: changes.count }} goto={tabGo} />
       </div>
-      {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} onClose={() => setAbout(null)} />}
+      {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} unsaved={() => dirty.current} onClose={() => setAbout(null)} />}
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>
   );
