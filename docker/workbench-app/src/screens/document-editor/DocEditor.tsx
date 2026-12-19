@@ -120,7 +120,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const [lockErr, setLockErr] = useState("");
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   // the shared About dialog ("Discuss it as a podcast"): the highlight and the section heading are taken when it opens, so the dialog holds what was chosen then
-  const [about, setAbout] = useState<{ highlight: string | null; section: string | null; repeats: boolean; unsaved: boolean } | null>(null);
+  const [about, setAbout] = useState<{ highlight: string | null; section: string | null; repeats: boolean } | null>(null);
   const selRef = useRef("");
   // rwr-doc-coverage: the Coverage tab's state lives here so its number shows on the tab while another tab is open
   const covCtx = { path, subject, selection, locate: (t: string, nth?: number, id?: string) => locatePassage(view.current, t, nth, id), startOfSelection: () => startOfSelection(view.current), remember: (id: string, pos: number) => rememberPlace(view.current, id, pos) };
@@ -244,7 +244,6 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
       highlight: sel && !sel.empty ? snapToWords(text, sel.from, sel.to) : (selRef.current.trim() || null),
       section,
       repeats: section !== null && sectionRepeats(text, section),
-      unsaved: dirty.current, // the server reads the SAVED file: words typed since the last write may be refused for that reason alone
     });
   };
   const research = useCallback(() => {
@@ -478,7 +477,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
         </div>
         <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open, history: changes.count }} goto={tabGo} />
       </div>
-      {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} unsaved={about.unsaved} onClose={() => setAbout(null)} />}
+      {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} unsaved={() => dirty.current} onClose={() => setAbout(null)} />}
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}
     </section>
   );

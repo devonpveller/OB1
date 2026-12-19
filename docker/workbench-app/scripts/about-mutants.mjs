@@ -140,10 +140,12 @@ export const MUTANTS = [
   { name: "fake-accepts-an-unknown-chosen-id", file: F, from: "if (unknown.length) return { m: null, unknown };", to: "" },
   { name: "fake-this-scope-includes-claims", file: F, from: "else if (scope === \"this\") picked = [];", to: "else if (scope === \"this\") picked = p.candidates;" },
   // rwr-pod-about-save: a refusal of unsaved text says to save first
-  { name: "editor-does-not-pass-unsaved", file: E, from: "unsaved={about.unsaved} ", to: "" },
-  { name: "editor-says-unsaved-never", file: E, from: "unsaved: dirty.current,", to: "unsaved: false," },
-  { name: "save-first-said-without-unsaved", file: S, from: "saveFirst={unsaved && (scope", to: "saveFirst={(scope" },
-  { name: "save-first-said-for-any-scope", file: S, from: "saveFirst={unsaved && (scope === \"highlight\" || scope === \"section\")}", to: "saveFirst={unsaved}" },
+  { name: "editor-does-not-pass-unsaved", file: E, from: "unsaved={() => dirty.current} ", to: "" },
+  { name: "editor-says-unsaved-never", file: E, from: "unsaved={() => dirty.current}", to: "unsaved={() => false}" },
+  { name: "editor-says-unsaved-always", file: E, from: "unsaved={() => dirty.current}", to: "unsaved={() => true}" },
+  { name: "flag-read-at-open-only", file: S, edits: [["  const key = askedKey(asked);\n", "  const key = askedKey(asked);\n  const atOpen = useRef(typeof unsaved === \"function\" ? unsaved() : unsaved);\n"], ["saveFirst={(typeof unsaved === \"function\" ? unsaved() : unsaved) && (scope", "saveFirst={atOpen.current && (scope"]] },
+  { name: "save-first-said-without-unsaved", file: S, from: "saveFirst={(typeof unsaved === \"function\" ? unsaved() : unsaved) && (scope", to: "saveFirst={(scope" },
+  { name: "save-first-said-for-any-scope", file: S, from: "saveFirst={(typeof unsaved === \"function\" ? unsaved() : unsaved) && (scope === \"highlight\" || scope === \"section\")}", to: "saveFirst={(typeof unsaved === \"function\" ? unsaved() : unsaved)}" },
   { name: "save-first-said-for-any-status", file: S, from: "status === 400 && saveFirst ?", to: "saveFirst ?" },
   { name: "save-first-sentence-reworded", file: D, from: "Save the document first, then choose this scope again.", to: "That scope cannot be used with this text. Choose another scope." },
 ];

@@ -371,3 +371,72 @@ describe("round 6: a '#tag' heading is not offered as This section", () => {
     expect(previews().every((p) => p.body.options.scope !== "section")).toBe(true);
   });
 });
+
+// rwr-pod-about-save, fix round 1 (tester probes P-B and P-C): the editor says "unsaved" only while it holds text the server has not been given, asked when the refusal is shown
+describe("the writing surface: save-first is said only while something is unsaved", () => {
+  const SAVE_FIRST = "Save the document first, then choose this scope again.";
+  const KEEP = "That scope cannot be used with this text. Choose another scope.";
+  const CPU = "documents/k-a/Hardware/cpu.md";
+  const BODY = "ALPHA body of the CPU plan.\nSecond line.\n## Power\nlast words go here";
+  function setup(podBody: string) {
+    const docs = createDocs({ now: () => Date.now() });
+    docs.reset();
+    const pod = createPod();
+    pod.seed.document(pod.people.alice.sub, { path: CPU, title: "ALPHA Upgrading the CPU", body: podBody });
+    pod.seed.team(pod.people.alice.sub, { name: "Morning team" });
+    const me = PEOPLE.alice;
+    setFetcher(async (u, init) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      sent.push({ method, url: u, body });
+      const path = u.split("?")[0];
+      if (POD.test(path)) { const a = pod.handle(method, u, body, "alice"); return j(a.body, a.status); }
+      if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
+      if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
+      if (path === "/workbench/settings") return j({ settings: [] });
+      if (path === "/workbench/contract/documents/pending-refs") return j({ path: "", pending_refs: [], total: 0 });
+      if (path === "/workbench/documents/references") return j({ path: "", style: "ieee", references: [], listed: [] });
+      const r = docs.handle("alice", method, u, body ?? {});
+      if (r) return j(r.body, r.status);
+      if (path === "/workbench/contract/sessions") return j({ sessions: [] });
+      if (path === "/workbench/intake/jobs") return j({ jobs: [] });
+      if (path === "/workbench/contract/cleanup/sources") return j({ sources: [], total: 0 });
+      if (path === "/workbench/contract/cleanup/reopen-candidates") return j({ candidates: [] });
+      return j({ error: "not found" }, 404);
+    });
+  }
+  async function openEditor() {
+    window.history.pushState({}, "", "/documents/d/" + uid(CPU));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("doc-version").textContent).toMatch(/^v\d/));
+    return () => EditorView.findFromDOM(screen.getByTestId("doc-editor").querySelector(".cm-editor") as HTMLElement)!;
+  }
+  it("nothing unsaved and the server refuses the highlight: the old sentence, not save-first", async () => {
+    setup("ALPHA body of the CPU plan.\n## Power\nlast words go here"); // the server's file lacks 'Second line'
+    const view = await openEditor();
+    expect(screen.getByTestId("doc-version").getAttribute("data-save")).not.toBe("dirty");
+    const at = view().state.doc.toString().indexOf("Second line");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "Second line".length } }); });
+    await waitFor(() => expect(screen.getByTestId("sel-bar").textContent).toMatch(/11 characters selected/));
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(KEEP);
+    expect(previews()[0].body.options).toEqual({ scope: "highlight", passage: "Second line." });
+  });
+  it("unsaved at open, the autosave lands, the server still refuses: the old sentence (the flag is read when the refusal shows)", async () => {
+    setup(BODY); // the server never gets the new words: stands for a refusal with another cause after the save
+    const view = await openEditor();
+    const end = view().state.doc.length;
+    act(() => { view().dispatch({ changes: { from: end, insert: "\nbrand new words" } }); });
+    const at = view().state.doc.toString().indexOf("brand new words");
+    act(() => { view().dispatch({ selection: { anchor: at, head: at + "brand new words".length } }); });
+    fireEvent.click(screen.getByTestId("podcast-this"));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(SAVE_FIRST);
+    await waitFor(() => expect(screen.getByTestId("doc-version").getAttribute("data-save")).toBe("saved"), { timeout: 6000 });
+    fireEvent.click(screen.getByTestId("scope-whole"));
+    await screen.findByTestId("goes-count");
+    fireEvent.click(screen.getByTestId("scope-highlight"));
+    await waitFor(() => expect(previews().length).toBe(3));
+    expect((await screen.findByTestId("goes-failed-said")).textContent).toBe(KEEP);
+  }, 20000);
+});

@@ -35,8 +35,8 @@ export type PodAboutProps = {
   section?: string | null;
   /** a document: the heading name occurs more than once, so "This section" cannot say which one (the server takes the first of that name) */
   sectionRepeats?: boolean;
-  /** a document: the editor held text newer than the last save when this opened (the server reads the saved file, so a highlight or section can be refused for that alone) */
-  unsaved?: boolean;
+  /** a document: the editor holds text newer than the last save (a function is asked when a refusal is shown, so an autosave that landed since the dialog opened counts) (the server reads the saved file, so a highlight or section can be refused for that alone) */
+  unsaved?: boolean | (() => boolean);
   onClose: () => void;
   /** after the request was accepted (the Podcasts screen reads its In progress list again) */
   onMade?: () => void;
@@ -270,7 +270,7 @@ export function PodAbout({ kind, id, label: given, subject, highlight = null, se
               {pv && !pending && <span className="meta" data-testid="goes-count">{nf(total)} {total === 1 ? "item" : "items"}{tickable ? " · untick anything to leave it out" : ""}</span>}
               {(prev.state === "loading" || pending) && <span className="meta" role="status" data-testid="goes-loading">Reading what goes in...</span>}
             </div>
-            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} saveFirst={unsaved && (scope === "highlight" || scope === "section")} />}
+            {prev.state === "failed" && <PreviewFailed status={prev.status} onRetry={reloadPrev} saveFirst={(typeof unsaved === "function" ? unsaved() : unsaved) && (scope === "highlight" || scope === "section")} />}
             {pv && (
               <div className={"about-groups" + (pending ? " stale" : "")}>
                 {groups.head.length > 0 && (
