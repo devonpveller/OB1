@@ -953,5 +953,35 @@
         "replace": "null : Number(r.confidence), score_version: r.score_version"
       }
     ]
+  },
+  {
+    "name": "RT-M1 rw-ref-title-private: the panel does not withhold the cached title of a source that left public.sources",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "WHEN s.id IS NULL AND hs.id IS NULL AND NOT EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id) THEN ''",
+        "replace": "WHEN false THEN ''"
+      }
+    ]
+  },
+  {
+    "name": "RT-M2 rw-ref-title-private: the withholding is for non-admins only (an admin owner still reads the cached title)",
+    "edits": [
+      {
+        "file": "routes/documents.ts",
+        "find": "WHEN s.id IS NULL AND hs.id IS NULL AND NOT EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id) THEN ''",
+        "replace": "WHEN NOT $4::boolean AND s.id IS NULL AND hs.id IS NULL AND NOT EXISTS (SELECT 1 FROM public.source_tombstones tt WHERE tt.source_id = r.source_id) THEN ''"
+      }
+    ]
+  },
+  {
+    "name": "RT-M3 rw-ref-title-private: listed reads the cached CSL for a reference whose source is gone (source_id NULL)",
+    "edits": [
+      {
+        "file": "export/exporter.ts",
+        "find": "if (r.source_id && !r.suppressed) {",
+        "replace": "if (!r.suppressed) {"
+      }
+    ]
   }
 ]
