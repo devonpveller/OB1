@@ -155,7 +155,6 @@ function DocumentsFor({ subject }: { subject: string }) {
       if (!(await mayWrite(epoch))) return;
       try { sortVer.current = await writeSort(s, sortVer.current); }
       catch (e) {
-        if (isSubjectChanged(e)) return; // rwr-callers-subject: the session is someone else's: nothing was written, and nothing is said
         try {
           if (!(e instanceof ApiError && e.status === 409)) throw e;
           if (!(await mayWrite(epoch))) return; // before the re-read: it would take the NEXT person's version
@@ -163,7 +162,8 @@ function DocumentsFor({ subject }: { subject: string }) {
           sortVer.current = (await readSort()).version;
           if (!(await mayWrite(epoch))) return;
           sortVer.current = await writeSort(s, sortVer.current);
-        } catch (e2) { if (live.current && stateEpoch() === epoch && !isSubjectChanged(e2)) setErr("Your sort could not be kept for next time."); }
+        } catch (e2) { // rwr-callers-subject: a 412 (the session is someone else's) wrote nothing and says nothing
+          if (live.current && stateEpoch() === epoch && !isSubjectChanged(e2)) setErr("Your sort could not be kept for next time."); }
       }
     });
   };

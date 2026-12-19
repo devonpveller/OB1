@@ -24,6 +24,7 @@ let putStatus: number[] = []; // forced answers for the next sort PUTs (a 409 to
 
 let afterReq: ((method: string, url: string) => void) | null = null; // runs after a request is answered (to change who is signed in mid-loop)
 let whoamiDown = false; // who-am-I answers 500
+let force412 = false; // rwr-callers-subject: every settings request answers 412 subject_changed (the session is someone else's)
 const stubFetch = async (u: string, init?: RequestInit): Promise<Response> => {
   const r = await stubInner(u, init);
   afterReq?.(init?.method ?? "GET", u);
@@ -38,6 +39,7 @@ const stubInner = async (u: string, init?: RequestInit): Promise<Response> => {
     const path = u.split("?")[0];
     const me = PEOPLE[who];
     const mine = settings[who];
+    if (force412 && path.startsWith("/workbench/settings")) return j({ error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" }, 412);
     if (path === "/workbench/workspace/whoami" && whoamiDown) return j({ error: "SECRET server text" }, 500);
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
@@ -81,7 +83,7 @@ const sortPuts = () => reqs.filter((r) => r.method === "PUT" && r.url.includes("
 const pathsIn = (owner: string) => [...fake.db().docs].filter(([, d]: any) => d.owner === owner).map(([p]: any) => p as string);
 
 beforeEach(() => {
-  cleanup(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = []; afterReq = null; whoamiDown = false;
+  cleanup(); resetState(); fake.reset(); settings.alice.clear(); settings.bob.clear(); who = "alice"; putStatus = []; afterReq = null; whoamiDown = false; force412 = false;
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
   stub();
@@ -287,6 +289,27 @@ describe("sort, kept on the server", () => {
     fireEvent.click(sortBtn("Title"));
     await waitFor(() => expect(screen.getByTestId("docs-error").textContent).toMatch(/sort could not be kept/));
     expect(sortBtn("Title").getAttribute("aria-checked")).toBe("true");
+  });
+  it("rwr-callers-subject: a sort write answered 412 subject_changed lands nowhere, says nothing (no 'could not be kept'), and is not retried; the choice stays on screen", async () => {
+    await openDocs();
+    force412 = true;
+    fireEvent.click(sortBtn("Title"));
+    await waitFor(() => expect(sortPuts().length).toBe(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(sortPuts().length).toBe(1); // not retried as a version conflict
+    expect(settings.alice.has("ui.documents_sort")).toBe(false);
+    expect(screen.queryByTestId("docs-error")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/could not be kept|signed-in person|Bravo|u-bob/i);
+    expect(sortBtn("Title").getAttribute("aria-checked")).toBe("true");
+  });
+  it("rwr-callers-subject: a sort read answered 412 merges nothing (the list opens in Edited order) and says nothing", async () => {
+    settings.alice.set("ui.documents_sort", { value: "folder", version: 2 });
+    force412 = true;
+    window.history.pushState({}, "", "/documents");
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByTestId("doc-row").length).toBeGreaterThan(0), { timeout: 8000 });
+    expect(sortBtn("Edited").getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("docs-error")).toBeNull();
   });
   it("B never gets A's sort; a different person on the page starts from their own", async () => {
     await openDocs();
