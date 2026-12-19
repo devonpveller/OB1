@@ -106,6 +106,7 @@ describe("the guard is required on the five appearance writes", () => {
     expect([a, b, c, d, e].length).toBe(5);
   });
   it("runtime (a JS caller or a cast): each is REFUSED LOUDLY, before any local change or request", async () => {
+    who = "alice"; // the shell's own load is bound (rwr-appear-sync-bound): the server person must be the one it hears
     syncAppearanceSubject(SUBS.alice);
     await waitFor(() => expect(getAppearance().status).toBe("ready"));
     sent = [];

@@ -133,6 +133,8 @@ const KEY_OF: Record<LookKey, string> = { theme: APPEARANCE_KEYS.theme, accent: 
 const WIRE_OF: Record<LookKey, (l: Look) => string> = { theme: (l) => l.theme, accent: (l) => l.accent, density: (l) => l.density, textSize: (l) => l.textSize };
 
 let epoch = 0;
+let retryN = 0; // automatic re-reads after a bound load that could not confirm who is signed in
+const RETRY_MS = [2000, 5000, 15000];
 let subject: string | null = null;
 let snap: Snapshot = fresh();
 let versions: Record<string, number> = {};
@@ -152,6 +154,7 @@ export function useAppearance(): Snapshot { return useSyncExternalStore(subscrib
 // The browser's theme cache goes too (it was the earlier person's).
 export function resetAppearance() {
   epoch++;
+  retryN = 0;
   forgetSettingsRead();
   subject = null;
   versions = {}; touched = {}; chains = {};
@@ -163,10 +166,16 @@ export function resetAppearance() {
 // The shell (and the Settings screen) say who is on the page; this is idempotent. A different person than the one held resets
 // first; then the account is read.
 export function syncAppearanceSubject(next: string | null): void {
-  if (next === subject) return;
+  if (next === subject) {
+    // the same person again, but the last bound load could not confirm who is signed in: read again now rather than sit on the defaults
+    if (next !== null && snap.status === "failed") void loadAppearance(true);
+    return;
+  }
   if (subject !== null) resetAppearance();
   subject = next;
-  if (next !== null) void loadAppearance();
+  // BOUND (rwr-appear-sync-bound): the shell heard `next`, but the server's signed-in person is whoever answers whoami: if that is someone else when
+  // the read is served, none of it is merged. An unbound load here put another person's saved names under the person just heard.
+  if (next !== null) void loadAppearance(true);
 }
 
 // A write was refused because the person changed in another tab and the shell has not heard (rwr-appearance-guard-r3): forget everything this page holds
@@ -190,21 +199,38 @@ async function whoamiIs(sub: string): Promise<"same" | "other" | "unknown"> {
     return typeof got !== "string" ? "unknown" : got === sub ? "same" : "other";
   } catch { return "unknown"; }
 }
-// true only when the server's signed-in person is the one this page is for (the subject); unreadable = no
-async function serverIsMySubject(): Promise<boolean> {
-  return subject !== null && (await whoamiIs(subject)) === "same";
+// The page's own sentence when a bound load cannot tell who is signed in (never the server's text).
+export const APPEARANCE_NOT_CONFIRMED = "Your look could not be loaded: could not confirm who is signed in. Trying again.";
+export const APPEARANCE_NOT_LOADED = "Your look has not loaded yet, so it cannot be reset. Nothing was changed.";
+
+// A bound load that cannot read whoami says why (fixed sentence) and tries again a little later, for this person only: the retry is the same
+// bound load, so it asks whoami before and after its read, and it does nothing if the person changed (epoch) or the page already loaded.
+function failUnconfirmed(my: number) {
+  if (epoch !== my) return;
+  snap.status = "failed"; snap.error = APPEARANCE_NOT_CONFIRMED; emit();
+  if (retryN >= RETRY_MS.length) return;
+  const delay = RETRY_MS[retryN++];
+  setTimeout(() => { if (epoch === my && snap.status === "failed" && subject !== null) void loadAppearance(true); }, delay);
 }
 
 export async function loadAppearance(bound = false): Promise<void> {
   const my = epoch;
   snap.status = "loading"; emit();
   try {
-    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; }
-    if (epoch !== my) return;
+    if (bound) {
+      const w = subject === null ? "other" : await whoamiIs(subject);
+      if (epoch !== my) return;
+      if (w === "unknown") return failUnconfirmed(my);
+      if (w === "other") { snap.status = "idle"; emit(); return; }
+    }
     const data = (await readSettings()) as { settings?: Row[] };
     if (epoch !== my) return;
-    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; } // the person changed while the read was out: none of it is merged
-    if (epoch !== my) return;
+    if (bound) { // the person changed while the read was out: none of it is merged
+      const w = subject === null ? "other" : await whoamiIs(subject);
+      if (epoch !== my) return;
+      if (w === "unknown") return failUnconfirmed(my);
+      if (w === "other") { snap.status = "idle"; emit(); return; }
+    }
     const rows = Array.isArray(data.settings) ? data.settings : [];
     for (const r of rows) if (r && typeof r.key === "string" && Object.values(APPEARANCE_KEYS).includes(r.key as never)) versions[r.key] = typeof r.version === "number" ? r.version : 0;
     const look = parseLook(rows);
@@ -219,6 +245,7 @@ export async function loadAppearance(bound = false): Promise<void> {
       (next as any)[k] = look[k];
       stored[k] = valueOf(rows, KEY_OF[k]) !== undefined;
     }
+    retryN = 0;
     snap = { ...snap, look: next, stored, saved: touched[APPEARANCE_KEYS.saved] ? snap.saved : parseSaved(valueOf(rows, APPEARANCE_KEYS.saved)), status: "ready", error: null };
     applyLook(next);
     subs.forEach((f) => f());
@@ -406,6 +433,9 @@ export async function applySavedTheme(name: string, guard: WriteGuard): Promise<
 export async function resetToWorkbenchDefault(guard: WriteGuard): Promise<boolean> {
   needGuard(guard, "resetToWorkbenchDefault");
   const my = epoch;
+  // A store that has not loaded this person's look (failed, refused, still loading) does not know which keys are stored: resetting would leave the
+  // stored look in place and look like a reset (rwr-appear-sync-bound). Say so once, send nothing, change nothing.
+  if (snap.status !== "ready") { snap.error = APPEARANCE_NOT_LOADED; emit(); return false; }
   const keys = LOOK_KEYS.filter((k) => snap.stored[k]);
   snap = { ...snap, look: { ...DEFAULT_LOOK }, error: null };
   for (const k of LOOK_KEYS) touched[KEY_OF[k]] = (touched[KEY_OF[k]] ?? 0) + 1;
