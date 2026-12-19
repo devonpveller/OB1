@@ -590,6 +590,23 @@ try {
   $threw = $false
   try { $null = Invoke-LabBuildLease 'wt-unit' (Join-Path $stack 'OB1') { throw 'build blew up' } } catch { $threw = $true }
   Ok ($threw -and @(Get-ChildItem $lockDir -Filter 'build.*.json').Count -eq 0) 'a failing build still releases its slot'
+  # T8c (rwr-joinup-gate-r2): a caller that ALREADY holds a build slot keeps it. The acquire answers rc 0 for an owner that holds one, so the
+  # old helper believed it had taken the slot and released the caller's. Another owner's slot is never touched, and a call that took its own still releases it.
+  $lease8 = Join-Path $ah 'lease.ps1'
+  Push-Location $stack
+  try { $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $lease8 -Acquire -Class build -Owner 'wt-unit' -TtlMin 60 2>&1 } finally { Pop-Location }
+  $mine8 = @(Get-ChildItem $lockDir -Filter 'build.*.json' | Where-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).owner -eq 'wt-unit' })
+  Ok ($mine8.Count -eq 1) 'T8c setup: the caller holds one build slot'
+  $nowc = [int64][System.DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $otherSlot = if ($mine8[0].Name -eq 'build.1.json') { 'build.2' } else { 'build.1' }
+  ([ordered]@{ name = $otherSlot; owner = 'wt-neighbour'; worktree = ''; thread = ''; taken_at = $nowc; ttl_min = 60; pid = 1 } | ConvertTo-Json) | Set-Content -Encoding ASCII (Join-Path $lockDir "$otherSlot.json")
+  $script:ran8 = $false
+  $null = Invoke-LabBuildLease 'wt-unit' (Join-Path $stack 'OB1') { $script:ran8 = $true }
+  $owners8 = @(Get-ChildItem $lockDir -Filter 'build.*.json' | ForEach-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).owner } | Sort-Object)
+  Ok ($script:ran8 -and ($owners8 -join ',') -eq 'wt-neighbour,wt-unit') "T8c: the caller's own slot is still held after the helper ran around a no-op, and the neighbour's slot is untouched ($($owners8 -join ','))"
+  Remove-Item -Force (Join-Path $lockDir 'build.*.json')
+  $null = Invoke-LabBuildLease 'wt-unit' (Join-Path $stack 'OB1') { 'x' }
+  Ok (@(Get-ChildItem $lockDir -Filter 'build.*.json').Count -eq 0) 'T8c: a call that took its own slot still releases it'
   if (-not $SkipLease) {
     $now = [int64][System.DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     foreach ($i in 1, 2) { ([ordered]@{ name = "build.$i"; owner = "wt-other$i"; worktree = ''; thread = ''; taken_at = $now; ttl_min = 60; pid = 1 } | ConvertTo-Json) | Set-Content -Encoding ASCII (Join-Path $lockDir "build.$i.json") }

@@ -159,8 +159,8 @@ function Wait-Http([string]$url, [int]$tries = 60) {
   }
   return $false
 }
-function Start-Db([string]$name, [string]$dir, [string]$alias) {
-  $a = @('-e', "POSTGRES_PASSWORD=$pw", '-e', 'POSTGRES_DB=openbrain', '-v', "${dir}:/docker-entrypoint-initdb.d:ro", $PgImage)
+function Start-Db([string]$name, [string]$dir, [string]$alias, [string[]]$PgArgs = @()) {
+  $a = @('-e', "POSTGRES_PASSWORD=$pw", '-e', 'POSTGRES_DB=openbrain', '-v', "${dir}:/docker-entrypoint-initdb.d:ro", $PgImage) + $PgArgs
   if ($alias) { $a = @('--network-alias', $alias) + $a }
   if (-not (Run-Detached $name $a)) { return $false }
   for ($i = 0; $i -lt 200; $i++) { if ((Dk logs $name) -match 'PostgreSQL init process complete') { break }; Start-Sleep -Seconds 2 }
@@ -188,7 +188,7 @@ if ($Mutant) {
 
 function Run-OjTests {
   $o = Lab-Docker 3000 @('run', '--rm', '--label', $label, '--network', $net, '-v', "$(Join-Path $wb 'src/outcome/outcome_integration_test.ts'):/app/src/outcome/outcome_integration_test.ts:ro",
-    '-e', "OJ_BASE=http://$P-wb:8000", '-e', "OJ_KEY=$key", '-e', "OJ_SVC=$svcKey", '-e', "OJ_WB=http://${wbs}:8000", '-e', "OJ_DOOR=$door",
+    '-e', "OJ_BASE=http://$P-wb:8000", '-e', "OJ_KEY=$key", '-e', "OJ_SVC=$svcKey", '-e', "OJ_WB=http://${wbs}:8000", '-e', "OJ_DOOR=$door", '-e', 'OJ_PGSS=1',
     '-e', "OJ_FA_ISSUER=$faIssuer", '-e', "OJ_FA_CLIENT=$faClient", '-e', "OJ_FA_SECRET=$faSecret",
     '-e', "CONTRACT_TEST_DB_HOST=$db", '-e', 'CONTRACT_TEST_DB_USER=postgres', '-e', "CONTRACT_TEST_DB_PASSWORD=$pw",
     $wbTestTag, 'deno', 'test', '--allow-net', '--allow-env', '--allow-read', '--allow-write', 'src/outcome/outcome_integration_test.ts')
@@ -254,12 +254,15 @@ try {
 
   Write-Host '[4] the lab'
   $db = "$P-db"
-  if (-not (Start-Db $db $stage 'openbrain-db')) { throw 'db' }
+  # rwr-joinup-gate-r2: the LAB database (never prod) preloads pg_stat_statements so OJ7 can count the candidate read over the served route
+  if (-not (Start-Db $db $stage 'openbrain-db' @('postgres', '-c', 'shared_preload_libraries=pg_stat_statements'))) { throw 'db' }
   $logs = Dk logs $db
   Check ($logs -match 'PostgreSQL init process complete') 'the database ran the initdb chain'
   $errs = @(($logs -split "`n") | Where-Object { $_ -match 'ERROR:' })
   Check ($errs.Count -eq 0) "initdb logged no ERROR ($($errs.Count))"
   if ($errs.Count) { Save 'initdb-errors.log' ($errs -join "`n") }
+  $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA lab_pgss' -c 'CREATE EXTENSION pg_stat_statements SCHEMA lab_pgss'
+  Check ($script:rc -eq 0) 'the lab database counts statements (pg_stat_statements in the lab-only schema lab_pgss): OJ7 counts the candidate read on the served route'
   $tx = (Dk exec $db psql -U postgres -d openbrain -tAc "select to_regclass('public.import_batches') is not null and to_regclass('public.import_batch_items') is not null and to_regclass('public.library_private_items') is not null").Trim()
   Check ($tx -eq 't') 'slot 794 ran: the three tables exist'
   $null = Dk exec $db psql -U postgres -d openbrain -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ob_app_memory LOGIN PASSWORD '$appPw' NOSUPERUSER NOBYPASSRLS IN ROLE service_role"

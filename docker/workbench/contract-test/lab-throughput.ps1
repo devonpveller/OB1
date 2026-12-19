@@ -355,6 +355,14 @@ function Invoke-LabBuildLease([string]$Owner, [string]$Ob1, [scriptblock]$Build)
   $waitMin = 240; $n = 0; if ($env:OB1_LAB_BUILD_WAIT_MIN -and [int]::TryParse($env:OB1_LAB_BUILD_WAIT_MIN, [ref]$n) -and $n -gt 0) { $waitMin = $n }
   $deadline = [DateTime]::UtcNow.AddMinutes($waitMin)
   $held = $false
+  # rwr-joinup-gate-r2: the acquire answers rc 0 for an owner that already holds a slot, so a caller's own slot would look like one this call took
+  # and the finally below would free it. Read the owner's slots first; release only a slot THIS call took. Another owner's slot is never touched.
+  $preHeld = $false
+  try {
+    $st = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '$($stack -replace "'", "''")'; & '$($lease -replace "'", "''")' -Status -Class build" 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($st -match ('(?m)^lease build\.\d+: HELD by ' + [regex]::Escape($Owner) + ' \(')) { $preHeld = $true }
+  } catch { $preHeld = $false }
+  if ($preHeld) { Write-Host "  BUILD LEASE: $Owner already holds a build slot - building under it, and leaving it held"; return (& $Build) }
   Push-Location $stack   # lease.ps1 finds the shared lock dir from the ai-stack checkout, never from the OB1 submodule
   try {
     while ($true) {

@@ -401,7 +401,24 @@ Deno.test({ name: "OJ6: nothing private reaches a shared surface (search, shared
 
 // the stated bounds (rwr-joinup-batch-speed): the batch read of 100 Only-me lines against 200 other private items of 20,000 characters.
 // It was ~20,000 word counts, ~13 s of CPU and ~400 MB read; now the person's other texts are read once: (201 + 100 own) x 20,000 = ~6 MB.
-const BATCH_MS = 5_000;           // well under the 30 s a caller waits, and a full second under what the old read needed for CPU alone
+// rwr-joinup-gate-r2: the wall bound is the SECOND gate (it flaked at 4 s of 5 s on a busy host: the green read is 3-4 s with its setup, the old per-line read 12 s).
+// The first gate counts the candidate read on the DATABASE side, over the real served route (pg_stat_statements), which a busy host cannot move.
+const BATCH_MS = 8_000;           // well under the 30 s a caller waits; the per-line mutant (12 s on an idle host) still fails it
+const BATCH_CALLS = 1;            // the candidate read runs once for the whole batch (calls delta over the served route)
+const BATCH_ROWS = 201;           // ... and brings back at most MAX_PRIVATE_CANDIDATES + 1 rows
+// the lab database loads pg_stat_statements (run-import-outcome-tests.ps1 preloads it, creates it in the lab-only schema lab_pgss, and passes OJ_PGSS=1): then the count gate is required; without it the wall bound alone gates and says so
+const PGSS_REQUIRED = Deno.env.get("OJ_PGSS") === "1";
+const CAND_WHERE = `query LIKE '%library_private_items%' AND query LIKE '%held_sources%' AND query LIKE '%UNION ALL%' AND query LIKE '%ORDER BY created_at DESC, id LIMIT%' AND query NOT LIKE '%pg_stat_statements%'`;
+async function candidateStats(): Promise<{ calls: number; rows: number } | null> {
+  try {
+    const r = (await sql<{ calls: number; rows: number }>(`SELECT coalesce(sum(calls), 0)::int AS calls, coalesce(sum(rows), 0)::int AS rows FROM lab_pgss.pg_stat_statements WHERE ${CAND_WHERE}`))[0];
+    return { calls: Number(r.calls), rows: Number(r.rows) };
+  } catch (e) {
+    if (PGSS_REQUIRED) throw new Error(`pg_stat_statements is required by the lab (OJ_PGSS=1) and was not readable: ${e}`);
+    console.log("OJ7: pg_stat_statements is not loaded in this database: the wall bound alone gates the served route");
+    return null;
+  }
+}
 const BATCH_CHARS = 8_000_000;    // 301 texts of 20,000 characters (6.02 M) and the small rows around them
 Deno.test({ name: "OJ7: a 100-line Only-me batch of an owner with 200+ big private items: the Details read is quick and reads a bounded amount", ...opts, fn: async () => {
   const tag = rnd();
@@ -435,11 +452,18 @@ Deno.test({ name: "OJ7: a 100-line Only-me batch of an owner with 200+ big priva
   const total = Number((await sql(`SELECT count(*)::int AS n FROM public.library_private_items WHERE owner_sub = $1`, [A]))[0].n);
   assert(total >= 300, `A holds ${total} private items`);
   // 1. over the real route, as the app asks: quick
+  const before = await candidateStats();
   const t0 = performance.now();
   const r = await batchOut("A", mk.json.id);
   const ms = performance.now() - t0;
+  const after = await candidateStats();
   assertEquals(r.status, 200, r.text.slice(0, 300));
   assertEquals(r.json.items.length, 100);
+  // the served route's own count: the candidate read ran once for the 100 lines (a per-line re-read in the served workbench is 100 calls and ~20,000 rows)
+  if (before && after) {
+    assertEquals(after.calls - before.calls, BATCH_CALLS, `the served route read the owner's other texts ${after.calls - before.calls} times for the batch (want ${BATCH_CALLS})`);
+    assert(after.rows - before.rows <= BATCH_ROWS, `the served route took ${after.rows - before.rows} candidate rows out of the database (bound ${BATCH_ROWS})`);
+  }
   assert(ms < BATCH_MS, `the batch read took ${Math.round(ms)} ms (bound ${BATCH_MS})`);
   // 2. over a counting seam on the real database: how much text one batch read takes out of it
   const pool = poolOf();
