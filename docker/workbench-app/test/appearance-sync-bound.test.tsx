@@ -7,7 +7,7 @@ import { Appearance } from "../src/screens/settings/Appearance";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import {
-  resetAppearance, syncAppearanceSubject, getAppearance, resetToWorkbenchDefault, APPEARANCE_NOT_CONFIRMED, APPEARANCE_NOT_LOADED,
+  loadAppearance, resetAppearance, syncAppearanceSubject, getAppearance, resetToWorkbenchDefault, APPEARANCE_NOT_CONFIRMED, APPEARANCE_NOT_LOADED,
 } from "../src/lib/appearance";
 import type { Setting } from "../src/screens/settings/settings-data";
 
@@ -33,6 +33,7 @@ let whoamiCalls = 0;
 let whoamiOut = false; // whoami answers 401 while true
 let whoamiOutCalls = 0; // the first N whoami calls answer 401, then the person is readable again
 let onRead: (() => void) | null = null;
+let readDelay = 0; // the settings read answers this many ms late
 const plant = (p: Person, key: string, value: unknown) => { store.set(p + "|" + key, { value, version: 1 }); };
 const outRow = (k: Row, p: Person): Row => { const s = store.get(p + "|" + k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0, updated_at: null }; };
 
@@ -45,7 +46,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     if (whoamiOut || whoamiCalls <= whoamiOutCalls) return j(401, { error: "database says: relation user_settings does not exist" });
     return j(200, { subject_sub: SUBS[who], actor_sub: SUBS[who], name: who });
   }
-  if (path === "/workbench/settings" && method === "GET") { settingsReads++; onRead?.(); return j(200, { settings: REGISTRY.map((k) => outRow(k, who)) }); }
+  if (path === "/workbench/settings" && method === "GET") { settingsReads++; onRead?.(); if (readDelay) await new Promise((r) => setTimeout(r, readDelay)); return j(200, { settings: REGISTRY.map((k) => outRow(k, who)) }); }
   const m = path.match(/^\/workbench\/settings\/([^/]+)$/);
   if (!m) return j(404, {});
   const key = decodeURIComponent(m[1]);
@@ -58,7 +59,7 @@ const writes = () => sent.filter((s) => s.method !== "GET");
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetAppearance();
-  store.clear(); sent = []; settingsReads = 0; whoamiCalls = 0; whoamiOut = false; whoamiOutCalls = 0; onRead = null;
+  store.clear(); sent = []; settingsReads = 0; whoamiCalls = 0; whoamiOut = false; whoamiOutCalls = 0; onRead = null; readDelay = 0;
   window.localStorage.clear(); window.sessionStorage.clear();
   setFetcher(fetchFake);
 });
@@ -174,6 +175,42 @@ describe("whoami unreadable at sync", () => {
     const before = vi.getTimerCount();
     resetAppearance();
     expect(vi.getTimerCount()).toBe(before - 1);
+  });
+  it("B1: two bound loads overlap in one epoch, the earlier one's whoami fails after the later one started: the later load ends ready and no timer re-reads it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    who = "alice"; whoamiOutCalls = 1; readDelay = 500;
+    syncAppearanceSubject(SUBS.alice); // A: its whoami answers 401
+    const b = loadAppearance(true); // B: the same epoch, started before A's whoami answered
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await b;
+    expect(getAppearance().status).toBe("ready");
+    const w0 = whoamiCalls, r0 = settingsReads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(whoamiCalls).toBe(w0);
+    expect(settingsReads).toBe(r0);
+    expect(getAppearance().status).toBe("ready");
+  });
+  it("B1b: the earlier load's late failure does not change the status while the later load is still reading", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    who = "alice"; whoamiOutCalls = 1; readDelay = 500;
+    syncAppearanceSubject(SUBS.alice);
+    void loadAppearance(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(getAppearance().status).toBe("loading");
+    expect(getAppearance().error).toBeNull();
+  });
+  it("B2: two overlapping bound loads both fail whoami: only the later load's timer (2 s after IT failed) remains, nothing fires early", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    who = "alice"; whoamiOutCalls = 2;
+    syncAppearanceSubject(SUBS.alice);
+    void loadAppearance(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const w0 = whoamiCalls;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(whoamiCalls).toBe(w0);
+    expect(getAppearance().status).toBe("failed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); // the one timer fires once
+    expect(whoamiCalls).toBeGreaterThan(w0);
   });
   it("an earlier person's retry timer fires into a new epoch that is itself failed: it starts nothing (no extra whoami call)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

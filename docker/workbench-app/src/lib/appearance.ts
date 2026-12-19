@@ -134,6 +134,7 @@ const WIRE_OF: Record<LookKey, (l: Look) => string> = { theme: (l) => l.theme, a
 
 let epoch = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null; // the one pending retry, cancelled the moment the store leaves "failed" or the person changes
+let loadSeq = 0; // the newest load; bumped by every loadAppearance
 let retryN = 0; // automatic re-reads after a bound load that could not confirm who is signed in
 const RETRY_MS = [2000, 5000, 15000];
 let subject: string | null = null;
@@ -156,6 +157,7 @@ export function useAppearance(): Snapshot { return useSyncExternalStore(subscrib
 export function resetAppearance() {
   epoch++;
   retryN = 0;
+  loadSeq++;
   cancelRetry();
   forgetSettingsRead();
   subject = null;
@@ -208,8 +210,8 @@ export const APPEARANCE_NOT_LOADED = "Your look has not loaded yet, so it cannot
 // A bound load that cannot read whoami says why (fixed sentence) and tries again a little later, for this person only: the retry is the same
 // bound load, so it asks whoami before and after its read, and it does nothing if the person changed (epoch) or the page already loaded.
 function cancelRetry() { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } }
-function failUnconfirmed(my: number) {
-  if (epoch !== my) return;
+function failUnconfirmed(my: number, seq: number) {
+  if (epoch !== my || seq !== loadSeq) return;
   snap.status = "failed"; snap.error = APPEARANCE_NOT_CONFIRMED; emit();
   if (retryN >= RETRY_MS.length) return;
   const delay = RETRY_MS[retryN++];
@@ -219,21 +221,23 @@ function failUnconfirmed(my: number) {
 
 export async function loadAppearance(bound = false): Promise<void> {
   const my = epoch;
+  const seq = ++loadSeq; // only the LATEST load may set the status or arm a retry: an earlier one that answers late is dropped
+  const stale = () => epoch !== my || seq !== loadSeq;
   cancelRetry(); // the store is leaving "failed": a pending retry would only start a second read over this one
   snap.status = "loading"; emit();
   try {
     if (bound) {
       const w = subject === null ? "other" : await whoamiIs(subject);
-      if (epoch !== my) return;
-      if (w === "unknown") return failUnconfirmed(my);
+      if (stale()) return;
+      if (w === "unknown") return failUnconfirmed(my, seq);
       if (w === "other") { snap.status = "idle"; emit(); return; }
     }
     const data = (await readSettings()) as { settings?: Row[] };
-    if (epoch !== my) return;
+    if (stale()) return;
     if (bound) { // the person changed while the read was out: none of it is merged
       const w = subject === null ? "other" : await whoamiIs(subject);
-      if (epoch !== my) return;
-      if (w === "unknown") return failUnconfirmed(my);
+      if (stale()) return;
+      if (w === "unknown") return failUnconfirmed(my, seq);
       if (w === "other") { snap.status = "idle"; emit(); return; }
     }
     const rows = Array.isArray(data.settings) ? data.settings : [];
@@ -251,11 +255,12 @@ export async function loadAppearance(bound = false): Promise<void> {
       stored[k] = valueOf(rows, KEY_OF[k]) !== undefined;
     }
     retryN = 0;
+    cancelRetry(); // ready: nothing is left to retry (defence in depth; a stale load cannot arm one)
     snap = { ...snap, look: next, stored, saved: touched[APPEARANCE_KEYS.saved] ? snap.saved : parseSaved(valueOf(rows, APPEARANCE_KEYS.saved)), status: "ready", error: null };
     applyLook(next);
     subs.forEach((f) => f());
   } catch (e) {
-    if (epoch !== my) return;
+    if (stale()) return;
     snap.status = "failed"; snap.error = message(e); emit();
   }
 }
