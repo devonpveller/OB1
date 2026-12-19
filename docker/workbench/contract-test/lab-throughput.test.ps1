@@ -528,6 +528,15 @@ try {
   }
   Ok ($scanned -ge 20) "the guard scanned every run-*.ps1 ($scanned files)"
 
+  # ---- T9c (rw-ddx-build-lease): the slot 819 runner builds every image under the harness build lease ------------------
+  Write-Host '[T9c] run-doc-details-export-tests.ps1 builds under Invoke-LabBuildLease'
+  $ddx = @(Get-Content -LiteralPath (Join-Path $here 'run-doc-details-export-tests.ps1'))
+  $ddxBuilds = @($ddx | Where-Object { $_ -match '\bDkLong\s+build\b' })
+  $ddxBare = @($ddxBuilds | Where-Object { $_ -notmatch 'Invoke-LabBuildLease\s+\$Id\s+\$ob1\s+\{\s*DkLong\s+build\b' })
+  Ok ($ddxBuilds.Count -eq 4) "the runner has 4 DkLong image builds (base, workbench, viewer, test) ($($ddxBuilds.Count))"
+  Ok ($ddxBare.Count -eq 0) "every DkLong build is inside Invoke-LabBuildLease `$Id `$ob1 { ... }$(if ($ddxBare.Count) { ': ' + $ddxBare[0].Trim() })"
+  Ok (($ddx -join "`n") -match '(?m)^\.\s+\(Join-Path \$PSScriptRoot ''lab-throughput\.ps1''\)') 'the runner dot-sources lab-throughput.ps1'
+
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
   Write-Host '[T10] Get-LabTar'
   $gitUsr = 'C:\Program Files\Git\usr\bin'
