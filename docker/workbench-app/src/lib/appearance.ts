@@ -169,21 +169,34 @@ export function syncAppearanceSubject(next: string | null): void {
   if (next !== null) void loadAppearance();
 }
 
-// Read the account again for whoever is on the server NOW and drop every unsaved choice this page still holds (rwr-appearance-guard-r3): a write was
-// refused because the person changed in another tab and the shell has not heard, so a pick must not stay applied on this page.
+// A write was refused because the person changed in another tab and the shell has not heard (rwr-appearance-guard-r3): forget everything this page holds
+// (an unsaved pick, the earlier look, the saved list; local only, nothing is written) and read the account again, but only for the person this page is FOR.
+// The read is bound to that subject (whoami before and after it): while the server person is someone else, nothing of theirs is merged into this page's store,
+// so a later write under this subject can never be built from another person's list. The shell's own sync loads for whoever it hears.
 export function refreshAppearance(): Promise<void> {
-  touched = {};
-  return loadAppearance();
+  const keep = subject;
+  resetAppearance();
+  subject = keep;
+  return keep === null ? Promise.resolve() : loadAppearance(true);
 }
 
 // never the server's or the network's own text except the registry's own refusals (lib/failure-text.ts)
 const message = (e: unknown) => failureText(e).message;
 
-export async function loadAppearance(): Promise<void> {
+// true only when the server's signed-in person is the one this page is for (the subject); unreadable = no
+async function serverIsMySubject(): Promise<boolean> {
+  try { return (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub === subject; } catch { return false; }
+}
+
+export async function loadAppearance(bound = false): Promise<void> {
   const my = epoch;
   snap.status = "loading"; emit();
   try {
+    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; }
+    if (epoch !== my) return;
     const data = (await readSettings()) as { settings?: Row[] };
+    if (epoch !== my) return;
+    if (bound && !(await serverIsMySubject())) { if (epoch === my) { snap.status = "idle"; emit(); } return; } // the person changed while the read was out: none of it is merged
     if (epoch !== my) return;
     const rows = Array.isArray(data.settings) ? data.settings : [];
     for (const r of rows) if (r && typeof r.key === "string" && Object.values(APPEARANCE_KEYS).includes(r.key as never)) versions[r.key] = typeof r.version === "number" ? r.version : 0;

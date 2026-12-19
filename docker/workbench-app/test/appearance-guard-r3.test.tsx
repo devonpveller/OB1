@@ -31,6 +31,7 @@ let sent: { who: Person; method: string; url: string }[] = [];
 let whoamiCalls = 0;
 let flipAtWhoami: number | null = null; // the person becomes bob when this whoami call arrives (answered as bob)
 let whoamiOutAt: number | null = null; // this whoami call (1-based) and the later ones answer 401
+let whoamiSeq: Person[] | null = null; // whoami answers these people in order (then `who`), whatever the data reads say
 let failDelete: string | null = null; // a DELETE of this key answers 500 (hostile body)
 
 const outRow = (k: Row, p: Person): Row => { const s = store.get(p + "|" + k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0, updated_at: null }; };
@@ -42,6 +43,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status });
   if (path === "/workbench/workspace/whoami") {
     whoamiCalls++;
+    if (whoamiSeq && whoamiSeq.length) { const p = whoamiSeq.shift()!; return j(200, { subject_sub: SUBS[p], actor_sub: SUBS[p], name: p }); }
     if (flipAtWhoami !== null && whoamiCalls === flipAtWhoami) who = "bob";
     if (whoamiOutAt !== null && whoamiCalls >= whoamiOutAt) return j(401, { error: "database says: relation user_settings does not exist" });
     return j(200, { subject_sub: SUBS[who], actor_sub: SUBS[who], name: who });
@@ -55,6 +57,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   const id = who + "|" + key;
   const cur = store.get(id)?.version ?? 0;
   const k = REGISTRY.find((r) => r.key === key)!;
+  if (method === "PUT" && JSON.parse(String(init.body)).version !== cur) return j(409, { error: "stale" }); // the real server refuses a wrong row version
   if (method === "PUT") { store.set(id, { value: JSON.parse(String(init.body)).value, version: cur + 1 }); return j(200, outRow(k, who)); }
   store.delete(id);
   return j(200, outRow(k, who));
@@ -78,7 +81,7 @@ async function mountPage(planted: () => void = () => {}) {
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetAppearance();
-  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0;
+  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0; whoamiSeq = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   setFetcher(fetchFake);
 });
@@ -197,5 +200,70 @@ describe("R2: the person changed in another tab and the shell has not heard", ()
     expect(writes()).toEqual([]);
     expect(stale).toBe(1);
     expect(screen.queryByTestId("ap-guard")).toBeNull();
+  });
+});
+
+// ---- fix round 1 (tester attempt 1) ----
+const BOB_ROW = { name: "BobsSecretTheme", theme: "light", accent: "amber", density: "compact", text_size: "13" };
+describe("fix round 1: another person's account never lands in this page's store", () => {
+  it("a pick refused because the server person is bob: bob's saved themes are NOT shown under alice; when alice is back, nothing is written from bob's list", async () => {
+    await mountPage(() => { plant("alice", "ui.saved_themes", [THEME_ROW]); plant("bob", "ui.saved_themes", [BOB_ROW]); });
+    who = "bob";
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(400);
+    expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toContain("BobsSecretTheme");
+    expect(screen.queryByRole("button", { name: "Delete BobsSecretTheme" })).toBeNull();
+    who = "alice"; // signed in again in the other tab; the shell never heard of bob
+    for (const b of screen.queryAllByRole("button", { name: /^Delete / })) { fireEvent.click(b); await settle(400); }
+    expect(writes().filter((w) => w.url.endsWith("/ui.saved_themes"))).toEqual([]);
+    expect(store.get("alice|ui.saved_themes")?.value).toEqual([THEME_ROW]);
+  });
+  it("the pick is dropped (alice's page does not keep the unsaved Light)", async () => {
+    await mountPage(() => { plant("alice", "ui.theme", "dark"); });
+    who = "bob";
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(300);
+    expect(getAppearance().look.theme).not.toBe("light");
+    expect(writes()).toEqual([]);
+  });
+  it("T-A: reset with all four look keys stored, the person flips at the store's whoami: ONE onStale", async () => {
+    await mountPage(() => { plant("alice", "ui.theme", "dark"); plant("alice", "ui.accent", "rose"); plant("alice", "ui.density", "compact"); plant("alice", "ui.text_size", "18"); });
+    flipAtWhoami = 2;
+    fireEvent.click(screen.getByRole("button", { name: "Workbench default" }));
+    await settle(600);
+    expect(writes()).toEqual([]);
+    expect(stale).toBe(1);
+  });
+  it("T-F: reset with no guard (cast) and a stored non-default look: the look is NOT changed locally (needGuard comes first)", async () => {
+    who = "alice"; plant("alice", "ui.theme", "dark");
+    syncAppearanceSubject(SUBS.alice);
+    await waitFor(() => expect(getAppearance().status).toBe("ready"));
+    expect(getAppearance().look.theme).toBe("dark");
+    await expect(resetToWorkbenchDefault(undefined as any)).rejects.toThrow(/guard is required/);
+    expect(getAppearance().look.theme).toBe("dark");
+  });
+  it("T-G: the earlier 'could not confirm' sentence is gone once the next click finds bob (stale clears it)", async () => {
+    await mountPage(() => { plant("alice", "ui.theme", "dark"); plant("alice", "ui.start_screen", "documents"); });
+    whoamiOutAt = 1;
+    fireEvent.click(screen.getByRole("button", { name: "Workbench default" }));
+    await screen.findByTestId("ap-guard");
+    whoamiOutAt = null; who = "bob";
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(300);
+    expect(screen.queryByTestId("ap-guard")).toBeNull();
+  });
+  it("the person changes while the re-read is out (whoami says alice before it, bob after): none of the read is merged", async () => {
+    await mountPage(() => { plant("alice", "ui.saved_themes", [THEME_ROW]); plant("bob", "ui.saved_themes", [BOB_ROW]); });
+    who = "bob"; // the data read answers bob's account
+    whoamiSeq = ["bob", "alice", "bob"]; // the guard (other), then the re-read's whoami before it (alice) and after it (bob)
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(400);
+    expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toContain("BobsSecretTheme");
   });
 });
