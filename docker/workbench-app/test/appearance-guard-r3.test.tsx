@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { Appearance } from "../src/screens/settings/Appearance";
-import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { setFetcher, clearRequestLog, requestLog } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import {
   resetAppearance, syncAppearanceSubject, getAppearance, chooseLook, saveTheme, deleteSavedTheme, applySavedTheme, resetToWorkbenchDefault,
@@ -32,6 +32,7 @@ let whoamiCalls = 0;
 let flipAtWhoami: number | null = null; // the person becomes bob when this whoami call arrives (answered as bob)
 let whoamiOutAt: number | null = null; // this whoami call (1-based) and the later ones answer 401
 let whoamiSeq: Person[] | null = null; // whoami answers these people in order (then `who`), whatever the data reads say
+let onRead: (() => void) | null = null; // runs when the settings list is read (the person changes while the read is out)
 let failDelete: string | null = null; // a DELETE of this key answers 500 (hostile body)
 
 const outRow = (k: Row, p: Person): Row => { const s = store.get(p + "|" + k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0, updated_at: null }; };
@@ -48,6 +49,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     if (whoamiOutAt !== null && whoamiCalls >= whoamiOutAt) return j(401, { error: "database says: relation user_settings does not exist" });
     return j(200, { subject_sub: SUBS[who], actor_sub: SUBS[who], name: who });
   }
+  if (path === "/workbench/settings" && method === "GET") { onRead?.(); }
   if (path === "/workbench/settings" && method === "GET") return j(200, { settings: REGISTRY.map((k) => outRow(k, who)) });
   const m = path.match(/^\/workbench\/settings\/([^/]+)$/);
   if (!m) return j(404, {});
@@ -81,7 +83,7 @@ async function mountPage(planted: () => void = () => {}) {
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetAppearance();
-  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0; whoamiSeq = null;
+  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0; whoamiSeq = null; onRead = null;
   window.localStorage.clear(); window.sessionStorage.clear();
   setFetcher(fetchFake);
 });
@@ -265,5 +267,52 @@ describe("fix round 1: another person's account never lands in this page's store
     await settle(400);
     expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
     expect(document.body.textContent).not.toContain("BobsSecretTheme");
+  });
+  it("the bound re-read's whoami BEFORE the read is pinned: bob before the read, alice after it (the read answers alice) -> nothing is merged", async () => {
+    await mountPage(() => { plant("alice", "ui.saved_themes", [THEME_ROW]); });
+    who = "bob";
+    onRead = () => { who = "alice"; }; // the person is bob until the read is served; the read and the whoami after it say alice
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(500);
+    expect(getAppearance().saved).toEqual([]);
+  });
+});
+
+// ---- amendment (operator): the saved-theme pre-read of Apply is bound to the page's person ----
+describe("Apply's pre-read never brings another person's saved themes onto the page", () => {
+  const plantBoth = () => { plant("alice", "ui.saved_themes", [THEME_ROW]); plant("bob", "ui.saved_themes", [BOB_ROW]); };
+  const clean = () => {
+    expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toMatch(/no longer in your saved themes/);
+  };
+  it("the server person is bob at the click: no bob names (page text, store), no write, onStale once", async () => {
+    await mountPage(plantBoth);
+    who = "bob";
+    fireEvent.click(screen.getByRole("button", { name: "Apply Work" }));
+    await settle(600);
+    clean();
+    expect(writes()).toEqual([]);
+    expect(stale).toBe(1);
+    expect(requestLog().filter((r) => r.method === "GET" && r.url.endsWith("/workbench/settings"))).toEqual([]); // the pre-read whoami refuses before any read is made
+  });
+  it("the person turns bob while the read is out (alice before it, bob after): none of the read is merged, no write, onStale once", async () => {
+    await mountPage(plantBoth);
+    who = "bob"; // the read answers bob's account
+    whoamiSeq = ["alice", "bob", "bob"]; // before the read, after it, then the guard's own check
+    fireEvent.click(screen.getByRole("button", { name: "Apply Work" }));
+    await settle(600);
+    clean();
+    expect(writes()).toEqual([]);
+    expect(stale).toBe(1);
+  });
+  it("the same person: the pre-read still works (a theme deleted on another device is reported)", async () => {
+    await mountPage(() => { plant("alice", "ui.saved_themes", [THEME_ROW]); });
+    store.set("alice|ui.saved_themes", { value: [], version: 5 }); // gone elsewhere
+    fireEvent.click(screen.getByRole("button", { name: "Apply Work" }));
+    await waitFor(() => expect(document.body.textContent).toMatch(/no longer in your saved themes/));
+    expect(writes()).toEqual([]);
+    expect(stale).toBe(0);
   });
 });

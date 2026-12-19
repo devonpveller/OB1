@@ -183,9 +183,16 @@ export function refreshAppearance(): Promise<void> {
 // never the server's or the network's own text except the registry's own refusals (lib/failure-text.ts)
 const message = (e: unknown) => failureText(e).message;
 
+// who the server says is signed in, against this page's subject: "same", "other", or "unknown" (whoami unreadable)
+async function whoamiIs(sub: string): Promise<"same" | "other" | "unknown"> {
+  try {
+    const got = (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub;
+    return typeof got !== "string" ? "unknown" : got === sub ? "same" : "other";
+  } catch { return "unknown"; }
+}
 // true only when the server's signed-in person is the one this page is for (the subject); unreadable = no
 async function serverIsMySubject(): Promise<boolean> {
-  try { return (await api<{ subject_sub?: unknown }>("GET", "/workbench/workspace/whoami")).data?.subject_sub === subject; } catch { return false; }
+  return subject !== null && (await whoamiIs(subject)) === "same";
 }
 
 export async function loadAppearance(bound = false): Promise<void> {
@@ -362,17 +369,28 @@ export async function applySavedTheme(name: string, guard: WriteGuard): Promise<
   const my = epoch;
   const t = snap.saved.find((s) => s.name === name);
   if (!t) return false;
-  // is it still there? (another device may have deleted it): one read, then apply
+  // is it still there? (another device may have deleted it): one read, then apply. The read is bound to this page's person (rwr-appearance-guard-r3
+  // amendment): whoami before AND after it must name the subject, or none of it is merged (another person's saved names never reach this page);
+  // a different person tells the page once, through the guard (its stale()), and nothing is applied. An unreadable whoami merges nothing either,
+  // and the write guard below then decides.
   try {
+    const before = subject === null ? "same" : await whoamiIs(subject);
+    if (epoch !== my) return false;
+    if (before === "other") { await guard(); return false; }
     const { data } = await api<{ settings?: Row[] }>("GET", "/workbench/settings");
     if (epoch !== my) return false;
-    const rows = Array.isArray(data.settings) ? data.settings : [];
-    const now = parseSaved(valueOf(rows, APPEARANCE_KEYS.saved));
-    if (!now.some((s) => s.name === name)) {
-      versions[APPEARANCE_KEYS.saved] = rowOf(rows, APPEARANCE_KEYS.saved)?.version ?? 0;
-      snap = { ...snap, saved: now, error: `"${name}" is no longer in your saved themes (it was changed on another device).` };
-      emit();
-      return false;
+    const after = subject === null ? "same" : await whoamiIs(subject);
+    if (epoch !== my) return false;
+    if (after === "other") { await guard(); return false; }
+    if (before === "same" && after === "same") {
+      const rows = Array.isArray(data.settings) ? data.settings : [];
+      const now = parseSaved(valueOf(rows, APPEARANCE_KEYS.saved));
+      if (!now.some((s) => s.name === name)) {
+        versions[APPEARANCE_KEYS.saved] = rowOf(rows, APPEARANCE_KEYS.saved)?.version ?? 0;
+        snap = { ...snap, saved: now, error: `"${name}" is no longer in your saved themes (it was changed on another device).` };
+        emit();
+        return false;
+      }
     }
   } catch { /* the read failed: apply what this page holds; the writes below report any trouble */ }
   // the person may have changed while the read was out (a failed read lands here too): chooseLook takes the NEW epoch,
