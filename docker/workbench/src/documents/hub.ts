@@ -66,6 +66,12 @@ export function clusterSeeds(seeds: string[], neighbours: Neighbour[]): { centre
   return out;
 }
 
+// rwr-fordoc-distinct: a cited item counts once per hub (a claim grounded in two sources of one topic is added once per source), by kind AND id, first order kept
+function distinctLinks<T extends { kind: string; id: string }>(ls: T[]): T[] {
+  const seen = new Set<string>();
+  return ls.filter((l) => { const k = l.kind + ":" + l.id; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 async function seedsOf(db: Db, links: OutboundLink[], viewer: string | null): Promise<Map<string, { kind: string; id: string }[]>> {
   const seeds = new Map<string, { kind: string; id: string }[]>();
   const add = (slug: string, l: { kind: string; id: string }) => seeds.set(slug, [...(seeds.get(slug) ?? []), l]);
@@ -149,7 +155,7 @@ export async function hubContext(db: Db, path: string, links: OutboundLink[], vi
     hubs.push({
       centre: { slug: c.centre.slug, title: !seeHidden && isHiddenLifecycle(life.get(c.centre.slug)) ? (c.centre.slug.split("/").pop() ?? c.centre.slug) : c.centre.title, page_class: c.centre.page_class, in_degree: c.centre.in_degree, lifecycle: life.get(c.centre.slug) ?? null },
       seeds: c.seeds,
-      links: c.seeds.flatMap((s) => seeds.get(s) ?? []),
+      links: distinctLinks(c.seeds.flatMap((s) => seeds.get(s) ?? [])),
       ...m,
     });
   }

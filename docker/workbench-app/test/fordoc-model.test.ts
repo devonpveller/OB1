@@ -1,6 +1,6 @@
 // rwr-lib-fordoc: the pure rules of the For my document map (src/screens/library/fordoc-model.ts).
 import { describe, it, expect } from "vitest";
-import { DEFAULT_STEPS, TOPICS_DRAWN, W, H, cutLabel, mapOf, pairOf, stepsOf, topicNamed, type Near, type ViaMap } from "../src/screens/library/fordoc-model";
+import { DEFAULT_STEPS, TOPICS_DRAWN, W, H, cutLabel, distinctLinks, mapOf, pairOf, stepsOf, topicNamed, type Near, type ViaMap } from "../src/screens/library/fordoc-model";
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
 const hub = (slug: string, title: string, links: { kind: string; id: string }[] = []): Hub => ({ slug, title, thin: false, contested: false, sources: 3, why: [], links, seeds: [] });
@@ -72,4 +72,23 @@ describe("mapOf", () => {
     for (const n of a.nodes) { expect(n.x).toBeGreaterThanOrEqual(0); expect(n.x).toBeLessThanOrEqual(W); expect(n.y).toBeGreaterThanOrEqual(0); expect(n.y).toBeLessThanOrEqual(H); }
   });
   it("no topics: nothing is drawn", () => { expect(mapOf([], new Map(), [], 2).nodes).toEqual([]); });
+});
+
+describe("rwr-fordoc-distinct: a hub counts each cited item once",()=>{
+  const dup = [hub("t/a", "A", [{ kind: "claim", id: "c1" }, { kind: "source", id: "s1" }, { kind: "claim", id: "c1" }])];
+  it("distinctLinks keeps the first of each kind+id, in order; a source and a claim with equal ids are two items", () => {
+    expect(distinctLinks([{ kind: "claim", id: "1" }, { kind: "source", id: "1" }, { kind: "claim", id: "1" }, { kind: "source", id: "2" }])).toEqual([{ kind: "claim", id: "1" }, { kind: "source", id: "1" }, { kind: "source", id: "2" }]);
+  });
+  it("mapOf: a hub holding the same claim twice has one cited node and cited = 2, not 3", () => {
+    const m = mapOf(dup, via(dup), [], 1);
+    const keys = m.nodes.map((n) => n.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(m.nodes.filter((n) => n.kind === "cited")).toHaveLength(2);
+    expect(m.topics[0].cited).toBe(2);
+  });
+  it("mapOf: a duplicate of an item past the per-topic cap is not counted as capped twice", () => {
+    const links = Array.from({ length: 11 }, (_, i) => ({ kind: "source", id: "s" + i }));
+    const h = [hub("t/a", "A", [...links, links[10]])];
+    expect(mapOf(h, via(h), [], 1).cappedCited).toBe(1);
+  });
 });

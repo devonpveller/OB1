@@ -39,6 +39,7 @@ let holdWho: Promise<void> | null = null;
 let failSessions = 0;
 let failNear = 0;
 let holdAdd: Promise<void> | null;
+let coolingTweak: ((l: { kind: string; id: string }[]) => { kind: string; id: string }[]) | null = null; // rwr-fordoc-distinct: reshapes the ZETA Cooling links as planted
 let manyCooling = 0; // extra cited sources planted under the ZETA Cooling topic
 let sessionQueue: { hold?: Promise<void>; fail?: boolean; n: number }[] = []; // scripted answers to the running-sessions read
 
@@ -55,7 +56,7 @@ const plant = () => {
     return { kind: "source", id };
   });
   gaps.plantHubs(A, CPU, [
-    hub("pages/cooling", "ZETA Cooling", [{ kind: "source", id: SRC1 }, { kind: "source", id: SRC2 }, ...extra], { thin: true }),
+    hub("pages/cooling", "ZETA Cooling", (coolingTweak ?? ((l) => l))([{ kind: "source", id: SRC1 }, { kind: "source", id: SRC2 }, ...extra]), { thin: true }),
     hub("pages/noise", "ZETA Acoustics", [{ kind: "claim", id: "d0000000-0000-4000-8000-000000000009" }], { contested: true }),
   ]);
   // thermal-paste is one step from a topic; fins is TWO steps from it (the third step from the document): it must never be drawn
@@ -111,9 +112,9 @@ function wire() {
   });
 }
 
-async function boot(path = "/library/for-document", pre?: () => void, many = 0) {
+async function boot(path = "/library/for-document", pre?: () => void, many = 0, tweak: typeof coolingTweak = null) {
   cleanup(); clearRequestLog(); resetState(); titles.clear();
-  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null; failSessions = 0; failNear = 0; manyCooling = many; sessionQueue = [];
+  lib.reset(); docs.reset(); gaps.reset(); who = "alice"; seen = []; failHubs = null; failAdd = null; holdAdd = null; holdWho = null; failSessions = 0; failNear = 0; manyCooling = many; sessionQueue = []; coolingTweak = tweak;
   window.localStorage.clear(); window.sessionStorage.clear();
   plant();
   pre?.();
@@ -659,5 +660,30 @@ describe("what the page keeps and the controls it uses", () => {
     expect(code).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|document\.title|<select|<datalist/);
     expect(code).not.toMatch(/gaps\/research|researchGaps|completions/);
     expect(code).not.toMatch(/\be\.message\b/);
+  });
+});
+
+describe("rwr-fordoc-distinct: the side panel counts distinct references", () => {
+  it("a hub that lists one source twice says 2 references (not 3), lists each row once and never warns of a duplicate key", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await boot("/library/for-document", () => lockA(2), 0, (l) => [...l, l[0]]);
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    const a = within(screen.getByTestId("fd-side-a"));
+    expect(a.getAllByTestId("fd-side-row").map((b) => b.textContent)).toEqual(["ZETA Heatsink Handbook", "ZETA Fan Curve Study"]);
+    expect(screen.getByTestId("fd-side-a").textContent).toMatch(/ZETA Cooling: 2 references of yours/);
+    expect(a.queryByTestId("fd-side-more")).toBeNull();
+    expect(err.mock.calls.some((c) => /same key|unique "key"/.test(String(c[0])))).toBe(false);
+    err.mockRestore();
+  });
+  it("N more counts distinct undrawn items only: 12 distinct (2 not drawn) plus a repeat of one of them is 2 more, not 3", async () => {
+    // 2 planted + 10 extra = 12 distinct; 10 are drawn; the repeat is of an undrawn one
+    await boot("/library/for-document", () => lockA(2), 10, (l) => [...l, l[11]]);
+    await ready();
+    await screen.findAllByTestId("fd-gap");
+    pickGap("ZETA Cooling");
+    expect(screen.getByTestId("fd-side-a").textContent).toMatch(/12 references of yours/);
+    expect(within(screen.getByTestId("fd-side-a")).getByTestId("fd-side-more").textContent).toMatch(/^2 more references/);
   });
 });
