@@ -8,7 +8,8 @@
 // reads the account again and writes the person's choice on top of it - the person's last click wins, and it is said).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, isSubjectChanged } from "./api";
-import { pageSubject, subjectOpts } from "./page-subject";
+import { pageSubject } from "./page-subject";
+import { stateEpoch } from "./state";
 import { readSettings } from "./settings-read";
 import { DEFAULT_SPAN, decodeSpan, encodeSpan, type Remembered } from "./timeline";
 
@@ -71,8 +72,10 @@ export function useRememberedSpan(enabled = true): SpanStore {
     return () => { live = false; };
   }, [tries, enabled]);
 
-  const put = async (value: string, v: number): Promise<number> => {
-    const { data } = await api<{ version?: number }>("PUT", url, { value, version: v }, subjectOpts());
+  // every write carries the subject captured when the choice was made (not the live page's): if the person changed meanwhile the server
+  // refuses it (412 subject_changed) instead of accepting it for the new person
+  const put = async (value: string, v: number, who: string | null): Promise<number> => {
+    const { data } = await api<{ version?: number }>("PUT", url, { value, version: v }, { expectSubject: who });
     return typeof data.version === "number" ? data.version : v + 1;
   };
   const set = useCallback((next: Remembered) => {
@@ -81,25 +84,29 @@ export function useRememberedSpan(enabled = true): SpanStore {
     setSaveNote(null);
     if (phase === "unsupported") return; // nothing to write to: the choice holds on this page only
     const value = encodeSpan(next);
-    const mine = pageSubject(); // the person this choice is for: re-checked before EACH write (a person who changed gets nothing written)
+    const mine = pageSubject(); // the person this choice is for
+    const myEpoch = stateEpoch();
+    // re-checked before EACH awaited write: the page, the account-state epoch AND the person (a person who changed gets nothing written)
+    const still = () => alive.current && stateEpoch() === myEpoch && pageSubject() === mine;
+    const notKept = () => { if (alive.current) setSaveNote("Your span was not kept: the signed-in person changed, so nothing was written."); };
     const run = async () => {
-      if (!alive.current || pageSubject() !== mine) return;
+      if (!still()) return;
       try {
-        version.current = await put(value, version.current);
+        version.current = await put(value, version.current, mine);
       } catch (e) {
         if (!alive.current) return;
-        if (isSubjectChanged(e)) { setSaveNote("Your span was not kept: the signed-in person changed, so nothing was written."); return; }
+        if (isSubjectChanged(e)) { notKept(); return; }
         if (e instanceof ApiError && e.status === 409) {
           try {
-            const data = await readSettings(pageSubject());
-            if (!alive.current || pageSubject() !== mine) return;
+            const data = await readSettings(mine);
+            if (!still()) return;
             const row = (Array.isArray(data.settings) ? (data.settings as { key?: unknown; version?: unknown }[]) : []).find((s) => s && s.key === SPAN_KEY);
             version.current = typeof row?.version === "number" ? row.version : 0;
-            if (!alive.current || pageSubject() !== mine) return;
-            version.current = await put(value, version.current);
+            if (!still()) return;
+            version.current = await put(value, version.current, mine);
             if (alive.current) setSaveNote("Your span had been changed in another browser. What you chose here replaced it.");
             return;
-          } catch { /* falls through to the plain failure */ }
+          } catch (e2) { if (isSubjectChanged(e2)) { notKept(); return; } /* falls through to the plain failure */ }
         }
         if (alive.current) setSaveNote("Your span was not kept on the server. It still applies on this page. Choose it again to retry.");
       }

@@ -50,6 +50,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     if (v === "other") return j(SUBJECT_CHANGED_STATUS, SUBJECT_CHANGED);
   }
   if (path === "/workbench/settings" && method === "GET") {
+    const hook = afterSettingsGet; afterSettingsGet = null; if (hook) hook(); // the person changes while this answer is on its way back
     return j(200, { admin: true, settings: KEYS.map((k) => { const s = store.get(sub + "|" + k); return { key: k, value: s?.value ?? null, version: s?.version ?? 0, is_default: !s }; }) });
   }
   if (path === "/workbench/settings/admin/limits" && method === "GET") return j(200, { groups: [] });
@@ -59,6 +60,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     return j(200, { group: "g", label: "G", help: "", current: "x", presets: [], values: [] });
   }
   const m = path.match(/^\/workbench\/settings\/([^/]+)$/);
+  if (m && method === "PUT" && conflicts > 0 && decodeURIComponent(m[1]) === "library.timeline_span") { conflicts--; return j(409, { error: "the setting changed since it was read" }); }
   if (m && (method === "PUT" || method === "DELETE")) {
     const id = sub + "|" + decodeURIComponent(m[1]);
     const cur = store.get(id)?.version ?? 0;
@@ -68,6 +70,8 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   return j(404, {});
 }
 let LIMIT_WRITES: string[] = [];
+let conflicts = 0; // the next PUTs of the timeline span answer 409 (another browser wrote first)
+let afterSettingsGet: (() => void) | null = null; // runs once, after a settings GET was answered (the person changes during the 409 re-read)
 const settle = (ms = 150) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const settings = () => reqs.filter((r) => r.url.startsWith("/workbench/settings"));
 const gets = () => settings().filter((r) => r.method === "GET");
@@ -75,7 +79,7 @@ const bobsRows = () => [...store.keys()].filter((k) => k.startsWith("u-bob|"));
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetKept(); forgetSettingsRead();
-  who = "alice"; reqs = []; store = new Map(); LIMIT_WRITES = [];
+  who = "alice"; reqs = []; store = new Map(); LIMIT_WRITES = []; conflicts = 0; afterSettingsGet = null;
   store.set("u-alice|ui.start_screen", { value: "library", version: 1 });
   store.set("u-bob|ui.start_screen", { value: "documents", version: 1 });
   store.set("u-bob|library.recent", { value: [{ id: "bobs-private-doc" }], version: 1 });
@@ -188,6 +192,46 @@ describe("timeline span (lib/timeline-span.ts)", () => {
   });
 });
 
+describe("timeline span: a write never goes out for a person other than the one who chose (the 409 re-read path)", () => {
+  const choose = (h: { result: { current: { set: (r: any) => void } } }) => act(() => h.result.current.set({ span: { kind: "week" }, hidden: false } as any));
+  const putsNow = () => reqs.filter((r) => r.method === "PUT");
+  it("T5 (red first): the person changes DURING the 409 re-read: no retry is sent, nothing lands for the new person", async () => {
+    const h = renderHook(() => useRememberedSpan(true));
+    await waitFor(() => expect(h.result.current.phase).toBe("ready"));
+    reqs = []; conflicts = 1;
+    afterSettingsGet = () => { who = "bob"; setPageSubject(SUBS.bob); };
+    choose(h);
+    await settle(400);
+    expect(putsNow().map((r) => r.status)).toEqual([409]); // the first write only: the retry was not sent
+    expect(bobsRows().some((k) => k.endsWith("library.timeline_span"))).toBe(false);
+    expect(store.has("u-alice|library.timeline_span")).toBe(false);
+  });
+  it("T6 (red first): the account-state epoch changes DURING the 409 re-read (another sign-in reset the page): no retry is sent", async () => {
+    const h = renderHook(() => useRememberedSpan(true));
+    await waitFor(() => expect(h.result.current.phase).toBe("ready"));
+    reqs = []; conflicts = 1;
+    afterSettingsGet = () => { resetState(); };
+    choose(h);
+    await settle(400);
+    expect(putsNow().map((r) => r.status)).toEqual([409]);
+    expect(store.has("u-alice|library.timeline_span")).toBe(false);
+  });
+  it("T7 (red first): every span write carries the subject captured at the click, not the live page's: a write that does go out after the person changed is refused 412", async () => {
+    const h = renderHook(() => useRememberedSpan(true));
+    await waitFor(() => expect(h.result.current.phase).toBe("ready"));
+    reqs = []; conflicts = 1;
+    // the session changes (not the page's subject yet): the retry would go out under bob's session, and must say it is for alice
+    afterSettingsGet = () => { who = "bob"; };
+    choose(h);
+    await settle(400);
+    const ps = putsNow();
+    for (const p of ps) expect(p.headers[EXPECT_SUBJECT_HEADER]).toBe(A);
+    expect(ps.filter((p) => p.status === 200)).toEqual([ps[0]].filter(() => false));
+    expect(bobsRows().some((k) => k.endsWith("library.timeline_span"))).toBe(false);
+    expect(h.result.current.saveNote).toMatch(/signed-in person changed/);
+  });
+});
+
 describe("documents sort, podcasts tab", () => {
   it("D1 (red first): readSort and writeSort carry the subject; under bob's session both are refused 412", async () => {
     await readSort(); await writeSort("title", 0);
@@ -220,7 +264,7 @@ describe("insights, for-document, start data", () => {
     who = "bob"; reqs = [];
     await expect(readStartDefaults()).rejects.toMatchObject({ status: 412 });
   });
-  it("R2: for-document steps fall back to the default and the suggestions switch to 'on' when the read is refused: nothing of bob's is used", async () => {
+  it("R2: with the session now bob's, for-document steps fall back to the default (2) and the suggestions read is refused 412 (the Insights screen test shows it is 'other'): nothing of bob's is used", async () => {
     store.set("u-bob|library.show_suggestions", { value: false, version: 1 });
     store.set("u-bob|library.how_far_out", { value: 1, version: 1 });
     who = "bob"; forgetSettingsRead();

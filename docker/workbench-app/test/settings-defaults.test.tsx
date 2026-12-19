@@ -42,6 +42,7 @@ type Srv = {
   hold: { path: RegExp; release: () => void; gate: Promise<void> } | null; puts: { path: string; body: any }[];
 };
 let srv: Srv;
+let limits412 = 0; // the next N requests to the admin limits routes answer 412 subject_changed (rwr-callers-subject)
 const newSrv = (): Srv => ({ who: "u-alice", admin: false, ceiling: 24, stored: new Map(), groups: GROUPS(), log: [], hold: null, puts: [] });
 
 function connect(s: Srv) {
@@ -50,6 +51,7 @@ function connect(s: Srv) {
     const [path] = url.split("?");
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const me = s.who;
+    if (limits412 > 0 && path.startsWith("/workbench/settings/admin/limits")) { limits412--; return j({ error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" }, 412); }
     const adminOnly = () => (s.admin ? null : j({ error: "only an admin may read or change the shared settings" }, 403));
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: me, actor_sub: me, name: me });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me, name: me });
@@ -117,7 +119,7 @@ const openSettings = async (admin = false) => {
 const pick = async (name: RegExp | string) => { fireEvent.click(await screen.findByRole("button", { name })); };
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); srv = newSrv();
+  cleanup(); clearRequestLog(); resetState(); srv = newSrv(); limits412 = 0;
   document.documentElement.removeAttribute("data-theme");
   window.localStorage.clear(); window.sessionStorage.clear();
   window.history.pushState({}, "", "/");
@@ -193,6 +195,28 @@ describe("the admin research limits are presets, never numbers", () => {
     await waitFor(() => expect(requestLog().some((r) => /admin/.test(r.url))).toBe(false));
   });
 
+  it("rwr-callers-subject: a limits read answered 412 subject_changed is 'other': a sentence that names nobody (not 'Could not load the research limits'), and Try again reads it", async () => {
+    limits412 = 1;
+    await openSettings(true);
+    await pick("Research and curator limits");
+    const moved = await screen.findByTestId("limits-moved");
+    expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
+    expect(screen.queryByTestId("limits-failed")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Could not load the research limits|server is not answering/);
+    fireEvent.click(within(moved).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("limits-now-run_size");
+  });
+  it("rwr-callers-subject: a limits LOG read answered 412 subject_changed is 'other': the same sentence, not 'Could not read the log'", async () => {
+    await openSettings(true);
+    await pick("Research and curator limits");
+    await screen.findByTestId("limits");
+    limits412 = 1;
+    fireEvent.click(screen.getByTestId("log-show"));
+    const moved = await screen.findByTestId("log-moved");
+    expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
+    expect(screen.queryByTestId("log-failed")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Could not read the log/);
+  });
   it("an admin sees each group as radio presets and no number or text input; a preset sends only its name and shows what is in force", async () => {
     await openSettings(true);
     await pick("Research and curator limits");

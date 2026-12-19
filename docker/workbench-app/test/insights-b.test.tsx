@@ -22,6 +22,7 @@ const docs = createFake();
 const lib = createLibraryFake({ docs });
 const saved = createSavedFake();
 let who: Person;
+let force412 = false; // rwr-callers-subject: every settings request answers 412 subject_changed (the session is someone else's)
 let failPath: { frag: string; method?: string; count: number } | null = null; // the next N requests matching answer 500
 let ideas: Record<Person, { id: string; title: string }[]>;
 let afterFirst: { frag: string; method: string; fn: () => void } | null = null; // runs once, after the first matching request has been ANSWERED (the person changes mid-chain)
@@ -33,6 +34,7 @@ function wire() {
     const j = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     const p = url.split("?")[0];
     if (failPath && failPath.count > 0 && p.includes(failPath.frag) && (!failPath.method || failPath.method === method)) { failPath.count--; return j(500, { error: "database says: relation attention_events does not exist" }); }
+    if (force412 && p.startsWith("/workbench/settings")) return j(412, { error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" });
     const me = PEOPLE[who];
     if (p === "/workbench/workspace/whoami") return j(200, { subject_sub: me.sub, actor_sub: me.sub, name: me.name });
     if (p === "/workbench/auth/me") return j(200, { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: me.sub, name: me.name });
@@ -63,7 +65,7 @@ function plantAlice() {
 }
 function start(o: { person?: Person } = {}) {
   cleanup(); clearRequestLog(); resetState(); ins.reset(); docs.reset(); lib.reset(); saved.reset();
-  who = o.person ?? "alice"; failPath = null; afterFirst = null;
+  who = o.person ?? "alice"; force412 = false; failPath = null; afterFirst = null;
   ideas = { alice: [{ id: IDEA_A, title: "ALPHA-IDEA cooling" }], bob: [{ id: IDEA_B, title: "BRAVO-IDEA gateways" }] };
   wire();
 }
@@ -258,6 +260,23 @@ describe("Settings > Library: suggestions off hides Next to your interests and E
     fireEvent.click(within(card).getByRole("button", { name: /Retry/ }));
     await screen.findByTestId("ins-warming");
     expect(screen.queryByTestId("ins-suggestions-failed")).toBeNull();
+  });
+});
+
+describe("rwr-callers-subject: the suggestions switch read answered 412 subject_changed is 'other'", () => {
+  beforeEach(() => { start(); plantAlice(); });
+  it("nothing is suggested and no failure card is drawn (no 'server is not answering', no naming of anyone); the rest of the screen is there; no suggestion is read", async () => {
+    force412 = true;
+    mount(SUB("alice"));
+    await screen.findByTestId("ins-shifted");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByTestId("ins-suggestions-failed")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/could not be read, so suggestions are hidden|server is not answering|signed-in person|bob/i);
+    expect(screen.queryByTestId("ins-warming")).toBeNull();
+    expect(screen.queryByTestId("ins-next")).toBeNull();
+    expect(asked("/warming")).toEqual([]);
+    expect(asked("/adjacent")).toEqual([]);
+    expect(screen.getByTestId("ins-drift")).toBeTruthy();
   });
 });
 
