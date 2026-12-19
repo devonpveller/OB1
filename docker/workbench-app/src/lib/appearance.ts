@@ -133,6 +133,7 @@ const KEY_OF: Record<LookKey, string> = { theme: APPEARANCE_KEYS.theme, accent: 
 const WIRE_OF: Record<LookKey, (l: Look) => string> = { theme: (l) => l.theme, accent: (l) => l.accent, density: (l) => l.density, textSize: (l) => l.textSize };
 
 let epoch = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null; // the one pending retry, cancelled the moment the store leaves "failed" or the person changes
 let retryN = 0; // automatic re-reads after a bound load that could not confirm who is signed in
 const RETRY_MS = [2000, 5000, 15000];
 let subject: string | null = null;
@@ -155,6 +156,7 @@ export function useAppearance(): Snapshot { return useSyncExternalStore(subscrib
 export function resetAppearance() {
   epoch++;
   retryN = 0;
+  cancelRetry();
   forgetSettingsRead();
   subject = null;
   versions = {}; touched = {}; chains = {};
@@ -205,16 +207,19 @@ export const APPEARANCE_NOT_LOADED = "Your look has not loaded yet, so it cannot
 
 // A bound load that cannot read whoami says why (fixed sentence) and tries again a little later, for this person only: the retry is the same
 // bound load, so it asks whoami before and after its read, and it does nothing if the person changed (epoch) or the page already loaded.
+function cancelRetry() { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } }
 function failUnconfirmed(my: number) {
   if (epoch !== my) return;
   snap.status = "failed"; snap.error = APPEARANCE_NOT_CONFIRMED; emit();
   if (retryN >= RETRY_MS.length) return;
   const delay = RETRY_MS[retryN++];
-  setTimeout(() => { if (epoch === my && snap.status === "failed" && subject !== null) void loadAppearance(true); }, delay);
+  cancelRetry();
+  retryTimer = setTimeout(() => { retryTimer = null; if (epoch === my && snap.status === "failed" && subject !== null) void loadAppearance(true); }, delay);
 }
 
 export async function loadAppearance(bound = false): Promise<void> {
   const my = epoch;
+  cancelRetry(); // the store is leaving "failed": a pending retry would only start a second read over this one
   snap.status = "loading"; emit();
   try {
     if (bound) {

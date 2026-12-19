@@ -121,7 +121,7 @@ describe("whoami unreadable at sync", () => {
     expect(getAppearance().saved).toEqual([]);
   });
   it("a later retry (the page's own timer) loads when whoami answers", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     plant("bob", "ui.saved_themes", [themeRow("Bob day")]);
     who = "bob"; whoamiOut = true;
     syncAppearanceSubject(SUBS.bob);
@@ -134,7 +134,7 @@ describe("whoami unreadable at sync", () => {
     expect(getAppearance().error).toBeNull();
   });
   it("hearing the same person again retries at once (well before the timer)", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     plant("bob", "ui.saved_themes", [themeRow("Bob day")]);
     who = "bob"; whoamiOut = true;
     syncAppearanceSubject(SUBS.bob);
@@ -146,8 +146,37 @@ describe("whoami unreadable at sync", () => {
     expect(getAppearance().status).toBe("ready");
     expect(getAppearance().saved.map((t) => t.name)).toEqual(["Bob day"]);
   });
+  it("failed, then the same person is heard and loads at once: the old timer (2 s) never fires (nothing pending, no new whoami or read)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    plant("bob", "ui.saved_themes", [themeRow("Bob day")]);
+    who = "bob"; whoamiOut = true;
+    syncAppearanceSubject(SUBS.bob);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(getAppearance().status).toBe("failed");
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    whoamiOut = false;
+    syncAppearanceSubject(SUBS.bob);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(getAppearance().status).toBe("ready");
+    expect(clear).toHaveBeenCalled(); // leaving "failed" cancelled the pending retry
+    clear.mockRestore();
+    const reads = settingsReads, calls = whoamiCalls;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(settingsReads).toBe(reads);
+    expect(whoamiCalls).toBe(calls);
+    expect(getAppearance().status).toBe("ready");
+  });
+  it("a person change cancels the pending retry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    who = "bob"; whoamiOut = true;
+    syncAppearanceSubject(SUBS.bob);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const before = vi.getTimerCount();
+    resetAppearance();
+    expect(vi.getTimerCount()).toBe(before - 1);
+  });
   it("an earlier person's retry timer fires into a new epoch that is itself failed: it starts nothing (no extra whoami call)", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     who = "bob"; whoamiOut = true;
     syncAppearanceSubject(SUBS.bob); // epoch 1: failed, its timer is due at 2000
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
@@ -160,7 +189,7 @@ describe("whoami unreadable at sync", () => {
     expect(whoamiCalls).toBe(calls);
   });
   it("a retry timer of the earlier person does nothing after the person changed (no extra read for the new one)", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     plant("bob", "ui.saved_themes", [themeRow("Bob day")]);
     who = "bob"; whoamiOut = true;
     syncAppearanceSubject(SUBS.bob);

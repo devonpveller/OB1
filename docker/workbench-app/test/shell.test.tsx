@@ -113,9 +113,9 @@ describe("the counts match the reads (acceptance 2)", () => {
     // exactly these reads, GET only, all through the one door (rwr-attention-emitters: the shell also reads the person's own attention switch)
     // the counts appear when the three data reads settle; the settings / whoami / me reads are made by other
     // parts of the shell and can land later on a loaded host, so wait for the whole list rather than race it
-    await waitFor(() => expect([...new Set(seen.map((u) => u.split("?")[0]))].sort()).toEqual([
+    await waitFor(() => expect(seen.map((u) => u.split("?")[0]).sort()).toEqual([
       "/workbench/auth/me", "/workbench/contract/attention", "/workbench/contract/cleanup/reopen-candidates", "/workbench/contract/cleanup/sources",
-      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/workspace/whoami"]), { timeout: 150000 });
+      "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/settings", "/workbench/workspace/whoami", "/workbench/workspace/whoami"]), { timeout: 150000 }); // whoami x2 (the shell's, shared with the appearance sync's check before its read, and the check after it) and settings x2 (the sync's read and the attention switch's): rwr-appear-sync-bound
     await waitFor(() => expect(requestLog().every((r) => r.method === "GET" && r.url.startsWith("/workbench/"))).toBe(true));
   });
   it("zero is shown as zero; a read that fails shows no count (never an invented one)", async () => {
