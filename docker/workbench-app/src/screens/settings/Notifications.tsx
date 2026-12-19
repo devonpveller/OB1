@@ -27,7 +27,7 @@ function Row({ row, onRow, onStale, who }: { row: Setting; onRow: (r: Setting) =
     busyRef.current = true;
     setStatus({ kind: "saving" });
     // judged for the person who clicked: whoami before the write, the turn, state epoch and subject again after it
-    const g = await guardedWrite(who(), who, () => saveSetting(row, next));
+    const g = await guardedWrite(who(), who, () => saveSetting(row, next, who().subject));
     busyRef.current = false;
     if (g.kind === "other") { setStatus({ kind: "idle" }); onStale(); return; } // the person changed: nothing of it is shown or merged, and the page reads again
     if (g.kind === "unknown") { setStatus({ kind: "error", message: NOT_CONFIRMED }); return; }

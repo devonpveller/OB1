@@ -46,14 +46,16 @@ function Shell({ load }: { load: Load }) {
   const subject = d.who?.subject ?? null;
   useEffect(() => { setToastSubject(subject); }, [subject]); // a change of person drops every toast (rwr-lib-saved-fid review F1)
   useEffect(() => { setPlayerSubject(subject); }, [subject]); // ... and closes the player: an episode of the last person never plays on for the next (rwr-pod-player)
+  // The person's look (theme, accent, density, text size) is kept with the account too: read when the person is known, and
+  // forgotten at once (then read for the new person) when a different person is on the page.
+  // rwr-settings-subject: this effect runs BEFORE the account state's: the look's read is bound to the person (lib/settings-read.ts), and the
+  // account state and kept queries, which start in the same commit, share it, so the page still sends one settings read.
+  useEffect(() => { syncAppearanceSubject(subject); }, [subject]);
   useEffect(() => {
     syncKeptSubject(subject);
     if (subject === null) resetKept(); // nobody is known (signed out, or not answered yet): no person's kept queries stay in memory
     if (subject !== null) { void loadAccountState(); void loadKept(); } // the kept search queries (rwr-r3-memory) come with the account
   }, [subject]);
-  // The person's look (theme, accent, density, text size) is kept with the account too: read when the person is known, and
-  // forgotten at once (then read for the new person) when a different person is on the page.
-  useEffect(() => { syncAppearanceSubject(subject); }, [subject]);
   // Attention tracking belongs to the person (rwr-attention-emitters, R1/R3): a different person on the page empties the previous
   // person's switch, don't-track list and queued events at once, then their OWN switch and list are read as the server has them.
   useEffect(() => {

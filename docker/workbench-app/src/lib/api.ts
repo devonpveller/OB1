@@ -79,12 +79,24 @@ function guard(url: string): string {
   return r;
 }
 
-export async function api<T = any>(method: string, url: string, body?: unknown): Promise<{ status: number; data: T }> {
+// rwr-settings-subject: a settings request can say WHO the page is for: the opaque subject id whoami answered (subject_sub), percent-encoded,
+// in this header and nothing else (no name, no title). The server refuses the request (412, code subject_changed, a body that names nobody)
+// when the session now carries someone else, before it reads or writes anything. Only the settings callers send it; no header = as before.
+export const EXPECT_SUBJECT_HEADER = "x-ob-expect-subject";
+export const SUBJECT_CHANGED_STATUS = 412;
+export const SUBJECT_CHANGED_CODE = "subject_changed";
+export const isSubjectChanged = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === SUBJECT_CHANGED_STATUS && e.body?.code === SUBJECT_CHANGED_CODE;
+export type ApiOptions = { expectSubject?: string | null };
+
+export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
   const target = guard(url);
   log.push({ method, url: target });
+  const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
+  if (typeof opts.expectSubject === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(opts.expectSubject);
   const r = await fetcher(target, {
     method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
     cache: "no-store", // the answers are one person's data: the browser must not keep them in its HTTP cache
