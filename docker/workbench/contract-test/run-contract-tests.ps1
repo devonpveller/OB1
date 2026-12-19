@@ -125,6 +125,7 @@ function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # [4a3]: killed / survived / MUTANT ERROR
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard (T2-6)
@@ -411,10 +412,21 @@ try {
     if (-not $applied) { Fail "$($m.name): the mutation did not apply (the text it replaces is gone)"; continue }
     $o = Dk run --rm --label $label --network $net @hsEnv -v "${mdir}:/app/src:ro" $testTag deno test --no-check --allow-net --allow-env --allow-read --allow-write --allow-run @hsFiles
     $rcM = $script:rc
-    $cl = ($o -replace '\x1b\[[0-9;]*m', '')
-    $failed = @(($cl -split "`n") | Where-Object { $_ -match '\.\.\. FAILED' } | ForEach-Object { ($_ -replace ' \.\.\. FAILED.*$', '').Trim() })
-    $mutLog += "$($m.name) => exit $rcM; killed by: $($failed -join ' | ')"
-    Check (($rcM -ne 0) -and $failed.Count -gt 0) "mutant killed - $($m.name) ($($failed.Count) test(s) went red)"
+    $vd = Get-MutantVerdict $rcM $o
+    $mutLog += "$($m.name) => exit $rcM; $($vd.Kind); killed by: $($vd.Failed -join ' | ')"
+    if ($vd.Kind -eq 'killed') {
+      Pass "mutant killed - $($m.name) ($($vd.Failed.Count) test(s) went red)"
+    } else {
+      # landing fix round 1 (rw-ref-title-private): an exit with no failing test is the RUN breaking, not the mutant being caught. Say so,
+      # keep the raw output (evidence + a temp file whose path is printed) and fail the run; a survivor fails it too.
+      $label2 = if ($vd.Kind -eq 'error') { 'MUTANT ERROR' } else { 'MUTANT SURVIVED' }
+      Fail "${label2}: $($m.name) (exit $rcM, $($vd.Failed.Count) failing test(s))"
+      $rawPath = Join-Path $env:TEMP "rwp0-hsmut-raw-$rand-$($mutLog.Count).log"
+      [System.IO.File]::WriteAllText($rawPath, $vd.Clean, (New-Object System.Text.UTF8Encoding $false))
+      SaveParts ("hidden-source-mutant-{0}-{1}.log" -f $vd.Kind, $mutLog.Count) $vd.Clean
+      Write-Host "  raw output kept: $rawPath (and in the evidence as hidden-source-mutant-$($vd.Kind)-$($mutLog.Count).part*.log); the last 30 lines:"
+      (($vd.Clean -split "`n") | Select-Object -Last 30) | ForEach-Object { Write-Host "    | $_" }
+    }
     Remove-Item -Recurse -Force $mdir
   }
   Save 'hidden-source-mutants.log' ($mutLog -join "`n")
