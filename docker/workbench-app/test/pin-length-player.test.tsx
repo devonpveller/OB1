@@ -178,4 +178,16 @@ describe("every Play hands the player the row's stored seconds", () => {
     fireEvent.click(screen.getAllByTestId("np-line")[1]);
     expect(getPlayer().storedSeconds).toBe(60); // kills: the line pick drops `seconds`
   });
+  it("a stored length of 0 is a length: the carried null, then an error, then the same episode replayed with {seconds: 0} holds 0 (not null) and a later replay without seconds keeps it", async () => {
+    await mountApp();
+    act(() => playEpisode(ids.short, "t")); // started with no seconds (e.g. the chapter button), not in the cache
+    fireAudio("error");
+    expect(getPlayer()).toMatchObject({ status: "error", storedSeconds: null });
+    act(() => playEpisode(ids.short, "t", { seconds: 0 })); // fresh-load branch; kills: `stored || ...` / `?? -> ||`
+    expect(getPlayer().storedSeconds).toBe(0);
+    expect(storedLength(ids.short)).toBe(0);
+    fireAudio("error");
+    act(() => playEpisode(ids.short, "t", { at: 1 }));
+    expect(getPlayer().storedSeconds).toBe(0);
+  });
 });
