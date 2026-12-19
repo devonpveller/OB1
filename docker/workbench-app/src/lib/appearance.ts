@@ -269,7 +269,8 @@ async function failed(my: number, e: unknown, key: string) {
   if (epoch !== my) return;
   if (e instanceof ApiError && e.status === 409) {
     for (const k of Object.keys(touched)) delete touched[k];
-    await loadAppearance();
+    // bound to this page's person (rwr-appearance-guard-r3): the server person may have changed during the write, and nothing of theirs may be merged
+    await loadAppearance(subject !== null);
     if (epoch === my) { snap.error = STALE; emit(); }
     return;
   }

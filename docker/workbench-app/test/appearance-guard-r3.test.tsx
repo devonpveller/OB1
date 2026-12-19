@@ -33,6 +33,7 @@ let flipAtWhoami: number | null = null; // the person becomes bob when this whoa
 let whoamiOutAt: number | null = null; // this whoami call (1-based) and the later ones answer 401
 let whoamiSeq: Person[] | null = null; // whoami answers these people in order (then `who`), whatever the data reads say
 let onRead: (() => void) | null = null; // runs when the settings list is read (the person changes while the read is out)
+let flipOnThemePut = false; // the theme PUT answers 409 and the server person becomes bob while it is in flight
 let failDelete: string | null = null; // a DELETE of this key answers 500 (hostile body)
 
 const outRow = (k: Row, p: Person): Row => { const s = store.get(p + "|" + k.key); return { ...k, value: s ? s.value : null, is_default: !s, version: s?.version ?? 0, updated_at: null }; };
@@ -59,6 +60,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   const id = who + "|" + key;
   const cur = store.get(id)?.version ?? 0;
   const k = REGISTRY.find((r) => r.key === key)!;
+  if (method === "PUT" && key === "ui.theme" && flipOnThemePut) { who = "bob"; return j(409, { error: "stale" }); }
   if (method === "PUT" && JSON.parse(String(init.body)).version !== cur) return j(409, { error: "stale" }); // the real server refuses a wrong row version
   if (method === "PUT") { store.set(id, { value: JSON.parse(String(init.body)).value, version: cur + 1 }); return j(200, outRow(k, who)); }
   store.delete(id);
@@ -83,7 +85,7 @@ async function mountPage(planted: () => void = () => {}) {
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetAppearance();
-  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0; whoamiSeq = null; onRead = null;
+  store.clear(); sent = []; whoamiCalls = 0; flipAtWhoami = null; whoamiOutAt = null; failDelete = null; stale = 0; whoamiSeq = null; onRead = null; flipOnThemePut = false;
   window.localStorage.clear(); window.sessionStorage.clear();
   setFetcher(fetchFake);
 });
@@ -314,5 +316,45 @@ describe("Apply's pre-read never brings another person's saved themes onto the p
     await waitFor(() => expect(document.body.textContent).toMatch(/no longer in your saved themes/));
     expect(writes()).toEqual([]);
     expect(stale).toBe(0);
+  });
+});
+
+// ---- fix round 3 (tester attempt 2) ----
+describe("fix round 3", () => {
+  const plantBoth = () => { plant("alice", "ui.saved_themes", [THEME_ROW]); plant("bob", "ui.saved_themes", [BOB_ROW]); };
+  it("X2: alice's pick passes the guard, the person becomes bob during the PUT, the PUT answers 409: the 409 re-read merges nothing of bob's", async () => {
+    await mountPage(plantBoth);
+    flipOnThemePut = true;
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await settle(800);
+    expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toContain("BobsSecretTheme");
+  });
+  it("X2b: the 409 for the same person still re-reads (the page shows the latest values)", async () => {
+    await mountPage(() => { plant("alice", "ui.theme", "dark"); plant("alice", "ui.saved_themes", [THEME_ROW]); });
+    store.set("alice|ui.theme", { value: "dark", version: 9 }); // another browser wrote first: the page's row version is stale
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(document.body.textContent).toMatch(/Changed on another browser/));
+    expect(getAppearance().look.theme).toBe("dark");
+  });
+  it("X5: the re-read's whoami is unreadable (401) while the read is served as bob: nothing of bob's is merged", async () => {
+    await mountPage(plantBoth);
+    who = "bob";
+    whoamiOutAt = 2; // call 1 = the guard (bob); the re-read's whoami (2+) is unreadable
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(500);
+    expect(getAppearance().saved.map((t) => t.name)).not.toContain("BobsSecretTheme");
+    expect(document.body.textContent).not.toContain("BobsSecretTheme");
+  });
+  it("X6: refused as bob, but alice is back for the re-read (whoami alice before and after, read served as alice): her own list is loaded again", async () => {
+    await mountPage(plantBoth);
+    who = "bob";
+    whoamiSeq = ["bob", "alice", "alice"];
+    onRead = () => { who = "alice"; };
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(stale).toBe(1));
+    await settle(500);
+    expect(getAppearance().saved.map((t) => t.name)).toEqual(["Work"]);
   });
 });
