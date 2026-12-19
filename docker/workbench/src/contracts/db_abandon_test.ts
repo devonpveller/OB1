@@ -135,6 +135,54 @@ Deno.test("poolDb(signal), fix round 1 probe B: an abandoned tx sends nothing mo
   assertEquals([clients[0].ended, clients[0].released], [1, 1]);
 });
 
+Deno.test("poolDb(signal), review 1 D1 (probe F): the abandon fires between two statements while the callback awaits something that is not the database - nothing more is sent", async () => {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const p = poolDb(pool, ac.signal).tx(async (t) => {
+    await t.query("A");
+    await new Promise((r) => setTimeout(r, 30)); // not a database call
+    return await t.query("B");
+  });
+  const rej = assertRejects(() => p, Error, ABANDONED);
+  await new Promise((r) => setTimeout(r, 10));
+  ac.abort();
+  await rej;
+  await new Promise((r) => setTimeout(r, 60)); // the callback wakes and asks for B on the dropped client
+  assertEquals(clients[0].queries, ["BEGIN", "A"], "a statement was sent on the dropped connection after the abandon");
+  assertEquals([clients[0].ended, clients[0].released], [1, 1]);
+});
+
+Deno.test("poolDb(signal), review 1 D2: a statement answered after the abandon throws ABANDONED in the callback - it never continues with the late rows", async () => {
+  const { pool } = fakePool();
+  const ac = new AbortController();
+  const origConnect = pool.connect;
+  let answerLate!: () => void;
+  pool.connect = () => origConnect().then((c) => {
+    const f = c as unknown as Fake;
+    const q = f.queryObject;
+    f.queryObject = (sql: string) => sql === "A" ? new Promise((r) => { answerLate = () => r({ rows: [{ late: true }] }); }) : q(sql);
+    return c;
+  });
+  const seen: unknown[] = [];
+  const thrown: string[] = [];
+  const p = poolDb(pool, ac.signal).tx(async (t) => {
+    try {
+      seen.push(await t.query("A"));
+    } catch (e) {
+      thrown.push((e as Error).message);
+      throw e;
+    }
+  });
+  const rej = assertRejects(() => p, Error, ABANDONED);
+  await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await rej;
+  answerLate(); // the database answers statement A after the abandon
+  await new Promise((r) => setTimeout(r, 10));
+  assertEquals(seen, [], "the callback received the late rows and went on");
+  assertEquals(thrown, [ABANDONED]);
+});
+
 Deno.test("poolDb(signal), fix round 1 probe C: an end() that never settles does not keep the pool slot - it goes back after the grace", async () => {
   const { pool, clients } = fakePool();
   const ac = new AbortController();

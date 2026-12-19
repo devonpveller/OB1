@@ -66,7 +66,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       // suppressed_by, the trail actor) only by a private action ref - never its subject, never a body `by`
       // (not signed in - the single-user default or a service: authorOf's answer would be null; a body `by` is kept)
       const view = { reg: deps.registry, who, claimOwner: claimOwner(c) };
-      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (success or failure)
       if (!signedIn(who)) return send(c, SuppressResult, await topicsWrite(lc.suppress(deps.db, id, b.reason, b.by ?? null, {}, view)));
       return send(c, SuppressResult, await topicsWrite(deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
@@ -92,7 +92,7 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
       const who = await identityOf(c);
       if (!(await maySourceAct(deps.db, who, id, "sever"))) throw new lc.NotFound("source not found"); // D3
       // round 3b: the trail actor of a signed-in caller's severance is a private action ref
-      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (success or failure)
       if (!signedIn(who)) return send(c, SeverResult, await topicsWrite(lc.sever(deps.db, deps.registry, id, { ...b, by: b.by ?? undefined }, { who, claimOwner: claimOwner(c) })));
       return send(c, SeverResult, await topicsWrite(deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
@@ -127,9 +127,9 @@ export function registerLifecycle(app: ContractApp, deps: ContractDeps) {
         // service's or an admin's to declare - from anyone else it would be an erasure with no private record that
         // only an admin may lift and that readmits itself (D5 item 7)
         if (who.kind !== "service" && !who.admin) throw new lc.Forbidden("only a service or an admin may record an eraser other than a user");
-        return send(c, EraseResult, hideTomb(who, await topicsWrite(lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) })))); // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+        return send(c, EraseResult, hideTomb(who, await topicsWrite(lc.erase(deps.db, deps.registry, id, b, { who, claimOwner: claimOwner(c) })))); // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (success or failure)
       }
-      // rw-discover-topics-speed: the shared topics list is cleared once this write has returned (committed)
+      // rw-discover-topics-speed: the shared topics list is cleared once this write has settled (success or failure)
       return send(c, EraseResult, hideTomb(who, await topicsWrite(deps.db.tx(async (t) => {
         const aid = crypto.randomUUID();
         const r = await lc.erase(t, deps.registry, id, { ...b, eraser: { kind: "user", user: ACTION_REF(aid) } }, { who, claimOwner: claimOwner(c) });

@@ -598,5 +598,28 @@
         "replace": "  topicsChanged();\n  return await write;"
       }
     ]
+  },
+  {
+    "name": "OWN-6 (review 1 D1) guardedDb sends a statement even after the abandon (before-send check removed)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);
+      const rows = (await c.queryObject<T>(sql, args)).rows;",
+        "replace": "const rows = (await c.queryObject<T>(sql, args)).rows;"
+      }
+    ]
+  },
+  {
+    "name": "OWN-7 (review 1 D2) a late answer continues the callback (after-answer check removed)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;
+      if (signal.aborted) throw new Error(ABANDONED);
+      return rows;",
+        "replace": "return (await c.queryObject<T>(sql, args)).rows;"
+      }
+    ]
   }
 ]
