@@ -135,7 +135,7 @@ export function scrollIntoBox(box: HTMLElement, el: HTMLElement): number {
 }
 
 // ---- the narrow timeline strip of Now playing: the rows of the tab the person chose, one line each (canvas "Timeline" column)
-export type StripRow = { key: string; title: string; line: string; episodeId: string | null; pins: number };
+export type StripRow = { key: string; title: string; line: string; episodeId: string | null; pins: number; seconds: number | null };
 /** What the strip says under its banner, by tab (the canvas words, with "tab above" made true: the tabs are on the list view). */
 export const STRIP_NOTE: Record<Tab, string> = {
   all: "Every episode. Change the tab on the list to narrow it.",
@@ -147,10 +147,10 @@ export const STRIP_NOTE: Record<Tab, string> = {
 };
 export const TAB_WORD: Record<Tab, string> = { all: "All", radios: "Radios", episodes: "Episodes", progress: "In progress", failed: "Failed", pinned: "Pinned" };
 export function stripRows(tab: Tab, episodes: Episode[], requests: RenderRequest[], pinsBy: Map<string, number>): StripRow[] {
-  const ep = (e: Episode): StripRow => ({ key: "e" + e.id, title: e.title, line: [ownerLabel(e), lengthText(e.seconds)].filter(Boolean).join(" · "), episodeId: e.id, pins: pinsBy.get(e.id) ?? 0 });
+  const ep = (e: Episode): StripRow => ({ key: "e" + e.id, title: e.title, line: [ownerLabel(e), lengthText(e.seconds)].filter(Boolean).join(" · "), episodeId: e.id, pins: pinsBy.get(e.id) ?? 0, seconds: e.seconds });
   if (tab === "radios") return [];
-  if (tab === "progress") return beingMade(requests).map((r) => ({ key: "m" + r.id, title: r.title, line: "In progress", episodeId: null, pins: 0 }));
-  if (tab === "failed") return failed(requests).map((r) => ({ key: "f" + r.id, title: r.title, line: "Failed", episodeId: null, pins: 0 }));
+  if (tab === "progress") return beingMade(requests).map((r) => ({ key: "m" + r.id, title: r.title, line: "In progress", episodeId: null, pins: 0, seconds: null }));
+  if (tab === "failed") return failed(requests).map((r) => ({ key: "f" + r.id, title: r.title, line: "Failed", episodeId: null, pins: 0, seconds: null }));
   if (tab === "pinned") return episodes.filter((e) => (pinsBy.get(e.id) ?? 0) > 0).map(ep);
   return episodes.map(ep);
 }

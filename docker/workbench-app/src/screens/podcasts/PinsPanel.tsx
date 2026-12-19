@@ -89,7 +89,7 @@ export function EpisodePins({ read, reload, script, title }: { read: PinsRead | 
             return (
               <li key={x.id} className={"np-pin-row" + (isOn ? " on" : "")} data-testid="np-pin-row" data-id={x.id}>
                 <button type="button" className="btn xs pri np-pin-play" aria-pressed={isOn} data-testid="np-pin-play"
-                  onClick={() => (isOn ? togglePlay() : playEpisode(x.episodeId, title, { at: x.position }))}>{isOn ? "Pause" : `Play ${lengthText(x.position) || "0:00"}`}</button>
+                  onClick={() => (isOn ? togglePlay() : playEpisode(x.episodeId, title, { at: x.position, seconds: x.episodeSeconds }))}>{isOn ? "Pause" : `Play ${lengthText(x.position) || "0:00"}`}</button>
                 <span className="np-pin-text">
                   {said && <span className="np-pin-said" data-testid="np-pin-said">{said}</span>}
                   <span className="meta np-pin-note" data-testid="np-pin-note">{x.note ? `Note: ${x.note}` : "no note"}</span>

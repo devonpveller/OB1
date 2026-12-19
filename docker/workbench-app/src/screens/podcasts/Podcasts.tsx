@@ -221,7 +221,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
               <ul className="plain pc-list" data-testid="timeline">
                 {items.map((it, i) => {
                   if (it.kind === "sep") return <li key={"s" + i + it.day} className="pc-dsep" data-testid="day-sep">{it.label}</li>;
-                  if (it.kind === "episode") return <EpisodeRow key={"e" + it.e.id} e={it.e} pins={pinsBy.get(it.e.id) ?? 0} on={it.e.id === playing} playing={player.status === "playing"} onPlay={() => playEpisode(it.e.id, it.e.title)} />;
+                  if (it.kind === "episode") return <EpisodeRow key={"e" + it.e.id} e={it.e} pins={pinsBy.get(it.e.id) ?? 0} on={it.e.id === playing} playing={player.status === "playing"} onPlay={() => playEpisode(it.e.id, it.e.title, { seconds: it.e.seconds })} />;
                   if (it.kind === "making") return <MakingRow key={"m" + it.r.id} r={it.r} />;
                   if (it.kind === "failed") {
                     return (
@@ -234,7 +234,7 @@ function PodcastsScreen({ search, subject }: { search: string; subject: string }
                       </li>
                     );
                   }
-                  return <PinRow key={"p" + it.p.id} p={it.p} on={onPin === it.p.id} onPlay={() => { if (onPin === it.p.id) togglePlay(); else { playEpisode(it.p.episodeId, it.p.episodeTitle || null, { at: it.p.position }); navigate(NOW_HREF); } }} />;
+                  return <PinRow key={"p" + it.p.id} p={it.p} on={onPin === it.p.id} onPlay={() => { if (onPin === it.p.id) togglePlay(); else { playEpisode(it.p.episodeId, it.p.episodeTitle || null, { at: it.p.position, seconds: it.p.episodeSeconds }); navigate(NOW_HREF); } }} />;
                 })}
               </ul>
             </div>

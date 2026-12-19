@@ -17,9 +17,12 @@ export { resetPinsForTests } from "./pins-store";
 /** The page is still showing the person this began for (no answer yet from the shell counts as the same: a test, or a page before sign-in resolves). */
 export const stillThisPerson = (subject: string): boolean => { const s = getPlayerSubject(); return s === null || s === subject; };
 
-/** The length the SERVER checks a pin against: the episode's stored seconds, as the list of episodes read them (not the decoded audio length, which can be longer).
- *  An episode of unknown length takes a day, like the route; an episode this page has not read has no known length (null). */
+/** The length the SERVER checks a pin against: the episode's stored seconds (not the decoded audio length, which can be longer). The player carries them
+ *  from the row that played the episode, and they win while the player is on THAT episode; otherwise the episodes list the page holds is asked.
+ *  An episode of unknown length takes a day, like the route; an episode neither the player nor the list knows has no known length (null). */
 export function storedLength(episodeId: string): number | null {
+  const pl = getPlayer();
+  if (pl.id === episodeId && pl.storedSeconds !== null) return pl.storedSeconds;
   const e = peekCached<Episode[]>("podcasts", "episodes")?.find((x) => x.id === episodeId);
   return !e ? null : e.seconds === null ? 86_400 : e.seconds;
 }
