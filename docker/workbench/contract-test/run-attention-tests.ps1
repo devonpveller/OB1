@@ -79,6 +79,8 @@ function Lab-Docker([int]$TimeoutSec, [string[]]$a) {
   return (Invoke-LabDockerProc $TimeoutSec $a)
 }
 function Dk { Lab-Docker 300 ([string[]]@($args | ForEach-Object { $_ })) }
+# rw-lab-scan-drift: the dredd image build runs under the shared bound and holds one slot of the harness 'build' lease class (lab-throughput.ps1)
+. (Join-Path $PSScriptRoot 'lab-throughput.ps1')
 function Run-Detached([string]$name, [string[]]$extra) {
   $o = Dk run -d --name $name --label $label --network $net @extra
   if ($script:rc -ne 0) { Fail "$name did not start: $o"; return $false }
@@ -209,7 +211,7 @@ try {
   Write-Host '[5d] Dredd over the six attention operations'
   $dreddTag = "rw-dredd:wt-$short"
   $null = Dk image inspect $dreddTag
-  if ($script:rc -ne 0) { $o = Lab-Docker 900 @('build', '--label', $label, '-t', $dreddTag, '-f', (Join-Path $Ct 'dredd.Dockerfile'), $Ct); Check ($script:rc -eq 0) "built $dreddTag" }
+  if ($script:rc -ne 0) { $o = Invoke-LabBuildLease $Id $ob1 { Lab-Docker (Get-LabBuildTimeoutSec) @('build', '--label', $label, '-t', $dreddTag, '-f', (Join-Path $Ct 'dredd.Dockerfile'), $Ct) }; Check ($script:rc -eq 0) "built $dreddTag" }
   $gen = Join-Path $wb 'src\contracts\generated'
   $names = Lab-Docker 300 @('run', '--rm', '--label', $label, '--network', $net, '-v', "${gen}:/spec:ro", $dreddTag, '/spec/openapi.json', "http://$P-wb:8000", '--names')
   $attNames = @(($names -replace '\x1b\[[0-9;]*m', '' -split "`n") | Where-Object { $_ -match '^info: (/workbench/contract/attention.*)$' } | ForEach-Object { $Matches[1].Trim() })

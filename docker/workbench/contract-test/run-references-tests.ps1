@@ -390,19 +390,8 @@ try {
     foreach ($p in $docJson.paths.PSObject.Properties) { $ops += @($p.Value.PSObject.Properties).Count }
     # Expected passing transactions, counted from the document exactly as run-contract-tests.ps1 counts them (V5 landing attempt 2:
     # this runner compared against the operation count, but dredd-hooks.js skips operations and one operation can carry two
-    # transactions). The skip list below must stay identical to that runner's: lab-throughput.test.ps1 checks the two blocks.
-    $skipOps = @(
-      @{ re = '/sessions/\{id\}/(steer|cancel)$' },
-      @{ re = '/cleanup/(sources/\{id\}/(sever|erase)|process-all|tombstones/\{id\}/lift|actions/\{id\})$' },
-      @{ re = '/cleanup/dismissals/\{id\}$' },  # rwr-cleanup: DELETE /cleanup/dismissals/{id} (DISMISSAL_BY_ID in dredd-hooks.js)
-      @{ re = '/private/(claims|jobs)/\{id\}$' },  # rw-owner-private-view: the owner-only by-id reads (PRIVATE_BY_ID)
-      @{ re = '/research/runs/\{id\}/document$' },  # rwr-research-runs: POST .../document writes a vault file the lab does not mount (RUN_DOCUMENT in dredd-hooks.js)
-      @{ re = '/documents/pending-refs/\{id\}(/place)?$' },  # rwr-doc-toplace-api: DELETE and POST .../place by id (PENDING_BY_ID in dredd-hooks.js)
-      @{ re = '/cast/voices/\{id\}/sample$' },  # rwr-voices: the voice sample needs openbrain-podcast (isSampleSkipped in dredd-hooks.js)
-      @{ re = '^/workbench/research(/preview)?$' },  # rwr-research-start-api (isResearchStart in dredd-hooks.js)
-      @{ re = '/flags/\{id\}$' },  # rwr-flags-api: GET and PATCH /flags/{id} (FLAG_BY_ID)
-      @{ re = '/gaps/research$' }, @{ re = '/gaps/\{id\}$' }, @{ re = '/gaps$'; methods = @('post') }  # rwr-doc-gaps-api: only the list GET is run (isGapSkipped in dredd-hooks.js)
-    )
+    # transactions). The skip list is the one file both runners dot-source (dredd-skip-ops.ps1): lab-throughput.test.ps1 checks that neither carries its own.
+    . (Join-Path $PSScriptRoot 'dredd-skip-ops.ps1')  # rw-lab-scan-drift: $skipOps, the contract runner's own list (one file)
     $expected = 0; $hookSkipped = 0
     foreach ($p in $docJson.paths.PSObject.Properties) {
       foreach ($op in $p.Value.PSObject.Properties) {

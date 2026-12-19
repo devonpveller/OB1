@@ -463,13 +463,19 @@ try {
   $noMount = @($itRunners | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'Get-PodcastArchiveMountArgs' } | ForEach-Object { $_.Name })
   Ok ($itRunners.Count -ge 3 -and $noMount.Count -eq 0) "every runner of integration_test.ts mounts the fixture podcast archive ($($itRunners.Count) runners; without: $($noMount -join ', '))"
 
-  # V5 landing attempt 2: the references runner counts Dredd's expected transactions with the contract runner's hook-skip list;
-  # the two lists must not drift (the references runner went red on a stale operation-count comparison).
-  $skipRx = [regex]'(?s)\$skipOps = @\((.*?)\n[ ]*\)\n'
-  $skipC = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-contract-tests.ps1')) -replace "`r`n", "`n"))
-  $skipR = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -replace "`r`n", "`n"))
-  $normSkip = { param($m) (($m.Groups[1].Value -split "`n" | ForEach-Object { $_.Trim() }) -join "`n") }
-  Ok ($skipC.Success -and $skipR.Success -and ((& $normSkip $skipC) -ceq (& $normSkip $skipR))) "the references runner's Dredd skip list is the contract runner's"
+  # V5 landing attempt 2 / rw-lab-scan-drift: the references runner counts Dredd's expected transactions with the contract runner's
+  # hook-skip list. The two lists drifted (the references runner lost 11 entries), so both runners now dot-source ONE file and
+  # neither may carry a list of its own.
+  $skipFile = Join-Path $here 'dredd-skip-ops.ps1'
+  $skipSrc = if (Test-Path -LiteralPath $skipFile) { (Get-Content -Raw -LiteralPath $skipFile) } else { '' }
+  $skipLoad = 'dredd-skip-ops\.ps1'
+  $skipOwn = '(?m)^\s*\$skipOps\s*=\s*@\('
+  $skipC = (Get-Content -Raw (Join-Path $here 'run-contract-tests.ps1'))
+  $skipR = (Get-Content -Raw (Join-Path $here 'run-references-tests.ps1'))
+  Ok ($skipSrc -match $skipOwn) 'dredd-skip-ops.ps1 defines $skipOps'
+  Ok (([regex]::Matches($skipSrc, "@\{ re = ")).Count -ge 16) "the shared skip list carries the contract runner's entries ($(([regex]::Matches($skipSrc, '@\{ re = ')).Count))"
+  Ok ($skipC -match $skipLoad -and $skipC -notmatch $skipOwn) 'the contract runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own'
+  Ok ($skipR -match $skipLoad -and $skipR -notmatch $skipOwn) "the references runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own (it is the contract runner's)"
 
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
@@ -527,6 +533,11 @@ try {
     Ok ($lowAt.Count -eq 0) "$($rf.Name) passes no literal build bound below Get-LabBuildTimeoutSec ($sharedBound s)$(if ($lowAt.Count) { ': ' + $lowAt[0] })"
   }
   Ok ($scanned -ge 20) "the guard scanned every run-*.ps1 ($scanned files)"
+  # rw-lab-scan-drift: the runners that build the dredd image or a workbench image directly hold a build slot while they do
+  foreach ($rn in @('run-attention-tests.ps1', 'run-insights-tests.ps1', 'run-insights-b-tests.ps1', 'run-cleanup-sources-speed-tests.ps1')) {
+    $rt = [System.IO.File]::ReadAllText((Join-Path $here $rn))
+    Ok ($rt -match 'Invoke-LabBuildLease' -and $rt -match 'Get-LabBuildTimeoutSec' -and $rt -match 'lab-throughput\.ps1') "$rn builds under the build lease and Get-LabBuildTimeoutSec"
+  }
 
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
   Write-Host '[T10] Get-LabTar'
