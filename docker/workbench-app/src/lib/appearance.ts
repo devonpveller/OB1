@@ -264,8 +264,8 @@ export async function loadAppearance(bound = false): Promise<void> {
     subs.forEach((f) => f());
   } catch (e) {
     if (stale()) return;
-    // "other" (rwr-settings-subject): the session is someone else's; none of it is merged and nothing is said (it is not a failure)
-    if (isSubjectChanged(e)) { snap.status = "idle"; emit(); return; }
+    // "other" (rwr-settings-subject): the session is someone else's; none of it is merged. Said and retried like whoami's "other" (rwr-appear-other-heals): never a silent idle
+    if (isSubjectChanged(e)) return failUnconfirmed(my, seq, "other");
     snap.status = "failed"; snap.error = message(e); emit();
   }
 }

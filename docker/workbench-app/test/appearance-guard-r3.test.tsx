@@ -176,7 +176,7 @@ describe("R2: the person changed in another tab and the shell has not heard", ()
       // no sentence about the refused write; the bound re-read for alice (the shell has not heard bob yet) may say, once, that someone else is signed in
       // (rwr-appear-other-heals): that is the only text allowed here, and the shell's reset (onStale -> bob heard) clears it
       const err = screen.queryByTestId("ap-error");
-      if (err) expect(err.textContent).toContain(APPEARANCE_OTHER_PERSON);
+      if (err) expect(err.textContent).toBe(APPEARANCE_OTHER_PERSON);
       expect((screen.getByRole("button", { name: "Workbench default" }) as HTMLButtonElement).disabled).toBe(false);
       expect((screen.getByRole("button", { name: "Save as theme" }) as HTMLButtonElement).disabled).toBe(false);
     });
