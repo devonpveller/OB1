@@ -306,6 +306,64 @@ foreach ($r in $runners) {
 Ok ($nestedRan -ge 20 -and $nestedBad.Count -eq 0) "the one-line Dk of $nestedRan runners flattens a nested array ($($nestedBad -join '; '))"
 Remove-Item function:docker, function:Lab-Docker, function:Get-LabBuildTimeoutSec -ErrorAction SilentlyContinue
 
+# ---- T11: rw-dump-compare-fix - the schema signature of the slot runners (800 / 790 / 620) ------------------------------
+# Base: the inline scriptblock redirected pg_dump into a file and hashed the file. A failed pg_dump left an EMPTY file, so every
+# failed dump read d41d8cd98f00b204e9800998ecf8427e/0: it matched the runners' '^[0-9a-f]{32}/\d+$' check and equalled every
+# other failed dump, so a revert that left a difference behind compared equal. (The double quotes in the old string are fine
+# through Invoke-LabDockerProc, which escapes them; they only break `& docker @a`, as in run-own-thoughts-tests.ps1.)
+Write-Host '[T11] ConvertTo-DumpSig / Get-DumpSig: md5 plus a non-zero byte count from a command that succeeded, else DUMP-FAILED'
+$MD5 = 'dd8c6a395b5dd36c56d23275028f526c'
+Ok ((ConvertTo-DumpSig "$MD5  -`n1234" 0) -eq "$MD5/1234") 'a 32-hex md5 line and a byte count: md5/bytes'
+Ok ((ConvertTo-DumpSig "$MD5  -`r`n1234`r`n" 0) -eq "$MD5/1234") 'CRLF output reads the same'
+$emptyMd5 = 'd41d8cd98f00b204e9800998ecf8427e'
+Ok ((ConvertTo-DumpSig "$emptyMd5  -`n0" 0) -like 'DUMP-FAILED*') 'the md5 of an EMPTY file with 0 bytes is DUMP-FAILED (base accepted it)'
+Ok ((ConvertTo-DumpSig "$MD5  -`n1234" 1) -like 'DUMP-FAILED*') 'a non-zero exit code is DUMP-FAILED even when the text looks right'
+Ok ((ConvertTo-DumpSig "$MD5  -" 0) -like 'DUMP-FAILED*') 'no byte count: DUMP-FAILED'
+Ok ((ConvertTo-DumpSig "1234" 0) -like 'DUMP-FAILED*') 'no md5: DUMP-FAILED'
+Ok ((ConvertTo-DumpSig "ABCDEF0123456789ABCDEF0123456789  -`n1234" 0) -like 'DUMP-FAILED*') 'an upper-case or non-md5sum hash is not accepted'
+Ok ((ConvertTo-DumpSig "$($MD5.Substring(0, 31))  -`n1234" 0) -like 'DUMP-FAILED*') 'a 31-hex hash is not accepted'
+Ok ((ConvertTo-DumpSig "pg_dump: error: connection to server failed" 1) -match '^DUMP-FAILED #\d+: rc=1 pg_dump: error: connection to server failed$') 'DUMP-FAILED carries the error text'
+$f1 = ConvertTo-DumpSig '' 1; $f2 = ConvertTo-DumpSig '' 1
+Ok ($f1 -ne $f2 -and $f1 -notmatch '^[0-9a-f]{32}/\d+$') 'two failures are never equal to each other and never look like a signature (the base compared them equal)'
+Ok ((ConvertTo-DumpSig ('x' * 400) 1).Length -lt 260) 'the failure text is cut'
+
+function Dk { Invoke-LabDockerProc 30 ([string[]]@($args | ForEach-Object { $_ })) }
+Set-Plan @((E 0 "$MD5  -`n1234"))
+$sig = Get-DumpSig 'db'
+Ok ($sig -eq "$MD5/1234" -and $script:fails.Count -eq 0) "Get-DumpSig through a successful exec: $sig"
+Set-Plan @((E 1 '' 'pg_dump: error: connection to server failed MARKER-11'))
+$sig = Get-DumpSig 'db'
+Ok ($sig -like 'DUMP-FAILED*' -and $script:fails.Count -eq 1 -and $script:fails[0] -match 'DUMP-FAILED') "a failing exec is DUMP-FAILED and a Fail of its own: $sig"
+Set-Plan @((E 0 "$emptyMd5  -`n0"))
+$sig = Get-DumpSig 'db'
+Ok ($sig -like 'DUMP-FAILED*' -and $script:fails.Count -eq 1) 'an exec that exits 0 but hashed an empty file is DUMP-FAILED'
+# the command shape that makes a failure visible: chained with &&, the stale file removed first, pg_dump's completion line required, no double quote
+Set-Plan @((E 0 "$MD5  -`n1234"))
+$null = Get-DumpSig 'db'
+$sent = (Get-Content $script:log) -join "`n"
+Ok (($sent -match 'rm -f /tmp/schema\.sql') -and ($sent -match 'pg_dump[^&]*> /tmp/raw\.sql &&') -and ($sent -match "grep -q 'dump complete'") -and ($sent -notmatch 'restrict "')) 'the command removes the stale file, chains with &&, requires "dump complete" and has no double-quoted grep argument'
+
+$runnersT11 = @('run-chat-subjects-tests.ps1', 'run-doc-changes-tests.ps1', 'run-doc-versions-tests.ps1', 'run-doc-details-export-tests.ps1')
+foreach ($rn in $runnersT11) {
+  $t = [System.IO.File]::ReadAllText((Join-Path $here $rn))
+  Ok (($t -match '(?m)^\s*\$dump = \{ Get-DumpSig \$db \}') -and ($t -notmatch 'Dk exec \$db sh -c ''pg_dump')) "$rn takes its [5b] dump with Get-DumpSig and keeps no inline pg_dump string"
+}
+
+if (Test-Path 'C:\Program Files\Git\usr\bin\sh.exe') {
+  # the real quoting, through Invoke-LabDockerProc with sh.exe as the "docker": the dump signature is real and a seeded difference changes it
+  $sh = 'C:\Program Files\Git\usr\bin\sh.exe'; $savePath = $env:PATH; $saveExe = $script:LabDockerExe; $saveCwd = [Environment]::CurrentDirectory
+  try {
+    $env:PATH = 'C:\Program Files\Git\usr\bin;' + $env:PATH; $script:LabDockerExe = $sh; $script:LabEngineTries = 1
+    [Environment]::CurrentDirectory = $root
+    [System.IO.File]::WriteAllText((Join-Path $root 'in.txt'), "a`n\restrict k1`nb`n\unrestrict k1`n")
+    $shDump = { $null = Dk -c 'cat in.txt | grep -v -E "^.(un)?restrict " > ./schema.sql'; ((Dk -c 'md5sum < ./schema.sql; wc -c < ./schema.sql') -split "`n" | ForEach-Object { ($_ -split '\s+')[0] }) -join '/' }
+    $s1 = & $shDump
+    [System.IO.File]::WriteAllText((Join-Path $root 'in.txt'), "a`n\restrict k2`nb`n\unrestrict k2`n"); $s2 = & $shDump
+    [System.IO.File]::WriteAllText((Join-Path $root 'in.txt'), "a`n\restrict k3`nb`ncolumn x`n\unrestrict k3`n"); $s3 = & $shDump
+    Ok ($s1 -eq $s2 -and $s1 -ne $s3 -and $s1 -match '^[0-9a-f]{32}/[1-9]\d*$') "the double-quoted grep arg survives Invoke-LabDockerProc: another restrict key is equal, one more line is not ($s1 / $s3)"
+  } finally { $env:PATH = $savePath; $script:LabDockerExe = $saveExe; [Environment]::CurrentDirectory = $saveCwd }
+} else { Write-Host '  (no Git sh.exe on this host: the real-quoting case is skipped)' }
+
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 Write-Host "$script:n check(s), $script:bad FAILED"
 exit ([int]($script:bad -gt 0))
