@@ -27,14 +27,44 @@ export interface PoolLike {
 // reconnects a closed client the next time it hands it out (DeferredAccessStack checks `connected`), so a dropped connection costs one
 // reconnect and a hung one is never reused. A connect that answers after the abandon is closed at once.
 export const ABANDONED = "database read abandoned: its connection was dropped";
+// How long a dropped connection's end() may take before its slot goes back to the pool anyway (a Terminate written to a dead peer can
+// stall). The pool hands a client out as live while `connected` is true, and end() clears that only when its write has finished, so the
+// normal case waits for it; a stalled one must not keep the slot for good (rw-topics-pool-bound fix round 1, probe C).
+export const dropTiming = { graceMs: 1000 };
 function dropClient(c: PoolClient): void {
-  // end() writes a Terminate and closes the socket; on a dead peer it can still stall, so nothing waits for it
-  c.end().catch(() => {}).finally(() => {
+  let released = false;
+  const give = () => {
+    if (released) return;
+    released = true;
     try {
       c.release();
     } catch { /* already back in the pool */ }
+  };
+  const t = setTimeout(give, dropTiming.graceMs);
+  c.end().catch(() => {}).finally(() => {
+    clearTimeout(t);
+    give();
   });
 }
+// a Db on one borrowed connection that refuses to send anything once the signal has fired: an abandoned transaction keeps running its
+// callback after its connection was closed and handed back, and a statement on a closed client would reconnect a client the pool may
+// already have given to someone else (fix round 1, probe B)
+function guardedDb(c: PoolClient, signal: AbortSignal): Db {
+  const db: Db = {
+    query: async <T>(sql: string, args: unknown[] = []) => {
+      if (signal.aborted) throw new Error(ABANDONED);
+      const rows = (await c.queryObject<T>(sql, args)).rows;
+      if (signal.aborted) throw new Error(ABANDONED);
+      return rows;
+    },
+    tx: (fn) => fn(db),
+  };
+  return db;
+}
+// One connect at a time, and a pending connect is never forgotten (fix round 1, tester Case 5): when the signal fires while the pool
+// has not yet handed a connection over, the call stays PENDING until it does (then the connection is closed unused and the call rejects).
+// So the caller (the topics cache) sees a load that is still pending, keeps its `hung` mark, and starts no second connect: a database
+// that hangs gets ONE pending connect, not one per abandon. Once a connection IS in hand, an abandon rejects at once and drops it.
 async function boundedUse<T>(pool: PoolLike, signal: AbortSignal, use: (c: PoolClient) => Promise<T>): Promise<T> {
   if (signal.aborted) throw new Error(ABANDONED);
   let onAbort!: () => void;
@@ -50,18 +80,10 @@ async function boundedUse<T>(pool: PoolLike, signal: AbortSignal, use: (c: PoolC
     dropped = true;
     dropClient(c);
   };
-  const connecting = pool.connect().then((c) => {
-    client = c;
-    if (signal.aborted) {
-      drop(c); // the connect answered after the abandon: never used
-      throw new Error(ABANDONED);
-    }
-    return c;
-  });
-  connecting.catch(() => {});
   try {
-    const c = await Promise.race([connecting, aborted]);
-    const work = use(c);
+    client = await pool.connect(); // not raced against the abort: a connect that has not answered keeps this call pending
+    if (signal.aborted) throw new Error(ABANDONED); // answered after the abandon: never used
+    const work = use(client);
     work.catch(() => {}); // an answer or failure after the abandon is dropped
     return await Promise.race([work, aborted]);
   } finally {
@@ -82,10 +104,11 @@ export function poolDb(pool: PoolLike, signal?: AbortSignal): Db {
         boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),
       tx: <T>(fn: (db: Db) => Promise<T>) =>
         boundedUse(pool, signal, async (c) => {
-          await c.queryObject("BEGIN");
+          const g = guardedDb(c, signal);
+          await g.query("BEGIN");
           try {
-            const out = await fn(clientDb(c));
-            await c.queryObject("COMMIT");
+            const out = await fn(g);
+            await g.query("COMMIT");
             return out;
           } catch (e) {
             if (!signal.aborted) {

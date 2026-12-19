@@ -413,3 +413,19 @@ Deno.test("topics write (rw-topics-pool-bound): the lists are cleared when the w
   await assertRejects(() => topicsWrite(Promise.reject(new Error("connection lost on the COMMIT reply"))), Error, "COMMIT reply");
   assertEquals(tag(await r.c.get(5)), "g3", "cleared after a failed write too (the commit may have landed)");
 });
+
+
+// fix round 1 (tester attempt 1, probe D / mutant OWN-1): the clear comes AFTER the write has settled, never before it
+Deno.test("topics write (fix round 1, probe D): a read that arrives while the write is still in flight cannot re-list the hidden source after the commit", async () => {
+  let rows = ["hidden-src-topic"];
+  let now = 0;
+  const c = new TopicsCache(() => Promise.resolve({ total: rows.length, topics: rows.map((s) => ({ slug: s, title: s, page_class: "entity", sources: 1, not_active: 0 })) }), 1000, () => now, () => {}, 1000);
+  assertEquals((await c.get(5)).topics.length, 1);
+  let commit!: () => void;
+  const write = new Promise<string>((r) => { commit = () => { rows = []; r("ok"); }; });
+  const w = topicsWrite(write);
+  assertEquals((await c.get(5)).topics.length, 1); // in flight: the old list is served (the commit has not happened)
+  commit(); // the commit lands
+  await w;
+  assertEquals((await c.get(5)).topics.length, 0, "the hidden source's topic is still served after the write settled");
+});

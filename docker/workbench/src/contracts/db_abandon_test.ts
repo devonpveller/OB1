@@ -4,7 +4,8 @@
 // closes the socket and marks the client not connected, and release() hands it back; the pool reconnects a client that is not connected the next
 // time it is handed out. So "drop the connection" = end(), then release().
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
-import { ABANDONED, poolDb } from "./db.ts";
+import { ABANDONED, dropTiming, poolDb } from "./db.ts";
+import { TopicsCache } from "./logic/topics_cache.ts";
 
 type Fake = {
   id: number;
@@ -86,21 +87,110 @@ Deno.test("poolDb(signal): a tx whose COMMIT never answers is abandoned the same
   assertEquals([clients[0].ended, clients[0].released], [1, 1]);
 });
 
-Deno.test("poolDb(signal): a connect that never returns rejects at the abandon; a connection that arrives AFTER it is closed at once and never used", async () => {
+Deno.test("poolDb(signal): a connect that has not answered keeps the call PENDING after the abandon (one pending connect, never forgotten); the connection that arrives later is closed unused and the call then rejects", async () => {
   const { pool, clients, state } = fakePool();
   state.connectSilent = true;
   const ac = new AbortController();
   const db = poolDb(pool, ac.signal);
-  const q = db.query("SELECT 1");
-  const rejected = assertRejects(() => q, Error, ABANDONED);
+  let settled: string | null = null;
+  const q = db.query("SELECT 1").then(() => { settled = "resolved"; }, (e) => { settled = (e as Error).message; });
   ac.abort();
-  await rejected;
+  await new Promise((r) => setTimeout(r, 20));
+  assertEquals(settled, null, "still pending: the pool has not handed a connection over, so the load has not let go of its connect");
   assertEquals(clients.length, 0, "no connection yet");
   state.lateConnect[0](); // the pool finally hands one over
+  await q;
+  assertEquals(settled, ABANDONED);
   await new Promise((r) => setTimeout(r, 5));
   assertEquals(clients.length, 1);
   assertEquals(clients[0].queries, [], "never used");
   assertEquals([clients[0].ended, clients[0].released], [1, 1]);
+});
+
+Deno.test("poolDb(signal), fix round 1 probe B: an abandoned tx sends nothing more once the signal has fired - a late answer does not continue it on the dropped client", async () => {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const origConnect = pool.connect;
+  let answerLate!: () => void;
+  pool.connect = () => origConnect().then((c) => {
+    const f = c as unknown as Fake;
+    const q = f.queryObject;
+    f.queryObject = (sql: string) => sql.startsWith("SET LOCAL work_mem") ? new Promise((r) => { answerLate = () => r({ rows: [] }); }) : q(sql);
+    return c;
+  });
+  const p = poolDb(pool, ac.signal).tx(async (t) => {
+    await t.query("SET LOCAL statement_timeout = 8000");
+    await t.query("SET LOCAL work_mem = '32MB'");
+    await t.query("SET LOCAL jit = off");
+    return await t.query("SELECT topics");
+  });
+  const rej = assertRejects(() => p, Error, ABANDONED);
+  await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await rej;
+  await new Promise((r) => setTimeout(r, 5));
+  answerLate(); // the database answers the in-flight statement after the abandon
+  await new Promise((r) => setTimeout(r, 10));
+  assertEquals(clients[0].queries, ["BEGIN", "SET LOCAL statement_timeout = 8000"], "no statement after the abandon (the in-flight work_mem one is the override, not recorded)");
+  assertEquals([clients[0].ended, clients[0].released], [1, 1]);
+});
+
+Deno.test("poolDb(signal), fix round 1 probe C: an end() that never settles does not keep the pool slot - it goes back after the grace", async () => {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const origConnect = pool.connect;
+  pool.connect = () => origConnect().then((c) => {
+    const f = c as unknown as Fake;
+    f.silent = true;
+    f.end = () => { f.ended++; return new Promise<void>(() => {}); }; // a Terminate written to a dead peer
+    return c;
+  });
+  const saved = dropTiming.graceMs;
+  dropTiming.graceMs = 30;
+  try {
+    const p = poolDb(pool, ac.signal).query("SELECT 1");
+    const rej = assertRejects(() => p, Error, ABANDONED);
+    await new Promise((r) => setTimeout(r, 5));
+    ac.abort();
+    await rej;
+    assertEquals(clients[0].released, 0, "not before the grace: end() is given its chance first");
+    await new Promise((r) => setTimeout(r, 60));
+    assertEquals(clients[0].released, 1, "the slot is returned without waiting on a stalled end()");
+  } finally {
+    dropTiming.graceMs = saved;
+  }
+});
+
+Deno.test("poolDb(signal) + TopicsCache, fix round 1 (tester Case 5): a database that never hands a connection over keeps ONE pending connect across many abandon cycles, however long it hangs", async () => {
+  let pending = 0, worst = 0, started = 0;
+  const arrive: (() => void)[] = [];
+  const pool = {
+    connect: () => {
+      started++; pending++; worst = Math.max(worst, pending);
+      return new Promise<never>((resolve) => arrive.push(() => { pending--; resolve({ queryObject: () => Promise.resolve({ rows: [] }), end: () => Promise.resolve(), release: () => {} } as never); }));
+    },
+  };
+  const load = (signal: AbortSignal) => poolDb(pool, signal).tx(async (t) => ({ total: 0, topics: (await t.query("SELECT")) as never[] }));
+  let now = 0;
+  const c = new TopicsCache(load, 1000, () => now, () => {}, 20);
+  const errs = new Set<string>();
+  for (let i = 0; i < 10; i++) {
+    now += 2000;
+    try { await c.get(5); } catch (e) { errs.add((e as Error).message.replace(/ \d+ ms/, " N ms")); }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assertEquals([started, worst, pending], [1, 1, 1], "ONE pending connect after ten abandon cycles");
+  assert([...errs].some((m) => /still pending/.test(m)), `later reads fail fast: ${[...errs].join(" | ")}`);
+  arrive[0](); // the database is back: the one pending connect arrives, is closed unused
+  await new Promise((r) => setTimeout(r, 10));
+  now += 2000;
+  const next = c.get(5); // ONE new load, on a fresh connection
+  await new Promise((r) => setTimeout(r, 5));
+  arrive[1]();
+  const a = await next;
+  assertEquals(a.total, 0);
+  assertEquals(started, 2);
+  assertEquals(worst, 1);
 });
 
 Deno.test("poolDb(signal): an already-aborted signal takes no connection; a normal call releases without closing", async () => {

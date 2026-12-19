@@ -69,9 +69,9 @@ export function registerLibrary(app: ContractApp, deps: ContractDeps) {
       "loose or erased moves from `sources` to `not_active` within one bound (by default 5 minutes). A hide, cut-loose, erase, restore or " +
       "tombstone lift made through the workbench clears the list at once (the next read gets a list read after it); the bound is the " +
       "backstop for changes made outside the workbench. Each workbench process holds its own list. " +
-      "A read that runs past its time limit (10 seconds) is abandoned and its database connection is dropped, so the next read starts one new read on a fresh connection. " +
-      "Until the abandoned read has let go (a connect the pool never returns can hold on until the pool gives up or the process restarts), a read that needs a fresh list fails at once " +
-      "with an error (still pending) instead of starting another read; reads served from a list that is still inside its bound are not affected. " +
+      "A read that runs past its time limit (10 seconds) is abandoned. If it already holds a database connection, that connection is dropped and the next read starts one new read; " +
+      "if the database has not handed it a connection yet, the abandoned read stays pending until it does (a paused or unreachable database holds ONE connection of the pool, not one per read), " +
+      "and until then a read that needs a fresh list fails at once with an error (still pending) instead of starting another read; reads served from a list that is still inside its bound are not affected. " +
       "The clear after a write also runs when the write fails, because a commit may have landed before the error.",
     request: { query: z.object({ limit: limit(100, 300) }) },
     responses: { 200: json(LibraryTopics, LX.topics, "the topics the Discover map is made of (shared knowledge: the same for every user)"), ...errors },

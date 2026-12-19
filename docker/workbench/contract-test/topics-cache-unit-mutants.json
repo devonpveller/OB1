@@ -310,12 +310,12 @@
     ]
   },
   {
-    "name": "P-3 (rw-topics-pool-bound) a connect that answers after the abandon is used and handed back, not closed",
+    "name": "P-3 (rw-topics-pool-bound) a connect that answers after the abandon is used, not closed unused",
     "edits": [
       {
         "file": "contracts/db.ts",
-        "find": "      drop(c); // the connect answered after the abandon: never used\n      throw new Error(ABANDONED);",
-        "replace": "      c.release();\n      throw new Error(ABANDONED);"
+        "find": "    if (signal.aborted) throw new Error(ABANDONED); // answered after the abandon: never used\n",
+        "replace": ""
       }
     ]
   },
@@ -556,6 +556,46 @@
         "file": "repositories/notes.ts",
         "find": "await topicsWrite(query(",
         "replace": "await (query("
+      }
+    ]
+  },
+  {
+    "name": "P-5 (fix round 1) the connect is raced against the abandon again: a hung database gets one more pending connect per abandon (the whole pool)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "client = await pool.connect(); // not raced against the abort",
+        "replace": "client = await Promise.race([pool.connect(), aborted]); // raced"
+      }
+    ]
+  },
+  {
+    "name": "P-6 (fix round 1, probe B) the abandoned tx keeps sending on the dropped client (the guard is gone)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const g = guardedDb(c, signal);",
+        "replace": "const g = clientDb(c);"
+      }
+    ]
+  },
+  {
+    "name": "P-7 (fix round 1, probe C) the slot is returned only when end() settles (no grace)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const t = setTimeout(give, dropTiming.graceMs);",
+        "replace": "const t = setTimeout(() => {}, 0);"
+      }
+    ]
+  },
+  {
+    "name": "U-b4 (fix round 1, OWN-1) topicsWrite clears BEFORE the write settles",
+    "edits": [
+      {
+        "file": "contracts/logic/topics_cache.ts",
+        "find": "  try {\n    return await write;\n  } finally {\n    topicsChanged();\n  }",
+        "replace": "  topicsChanged();\n  return await write;"
       }
     ]
   }

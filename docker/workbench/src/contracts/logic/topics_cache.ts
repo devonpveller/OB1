@@ -30,7 +30,9 @@
 // or tick starts a new refresh as usual. There is deliberately no timed escape: any escape would start a second pending load.
 // The load is not left to hang (rw-topics-pool-bound): it is handed an AbortSignal that fires when its refresh is abandoned. The production
 // load reads through a Db built on that signal (contracts/db.ts poolDb), which CLOSES the connection in use and rejects, so the load
-// settles, `hung` clears, and the next read starts one new load on a fresh connection. A load that ignores the signal behaves as above.
+// settles, `hung` clears, and the next read starts one new load on a fresh connection. A connect the pool has not handed over yet is NOT given up
+// on the signal (fix round 1, tester Case 5): that load stays pending until the connect settles, so `hung` stays set and ONE connect is pending at the
+// database however long it hangs. A load that ignores the signal behaves as above.
 // Cleared on hide / erase (operator decision 2026-12-16, after tester attempt 2): every workbench path that hides, cuts loose, erases,
 // restores or lifts a source, or deletes a wiki page, clears through topicsWrite() once its write has SETTLED - on success and on an error alike,
 // since a COMMIT that landed while the client saw an error has hidden the source (rw-topics-pool-bound; the call sites are listed in the findings). That empties every list at once (the next read waits for a fresh one, or joins the refresh a kept-warm list starts) and
