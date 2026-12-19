@@ -21,7 +21,7 @@ export function PinProblemCard({ subject }: { subject: string | null }) {
   const player = usePlayer();
   const toast = useToast();
   if (!problem || problem.episodeId !== player.id) return null;
-  const again = async () => { await pinThisMoment(subject, toast, { episodeId: problem.episodeId, at: problem.at }); };
+  const again = async () => { await pinThisMoment(subject, toast, { episodeId: problem.episodeId, at: problem.at, knownLength: problem.knownLength }); };
   const common = { testid: "pin-problem", fixable: false as const, details: details(problem) };
   const card = (() => {
     switch (problem.kind) {
