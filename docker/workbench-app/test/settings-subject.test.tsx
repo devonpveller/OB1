@@ -13,7 +13,8 @@ import { setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/a
 import { resetState, stateEpoch } from "../src/lib/state";
 import { readSettings, forgetSettingsRead } from "../src/lib/settings-read";
 import { resetAppearance, syncAppearanceSubject, getAppearance, loadAppearance } from "../src/lib/appearance";
-import { type Setting } from "../src/screens/settings/settings-data";
+import { type Setting, guardedWrite, saveSetting, loadSettings } from "../src/screens/settings/settings-data";
+import { Notifications } from "../src/screens/settings/Notifications";
 import { createFake, type Fake } from "../e2e/appearance-fake.mjs";
 
 const SUBS = { alice: "u-alice", bob: "u-bob" } as const;
@@ -263,5 +264,46 @@ describe("the Settings screen (settings-data.ts): load, save and reset carry the
     await settle(300);
     expect(writes().map((w) => [w.method, w.status, w.headers[EXPECT_SUBJECT_HEADER]])).toEqual([["PUT", 200, "u-alice"]]);
     expect(FAKE.store.get("u-alice|refinery.brainstorm")?.value).toBe(false);
+  });
+});
+
+describe("the guard and the screens that sit on it (rwr-settings-subject fix round 1: tester mutants C4 and C10)", () => {
+  const NOTIFY_ROW = { key: "notify.digest", tier: "user", type: "boolean", section: "ui", label: "Digest ready", default: true, is_default: true, editable: true, version: 0 } as unknown as Setting;
+
+  it("C4: guardedWrite answers 'other' (not 'ran') for a write the server refused as subject_changed", async () => {
+    who = "bob"; whoamiSeq = ["alice"]; // whoami says alice; the PUT itself goes out under bob's session and is refused 412
+    const w = page();
+    const g = await guardedWrite(w, page, () => saveSetting(NOTIFY_ROW, false, SUBS.alice));
+    expect(reqs.filter((r) => r.method === "PUT").map((r) => r.status)).toEqual([412]);
+    expect(g.kind).toBe("other");
+  });
+
+  it("C4 (screen): a Notifications toggle refused subject_changed shows no 'Not saved:' sentence and tells the page once (onStale)", async () => {
+    who = "alice";
+    render(<Notifications rows={[NOTIFY_ROW]} onRow={() => {}} onStale={() => { stale++; }} who={page} />);
+    who = "bob"; whoamiSeq = ["alice"];
+    fireEvent.click(screen.getByTestId("control"));
+    await settle(400);
+    expect(reqs.filter((r) => r.method === "PUT").map((r) => r.status)).toEqual([412]);
+    expect(document.body.textContent).not.toMatch(/Not saved/);
+    expect(screen.queryByTestId("error-notify.digest")).toBeNull();
+    expect(stale).toBe(1);
+  });
+
+  it("C10: the Settings load sends the page's subject on the admin read too (a session that changed between the two reads is refused, nothing merged)", async () => {
+    // the user read answers as an admin's (200); the session is bob's by the time the admin read goes out
+    setFetcher(async (url: any, init?: any) => {
+      const path = String(url).split("?")[0];
+      if (path === "/workbench/settings") { reqs.push({ method: "GET", url: String(url), headers: { ...(init?.headers ?? {}) }, status: 200 }); who = "bob"; return new Response(JSON.stringify({ admin: true, settings: [] }), { status: 200 }); }
+      return fetchFake(url, init);
+    });
+    who = "alice";
+    let err: unknown = null;
+    try { await loadSettings(SUBS.alice); } catch (e) { err = e; }
+    const admin = reqs.filter((r) => r.url === "/workbench/settings/admin");
+    expect(admin.length).toBe(1);
+    expect(admin[0].headers[EXPECT_SUBJECT_HEADER]).toBe(encodeURIComponent(SUBS.alice));
+    expect(admin[0].status).toBe(412);
+    expect(err).not.toBeNull(); // refused: nothing of the other session's shared tier comes back
   });
 });
