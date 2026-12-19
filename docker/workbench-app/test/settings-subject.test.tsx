@@ -12,7 +12,7 @@ import { Settings } from "../src/screens/settings/Settings";
 import { setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/api";
 import { resetState, stateEpoch } from "../src/lib/state";
 import { readSettings, forgetSettingsRead } from "../src/lib/settings-read";
-import { resetAppearance, syncAppearanceSubject, getAppearance, loadAppearance } from "../src/lib/appearance";
+import { resetAppearance, syncAppearanceSubject, getAppearance, loadAppearance, APPEARANCE_OTHER_PERSON } from "../src/lib/appearance";
 import { type Setting, guardedWrite, saveSetting, loadSettings } from "../src/screens/settings/settings-data";
 import { Notifications } from "../src/screens/settings/Notifications";
 import { createFake, type Fake } from "../e2e/appearance-fake.mjs";
@@ -91,8 +91,9 @@ describe("the look (lib/appearance.ts): a read or a write answered subject_chang
     expect(gets.length).toBeGreaterThan(0);
     for (const g of gets) expect(g.headers[EXPECT_SUBJECT_HEADER]).toBe(encodeURIComponent(SUBS.alice));
     expect(gets.some((g) => g.status === 412)).toBe(true);
-    expect(getAppearance().error).toBeNull(); // "other" says nothing (it is not a failure)
-    expect(getAppearance().status).not.toBe("failed");
+    // V12 landing fix (rwr-appear-other-heals): a refused read is "other" = failed with the fixed sentence and a bound retry, never a silent idle
+    expect(getAppearance().error).toBe(APPEARANCE_OTHER_PERSON);
+    expect(getAppearance().status).toBe("failed");
   });
 
   it("W1 (red first): whoami says alice, the PUT goes out with bob's session: nothing lands in bob's account, the pick is dropped, onStale once", async () => {
@@ -106,7 +107,7 @@ describe("the look (lib/appearance.ts): a read or a write answered subject_chang
     expect(writes().map((w) => [w.method, w.status, w.headers[EXPECT_SUBJECT_HEADER]])).toEqual([["PUT", 412, encodeURIComponent(SUBS.alice)]]);
     expect(stale).toBe(1);
     expect(document.body.textContent).not.toContain("BobsSecretTheme");
-    expect(getAppearance().error).toBeNull();
+    expect(getAppearance().error === null || getAppearance().error === APPEARANCE_OTHER_PERSON).toBe(true); // the re-read for alice may say, once, that someone else is signed in
     expect(document.body.textContent).not.toMatch(/Not saved/);
   });
 
@@ -155,7 +156,7 @@ describe("the look (lib/appearance.ts): a read or a write answered subject_chang
     await settle(200);
     expect(names()).not.toContain("BobsSecretTheme");
     expect(getAppearance().status).not.toBe("ready");
-    expect(getAppearance().error).toBeNull();
+    expect(getAppearance().error).toBe(APPEARANCE_OTHER_PERSON); // fixed sentence (rwr-appear-other-heals), not the server's words
     // and the same person loads as before
     who = "alice"; FAKE.plant("u-alice", "ui.saved_themes", [ALICE_THEME]);
     await act(async () => { await loadAppearance(); });
