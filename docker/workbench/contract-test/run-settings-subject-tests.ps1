@@ -24,7 +24,7 @@
 #   5b. the neighbouring settings suites over the same lab, unchanged (store, defaults, tags, labels, appearance, ui state, notify prefs)
 #   5c. the workbench log names neither lab person for a refusal
 #   6. teardown and the leftover checks
-# It never touches the live stack. Exit 0 = every check passed (with -Red: X1-X3 FAILED).
+# It never touches the live stack. Exit 0 = every check passed (with -Red / -WbMount: X1-X3 FAILED, X0 and X5 passed).
 param(
   [string]$Id = 'wt-rwr-settings-subject',
   [string]$Subnet = '',
@@ -251,7 +251,8 @@ try {
   if ($Red -or $WbMount) {
     $want = @('X1 (red first)', 'X2 (red first)', 'X3 (red first)')
     Check ((@($want | Where-Object { $failedNames -contains $_ }).Count -eq 3)) "RED: X1, X2 and X3 fail $(if ($Red) { "on the base $BaseSha" } else { 'with the mutant' }) (failed: $($failedNames -join ', '); $($sum.Value))"
-    Check (@($failedNames | Where-Object { $_ -match '^X[0456]' }).Count -eq 0) "RED: the unchanged-behaviour cases X0, X4, X5 pass there too ($($failedNames -join ', '))"
+    # X4 reads the rows X2/X3 leave behind (a mutant or the base really writes there) and X6 is a refusal, so only X0 and X5 are judged here
+    Check (@($failedNames | Where-Object { $_ -match '^X[05]' }).Count -eq 0) "RED: the unchanged-behaviour cases X0 (no header) and X5 (key gate, service key) pass there too ($($failedNames -join ', '))"
   } else {
     Check ($sum.Success -and $sum.Groups[1].Value -eq 'ok' -and [int]$sum.Groups[3].Value -eq 0 -and [int]$sum.Groups[2].Value -ge 7) "the subject integration test ($($sum.Value))"
   }
