@@ -205,15 +205,19 @@ async function whoamiIs(sub: string): Promise<"same" | "other" | "unknown"> {
 }
 // The page's own sentence when a bound load cannot tell who is signed in (never the server's text).
 export const APPEARANCE_NOT_CONFIRMED = "Your look could not be loaded: could not confirm who is signed in. Trying again.";
+// A bound load that got "other" (someone else is signed in on this browser): nothing of theirs is merged; the same retry as for "unknown".
+export const APPEARANCE_OTHER_PERSON = "Your look could not be loaded: someone else is signed in on this browser. Trying again.";
+// The retries have run out: no timer is left, so the sentence no longer promises one.
+export const APPEARANCE_RELOAD = "Your look could not be loaded. Reload this page to try again.";
 export const APPEARANCE_NOT_LOADED = "Your look has not loaded yet, so it cannot be reset. Nothing was changed.";
 
 // A bound load that cannot read whoami says why (fixed sentence) and tries again a little later, for this person only: the retry is the same
 // bound load, so it asks whoami before and after its read, and it does nothing if the person changed (epoch) or the page already loaded.
 function cancelRetry() { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } }
-function failUnconfirmed(my: number, seq: number) {
+function failUnconfirmed(my: number, seq: number, why: "unknown" | "other") {
   if (epoch !== my || seq !== loadSeq) return;
-  snap.status = "failed"; snap.error = APPEARANCE_NOT_CONFIRMED; emit();
-  if (retryN >= RETRY_MS.length) return;
+  if (retryN >= RETRY_MS.length) { snap.status = "failed"; snap.error = APPEARANCE_RELOAD; emit(); return; } // out of retries: say to reload
+  snap.status = "failed"; snap.error = why === "other" ? APPEARANCE_OTHER_PERSON : APPEARANCE_NOT_CONFIRMED; emit();
   const delay = RETRY_MS[retryN++];
   cancelRetry();
   retryTimer = setTimeout(() => { retryTimer = null; if (epoch === my && snap.status === "failed" && subject !== null) void loadAppearance(true); }, delay);
@@ -229,8 +233,7 @@ export async function loadAppearance(bound = false): Promise<void> {
     if (bound) {
       const w = subject === null ? "other" : await whoamiIs(subject);
       if (stale()) return;
-      if (w === "unknown") return failUnconfirmed(my, seq);
-      if (w === "other") { snap.status = "idle"; emit(); return; }
+      if (w !== "same") return failUnconfirmed(my, seq, w);
     }
     // rwr-settings-subject: the read carries the page's subject; a session that is someone else's is refused by the server (subject_changed)
     const data = (await readSettings(subject)) as { settings?: Row[] };
@@ -238,8 +241,7 @@ export async function loadAppearance(bound = false): Promise<void> {
     if (bound) { // the person changed while the read was out: none of it is merged
       const w = subject === null ? "other" : await whoamiIs(subject);
       if (stale()) return;
-      if (w === "unknown") return failUnconfirmed(my, seq);
-      if (w === "other") { snap.status = "idle"; emit(); return; }
+      if (w !== "same") return failUnconfirmed(my, seq, w);
     }
     const rows = Array.isArray(data.settings) ? data.settings : [];
     for (const r of rows) if (r && typeof r.key === "string" && Object.values(APPEARANCE_KEYS).includes(r.key as never)) versions[r.key] = typeof r.version === "number" ? r.version : 0;
