@@ -275,6 +275,9 @@ describe("rwr-callers-subject: the suggestions switch read answered 412 subject_
     expect(screen.queryByTestId("ins-warming")).toBeNull();
     expect(screen.queryByTestId("ins-next")).toBeNull();
     expect(asked("/warming")).toEqual([]);
+    // a 412 is "not read" (null), never "known to be off" (false): the screen must not tell this person their suggestions are off
+    expect(document.body.textContent).not.toMatch(/Suggestions are off/);
+    expect(screen.getByTestId("ins-suggest-line").textContent).toMatch(/Suggested from your top interests/);
     expect(asked("/adjacent")).toEqual([]);
     expect(screen.getByTestId("ins-drift")).toBeTruthy();
   });

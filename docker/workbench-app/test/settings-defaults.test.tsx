@@ -199,7 +199,9 @@ describe("the admin research limits are presets, never numbers", () => {
     limits412 = 1;
     await openSettings(true);
     await pick("Research and curator limits");
-    const moved = await screen.findByTestId("limits-moved");
+    await waitFor(() => expect(screen.queryByTestId("limits-loading")).toBeNull(), { timeout: 4000 });
+    expect(screen.queryByTestId("limits-failed")).toBeNull(); // fails in milliseconds if the 412 is read as a plain failure
+    const moved = screen.getByTestId("limits-moved");
     expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
     expect(screen.queryByTestId("limits-failed")).toBeNull();
     expect(document.body.textContent).not.toMatch(/Could not load the research limits|server is not answering/);
@@ -212,7 +214,9 @@ describe("the admin research limits are presets, never numbers", () => {
     await screen.findByTestId("limits");
     limits412 = 1;
     fireEvent.click(screen.getByTestId("log-show"));
-    const moved = await screen.findByTestId("log-moved");
+    await waitFor(() => expect(screen.queryByTestId("log-show")).toBeNull(), { timeout: 4000 });
+    expect(screen.queryByTestId("log-failed")).toBeNull(); // fails in milliseconds if the 412 is read as a plain failure
+    const moved = screen.getByTestId("log-moved");
     expect(moved.textContent).toMatch(/The signed-in person changed\. Nothing was read\./);
     expect(screen.queryByTestId("log-failed")).toBeNull();
     expect(document.body.textContent).not.toMatch(/Could not read the log/);

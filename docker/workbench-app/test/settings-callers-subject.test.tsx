@@ -226,6 +226,9 @@ describe("timeline span: a write never goes out for a person other than the one 
     await settle(400);
     const ps = putsNow();
     for (const p of ps) expect(p.headers[EXPECT_SUBJECT_HEADER]).toBe(A);
+    // the 409 re-read GET itself names the person who chose, not an unbound read
+    expect(gets().length).toBeGreaterThanOrEqual(1);
+    for (const g of gets()) expect(g.headers[EXPECT_SUBJECT_HEADER]).toBe(A);
     expect(ps.filter((p) => p.status === 200)).toEqual([ps[0]].filter(() => false));
     expect(bobsRows().some((k) => k.endsWith("library.timeline_span"))).toBe(false);
     expect(h.result.current.saveNote).toMatch(/signed-in person changed/);
@@ -295,6 +298,53 @@ describe("admin limits (settings-data.ts)", () => {
     await expect(loadLimits(SUBS.alice)).rejects.toMatchObject({ status: 412 });
     await expect(loadLog(SUBS.alice)).rejects.toMatchObject({ status: 412 });
   });
+});
+
+// One table: every settings request (GET, PUT, DELETE) each caller group makes carries the right subject while a person is signed in, and none
+// carries one when nobody is. A single dropped header anywhere in a group fails its row.
+type Group = { name: string; methods: string[]; run: (sub: string | undefined) => Promise<void> };
+const settle2 = () => settle(400);
+const GROUPS: Group[] = [
+  { name: "account state", methods: ["GET", "PUT", "DELETE"], run: async () => {
+    await loadAccountState(); await setStartScreenSaved("documents"); await setStartScreenSaved(null as any);
+  } },
+  { name: "kept queries", methods: ["GET", "PUT"], run: async () => { await loadKept(); await keepQuery("library", "general", "q"); } },
+  { name: "timeline span (with the 409 re-read)", methods: ["PUT", "PUT", "GET"], run: async () => {
+    conflicts = 1;
+    const h = renderHook(() => useRememberedSpan(true));
+    await waitFor(() => expect(h.result.current.phase).toBe("ready"));
+    reqs = []; conflicts = 1; // only the choice's own requests count: its write (409), the re-read, the retry
+    act(() => h.result.current.set({ span: { kind: "week" }, hidden: false } as any));
+    await settle2();
+    h.unmount();
+  } },
+  { name: "documents sort", methods: ["GET", "PUT"], run: async () => { await readSort(); await writeSort("title", 0); } },
+  { name: "podcasts tab", methods: ["GET", "PUT"], run: async () => { await readTab(); await writeTab("mine" as any, 0); } },
+  { name: "insights", methods: ["GET"], run: async () => { await readSuggestionsOn(); } },
+  { name: "for-document", methods: ["GET"], run: async () => { await readSteps(); } },
+  { name: "start data", methods: ["GET"], run: async () => { await readStartDefaults(); } },
+  { name: "limits", methods: ["GET", "GET", "PUT", "DELETE"], run: async (sub) => {
+    await loadLimits(sub); await loadLog(sub); await applyPreset("g", "p", sub); await resetGroup("g", sub);
+  } },
+];
+describe("every settings request of every caller group (table)", () => {
+  for (const g of GROUPS) {
+    it(`${g.name}: each request carries the signed-in person's subject`, async () => {
+      reqs = [];
+      await g.run(SUBS.alice);
+      const rs = settings();
+      for (const m of new Set(g.methods)) expect(rs.some((r) => r.method === m), `${g.name} sent no ${m}`).toBe(true);
+      for (const m of ["GET", "PUT", "DELETE"]) expect(rs.filter((r) => r.method === m).length).toBeGreaterThanOrEqual(g.methods.filter((x) => x === m).length);
+      for (const r of rs) expect(r.headers[EXPECT_SUBJECT_HEADER], `${g.name}: ${r.method} ${r.url}`).toBe(A);
+    });
+    it(`${g.name}: with nobody signed in no request carries one`, async () => {
+      setPageSubject(null); who = "bob"; reqs = [];
+      await g.run(undefined);
+      const rs = settings();
+      expect(rs.length).toBeGreaterThan(0);
+      for (const r of rs) expect(r.headers[EXPECT_SUBJECT_HEADER], `${g.name}: ${r.method} ${r.url}`).toBeUndefined();
+    });
+  }
 });
 
 describe("nobody signed in: no header (service and unauthenticated paths are unchanged)", () => {
