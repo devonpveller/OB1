@@ -28,6 +28,8 @@
   --lock-bg: #7a4a00;
   --lock-fg: #fff7e8;
   --lock-btn: #9a5f05;
+  --plum: #7d3a72;
+  --report-blue: #2a5fa0;
   --scrim: rgba(0, 0, 0, 0.45);
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -59,6 +61,8 @@
     --lock-bg: #5a3a06;
     --lock-fg: #fff1d6;
     --lock-btn: #7a4a00;
+    --plum: #c98bbd;
+    --report-blue: #7fa8e0;
     --scrim: rgba(0, 0, 0, 0.6);
     color-scheme: dark;
   }
@@ -88,6 +92,8 @@
   --lock-bg: #5a3a06;
   --lock-fg: #fff1d6;
   --lock-btn: #7a4a00;
+  --plum: #c98bbd;
+  --report-blue: #7fa8e0;
   --scrim: rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }

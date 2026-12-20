@@ -24,7 +24,7 @@ import {
   type Library, type RecentWeek, type Topic, type TopicPage, type Waiting,
 } from "./discover-data";
 import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
-import { FocusView } from "./Focus";
+import { FocusView, type ChipKind } from "./Focus";
 import { claimNeighbours, sourceNeighbours, topicNeighbours, type FocusNbr, type Names } from "./focus-model";
 import "./discover.css";
 
@@ -109,6 +109,8 @@ function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: 
     setCur(next);
     setView(homeVp(next));
   };
+  // "Focus on this topic": the overview is REPLACED by the picture (no second crumb for the same topic); Step back then goes to the map
+  const focusHere = (next: Snap) => { setCur(next); setView(homeVp(next)); };
   const back = (to: number) => { // to = how many earlier views stay on the trail; the view at that index is restored exactly
     const c = trail[to];
     if (!c) return;
@@ -163,12 +165,12 @@ function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: 
             <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} range={range} onHidden={onHidden} vp={vp} live={live} setView={setView}
               onLoaded={(placed) => { if (pendingFit.current) { pendingFit.current = false; setView(fitMembers(placed)); } }}
               onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })}
-              onFocus={() => go({ level: "centre", hood: cur.hood, ref: { kind: "topic", slug: cur.hood, title: hoodOf(cur.hood)!.title } })} />
+              onFocus={() => focusHere({ level: "centre", hood: cur.hood, ref: { kind: "topic", slug: cur.hood, title: hoodOf(cur.hood)!.title } })} />
           )}
           {cur.level === "hood" && !hoodOf(cur.hood) && <p className="err" data-testid="dv-lost">That neighbourhood is not in what was read now. Step back.</p>}
 
           {cur.level === "centre" && (
-            <Centre key={refKey(cur.ref)} refx={cur.ref} from={cameFrom(trail)} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
+            <Centre key={refKey(cur.ref)} refx={cur.ref} from={cameFrom(trail)} range={range} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
           )}
         </>
       )}
@@ -494,7 +496,23 @@ function TopicsFailure({ why, onRetry }: { why: string; onRetry: () => void }) {
 
 // ── the centre ──
 type CentreData = { claims: ClaimRow[]; pages: TopicPage[]; pagesTruncated: boolean };
-function Centre({ refx, from, onGo }: { refx: Ref; from: string | null; onGo: (r: Ref) => void }) {
+// a phone-width main: the picture gets a narrower, taller board with larger type (the canvas's own board is 820 px wide)
+function useNarrow(): boolean {
+  const q = "(max-width: 700px)";
+  const [n, setN] = useState(() => { try { return window.matchMedia?.(q).matches ?? false; } catch { return false; } });
+  useEffect(() => {
+    let m: MediaQueryList | undefined;
+    try { m = window.matchMedia?.(q); } catch { return; }
+    if (!m) return;
+    const on = () => setN(m!.matches);
+    on();
+    m.addEventListener?.("change", on);
+    return () => m!.removeEventListener?.("change", on);
+  }, []);
+  return n;
+}
+
+function Centre({ refx, from, range, onGo }: { refx: Ref; from: string | null; range: Range | null; onGo: (r: Ref) => void }) {
   const key = refKey(refx);
   const [got, setGot] = useState<Load<CentreData>>({ s: "loading" });
   const [topicsGot, setTopicsGot] = useState<TopicsLoad>({ s: "loading" });
@@ -567,13 +585,45 @@ function Centre({ refx, from, onGo }: { refx: Ref; from: string | null; onGo: (r
     : refx.kind === "source" ? (srcActive ? sourceNeighbours(refx.id, got.v.claims, topicsGot.s === "ready" ? topicsGot.v : [], names) : [])
     : refx.kind === "claim" ? claimNeighbours(refx.claim, names)
     : topicNeighbours(got.v.pages, names, (t) => t.trim() || "a topic page");
+  // the time range (canvas inR / outOp): a neighbour that joined outside the range is dimmed. Only the drawn ones are asked about, in one read;
+  // a source or claim with no join date (a topic, a page that is not active) is not dimmed. Checked against the person like every read here.
+  const narrow = useNarrow();
+  const [off, setOff] = useState<ReadonlySet<ChipKind>>(new Set());
+  const toggle = (k: ChipKind) => setOff((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const [outside, setOutside] = useState<{ key: string; set: ReadonlySet<string> | "failed" } | null>(null);
+  const idsKey = nbrs && range ? nbrs.slice(0, 13).map((n) => n.key).join("|") : "";
+  useEffect(() => {
+    if (!nbrs || !range) { setOutside(null); return; }
+    const ids = nbrs.map((n) => ({ key: n.key, id: (n.payload.kind === "source" ? n.payload.id : n.payload.kind === "claim" ? n.payload.claim.id : "").toLowerCase() })).filter((x) => x.id);
+    const want = ids.slice(0, 12);
+    let liveF = true;
+    const epoch = stateEpoch();
+    const k = `${key}|${range.from}|${range.to}|${idsKey}`;
+    if (!want.length) { setOutside({ key: k, set: new Set() }); return; }
+    readJoined(want.map((x) => x.id)).then((m) => {
+      if (!liveF || epoch !== stateEpoch()) return;
+      setOutside({ key: k, set: new Set(want.filter((x) => { const iso = m.get(x.id); return iso !== undefined && !inRange(dayOfInstant(iso), range); }).map((x) => x.key)) });
+    }, () => { if (liveF && epoch === stateEpoch()) setOutside({ key: k, set: "failed" }); });
+    return () => { liveF = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range?.from, range?.to, idsKey, key]);
+  const outsideNow = range && outside && outside.key === `${key}|${range.from}|${range.to}|${idsKey}` ? outside.set : null;
+  const rangeNote = outsideNow === "failed" ? "When these joined could not be read just now, so the time range is not applied to the picture." : null;
   const focusNote = refx.kind === "source" && srcActive && topicsGot.s === "loading" ? "Still reading the topics it sits in."
     : refx.kind === "source" && srcActive && topicsGot.s === "failed" ? "The topics it sits in are not drawn: they could not be read."
     : refx.kind === "topic" ? "These lines are links between pages, not typed connections."
     : null;
 
   return (
-    <section className="dv-centre" aria-labelledby="h-dv-centre" data-testid="dv-centre" data-kind={refx.kind} data-id={refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.claim.id : refx.slug}>
+    <section className={`dv-centre${nbrs ? " dv-centre-grid" : ""}`} aria-labelledby="h-dv-centre" data-testid="dv-centre" data-kind={refx.kind} data-id={refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.claim.id : refx.slug}>
+      {nbrs && (
+        <div className="dv-fpane">
+          <FocusView centre={{ key: refKey(refx), kind: refx.kind === "source" ? "source" : refx.kind === "claim" ? "claim" : "topic", name: refx.kind === "claim" ? (refx.claim.text.trim() || "A claim") : heading, state: refx.kind === "source" && !srcActive ? lifecycleState(refx.lifecycle) : "active" }}
+            nbrs={nbrs} from={from} note={[focusNote, rangeNote].filter(Boolean).join(" ") || null} narrow={narrow} off={off} onToggle={toggle} outside={outsideNow && outsideNow !== "failed" ? outsideNow : undefined}
+            onPick={(n) => onGo(refOfPayload(n.payload, refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.sourceId : ""))} />
+        </div>
+      )}
+      <div className="dv-fside">
       <h3 id="h-dv-centre" className="dv-h dv-text" data-testid="dv-centre-title">{heading}</h3>
       <p className="meta dv-text" data-testid="dv-centre-state">{stateText}</p>
       {refx.kind === "claim" && <p className="dv-text" data-testid="dv-claim-text">{refx.claim.text}</p>}
@@ -602,10 +652,6 @@ function Centre({ refx, from, onGo }: { refx: Ref; from: string | null; onGo: (r
       )}
 
       {got.s === "loading" && <p className="meta" role="status" data-testid="dv-centre-wait">Reading how it connects.</p>}
-      {nbrs && (
-        <FocusView centre={{ key: refKey(refx), kind: refx.kind === "source" ? "source" : refx.kind === "claim" ? "claim" : "topic", name: heading, state: refx.kind === "source" && !srcActive ? lifecycleState(refx.lifecycle) : "active" }}
-          nbrs={nbrs} from={from} note={focusNote} onPick={(n) => onGo(refOfPayload(n.payload, refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.sourceId : ""))} />
-      )}
       {got.s === "failed" && <p className="err" role="alert" data-testid="dv-centre-error">How it connects could not be read just now. Step back and try again.</p>}
 
       {conns && got.s === "ready" && (
@@ -674,6 +720,7 @@ function Centre({ refx, from, onGo }: { refx: Ref; from: string | null; onGo: (r
           </ul>
         </>
       )}
+      </div>
     </section>
   );
 }

@@ -2,7 +2,8 @@
 # route out, no ai-stack_* network, no live container), a stub workbench, the app image under test, a headless Chrome and a node
 # driver. It needs no plane lease (it mutates nothing outside its own lab).
 #   .\e2e\run-discover-e2e.ps1 -Image openbrain-workbench-app:wt-rwr-lib-discover -AxeJs <path to axe.min.js> -Octet <free /24 of 10.250.x.0/24>
-# axe-core is not part of the app: pass the file (npm pack axe-core, extract package/axe.min.js).
+# axe-core is not part of the app: pass the file (npm pack axe-core@4.14.1, extract package/axe.min.js). 4.14.1 or newer: the e2e fails on an older one
+# (in 4.10.2 the WCAG 2.5.3 rule label-content-name-mismatch is experimental and never runs).
 # Every container and the network are removed on the way out, pass or fail.
 param(
   [Parameter(Mandatory = $true)][string]$Image,

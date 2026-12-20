@@ -9,8 +9,12 @@ import { connectionsOf, edgeWord, type ClaimRow } from "./discover-model";
 import { sourceIdOf } from "./discover-data";
 
 export const FOCUS_MAX = 12; // canvas nbrs(): .slice(0, 12)
-// the canvas's centre (410,330) and ellipse (300 x 205) on an 820 x 660 board, here on the app's own 1000 x 640 world
-export const FOCUS_GEOM = { cx: 500, cy: 320, rx: 300, ry: 205 } as const;
+// The canvas's own board and ellipse (project/Library.dc.html :1011): centre (410,330), x radius 300, y radius 205, on an 820 x 660 board.
+// A phone-width main cannot hold that (the text would be about 4 px high), so under 700 px the board is narrower and taller with a
+// narrower ellipse and larger type (FOCUS_GEOM_NARROW); the rule (n neighbours evenly from 12 o'clock) is the same.
+export type FocusGeom = { w: number; h: number; cx: number; cy: number; rx: number; ry: number; name: number; rel: number; clip: number };
+export const FOCUS_GEOM: FocusGeom = { w: 820, h: 660, cx: 410, cy: 330, rx: 300, ry: 205, name: 12, rel: 11, clip: 26 };
+export const FOCUS_GEOM_NARROW: FocusGeom = { w: 520, h: 660, cx: 260, cy: 330, rx: 150, ry: 235, name: 15, rel: 13, clip: 15 };
 
 export type FocusKind = "source" | "claim" | "topic";
 // supports = teal solid, contradicts = red dashed, gap = amber dashed, same = purple dotted (same claim), link = grey (cites, belongs, a page link)
@@ -41,7 +45,7 @@ const stateOf = (lc: string | null | undefined) => lc ?? "active";
 export type FocusItem = { nbr: FocusNbr; x: number; y: number; angle: number };
 export type FocusLayout = { centre: { key: string; x: number; y: number }; items: FocusItem[]; more: number; total: number };
 // `keep` is the key of the node you came from: it is always drawn (it takes the last place when it would have been cut), so its ring is never lost.
-export function focusLayout(centre: { key: string }, nbrs: FocusNbr[], geom: typeof FOCUS_GEOM = FOCUS_GEOM, keep: string | null = null): FocusLayout {
+export function focusLayout(centre: { key: string }, nbrs: FocusNbr[], geom: FocusGeom = FOCUS_GEOM, keep: string | null = null): FocusLayout {
   const shown = nbrs.slice(0, FOCUS_MAX);
   const at = keep ? nbrs.findIndex((n) => n.key === keep) : -1;
   if (at >= FOCUS_MAX) shown[FOCUS_MAX - 1] = nbrs[at];
@@ -55,20 +59,25 @@ export function focusLayout(centre: { key: string }, nbrs: FocusNbr[], geom: typ
 // ── the neighbours of each kind of centre, from reads Discover already makes ──
 // A SOURCE: the claims with an edge to it (typed), the other sources on those claims ("same claim"), the topics it sits in (a page link, grey).
 export function sourceNeighbours(sourceId: string, claims: ClaimRow[], topics: { id: string; title: string }[], names: Names): FocusNbr[] {
-  const { onSource, others } = connectionsOf(sourceId, claims);
+  const { onSource } = connectionsOf(sourceId, claims);
+  const me = sourceId.toLowerCase();
   const out: FocusNbr[] = onSource.map((r) => ({
     key: `claim:${r.claim.id}`, kind: "claim", name: names.claim(r.claim), rel: wordsOf(r.types), edge: classOfTypes(r.types), state: "active",
     payload: { kind: "claim", claim: r.claim },
   }));
+  // Other sources are reached only through a claim THE PICTURE SHOWS (one where this source's own edge is typed): a claim whose edge to
+  // this source has no type is left out, and so is every source that is only on it.
   const seen = new Set<string>();
-  for (const o of others) {
-    const id = o.source.id.toLowerCase();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      key: `source:${o.source.id}`, kind: "source", name: names.source(o.source.id, o.source.lifecycle, o.source.title), rel: `same claim, ${edgeWord(o.type)}`, edge: "same",
-      state: stateOf(o.source.lifecycle), payload: { kind: "source", id: o.source.id, lifecycle: o.source.lifecycle, title: o.source.lifecycle === "active" ? o.source.title : "" },
-    });
+  for (const r of onSource) {
+    for (const e of r.claim.edges) {
+      const id = e.sourceId.toLowerCase();
+      if (!e.type || id === me || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        key: `source:${e.sourceId}`, kind: "source", name: names.source(e.sourceId, e.lifecycle, e.title), rel: `same claim, ${edgeWord(e.type)}`, edge: "same",
+        state: stateOf(e.lifecycle), payload: { kind: "source", id: e.sourceId, lifecycle: e.lifecycle, title: e.lifecycle === "active" ? e.title : "" },
+      });
+    }
   }
   for (const t of topics) {
     out.push({ key: `topic:${t.id}`, kind: "topic", name: names.topic(t.title), rel: "topic", edge: "link", state: "active", payload: { kind: "topic", slug: t.id, title: t.title } });

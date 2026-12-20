@@ -33,9 +33,12 @@ const problems = () => events.filter((e) => !LAB_NOISE.test(JSON.stringify(e.par
   || e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(e.params.type))));
 const waitFor = async (f, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(f)) return true; await sleep(100); } return false; };
 const go = async (path = "/library") => { events.length = 0; await send("Page.navigate", { url: origin + path }); await waitFor(`!!document.querySelector('[data-testid=avatar]') && !!document.querySelector('[data-testid=dv-map]')`, 20000); await sleep(300); };
+let axeChecked = false;
 const AXE = readFileSync("/axe/axe.min.js", "utf8");
 async function axe(label) {
   await ev(AXE + ";1");
+  const ver = await ev("axe.version");
+  if (!axeChecked) { axeChecked = true; ok(/^4\.(1[4-9]|[2-9]\d)\./.test(ver), `axe-core is ${ver} (the lab needs 4.14.1 or newer: in 4.10.2 label-content-name-mismatch is experimental and does not run)`); }
   const r = await ev(`axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>({v:r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.map(n=>n.target.join(' ')+' :: '+(n.any[0]?.message||n.all[0]?.message||'').slice(0,160)).slice(0,4)})),pass:r.passes.length}))`);
   ok(r.v.length === 0, `axe ${label}: ${r.v.length} violations (${r.pass} rules passed)` + (r.v.length ? " " + JSON.stringify(r.v) : ""));
 }
@@ -277,18 +280,18 @@ ok((await srcMembers()) >= 3, "show all puts them back");
 await stub("/__reset", "POST"); const FX = await stub("/__focus", "POST"); await setMode("alice");
 const SHOTS = "/shots";
 const { existsSync, writeFileSync, mkdirSync } = await import("node:fs");
-const shot = async (name, sel) => {
+const shot = async (name, sel, w = 1440) => {
   if (!existsSync(SHOTS)) return;
-  await view(1440, 1700); await sleep(300); // a tall window, so the whole picture is painted
+  await view(w, 1700); await sleep(300); // a tall window, so the whole picture is painted
   const r = JSON.parse(await ev(`JSON.stringify((()=>{const e=${sel};e.scrollIntoView({block:'start'});const b=e.getBoundingClientRect();return {x:b.left+scrollX,y:b.top+scrollY,width:b.width,height:b.height}})())`));
   const shotRes = await send("Page.captureScreenshot", { format: "png", clip: { ...r, scale: 1 }, captureBeyondViewport: true });
   writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(shotRes.result.data, "base64"));
   console.log(`SHOT ${SHOTS}/${name}.png ${Math.round(r.width)}x${Math.round(r.height)}`);
-  await view(1440);
+  await view(w);
 };
 const focusOn = async (re) => { await go("/library"); await clickBubble(re); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`); await click(T("dv-hood-focus")); await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`); await sleep(200); };
 // where each drawn neighbour really is, in the svg's own units, and what the canvas's rule says it should be
-const placed = () => ev(`JSON.stringify((()=>{const svg=document.querySelector('[data-testid=dv-focus]');const sr=svg.getBoundingClientRect();const k=1000/sr.width;
+const placed = () => ev(`JSON.stringify((()=>{const svg=document.querySelector('[data-testid=dv-focus]');const sr=svg.getBoundingClientRect();const k=Number(svg.getAttribute('data-w'))/sr.width;
   const pt=(e)=>{const r=e.getBoundingClientRect();return {x:(r.left+r.width/2-sr.left)*k,y:(r.top+r.height/2-sr.top)*k}};
   const c=pt(svg.querySelector('[data-testid=dv-fcentre] .dv-fshape'));
   const ns=[...svg.querySelectorAll('[data-testid=dv-fnode]')].map((g)=>({key:g.getAttribute('data-key'),...pt(g.querySelector('.dv-fshape'))}));
@@ -330,10 +333,25 @@ const hiddenTxt = await ev(`[...document.querySelectorAll('[data-testid=dv-fnode
 ok(/Hidden source/.test(hiddenTxt) && !/SRC-SHARED Hidden/.test(await ev(`document.body.innerText + document.body.innerHTML`)), "a hidden source on a claim is shown by its state, with no title anywhere");
 ok(/supports/.test(await ev(`${T("dv-legend")}.textContent`)) && /contradicts/.test(await ev(`${T("dv-legend")}.textContent`)) && /same claim/.test(await ev(`${T("dv-legend")}.textContent`)) && /gap/.test(await ev(`${T("dv-legend")}.textContent`)), "the legend names the line kinds the canvas does (supports, contradicts, same claim, gap, links)");
 // regions and order, as the artboard has them: the heading and actions, then the picture, then its legend, then the lists
-ok(await ev(`(()=>{const q=(t)=>document.querySelector('[data-testid='+t+']');const f=(a,b)=>!!(q(a).compareDocumentPosition(q(b))&Node.DOCUMENT_POSITION_FOLLOWING);return f('dv-centre-title','dv-focus')&&f('dv-focus','dv-legend')&&f('dv-legend','dv-conn')})()`), "R1 order: title, then the picture, then the legend, then the lists");
+ok(await ev(`(()=>{const q=(t)=>document.querySelector('[data-testid='+t+']');const f=(a,b)=>!!(q(a).compareDocumentPosition(q(b))&Node.DOCUMENT_POSITION_FOLLOWING);return f('dv-kinds','dv-focus')&&f('dv-focus','dv-legend')&&f('dv-legend','dv-centre-title')&&f('dv-centre-title','dv-conn')&&!!q('dv-focus').closest('.dv-fpane')&&!!q('dv-conn').closest('.dv-fside')})()`), "R1 order as the canvas: Highlight chips, the picture and its legend on the left, then the centre's card and the connected list in the aside");
+ok(await ev(`(()=>{const p=document.querySelector('.dv-fpane').getBoundingClientRect(),a=document.querySelector('.dv-fside').getBoundingClientRect();return a.left>=p.right-1&&Math.abs(a.width-340)<2&&Math.abs(a.top-p.top)<4})()`), "the aside is a 340 px column to the right of the picture, level with it (canvas :259)");
+const look = await ev(`JSON.stringify((()=>{const q=(sel)=>document.querySelector(sel);const cs=(e,p)=>getComputedStyle(e)[p];
+  const topic=q('[data-testid=dv-fnode][data-kind=topic] .dv-fshape'),claim=q('[data-testid=dv-fnode][data-kind=claim] .dv-fshape'),src=q('[data-testid=dv-fnode][data-kind=source] .dv-fshape'),same=q('[data-testid=dv-fedge][data-edge=same]');
+  return {topicTag:topic.tagName.toLowerCase(),topicR:topic.getAttribute('r'),srcTag:src.tagName.toLowerCase(),srcR:src.getAttribute('r'),claimFill:cs(claim,'fill'),sameStroke:cs(same,'stroke'),chips:[...document.querySelectorAll('[data-testid=dv-kchip]')].map(c=>c.textContent)}})())`).then(JSON.parse);
+ok(look.topicTag === "circle" && look.topicR === "15" && look.srcTag === "circle" && look.srcR === "8", "artboard: a topic is a circle twice a source's size (30 px vs 16 px), not a rounded square");
+ok(look.claimFill === "rgb(125, 58, 114)" && look.sameStroke === "rgb(125, 58, 114)", "artboard: claims and the same-claim line are plum #7d3a72");
+ok(JSON.stringify(look.chips) === JSON.stringify(["Sources", "Claims", "Gaps", "Topics", "Reports"]), "artboard: the focus state has the Highlight: chips Sources, Claims, Gaps, Topics, Reports");
+await click(`[...document.querySelectorAll('[data-testid=dv-kchip]')].find(c=>c.getAttribute('data-kind')==='claim')`); await sleep(150);
+ok((await attr("[data-testid=dv-fnode][data-kind=claim]", "data-dim")).every((d) => d === "kind") && (await ev(`getComputedStyle(document.querySelector('[data-testid=dv-fnode][data-kind=claim]')).opacity`)) === "0.15", "a Highlight chip dims its kind (opacity 0.15) and changes no place");
+await click(`[...document.querySelectorAll('[data-testid=dv-kchip]')].find(c=>c.getAttribute('data-kind')==='claim')`);
 await shot("focus-source-14", T("dv-centre"));
 await axe("a source centre with a picture (14 neighbours), light"); await scheme("dark"); await axe("a source centre with a picture, dark"); await scheme("light");
 for (const w of [400, 760, 1440]) { await view(w); await inner("the centre picture"); }
+await view(400); await sleep(300);
+const legible = await ev(`JSON.stringify((()=>{const svg=document.querySelector('[data-testid=dv-focus]');const sr=svg.getBoundingClientRect();const k=sr.width/Number(svg.getAttribute('data-w'));const t=svg.querySelector('[data-testid=dv-fnode] text');return {board:svg.getAttribute('data-board'),px:parseFloat(getComputedStyle(t).fontSize)*k,w:sr.width}})())`).then(JSON.parse);
+ok(legible.board === "narrow" && legible.px >= 10, `at 400 px the picture's text is readable: the narrow board, labels ${legible.px.toFixed(1)} px high (at least 10)`);
+await shot("focus-source-14-400px", T("dv-focus-box"), 400);
+await axe("a source picture at 400 px");
 await view(1440);
 // clicking a neighbour makes it the centre; the one you came from has a ring; breadcrumbs go back
 const crumbsN = (await count("[data-testid=dv-crumb]"));

@@ -2,7 +2,7 @@
 // Library.dc.html :1007-1019), the typed edge style per contract edge_type (relStyle, :887-893), the neighbours of each kind of centre.
 import { describe, it, expect } from "vitest";
 import {
-  FOCUS_MAX, FOCUS_GEOM, edgeClassOf, focusLayout, sourceNeighbours, claimNeighbours, topicNeighbours,
+  FOCUS_MAX, FOCUS_GEOM, FOCUS_GEOM_NARROW, edgeClassOf, focusLayout, sourceNeighbours, claimNeighbours, topicNeighbours,
   type FocusNbr, type Names,
 } from "../src/screens/discover/focus-model";
 import type { ClaimRow } from "../src/screens/discover/discover-model";
@@ -81,6 +81,17 @@ describe("focusLayout: the real neighbours, evenly on an ellipse from 12 o'clock
     const l = focusLayout(C, [nb(0, { edge: "contradicts", rel: "contradicts" }), nb(1, { edge: "supports", rel: "supports" })]);
     expect(l.items.map((i) => [i.nbr.key, i.nbr.edge, i.nbr.rel])).toEqual([["source:n0", "contradicts", "contradicts"], ["source:n1", "supports", "supports"]]);
   });
+  it("the narrow board (phone width) keeps the rule: n evenly from 12 o'clock on its own ellipse, with larger type", () => {
+    const l = focusLayout(C, many(3), FOCUS_GEOM_NARROW);
+    expect(l.items.map((i) => deg(i.angle))).toEqual([-90, 30, 150]);
+    expect(l.items[0].x).toBeCloseTo(FOCUS_GEOM_NARROW.cx, 6);
+    expect(FOCUS_GEOM_NARROW.name).toBeGreaterThan(FOCUS_GEOM.name);
+    expect(FOCUS_GEOM_NARROW.w).toBeLessThan(FOCUS_GEOM.w);
+    for (const it of focusLayout(C, many(12), FOCUS_GEOM_NARROW).items) { expect(it.x).toBeGreaterThan(0); expect(it.x).toBeLessThan(FOCUS_GEOM_NARROW.w); }
+  });
+  it("the wide board is the canvas's own: 820 x 660, centre (410,330)", () => {
+    expect([FOCUS_GEOM.w, FOCUS_GEOM.h, FOCUS_GEOM.cx, FOCUS_GEOM.cy]).toEqual([820, 660, 410, 330]);
+  });
   it("MUTANT: the fixed 4-slot layout (the base behaviour: four spokes in a fixed orientation, whatever the neighbours) fails the checks above", () => {
     // what the old Discover did in effect: the same four places, however many neighbours there are
     const fixed4 = (c: { key: string }, nbrs: FocusNbr[]) => {
@@ -147,6 +158,17 @@ describe("sourceNeighbours: its claims (typed), the other sources on the same cl
   it("an edge with no type is never drawn as a neighbour of its own", () => {
     const only = sourceNeighbours("S0", [claim("c9", "Untyped", [edge("", "S0"), edge("", "S5", "Five")])], [], names);
     expect(only).toEqual([]);
+  });
+  it("a source on a claim where THIS source's own edge has no type is not a neighbour, and is not counted (the claim is left out of the picture too)", () => {
+    const cs = [
+      claim("typed", "Typed", [edge("states", "S0"), edge("corroborates", "S1", "Reached")]),
+      claim("untypedMine", "My edge is untyped", [edge("", "S0"), edge("corroborates", "S5", "Only through the untyped claim")]),
+      claim("onlyUntyped", "Only untyped", [edge("", "S0")]),
+    ];
+    const got = sourceNeighbours("S0", cs, [{ id: "content/tool/t1", title: "T" }], names);
+    expect(got.map((g) => g.key)).toEqual(["claim:typed", "source:S1", "topic:content/tool/t1"]);
+    expect(JSON.stringify(got)).not.toContain("Only through the untyped claim");
+    expect(focusLayout({ key: "c" }, got).total).toBe(3);
   });
   it("a source reached through two claims is one neighbour", () => {
     const two = sourceNeighbours("S0", [claim("a", "A", [edge("states", "S0"), edge("corroborates", "S7", "Seven")]), claim("b", "B", [edge("states", "S0"), edge("corroborates", "S7", "Seven")])], [], names);
