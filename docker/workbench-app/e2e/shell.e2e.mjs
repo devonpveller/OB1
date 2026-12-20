@@ -187,7 +187,18 @@ await go("/chat"); // V8 landing R8: Chat is a real screen now (rwr-chat) with o
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
 const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url) && !/\/workbench\/rooms(\?|$)/.test(e.params.request.url));
-ok(wbReqs.length === 8, `each page load reads the six shell endpoints, the attention switch and the account (/workbench/settings) fresh (${wbReqs.length})`);
+// The exact list, sorted (the order of the parallel reads is not fixed). 11 requests per page load:
+//   the six shell endpoints + the attention switch + the account read (the base, 8: whoami, auth/me, sessions, jobs, sources, reopen-candidates, attention, settings), and
+//   three more from rwr-appear-sync-bound: the shell's appearance sync is BOUND to the person it heard, so it asks whoami BEFORE and AFTER its own read of
+//   /workbench/settings (two more whoami; a read that finished before the pre-check began cannot be reused, so the settings list is read a second time).
+const wbGot = wbReqs.map((e) => e.params.request.method + " " + e.params.request.url.replace(/^https?:\/\/[^/]+/, "")).sort();
+const wbWant = [
+  "GET /workbench/auth/me", "GET /workbench/contract/attention", "GET /workbench/contract/cleanup/reopen-candidates?limit=500",
+  "GET /workbench/contract/cleanup/sources?limit=1", "GET /workbench/contract/sessions?state=running&limit=200", "GET /workbench/intake/jobs?limit=100",
+  "GET /workbench/settings", "GET /workbench/settings",
+  "GET /workbench/workspace/whoami", "GET /workbench/workspace/whoami", "GET /workbench/workspace/whoami",
+].sort();
+ok(JSON.stringify(wbGot) === JSON.stringify(wbWant), `each page load reads exactly these 11 /workbench/ endpoints fresh (${wbReqs.length}): ${JSON.stringify(wbGot)}`);
 
 // ---- 8. the rail has no Colours toggle (rwr-shell-fid): the theme is set in Settings > Appearance
 await scheme("light"); await go("/");
