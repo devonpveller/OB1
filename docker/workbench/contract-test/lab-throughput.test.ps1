@@ -478,6 +478,17 @@ try {
   Ok ($skipR -match $skipLoad -and $skipR -notmatch $skipOwn) "the references runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own (it is the contract runner's)"
   # the shared list skips what the contract runner's workbench cannot do, not the rescore (BATCH_RESCORE): that transaction needs the extractor and file scorer stubs, so the references runner's Dredd workbench has them too (test1 saw its before hook fail without)
   Ok ($skipR -match 'stub-extract\.ts' -and $skipR -match 'stub-research\.ts' -and $skipR -match 'EXTRACT_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_KEY=') 'the references runner''s Dredd workbench has the extractor and file scorer stubs the rescore transaction needs'
+  # fix round 2 (test2 saw its images gone mid-run and could not say why): the references runner removes an image only in its final teardown. Every
+  # command that names rmi, prune or 'image rm' must sit inside the finally block of its one try, never in the body or a catch.
+  $tk2 = $null; $pe2 = $null
+  $ra2 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'run-references-tests.ps1'), [ref]$tk2, [ref]$pe2)
+  $tries = @($ra2.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally }, $false))
+  $fin = if ($tries.Count -ge 1) { $tries[0].Finally.Extent } else { $null }
+  $rm = @($ra2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($_.Value -in @('rmi', 'prune') -or ($_.Value -eq 'rm' -and $n.Extent.Text -match '\bimage\b')) }).Count -gt 0) }, $true))
+  $early = @($rm | Where-Object { -not $fin -or $_.Extent.StartOffset -lt $fin.StartOffset -or $_.Extent.EndOffset -gt $fin.EndOffset })
+  Ok ($fin -and $rm.Count -ge 1 -and $early.Count -eq 0) "the references runner removes an image only in its final teardown ($($rm.Count) removal(s), $($early.Count) outside the finally block$(if ($early.Count) { ': line ' + $early[0].Extent.StartLineNumber }))"
+  Ok ((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match 'function Save-Full' -and (Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match '-full-logs') 'the references runner keeps its whole logs beside the evidence (Save-Full, -full-logs), whatever the gate drops'
+
 
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'

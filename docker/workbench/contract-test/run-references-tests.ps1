@@ -116,9 +116,30 @@ function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
+# rw-lab-scan-drift fix round 2: the evidence gate drops every log over its cap (dredd.log, the smoke and migration outputs), so a failed run
+# could not be diagnosed. Every saved log and every smoke output is ALSO written, whole, to a directory BESIDE -Evidence ("<Evidence>-full-logs"), with this
+# run's secrets masked. It is not published and not gated: it is for the person debugging a red. Engine snapshots (images, containers) at each step go there too.
+$fullDir = ($Evidence.TrimEnd([char]92, '/')) + '-full-logs'
+New-Item -ItemType Directory -Force $fullDir | Out-Null
+function Save-Full([string]$name, [string]$text) {
+  try {
+    $t = [string]$text
+    foreach ($sec in @($pw, $appPw, $key, $fsKey)) { if ($sec) { $t = $t.Replace($sec, '***') } }
+    [System.IO.File]::AppendAllText((Join-Path $fullDir $name), $t + "`n", (New-Object System.Text.UTF8Encoding $false))
+  } catch { }
+}
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard
   [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
+  Save-Full $name $text
+}
+# A snapshot of what the engine holds that is ours, written to the full-log directory at the steps where a vanished image or container would show.
+function Snap-Engine([string]$when) {
+  $imgs = (Dk images --format '{{.Repository}}:{{.Tag}}' | Out-String)
+  $ours = @($tag, $testTag, $baseTag, $dreddTag) | ForEach-Object { $null = Dk image inspect $_; "$_ present=$($script:rc -eq 0)" }
+  $ctr = (Dk ps -a --filter "label=$label" --format '{{.Names}} {{.Status}}' | Out-String)
+  Save-Full 'engine-snapshots.log' ("== $(Get-Date -Format o) $when`n" + ($ours -join "`n") + "`ncontainers:`n$ctr`nimages:`n$imgs")
+  return $ours
 }
 # rw-p6a-resolve attempt 2 (tester near-miss 8), kept with rw-p0b's required -Subnet: after the
 # network is created its subnet is read back and must be the pinned one, outside 192.168.0.0/16.
@@ -168,10 +189,7 @@ function Start-Workbench([string]$name, [string]$image, [string]$db, [string]$va
   # shared list) seeds a FILE for Everyone and waits for it to be kept as Only me, which fails in its before hook ("the file was not kept as Only me in time") without them
   if ($Door) { $extra = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-v', "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro",
       '-e', "EXTRACT_URL=http://${extName}:8000", '-e', "RESEARCH_FILE_SCORER_URL=http://${resName}:8000", '-e', "RESEARCH_FILE_SCORER_KEY=$fsKey") }
-  $o = Dk run -d --name $name --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
-    -e "DB_HOST=$db" -e "DB_USER=$role" -e "DB_PASSWORD=$rolePw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
-    -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/wiki -e WIKI_ASSETS_DIR=/wiki/assets `
-    -e CONTRACT_MOUNTS_ROOT=/mounts @extra -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $image
+  $o = Dk run -d --name $name --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `n    -e "DB_HOST=$db" -e "DB_USER=$role" -e "DB_PASSWORD=$rolePw" -e OPEN_BRAIN_URL=http://unreachable.invalid `n    -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/wiki -e WIKI_ASSETS_DIR=/wiki/assets `n    -e CONTRACT_MOUNTS_ROOT=/mounts @extra -v "${vault}:/wiki" -v "$(Join-Path $ob1 'recipes'):/recipes:ro" $image
   if ($script:rc -ne 0) { Fail "workbench $name did not start: $o"; return $false }
   $script:made.containers += $name
   return (Wait-Health $name)
@@ -180,8 +198,7 @@ function Start-Workbench([string]$name, [string]$image, [string]$db, [string]$va
 # STAGING dir mounted: its outputs reach -Evidence only through the gate).
 function Client([string[]]$argv, [string[]]$envs = @()) {
   $e = @(); foreach ($x in $envs) { $e += @('-e', $x) }
-  return Dk run --rm --label $label --network $net -e "WB_KEY=$key" @e -v "${ct}:/ct:ro" -v "${evStage}:/ev" $tag `
-    deno run --allow-net --allow-env --allow-read --allow-write=/ev /ct/references-client.ts @argv
+  return Dk run --rm --label $label --network $net -e "WB_KEY=$key" @e -v "${ct}:/ct:ro" -v "${evStage}:/ev" $tag `n    deno run --allow-net --allow-env --allow-read --allow-write=/ev /ct/references-client.ts @argv
 }
 
 if ($tag -match ':local$' -or $dreddTag -match ':local$' -or $baseTag -match ':local$') { throw 'refusing to build a :local tag' }
@@ -196,8 +213,7 @@ $volBefore = DanglingVolumes
 $made = @{ net = $false; containers = @(); images = @(); smokeDir = $null }
 
 function Start-Db([string]$name, [switch]$WorkbenchRole) {
-  $o = Dk run -d --name $name --label $label --network $net -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain `
-    -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
+  $o = Dk run -d --name $name --label $label --network $net -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=openbrain `n    -v "${stage}:/docker-entrypoint-initdb.d:ro" $PgImage
   if ($script:rc -ne 0) { Fail "postgres $name did not start: $o"; return $false }
   $script:made.containers += $name
   for ($i = 0; $i -lt 150; $i++) {
@@ -349,8 +365,7 @@ try {
   $roleOf = @{ 'integration_test.ts' = $script:wbRole[$dbA]; 'references_integration_test.ts' = @{ role = 'ob_app_memory'; pw = $appPw } }
   foreach ($f in @('integration_test.ts', 'references_integration_test.ts')) {
     $r = $roleOf[$f]
-    $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($r.role)" `
-      @(Get-PodcastArchiveMountArgs $ct) -e "CONTRACT_TEST_DB_PASSWORD=$($r.pw)" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
+    $o = Dk run --rm --label $label --network $net -e "CONTRACT_TEST_DB_HOST=$dbA" -e "CONTRACT_TEST_DB_USER=$($r.role)" `n      @(Get-PodcastArchiveMountArgs $ct) -e "CONTRACT_TEST_DB_PASSWORD=$($r.pw)" $testTag deno test --allow-net --allow-env --allow-read "src/contracts/$f"
     Save "$f.log" $o
     $sum = TestSummary $o
     Check (($script:rc -eq 0) -and $sum.Success -and $sum.Groups[3].Value -eq '0') "${f}: $($sum.Value)"
@@ -388,8 +403,7 @@ try {
       $made.images += $dreddTag
     }
     $gen = Join-Path $wb 'src\contracts\generated'
-    $o = Dk run --rm --label $label --network $net -v "${gen}:/spec:ro" -v "${ct}:/ct:ro" $dreddTag `
-      /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
+    $o = Dk run --rm --label $label --network $net -v "${gen}:/spec:ro" -v "${ct}:/ct:ro" $dreddTag `n      /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
     Save 'dredd.log' ($o -replace $key, '***')
     $clean = $o -replace '\x1b\[[0-9;]*m', ''
     # rw-lab-scan-drift: the evidence gate drops dredd.log (over its cap), so name every failing or errored transaction in the run output
@@ -465,8 +479,7 @@ SELECT count(*) FROM public.sources WHERE id::text LIKE 'f3000000-%';
   Check ($preRows.Trim() -eq '0') "the pre-change workbench wrote no reference rows ($($preRows.Trim()))"
 
   # b. the migration, in the :wt image, against the post-change copy of the vault
-  $o = Dk run --rm --label $label --network $net -e "DB_HOST=$dbC" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" `
-    -e WIKI_GIT_DIR=/wiki -v "${vaultPost}:/wiki" $tag deno run --allow-net --allow-env --allow-read src/contracts/migrate-references.ts
+  $o = Dk run --rm --label $label --network $net -e "DB_HOST=$dbC" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" `n    -e WIKI_GIT_DIR=/wiki -v "${vaultPost}:/wiki" $tag deno run --allow-net --allow-env --allow-read src/contracts/migrate-references.ts
   $migRc = $script:rc
   Save 'migration-report.json' $o
   $rep = $null
@@ -496,8 +509,7 @@ SELECT count(*),
   $o = (Psql $dbC $q).Trim()
   Save 'migration-rows.txt' "total|not user|pin <> current revision|without quote/prefix/suffix/position|pdf without page+quad`n$o"
   $c = $o -split '\|'
-  Check (($c.Count -eq 5) -and ([int]$c[0] -gt 200) -and ($c[1] -eq '0') -and ($c[2] -eq '0') -and ($c[3] -eq '0') -and ($c[4] -eq '0')) `
-    "stored references: $($c[0]); provenance not user: $($c[1]); pin <> current revision: $($c[2]); without a full quote/position: $($c[3]); pdf without page+quad: $($c[4])"
+  Check (($c.Count -eq 5) -and ([int]$c[0] -gt 200) -and ($c[1] -eq '0') -and ($c[2] -eq '0') -and ($c[3] -eq '0') -and ($c[4] -eq '0')) `n    "stored references: $($c[0]); provenance not user: $($c[1]); pin <> current revision: $($c[2]); without a full quote/position: $($c[3]); pdf without page+quad: $($c[4])"
 
   # d. the post-change workbench answers the same requests
   Check (Start-Workbench $postName $tag $dbC $vaultPost) "post-change workbench $postName answers /health"
@@ -521,16 +533,18 @@ SELECT count(*),
   Check (-not $logText.Contains($sentinel) -and -not $logText.Contains('Quoted span')) 'the recorded network log carries no chunk text'
 
   # f. a note the legacy reader listed differently is refused
+  $null = Snap-Engine 'before the refused-vault migration'
   Stage-Vault (Join-Path $ct 'references-vault-refused') $vaultBad
-  $o = Dk run --rm --label $label --network $net -e "DB_HOST=$dbC" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" `
-    -e WIKI_GIT_DIR=/wiki -v "${vaultBad}:/wiki" $tag deno run --allow-net --allow-env --allow-read src/contracts/migrate-references.ts
+  $o = Dk run --rm --label $label --network $net -e "DB_HOST=$dbC" -e DB_USER=ob_app_memory -e "DB_PASSWORD=$appPw" `n    -e WIKI_GIT_DIR=/wiki -v "${vaultBad}:/wiki" $tag deno run --allow-net --allow-env --allow-read src/contracts/migrate-references.ts
   $badRc = $script:rc
   Save 'migration-refused-report.json' $o
-  Check (($badRc -eq 1) -and ($o -match 'notes/bad/duplicate.md') -and ($o -match 'differ before and after')) "a note whose references would differ FAILS the migration (exit $badRc, named)"
+  Check (($badRc -eq 1) -and ($o -match 'notes/bad/duplicate.md') -and ($o -match 'differ before and after')) "a note whose references would differ FAILS the migration (exit $badRc, named)$(if ($badRc -ne 1) { ': ' + $o.Substring(0, [Math]::Min(300, $o.Length)) })"
+  if ($badRc -ne 1) { $null = Snap-Engine "the refused-vault migration exited $badRc" }
   $o = (Psql $dbC "SELECT count(*) FROM public.reference_holders WHERE holder_ref = 'notes/bad/duplicate.md'").Trim()
   Check ($o -eq '0') "nothing was written for the refused note ($o rows)"
 
   # ---------------------------------------------------------------- 7. eleven-router smoke
+  $null = Snap-Engine 'before the smoke'
   Write-Host '[7] the eleven-router smoke: pre-change vs :wt workbench on database C (capture, compare in-process, RED, live-data guard)'
   $smoke = Join-Path $repo 'scripts\checks\smoke-workbench-routers.ps1'
   if (Test-Path $smoke) {
@@ -547,12 +561,14 @@ SELECT count(*),
       # a throw never aborts the run)
       $global:LASTEXITCODE = 0
       try { $o = (& $smoke -Capture $dir -Target $container -Subnet $subnets.smoke -KeyEnv WORKBENCH_KEY *>&1 | Out-String); $rc = $LASTEXITCODE } catch { $o = "THREW: $_"; $rc = -1 }
+      Save-Full ('smoke-capture-' + (Split-Path -Leaf $dir) + '.log') "rc=$rc`n$o"
       return @{ out = $o; rc = $rc }
     }
     function Smoke-Compare([string]$x, [string]$y) {
       # In-process with ONE array argument: '-File ... -Compare $a $b' binds $b to -Capture and the
       # script refuses it (exit 2) - attempt 1 of this item used that shape (tester finding F1).
       $o = (& $smoke -Compare @($x, $y) *>&1 | Out-String)
+      Save-Full ('smoke-compare-' + (Split-Path -Leaf $x) + '-' + (Split-Path -Leaf $y) + '.log') $o
       return @{ out = $o; rc = $LASTEXITCODE; pass = ([regex]::Matches($o, '(?m)^\s*PASS\s')).Count; fail = ([regex]::Matches($o, '(?m)^\s*FAIL\s')).Count }
     }
     $pre = Join-Path $own 'smoke-pre-change'; $post = Join-Path $own 'smoke-post-change'
@@ -604,6 +620,7 @@ SELECT count(*),
   Fail "aborted: $_"
 } finally {
   Write-Host '[8] teardown'
+  Save-Full 'engine-snapshots.log' "== $(Get-Date -Format o) teardown starts (fail so far: $($script:fail))"
   # -v: a container's ANONYMOUS volumes go with it (attempt 1 left one Postgres data volume per
   # database). Each container's volumes are recorded first, so the check below is about OURS:
   # other sessions' disposable runs on the same host create and orphan volumes concurrently.
@@ -652,6 +669,7 @@ SELECT count(*),
   if ($made.smokeDir) { Remove-Item $made.smokeDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 Write-Host "evidence: $Evidence"
+Write-Host "full logs (not gated, not published): $fullDir"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'
 exit 0
