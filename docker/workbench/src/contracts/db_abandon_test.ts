@@ -183,6 +183,45 @@ Deno.test("poolDb(signal), review 1 D2: a statement answered after the abandon t
   assertEquals(thrown, [ABANDONED]);
 });
 
+// The class "guardedDb's pre-send check, for every statement kind a tx can send after the abandon" (review 3 / OWN-8): the check must not exempt
+// any statement text, and the tx's own COMMIT / ROLLBACK must not go out on the dropped client either.
+async function afterAbandon(body: (t: { query: (s: string) => Promise<unknown[]> }) => Promise<unknown>) {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const p = poolDb(pool, ac.signal).tx(async (t) => {
+    await t.query("A");
+    await new Promise((r) => setTimeout(r, 30)); // not a database call; the abandon fires during it
+    return await body(t);
+  });
+  const rej = assertRejects(() => p, Error); // ABANDONED, or the callback's own error: either way the call is rejected at the abandon
+  await new Promise((r) => setTimeout(r, 10));
+  ac.abort();
+  await rej;
+  await new Promise((r) => setTimeout(r, 60));
+  return clients[0];
+}
+Deno.test("poolDb(signal), review 3 probe G: a callback that swallows the abandon error and returns normally gets no COMMIT sent on the dropped connection", async () => {
+  const c = await afterAbandon(async (t) => {
+    try { await t.query("B"); } catch { /* swallowed */ }
+    return "done";
+  });
+  assertEquals(c.queries, ["BEGIN", "A"], "a statement (COMMIT?) was sent after the abandon");
+  assertEquals([c.ended, c.released], [1, 1]);
+});
+for (const kind of ["COMMIT", "ROLLBACK", "BEGIN", "SELECT 1"]) {
+  Deno.test(`poolDb(signal), review 3: a callback that sends ${kind} itself after the abandon is refused (no statement text is exempt from the pre-send check)`, async () => {
+    const c = await afterAbandon(async (t) => {
+      try { await t.query(kind); } catch { /* refused */ }
+      return "done";
+    });
+    assertEquals(c.queries, ["BEGIN", "A"], `${kind} was sent after the abandon`);
+  });
+}
+Deno.test("poolDb(signal), review 3: a callback that fails with its OWN error after the abandon gets no ROLLBACK sent on the dropped connection", async () => {
+  const c = await afterAbandon(() => Promise.reject(new Error("callback's own failure")));
+  assertEquals(c.queries, ["BEGIN", "A"], "a ROLLBACK was sent after the abandon");
+});
+
 Deno.test("poolDb(signal), fix round 1 probe C: an end() that never settles does not keep the pool slot - it goes back after the grace", async () => {
   const { pool, clients } = fakePool();
   const ac = new AbortController();

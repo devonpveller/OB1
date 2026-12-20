@@ -604,8 +604,7 @@
     "edits": [
       {
         "file": "contracts/db.ts",
-        "find": "if (signal.aborted) throw new Error(ABANDONED);
-      const rows = (await c.queryObject<T>(sql, args)).rows;",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows = (await c.queryObject<T>(sql, args)).rows;",
         "replace": "const rows = (await c.queryObject<T>(sql, args)).rows;"
       }
     ]
@@ -615,10 +614,48 @@
     "edits": [
       {
         "file": "contracts/db.ts",
-        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;
-      if (signal.aborted) throw new Error(ABANDONED);
-      return rows;",
+        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;\n      if (signal.aborted) throw new Error(ABANDONED);\n      return rows;",
         "replace": "return (await c.queryObject<T>(sql, args)).rows;"
+      }
+    ]
+  },
+  {
+    "name": "OWN-8 (review 3) the pre-send check exempts COMMIT (`sql !== \"COMMIT\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"COMMIT\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-9 (review 3) the pre-send check exempts ROLLBACK (`sql !== \"ROLLBACK\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"ROLLBACK\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-10 (review 3) the pre-send check exempts BEGIN (`sql !== \"BEGIN\"`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql !== \"BEGIN\") throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "OWN-11 (review 3) the tx's ROLLBACK is sent even after the abandon (`if (!signal.aborted)` -> `if (true)`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (!signal.aborted) {\n              try {\n                await c.queryObject(\"ROLLBACK\");",
+        "replace": "if (true) {\n              try {\n                await c.queryObject(\"ROLLBACK\");"
       }
     ]
   }
