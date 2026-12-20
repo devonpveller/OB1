@@ -3,7 +3,7 @@
 // server's file / history / research / reference routes). Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is
 // axe-core. Every check prints PASS/FAIL; exit 1 on any failure.
 // "A second tab" is the driver writing the same file straight at the stub (the same route and the same if_match rule).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
 import { overflowExpr } from "./overflow.mjs";
 
@@ -34,7 +34,7 @@ await viewport(1440, 900);
 const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
 const setMode = (m) => stub(`/__mode/${m}`, "POST");
 const scheme = (v) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: v }] });
-const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36, a: 65, s: 83, r: 82 };
+const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, End: 35, Home: 36, a: 65, s: 83, r: 82 };
 const key = async (k, modifiers = 0, commands) => {
   const vk = KEYS[k] ?? k.toUpperCase().charCodeAt(0);
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: k, code: k.length === 1 ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: vk, modifiers, ...(commands ? { commands } : {}) });
@@ -151,22 +151,27 @@ await key("Escape");
 ok(await until(`!document.querySelector('[data-testid=source-drawer]')`), "Esc closes the drawer");
 
 // ---- 6. the In this doc tabs
-const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`));
-ok(JSON.stringify(names) === JSON.stringify(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]), `seven tabs: ${names}`);
-// what each tab really renders today: References, Coverage, Topics (rwr-topics) History (rwr-doc-history / history-polish), Details and Export (rwr-doc-details-export) are built
-// (their own panel, no placeholder); the others say plainly they are not built yet. No tab shows an alert or a blank (rw-e2e-sronly-404:
-// this once asserted "not built yet" for all seven; V6 landing fix 7: Topics and History are built in the integrated app)
-const BUILT = { References: "refs-tab", Coverage: "cov-panel", Topics: "tpc-panel", History: "hist-panel", Details: "details", Export: "export" };
+// rwr-doc-tools-panel: a vertical list of seven tools in the canvas order (canvas v95, project/Document.dc.html), Refine is gone
+const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.firstChild.textContent.trim()))`));
+const ORDER = ["References", "Find sources", "Coverage", "Topics", "History", "Details", "Export"];
+ok(JSON.stringify(names) === JSON.stringify(ORDER), `seven tools in the canvas order: ${names}`);
+ok(!/Refine|not built yet/.test(await ev(`document.querySelector('[data-testid=in-this-doc]').innerText`)), "no Refine tool and no 'not built yet' anywhere in the tool area");
+// every tool is built: its own panel, the title / "this document" tag / blurb above it, never an alert or a blank
+const BUILT = { References: "refs-tab", "Find sources": "find-tab", Coverage: "cov-panel", Topics: "tpc-panel", History: "hist-panel", Details: "details", Export: "export" };
+const ID = { References: "references", "Find sources": "find", Coverage: "coverage", Topics: "topics", History: "history", Details: "details", Export: "export" };
 const tabSeen = {};
 for (const t of names) {
-  await click(`[data-testid=dtab-${t.toLowerCase()}]`);
-  tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\./.test(document.querySelector('[role=tabpanel]').textContent),real:${JSON.stringify(BUILT[t] ?? null)}?!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t] ?? "none"}]'):null,a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length})`));
+  await click(`[data-testid=dtab-${ID[t]}]`);
+  tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\\./.test(document.querySelector('[role=tabpanel]').textContent),real:!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t]}]'),a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length,title:document.querySelector('[data-testid=dhead] h2').textContent,tag:document.querySelector('[data-testid=dhead] .doc-tool-tag').textContent,blurb:document.querySelector('[data-testid=dhead-blurb]').textContent.length})`));
 }
-const truth = names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && (BUILT[t] ? tabSeen[t].real === true && !tabSeen[t].soon : tabSeen[t].soon && tabSeen[t].p.includes(`${t} is not built yet`)));
-ok(truth, `each tab renders what it is today: ${Object.keys(BUILT).join(" and ")} their own panel, the rest "<tab> is not built yet", never an alert or a blank: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, BUILT[t] ? tabSeen[t].real : tabSeen[t].soon])))}`);
+ok(names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && tabSeen[t].real === true && !tabSeen[t].soon && tabSeen[t].title === t && tabSeen[t].tag === "this document" && tabSeen[t].blurb > 40), `each tool shows its title, the 'this document' tag, a blurb and its own panel: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, tabSeen[t].real])))}`);
 await ev(`document.querySelector('[data-testid=dtab-references]').click(); document.querySelector('[data-testid=dtab-references]').focus()`);
-await key("ArrowRight"); await key("End");
-ok(await ev(`document.activeElement.textContent`) === "Export" && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowRight and End move between the tabs");
+await key("ArrowDown"); await key("ArrowDown");
+ok(await ev(`document.activeElement.textContent`) .startsWith("Coverage") && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowDown moves down the vertical list");
+await key("End");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Export"), "End moves to the last tool");
+await key("ArrowUp");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Details"), "ArrowUp moves up the vertical list");
 await click("[data-testid=dtab-references]");
 
 // ---- 7. selected-text toolbar: Research this (keyboard and mouse)
@@ -303,6 +308,53 @@ const acct = (await stub("/__log")).filter((x) => x.url.startsWith("/workbench/s
 ok(acct.length > 0 && acct.every((x) => !/PLANTED|ALPHA/.test(x.body)), "the account keys written hold identifiers only");
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
+
+// ---- 14. rwr-doc-tools-panel: the numbers on the list at 0, 1, a typical count, 99 and 100 (never one fixed fixture), the layout at 1440 and 400 px
+const SHOTS = existsSync("/shots") ? "/shots" : null;
+const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
+const listText = () => ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`).then(JSON.parse);
+const SIZES = [[0, 0, 0, "0 queued", "0 open", "0 changes"], [1, 1, 1, "1 queued", "1 open", "1 change"], [6, 4, 2, "6 queued", "4 open", "2 changes"], [99, 99, 99, "99 queued", "99 open", "99 changes"], [100, 100, 100, "99+ queued", "99+ open", "99+ changes"]];
+for (const [q, g, c, wq, wo, wc] of SIZES) {
+  await stub("/__reset", "POST"); await setMode("alice");
+  await stub(`/__plant/${q}/${g}/${c}`, "POST");
+  await openDoc();
+  const want = [`References ${wq}`, "Find sources", `Coverage ${wo}`, "Topics", `History ${wc}`, "Details", "Export"];
+  ok(await until(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))===${JSON.stringify(JSON.stringify(want))}`, 80), `the list at ${q} queued / ${g} gaps / ${c} changes reads ${JSON.stringify(want)}: ${JSON.stringify(await listText())}`);
+}
+// the tool survives a reload (the address of this document keeps it; nothing is stored in the browser)
+await stub("/__reset", "POST"); await setMode("alice");
+await openDoc();
+await click("[data-testid=dtab-history]");
+ok((await ev("location.search")) === "?tool=history", `the choice is in the address: ${await ev("location.search")}`);
+await reload();
+ok(await openDoc() || true, "reopened");
+ok(await until(`document.querySelector('[data-testid=dtab-history]')?.getAttribute('aria-selected')==='true'`), "History is still the tool after a reload");
+// a planted private title never reaches the page title or the address
+ok(!/ALPHA/.test(await ev("document.title + location.href")), "no private title in the page title or the address");
+await go(H(CPU) + "?tool=refine");
+await until(`!!document.querySelector('[data-testid=dtab-references]')`);
+ok(await ev(`document.querySelector('[data-testid=dtab-references]').getAttribute('aria-selected')`) === "true", "an unknown ?tool= falls back to References");
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await stub("/__reset", "POST"); await setMode("alice");
+  await stub("/__plant/100/100/100", "POST");
+  await openDoc();
+  await until(`/99\\+ queued/.test(document.querySelector('[data-testid=dtab-references]')?.textContent||'')`, 80);
+  for (const t of names) {
+    await click(`[data-testid=dtab-${ID[t]}]`);
+    await sleep(250);
+    const o = await ev(overflowExpr({ root: "main", scroll: "any", edge: "right" }));
+    ok(o.length === 0, `at ${w}px, ${t} (largest fixture): nothing in main overflows` + (o.length ? " " + JSON.stringify(o) : ""));
+    await axe(`${w}px, ${t} tool`);
+    await shot(`doc-tools-${w}-${ID[t]}`);
+  }
+  const lay = JSON.parse(await ev(`(()=>{const a=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(), l=document.querySelector('.doc-tools-list').getBoundingClientRect(), m=document.querySelector('.doc-tools-main').getBoundingClientRect(); return JSON.stringify({aw:Math.round(a.width), listLeftOfPanel:l.right<=m.left+1, listAbovePanel:l.bottom<=m.top+1})})()`));
+  if (w === 1440) ok(lay.aw === 440 && lay.listLeftOfPanel, `1440 px: the aside is 440 px wide with the list beside the panel: ${JSON.stringify(lay)}`);
+  else ok(lay.listAbovePanel, `400 px: the list sits above the panel: ${JSON.stringify(lay)}`);
+}
+await viewport(1440, 900);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} tool list (References)`); }
+await scheme("light");
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

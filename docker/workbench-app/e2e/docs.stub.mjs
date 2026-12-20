@@ -7,6 +7,7 @@
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createFake();
@@ -15,6 +16,13 @@ const fake = createFake();
 // its 400/404 rules; without them the editor e2e's console held three 404s (rw-e2e-sronly-404).
 const ownsDoc = (who, path) => { const d = fake.db().docs.get(path); return !!d && d.owner === who.sub; };
 const gaps = createGapsFake({ ownsDocument: ownsDoc, isListed: ownsDoc });
+// rwr-doc-tools-panel: the numbers on the tool list. The driver plants a size with POST /__plant/<queued>/<gaps>/<changes> (alice, the CPU document):
+// the To place queue answers that many cites (the shape of routes/pending_refs.ts), the gaps and the changes come from their own fakes. Nothing is
+// planted until it is asked, so every other run of this stub answers exactly as before.
+const chg = createChangesFake({ docs: fake });
+let queued = null, changesOn = false;
+const CPU_PATH = "documents/k-a/Hardware/cpu.md";
+const queueRows = (n) => Array.from({ length: n }, (_, i) => ({ id: `9e${String(i).padStart(6, "0")}-0000-4000-8000-${String(i).padStart(12, "0")}`, path: CPU_PATH, source_id: null, claim_id: null, section: "", quote: "", added_from: "chat", created_at: new Date(Date.UTC(2026, 11, 1, 0, 0, i)).toISOString() }));
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
@@ -34,7 +42,15 @@ http.createServer((req, res) => {
       const db = fake.db();
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research });
     }
-    if (p === "/__reset") { fake.reset(); gaps.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); gaps.reset(); chg.reset(); queued = null; changesOn = false; log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    const pl = /^\/__plant\/(\d+)\/(\d+)\/(\d+)$/.exec(p);
+    if (pl) {
+      const [q, g, c] = pl.slice(1).map(Number);
+      queued = q; changesOn = true;
+      for (let i = 0; i < g; i++) gaps.handle(PEOPLE.alice, "POST", "/workbench/contract/gaps", { path: CPU_PATH, text: `ALPHA gap number ${i}`, origin: "user" });
+      for (let i = 0; i < c; i++) chg.plant("alice", { path: CPU_PATH, title: `ALPHA change ${i}`, kind: "chat" });
+      return json({ queued: q, gaps: g, changes: c });
+    }
     const m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, body: raw });
@@ -68,6 +84,11 @@ http.createServer((req, res) => {
     // the lifecycle routes take JSON only (documents_lifecycle.ts jsonOnly)
     if (["/workbench/documents/unarchive", "/workbench/documents/delete-forever", "/workbench/documents/empty-trash"].includes(p)
       && !/^application\/json/.test(req.headers["content-type"] || "")) return json({ error: "this route takes application/json" }, 415);
+    if (queued !== null && p === "/workbench/contract/documents/pending-refs" && req.method === "GET" && mode === "alice" && u.searchParams.get("path") === CPU_PATH) {
+      const rows = queueRows(queued);
+      return json({ path: CPU_PATH, pending_refs: rows.slice(0, 100), total: rows.length });
+    }
+    if (changesOn && p.startsWith("/workbench/documents/changes")) { const cr = chg.handle(mode, req.method, req.url); if (cr) return json(cr.body, cr.status); }
     const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
       || (p === "/workbench/documents/references" && req.method === "GET");
     if (gapsRoute) { const g = gaps.handle(me, req.method, req.url, body); if (g) return json(g.body, g.status); }

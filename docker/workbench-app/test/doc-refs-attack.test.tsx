@@ -91,7 +91,15 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const typeAt = (needle: string, ins: string) => act(() => { const v = view(); const at = v.state.doc.toString().indexOf(needle); v.dispatch({ changes: { from: at, insert: ins } }); });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const searchFor = (term: string) => { fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
+const searchFor = (term: string) => { fireEvent.click(screen.getByTestId("dtab-find")); fireEvent.change(screen.getByTestId("find-q"), { target: { value: term } }); fireEvent.click(screen.getByTestId("find-go")); };
+
+const toRefs = () => fireEvent.click(screen.getByTestId("dtab-references"));
+const searchAndAdd = async (term: string, sid: string) => { // rwr-doc-tools-panel: the search is its own tool; the add is done there, then the queue is looked at in References
+  searchFor(term);
+  fireEvent.click(await screen.findByTestId(`find-add-${sid}`));
+  await waitFor(() => expect(screen.getByTestId(`find-row-${sid}`).textContent).toMatch(/waiting/i));
+  toRefs();
+};
 
 describe("ATTACK", () => {
   it("A1 a confirmation whose target vanished must not leave every destructive button locked", async () => {
@@ -99,9 +107,10 @@ describe("ATTACK", () => {
     const [a] = queued();
     fireEvent.click(screen.getByTestId(`toplace-remove-${a}`));
     fake.state().pending.delete(a); // another browser placed/removed it
-    searchFor("unrated");
-    fireEvent.click(await screen.findByTestId(`find-add-${S_BARE}`));
+    // the confirmation is held by the References tool; the add is done in Find sources, which leaves References: the confirmation goes with it
+    await searchAndAdd("unrated", S_BARE);
     await waitFor(() => expect(queued()).not.toContain(a));
+    expect(screen.queryByTestId(`confirm-${a}`)).toBeNull();
     await wait(300);
     const btns = screen.getAllByRole("button").filter((b) => /^Remove$|Place at cursor/.test(b.textContent ?? ""));
     expect(btns.every((b) => (b as HTMLButtonElement).disabled)).toBe(false);
@@ -201,9 +210,21 @@ describe("ATTACK", () => {
     const row = queueRow((r) => r.source_id === S_NEW);
     await screen.findByText("ALPHA Memory timings");
     fake.state().sources.get(S_NEW)!.held = true; fake.state().sources.get(S_NEW)!.owner = "u-bob"; // now hidden from alice
-    searchFor("unrated");
-    fireEvent.click(await screen.findByTestId(`find-add-${S_BARE}`));
+    await searchAndAdd("unrated", S_BARE);
     await waitFor(() => expect(queued().length).toBe(3));
+    await wait(300);
+    expect(screen.queryByText("ALPHA Memory timings")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId(`toplace-title-${row.id}`).textContent).toMatch(/not available any more/));
+  });
+  it("A6b the same inside the References tool: a read of the queue it triggers itself (removing another row) drops the old title too", async () => {
+    await openRefs();
+    const row = queueRow((r) => r.source_id === S_NEW);
+    const other = queued().find((id) => id !== row.id)!;
+    await screen.findByText("ALPHA Memory timings");
+    fake.state().sources.get(S_NEW)!.held = true; fake.state().sources.get(S_NEW)!.owner = "u-bob";
+    fireEvent.click(screen.getByTestId(`toplace-remove-${other}`));
+    fireEvent.click(within(screen.getByTestId(`confirm-${other}`)).getByTestId("confirm-yes"));
+    await waitFor(() => expect(queued()).not.toContain(other));
     await wait(300);
     expect(screen.queryByText("ALPHA Memory timings")).toBeNull();
     await waitFor(() => expect(screen.getByTestId(`toplace-title-${row.id}`).textContent).toMatch(/not available any more/));
@@ -217,13 +238,13 @@ describe("ATTACK", () => {
   });
   it("A8 results of an open search never list a source once it is cited (place)", async () => {
     await openRefs();
-    searchFor("ALPHA");
-    await screen.findByTestId("find-results");
     const row = queueRow((r) => r.source_id === S_NEW);
     cursorAfter("The board fits it.");
     fireEvent.click(screen.getByTestId(`place-${row.id}`));
     await waitFor(() => expect(queued()).not.toContain(row.id));
     await wait(600);
+    searchFor("ALPHA"); // the search is its own tool: it is made after the place, and the source is cited now, so it is never listed
+    await screen.findByTestId("find-results");
     expect(screen.queryByTestId(`find-row-${S_NEW}`)).toBeNull();
   });
   it("A9 place at cursor 0 in a non-empty doc sends nothing", async () => {
@@ -239,9 +260,10 @@ describe("ATTACK", () => {
     const [a, b] = queued();
     fireEvent.click(screen.getByTestId(`toplace-remove-${b}`));
     fake.state().pending.delete(a);
-    searchFor("unrated");
-    fireEvent.click(await screen.findByTestId(`find-add-${S_BARE}`));
+    await searchAndAdd("unrated", S_BARE); // leaving References drops the open confirmation: it is asked again, for the SAME target
     await waitFor(() => expect(queued()).not.toContain(a));
+    expect(screen.queryByTestId(`confirm-${b}`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`toplace-remove-${b}`));
     fireEvent.click(within(screen.getByTestId(`confirm-${b}`)).getByTestId("confirm-yes"));
     await waitFor(() => expect(queued()).not.toContain(b));
     expect(sent(/pending-refs\//, "DELETE").length).toBe(1);
@@ -264,11 +286,16 @@ describe("surviving mutants and the notes", () => {
     searchFor("ALPHA");
     await screen.findByTestId("find-results");
     failHolders = true;
-    fireEvent.click(screen.getByTestId(`cited-remove-${REF_COOL}`));
-    fireEvent.click(within(screen.getByTestId(`confirm-${REF_COOL}`)).getByTestId("confirm-yes"));
-    await waitFor(() => expect(screen.getByTestId("cited-failed")).toBeTruthy());
+    // rwr-doc-tools-panel: the cited list is no longer reloaded under open results (Remove is in References, a different tool), so the cited list
+    // going unreadable is met in Find sources by an Add, which reads it again: it adds nothing and says why. A new search shows no result (M9b).
+    const n = bodies.length;
+    fireEvent.click(await screen.findByTestId(`find-add-${S_BARE}`));
+    await waitFor(() => expect(screen.getByTestId("refs-msg").textContent).toMatch(/could not be checked/));
+    expect(bodies.slice(n).filter((b) => b.method === "POST" && /pending-refs/.test(b.url))).toEqual([]);
+    fireEvent.change(screen.getByTestId("find-q"), { target: { value: "ALPHA " } });
+    fireEvent.click(screen.getByTestId("find-go"));
+    await waitFor(() => expect(screen.getByTestId("find-failed")).toBeTruthy());
     expect(screen.queryAllByTestId("find-row").length).toBe(0);
-    await waitFor(() => expect(screen.getByTestId("find-wait")).toBeTruthy());
   });
   it("M9b a search made while the cited list cannot be read shows no results", async () => {
     await openRefs();
@@ -292,9 +319,12 @@ describe("surviving mutants and the notes", () => {
     await openRefs();
     fireEvent.click(screen.getByTestId(`cited-remove-${REF_COOL}`));
     fake.state().holders.set(CPU, fake.state().holders.get(CPU)!.filter((h) => h.reference_id !== REF_COOL));
-    searchFor("unrated"); // a read of the holders
+    searchFor("unrated"); // a read of the holders, in the other tool: leaving References drops the open confirmation
     await screen.findByTestId("find-results");
+    toRefs();
+    await waitFor(() => expect(screen.getByTestId("cited-list")).toBeTruthy());
     await waitFor(() => expect(screen.queryByTestId(`confirm-${REF_COOL}`)).toBeNull());
+    expect(screen.queryByTestId(`cited-remove-${REF_COOL}`)).toBeNull(); // and the vanished holder is not listed
     await waitFor(() => { const [a] = queued(); expect((screen.getByTestId(`toplace-remove-${a}`) as HTMLButtonElement).disabled).toBe(false); });
   });
   it("a hidden-in-session source is listed WITH its tag (the server's tag is shown, not dropped)", async () => {

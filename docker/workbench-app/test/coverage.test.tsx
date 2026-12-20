@@ -87,7 +87,7 @@ describe("the tab reads your gaps and the count equals the open ones", () => {
     gaps.plantGap(A, { path: CPU, text: "ALPHA dismissed one", state: "dismissed" });
     gaps.plantGap(A, { path: "documents/k-a/Stack/gateway.md", text: "ALPHA another document's gap" });
     await openDoc(CPU, false);
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 2"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 2 open"));
     await waitFor(() => expect(screen.getByTestId("dbadge-coverage").textContent).toBe("2"));
     fireEvent.click(screen.getByTestId("dtab-coverage"));
     await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(2));
@@ -95,11 +95,11 @@ describe("the tab reads your gaps and the count equals the open ones", () => {
     await waitFor(() => expect(within(screen.getByTestId("cov-covered")).getAllByRole("listitem").length).toBe(1));
     expect(panel().textContent).not.toMatch(/dismissed one|another document/);
   });
-  it("with no open gap there is no number on the tab (a count is never made up while loading or after a failed read)", async () => {
+  it("with no open gap the tab reads '0 open' as the canvas does (rwr-doc-tools-panel); a count is never made up while loading or after a failed read: then there is no number", async () => {
     await openDoc(CPU, false);
     await waitFor(() => expect(requestLog().some((r) => r.url.startsWith("/workbench/contract/gaps"))).toBe(true));
     await new Promise((r) => setTimeout(r, 50));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 0 open"));
     cleanup(); failGaps = true;
     await openDoc();
     await waitFor(() => expect(screen.getByTestId("cov-gaps-err").textContent).toMatch(/could not read/i));
@@ -111,10 +111,10 @@ describe("the tab reads your gaps and the count equals the open ones", () => {
     await waitFor(() => expect(screen.getByTestId("cov-box")).toBeTruthy());
     fireEvent.change(screen.getByTestId("cov-box"), { target: { value: "ALPHA one" } });
     fireEvent.click(screen.getByTestId("cov-add"));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
     fireEvent.click(within(rowByText("ALPHA one")).getByRole("button", { name: /^remove/i }));
     fireEvent.click(within(rowByText("ALPHA one")).getByTestId(/^gap-remove-ok-/));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 0 open"));
   });
 });
 
@@ -255,7 +255,7 @@ describe("research the ticked gaps in one run", () => {
     expect(sent.length).toBe(1);
     expect(new Set(sent[0].body.ids)).toEqual(new Set([g1.id, g2.id]));
     await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
     const runs = within(screen.getByTestId("cov-researching")).getAllByTestId("gap-run").map((e) => e.getAttribute("data-run"));
     expect(new Set(runs).size).toBe(1);
     await waitFor(() => expect(btn().disabled).toBe(true));
@@ -292,14 +292,14 @@ describe("research the ticked gaps in one run", () => {
     fireEvent.click(screen.getByTestId("gap-tick-" + g2.id));
     fireEvent.click(screen.getByTestId("cov-research"));
     await waitFor(() => expect(within(screen.getByTestId("cov-researching")).getAllByRole("listitem").length).toBe(2));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 0 open"));
     const job = gaps.rows()[0].job_id!;
     gaps.finishRun(job, { covers: [g1.id] });
     fireEvent.click(screen.getByTestId("cov-recheck"));
     await waitFor(() => expect(within(screen.getByTestId("cov-covered")).getAllByRole("listitem").length).toBe(1));
     await waitFor(() => expect(within(screen.getByTestId("cov-covered")).getAllByRole("listitem")[0].textContent).toMatch(/first/));
     await waitFor(() => expect(within(screen.getByTestId("cov-mine")).getAllByRole("listitem").length).toBe(1));
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
   });
   it("Mark covered and Reopen use PATCH on the one gap", async () => {
     const g1 = gaps.plantGap(A, { path: CPU, text: "ALPHA first" });
@@ -347,7 +347,7 @@ describe("two identities: bob never sees alice's gaps or needs, counts, totals o
   it("bob on his own document sees only his own gap and need, a count of his own, and no trace of alice's marker anywhere on the page or in what was sent", async () => {
     plant(); who = "bob";
     await openDoc(BRAVO);
-    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1"));
+    await waitFor(() => expect(screen.getByTestId("dtab-coverage").textContent).toBe("Coverage 1 open"));
     await waitFor(() => expect(within(screen.getByTestId("cov-found")).getAllByRole("listitem").length).toBe(1));
     await waitFor(() => expect(panel().textContent).toMatch(/BRAVO own gap/));
     expect(document.body.innerHTML).not.toMatch(new RegExp(`${MARK}|ALPHA`));
@@ -455,11 +455,10 @@ describe("nothing private in the browser or on shared surfaces", () => {
 });
 
 describe("the tab strip", () => {
-  it("other tabs still say they are not built yet; Coverage is built and its panel is the tab's own", async () => {
+  it("Refine is gone from the list (rwr-doc-tools-panel); Coverage is built and its panel is the tab's own", async () => {
     await openDoc(CPU, false);
     const strip = screen.getByTestId("in-this-doc");
-    fireEvent.click(within(strip).getByRole("tab", { name: "Refine" }));
-    await waitFor(() => expect(within(strip).getByRole("tabpanel").textContent).toMatch(/Refine is not built yet/));
+    expect(within(strip).queryByRole("tab", { name: /Refine/ })).toBeNull();
     fireEvent.click(within(strip).getByRole("tab", { name: /Coverage/ }));
     expect(within(strip).getByRole("tabpanel").textContent).not.toMatch(/not built yet/);
   });
