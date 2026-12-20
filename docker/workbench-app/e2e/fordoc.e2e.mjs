@@ -132,6 +132,9 @@ ok(await ev(`document.querySelector('[data-testid=fd-hop-2]').getAttribute('aria
 const rows = await ev(`[...document.querySelectorAll('[data-testid=fd-gap]')].map(b=>b.textContent)`);
 ok(rows.length === 2 && !rows.some((t) => /closed interhub|BRAVO/.test(t)), `two open gaps between topics (the closed one is not shown): ${rows.length}`);
 ok(await count("[data-testid=fd-gap-line]") === 1, "one dashed amber line, between the two topics a gap names");
+ok(await count("[data-testid=fd-gap-chip]") === 1 && /^unclear: ZETA Cooling/.test(await text("[data-testid=fd-gap-chip]")), "the gap line carries the canvas's labelled chip ('unclear: ...')");
+await click("body"); await ev(`document.querySelector('[data-testid=fd-gap-chip]').dispatchEvent(new MouseEvent("click",{bubbles:true}))`);
+ok(await until(`!!document.querySelector('[data-testid=fd-side-a]')`), "a click on the chip opens that gap's detail");
 ok(await pickGap("ZETA Cooling"), "a gap opens its detail");
 ok(/ZETA Cooling/.test(await text("[data-testid=fd-side-a]")) && /ZETA Acoustics/.test(await text("[data-testid=fd-side-b]")), "the detail says what each side holds");
 const rhref = await ev(`document.querySelector('[data-testid=fd-research]')?.getAttribute('href')`);
@@ -182,7 +185,19 @@ await setMode("alice");
 const shot = async (name) => { try { const r = await send("Page.captureScreenshot", { format: "png" }); if (r.result?.data) await fetch(`http://stub:9000/__shot/${name}`, { method: "POST", body: r.result.data }); } catch { /* the lab has no shot folder */ } };
 // an SVG <g> has no .click(): a real click event on it, as a pointer would send
 const clickSvg = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return false; e.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})); return true;})()`);
-const shapeOf = (n) => Array.from({ length: n }, (_, i) => ({ cited: (i % 4) + 1, near: i % 3 }));
+// the tester's ranges: 0-20 topics, cited 0-12 and near 0-9 per topic, varying by topic
+const shapeOf = (n) => Array.from({ length: n }, (_, i) => ({ cited: (i * 5 + 3) % 13, near: (i * 4 + 1) % 10 }));
+const geometry = () => ev(`(()=>{ const rs=e=>{const b=e.getBoundingClientRect();return {x0:b.left,y0:b.top,x1:b.right,y1:b.bottom,k:(e.closest('[data-key]')||{dataset:{}}).dataset.key||'doc'}};
+  const hit=(a,b)=>a.x0<b.x1&&b.x0<a.x1&&a.y0<b.y1&&b.y0<a.y1;
+  const labels=[...document.querySelectorAll('[data-testid=fd-label]')].map(rs);
+  const dots=[...document.querySelectorAll('[data-testid=fd-node] .fd-shape')].map(rs);
+  const bad=[];
+  labels.forEach((l,i)=>{ dots.forEach(d=>{ if(hit(l,d)) bad.push(l.k+' name on '+d.k); }); labels.forEach((m,j)=>{ if(j>i&&hit(l,m)) bad.push(l.k+' name on '+m.k); }); });
+  dots.forEach((a,i)=>dots.forEach((b,j)=>{ if(j>i){ const ra=(a.x1-a.x0)/2, rb=(b.x1-b.x0)/2; if(Math.hypot((a.x0+ra)-(b.x0+rb),(a.y0+ra)-(b.y0+rb))<ra+rb-1) bad.push(a.k+' dot on '+b.k); } }));
+  const svg=document.querySelector('[data-testid=fd-graph]'), sb=svg.getBoundingClientRect(), vb=svg.viewBox.baseVal;
+  const scale=sb.width/vb.width, lab=document.querySelector('[data-testid=fd-label]'), cit=document.querySelector('[data-kind=cited] .fd-sh-dot')||document.querySelector('[data-kind=cited] .fd-shape'), top=document.querySelector('[data-kind=topic] .fd-shape');
+  return {bad:bad.slice(0,6), nbad:bad.length, scale, board:svg.dataset.board, labels:labels.length, topics:document.querySelectorAll('[data-kind=topic]').length,
+    font: lab? parseFloat(getComputedStyle(lab).fontSize)*scale : null, cited: cit? cit.getBoundingClientRect().width : null, topicDot: top? top.getBoundingClientRect().width : null, w: sb.width, top: sb.top+scrollY};})()`);
 const plantShape = (topics) => fetch("http://stub:9000/__shape", { method: "POST", body: JSON.stringify({ topics }) });
 const settledFd = `!!document.querySelector('[data-testid=fd][data-ready=true]') && !document.querySelector('[data-testid=fd-near-loading]') && !document.querySelector('[data-testid=fd-reading]')`;
 await setMode("alice"); await plant("alice", "ui.locked_document", CPU); await plant("alice", HOW_FAR, 2);
@@ -191,11 +206,11 @@ await plantShape([]);
 await openTab(); await until(`!!document.querySelector('[data-testid=fd-empty]')`);
 ok(await has("[data-testid=fd-empty]") && !(await has("[data-testid=fd-graph]")), "0 topics: the empty sentence and no picture");
 await shot("fordoc-0");
-for (const n of [1, 3, 7, 12, 15]) {
+for (const n of [1, 3, 7, 12, 15, 20]) {
   const sh = shapeOf(n);
   await plantShape(sh);
   await openTab(); await until(settledFd);
-  const drawn = sh.slice(0, 12);
+  const drawn = sh.slice(0, 12).map((t) => ({ ...t, cited: Math.min(t.cited, 10) }));
   const wantNear = sh.slice(0, 6).reduce((a, t) => a + Math.min(t.near, 8), 0);
   ok(await kinds("topic") === Math.min(n, 12) && await kinds("cited") === drawn.reduce((a, t) => a + t.cited, 0) && await kinds("near") === wantNear,
     `${n} topics: ${Math.min(n, 12)} topic nodes, ${drawn.reduce((a, t) => a + t.cited, 0)} cited, ${wantNear} next-to pages, as the data says`);
@@ -203,13 +218,23 @@ for (const n of [1, 3, 7, 12, 15]) {
   const outside = await ev(`[...document.querySelectorAll('[data-testid=fd-node]')].filter(n=>{const b=n.getBoundingClientRect(),s=document.querySelector('[data-testid=fd-graph]').getBoundingClientRect(); return b.left<s.left-1||b.right>s.right+1||b.top<s.top-1||b.bottom>s.bottom+1}).length`);
   ok(outside === 0, `${n} topics: every node is inside the picture (${outside} outside)`);
   await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView({block:"center"})`); await shot(`fordoc-${n}`);
-  if ([3, 7, 12].includes(n)) { await view(400); await inner(`${n} topics`); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView()`); await shot(`fordoc-${n}-400`); await view(1440); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView({block:"center"})`); }
+  if ([3, 7, 12, 20].includes(n)) {
+    const q = await geometry();
+    ok(q.board === "wide" && Math.abs(q.w - 820) < 1 && Math.abs(q.font - 12) < 0.6 && Math.abs(q.cited - 16) < 0.6 && Math.abs(q.topicDot - 30) < 0.6, `${n} topics at 1440: the board is 1:1 with the canvas (width ${q.w}, names ${q.font && q.font.toFixed(1)} px, cited dot ${q.cited}, topic dot ${q.topicDot})`);
+    ok(q.nbad === 0 && q.labels === q.topics, `${n} topics at 1440: no name on a dot or another name, no two dots overlap, every topic named ${q.nbad ? JSON.stringify(q.bad) : ""}`);
+  }
+  if ([3, 7, 12, 20].includes(n)) { await view(400); await inner(`${n} topics`); await sleep(300); const q4 = await geometry();
+    ok(q4.board === "narrow" && q4.font >= 10, `${n} topics at 400: the narrow board, names ${q4.font && q4.font.toFixed(1)} px (>= 10)`);
+    ok(q4.nbad === 0, `${n} topics at 400: no name on a dot or another name, no two dots overlap ${q4.nbad ? JSON.stringify(q4.bad) : ""} (${q4.labels} of ${q4.topics} names placed)`); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView()`); await shot(`fordoc-${n}-400`); await view(1440); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView({block:"center"})`); }
   if (n === 7) {
     // a click re-focuses: the topic and what it is connected to stay bright, the rest dim, the panel lists the connections
-    await clickSvg("[data-testid=fd-node][data-kind=topic][data-key='topic:pages/s2']");
+    const top0 = (await geometry()).top;
+    await clickSvg("[data-testid=fd-node][data-kind=topic][data-key='topic:pages/s3']");
+    ok(Math.abs((await geometry()).top - top0) < 1, "the first click does not move the picture (the trail row's space is reserved)");
     const lit = await count("[data-testid=fd-node][data-dim=false]");
-    ok(lit === 1 + sh[2].cited + Math.min(sh[2].near, 8), `a click on a topic keeps it, its ${sh[2].cited} cited and ${sh[2].near} next-to pages bright and dims the other ${(await count("[data-testid=fd-node]")) - lit}`);
-    ok(await count("[data-testid=fd-nbrs] [data-testid=fd-nbr]") === sh[2].cited + sh[2].near, "the panel lists exactly those connections");
+    const c3 = Math.min(sh[3].cited, 10), n3 = Math.min(sh[3].near, 8);
+    ok(lit === 1 + c3 + n3, `a click on a topic keeps it, its ${c3} cited and ${n3} next-to pages bright and dims the other ${(await count("[data-testid=fd-node]")) - lit}`);
+    ok(await count("[data-testid=fd-nbrs] [data-testid=fd-nbr]") === c3 + n3, "the panel lists exactly those connections");
     ok(await has("[data-testid=fd-trail]"), "the trail shows where you are");
     await shot("fordoc-7-focus-topic");
     await click("[data-testid=fd-nbr]");

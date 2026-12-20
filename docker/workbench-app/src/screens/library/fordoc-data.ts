@@ -78,7 +78,7 @@ export async function readNear(hubs: Hub[]): Promise<{ near: Near[]; unread: num
       const t = str(x.title).trim();
       const source = cls === "source" ? leafSource(id) ?? undefined : undefined;
       const label = cls === "source" && !isActive({ lifecycle }) ? "a source that is hidden or no longer available" : t && !isBareId(t) ? t : "a source page";
-      near.push({ id, label, topic: h.slug, source: source && isActive({ lifecycle }) ? source : undefined });
+      near.push({ id, label, topic: h.slug, cls, source: source && isActive({ lifecycle }) ? source : undefined });
     }
   }
   return { near, unread };

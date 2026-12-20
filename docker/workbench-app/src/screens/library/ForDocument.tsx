@@ -19,10 +19,21 @@ import { isSamePerson } from "../document-editor/editor-data";
 import { existingOf, type Hub } from "../document-editor/topics-data";
 import { startResearchHref } from "../research-start/start-data";
 import { itemUrl } from "./library-data";
-import { CLOUD_RGB, DOC, H, MAX_STEPS, W, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { CLOUD_RGB, GEOM_NARROW, GEOM_WIDE, MAX_STEPS, NARROW_BELOW, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
 import type { ClaimRow } from "../discover/discover-model";
 import { gapProblem, readBetween, readClaimsOf, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
 import "./fordoc.css";
+
+// the canvas's look(): a source is a dot, a claim a diamond, a topic page a square, a report a leaf; a topic is a larger dot inside its cloud
+function Shape({ n }: { n: Node }) {
+  const { x, y, r } = n;
+  const cls = `fd-shape fd-sh-${n.kind === "topic" ? "topic" : n.shape ?? "dot"}`;
+  if (n.kind === "topic") return <circle className={cls} cx={x} cy={y} r={r} />;
+  if (n.shape === "square") return <rect className={cls} x={x - r} y={y - r} width={r * 2} height={r * 2} rx="3" />;
+  if (n.shape === "diamond") { const h = r / Math.SQRT2; return <rect className={cls} x={x - h} y={y - h} width={h * 2} height={h * 2} rx="2" transform={`rotate(45 ${x} ${y})`} />; }
+  if (n.shape === "leaf") { const x0 = x - r, x1 = x + r, y0 = y - r, y1 = y + r; return <path className={cls} d={`M${x0 + 3} ${y0}H${x1 - 11}A11 11 0 0 1 ${x1} ${y0 + 11}V${y1 - 3}A3 3 0 0 1 ${x1 - 3} ${y1}H${x0 + 11}A11 11 0 0 1 ${x0} ${y1 - 11}V${y0 + 3}A3 3 0 0 1 ${x0 + 3} ${y0}Z`} />; }
+  return <circle className={cls} cx={x} cy={y} r={r} />;
+}
 
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this tab. Nothing was sent.";
 
@@ -129,7 +140,19 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
   }, [steps, hubs, nearRead.s]);
 
   const near = nearRead.s === "ready" ? nearRead.near : [];
-  const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps) : null), [read, steps, nearRead]);
+  // the picture's board: the canvas's own 820 x 660 at 1:1, or (the map column under NARROW_BELOW px) a narrower, taller one with larger type
+  const [narrow, setNarrow] = useState(false);
+  const ro = useRef<ResizeObserver | null>(null);
+  const mapRef = useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect(); ro.current = null;
+    if (!el) return;
+    const measure = () => { const w = el.getBoundingClientRect().width; if (w > 0) setNarrow(w < NARROW_BELOW); };
+    measure();
+    if (typeof ResizeObserver !== "undefined") { ro.current = new ResizeObserver(measure); ro.current.observe(el); }
+  }, []);
+  const g = narrow ? GEOM_NARROW : GEOM_WIDE;
+  const DOC = { x: g.w / 2, y: g.h / 2 };
+  const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps, g) : null), [read, steps, nearRead, g]);
 
   const retryBetween = async () => {
     if (read.s !== "ready") return;
@@ -243,7 +266,8 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
         <p className="card meta" data-testid="fd-empty">Nothing in this document points at a source yet, so it touches no topics and there is nothing to draw. Cite a source and its topic shows here.</p>
       ) : (
         <div className="fd-body">
-          <div className="fd-map">
+          <div className="fd-map" ref={mapRef}>
+            <div className="fd-trail-slot">
             {trailNodes.length > 0 && (
               <div className="fd-trail" role="group" aria-label="Where you are" data-testid="fd-trail">
                 <button type="button" data-testid="fd-trail-home" onClick={() => { setSel(null); setTrail([]); }}>Your document</button>
@@ -253,7 +277,8 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                 ))}
               </div>
             )}
-            <svg className="fd-svg" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The picture: your document, its topics and what it cites" data-testid="fd-graph">
+            </div>
+            <svg className="fd-svg" viewBox={`0 0 ${g.w} ${g.h}`} style={{ maxWidth: g.w, aspectRatio: `${g.w} / ${g.h}` }} data-board={narrow ? "narrow" : "wide"} data-name-size={g.name} role="group" aria-label="The picture: your document, its topics and what it cites" data-testid="fd-graph">
               <defs>
                 {CLOUD_RGB.map((c, i) => (
                   <radialGradient key={i} id={`fd-cloud-${i}`}><stop offset="0" stopColor={`rgb(${c})`} stopOpacity="0.22" /><stop offset="0.5" stopColor={`rgb(${c})`} stopOpacity="0.09" /><stop offset="0.71" stopColor={`rgb(${c})`} stopOpacity="0" /></radialGradient>
@@ -273,11 +298,24 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                 const to = node(l.key);
                 return to ? <line key={"typed:" + l.key} className={`fd-e fd-e-${l.cls}`} data-testid="fd-edge" data-edge={l.cls} data-kind="claim" data-from={chosenNode.key} data-to={l.key} data-rel={l.rel} x1={chosenNode.x} y1={chosenNode.y} x2={to.x} y2={to.y} /> : null;
               })}
-              {gapRows.map((g) => {
-                const a = g.a && node("topic:" + g.a), z = g.z && node("topic:" + g.z);
-                return a && z && a.key !== z.key
-                  ? <line key={g.b.key} className={"fd-gap-line" + (sel?.kind === "gap" && sel.key === g.b.key ? " on" : "") + (focusKey !== null && a.key !== focusKey && z.key !== focusKey ? " fd-dim" : "")} data-testid="fd-gap-line" x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
-                  : null;
+              {gapRows.map((gr) => {
+                const a = gr.a && node("topic:" + gr.a), z = gr.z && node("topic:" + gr.z);
+                if (!(a && z && a.key !== z.key)) return null;
+                const on = sel?.kind === "gap" && sel.key === gr.b.key;
+                const dim = focusKey !== null && a.key !== focusKey && z.key !== focusKey;
+                const text = cutLabel(`unclear: ${gr.names?.[0] ?? ""} / ${gr.names?.[1] ?? ""}`, g.clip + 8);
+                const w = Math.ceil(Array.from(text).length * g.name * 0.6) + 16, mx = (a.x + z.x) / 2, my = (a.y + z.y) / 2;
+                const cx = Math.min(g.w - w / 2 - 2, Math.max(w / 2 + 2, mx));
+                return (
+                  <g key={gr.b.key}>
+                    <line className={"fd-gap-line" + (on ? " on" : "") + (dim ? " fd-dim" : "")} data-testid="fd-gap-line" x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
+                    <g className={"fd-chip" + (on ? " on" : "") + (dim ? " fd-dim" : "")} data-testid="fd-gap-chip" role="button" tabIndex={0} aria-label={`${text}. ${gr.b.text}`} aria-pressed={on}
+                      onClick={() => setSel({ kind: "gap", key: gr.b.key })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel({ kind: "gap", key: gr.b.key }); } }}>
+                      <rect x={cx - w / 2} y={my - g.name / 2 - 5} width={w} height={g.name + 10} rx={(g.name + 10) / 2} />
+                      <text x={cx} y={my + g.name / 2 - 2} textAnchor="middle" className="fd-chip-t" style={{ fontSize: g.name }} aria-hidden="true">{text}</text>
+                    </g>
+                  </g>
+                );
               })}
               <g data-testid="fd-doc"><rect className="fd-doc" x={DOC.x - 58} y={DOC.y - 12} width="116" height="24" rx="6" /><text className="fd-doc-t" x={DOC.x} y={DOC.y + 4} textAnchor="middle">Your document</text></g>
               {view.nodes.map((n) => (
@@ -285,8 +323,8 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                   role="button" tabIndex={0} aria-label={`${n.label} (${n.kind === "topic" ? "a topic your document touches" : n.cited ? "cited by your document" : "next to a topic"})`}
                   onClick={() => focus(n.key, n.source)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(n.key, n.source); } }}>
-                  <circle className={n.kind === "topic" ? "fd-dot" : undefined} cx={n.x} cy={n.y} r={n.r} />
-                  {n.kind === "topic" && <text x={n.x} y={n.y > DOC.y + 20 ? n.y - n.r - 6 : n.y + n.r + 14} textAnchor="middle" className="fd-label">{cutLabel(n.label, 20)}</text>}
+                  <Shape n={n} />
+                  {n.kind === "topic" && n.lab && <text x={n.lab.x} y={n.lab.y} textAnchor={n.lab.anchor} className="fd-label" data-testid="fd-label" style={{ fontSize: g.name }} aria-hidden="true">{n.lab.text}</text>}
                 </g>
               ))}
             </svg>

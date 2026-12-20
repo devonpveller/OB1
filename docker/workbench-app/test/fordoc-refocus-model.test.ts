@@ -2,7 +2,7 @@
 // near pages there ARE (fixtures of 0, 1, 3, 7, 12 and 15+ topics, and 1 to 10 cited items per topic), never from a fixed ring or a fixed slot.
 // Red on the base layout (a circle of fixed radius with cited items at a fixed (+38,+38) offset and near pages at fixed offsets); green on the new rule.
 import { describe, it, expect } from "vitest";
-import { DOC, W, H, R_SOURCE, R_PAGE, R_TOPIC, CLOUD_RGB, TOPICS_DRAWN, CITED_PER_TOPIC, TOPIC_RING, mapOf, ringAngle, fan, neighboursOf, claimLines, type Near, type ViaMap, type Edge } from "../src/screens/library/fordoc-model";
+import { GEOM_NARROW, GEOM_WIDE, labelWidth, DOC, W, H, R_SOURCE, R_PAGE, R_TOPIC, CLOUD_RGB, TOPICS_DRAWN, CITED_PER_TOPIC, TOPIC_RING, mapOf, ringAngle, fan, neighboursOf, claimLines, type Near, type ViaMap, type Edge } from "../src/screens/library/fordoc-model";
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
 const hub = (i: number, k: number): Hub => ({
@@ -134,7 +134,9 @@ describe("the canvas's own sizes and clouds (Library.dc.html look(): source 16 p
     const hubs = [hub(0, 1), hub(1, 5), hub(2, 9), hub(3, 30)];
     const t = mapOf(hubs, viaOf(hubs), [], 1).nodes.filter((n) => n.kind === "topic");
     const c = t.map((n) => n.cloud!);
-    expect(c[0]).toBeLessThan(c[1]); expect(c[1]).toBeLessThan(c[2]); expect(c[3]).toBeLessThanOrEqual(150);
+    expect(c[0]).toBeGreaterThanOrEqual(130); expect(c[0]).toBeLessThan(c[1]); expect(c[1]).toBeLessThan(c[2]); expect(c[3]).toBe(190); // the canvas hubs are 130-190 px
+    const many = mapOf(hubsOf(12, () => 9), viaOf(hubsOf(12, () => 9)), [], 1).nodes.filter((n) => n.kind === "topic");
+    expect(many.every((n) => n.cloud === 184)).toBe(true); // no shrinking with more topics
     expect(t.map((n) => n.hue)).toEqual([0, 1, 2, 0]);
     expect(CLOUD_RGB).toHaveLength(3);
   });
@@ -180,5 +182,41 @@ describe("claimLines: typed lines only from a claim's edge_type", () => {
   it("inferred_from (no style in the registry's table) is a grey link worded as the contract sent it, not a teal or red line", () => {
     const r = claimLines("aaaa", [{ id: "c", edges: [{ type: "states", sourceId: "aaaa" }, { type: "inferred_from", sourceId: "bbbb" }] }], drawn);
     expect(r).toEqual([{ key: "cited:source:B", cls: "link", rel: "same claim, inferred from" }]);
+  });
+});
+
+describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 topics, cited up to 12, near up to 9; wide and narrow board)", () => {
+  const cases: [number, (i: number) => number, (i: number) => number][] = [
+    [3, (i) => [12, 1, 6][i], (i) => [9, 2, 0][i]], [7, (i) => [1, 5, 0, 10, 3, 7, 2][i], (i) => [3, 8, 0, 9, 1, 4, 2][i]],
+    [12, (i) => (i * 5) % 13, (i) => (i * 3) % 10], [20, (i) => (i * 7) % 13, (i) => (i * 4) % 10],
+  ];
+  for (const [n, k, m] of cases) for (const [name, g] of [["wide", GEOM_WIDE], ["narrow", GEOM_NARROW]] as const) {
+    it(`${n} topics, ${name} board: no two dots overlap, no name overlaps a dot or another name, everything inside`, () => {
+      const hubs = hubsOf(n, k), p = mapOf(hubs, viaOf(hubs), nearOf(hubs, m), 2, g);
+      const d = p.nodes;
+      for (let i = 0; i < d.length; i++) {
+        expect(d[i].x - d[i].r, d[i].key).toBeGreaterThanOrEqual(0); expect(d[i].x + d[i].r, d[i].key).toBeLessThanOrEqual(g.w);
+        expect(d[i].y - d[i].r, d[i].key).toBeGreaterThanOrEqual(0); expect(d[i].y + d[i].r, d[i].key).toBeLessThanOrEqual(g.h);
+        for (let j = i + 1; j < d.length; j++) expect(Math.hypot(d[i].x - d[j].x, d[i].y - d[j].y), `${d[i].key} / ${d[j].key}`).toBeGreaterThanOrEqual(d[i].r + d[j].r);
+      }
+      const boxes = d.filter((x) => x.kind === "topic" && x.lab).map((t) => {
+        const l = t.lab!, w = labelWidth(l.text, g.name), x0 = l.anchor === "middle" ? l.x - w / 2 : l.anchor === "start" ? l.x : l.x - w;
+        return { key: t.key, x0, x1: x0 + w, y0: l.y - g.name, y1: l.y + 3 };
+      });
+      boxes.forEach((b, i) => {
+        for (const x of d) { const near = x.x + x.r > b.x0 && x.x - x.r < b.x1 && x.y + x.r > b.y0 && x.y - x.r < b.y1; expect(near, `${b.key} name on ${x.key}`).toBe(false); }
+        for (let j = i + 1; j < boxes.length; j++) expect(b.x0 < boxes[j].x1 && boxes[j].x0 < b.x1 && b.y0 < boxes[j].y1 && boxes[j].y0 < b.y1, `${b.key} name on ${boxes[j].key}`).toBe(false);
+      });
+      if (name === "wide" && n <= 12) expect(boxes.length, "every name is placed on the wide board").toBe(Math.min(n, 12));
+    });
+  }
+  it("shapes follow the canvas: a cited claim is a diamond, a report a leaf, a page a square, a source a dot; a near source is a dot and a near page a square", () => {
+    const hubs = [{ ...hub(0, 0), links: [{ kind: "source", id: "a" }, { kind: "claim", id: "b" }, { kind: "report", id: "c" }, { kind: "page", id: "d" }] }];
+    const p = mapOf(hubs, viaOf(hubs), [{ id: "n1", label: "x", topic: "t/0", cls: "source" }, { id: "n2", label: "y", topic: "t/0", cls: "entity" }], 2);
+    expect(p.nodes.filter((n) => n.kind === "cited").map((n) => n.shape)).toEqual(["dot", "diamond", "leaf", "square"]);
+    expect(p.nodes.filter((n) => n.kind === "near").map((n) => n.shape)).toEqual(["dot", "square"]);
+  });
+  it("the narrow board is narrower and its type larger than the wide one", () => {
+    expect(GEOM_NARROW.w).toBeLessThan(700); expect(GEOM_NARROW.name).toBeGreaterThan(GEOM_WIDE.name); expect(GEOM_WIDE.w).toBe(820);
   });
 });
