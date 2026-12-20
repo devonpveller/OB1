@@ -878,5 +878,15 @@
         "replace": "    c.release();\n  };"
       }
     ]
+  },
+  {
+    "name": "M2x (review 8) the drop's give() is not once-only (the released flag removed): the grace and a late end() both release",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "    if (released) return;\n    released = true;\n    try {",
+        "replace": "    try {"
+      }
+    ]
   }
 ]

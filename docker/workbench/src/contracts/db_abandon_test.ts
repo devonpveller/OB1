@@ -589,3 +589,46 @@ for (const connect of ["ok", "reject"] as Mode[]) {
     }
   }
 }
+
+// ---------- driver fault matrix, timing row (review 8): end() that settles AFTER the grace has already handed the slot back ----------
+// The pool's access stack appends on every release without checking, so a second release would put one connection into the available list
+// twice and two borrowers would share it. The fake pool here keeps that list.
+for (const settle2 of ["resolve", "reject"] as const) {
+  for (const via of ["query", "tx"] as const) {
+    Deno.test(`driver fault matrix, abandon path, end SLOW (settles after the grace, ${settle2}): ${via} -> ABANDONED, the slot is given back once (grace) and not again when end() settles, never in the available list twice`, async () => {
+      const saved = dropTiming.graceMs;
+      dropTiming.graceMs = 30;
+      try {
+        const available: object[] = []; // appended on every release, like the driver's DeferredAccessStack.push
+        let ended = 0;
+        const client = {
+          connected: true,
+          queryObject: (sql: string) => sql === "BEGIN" ? Promise.resolve({ rows: [] }) : new Promise(() => {}),
+          end: () => {
+            ended++;
+            return new Promise<void>((res, rej) => setTimeout(() => settle2 === "resolve" ? res() : rej(E_DRV), 120)); // well after the 30 ms grace
+          },
+          release: () => { available.push(client); },
+        };
+        const pool = { connect: () => Promise.resolve(client as never) };
+        const ac = new AbortController();
+        const db = poolDb(pool as never, ac.signal);
+        const { out, unhandled } = await withUnhandledWatch(async () => {
+          const p = settle(via === "query" ? db.query("Q") : db.tx((t) => t.query("Q")));
+          await new Promise((r) => setTimeout(r, 10));
+          ac.abort();
+          const r = await p;
+          await new Promise((r2) => setTimeout(r2, 70)); // past the grace, before end() settles
+          assertEquals(available.length, 1, "the slot must already be back after the grace");
+          await new Promise((r2) => setTimeout(r2, 150)); // end() has settled by now
+          return r;
+        });
+        assertEquals((out.err as Error)?.message, ABANDONED);
+        assertEquals([ended, available.length], [1, 1], "end once; the connection is in the available list exactly once");
+        assertEquals(unhandled, []);
+      } finally {
+        dropTiming.graceMs = saved;
+      }
+    });
+  }
+}
