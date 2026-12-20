@@ -1,24 +1,39 @@
-// Screen 15, Removals and trail (rwr-removals). Two tabs.
-//   Removed: everything taken out and not yet gone for good, with how to get it back: sources by stage (hidden,
-//   cut loose; erased with their marker), connections cut, trashed and archived documents, archived ideas.
-//   Trail: what happened, newest first, with the person as "You" or "Someone else". It is read only: there is no
-//   edit and no delete anywhere on it.
-// Everything private (documents, ideas, the document trail, your own action log) comes from reads the server
-// scopes to the signed-in person; nothing here names a person, and nothing is kept in the browser.
-import { useMemo, useState, type ReactNode } from "react";
+// Screen 15, What's shifting (rwr-removals, rebuilt by rwr-shift-lanes to the canvas's Removals artboard).
+//   header     the lead, and "Full log": the append-only log in a dialog with its When filter and entry count.
+//   filter bar "Which changes" (My work / Whole library), Filters (a drawer: What changed, Who, Status, what each state means),
+//              Group by, "N shown", "Filtered by" chips, Clear all, and the "When it shifted" strip (the Library's own component).
+//   the list   three sticky lane radios (Needs you / Under way / Settled) over a scrolling list of cards.
+//   the pane   "Its trail", BESIDE the list: the card in focus (Pinned / Follow scroll), About this card, its trail newest first,
+//              What replaced it, Where it stands, and Erase for good. At phone width it sits under the lane radios, above the cards (R1).
+// Everything the old Removed tab did is still a button on a card or in the pane: Show it again, Lift the marker, Erase for good (typed
+// ERASE), Delete forever. Each write re-checks that the person and the page's state epoch are still the ones the screen opened for.
+// Everything private (documents, ideas, the document trail, your own action log) comes from reads the server scopes to the signed-in
+// person; nothing here names a person, and nothing is kept in the browser (the strip's span is kept by the account, not here).
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { TypedConfirm } from "../../shell/TypedConfirm";
+import { Link } from "../../shell/Link";
 import { useToast } from "../../shell/Toast";
+import { FailureCard, words } from "../../components/failure";
+import { TimeStrip } from "../../components/timeline/TimeStrip";
+import { useRememberedSpan } from "../../lib/timeline-span";
+import { feedOfInstants, loadingFeed, type FeedView } from "../../lib/timeline-feeds";
+import { dayOfInstant, type Range } from "../../lib/timeline";
+import { stateEpoch } from "../../lib/state";
+import { isSamePerson } from "../document-editor/editor-data";
 import { DELETE_DOCUMENT, DELETE_WORD, ERASE_SOURCE, ERASE_WORD, LIFT_MARKER, type LostStays } from "./lost-stays";
 import {
-  dependsOn, deleteForever, eraseSource, isMine, liftMarker, tombstoneOf, plainFailure, readDocs, readDocTrail, readIdeas, readMyActions, readSources,
-  readTombstone, readTrail, reopenIdea, restoreDocument, showSourceAgain, unarchiveDocument, useRead, when,
-  type DocItem, type IdeaItem, type MyAction, type Read, type SourceRow,
+  deleteForever, eraseSource, liftMarker, plainFailure, readDocs, readDocTrail, readIdeas, readMyActions, readSources, readTombstone, readTrail, reopenIdea,
+  restoreDocument, showSourceAgain, unarchiveDocument, useRead, when,
 } from "./removals-data";
+import {
+  KINDS, LANES, LANE_HELP, NO_FILTERS, STATUS, passes as passesAll, WHOS, WHO_NAME, buildShifts, filterCount, laneCounts, logOf, rowsOf, statusOf, trailOf, visible,
+  type Filters, type Group, type Lane, type LogLine, type Scope, type Shift,
+} from "./shifts";
 
-type Tab = "removed" | "trail";
+const SHIFTS: { one: string; many: string } = { one: "shift", many: "shifts" };
 
-// A small set of radio buttons (the shared ItemPicker is a library search; a few fixed choices are radios, never a <select>).
+// ---- small parts
 function Choice({ legend, name, value, options, onChange, testid }: {
   legend: string; name: string; value: string; options: [string, string][]; onChange: (v: string) => void; testid: string;
 }) {
@@ -37,36 +52,26 @@ function Choice({ legend, name, value, options, onChange, testid }: {
   );
 }
 
-// Only one destructive confirmation is open at a time (as on the Documents screen). `open` is the key of the open one;
-// every other destructive button is off while it is open.
-type Ask = { open: string | null; set: (k: string | null) => void };
-
-// What one action did, and how the row reports a refusal.
-function useDo(refresh: () => void) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const run = async (what: string, call: () => Promise<unknown>, done: string) => {
-    if (busy) return false;
-    setBusy(true); setErr("");
-    try { await call(); toast({ message: done }); refresh(); return true; }
-    catch (e) { setErr(plainFailure(e, what)); return false; }
-    finally { setBusy(false); }
-  };
-  return { busy, err, run };
-}
-
-function Section({ id, title, count, read, empty, children, note }: {
-  id: string; title: string; count?: number; read: Read<unknown> & { retry: () => void }; empty: string; children: ReactNode; note?: string;
+// a segmented radio group of chips, as the artboard draws "Which changes", "Group the list", "Which stage" and "Pinned / Follow scroll"
+function Chips({ label, value, options, onPick, testid, counts }: {
+  label: string; value: string; options: [string, string][]; onPick: (v: string) => void; testid: string; counts?: Record<string, number>;
 }) {
+  const move = (e: React.KeyboardEvent, i: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const n = (i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length;
+    onPick(options[n][0]);
+    (e.currentTarget.parentElement?.children[n] as HTMLElement | undefined)?.focus();
+  };
   return (
-    <section className="card" data-testid={"sec-" + id} aria-labelledby={"h-" + id}>
-      <div className="ch"><h2 id={"h-" + id}>{title}</h2>{read.state === "ok" && count !== undefined && <span className="count" data-testid={"count-" + id}>{count}</span>}</div>
-      {note && <p className="meta">{note}</p>}
-      {read.state === "loading" && <p className="meta" role="status">Loading...</p>}
-      {read.state === "failed" && <p className="meta" data-testid={"failed-" + id}>Could not load this list. <button type="button" onClick={read.retry}>Try again</button></p>}
-      {read.state === "ok" && (count === 0 ? <p className="empty" data-testid={"empty-" + id}>{empty}</p> : <ul className="rm-list">{children}</ul>)}
-    </section>
+    <div role="radiogroup" aria-label={label} className="sh-chips" data-testid={testid}>
+      {options.map(([v, l], i) => (
+        <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={value === v ? 0 : -1} className={"chip" + (value === v ? " chipon" : "")}
+          data-testid={testid + "-" + v} onClick={() => onPick(v)} onKeyDown={(e) => move(e, i)}>
+          {l}{counts && <span className="count" data-testid={testid + "-" + v + "-n"}>{counts[v]}</span>}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -85,354 +90,484 @@ const REASONS: [string, string][] = [
   ["debunked", "It was shown to be wrong"],
 ];
 
-function SourceItem({ s, by, refresh, ask }: { s: SourceRow; by: string; refresh: () => void; ask: Ask }) {
-  const d = useDo(refresh);
-  const key = "src:" + s.id;
-  const erasing = ask.open === key, off = ask.open !== null && !erasing;
-  const setErasing = (on: boolean) => ask.set(on ? key : null);
-  const [reason, setReason] = useState("deliberate");
-  const dep = dependsOn(s.counts);
+const ago = (at: string) => {
+  const t = Date.parse(at);
+  if (!Number.isFinite(t)) return "date unknown";
+  const d = Math.floor((Date.now() - t) / 86_400_000);
+  return d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
+};
+
+// ---- the writes: one at a time, each only while the screen's person and state epoch still hold (person guard)
+type Ask = { open: string | null; set: (k: string | null) => void };
+const CHANGED = "The person signed in changed, so nothing was done.";
+
+function useActions(refresh: () => void, subject: string | null) {
+  const toast = useToast();
+  const opened = useRef(stateEpoch()); // the epoch this screen opened under (a person change resets it)
+  const live = useRef(true);
+  const busyRef = useRef<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [errs, setErrs] = useState<Record<string, string>>({});
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const run = async (key: string, what: string, call: () => Promise<unknown>, done: string): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = key; setBusy(key); setErrs((e) => ({ ...e, [key]: "" }));
+    const fail = (m: string) => { if (live.current) setErrs((e) => ({ ...e, [key]: m })); return false; };
+    try {
+      // before EACH write: the same page state, and the same person (a read of who is signed in NOW), and the state again once that answered
+      if (stateEpoch() !== opened.current) return fail(CHANGED);
+      if (subject !== null && !(await isSamePerson(subject))) return fail(CHANGED);
+      if (stateEpoch() !== opened.current) return fail(CHANGED);
+      await call();
+      toast({ message: done });
+      refresh();
+      return true;
+    } catch (e) { return fail(plainFailure(e, what)); }
+    finally { busyRef.current = null; if (live.current) setBusy(null); }
+  };
+  return { busy, errs, run };
+}
+type Actions = ReturnType<typeof useActions>;
+
+// ---- one card
+function Card({ s, selected, onPick, act, ask, canLift }: {
+  s: Shift; selected: boolean; onPick: () => void; act: Actions; ask: Ask; canLift: boolean | undefined;
+}) {
+  const st = statusOf(s.status);
+  const off = ask.open !== null && ask.open !== s.id;
+  const key = s.id;
+  const stage = s.kind === "source" ? (s.stage === 0 ? "hidden" : "cut") : undefined;
   return (
-    <li className="rm-row" data-testid="row-source" data-stage={s.stage}>
-      <div className="rm-head">
-        <span className="row-title">{s.title || "(untitled source)"}</span>
-        <span className={"pill " + (s.stage === "hidden" ? "wait" : "done")}>{s.stage === "hidden" ? "Hidden" : "Cut loose"}</span>
+    <div className={"card sh-card" + (selected ? " sel" : "")} data-cid={s.id} data-testid={"row-" + s.kind} data-stage={stage} data-lane={s.lane} data-status={s.status} data-selected={selected ? "true" : "false"}
+      onClick={onPick}>
+      <div className="sh-say">
+        <span className="sh-glyph" aria-hidden="true">{st.glyph}</span>
+        <span><b data-testid="state-word">{st.name}</b> {"-"} {s.say}</span>
       </div>
-      {s.url && <span className="meta">{s.url}</span>}
-      <dl className="rm-facts">
-        <dt>By</dt><dd data-testid="by">{by}</dd>
-        <dt>Why</dt><dd data-testid="why">{s.reason || "No reason recorded"}</dd>
-        <dt>When</dt><dd>{when(s.at)}</dd>
-        <dt>Depended on it</dt>
-        <dd data-testid="depended">
-          {dep.shared.length === 0 && !dep.private ? "Nothing depends on it." : (
-            <>{dep.shared.join(", ")}{dep.shared.length > 0 && dep.private ? "; " : ""}{dep.private ? "something in private work still holds it" : ""}.</>
-          )}
-        </dd>
-      </dl>
-      {!s.eraseAllowed && (
-        <p className="meta" data-testid="erase-blocked">
-          Erasing is not possible yet{s.stage === "hidden" ? ": it is only hidden and still connected" : ""}
-          {s.blocked ? ". What depends on it (above) has to be cleared first." : "."}
-        </p>
-      )}
-      {erasing ? (
-        <div className="rm-erase" data-testid="erase-panel">
-          <LostStaysBox ls={ERASE_SOURCE} />
-          <Choice legend="Why are you erasing it?" name={"erase-reason-" + s.id} value={reason} onChange={setReason} options={REASONS} testid="erase-reason" />
-          <TypedConfirm word={ERASE_WORD} prompt={`This erases "${s.title || "this source"}" for good.`} confirmLabel="Erase for good"
-            onCancel={() => setErasing(false)}
-            onConfirm={() => { void d.run("erase", () => eraseSource(s.id, reason), "Erased. Its marker and trail line stay.").then((ok) => { if (ok) setErasing(false); }); }} />
-        </div>
-      ) : (
-        <div className="rm-actions">
-          <button type="button" data-testid="show-again" disabled={d.busy} onClick={() => void d.run("restore", () => showSourceAgain(s.id), "Shown again.")}>Show it again</button>
-          {s.eraseAllowed && <button type="button" className="danger" data-testid="erase" disabled={d.busy || off} onClick={() => setErasing(true)}>Erase for good</button>}
-        </div>
-      )}
-      {d.err && <p className="rm-err" role="alert" data-testid="row-error">{d.err}</p>}
-    </li>
+      <div className="sh-title">
+        <button type="button" className="sh-name row-title" data-testid="card-title" onClick={onPick}>{s.title}</button>
+        <span className="meta" data-testid="card-meta">{st.name} {"·"} {WHO_NAME[s.who]} {"·"} {ago(s.at)}</span>
+      </div>
+      <div className="sh-touch">
+        <span className="sh-lab">What it touches</span>
+        <ul data-testid="touches">{s.touches.map((t) => <li key={t}>{t}</li>)}</ul>
+      </div>
+      <div className="sh-acts" onClick={(e) => e.stopPropagation()}>
+        {(s.kind === "source" || s.kind === "trashed" || s.kind === "archived" || s.kind === "idea") && (
+          <button type="button" data-testid="show-again" disabled={act.busy !== null} onClick={() => void showAgain(s, act)}>Show it again</button>
+        )}
+        {s.kind === "source" && s.src?.eraseAllowed && (
+          <button type="button" className="danger" data-testid="erase" disabled={act.busy !== null || off} onClick={() => { onPick(); ask.set(key); }}>Erase for good</button>
+        )}
+        {s.kind === "trashed" && (
+          <button type="button" className="danger" data-testid="delete-forever" disabled={act.busy !== null || off} onClick={() => { onPick(); ask.set(key); }}>Delete forever</button>
+        )}
+        {s.kind === "erased" && canLift && (
+          <button type="button" data-testid="lift" disabled={off} onClick={() => { onPick(); ask.set(key); }}>Lift the marker</button>
+        )}
+        <button type="button" className="sh-trail-btn" data-testid="see-trail" onClick={onPick}>See its trail</button>
+      </div>
+      {act.errs[key] && <p className="rm-err" role="alert" data-testid="row-error">{act.errs[key]}</p>}
+    </div>
   );
 }
 
-type Erased = { tombstoneId: string; title: string; url: string; reason: string; at: string };
+function showAgain(s: Shift, act: Actions): Promise<boolean> {
+  if (s.kind === "source") return act.run(s.id, "restore", () => showSourceAgain(s.sourceId!), "Shown again.");
+  if (s.kind === "idea") return act.run(s.id, "reopen", () => reopenIdea(s.ideaId!), "Idea shown again.");
+  return act.run(s.id, "restore", () => (s.kind === "trashed" ? restoreDocument(s.path!) : unarchiveDocument(s.path!)), "Shown again in your documents.");
+}
 
-function ErasedItem({ e, refresh, ask }: { e: Erased; refresh: () => void; ask: Ask }) {
-  const facts = useRead(() => readTombstone(e.tombstoneId), 0);
-  const d = useDo(refresh);
-  const key = "tomb:" + e.tombstoneId;
-  const lifting = ask.open === key, off = ask.open !== null && !lifting;
-  const setLifting = (on: boolean) => ask.set(on ? key : null);
-  const mayLift = facts.state === "ok" && facts.data.mayLift;
-  const by = facts.state === "ok" ? (facts.data.byYou ? "You" : "Someone else") : "Not known";
+// ---- the pane: Its trail
+const STAGES = ["Hidden", "Cut loose", "Unlinked", "Erased"];
+
+function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject }: {
+  s: Shift | null; pin: boolean; setPin: (p: boolean) => void; act: Actions; ask: Ask; facts: { byYou: boolean; mayLift: boolean } | "failed" | undefined;
+  trail: Parameters<typeof trailOf>[1]; mine: Parameters<typeof trailOf>[2]; docTrail: Parameters<typeof trailOf>[3]; subject: string | null;
+}) {
+  const [reason, setReason] = useState("deliberate");
+  useEffect(() => { setReason("deliberate"); }, [s?.id]);
+  if (!s) {
+    return (
+      <section className="card sh-pane" aria-label="Its trail" data-testid="pane">
+        <p className="meta" data-testid="pane-empty">Choose a card to see its trail.</p>
+      </section>
+    );
+  }
+  const st = statusOf(s.status);
+  const lines = trailOf(s, trail, mine, docTrail, subject);
+  const asking = ask.open === s.id;
+  const dep = s.src ? s.touches[0] : s.touches.join(" ");
+  const mayLift = facts !== undefined && facts !== "failed" && facts.mayLift;
+  const keyed = s.id;
   return (
-    <li className="rm-row" data-testid="row-erased">
-      <div className="rm-head"><span className="row-title">{e.title || "(untitled source)"}</span><span className="pill done">Erased</span></div>
-      {e.url && <span className="meta">{e.url}</span>}
-      <dl className="rm-facts">
-        <dt>By</dt><dd data-testid="by">{by}</dd>
-        <dt>Why</dt><dd data-testid="why">{e.reason || "No reason recorded"}</dd>
-        <dt>When</dt><dd>{when(e.at)}</dd>
-        <dt>Getting it back</dt><dd>The text is gone. Lifting the marker only lets the address be added again.</dd>
-      </dl>
-      {facts.state === "ok" && !mayLift && <p className="meta" data-testid="lift-not-yours">Only the person who erased it, or an administrator, can lift its marker.</p>}
-      {mayLift && (lifting ? (
+    <section className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id}>
+      <div className="sh-pane-head">
+        <span className="sh-glyph" aria-hidden="true">{st.glyph}</span>
+        <span><b data-testid="pane-state">{st.name}</b> <span className="meta">{"·"} the card in focus</span></span>
+        <Chips label="Pinned or follow scroll" value={pin ? "pin" : "follow"} options={[["pin", "Pinned"], ["follow", "Follow scroll"]]} onPick={(v) => setPin(v === "pin")} testid="pin" />
+      </div>
+      <span className="meta" data-testid="pin-help">{pin
+        ? "Pinned: this panel stays on the card you clicked while you scroll. Choose Follow scroll to let it track the list again."
+        : "Following: this panel shows the card nearest the top of the list as you scroll. Click a card to pin it."}</span>
+
+      <div role="region" aria-label="About this card" className="sh-about" data-testid="about">
+        <span className="sh-lab">About this card</span>
+        <b>{s.title}</b>
+        <span>{s.title} {s.say}.</span>
+        <dl className="rm-facts">
+          <dt>By</dt><dd data-testid="by">{WHO_NAME[s.who]}</dd>
+          <dt>Why</dt><dd data-testid="why">{s.why}</dd>
+          <dt>When</dt><dd data-testid="when">{when(s.at)}</dd>
+          {s.src && <><dt>Depended on it</dt><dd data-testid="depended">{dep.replace(/^Depended on it: /, "")}</dd></>}
+          {s.kind === "erased" && <><dt>Getting it back</dt><dd>The text is gone. Lifting the marker only lets the address be added again.</dd></>}
+        </dl>
+        <span className="meta">The actions for this card are on the card and below. Nothing here changes anything until you confirm.</span>
+      </div>
+
+      <span className="sh-lab">Its trail, newest first</span>
+      <span className="sh-pane-name" data-testid="pane-title">{s.title}</span>
+      {(s.kind === "source" || s.kind === "erased") && (
+        <div className="sh-replaced" data-testid="replaced"><span className="meta">What replaced it</span><span>Nothing is recorded as replacing it.</span></div>
+      )}
+      {lines.length === 0 ? <p className="meta" data-testid="pane-trail-empty">No line of the trail names this card yet.</p> : (
+        <ol className="sh-lineage" data-testid="pane-trail">
+          {lines.map((l) => (
+            <li key={l.key} data-testid="pane-line" data-who={l.who}>
+              <span className="sh-dot" aria-hidden="true" />
+              <span className="meta">{when(l.at)} {"·"} {l.who}</span>
+              <span>{l.what}{l.note ? ` (${l.note})` : ""} {l.href && <Link to={l.href}>{l.link}</Link>}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <span className="meta">Newest first. Every step is appended to the log and is never edited or redacted. Each link opens the page where it happened.</span>
+
+      {(s.kind === "source" || s.kind === "erased") && (
+        <div className="sh-stages" data-testid="stages">
+          <span className="sh-lab">Where it stands</span>
+          <div className="stages" role="list">{STAGES.map((n, i) => <span key={n} role="listitem" className={"stg" + (s.stage === i ? " stgon" : "")} data-on={s.stage === i ? "true" : "false"}>{n}</span>)}</div>
+          <span className="meta">Hidden: out of search and suggestions, still readable where it is cited. Cut loose: no longer linked to its topics and claims. Unlinked: no longer cited by anything. Erased: the text is gone for good; a marker stays in the log. Undo works for 28 days.</span>
+        </div>
+      )}
+
+      <div className="sh-pane-acts">
+        {(s.kind === "source" || s.kind === "trashed" || s.kind === "archived" || s.kind === "idea") && !asking && (
+          <button type="button" data-testid="pane-show-again" disabled={act.busy !== null} onClick={() => void showAgain(s, act)}>Show it again</button>
+        )}
+        {s.kind === "source" && s.src && !s.src.eraseAllowed && (
+          <p className="note" data-testid="erase-blocked">
+            <b>Erase for good is not offered.</b> Erasing is not possible yet{s.stage === 0 ? ": it is only hidden and still connected" : ""}
+            {s.src.blocked ? ". What depends on it (above) has to be cleared first." : "."}
+          </p>
+        )}
+        {s.kind === "source" && s.src?.eraseAllowed && !asking && (
+          <button type="button" className="danger" data-testid="pane-erase" disabled={act.busy !== null || (ask.open !== null && !asking)} onClick={() => ask.set(keyed)}>Erase for good</button>
+        )}
+        {s.kind === "trashed" && !asking && (
+          <button type="button" className="danger" data-testid="pane-delete-forever" disabled={act.busy !== null || (ask.open !== null && !asking)} onClick={() => ask.set(keyed)}>Delete forever</button>
+        )}
+        {s.kind === "erased" && facts !== undefined && facts !== "failed" && !mayLift && <p className="meta" data-testid="lift-not-yours">Only the person who erased it, or an administrator, can lift its marker.</p>}
+        {s.kind === "erased" && mayLift && !asking && (
+          <button type="button" data-testid="pane-lift" disabled={ask.open !== null && !asking} onClick={() => ask.set(keyed)}>Lift the marker</button>
+        )}
+      </div>
+
+      {asking && s.kind === "source" && s.src && (
+        <div className="rm-erase warn" data-testid="erase-panel">
+          <LostStaysBox ls={ERASE_SOURCE} />
+          <Choice legend="Why are you erasing it?" name={"erase-reason-" + s.id} value={reason} onChange={setReason} options={REASONS} testid="erase-reason" />
+          <TypedConfirm key={s.id} word={ERASE_WORD} target={s.id} prompt={`This erases "${s.title}" for good.`} confirmLabel="Erase for good" onCancel={() => ask.set(null)}
+            onConfirm={() => { void act.run(s.id, "erase", () => eraseSource(s.sourceId!, reason), "Erased. Its marker and trail line stay.").then((ok) => { if (ok) ask.set(null); }); }} />
+        </div>
+      )}
+      {asking && s.kind === "trashed" && (
+        <div className="rm-erase warn" data-testid="delete-panel">
+          <LostStaysBox ls={DELETE_DOCUMENT} />
+          <TypedConfirm key={s.id} word={DELETE_WORD} target={s.id} prompt={`This deletes "${s.title}" for good.`} confirmLabel="Delete forever" onCancel={() => ask.set(null)}
+            onConfirm={() => { void act.run(s.id, "delete", () => deleteForever(s.path!), "Deleted forever.").then((ok) => { if (ok) ask.set(null); }); }} />
+        </div>
+      )}
+      {asking && s.kind === "erased" && (
         <div className="rm-erase" data-testid="lift-panel">
           <LostStaysBox ls={LIFT_MARKER} />
           <div className="rm-actions">
-            <button type="button" onClick={() => setLifting(false)}>Cancel</button>
-            <button type="button" data-testid="lift-ok" disabled={d.busy} onClick={() => void d.run("lift", () => liftMarker(e.tombstoneId), "Marker lifted.").then((ok) => { if (ok) setLifting(false); })}>Lift the marker</button>
+            <button type="button" onClick={() => ask.set(null)}>Cancel</button>
+            <button type="button" data-testid="lift-ok" disabled={act.busy !== null}
+              onClick={() => void act.run(s.id, "lift", () => liftMarker(s.tombstoneId!), "Marker lifted.").then((ok) => { if (ok) ask.set(null); })}>Lift the marker</button>
           </div>
         </div>
-      ) : (
-        <div className="rm-actions"><button type="button" data-testid="lift" disabled={off} onClick={() => setLifting(true)}>Lift the marker</button></div>
-      ))}
-      {d.err && <p className="rm-err" role="alert" data-testid="row-error">{d.err}</p>}
-    </li>
-  );
-}
-
-function DocumentItem({ doc, refresh, ask }: { doc: DocItem; refresh: () => void; ask: Ask }) {
-  const d = useDo(refresh);
-  const key = "doc:" + doc.path;
-  const deleting = ask.open === key, off = ask.open !== null && !deleting;
-  const setDeleting = (on: boolean) => ask.set(on ? key : null);
-  const trashed = doc.where === "trashed";
-  return (
-    <li className="rm-row" data-testid={trashed ? "row-trashed" : "row-archived"}>
-      <div className="rm-head"><span className="row-title">{doc.title || "(untitled document)"}</span><span className="pill done">{trashed ? "In the trash" : "Archived"}</span></div>
-      <span className="meta">Last changed {when(doc.updated)}</span>
-      {deleting ? (
-        <div className="rm-erase" data-testid="delete-panel">
-          <LostStaysBox ls={DELETE_DOCUMENT} />
-          <TypedConfirm word={DELETE_WORD} prompt={`This deletes "${doc.title || "this document"}" for good.`} confirmLabel="Delete forever"
-            onCancel={() => setDeleting(false)}
-            onConfirm={() => { void d.run("delete", () => deleteForever(doc.path), "Deleted forever.").then((ok) => { if (ok) setDeleting(false); }); }} />
-        </div>
-      ) : (
-        <div className="rm-actions">
-          <button type="button" data-testid="show-again" disabled={d.busy}
-            onClick={() => void d.run("restore", () => (trashed ? restoreDocument(doc.path) : unarchiveDocument(doc.path)), "Shown again in your documents.")}>Show it again</button>
-          {trashed && <button type="button" className="danger" data-testid="delete-forever" disabled={d.busy || off} onClick={() => setDeleting(true)}>Delete forever</button>}
-        </div>
       )}
-      {d.err && <p className="rm-err" role="alert" data-testid="row-error">{d.err}</p>}
-    </li>
+      {act.errs[s.id] && <p className="rm-err" role="alert" data-testid="pane-error">{act.errs[s.id]}</p>}
+    </section>
   );
 }
 
-function IdeaItem({ idea, refresh }: { idea: IdeaItem; refresh: () => void }) {
-  const d = useDo(refresh);
+// ---- the two dialogs
+function Drawer({ label, onClose, children, returnTo, testid }: { label: string; onClose: () => void; children: React.ReactNode; returnTo: React.RefObject<HTMLElement | null>; testid: string }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const back = returnTo.current;
+    ref.current?.focus();
+    return () => { back?.focus(); };
+  }, [returnTo]);
   return (
-    <li className="rm-row" data-testid="row-idea">
-      <div className="rm-head"><span className="row-title">{idea.title || "(untitled idea)"}</span><span className="pill done">Archived</span></div>
-      <span className="meta">Last changed {when(idea.updated)}</span>
-      <div className="rm-actions">
-        <button type="button" data-testid="show-again" disabled={d.busy} onClick={() => void d.run("reopen", () => reopenIdea(idea.id), "Idea shown again.")}>Show it again</button>
-      </div>
-      {d.err && <p className="rm-err" role="alert" data-testid="row-error">{d.err}</p>}
-    </li>
+    <div className="sh-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <aside role="dialog" aria-label={label} aria-modal="true" tabIndex={-1} ref={ref} className="sh-drawer" data-testid={testid}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+        {children}
+      </aside>
+    </div>
   );
 }
 
-const KIND_LABEL: Record<string, string> = {
-  claim_edge: "a claim link", chunk: "a text piece", citing_page: "a citing page", entity_grounding: "a named-thing link", found_via_lead: "a lead",
-  document_link: "a document link", reference_record: "a reference", report_session: "a report link", report_citation: "a report citation",
-};
+const WHENS: [string, string, number][] = [["any", "Any time", Infinity], ["w", "Last 7 days", 7], ["m", "Last 30 days", 30]];
 
-// ---- the Removed tab
-function RemovedTab({ tick, refresh }: { tick: number; refresh: () => void }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const ask: Ask = { open, set: setOpen };
+function FullLog({ lines, onClose, returnTo }: { lines: LogLine[]; onClose: () => void; returnTo: React.RefObject<HTMLElement | null> }) {
+  const [w, setW] = useState("any");
+  const days = WHENS.find((x) => x[0] === w)![2];
+  const shown = lines.filter((l) => { const t = Date.parse(l.at); return days === Infinity || (Number.isFinite(t) && Date.now() - t <= days * 86_400_000); });
+  return (
+    <Drawer label="Full log" onClose={onClose} returnTo={returnTo} testid="log-dialog">
+      <div className="sh-dhead"><b>Full log</b><span className="meta">Every change on record. Append-only: entries are never edited or deleted.</span><button type="button" className="btn sm" data-testid="log-close" onClick={onClose}>Close</button></div>
+      <div className="sh-dwhen">
+        <Chips label="When" value={w} options={WHENS.map(([k, n]) => [k, n] as [string, string])} onPick={setW} testid="log-when" />
+        <span className="meta" data-testid="log-count">{shown.length} {shown.length === 1 ? "entry" : "entries"}</span>
+      </div>
+      <div className="sh-dbody" data-testid="trail-tab">
+        {shown.length === 0 ? <p className="empty" data-testid="trail-empty">Nothing on record for this time.</p> : (
+          <ol className="rm-trail" data-testid="trail-list">
+            {shown.map((l) => (
+              <li key={l.key} data-testid="trail-line" data-kind={l.kind} data-who={l.who} className="ev">
+                <span className="meta mono">{when(l.at)}</span>
+                <span className="pill">{l.who}</span>
+                <span className="row-title">{l.subject ? `${l.what}: ${l.subject}` : l.what}{l.note ? <span className="meta"> {"·"} Reason: {l.note}</span> : null}{l.href && <> <Link to={l.href}>Open</Link></>}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function FiltersDrawer({ all, view, draft, setDraft, onApply, onClose, returnTo }: {
+  all: Shift[]; view: Parameters<typeof visible>[1]; draft: Filters; setDraft: (f: Filters) => void; onApply: () => void; onClose: () => void; returnTo: React.RefObject<HTMLElement | null>;
+}) {
+  // counts are of the cards in the chosen scope and time range, before any filter
+  const base = visible(all, { ...view, filters: NO_FILTERS });
+  const flip = (f: keyof Filters, k: string) => setDraft({ ...draft, [f]: { ...draft[f], [k]: !draft[f][k] } });
+  const n = filterCount(draft);
+  const Sec = ({ name, f, opts }: { name: string; f: keyof Filters; opts: { key: string; name: string; why: string; n: number }[] }) => (
+    <>
+      <span className="sh-lab" data-testid={"fsec-" + f}>{name}</span>
+      {opts.map((o) => (
+        <button key={o.key} type="button" role="checkbox" aria-checked={!!draft[f][o.key]} className="sh-opt" data-testid={`f-${f}-${o.key}`} onClick={() => flip(f, o.key)}>
+          <span className={"cbx" + (draft[f][o.key] ? " on" : "")} aria-hidden="true">{draft[f][o.key] ? "✓" : ""}</span>
+          <span><b>{o.name}</b><span className="meta sh-why">{o.why}</span></span>
+          <span className="count">{o.n}</span>
+        </button>
+      ))}
+    </>
+  );
+  return (
+    <Drawer label="Filters" onClose={onClose} returnTo={returnTo} testid="filters-drawer">
+      <div className="sh-dhead"><b>Filters</b><span className="meta" data-testid="drawer-summary">{filterCount(view.filters)} active</span><button type="button" className="btn sm" data-testid="filters-close" onClick={onClose}>Close</button></div>
+      <div className="sh-dbody">
+        <Sec name="What changed" f="kind" opts={KINDS.map((k) => ({ key: k.key, name: k.name, why: k.why, n: base.filter((s) => (s.kind === "source" || s.kind === "erased" ? "source" : s.kind === "cut" ? "connection" : s.kind === "idea" ? "idea" : "document") === k.key).length }))} />
+        <Sec name="Who" f="who" opts={WHOS.map((w) => ({ key: w.key, name: w.name, why: w.why, n: base.filter((s) => s.who === w.key).length }))} />
+        <Sec name="Status" f="status" opts={STATUS.map((s) => ({ key: s.key, name: s.name, why: s.why, n: base.filter((x) => x.status === s.key).length }))} />
+        <span className="sh-lab">What each state means (they do not overlap)</span>
+        <div className="sh-legend" data-testid="legend">
+          {STATUS.map((s) => <div key={s.key}><span className="sh-glyph" aria-hidden="true">{s.glyph}</span><span><b>{s.name}</b> <span className="meta">{s.why}</span></span></div>)}
+        </div>
+      </div>
+      <div className="sh-dfoot">
+        <button type="button" className="btn" data-testid="draft-clear" onClick={() => setDraft(NO_FILTERS)}>Clear</button>
+        <span className="meta" data-testid="draft-n">{n} chosen</span>
+        <button type="button" className="btn pri" data-testid="draft-apply" onClick={onApply}>Apply</button>
+      </div>
+    </Drawer>
+  );
+}
+
+// ---- the screen
+function LoadFailure({ k, retry }: { k: string; retry: () => void }) {
+  const common = { testid: "failed-" + k, fixable: false as const, retryLabel: words("Try again"), onRetry: async () => retry(), next: words("Nothing was changed. The screen shows what could be read; try again, or come back in a moment.") };
+  if (k === "sources") return <FailureCard {...common} what={words("The sources taken out could not be read.")} />;
+  if (k === "trail") return <FailureCard {...common} what={words("The trail could not be read.")} />;
+  if (k === "mine") return <FailureCard {...common} what={words("Your own action log could not be read, so who did each thing is not known.")} />;
+  if (k === "docs") return <FailureCard {...common} what={words("Your documents could not be read.")} />;
+  if (k === "ideas") return <FailureCard {...common} what={words("Your ideas could not be read.")} />;
+  return <FailureCard {...common} what={words("The document trail could not be read.")} />;
+}
+
+export function Removals({ subject, ready }: { subject: string | null; ready: boolean }) {
+  const [tick, setTick] = useState(0);
+  const refresh = () => setTick((n) => n + 1);
   const sources = useRead(readSources, tick);
   const trail = useRead(readTrail, tick);
   const mine = useRead(readMyActions, tick);
   const docs = useRead(readDocs, tick);
   const ideas = useRead(readIdeas, tick);
+  const docTrail = useRead(readDocTrail, tick);
+  const reads = { sources, trail, mine, docs, ideas, docTrail };
+  const failed = (Object.keys(reads) as (keyof typeof reads)[]).filter((k) => reads[k].state === "failed");
+  const loading = !ready || Object.values(reads).some((r) => r.state === "loading");
 
-  const titles = useMemo(() => {
-    const m = new Map<string, string>();
-    if (trail.state === "ok") for (const e of trail.data) { const t = e.context.title; if (typeof t === "string" && t) m.set(e.sourceId, t); }
-    if (sources.state === "ok") for (const s of sources.data) if (s.title) m.set(s.id, s.title);
-    return m;
-  }, [trail, sources]);
+  // who erased each marker (the tombstone read), for the erased cards
+  const trailData = trail.state === "ok" ? trail.data : null;
+  const erasedKey = trailData ? [...new Set(trailData.filter((e) => e.kind === "erased" && e.tombstoneId).map((e) => e.tombstoneId!))].join(",") : "";
+  const [facts, setFacts] = useState<Map<string, { byYou: boolean; mayLift: boolean } | "failed">>(new Map());
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const m = new Map<string, { byYou: boolean; mayLift: boolean } | "failed">();
+      const erasedIds = erasedKey === "" ? [] : erasedKey.split(",");
+      for (let i = 0; i < erasedIds.length; i += 8) {
+        await Promise.all(erasedIds.slice(i, i + 8).map((id) => readTombstone(id).then((f) => { m.set(id, f); }, () => { m.set(id, "failed"); })));
+        if (!live) return;
+      }
+      if (live) setFacts(m);
+    })();
+    return () => { live = false; };
+  }, [erasedKey, tick]);
 
-  const mineList: MyAction[] | null = mine.state === "ok" ? mine.data : null;
-  const byOf = (s: SourceRow): string => {
-    if (trail.state !== "ok" || !mineList) return "Not known";
-    const e = trail.data.find((t) => t.kind === "suppressed" && t.sourceId === s.id && t.state !== "redaction");
-    return e ? (isMine(e, mineList) ? "You" : "Someone else") : "Not known";
+  const sourcesData = sources.state === "ok" ? sources.data : null, mineData = mine.state === "ok" ? mine.data : null;
+  const docsData = docs.state === "ok" ? docs.data : null, ideasData = ideas.state === "ok" ? ideas.data : null, docTrailData = docTrail.state === "ok" ? docTrail.data : null;
+  const all = useMemo(() => buildShifts({
+    sources: sourcesData ?? [], trail: trailData ?? [], mine: mineData, docs: docsData ?? [], ideas: ideasData ?? [],
+    tombFacts: new Map([...facts].map(([k, v]) => [k, v === "failed" ? v : { byYou: v.byYou }] as const)),
+  }), [sourcesData, trailData, mineData, docsData, ideasData, facts]);
+
+  const [scope, setScope] = useState<Scope>("mine");
+  const [showOthers, setShowOthers] = useState(false);
+  const [group, setGroup] = useState<Group>("state");
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [draft, setDraft] = useState<Filters>(NO_FILTERS);
+  const [filtOpen, setFiltOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [caption, setCaption] = useState(true);
+  const [lane, setLane] = useState<Lane>("needs");
+  const [selId, setSelId] = useState<string | null>(null);
+  const [pin, setPin] = useState(false);
+  const [range, setRange] = useState<Range | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const filtBtn = useRef<HTMLButtonElement>(null);
+  const logBtn = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const spanStore = useRememberedSpan(subject !== null);
+  const act = useActions(refresh, subject);
+  const ask: Ask = { open: openKey, set: setOpenKey };
+
+  const view = { scope, showOthers, filters, range, dayOf: (s: Shift) => dayOfInstant(s.at) };
+  const inScope = visible(all, { ...view, filters: NO_FILTERS, range: null });
+  const cards = visible(all, view);
+  const counts = laneCounts(cards);
+  const laneCards = cards.filter((c) => c.lane === lane);
+  const rows = rowsOf(laneCards, group);
+  const others = scope === "mine" ? all.filter((s) => !s.mine && passesAll(s, filters)).length : 0;
+  const hiddenByTime = range === null ? 0 : visible(all, { ...view, range: null }).length - cards.length;
+  const feed: FeedView = useMemo(() => (loading ? loadingFeed(SHIFTS) : feedOfInstants(inScope.map((s) => s.at), SHIFTS)), [loading, inScope.map((s) => s.at).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the card in focus: the one asked for (a click pins it), else the top of the list; an open confirmation holds its own card
+  const firstRow = rows.find((r) => !r.head);
+  const focusId = openKey ?? (selId !== null && (pin ? cards : laneCards).some((c) => c.id === selId) ? selId : (firstRow && !firstRow.head ? firstRow.card.id : null));
+  const focus = all.find((s) => s.id === focusId) ?? null;
+  const pick = (id: string) => { setSelId(id); setPin(true); };
+  const pickLane = (l: Lane) => { setLane(l); if (!pin) setSelId(null); };
+
+  // Follow scroll: the card nearest the top of the list under the sticky lane radios
+  const onScroll = () => {
+    if (pin || openKey !== null) return;
+    const box = listRef.current;
+    if (!box) return;
+    const cs = Array.from(box.querySelectorAll<HTMLElement>("[data-cid]"));
+    if (cs.length === 0) return;
+    const stk = box.querySelector("[data-sticky]");
+    const top = (stk ? stk.getBoundingClientRect().bottom : box.getBoundingClientRect().top) + 24;
+    let hit = cs[cs.length - 1];
+    for (const c of cs) if (c.getBoundingClientRect().bottom > top) { hit = c; break; }
+    const id = hit.getAttribute("data-cid");
+    if (id && id !== selId) setSelId(id);
   };
 
-  const erased = useMemo<Erased[]>(() => {
-    if (trail.state !== "ok") return [];
-    const lifted = new Set(trail.data.map((e) => (e.kind === "lifted" ? tombstoneOf(e) : null)).filter((x): x is string => x !== null));
-    return trail.data.filter((e) => e.kind === "erased" && e.tombstoneId && !lifted.has(e.tombstoneId))
-      .map((e) => ({ tombstoneId: e.tombstoneId!, title: String(e.context.title ?? ""), url: String(e.context.url ?? ""), reason: e.reason, at: e.at }));
-  }, [trail]);
+  const chips: { key: string; name: string; rm: () => void }[] = [];
+  for (const [f, list] of [["kind", KINDS], ["who", WHOS], ["status", STATUS]] as const) {
+    for (const o of list as readonly { key: string; name: string }[]) if (filters[f][o.key]) chips.push({ key: f + o.key, name: o.name, rm: () => setFilters({ ...filters, [f]: { ...filters[f], [o.key]: false } }) });
+  }
+  const nMine = all.filter((s) => s.mine).length;
+  const filtersOn = chips.length > 0 || range !== null;
+  const logLines = useMemo(() => logOf(trailData, mineData, docTrailData, subject), [trailData, mineData, docTrailData, subject]);
 
-  const cut = useMemo(() => {
-    if (trail.state !== "ok") return [] as { key: string; title: string; kind: string; n: number; at: string; mine: boolean }[];
-    const g = new Map<string, { key: string; title: string; kind: string; n: number; at: string; mine: boolean }>();
-    for (const e of trail.data.filter((t) => t.kind === "severed")) {
-      const kind = String(e.context.kind ?? "");
-      const key = e.sourceId + "|" + kind + "|" + e.at.slice(0, 16);
-      const cur = g.get(key);
-      const m = mineList ? isMine(e, mineList) : false;
-      if (cur) { cur.n += 1; cur.mine = cur.mine && m; } else g.set(key, { key, title: titles.get(e.sourceId) ?? "a source", kind, n: 1, at: e.at, mine: m });
-    }
-    return [...g.values()];
-  }, [trail, titles, mineList]);
-
-  const trashed = docs.state === "ok" ? docs.data.filter((d) => d.where === "trashed") : [];
-  const archived = docs.state === "ok" ? docs.data.filter((d) => d.where === "archived") : [];
-  const archIdeas = ideas.state === "ok" ? ideas.data.filter((i) => i.status === "archived") : [];
-  const srcs = sources.state === "ok" ? sources.data : [];
-  // the erased and cut lists come from the trail read
-  const trailRead = trail;
-
-  return (
-    <div className="rm-tab" data-testid="removed-tab">
-      <Section id="sources" title="Sources taken out" count={srcs.length} read={sources} empty="No source is hidden or cut loose."
-        note="Shared library sources. Show it again puts a source back; Erase for good is offered only when nothing depends on it.">
-        {srcs.map((s) => <SourceItem key={s.id} s={s} by={byOf(s)} refresh={refresh} ask={ask} />)}
-      </Section>
-      <Section id="erased" title="Erased sources (marker kept)" count={erased.length} read={trailRead} empty="No erased source has a marker waiting."
-        note="An erased source leaves a marker so its address is not added again by accident.">
-        {erased.map((e) => <ErasedItem key={e.tombstoneId} e={e} refresh={refresh} ask={ask} />)}
-      </Section>
-      <Section id="cut" title="Connections cut" count={cut.length} read={trailRead} empty="No connection has been cut."
-        note="A cut connection stays cut: showing a source again does not rebuild its links.">
-        {cut.map((c) => (
-          <li className="rm-row" key={c.key} data-testid="row-cut">
-            <div className="rm-head"><span className="row-title">{c.n > 1 ? `${c.n} connections` : "1 connection"} ({KIND_LABEL[c.kind] ?? "a link"}) cut from {c.title}</span></div>
-            <span className="meta">{when(c.at)} by {mineList ? (c.mine ? "You" : "Someone else") : "Not known"}</span>
-          </li>
-        ))}
-      </Section>
-      <Section id="trashed" title="Documents in the trash" count={trashed.length} read={docs} empty="Your trash is empty."
-        note="Showing a document again returns it to its folder, and the Trail tab records it.">
-        {trashed.map((d) => <DocumentItem key={d.path} doc={d} refresh={refresh} ask={ask} />)}
-      </Section>
-      <Section id="archived" title="Archived documents" count={archived.length} read={docs} empty="You have no archived documents.">
-        {archived.map((d) => <DocumentItem key={d.path} doc={d} refresh={refresh} ask={ask} />)}
-      </Section>
-      <Section id="ideas" title="Archived ideas" count={archIdeas.length} read={ideas} empty="You have no archived ideas." note="Showing an idea again returns it to your ideas, and the Trail tab records it.">
-        {archIdeas.map((i) => <IdeaItem key={i.id} idea={i} refresh={refresh} />)}
-      </Section>
-    </div>
-  );
-}
-
-// ---- the Trail tab (read only)
-type Item = { key: string; at: string; area: "Sources" | "Documents" | "Ideas"; what: string; kind: string; subject: string; who: string; mine: boolean; note?: string };
-
-const SOURCE_WHAT: Record<string, string> = {
-  suppressed: "Hidden", unlinked: "Cut loose", severed: "Connection cut", erased: "Erased for good", lifted: "Marker lifted",
-  restored: "Shown again", reopen_attempt: "Someone tried to add it again", readmitted: "Added again",
-};
-// documents/trail.ts TrailKind: the removal lines and, since rwr-trail-grants-exact, the put-back lines
-// (documents/repo.ts restoreDocument writes "restored"; moveToLocked/unarchive writes "unarchived").
-const DOC_WHAT: Record<string, string> = {
-  delete_forever: "Deleted forever", empty_trash: "Trash emptied", nightly_expired: "Removed after 30 days in the trash",
-  restored: "Shown again from the trash or archive", unarchived: "Taken out of the archive",
-  reopened: "Reopened an idea", // rw-idea-reopen-trail (slot 690): documents/trail.ts writeReopened; the line carries no idea text, so no title is shown
-};
-// Readable words for a line that only your own action log knows (cleanup action kinds).
-const ACTION_WORDS: Record<string, string> = {
-  suppress: "You hid a source", retract: "You hid a source", sever: "You cut a connection", restore: "You showed a source again",
-  lift: "You lifted a marker", erase: "You erased a source", unlink: "You cut a source loose",
-};
-const fileName = (p: string) => (p.split("/").pop() ?? p).replace(/\.md$/i, "");
-const NIGHTLY = "system:nightly";
-// real restored detail: { from, to, reason, door } (repositories/sources.ts:340-342); `from` is the stage it came back from
-const restoredWhat = (from: unknown) => from === "unlinked" ? "Shown again (it had been cut loose)" : from === "suppressed" ? "Shown again (it had been hidden)" : "Shown again";
-
-function TrailTab({ tick, subject }: { tick: number; subject: string | null }) {
-  const trail = useRead(readTrail, tick);
-  const mine = useRead(readMyActions, tick);
-  const docTrail = useRead(readDocTrail, tick);
-  const [show, setShow] = useState("all");
-  const [what, setWhat] = useState("all");
-  const [who, setWho] = useState("all");
-
-  const items = useMemo<Item[]>(() => {
-    const out: Item[] = [];
-    const ma = mine.state === "ok" ? mine.data : null;
-    const matched = new Set<string>();
-    if (trail.state === "ok") {
-      const titles = new Map<string, string>();
-      for (const e of trail.data) { const t = e.context.title; if (typeof t === "string" && t) titles.set(e.sourceId, t); }
-      trail.data.forEach((e, i) => {
-        const m = ma ? isMine(e, ma) : false;
-        const tid = tombstoneOf(e);
-        if (ma && m) for (const a of ma) if (a.sourceId === e.sourceId || (tid && a.tombstoneId === tid)) matched.add(a.id);
-        out.push({
-          key: "s" + i, at: e.at, area: "Sources", kind: e.kind, what: e.kind === "restored" ? restoredWhat(e.context.from) : SOURCE_WHAT[e.kind] ?? "Changed", mine: m,
-          // a "restored" line carries no title (the source is active again), so it reads "a source": a title is never made up
-          subject: titles.get(e.sourceId) ?? "a source", who: !ma ? "Not known" : m ? "You" : "Someone else",
-          note: e.kind === "suppressed" || e.kind === "erased" ? (e.reason || undefined)
-            : e.kind === "restored" && typeof e.context.reason === "string" && e.context.reason ? "It had been taken out because: " + e.context.reason : undefined,
-        });
-      });
-    }
-    if (docTrail.state === "ok") {
-      docTrail.data.forEach((l, i) => {
-        const nightly = l.actor === NIGHTLY, you = subject !== null && l.actor === subject;
-        out.push({
-          key: "d" + i, at: l.at, area: l.kind === "reopened" ? "Ideas" : "Documents", kind: l.kind, what: DOC_WHAT[l.kind] ?? "Changed", mine: you,
-          subject: l.path === null ? "" : fileName(l.path), // a reopened line names nothing: no title, no link
-          who: nightly ? "The nightly clean-up" : you ? "You" : "An administrator",
-        });
-      });
-    }
-    // an action of yours that left no shared trail line is still shown (from your own action log), so none goes missing
-    if (ma && trail.state === "ok") {
-      for (const a of ma) {
-        if (matched.has(a.id) || a.kind === "process_all") continue;
-        out.push({ key: "a" + a.id, at: a.at, area: "Sources", kind: a.kind, what: ACTION_WORDS[a.kind] ?? "An action of yours", mine: true, subject: "a source", who: "You" });
-      }
-    }
-    return out.sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
-  }, [trail, mine, docTrail, subject]);
-
-  const shown = items.filter((i) => (show === "all" || i.area === show) && (what === "all" || i.kind === what) && (who === "all" || i.mine));
-  const failed = [trail, mine, docTrail].filter((r) => r.state === "failed").length > 0;
-  const loading = [trail, mine, docTrail].some((r) => r.state === "loading");
-  const kinds = ["suppressed", "unlinked", "severed", "erased", "lifted", "restored", "unarchived", "reopened", "delete_forever", "empty_trash", "nightly_expired"];
-  const labelOf = (k: string) => SOURCE_WHAT[k] ?? DOC_WHAT[k] ?? k;
-
-  return (
-    <div className="rm-tab" data-testid="trail-tab">
-      <section className="card" aria-labelledby="h-trail">
-        <h2 id="h-trail">What happened</h2>
-        <p className="meta">Nothing on this screen can change or delete a line. A Hidden line is read from the source's state now, so it goes when the source is shown again; the Shown again line stays. Your own documents appear here only to you.</p>
-        <div className="rm-filters" role="group" aria-label="Filter the trail">
-          <Choice legend="Show" name="f-show" value={show} onChange={setShow} testid="f-show"
-            options={[["all", "All"], ["Sources", "Sources"], ["Documents", "Documents"], ["Ideas", "Ideas"]]} />
-          <Choice legend="What" name="f-what" value={what} onChange={setWhat} testid="f-what"
-            options={[["all", "Everything"], ...kinds.map((k): [string, string] => [k, labelOf(k)])]} />
-          <Choice legend="Who" name="f-who" value={who} onChange={setWho} testid="f-who" options={[["all", "Everyone"], ["me", "Only me"]]} />
-        </div>
-        {loading && <p className="meta" role="status">Loading...</p>}
-        {failed && <p className="meta" data-testid="trail-failed">Part of the trail could not be loaded, so it may be incomplete.</p>}
-        {!loading && shown.length === 0 && <p className="empty" data-testid="trail-empty">Nothing matches.</p>}
-        {shown.length > 0 && (
-          <ol className="rm-trail" data-testid="trail-list">
-            {shown.map((i) => (
-              <li key={i.key} data-testid="trail-line" data-kind={i.kind} data-who={i.who}>
-                <span className="meta">{when(i.at)}</span>
-                <span className="row-title">{i.subject ? `${i.what}: ${i.subject}` : i.what}</span>
-                <span className="pill">{i.who}</span>
-                {i.note && <span className="meta">Reason: {i.note}</span>}
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-    </div>
-  );
-}
-
-export function Removals({ subject, ready }: { subject: string | null; ready: boolean }) {
-  const [tab, setTab] = useState<Tab>("removed");
-  const [tick, setTick] = useState(0);
-  const refresh = () => setTick((n) => n + 1);
-  const tabs: [Tab, string][] = [["removed", "Removed"], ["trail", "Trail"]];
   return (
     <section className="screen removals" data-testid="removals">
-      <h1>What's shifting</h1>
-      <p className="lead">Everything you or the library took out, how to get it back, and a record of what happened.</p>
-      <div role="tablist" aria-label="Removals and trail" className="rm-tabs"
-        onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = tab === "removed" ? "trail" : "removed"; setTab(n); document.getElementById("tab-" + n)?.focus(); e.preventDefault(); } }}>
-        {tabs.map(([t, label]) => (
-          <button key={t} type="button" role="tab" id={"tab-" + t} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} aria-controls={"panel-" + t} data-testid={"tab-" + t}
-            onClick={() => setTab(t)}>{label}</button>
-        ))}
+      <div className="sh-head">
+        <div>
+          <h1>What's shifting</h1>
+          <span className="meta" data-testid="lead">Sources and claims change underneath your work. Here's what moved, why, what it touches, and what you can do. The scan only proposes; people decide.</span>
+        </div>
+        <button ref={logBtn} type="button" className="btn sm" data-testid="open-log" onClick={() => setLogOpen(true)}>Full log</button>
       </div>
-      <div role="tabpanel" id={"panel-" + tab} aria-labelledby={"tab-" + tab}>
-        {!ready ? <p className="meta" role="status">Loading...</p> : tab === "removed" ? <RemovedTab tick={tick} refresh={refresh} /> : <TrailTab tick={tick} subject={subject} />}
+
+      {failed.map((k) => <LoadFailure key={k} k={k} retry={reads[k].retry} />)}
+
+      <div className="card sh-filters" aria-label="Filters" role="group" data-testid="filter-bar">
+        <div className="sh-fbar">
+          <Chips label="Which changes" value={scope} options={[["mine", "My work"], ["all", "Whole library"]]} onPick={(v) => setScope(v as Scope)} testid="scope"
+            counts={{ mine: nMine, all: all.length }} />
+          <button ref={filtBtn} type="button" className="chip" aria-haspopup="dialog" data-testid="open-filters" onClick={() => { setDraft(filters); setFiltOpen(true); }}>Filters<span className="count" data-testid="filter-n">{filterCount(filters)}</span></button>
+          <span className="meta">Group by</span>
+          <Chips label="Group the list" value={group} options={[["state", "State"], ["flat", "Newest first"]]} onPick={(v) => setGroup(v as Group)} testid="group" />
+          <span className="meta" data-testid="shown">{laneCards.length} shown{group === "state" ? ", grouped by state" : ", newest first"}</span>
+        </div>
+        {chips.length > 0 && (
+          <div className="sh-active" data-testid="active-filters">
+            <span className="meta">Filtered by</span>
+            {chips.map((c) => <span key={c.key} className="chip chipon" data-testid="active-chip">{c.name}<button type="button" aria-label={`Remove filter ${c.name}`} onClick={c.rm}>{"×"}</button></span>)}
+            <button type="button" className="chip" data-testid="clear-all" onClick={() => setFilters(NO_FILTERS)}>Clear all</button>
+          </div>
+        )}
+        {!loading && (
+          <TimeStrip meaning="When it shifted" verb="Shifted" feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime} />
+        )}
+        {caption && (
+          <div className="note sh-caption" data-testid="scope-caption">
+            <span><b>My work</b> = anything you took out yourself, and your own documents and ideas. <b>Whole library</b> shows every shift, including ones that do not touch your work.</span>
+            <button type="button" className="btn sm" data-testid="caption-ok" onClick={() => setCaption(false)}>Got it</button>
+          </div>
+        )}
       </div>
+
+      <div className="sh-body" data-testid="body">
+        <div className="sh-list" ref={listRef} onScroll={onScroll} data-testid="list">
+          <div className="sh-lanes" data-sticky="1">
+            <Chips label="Which stage" value={lane} options={LANES} onPick={(v) => pickLane(v as Lane)} testid="lane" counts={counts} />
+            <span className="meta" data-testid="lane-help">{LANE_HELP[lane]}</span>
+          </div>
+          {loading && <p className="meta" role="status" data-testid="loading">Loading...</p>}
+          {!loading && rows.map((r) => r.head ? (
+            <div key={"h" + r.key} className="sh-grouphead" data-testid="group-head"><span className="sh-glyph" aria-hidden="true">{r.glyph}</span><b>{r.name}</b><span className="meta">{r.n}</span><span className="meta">{r.why}</span></div>
+          ) : (
+            <Card key={r.card.id} s={r.card} selected={focusId === r.card.id} onPick={() => pick(r.card.id)} act={act} ask={ask}
+              canLift={r.card.tombstoneId ? (() => { const f = facts.get(r.card.tombstoneId!); return f === undefined || f === "failed" ? undefined : f.mayLift; })() : undefined} />
+          ))}
+          {!loading && laneCards.length === 0 && <span className="meta" data-testid="no-cards">{filtersOn ? "Nothing matches these filters." : "Nothing is in this lane."}</span>}
+          {!loading && scope === "mine" && others > 0 && (
+            <button type="button" className="sh-other" data-testid="other-toggle" onClick={() => setShowOthers((v) => !v)}>
+              {others} other {others === 1 ? "change doesn't" : "changes don't"} touch your work. <span>{showOthers ? "hide" : "show"}</span>
+            </button>
+          )}
+        </div>
+        <Pane s={focus} pin={pin} setPin={setPin} act={act} ask={ask} facts={focus?.tombstoneId ? facts.get(focus.tombstoneId) : undefined}
+          trail={trailData ?? []} mine={mineData} docTrail={docTrailData ?? []} subject={subject} />
+      </div>
+
+      {filtOpen && (
+        <FiltersDrawer all={all} view={view} draft={draft} setDraft={setDraft} returnTo={filtBtn} onClose={() => setFiltOpen(false)}
+          onApply={() => { setFilters(draft); setFiltOpen(false); }} />
+      )}
+      {logOpen && <FullLog lines={logLines} returnTo={logBtn} onClose={() => setLogOpen(false)} />}
     </section>
   );
 }

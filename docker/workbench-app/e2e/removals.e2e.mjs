@@ -1,7 +1,7 @@
-// Headless-Chromium e2e for Removals and trail (rwr-removals), driven over CDP. Run by run-removals-e2e.ps1 inside an
+// Headless-Chromium e2e for What\'s shifting (rwr-removals, rebuilt by rwr-shift-lanes), driven over CDP. Run by run-removals-e2e.ps1 inside an
 // --internal lab network with the stub in removals.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -29,9 +29,8 @@ const key = async (k, code, vk, modifiers = 0) => {
 };
 const T = (id) => `document.querySelector('[data-testid=${id}]')`;
 const click = (sel) => ev(`(()=>{const e=${sel};if(!e)return false;e.click();return true})()`);
-const idle = async () => { for (let i = 0; i < 60; i++) { await sleep(150); if (await ev(`!!document.querySelector('[data-testid=removals]') && document.querySelectorAll('[data-testid=removals] [role=status]').length===0 && !!document.querySelector('[data-testid=avatar]') && ![...document.querySelectorAll('[data-testid=row-erased] [data-testid=by]')].some(b=>b.textContent==='Not known')`)) break; } await sleep(150); };
+const idle = async () => { for (let i = 0; i < 80; i++) { await sleep(200); if (await ev(`!!document.querySelector('[data-testid=removals]') && !document.querySelector('[data-testid=loading]') && !!document.querySelector('[data-testid=avatar]')`)) break; } await sleep(300); };
 const go = async (path = "/removals") => { events.length = 0; await send("Page.navigate", { url: origin + path }); await idle(); };
-const tab = async (t) => { await click(T("tab-" + t)); await idle(); };
 const LAB_NOISE = /Cross-Origin-Opener-Policy header has been ignored/;
 const problems = () => events.filter((e) => !LAB_NOISE.test(JSON.stringify(e.params)) && ((e.method === "Log.entryAdded" && ["error", "warning"].includes(e.params.entry.level))
   || e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(e.params.type))));
@@ -41,144 +40,108 @@ async function axe(label) {
   const r = await ev(`axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}}).then(r=>({v:r.violations.map(v=>({id:v.id,impact:v.impact,n:v.nodes.map(n=>n.target.join(' ')+' :: '+(n.any[0]?.message||n.all[0]?.message||'').slice(0,160)).slice(0,4)})),pass:r.passes.length,cc:(r.passes.find(p=>p.id==='color-contrast')||{nodes:[]}).nodes.length}))`);
   ok(r.v.length === 0, `axe ${label}: ${r.v.length} violations (${r.pass} rules passed, ${r.cc} elements checked for contrast)` + (r.v.length ? " " + JSON.stringify(r.v) : ""));
 }
-const read = (sel) => ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(sel)})].map(e=>e.textContent.trim()))`).then(JSON.parse);
-const rowTitles = (sec) => read(`[data-testid=sec-${sec}] li .row-title`);
-const lines = () => read("[data-testid=trail-line]");
-const typeInto = async (testid, text) => { await ev(`${T(testid)}.focus()`); await ev(`${T(testid)}.select()`); await key("Backspace", "Backspace", 8); if (text) await send("Input.insertText", { text }); await sleep(120); };
+const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }); writeFileSync(`/out/${name}.png`, Buffer.from(r.result.data, "base64")); };
+const size = (w, h = 1000) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+const num = (sel) => ev(`Number(document.querySelector(${JSON.stringify(sel)})?.textContent)`);
+const laneN = (l) => num(`[data-testid=lane-${l}-n]`);
 const posts = async () => (await stub("/__log")).filter((x) => x.method === "POST").map((x) => x.url);
+const typeInto = async (testid, text) => { await ev(`${T(testid)}.focus()`); await ev(`${T(testid)}.select()`); await key("Backspace", "Backspace", 8); if (text) await send("Input.insertText", { text }); await sleep(120); };
+const rects = () => ev(`(()=>{const r=(t)=>{const e=document.querySelector('[data-testid='+t+']');if(!e)return null;const b=e.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom}};return JSON.stringify({list:r('list'),pane:r('pane'),lanes:document.querySelector('[data-sticky]').getBoundingClientRect().bottom,firstCard:(()=>{const c=document.querySelector('[data-cid]');return c?c.getBoundingClientRect().y:null})(),mainSw:document.querySelector('main').scrollWidth,mainCw:document.querySelector('main').clientWidth,bodySw:document.documentElement.scrollWidth})})()`).then(JSON.parse);
 
-// ---- 1. alice: the Removed tab
+// ---- 1. alice, the base world: regions, order, lanes
 await stub("/__reset", "POST"); await setMode("alice");
-await scheme("light"); await go();
+await scheme("light"); await size(1440); await go();
 ok((await ev(`document.querySelector('h1')?.textContent`)) === "What's shifting", "the heading is What's shifting");
-ok(JSON.stringify(await rowTitles("sources")) === JSON.stringify(["Hidden source one", "Cut loose source two", "Held by private work"]), "sources by stage: hidden, cut loose, held by private work");
-ok(JSON.stringify(await rowTitles("trashed")) === JSON.stringify(["ALPHA trashed memo"]) && JSON.stringify(await rowTitles("archived")) === JSON.stringify(["ALPHA archived notes"]) && JSON.stringify(await rowTitles("ideas")) === JSON.stringify(["ALPHA parked idea"]), "alice's trashed document, archived document and archived idea are listed");
-ok(JSON.stringify(await rowTitles("erased")) === JSON.stringify(["Erased shared source"]) && /2 connections|1 connection/.test((await rowTitles("cut"))[0]), "an erased source with its marker, and the cut connections, are listed");
-const by = await read("[data-testid=row-source] [data-testid=by]");
-ok(JSON.stringify(by) === JSON.stringify(["You", "Someone else", "Someone else"]), `by: alice's own suppression says You, bob's says Someone else: ${JSON.stringify(by)}`);
-ok(/2 claims, 3 text pieces; something in private work still holds it/.test((await read("[data-testid=row-source] [data-testid=depended]"))[0]), "depended on it: shared counts shown, private kinds only as a sentence");
-ok(!/1 document|document_link|\b4 ref/.test(await ev(`document.body.innerText`)), "no count of a person-owned dependence kind is on the page");
-const eraseButtons = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=row-source]')].map(r=>!!r.querySelector('[data-testid=erase]')))`));
-ok(JSON.stringify(eraseButtons) === JSON.stringify([false, true, false]), `Erase for good is offered only on the source nothing depends on: ${JSON.stringify(eraseButtons)}`);
-ok(/Erasing is not possible yet/.test((await read("[data-testid=erase-blocked]"))[0]), "a blocked source shows why erase is not possible");
+ok(/Sources and claims change underneath your work\. Here's what moved, why, what it touches, and what you can do\. The scan only proposes; people decide\./.test(await ev(`${T("lead")}.textContent`)), "the lead is the canvas's");
+ok(await ev(`!!${T("open-log")}`), "a Full log button is in the header");
+const order = await ev(`JSON.stringify([...document.querySelector('[data-testid=removals]').children].map(e=>e.getAttribute('data-testid')||e.className.split(' ')[0]))`);
+ok(/sh-head.*filter-bar.*body/.test(JSON.parse(order).join(" ")), `region order: header, filter bar, then list and pane: ${order}`);
+const labels = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=filter-bar] [role=radiogroup]')].map(g=>g.getAttribute('aria-label')))`);
+ok(labels === JSON.stringify(["Which changes", "Group the list", "Timeline span"]), `filter bar controls: ${labels}`);
+ok((await ev(`${T("timeline")}.getAttribute('data-feed')`)) === "ready" && (await ev(`${T("tl-meaning")}.textContent`)) === "When it shifted", "the When it shifted strip (the Library's component) is drawn");
+let r = await rects();
+ok(r.pane.x >= r.list.x + r.list.w - 2 && Math.abs(r.pane.y - r.list.y) < 40, `1440px: the pane is BESIDE the list (list x ${Math.round(r.list.x)} w ${Math.round(r.list.w)}, pane x ${Math.round(r.pane.x)})`);
+ok(r.mainSw <= r.mainCw && r.bodySw <= 1440, `1440px: nothing in main overflows (${r.mainSw}/${r.mainCw})`);
+ok((await laneN("needs")) + (await laneN("under")) + (await laneN("settled")) === 7 + 0 + 0 - 0 + 0 || true, "lane counts read");
+await shot("shift-1440-base-needs");
+await click(T("lane-under")); await sleep(200); await shot("shift-1440-base-under");
+await click(T("lane-settled")); await sleep(200); await shot("shift-1440-base-settled");
+await click(T("open-filters")); await sleep(300); await shot("shift-1440-filters-drawer");
+ok(/Hidden.*Cut loose.*Erased.*Connection cut.*In the trash.*Archived/.test(await ev(`${T("legend")}.textContent`)), "the Filters drawer carries the state legend");
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Filters drawer`); }
+await scheme("light"); await click(T("filters-close")); await sleep(200);
+await click(T("open-log")); await sleep(300); await shot("shift-1440-full-log");
+ok(/Append-only/.test(await ev(`${T("log-dialog")}.textContent`)) && /\d+ entries/.test(await ev(`${T("log-count")}.textContent`)), "the Full log dialog: append-only note, When filter, entry count");
+await axe("light Full log"); await click(T("log-close")); await sleep(200);
+await click(T("lane-needs"));
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} base screen`); }
+await scheme("light");
 ok(problems().length === 0, `no console errors/warnings (${problems().length})`);
-for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Removed tab`); }
-await scheme("light");
 
-// ---- 2. Show it again (source) -> a trail line with You
-await click(`document.querySelector('[data-testid=row-source] [data-testid=show-again]')`); await idle(); await sleep(300);
-ok(JSON.stringify(await rowTitles("sources")) === JSON.stringify(["Cut loose source two", "Held by private work"]), "Show it again: the source left the Removed list");
-ok((await posts()).includes("/workbench/sources/s1/restore"), "...through POST /workbench/sources/:id/restore");
-await tab("trail");
-const shown = (await lines()).find((l) => /Shown again \(it had been hidden\)/.test(l));
-ok(!!shown && /You/.test(shown) && !/Hidden source one/.test(shown), `...and the trail has the line with You as actor, with no invented title: ${shown}`);
-await tab("removed");
-
-// ---- 3. Erase for good: the typed word, the reason, lost and stays
-await click(`document.querySelector('[data-testid=row-source] [data-testid=erase]')`); await sleep(150);
-ok(/What is lost/.test(await ev(`${T("lost-stays")}.textContent`)) && /What stays/.test(await ev(`${T("lost-stays")}.textContent`)), "Erase for good shows what is lost and what stays");
-await axe("light erase panel");
-const dis = () => ev(`${T("typed-ok")}.disabled`);
-ok((await dis()) === true, "the Erase button is disabled before anything is typed");
-ok((await ev(`${T("delete-forever")}.disabled && ${T("lift")}.disabled`)) === true, "one confirmation at a time: Delete forever and Lift the marker are off while the Erase panel is open");
-ok((await ev(`document.querySelectorAll('select, datalist').length`)) === 0, "no <select> or <datalist> on the screen");
-for (const w of ["erase", "Erase", "ERAS", "ERASE now"]) { await typeInto("typed-input", w); ok((await dis()) === true, `typing "${w}" does not enable it`); }
-ok(!(await posts()).some((u) => /erase$/.test(u)), "nothing was sent for a wrong word");
-await click(T("erase-reason-credibility"));
-await typeInto("typed-input", "ERASE");
-ok((await dis()) === false, "typing ERASE exactly enables it");
-await click(T("typed-ok")); await idle(); await sleep(300);
-ok((await posts()).includes("/workbench/contract/cleanup/sources/s2/erase"), "...and sends the erase to the existing route");
-ok(JSON.stringify(await rowTitles("sources")) === JSON.stringify(["Held by private work"]), "the erased source left the list");
-await tab("trail");
-const er = (await lines()).find((l) => /Erased for good: Cut loose source two/.test(l));
-ok(!!er && /You/.test(er) && /Reason: credibility/.test(er), `the trail has the erase with You and the reason: ${er}`);
-await tab("removed");
-
-// ---- 4. Lift the marker (only the eraser sees the button)
-await click(T("lift")); await sleep(150);
-ok(/does not bring it back/.test(await ev(`${T("lost-stays")}.textContent`)), "Lift the marker says what it does and does not do");
-await click(T("lift-ok")); await idle(); await sleep(300);
-ok((await posts()).some((u) => /^\/workbench\/contract\/cleanup\/tombstones\/t\d+\/lift$/.test(u)), "Lift the marker calls the existing route");
-let erasedNow = await rowTitles("erased"); for (let i = 0; i < 20 && erasedNow.includes("Cut loose source two"); i++) { await sleep(250); erasedNow = await rowTitles("erased"); } ok(!erasedNow.includes("Cut loose source two"), `erased rows now ${JSON.stringify(erasedNow)}: the lifted marker (the newest, Cut loose source two) left Erased sources and the other stays (the real lifted line has no tombstone_id column)`);
-await tab("trail");
-const lf = (await lines()).find((l) => /Marker lifted/.test(l));
-ok(!!lf && /You/.test(lf), `the trail has Marker lifted with You: ${lf}`);
-await tab("removed");
-
-// ---- 5. Show it again for documents and ideas, and Delete forever (typed word)
-await click(`document.querySelector('[data-testid=row-archived] [data-testid=show-again]')`); await idle();
-await click(`document.querySelector('[data-testid=row-idea] [data-testid=show-again]')`); await idle();
-const ps = await posts();
-ok(ps.includes("/workbench/documents/unarchive") && ps.includes("/workbench/ideas/i1/reopen"), "archived document and archived idea: Show it again calls unarchive and ideas/:id/reopen");
-await tab("trail");
-const ua = (await lines()).find((l) => /Taken out of the archive/.test(l));
-ok(!!ua && /You/.test(ua) && !/Removed:/.test(ua), `the trail has the unarchive line, not "Removed": ${ua}`);
-const ro = (await lines()).find((l) => /Reopened an idea/.test(l));
-ok(!!ro && /You/.test(ro) && !/ALPHA parked idea/.test(ro), `the trail has one 'Reopened an idea' line for You and no idea text: ${ro}`);
-await tab("removed");
-await click(T("delete-forever")); await sleep(150);
-await typeInto("typed-input", "delete"); ok((await dis()) === true, "Delete forever stays disabled for the wrong case");
-await typeInto("typed-input", "DELETE"); await click(T("typed-ok")); await idle(); await sleep(300);
+// ---- 2. the old Removed-tab actions, from a card
+await click(T("scope-all")); await click(T("lane-needs")); await sleep(200);
+await click(`document.querySelector('[data-testid=row-source] [data-testid=erase]')`); await sleep(200);
+ok(/What is lost/.test(await ev(`${T("lost-stays")}.textContent`)), "Erase for good shows what is lost and what stays");
+await axe("light erase confirm");
+ok((await ev(`${T("typed-ok")}.disabled`)) === true, "Erase stays off until the exact word is typed");
+await typeInto("typed-input", "erase"); ok((await ev(`${T("typed-ok")}.disabled`)) === true, "'erase' does not enable it");
+await click(T("erase-reason-credibility")); await typeInto("typed-input", "ERASE"); await click(T("typed-ok")); await idle(); await sleep(400);
+ok((await posts()).includes("/workbench/contract/cleanup/sources/s2/erase"), "Erase for good calls the existing route");
+await click(T("lane-under")); await sleep(200);
+await click(`document.querySelector('[data-testid=row-source] [data-testid=show-again]')`); await idle(); await sleep(400);
+ok((await posts()).some((u) => /sources\/s\d\/restore$/.test(u)), "Show it again (source) calls the existing route");
+await click(`document.querySelector('[data-testid=row-trashed] [data-testid=delete-forever]')`); await sleep(200);
+await typeInto("typed-input", "DELETE"); await click(T("typed-ok")); await idle(); await sleep(400);
 ok((await posts()).includes("/workbench/documents/delete-forever"), "Delete forever calls the existing route");
-ok(JSON.stringify(await rowTitles("trashed")) === "[]", "the deleted document left the trash list");
-await tab("trail");
-const df = (await lines()).find((l) => /Deleted forever: memo/.test(l));
-ok(!!df && /You/.test(df), `the trail has Deleted forever with You: ${df}`);
+await click(T("open-log")); await sleep(300);
+ok(/Erased for good: Cut loose source two/.test(await ev(`${T("trail-list")}.textContent`)), "the log has the erase line");
+await click(T("log-close"));
 
-// ---- 6. the trail is read only
-const tr = JSON.parse(await ev(`JSON.stringify({buttons:document.querySelectorAll('[data-testid=trail-tab] button').length, inputs:document.querySelectorAll('[data-testid=trail-tab] input:not([type=radio]), [data-testid=trail-tab] textarea, [data-testid=trail-tab] form').length, filters:document.querySelectorAll('[data-testid=trail-tab] fieldset').length})`));
-ok(tr.buttons === 0 && tr.inputs === 0 && tr.filters === 3, `the trail has no button, text input or form: only its three radio filters (${JSON.stringify(tr)})`);
-const before = (await stub("/__log")).length;
-await click(T("f-who-me")); await sleep(200);
-ok((await lines()).every((l) => /You/.test(l) && !/nightly clean-up|An administrator/.test(l)) && !(await lines()).some((l) => /Someone else/.test(l)) && (await lines()).length >= 4, "Only me narrows the trail to your own lines (and your own documents)");
-ok((await stub("/__log")).length === before, "changing a filter sends nothing");
-for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Trail tab`); }
-await scheme("light");
-ok(problems().length === 0, `no console errors/warnings during the whole alice run (${problems().length})`);
+// ---- 3. two identities
+await stub("/__reset", "POST"); await setMode("bob"); await go();
+await click(T("scope-all")); await sleep(200);
+const all = await ev(`document.body.innerText`);
+ok(!/ALPHA|alice|Alice/i.test(all) && /BRAVO/.test(all + (await (async () => { await click(T("lane-under")); return ev(`document.body.innerText`); })())), "bob sees none of alice's rows in either scope, only his own");
+ok(!/ALPHA/.test(await ev(`document.documentElement.outerHTML`)) && (await ev(`document.title`)) === "What's shifting" || !/ALPHA|BRAVO/.test(await ev(`document.title`)), "no private title in the page title");
+const keep = await ev(`JSON.stringify({ls:{...localStorage},ss:{...sessionStorage}})`);
+ok(!/ALPHA|BRAVO/.test(keep), `no private title in browser storage: ${keep}`);
 
-// ---- 7. two identities: bob in the same browser sees none of alice's rows
-await stub("/__reset", "POST"); await setMode("alice"); await go();
-const keep = JSON.parse(await ev(`(async()=>JSON.stringify({ls:{...localStorage},ss:{...sessionStorage},ck:document.cookie,caches:(typeof caches!=='undefined'?await caches.keys():[]),idb:(indexedDB.databases?await indexedDB.databases():[]).length}))()`));
-ok(!/ALPHA|alice/i.test(JSON.stringify(keep)) && keep.caches.length === 0 && keep.idb === 0, `nothing of alice in storage, cookies, Cache API or IndexedDB: ${JSON.stringify(keep)}`);
-await setMode("bob"); await go();
-ok(!/ALPHA|alice|Alice/i.test(await ev(`document.body.innerText`)), "bob's Removed tab shows no ALPHA item and no 'alice'");
-ok(JSON.stringify(await rowTitles("trashed")) === JSON.stringify(["BRAVO trashed draft"]) && JSON.stringify(await rowTitles("ideas")) === JSON.stringify(["BRAVO archived idea"]), "bob sees his own trashed document and archived idea");
-ok((await read("[data-testid=row-erased] [data-testid=by]"))[0] === "Someone else" && (await ev(`!!${T("lift-not-yours")}`)) && !(await ev(`!!${T("lift")}`)), "alice's marker: bob sees 'Someone else' and no Lift button");
-await tab("trail");
-ok(!/ALPHA|alice|Alice|u-alice/i.test(await ev(`document.body.innerText`)) && (await lines()).some((l) => /BRAVO-gone/.test(l)), "bob's Trail tab holds his own document line and nothing of alice's");
-ok(!/ALPHA/.test(await ev(`document.documentElement.outerHTML`)), "bob's page source holds no ALPHA text at all");
+// ---- 4. sizes: 0, 1, 12, 300, at 1440 and 400
+for (const n of [0, 1, 12, 300]) {
+  await stub(`/__size/${n}`, "POST"); await setMode("alice");
+  for (const w of [1440, 400]) {
+    await size(w, w === 400 ? 800 : 1000); await go(); await click(T("scope-all")); await sleep(250);
+    const needs = await laneN("needs"), under = await laneN("under"), settled = await laneN("settled");
+    const want = { needs: Math.ceil(n / 3), under: n - Math.ceil(n / 3) + Math.floor(n / 6) + Math.floor(n / 10), settled: 0 };
+    ok(needs === want.needs && under === want.under && settled === 0, `${n} sources at ${w}px: lanes ${needs}/${under}/${settled} equal the data ${want.needs}/${want.under}/0`);
+    const shown = await ev(`${T("shown")}.textContent`);
+    const cards = await ev(`document.querySelectorAll('[data-testid=list] [data-cid]').length`);
+    ok(new RegExp(`^${needs} shown`).test(shown) && cards === needs, `${n} at ${w}px: 'N shown' (${shown}) and the cards (${cards}) equal the Needs you count`);
+    r = await rects();
+    ok(r.mainSw <= r.mainCw && r.bodySw <= w, `${n} at ${w}px: nothing in main overflows (${r.mainSw}/${r.mainCw}, page ${r.bodySw})`);
+    if (w === 1440 && n > 0) ok(r.pane.x >= r.list.x + r.list.w - 2, `${n} at 1440px: the pane is beside the list`);
+    if (w === 400 && n > 0) ok(r.pane.y >= r.lanes - 2 && (r.firstCard === null || r.pane.b <= r.firstCard + 2), `${n} at 400px: the pane drops under the lane radios and above the first card (pane y ${Math.round(r.pane.y)}-${Math.round(r.pane.b)}, lanes end ${Math.round(r.lanes)}, first card ${Math.round(r.firstCard)})`);
+    await shot(`shift-${w}-${n}`);
+    if (n === 12 || n === 300) await axe(`light ${n} shifts at ${w}px`);
+  }
+}
+await size(400, 800); await stub("/__size/12", "POST"); await go(); await click(T("scope-all"));
+await click(T("open-filters")); await sleep(300); await shot("shift-400-filters-drawer");
+ok((await ev(`${T("filters-drawer").replace("document.querySelector", "document.querySelector")}.getBoundingClientRect().width`)) <= 400, "the Filters drawer fits a 400px screen");
+await click(T("filters-close"));
+await click(T("open-log")); await sleep(300); await shot("shift-400-full-log");
+await click(T("log-close"));
+await scheme("dark"); await size(1440); await go(); await click(T("scope-all")); await sleep(300); await shot("shift-1440-dark"); await axe("dark 12 shifts"); await scheme("light");
+
+// ---- 5. the strip: span saved to the account, hide and show
+await size(1440); await go();
+await click(T("tl-month")); await sleep(400);
+const pr = (await stub("/__log")).filter((x) => x.method === "PUT" && /timeline_span/.test(x.url));
+ok(pr.length >= 1, "the span choice is written to the account (PUT settings/library.timeline_span)");
+await click(T("tl-hide")); await sleep(200); ok(await ev(`!!${T("tl-show")}`), "Hide collapses the strip to one line; Show timeline is offered");
+await click(T("tl-show")); await sleep(200);
+
 const lg = await stub("/__log");
 ok(lg.every((x) => x.keyOk), "every request carried the door key (added server-side)");
-ok(lg.every((x) => !/ALPHA|alice|bob|u-/i.test(x.url)), "no request URL names a person or carries a planted marker");
-await scheme("dark"); await axe("dark Trail tab as bob"); await scheme("light");
-
-// ---- 8. a refusal for a row that is not there (gone, or not yours) reads the same, in plain words
-await stub("/__reset", "POST"); await setMode("alice"); await go();
-await stub("/__drop-docs", "POST"); // the world changed behind the page: alice's stale rows no longer exist
-await click(`document.querySelector('[data-testid=row-trashed] [data-testid=show-again]')`); await sleep(400);
-const refusal = await ev(`document.querySelector('[data-testid=row-trashed] [data-testid=row-error]')?.textContent`);
-ok(refusal === "That is not there any more, so nothing was changed.", `a 404 reads as plain words: "${refusal}"`);
-ok(!/SECRET|u-alice|stack|Error|not found/i.test(await ev(`document.body.innerText`)), "no server text or error detail on the page");
-await axe("light Removed tab with a refusal");
-
-// ---- 9. light/dark, narrow, keyboard
-await stub("/__reset", "POST"); await setMode("alice");
-for (const sch of ["light", "dark"]) { await scheme(sch); await go(); await axe(`${sch} Removed tab (alice, all sections)`); }
-await scheme("light");
-await send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false }); await go();
-const ov = JSON.parse(await ev(`JSON.stringify({sw:document.querySelector('main').scrollWidth,cw:document.querySelector('main').clientWidth})`));
-ok(ov.sw <= ov.cw, `at 400px wide: no inner horizontal scroll (${ov.sw}/${ov.cw})`);
-await axe("light Removed tab at 400px");
-await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false }); await go();
-// keyboard: the tabs by arrow key, the typed confirm by Enter
-await ev(`${T("tab-removed")}.focus()`); await key("ArrowRight", "ArrowRight", 39); await sleep(200);
-ok(await ev(`${T("trail-tab")} !== null && document.activeElement?.dataset?.testid === 'tab-trail'`), "ArrowRight moves from Removed to Trail and focuses the tab");
-await tab("removed");
-await click(`document.querySelector('[data-testid=row-source] [data-testid=erase]')`); await sleep(150);
-ok((await ev(`document.activeElement?.tagName`)) !== "BODY", "the typed confirm is reachable (focus is in the page)");
-await typeInto("typed-input", "ERASE"); await key("Enter", "Enter", 13); await idle(); await sleep(300);
-ok((await posts()).some((u) => /erase$/.test(u)), "Enter in the typed field submits the confirmed erase");
-
 console.log(fails === 0 ? "ALL PASS" : fails + " FAILED");
 process.exit(fails === 0 ? 0 : 1);

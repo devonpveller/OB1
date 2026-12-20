@@ -1,0 +1,260 @@
+// What's shifting, the lane-and-card screen (rwr-shift-lanes): the numbers equal the data at several sizes, lanes and the pane,
+// scope, filters, groups, the Library's time strip, the person guard (a mutant for each check), destructive confirms per target.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { App } from "../src/App";
+import { setFetcher, clearRequestLog } from "../src/lib/api";
+import { resetState } from "../src/lib/state";
+
+const H = 3600 * 1000;
+const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
+const AID = (n: number) => `a1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+let SRC: any[], TRAIL: any[], ACTS: any[], DOCS: any[], IDEAS: any[], DTRAIL: any[];
+let calls: { method: string; url: string; body: any }[];
+let whoamiSub = "u-alice";
+let settingsPuts: any[];
+
+// n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines
+function build(n: number, extraTrail = 0) {
+  SRC = []; TRAIL = []; ACTS = []; DOCS = []; IDEAS = []; DTRAIL = []; calls = []; settingsPuts = []; whoamiSub = "u-alice";
+  for (let i = 0; i < n; i++) {
+    const fresh = i < 3; // inside "today" for the strip
+    const at = fresh ? iso(60_000 * (i + 1)) : iso((10 + i) * 24 * H);
+    SRC.push({ id: "g" + i, title: "Gen source " + i, url: null, lifecycle: i % 2 ? "unlinked" : "suppressed", reason: "r" + i, suppressed_at: at, counts: i % 3 === 0 ? {} : { chunk: 2 }, blocking: i % 3 === 0 ? 0 : 2, erase_allowed: i % 3 === 0 });
+    const mine = i % 4 === 0;
+    if (mine) ACTS.push({ id: AID(i), kind: "suppress", source_id: "g" + i, tombstone_id: null, created_at: at });
+    TRAIL.push({ kind: "suppressed", source_id: "g" + i, tombstone_id: null, state: "current", reason: "r" + i, context: { title: "Gen source " + i, suppressed_by: "cleanup-action:" + (mine ? AID(i) : AID(900000 + i)) }, at, lifecycle: "suppressed", counts_as_evidence: false });
+  }
+  for (let i = 0; i < extraTrail; i++) TRAIL.push({ kind: "restored", source_id: "old" + i, tombstone_id: null, state: "current", reason: null, context: { from: "suppressed" }, at: iso((i + 1) * H), lifecycle: "active", counts_as_evidence: false });
+  const nd = Math.floor(n / 6), ni = Math.floor(n / 10);
+  for (let i = 0; i < nd; i++) DOCS.push({ title: "Doc " + i, path: `documents/k-a/${i % 2 ? ".archive" : ".trash"}/d${i}.md`, updated: iso((i + 1) * H), outbound_links: [] });
+  for (let i = 0; i < ni; i++) IDEAS.push({ id: "i" + i, title: "Idea " + i, status: "archived", updated_at: iso((i + 1) * H), document_path: null });
+  return { needs: SRC.filter((s) => s.erase_allowed).length, under: SRC.filter((s) => !s.erase_allowed).length + nd + ni, mine: SRC.filter((_, i) => i % 4 === 0).length + nd + ni, total: n + nd + ni };
+}
+
+function stub() {
+  setFetcher(async (u, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const path = u.split("?")[0];
+    calls.push({ method, url: u, body });
+    if (path === "/workbench/workspace/whoami") return j({ subject_sub: whoamiSub, actor_sub: whoamiSub, name: "x" });
+    if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
+    if (path === "/workbench/settings") return j({ admin: false, settings: [{ key: "library.timeline_span", value: "this_week", version: 1 }] });
+    if (path === "/workbench/settings/library.timeline_span" && method === "PUT") { settingsPuts.push(body); return j({ version: 2 }); }
+    if (path === "/workbench/contract/cleanup/sources") return j({ sources: SRC, total: SRC.length });
+    if (path === "/workbench/contract/trail") return j({ entries: TRAIL, leads: [] });
+    if (path === "/workbench/contract/cleanup/actions") return j({ actions: ACTS });
+    if (path === "/workbench/contract/documents") return j({ documents: DOCS });
+    if (path === "/workbench/contract/ideas") return j({ ideas: IDEAS });
+    if (path === "/workbench/documents/trail") return j({ lines: DTRAIL, total: DTRAIL.length });
+    let m = path.match(/^\/workbench\/sources\/([^/]+)\/restore$/);
+    if (m && method === "POST") { SRC = SRC.filter((s) => s.id !== m![1]); return j({ source: { id: m[1] } }); }
+    m = path.match(/^\/workbench\/contract\/cleanup\/sources\/([^/]+)\/erase$/);
+    if (m && method === "POST") { SRC = SRC.filter((s) => s.id !== m![1]); return j({ tombstone_id: "t1" }); }
+    return j({ error: "not found" }, 404);
+  });
+}
+
+const LN = ["needs", "under", "settled"] as const;
+const goLane = (l: (typeof LN)[number]) => fireEvent.click(screen.getByTestId("lane-" + l));
+const laneN = (l: (typeof LN)[number]) => Number(screen.getByTestId("lane-" + l + "-n").textContent);
+const cards = () => within(screen.getByTestId("list")).queryAllByTestId(/^row-(source|erased|cut|trashed|archived|idea)$/);
+const open = async (scope: "all" | "mine" = "all") => {
+  window.history.pushState({}, "", "/removals");
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId("removals")).toBeTruthy());
+  await waitFor(() => expect(screen.queryByTestId("loading")).toBeNull());
+  if (scope === "all") fireEvent.click(screen.getByTestId("scope-all"));
+};
+const posts = () => calls.filter((c) => c.method === "POST");
+
+beforeEach(() => { cleanup(); clearRequestLog(); resetState(); build(7); stub(); });
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe("the lane counts, the 'N shown' line and the number of cards equal the data, at every size", () => {
+  for (const [n, extra] of [[0, 0], [1, 0], [7, 5], [12, 12], [60, 40], [300, 200]] as const) {
+    it(`${n} sources and ${extra} extra trail lines`, async () => {
+      const want = build(n, extra); stub();
+      await open();
+      expect([laneN("needs"), laneN("under"), laneN("settled")]).toEqual([want.needs, want.under, 0]);
+      expect(Number(screen.getByTestId("scope-all-n").textContent)).toBe(want.total);
+      expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(want.mine);
+      for (const [l, k] of [["needs", want.needs], ["under", want.under], ["settled", 0]] as const) {
+        goLane(l);
+        expect(cards()).toHaveLength(k);
+        expect(screen.getByTestId("shown").textContent).toMatch(new RegExp(`^${k} shown`));
+        if (k === 0) expect(screen.getByTestId("no-cards")).toBeTruthy();
+      }
+    }, 60_000);
+  }
+});
+
+describe("lanes, the pane beside the list, scope", () => {
+  it("choosing a lane shows only its cards; choosing a card fills the pane (Pinned), Follow scroll lets it track", async () => {
+    await open();
+    goLane("under");
+    expect(cards().every((c) => c.getAttribute("data-lane") === "under")).toBe(true);
+    const pane = () => screen.getByTestId("pane");
+    expect(pane().getAttribute("data-cid")).toBe(cards()[0].getAttribute("data-cid")); // the top card is in focus
+    const second = cards()[1];
+    fireEvent.click(within(second).getByTestId("card-title"));
+    expect(pane().getAttribute("data-cid")).toBe(second.getAttribute("data-cid"));
+    expect(screen.getByTestId("pin-pin").getAttribute("aria-checked")).toBe("true");
+    goLane("needs"); // pinned: the pane keeps the clicked card
+    expect(pane().getAttribute("data-cid")).toBe(second.getAttribute("data-cid"));
+    fireEvent.click(screen.getByTestId("pin-follow"));
+    expect(screen.getByTestId("pin-help").textContent).toMatch(/Following/);
+    // the pane sits beside the list in the DOM's grid (CSS puts it in the right column; at 900px and below, under the lane radios)
+    const body = screen.getByTestId("body");
+    expect([...body.children].map((c) => c.getAttribute("data-testid"))).toEqual(["list", "pane"]);
+  });
+  it("Scope My work / Whole library changes the list and the counts", async () => {
+    await open("mine");
+    const w = build(7); stub(); // same data: 7 sources, 1 doc, 0 ideas
+    cleanup(); await open("mine");
+    expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.mine);
+    fireEvent.click(screen.getByTestId("scope-all"));
+    expect(laneN("needs") + laneN("under") + laneN("settled")).toBe(w.total);
+    expect(screen.getByTestId("scope-all").getAttribute("aria-checked")).toBe("true");
+  });
+  it("in My work, 'N other changes don't touch your work' shows them on request", async () => {
+    await open("mine");
+    const before = laneN("needs") + laneN("under");
+    const t = screen.getByTestId("other-toggle");
+    expect(t.textContent).toMatch(/other changes don't touch your work/);
+    fireEvent.click(t);
+    expect(laneN("needs") + laneN("under")).toBeGreaterThan(before);
+  });
+});
+
+describe("filters and groups", () => {
+  const apply = (...ids: string[]) => { fireEvent.click(screen.getByTestId("open-filters")); for (const id of ids) fireEvent.click(screen.getByTestId(id)); fireEvent.click(screen.getByTestId("draft-apply")); };
+  const total = () => laneN("needs") + laneN("under") + laneN("settled");
+  it("Kind, Who and Status each narrow the list, show a removable chip, and Clear all restores it", async () => {
+    await open();
+    const all = total();
+    apply("f-kind-document");
+    expect(total()).toBe(1); expect(screen.getAllByTestId("active-chip")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Remove filter Documents"));
+    expect(total()).toBe(all); expect(screen.queryByTestId("active-chip")).toBeNull();
+    apply("f-who-you");
+    expect(total()).toBeLessThan(all); expect(screen.getByTestId("filter-n").textContent).toBe("1");
+    apply("f-who-you", "f-status-hidden"); // toggles who off, status on
+    const hiddenOnly = total();
+    expect(hiddenOnly).toBeGreaterThan(0); expect(hiddenOnly).toBeLessThan(all);
+    apply("f-kind-source", "f-who-other");
+    expect(screen.getAllByTestId("active-chip").length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByTestId("clear-all"));
+    expect(total()).toBe(all); expect(screen.queryByTestId("active-chip")).toBeNull();
+  });
+  it("'Nothing matches these filters.' when nothing is left; the drawer carries the state legend and only today's states", async () => {
+    await open();
+    apply("f-kind-idea"); // build(7) has no ideas
+    goLane("needs");
+    expect(screen.getByTestId("no-cards").textContent).toBe("Nothing matches these filters.");
+    fireEvent.click(screen.getByTestId("open-filters"));
+    expect(screen.getByTestId("legend").textContent).toMatch(/Hidden.*Cut loose.*Erased.*Connection cut.*In the trash.*Archived/);
+    expect(screen.getByTestId("filters-drawer").textContent).not.toMatch(/Contradicted|Superseded|Debunked|May be dated|Credibility/);
+  });
+  it("Group by: State puts a head row per state; Newest first has none and sorts by time", async () => {
+    await open();
+    goLane("under");
+    expect(screen.getAllByTestId("group-head").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("group-flat"));
+    expect(screen.queryAllByTestId("group-head")).toHaveLength(0);
+    const metas = cards().map((c) => c.getAttribute("data-cid"));
+    expect(metas).toHaveLength(Number(screen.getByTestId("shown").textContent!.split(" ")[0]));
+    expect(screen.getByTestId("shown").textContent).toMatch(/newest first/);
+  });
+});
+
+describe("the Library's time strip", () => {
+  it("is the shared component: bars, four-way span control saved to the account, Hide and Show", async () => {
+    await open();
+    const strip = screen.getByTestId("timeline");
+    expect(strip.getAttribute("data-feed")).toBe("ready");
+    expect(screen.getByTestId("tl-meaning").textContent).toBe("When it shifted");
+    expect(screen.getByTestId("tl-count").textContent).toMatch(/shifts? in this week/i);
+    fireEvent.click(screen.getByTestId("tl-month"));
+    await waitFor(() => expect(settingsPuts).toEqual([{ value: "this_month", version: 1 }]));
+    fireEvent.click(screen.getByTestId("tl-hide"));
+    expect(screen.getByTestId("tl-show").textContent).toMatch(/Show timeline/);
+    await waitFor(() => expect(settingsPuts.at(-1).value).toBe("this_month;hidden"));
+    fireEvent.click(screen.getByTestId("tl-show"));
+    expect(screen.getByTestId("tl-bars")).toBeTruthy();
+  });
+  it("picking a period (keyboard on the bars) filters the list; clearing restores it", async () => {
+    await open();
+    const all = laneN("needs") + laneN("under");
+    fireEvent.keyDown(screen.getByTestId("tl-bars"), { key: "ArrowRight" }); // today
+    await waitFor(() => expect(screen.getByTestId("tl-filter")).toBeTruthy());
+    const inDay = laneN("needs") + laneN("under");
+    expect(inDay).toBeGreaterThan(0); expect(inDay).toBeLessThan(all);
+    expect(screen.getByTestId("tl-hidden").textContent).toMatch(/hidden by the time filter/);
+    fireEvent.click(screen.getByTestId("tl-filter-clear"));
+    expect(laneN("needs") + laneN("under")).toBe(all);
+  });
+});
+
+describe("person guard: every write re-checks the state epoch AND who is signed in (mutants: drop either check and one of these goes red)", () => {
+  it("MUTANT-EPOCH: after the page's state is reset (a person change), a click writes nothing and says so", async () => {
+    await open();
+    goLane("under");
+    const btn = within(cards()[0]).getByTestId("show-again");
+    resetState(); // bumps the epoch, as a change of person does
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toBe("The person signed in changed, so nothing was done."));
+    expect(posts()).toHaveLength(0);
+  });
+  it("MUTANT-PERSON: when who is signed in is no longer the person the screen opened for, a click writes nothing and says so", async () => {
+    await open();
+    goLane("under");
+    const btn = within(cards()[0]).getByTestId("show-again");
+    whoamiSub = "u-mallory";
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toBe("The person signed in changed, so nothing was done."));
+    expect(posts()).toHaveLength(0);
+  });
+  it("the guard is also on the erase from the pane", async () => {
+    await open();
+    fireEvent.click(within(cards()[0]).getByTestId("erase"));
+    fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "ERASE" } });
+    whoamiSub = "u-mallory";
+    fireEvent.click(screen.getByTestId("typed-ok"));
+    await waitFor(() => expect(screen.getAllByTestId("row-error").length).toBeGreaterThan(0));
+    expect(posts()).toHaveLength(0);
+  });
+});
+
+describe("destructive confirms are keyed per target", () => {
+  it("opening Erase on one card never arms another: the other card's Erase is off, and the word typed for one is not carried to the next", async () => {
+    await open();
+    const [a, b] = cards();
+    expect(a.getAttribute("data-cid")).not.toBe(b.getAttribute("data-cid"));
+    fireEvent.click(within(a).getByTestId("erase"));
+    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(a.getAttribute("data-cid"));
+    fireEvent.change(screen.getByTestId("typed-input"), { target: { value: "ERASE" } });
+    expect((within(b).getByTestId("erase") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(within(b).getByTestId("erase"));
+    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe(b.getAttribute("data-cid"));
+    expect((screen.getByTestId("typed-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true);
+    expect(posts()).toHaveLength(0);
+  });
+});
+
+describe("page title and storage", () => {
+  it("a planted private title is not in document.title, localStorage, sessionStorage or the address", async () => {
+    DOCS.push({ title: "PLANTED-private-title", path: "documents/k-a/.trash/p.md", updated: iso(H), outbound_links: [] });
+    await open();
+    fireEvent.click(screen.getByTestId("scope-mine"));
+    const c = cards().concat((goLane("under"), cards())).find((x) => /PLANTED/.test(x.textContent!));
+    expect(c).toBeTruthy();
+    fireEvent.click(within(c!).getByTestId("see-trail"));
+    expect(document.title + location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toMatch(/PLANTED/);
+  });
+});
