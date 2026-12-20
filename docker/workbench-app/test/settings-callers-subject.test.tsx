@@ -6,9 +6,9 @@
 // admin limits | callers with nobody signed in send no header.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act, cleanup } from "@testing-library/react";
-import { setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/api";
+import { api, setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/api";
 import { setPageSubject } from "../src/lib/page-subject";
-import { forgetSettingsRead } from "../src/lib/settings-read";
+import { forgetSettingsRead, readSettings } from "../src/lib/settings-read";
 import {
   resetState, loadAccountState, refreshStripPrefs, setStartScreenSaved, getStartScreen, getAccountError, isAccountLoaded, stateEpoch, clearForSignOut, getRecent,
 } from "../src/lib/state";
@@ -356,44 +356,67 @@ const GROUPS: Group[] = [
     await loadLimits(sub); await loadLog(sub); await applyPreset("g", "p", sub); await resetGroup("g", sub);
   } },
 ];
-// The settings call sites in src, found by scanning the source (this file's drift guard). Every site is one of the rows above or is covered by its own
-// screen's suite (the look: appearance.ts; the Settings screen: settings-data.ts's own-setting writes). A site added or removed makes the count for
-// its file change and fails here until the new site is given a row (or a reason) and the number is updated.
-const KNOWN_SITES: Record<string, { count: number; where: string }> = {
-  "lib/appearance.ts": { count: 4, where: "table: the look and saved themes, the look (with the 409 re-read)" },
-  "lib/kept-query.ts": { count: 3, where: "table: kept queries, kept queries (with the 409 re-read)" },
-  "lib/settings-read.ts": { count: 2, where: "the shared read: every GET row (it takes the subject its caller passes); its 412 retry unbound is settings-subject tests" },
-  "lib/state.ts": { count: 4, where: "table: account state (loadUiState, DELETE, PUT), refreshStripPrefs" },
-  "lib/timeline-span.ts": { count: 3, where: "table: timeline span (with the 409 re-read)" },
-  "screens/documents/docs-data.ts": { count: 2, where: "table: documents sort" },
-  "screens/insights/insights-b-data.ts": { count: 1, where: "table: insights" },
-  "screens/library/fordoc-data.ts": { count: 1, where: "table: for-document" },
-  "screens/podcasts/podcasts-data.ts": { count: 2, where: "table: podcasts tab" },
-  "screens/research-start/start-data.ts": { count: 1, where: "table: start data" },
-  "screens/settings/settings-data.ts": { count: 8, where: "table: the Settings screen (GET, GET admin, PUT, DELETE), limits (GET, log GET, PUT, DELETE)" },
-};
-function scanSites(): Record<string, number> {
-  const root = join(__dirname, "..", "src");
-  const out: Record<string, number> = {};
-  const walk = (d: string) => { for (const n of readdirSync(d)) {
-    const f = join(d, n);
-    if (statSync(f).isDirectory()) { walk(f); continue; }
-    if (!/\.(ts|tsx)$/.test(n)) continue;
-    const text = readFileSync(f, "utf8");
-    if (!/\/workbench\/settings|readSettings\(/.test(text)) continue;
-    const lines = text.split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l) && !/^\s*import\b/.test(l) && !/^\s*export function readSettings\b/.test(l));
-    // a site = a readSettings( call, or an api( call with a literal method on a settings url, in a file that names the settings routes
-    const n2 = lines.filter((l) => /\breadSettings\(/.test(l) || (/\bapi(<.*>)?\(\s*"(GET|PUT|DELETE|POST|PATCH)"/.test(l) && /\/workbench\/settings|settingsUrl|keyUrl|LIMITS|\burl\b|\bURL\b/.test(l) && !/\(url: string/.test(l))).length;
-    if (n2 > 0) out[relative(root, f).split("\\").join("/")] = n2;
-  } };
-  walk(root);
-  return out;
-}
-describe("drift guard: every settings call site in src is known", () => {
-  it("the scanned sites equal the known list (a new caller must be added to the table above and to KNOWN_SITES)", () => {
-    const found = scanSites();
-    const known = Object.fromEntries(Object.entries(KNOWN_SITES).map(([k, v]) => [k, v.count]));
-    expect(found).toEqual(known);
+// The class is closed at the choke point, lib/api.ts: every request under /workbench/settings carries the subject by itself (an explicit string wins,
+// else the page's subject, none when nobody is signed in), so a new caller has nothing to remember. These tests are the new-caller shapes a source scan
+// cannot see; the table below still proves each existing caller names the RIGHT subject.
+const SRC = join(__dirname, "..", "src");
+const srcFiles = (d = SRC): string[] => readdirSync(d).flatMap((n) => {
+  const f = join(d, n);
+  return statSync(f).isDirectory() ? srcFiles(f) : /\.(ts|tsx|js|mjs)$/.test(n) ? [f] : [];
+});
+// a raw fetch( whose first argument is a string (or template) naming /workbench: at file level, whatever the line shape
+export const rawWorkbenchFetch = (text: string): boolean => /\bfetch\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?[`"'][^`"']*\/workbench/.test(text);
+// legitimate raw fetches to /workbench outside lib/api.ts (none today)
+const RAW_FETCH_ALLOWED: string[] = [];
+describe("the choke point (lib/api.ts): every /workbench/settings request carries the subject by itself", () => {
+  it("C1 (red first): a new caller that passes NO subject sends the page's subject (PUT, GET, DELETE; a query string too)", async () => {
+    await api("PUT", "/workbench/settings/x", { value: 1, version: 0 });
+    await api("DELETE", "/workbench/settings/x?version=1");
+    await api("GET", "/workbench/settings");
+    await api("GET", "/workbench/settings/admin/limits/log?limit=30");
+    const rs = settings();
+    expect(rs.length).toBe(4);
+    for (const r of rs) expect(r.headers[EXPECT_SUBJECT_HEADER], `${r.method} ${r.url}`).toBe(A);
+  });
+  it("C2: with nobody signed in (page subject null) it sends none; a non-settings path never carries one", async () => {
+    setPageSubject(null);
+    await api("PUT", "/workbench/settings/x", { value: 1, version: 0 });
+    for (const r of settings()) expect(r.headers[EXPECT_SUBJECT_HEADER]).toBeUndefined();
+    setPageSubject(SUBS.alice); reqs = [];
+    await api("GET", "/workbench/workspace/whoami");
+    await api("GET", "/workbench/settingsx").catch(() => null); // 404 from the fake: only its header matters
+    expect(reqs.length).toBe(2);
+    for (const r of reqs) expect(r.headers[EXPECT_SUBJECT_HEADER]).toBeUndefined();
+  });
+  it("C3 (red first): an explicit subject beats the page's (a captured subject must win); an explicit null falls back to the page's", async () => {
+    await api("PUT", "/workbench/settings/x", { value: 1, version: 0 }, { expectSubject: SUBS.bob }).catch(() => null); // the fake refuses it 412 (the session is alice): only the header matters
+    await api("PUT", "/workbench/settings/x", { value: 1, version: 0 }, { expectSubject: null });
+    expect(settings().map((r) => r.headers[EXPECT_SUBJECT_HEADER])).toEqual([encodeURIComponent(SUBS.bob), A]);
+  });
+  it("C4 (red first): the four probe shapes (multi-line api(, a method in a variable, readSettings aliased, a base + path url) all send the header", async () => {
+    const rs = readSettings; // `import { readSettings as rs }` then rs()
+    forgetSettingsRead();
+    await rs();
+    const method = "PUT";
+    const base = "/workbench/settings/";
+    await api(
+      "PUT",
+      base + "probe",
+      { value: 1, version: 0 },
+    );
+    await api(method, `${base}probe2`, { value: 1, version: 0 });
+    const get = "GET";
+    await api(get, base.slice(0, -1));
+    expect(settings().length).toBe(4);
+    for (const r of settings()) expect(r.headers[EXPECT_SUBJECT_HEADER], `${r.method} ${r.url}`).toBe(A);
+  });
+  it("C5: no src file outside lib/api.ts calls fetch( with a /workbench string (the raw-fetch door is closed); the matcher sees every line shape", () => {
+    const bad = srcFiles().filter((f) => !f.endsWith(join("lib", "api.ts")) && !RAW_FETCH_ALLOWED.includes(relative(SRC, f).split("\\").join("/")))
+      .filter((f) => rawWorkbenchFetch(readFileSync(f, "utf8"))).map((f) => relative(SRC, f));
+    expect(bad).toEqual([]);
+    for (const probe of ['fetch("/api/workbench/settings")', "fetch(\n  `/workbench/settings/${k}`,\n  { method: 'PUT' })", "window.fetch ( '/workbench/x' )", 'fetch(/* c */ "/workbench/settings")'])
+      expect(rawWorkbenchFetch(probe), probe).toBe(true);
+    expect(rawWorkbenchFetch('fetch(url)')).toBe(false);
   });
 });
 

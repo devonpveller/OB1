@@ -2,6 +2,7 @@
 // serve.mjs, injects the door key; the browser never holds one). Every screen fetches through here,
 // so a test can read exactly what the app asked for (requestLog), and a URL that is not a same-origin
 // /workbench/* path is refused before any request is made.
+import { pageSubject } from "./page-subject";
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 let fetcher: Fetcher = (u, i) => fetch(u, i);
@@ -81,19 +82,23 @@ function guard(url: string): string {
 
 // rwr-settings-subject: a settings request can say WHO the page is for: the opaque subject id whoami answered (subject_sub), percent-encoded,
 // in this header and nothing else (no name, no title). The server refuses the request (412, code subject_changed, a body that names nobody)
-// when the session now carries someone else, before it reads or writes anything. Only the settings callers send it; no header = as before.
+// when the session now carries someone else, before it reads or writes anything. api() adds it to EVERY /workbench/settings request itself (below).
 export const EXPECT_SUBJECT_HEADER = "x-ob-expect-subject";
 export const SUBJECT_CHANGED_STATUS = 412;
 export const SUBJECT_CHANGED_CODE = "subject_changed";
 export const isSubjectChanged = (e: unknown): boolean =>
   e instanceof ApiError && e.status === SUBJECT_CHANGED_STATUS && e.body?.code === SUBJECT_CHANGED_CODE;
+const isSettingsPath = (target: string): boolean => /^\/workbench\/settings(?:[/?]|$)/.test(target);
 export type ApiOptions = { expectSubject?: string | null };
 
 export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
   const target = guard(url);
   log.push({ method, url: target });
   const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
-  if (typeof opts.expectSubject === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(opts.expectSubject);
+  // rwr-callers-subject (the choke point): every request under /workbench/settings carries the subject, so a caller cannot forget it. An explicit string
+  // wins (a captured subject: timeline-span's `mine`, a guarded write's click); otherwise the page's subject; none when nobody is signed in (null).
+  const expect = typeof opts.expectSubject === "string" ? opts.expectSubject : isSettingsPath(target) ? pageSubject() : null;
+  if (typeof expect === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(expect);
   const r = await fetcher(target, {
     method,
     headers,
