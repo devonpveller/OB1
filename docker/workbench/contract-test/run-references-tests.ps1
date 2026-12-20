@@ -86,6 +86,7 @@ $repo = Split-Path -Parent $ob1                      # the ai-stack checkout (fo
 $rand = -join ((48..57 + 97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
 $net = "rwp2a-net-$rand"
 $dbA = "rwp2a-dba-$rand"; $dbB = "rwp2a-dbb-$rand"; $dbC = "rwp2a-dbc-$rand"
+$resName = "rwp2a-res-$rand"; $extName = "rwp2a-ext-$rand"; $fsKey = -join ((48..57 + 97..102) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
 $wbName = "rwp2a-wb-$rand"; $embName = "rwp2a-embed-$rand"; $baseName = "rwp2a-wbbase-$rand"; $postName = "rwp2a-wbpost-$rand"
 $short = ($Id -replace '^wt-', '')
 $tag = "openbrain-workbench:wt-$short"
@@ -163,7 +164,10 @@ function Start-Workbench([string]$name, [string]$image, [string]$db, [string]$va
   # -Door (the Dredd workbench): the production-shaped extras run-contract-tests.ps1's Dredd workbench has -
   # WORKSPACE_IDENTITY_HEADER (dredd-hooks.js sends X-Test-Sub) and the read-only fixture podcast archive
   $extra = @()
-  if ($Door) { $extra = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-v', "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro") }
+  # rw-lab-scan-drift: and the extractor and file scorer stubs run-contract-tests.ps1's Dredd workbench has: the rescore transaction (not skipped by the
+  # shared list) seeds a FILE for Everyone and waits for it to be kept as Only me, which fails in its before hook ("the file was not kept as Only me in time") without them
+  if ($Door) { $extra = @('-e', 'WORKSPACE_IDENTITY_HEADER=X-Test-Sub', '-v', "$(Join-Path $ct 'podcast-archive'):/mounts/podcast-archive:ro",
+      '-e', "EXTRACT_URL=http://${extName}:8000", '-e', "RESEARCH_FILE_SCORER_URL=http://${resName}:8000", '-e', "RESEARCH_FILE_SCORER_KEY=$fsKey") }
   $o = Dk run -d --name $name --label $label --network $net -e PORT=8000 -e "WORKBENCH_KEY=$key" `
     -e "DB_HOST=$db" -e "DB_USER=$role" -e "DB_PASSWORD=$rolePw" -e OPEN_BRAIN_URL=http://unreachable.invalid `
     -e "EMBEDDING_API_BASE=http://${embName}:8080/v1" -e WIKI_GIT_DIR=/wiki -e WIKI_ASSETS_DIR=/wiki/assets `
@@ -360,6 +364,10 @@ try {
   if (-not $SkipDredd) {
     Write-Host '[5] database B + the :wt workbench + Dredd over every example'
     if (-not (Start-Db $dbB -WorkbenchRole)) { throw 'db B' }
+    $o = Dk run -d --name $extName --label $label --network $net -v "${ct}:/ct:ro" $tag deno run --allow-net /ct/stub-extract.ts
+    if ($script:rc -eq 0) { $made.containers += $extName }
+    $o = Dk run -d --name $resName --label $label --network $net -v "${ct}:/ct:ro" -e "DB_HOST=$dbB" -e "DB_PASSWORD=$($script:wbRole[$dbB].pw)" -e "STUB_CALLERS=workspace=workspace:$fsKey" $tag deno run --allow-net --allow-env --allow-read --config /app/deno.json /ct/stub-research.ts
+    if ($script:rc -eq 0) { $made.containers += $resName }
     $vB = Join-Path $env:TEMP "rwp2a-vault-b-$rand"; New-Item -ItemType Directory -Force $vB | Out-Null
     # the two fixture documents' files (fixtures.sql lists them): the workbench's start-up reconcile removes a listing
     # whose file is missing, so Dredd's GET /ideas/{id} saw members.document null and the documented POST /references
@@ -384,6 +392,9 @@ try {
       /spec/openapi.json "http://${wbName}:8000" --header "X-Brain-Key: $key" --hookfiles=/ct/dredd-hooks.js
     Save 'dredd.log' ($o -replace $key, '***')
     $clean = $o -replace '\x1b\[[0-9;]*m', ''
+    # rw-lab-scan-drift: the evidence gate drops dredd.log (over its cap), so name every failing or errored transaction in the run output
+    $dFail = @($clean -split "`n" | Where-Object { $_ -match '^\s*(fail|error):' })
+    foreach ($l in $dFail) { Write-Host "        DREDD $($l.Trim())" }
     $dm = ([regex]'complete: (\d+) passing, (\d+) failing, (\d+) errors, (\d+) skipped, (\d+) total').Match($clean)
     $ops = 0
     $docJson = Get-Content -Raw (Join-Path $gen 'openapi.json') | ConvertFrom-Json

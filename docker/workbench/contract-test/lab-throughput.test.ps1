@@ -476,6 +476,8 @@ try {
   Ok (([regex]::Matches($skipSrc, "@\{ re = ")).Count -ge 16) "the shared skip list carries the contract runner's entries ($(([regex]::Matches($skipSrc, '@\{ re = ')).Count))"
   Ok ($skipC -match $skipLoad -and $skipC -notmatch $skipOwn) 'the contract runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own'
   Ok ($skipR -match $skipLoad -and $skipR -notmatch $skipOwn) "the references runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own (it is the contract runner's)"
+  # the shared list skips what the contract runner's workbench cannot do, not the rescore (BATCH_RESCORE): that transaction needs the extractor and file scorer stubs, so the references runner's Dredd workbench has them too (test1 saw its before hook fail without)
+  Ok ($skipR -match 'stub-extract\.ts' -and $skipR -match 'stub-research\.ts' -and $skipR -match 'EXTRACT_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_KEY=') 'the references runner''s Dredd workbench has the extractor and file scorer stubs the rescore transaction needs'
 
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
@@ -536,7 +538,17 @@ try {
   # rw-lab-scan-drift: the runners that build the dredd image or a workbench image directly hold a build slot while they do
   foreach ($rn in @('run-attention-tests.ps1', 'run-insights-tests.ps1', 'run-insights-b-tests.ps1', 'run-cleanup-sources-speed-tests.ps1')) {
     $rt = [System.IO.File]::ReadAllText((Join-Path $here $rn))
-    Ok ($rt -match 'Invoke-LabBuildLease' -and $rt -match 'Get-LabBuildTimeoutSec' -and $rt -match 'lab-throughput\.ps1') "$rn builds under the build lease and Get-LabBuildTimeoutSec"
+    # the real call, from the parse tree (a renamed Invoke-LabBuildLease2, a comment or a string holding the name is not a call): an
+    # Invoke-LabBuildLease command whose build block runs Lab-Docker with a Get-LabBuildTimeoutSec bound, and a dot-source of lab-throughput.ps1
+    $tk = $null; $pe = $null
+    $ra = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here $rn), [ref]$tk, [ref]$pe)
+    $cmds = @($ra.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+    $leased = @($cmds | Where-Object { $_.GetCommandName() -eq 'Invoke-LabBuildLease' } | Where-Object {
+        $sb = @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] })
+        $inner = @($sb | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) })
+        (@($inner | Where-Object { $_.GetCommandName() -eq 'Lab-Docker' }).Count -ge 1) -and (@($inner | Where-Object { $_.GetCommandName() -eq 'Get-LabBuildTimeoutSec' }).Count -ge 1) })
+    $dotLt = @($cmds | Where-Object { $_.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot -and $_.Extent.Text -match 'lab-throughput\.ps1' })
+    Ok ($leased.Count -ge 1 -and $dotLt.Count -ge 1 -and $pe.Count -eq 0) "$rn builds under the build lease and Get-LabBuildTimeoutSec (a real Invoke-LabBuildLease call wrapping Lab-Docker, found in the parse tree: $($leased.Count))"
   }
 
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
