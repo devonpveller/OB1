@@ -530,12 +530,31 @@ try {
 
   # ---- T9c (rw-ddx-build-lease): the slot 819 runner builds every image under the harness build lease ------------------
   Write-Host '[T9c] run-doc-details-export-tests.ps1 builds under Invoke-LabBuildLease'
-  $ddx = @(Get-Content -LiteralPath (Join-Path $here 'run-doc-details-export-tests.ps1'))
-  $ddxBuilds = @($ddx | Where-Object { $_ -match '\bDkLong\s+build\b' })
-  $ddxBare = @($ddxBuilds | Where-Object { $_ -notmatch 'Invoke-LabBuildLease\s+\$Id\s+\$ob1\s+\{\s*DkLong\s+build\b' })
-  Ok ($ddxBuilds.Count -eq 4) "the runner has 4 DkLong image builds (base, workbench, viewer, test) ($($ddxBuilds.Count))"
-  Ok ($ddxBare.Count -eq 0) "every DkLong build is inside Invoke-LabBuildLease `$Id `$ob1 { ... }$(if ($ddxBare.Count) { ': ' + $ddxBare[0].Trim() })"
-  Ok (($ddx -join "`n") -match '(?m)^\.\s+\(Join-Path \$PSScriptRoot ''lab-throughput\.ps1''\)') 'the runner dot-sources lab-throughput.ps1'
+  # T9c reads the runner as a PowerShell AST, so comments and strings never count, a chained second build is its own token, and each
+  # `DkLong build` must sit inside its OWN `Invoke-LabBuildLease $Id $ob1 { ... }` block (a block holding two builds fails both).
+  $ddxPath = Join-Path $here 'run-doc-details-export-tests.ps1'
+  $ddxTok = $null; $ddxErr = $null
+  $ddxAst = [System.Management.Automation.Language.Parser]::ParseFile($ddxPath, [ref]$ddxTok, [ref]$ddxErr)
+  $isBuildCmd = { param($n) ($n -is [System.Management.Automation.Language.CommandAst]) -and ($n.GetCommandName() -eq 'DkLong') -and ($n.CommandElements.Count -ge 2) -and ($n.CommandElements[1].Extent.Text -eq 'build') }
+  $ddxBuilds = @($ddxAst.FindAll({ param($n) & $isBuildCmd $n }, $true))
+  $ddxBare = @()
+  foreach ($b in $ddxBuilds) {
+    $ok = $false
+    for ($p = $b.Parent; $p -and -not $ok; $p = $p.Parent) {
+      if ($p -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $p.Parent -is [System.Management.Automation.Language.CommandAst]) {
+        $c = $p.Parent
+        $inner = @($p.ScriptBlock.FindAll({ param($n) & $isBuildCmd $n }, $true))
+        if ($c.GetCommandName() -eq 'Invoke-LabBuildLease' -and $c.CommandElements.Count -eq 4 -and $c.CommandElements[1].Extent.Text -eq '$Id' -and $c.CommandElements[2].Extent.Text -eq '$ob1' -and $c.CommandElements[3] -eq $p -and $inner.Count -eq 1) { $ok = $true }
+        break
+      }
+    }
+    if (-not $ok) { $ddxBare += $b }
+  }
+  $ddxDot = @($ddxAst.FindAll({ param($n) ($n -is [System.Management.Automation.Language.CommandAst]) -and $n.InvocationOperator -eq 'Dot' -and $n.Extent.Text -match "lab-throughput\.ps1'\)\s*$" }, $true))
+  Ok ($ddxErr.Count -eq 0) 'the runner parses'
+  Ok ($ddxBuilds.Count -eq 4) "the runner has 4 DkLong build commands (base, workbench, viewer, test) ($($ddxBuilds.Count))"
+  Ok ($ddxBare.Count -eq 0) "every DkLong build is inside its own Invoke-LabBuildLease `$Id `$ob1 { ... } block$(if ($ddxBare.Count) { ': ' + $ddxBare[0].Extent.Text.Substring(0, [Math]::Min(80, $ddxBare[0].Extent.Text.Length)) })"
+  Ok ($ddxDot.Count -eq 1) 'the runner dot-sources lab-throughput.ps1'
 
   # ---- T10: the Windows tar under a Git Bash PATH ------------------------------------------------------------------
   Write-Host '[T10] Get-LabTar'
