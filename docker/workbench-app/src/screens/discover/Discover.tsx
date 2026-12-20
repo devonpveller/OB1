@@ -24,6 +24,8 @@ import {
   type Library, type RecentWeek, type Topic, type TopicPage, type Waiting,
 } from "./discover-data";
 import { dayOfInstant, inRange, type Range } from "../../lib/timeline";
+import { FocusView } from "./Focus";
+import { claimNeighbours, sourceNeighbours, topicNeighbours, type FocusNbr, type Names } from "./focus-model";
 import "./discover.css";
 
 type Ref =
@@ -160,18 +162,29 @@ function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: 
           {cur.level === "hood" && hoodOf(cur.hood) && (
             <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} range={range} onHidden={onHidden} vp={vp} live={live} setView={setView}
               onLoaded={(placed) => { if (pendingFit.current) { pendingFit.current = false; setView(fitMembers(placed)); } }}
-              onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })} />
+              onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })}
+              onFocus={() => go({ level: "centre", hood: cur.hood, ref: { kind: "topic", slug: cur.hood, title: hoodOf(cur.hood)!.title } })} />
           )}
           {cur.level === "hood" && !hoodOf(cur.hood) && <p className="err" data-testid="dv-lost">That neighbourhood is not in what was read now. Step back.</p>}
 
           {cur.level === "centre" && (
-            <Centre key={refKey(cur.ref)} refx={cur.ref} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
+            <Centre key={refKey(cur.ref)} refx={cur.ref} from={cameFrom(trail)} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
           )}
         </>
       )}
     </section>
   );
 }
+
+// the key (as a neighbour's key) of the view you came from: the previous centre, or the topic whose neighbourhood you stepped in from
+const cameFrom = (trail: Crumb[]): string | null => {
+  const s = trail[trail.length - 1]?.snap;
+  return !s || s.level === "map" ? null : s.level === "hood" ? `topic:${s.hood}` : refKey(s.ref);
+};
+
+const refOfPayload = (p: FocusNbr["payload"], sourceId: string): Ref =>
+  p.kind === "source" ? { kind: "source", id: p.id, title: p.title, lifecycle: p.lifecycle }
+    : p.kind === "claim" ? { kind: "claim", claim: p.claim, sourceId } : { kind: "topic", slug: p.slug, title: p.title };
 
 const refOfNode = (n: PNode): Ref =>
   n.cls === "source"
@@ -266,7 +279,7 @@ function HoodList({ hoods, onPick }: { hoods: Hood[]; onPick: (h: Hood) => void 
 
 // ── inside a neighbourhood ──
 const SHOW_FIRST = 60;
-function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) => void; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onLoaded: (placed: Placed[]) => void }) {
+function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) => void; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onFocus: () => void; onLoaded: (placed: Placed[]) => void }) {
   const [all, setAll] = useState(false);
   const [got, setGot] = useState<Load<{ members: PNode[]; truncated: boolean }>>(() => { const c = p.cache.get(p.hood.key); return c ? { s: "ready", v: c } : { s: "loading" }; });
   const [tick, setTick] = useState(0);
@@ -312,6 +325,7 @@ function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) =
     <div className="dv-hood" data-testid="dv-hood" data-key={p.hood.key}>
       <h3 className="dv-h">{p.hood.title}</h3>
       <p className="meta" data-testid="dv-hood-count">{p.hood.material.toLocaleString("en-US")} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose (shown by their state)` : ""}.</p>
+      <div className="dv-actions"><button type="button" data-testid="dv-hood-focus" onClick={p.onFocus}>Focus on this topic</button></div>
       {got.s === "loading" && <p className="meta" role="status" data-testid="dv-hood-wait">Reading what is in it.</p>}
       {p.range !== null && dates.s === "loading" && <p className="meta" role="status" data-testid="dv-dates-wait">Reading when these joined.</p>}
       {p.range !== null && dates.s === "failed" && (
@@ -480,7 +494,7 @@ function TopicsFailure({ why, onRetry }: { why: string; onRetry: () => void }) {
 
 // ── the centre ──
 type CentreData = { claims: ClaimRow[]; pages: TopicPage[]; pagesTruncated: boolean };
-function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
+function Centre({ refx, from, onGo }: { refx: Ref; from: string | null; onGo: (r: Ref) => void }) {
   const key = refKey(refx);
   const [got, setGot] = useState<Load<CentreData>>({ s: "loading" });
   const [topicsGot, setTopicsGot] = useState<TopicsLoad>({ s: "loading" });
@@ -543,6 +557,21 @@ function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
     : refx.kind === "claim" ? (refx.claim.contradicted ? "A claim; something in the library contradicts it." : "A claim.") : "A topic page.";
   const conns = got.s === "ready" && refx.kind === "source" ? connectionsOf(refx.id, got.v.claims) : null;
 
+  // The picture (rwr-discover-focus): the neighbours are only what the reads above already gave, named by their state when not active.
+  const names: Names = {
+    source: (id, lc, title) => labelOf({ cls: "source", id: `content/source/${id}`, title, lifecycle: lc }),
+    claim: (c) => c.text.trim() || "A claim",
+    topic: (t) => t.trim() || "a topic page",
+  };
+  const nbrs: FocusNbr[] | null = got.s !== "ready" ? null
+    : refx.kind === "source" ? (srcActive ? sourceNeighbours(refx.id, got.v.claims, topicsGot.s === "ready" ? topicsGot.v : [], names) : [])
+    : refx.kind === "claim" ? claimNeighbours(refx.claim, names)
+    : topicNeighbours(got.v.pages, names, (t) => t.trim() || "a topic page");
+  const focusNote = refx.kind === "source" && srcActive && topicsGot.s === "loading" ? "Still reading the topics it sits in."
+    : refx.kind === "source" && srcActive && topicsGot.s === "failed" ? "The topics it sits in are not drawn: they could not be read."
+    : refx.kind === "topic" ? "These lines are links between pages, not typed connections."
+    : null;
+
   return (
     <section className="dv-centre" aria-labelledby="h-dv-centre" data-testid="dv-centre" data-kind={refx.kind} data-id={refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.claim.id : refx.slug}>
       <h3 id="h-dv-centre" className="dv-h dv-text" data-testid="dv-centre-title">{heading}</h3>
@@ -573,6 +602,10 @@ function Centre({ refx, onGo }: { refx: Ref; onGo: (r: Ref) => void }) {
       )}
 
       {got.s === "loading" && <p className="meta" role="status" data-testid="dv-centre-wait">Reading how it connects.</p>}
+      {nbrs && (
+        <FocusView centre={{ key: refKey(refx), kind: refx.kind === "source" ? "source" : refx.kind === "claim" ? "claim" : "topic", name: heading, state: refx.kind === "source" && !srcActive ? lifecycleState(refx.lifecycle) : "active" }}
+          nbrs={nbrs} from={from} note={focusNote} onPick={(n) => onGo(refOfPayload(n.payload, refx.kind === "source" ? refx.id : refx.kind === "claim" ? refx.sourceId : ""))} />
+      )}
       {got.s === "failed" && <p className="err" role="alert" data-testid="dv-centre-error">How it connects could not be read just now. Step back and try again.</p>}
 
       {conns && got.s === "ready" && (

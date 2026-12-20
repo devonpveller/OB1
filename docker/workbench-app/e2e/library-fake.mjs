@@ -709,6 +709,41 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       for (const x of list) { const m = LEAF.exec(x.slug); if (m && !sources.has(m[1].toLowerCase())) sources.set(m[1].toLowerCase(), { id: m[1].toLowerCase(), title: x.title, lifecycle: "active", url: null, created: iso(now()) }); }
     },
     pageCount() { return pages.size; },
+    // rwr-discover-focus: a library whose centres have DIFFERENT numbers of real neighbours, of mixed kinds and edge types, so a fixed-slot picture
+    // cannot pass. Replaces the wiki pages; adds claims and edges (reset() clears them). Returns the ids.
+    //   focus source F: 8 claims (states / corroborates / contradicts / inferred_from), 3 other sources on those claims (one hidden), 3 topics => 14 neighbours
+    //   topic BIG: 15 member sources + the focus source + 2 related topics => 18;  MID: 6 members + F => 7;  THREE: 2 + F => 3;  ONE: 1
+    plantFocus() {
+      const L = (n) => `content/source/b6000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      const F = "b6000000-0000-4000-8000-0000000000f0";
+      const pg = (slug, title, page_class, links = []) => ({ slug, title, page_class, links });
+      const list = [];
+      const big = Array.from({ length: 15 }, (_, i) => L(i + 1));
+      big.forEach((sl, i) => list.push(pg(sl, `FOCUS-BIG source ${i + 1}`, "source")));
+      const mid = Array.from({ length: 6 }, (_, i) => L(100 + i));
+      mid.forEach((sl, i) => list.push(pg(sl, `FOCUS-MID source ${i + 1}`, "source")));
+      const three = Array.from({ length: 2 }, (_, i) => L(200 + i));
+      three.forEach((sl, i) => list.push(pg(sl, `FOCUS-THREE source ${i + 1}`, "source")));
+      const one = [L(300)];
+      list.push(pg(L(300), "FOCUS-ONE source", "source"));
+      const leafF = `content/source/${F}`;
+      list.push(pg(leafF, "FOCUS-F the focus source", "source"));
+      list.push(pg("content/tool/focus-rel-a", "Related topic A", "entity"));
+      list.push(pg("content/tool/focus-rel-b", "Related topic B", "notebook"));
+      list.push(pg("content/tool/focus-big", "Focus big topic", "entity", [...big, leafF, "content/tool/focus-rel-a", "content/tool/focus-rel-b"]));
+      list.push(pg("content/tool/focus-mid", "Focus mid topic", "entity", [...mid, leafF]));
+      list.push(pg("content/tool/focus-three", "Focus three topic", "notebook", [...three, leafF]));
+      list.push(pg("content/tool/focus-one", "Focus one topic", "entity", one));
+      this.plantPages(list);
+      const kinds = ["states", "corroborates", "contradicts", "inferred_from", "states", "corroborates", "contradicts", "corroborates"];
+      const claimIds = kinds.map((_, i) => `c6000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
+      claimIds.forEach((id, i) => { this.plantClaim(id, `FOCUS-CLAIM ${i + 1}`); this.plantEdge(id, F, kinds[i]); });
+      this.plantEdge(claimIds[0], SRC(2), "corroborates");   // another active source on claim 1
+      this.plantEdge(claimIds[1], SRC(3), "corroborates");   // another on claim 2
+      this.plantEdge(claimIds[2], SRC_HIDDEN, "contradicts"); // a hidden one: shown by its state, never its title
+      return { F, claims: claimIds, kinds, topics: { big: "content/tool/focus-big", mid: "content/tool/focus-mid", three: "content/tool/focus-three", one: "content/tool/focus-one" },
+        counts: { F: 14, big: 18, mid: 7, three: 3, one: 1 } };
+    },
     plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
     plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },
     account(person) { return Object.fromEntries([...accounts[person].entries()].map(([k, v]) => [k, { ...v }])); },

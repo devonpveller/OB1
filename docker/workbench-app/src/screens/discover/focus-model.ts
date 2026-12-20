@@ -1,0 +1,106 @@
+// The Discover centre view's model (rwr-discover-focus) - PURE: nothing here reads, stores or sends anything.
+//
+// The picked item sits in the centre; its REAL neighbours (as many as there are, cut to 12 with "+N more") sit evenly on an ellipse from
+// 12 o'clock, one line from the centre to each, the line styled by what the connection is. This is the canvas's focus view (v95,
+// project/Library.dc.html: layout :1007-1019, relStyle :887-893, nbrs :894-903). Nothing is guessed: the neighbours come only from reads
+// Discover already makes (a source's claims and its topics, a claim's sources, a topic's pages), and a line is TYPED only when the contract
+// sent a type (a claim's edge_type). A page link has no type in the contract, so a topic's lines are grey links and the screen says so.
+import { connectionsOf, edgeWord, type ClaimRow } from "./discover-model";
+import { sourceIdOf } from "./discover-data";
+
+export const FOCUS_MAX = 12; // canvas nbrs(): .slice(0, 12)
+// the canvas's centre (410,330) and ellipse (300 x 205) on an 820 x 660 board, here on the app's own 1000 x 640 world
+export const FOCUS_GEOM = { cx: 500, cy: 320, rx: 300, ry: 205 } as const;
+
+export type FocusKind = "source" | "claim" | "topic";
+// supports = teal solid, contradicts = red dashed, gap = amber dashed, same = purple dotted (same claim), link = grey (cites, belongs, a page link)
+export type EdgeClass = "supports" | "contradicts" | "gap" | "same" | "link";
+export type Payload =
+  | { kind: "source"; id: string; lifecycle: string | null; title: string }
+  | { kind: "claim"; claim: ClaimRow }
+  | { kind: "topic"; slug: string; title: string };
+export type FocusNbr = { key: string; kind: FocusKind; name: string; rel: string; edge: EdgeClass; state: string; payload: Payload };
+
+export type Names = {
+  source: (id: string, lifecycle: string | null, title: string) => string; // title when active, the STATE when not (never a hidden title)
+  claim: (c: ClaimRow) => string;
+  topic: (title: string) => string;
+};
+
+// ── the edge style, by the contract's edge_type (registry claim_edge_types: states, corroborates, contradicts, inferred_from) ──
+export function edgeClassOf(type: string): EdgeClass {
+  if (type === "corroborates" || type === "states") return "supports"; // the canvas's teal: "supports" / "backed by"
+  if (type === "contradicts") return "contradicts";
+  return "link"; // inferred_from, and any type this app has no style for: grey, still worded as the contract sent it
+}
+const classOfTypes = (types: string[]): EdgeClass => (types.includes("contradicts") ? "contradicts" : edgeClassOf(types[0] ?? ""));
+const wordsOf = (types: string[]) => types.map(edgeWord).join(" + ");
+const stateOf = (lc: string | null | undefined) => lc ?? "active";
+
+// ── the layout ──
+export type FocusItem = { nbr: FocusNbr; x: number; y: number; angle: number };
+export type FocusLayout = { centre: { key: string; x: number; y: number }; items: FocusItem[]; more: number; total: number };
+// `keep` is the key of the node you came from: it is always drawn (it takes the last place when it would have been cut), so its ring is never lost.
+export function focusLayout(centre: { key: string }, nbrs: FocusNbr[], geom: typeof FOCUS_GEOM = FOCUS_GEOM, keep: string | null = null): FocusLayout {
+  const shown = nbrs.slice(0, FOCUS_MAX);
+  const at = keep ? nbrs.findIndex((n) => n.key === keep) : -1;
+  if (at >= FOCUS_MAX) shown[FOCUS_MAX - 1] = nbrs[at];
+  const items = shown.map((nbr, i) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / shown.length;
+    return { nbr, angle, x: geom.cx + geom.rx * Math.cos(angle), y: geom.cy + geom.ry * Math.sin(angle) };
+  });
+  return { centre: { key: centre.key, x: geom.cx, y: geom.cy }, items, more: nbrs.length - shown.length, total: nbrs.length };
+}
+
+// ── the neighbours of each kind of centre, from reads Discover already makes ──
+// A SOURCE: the claims with an edge to it (typed), the other sources on those claims ("same claim"), the topics it sits in (a page link, grey).
+export function sourceNeighbours(sourceId: string, claims: ClaimRow[], topics: { id: string; title: string }[], names: Names): FocusNbr[] {
+  const { onSource, others } = connectionsOf(sourceId, claims);
+  const out: FocusNbr[] = onSource.map((r) => ({
+    key: `claim:${r.claim.id}`, kind: "claim", name: names.claim(r.claim), rel: wordsOf(r.types), edge: classOfTypes(r.types), state: "active",
+    payload: { kind: "claim", claim: r.claim },
+  }));
+  const seen = new Set<string>();
+  for (const o of others) {
+    const id = o.source.id.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      key: `source:${o.source.id}`, kind: "source", name: names.source(o.source.id, o.source.lifecycle, o.source.title), rel: `same claim, ${edgeWord(o.type)}`, edge: "same",
+      state: stateOf(o.source.lifecycle), payload: { kind: "source", id: o.source.id, lifecycle: o.source.lifecycle, title: o.source.lifecycle === "active" ? o.source.title : "" },
+    });
+  }
+  for (const t of topics) {
+    out.push({ key: `topic:${t.id}`, kind: "topic", name: names.topic(t.title), rel: "topic", edge: "link", state: "active", payload: { kind: "topic", slug: t.id, title: t.title } });
+  }
+  return out;
+}
+
+// A CLAIM: its sources, each with its edge_type(s). An edge with no type is left out (the claim's list below counts it).
+export function claimNeighbours(claim: ClaimRow, names: Names): FocusNbr[] {
+  const by = new Map<string, { e: ClaimRow["edges"][number]; types: string[] }>();
+  for (const e of claim.edges) {
+    if (!e.type) continue;
+    const k = e.sourceId.toLowerCase();
+    const got = by.get(k);
+    if (got) { if (!got.types.includes(e.type)) got.types.push(e.type); } else by.set(k, { e, types: [e.type] });
+  }
+  return [...by.values()].map(({ e, types }) => ({
+    key: `source:${e.sourceId}`, kind: "source" as const, name: names.source(e.sourceId, e.lifecycle, e.title), rel: wordsOf(types), edge: classOfTypes(types), state: stateOf(e.lifecycle),
+    payload: { kind: "source" as const, id: e.sourceId, lifecycle: e.lifecycle, title: e.lifecycle === "active" ? e.title : "" },
+  }));
+}
+
+// A TOPIC: the pages next to it (member sources, then related topics, as the canvas lists them). A page link has no type: every line is grey.
+export type PageIn = { id: string; title: string; cls: "entity" | "notebook" | "source"; lifecycle: string | null; contested: boolean };
+export function topicNeighbours(pages: PageIn[], names: Names, topicName: (t: string) => string): FocusNbr[] {
+  const mk = (pg: PageIn): FocusNbr => {
+    if (pg.cls === "source") {
+      const id = sourceIdOf(pg.id) ?? pg.id;
+      return { key: `source:${id}`, kind: "source", name: names.source(id, pg.lifecycle, pg.title), rel: "in this topic", edge: "link", state: stateOf(pg.lifecycle),
+        payload: { kind: "source", id, lifecycle: pg.lifecycle, title: pg.lifecycle === null || pg.lifecycle === "active" ? pg.title : "" } };
+    }
+    return { key: `topic:${pg.id}`, kind: "topic", name: topicName(pg.title), rel: "related topic", edge: "link", state: "active", payload: { kind: "topic", slug: pg.id, title: pg.title } };
+  };
+  return [...pages.filter((p) => p.cls === "source"), ...pages.filter((p) => p.cls !== "source")].map(mk);
+}

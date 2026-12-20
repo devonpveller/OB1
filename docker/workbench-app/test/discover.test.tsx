@@ -567,3 +567,132 @@ describe("the reads", () => {
     expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
 });
+
+// ── rwr-discover-focus: the centre is a picture of its REAL neighbours (canvas v95 Library.dc.html :887-903, :1007-1019) ──
+// plantFocus (e2e/library-fake.mjs): a source with 14 neighbours (8 typed claims, 3 other sources, 3 topics) and topics of 18, 7, 3 and 1.
+describe("the centre as a picture of its real neighbours (rwr-discover-focus)", () => {
+  let F: ReturnType<typeof lib.plantFocus>;
+  const nodes = () => all("dv-fnode");
+  const focusTopic = async (re: RegExp) => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    await stepIn(re);
+    fireEvent.click(screen.getByTestId("dv-hood-focus"));
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+  };
+  const focusSource = async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    await stepIn(/Focus mid topic/);
+    fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${F.F}`)!);
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-topics-wait")).toBeNull());
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+  };
+  const drawn = (n: number) => `${Math.min(n, 12)} drawn`;
+
+  for (const [name, re, count] of [["one", /Focus one topic/, 1], ["three", /Focus three topic/, 3], ["mid", /Focus mid topic/, 7], ["big", /Focus big topic/, 18]] as const) {
+    it(`a topic with ${count} real neighbour${count === 1 ? "" : "s"} draws ${drawn(count)}${count > 12 ? ` and says '+${count - 12} more'` : ""}`, async () => {
+      await focusTopic(re);
+      expect(nodes().length).toBe(Math.min(count, 12));
+      expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe(String(count));
+      expect(all("dv-fedge").length).toBe(nodes().length);
+      if (count > 12) expect(screen.getByTestId("dv-fmore").textContent).toMatch(new RegExp(`^\\+${count - 12} more`));
+      else expect(Q("dv-fmore")).toBeNull();
+      // the angle follows the count: the first spoke is 12 o'clock and each next is 360/n further
+      const step = 360 / nodes().length;
+      nodes().forEach((n, i) => expect(Number(n.getAttribute("data-angle"))).toBeCloseTo(-90 + i * step, 0));
+      expect(F.counts[name]).toBe(count);
+    });
+  }
+  it("n = 3 puts the spokes at -90, 30 and 150 degrees on screen", async () => {
+    await focusTopic(/Focus three topic/);
+    expect(nodes().map((n) => Number(n.getAttribute("data-angle")))).toEqual([-90, 30, 150]);
+  });
+  it("two different centres give different pictures (different counts, different angles, different keys)", async () => {
+    await focusTopic(/Focus one topic/);
+    const one = nodes().map((n) => [n.getAttribute("data-key"), n.getAttribute("data-angle")].join("@"));
+    await focusTopic(/Focus mid topic/);
+    const mid = nodes().map((n) => [n.getAttribute("data-key"), n.getAttribute("data-angle")].join("@"));
+    expect(one.length).toBe(1); expect(mid.length).toBe(7);
+    expect(one).not.toEqual(mid.slice(0, 1));
+  });
+  it("a topic's lines are grey links (a page link has no type) and the screen says so; its sources are 'in this topic', its topics 'related topic'", async () => {
+    await focusTopic(/Focus big topic/);
+    expect(nodes().every((n) => n.getAttribute("data-edge") === "link")).toBe(true);
+    expect(all("dv-fedge").every((e) => e.getAttribute("data-edge") === "link")).toBe(true);
+    expect(screen.getByTestId("dv-fnote").textContent).toMatch(/not typed connections/);
+    expect([...new Set(nodes().map((n) => n.getAttribute("data-rel")))].sort()).toEqual(["in this topic"]); // the first 12 are all members; the related topics are the +N
+    expect(screen.getByTestId("dv-centre-title").textContent).toBe("Focus big topic");
+  });
+  it("a source's picture: each claim line is styled by its contract edge_type, other sources are 'same claim', topics are grey links", async () => {
+    await focusSource();
+    expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe(String(F.counts.F));
+    expect(nodes().length).toBe(12);
+    expect(screen.getByTestId("dv-fmore").textContent).toMatch(/^\+2 more/);
+    const want: Record<string, string> = { states: "supports", corroborates: "supports", contradicts: "contradicts", inferred_from: "link" };
+    F.claims.forEach((id, i) => {
+      const n = nodes().find((x) => x.getAttribute("data-key") === `claim:${id}`)!;
+      expect(n.getAttribute("data-kind")).toBe("claim");
+      expect(n.getAttribute("data-edge")).toBe(want[F.kinds[i]]);
+      const line = all("dv-fedge").find((e) => e.getAttribute("data-key") === `claim:${id}`)!;
+      expect(line.getAttribute("data-edge")).toBe(want[F.kinds[i]]);
+      expect(line.classList.contains(`dv-fe-${want[F.kinds[i]]}`)).toBe(true);
+    });
+    const others = nodes().filter((n) => n.getAttribute("data-kind") === "source");
+    expect(others.length).toBe(3);
+    expect(others.every((n) => n.getAttribute("data-edge") === "same" && /^same claim/.test(n.getAttribute("data-rel")!))).toBe(true);
+    expect(nodes().filter((n) => n.getAttribute("data-kind") === "topic").every((n) => n.getAttribute("data-edge") === "link" && n.getAttribute("data-rel") === "topic")).toBe(true);
+    // the legend names every kind of line
+    expect(screen.getByTestId("dv-legend").textContent).toMatch(/supports.*contradicts.*same claim.*gap.*links/);
+  });
+  it("a hidden source on a claim is drawn by its state, never its title, and keeps its place in the picture", async () => {
+    await focusSource();
+    const hidden = nodes().find((n) => n.getAttribute("data-state") === "suppressed")!;
+    expect(hidden).toBeTruthy();
+    expect(hidden.textContent).toMatch(/Hidden source/);
+    expect(document.body.textContent).not.toMatch(/SRC-SHARED Hidden/);
+  });
+  it("clicking a neighbour makes it the centre, the previous centre gets the ring, and the breadcrumbs go back", async () => {
+    await focusSource();
+    const crumbsBefore = crumbs();
+    const claimNode = nodes().find((n) => n.getAttribute("data-key") === `claim:${F.claims[0]}`)!;
+    fireEvent.click(claimNode);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("claim"));
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+    expect(screen.getByTestId("dv-claim-text").textContent).toBe("FOCUS-CLAIM 1");
+    const ringed = nodes().filter((n) => n.getAttribute("data-from") === "true");
+    expect(ringed.length).toBe(1);
+    expect(ringed[0].getAttribute("data-key")).toBe(`source:${F.F}`);
+    expect(all("dv-fring").length).toBe(1);
+    expect(ringed[0].getAttribute("data-rel")).toBeTruthy();
+    expect(crumbs().length).toBe(crumbsBefore.length + 1);
+    // a claim's picture: its sources, typed (F states it and the others corroborate it)
+    expect(nodes().length).toBe(2);
+    expect(new Set(nodes().map((n) => n.getAttribute("data-edge")))).toEqual(new Set(["supports"]));
+    // step back lands on the source's picture again
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("source"));
+    await waitFor(() => expect(nodes().length).toBe(12));
+  });
+  it("from a topic, clicking a source makes it the centre and the topic you came from is the ringed neighbour", async () => {
+    await focusTopic(/Focus mid topic/);
+    const src = nodes().find((n) => n.getAttribute("data-key") === `source:${F.F}`)!;
+    fireEvent.click(src);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("source"));
+    await waitFor(() => expect(Q("dv-topics-wait")).toBeNull());
+    await waitFor(() => expect(all("dv-fring").length).toBe(1));
+    expect(nodes().find((n) => n.getAttribute("data-from") === "true")!.getAttribute("data-key")).toBe(`topic:${F.topics.mid}`);
+  });
+  it("a neighbour is a button for the keyboard: Enter makes it the centre", async () => {
+    await focusSource();
+    fireEvent.keyDown(nodes().find((n) => n.getAttribute("data-key") === `claim:${F.claims[1]}`)!, { key: "Enter" });
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("claim"));
+  });
+  it("the lists below still hold every neighbour, including the ones cut from the picture", async () => {
+    await focusSource();
+    expect(all("dv-conn").length).toBe(8); // all 8 claims
+    expect(all("dv-topic").length).toBe(3); // all 3 topics, though only 1 of them is in the first 12
+  });
+});

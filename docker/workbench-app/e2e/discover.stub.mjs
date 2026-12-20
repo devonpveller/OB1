@@ -2,6 +2,7 @@
 // the same shared fake (library-fake.mjs: GET contract/neighbours, GET contract/claims), plus two controls:
 //   POST /__pages800                      replace the library's pages with 800 (five topics holding 195, 195, 195, 195 and 15 sources)
 //   POST /__edge/<claim>/<source>/<type>  add a claim-to-source edge (type may be empty)
+//   POST /__focus                         rwr-discover-focus: pages and typed claims whose centres have 1, 3, 7, 14 and 18 real neighbours (lib.plantFocus)
 //   POST /__failtopics/<on|off>           fix round 2 (F3): while on, the page-graph walk around a SOURCE page (the centre's "topics it sits in"
 //                                         read, GET contract/neighbours?id=content/source/...) answers 500 with server text the page must never show
 // (the Library stub's own header follows)
@@ -81,6 +82,7 @@ http.createServer((req, res) => {
       lib.plantPages(list);
       return json({ ok: true, pages: lib.pageCount() });
     }
+    if (p === "/__focus") return json(lib.plantFocus());
     m = /^\/__failtopics\/(on|off)$/.exec(p);
     if (m) { failTopics = m[1] === "on"; return json({ ok: true, failTopics }); }
     m = /^\/__edge\/([0-9a-f-]+)\/([0-9a-f-]+)\/(\w*)$/.exec(p);
