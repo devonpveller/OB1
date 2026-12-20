@@ -826,7 +826,7 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
     await waitFor(() => expect(Q("dv-centre")).toBeNull());
     expect(bubbles().length).toBeGreaterThan(0);
   });
-  it("the picture is on the left and the centre's own card and connected list are in the right-hand aside, as the canvas has them", async () => {
+  it("the picture comes first (chips, picture, legend), then the centre's own card and the connected list below it: R1, the growing list last", async () => {
     await toSource();
     const pane = Q("dv-focus")!.closest(".dv-fpane")!, side = Q("dv-centre-title")!.closest(".dv-fside")!;
     expect(pane && side && pane !== side).toBeTruthy();
@@ -835,6 +835,10 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
     expect(side.contains(Q("dv-act-open"))).toBe(true);
     expect(pane.contains(Q("dv-legend"))).toBe(true);
     expect(pane.contains(Q("dv-kinds"))).toBe(true);
+    const css = readFileSync("src/screens/discover/discover.css", "utf8");
+    expect(css).toMatch(/\.dv-centre-grid \{ display: flex; flex-direction: column;/); // one column: the picture is never squeezed beside the aside
+    expect(css).not.toMatch(/grid-template-columns: minmax\(0, 1fr\) 340px/);
+    expect(css).toMatch(/\.dv-focus \{[^}]*max-height: none/);
   });
   it("at phone width the picture uses the narrow board with larger type; wide it is the canvas's 820 x 660", async () => {
     await toSource();
@@ -845,7 +849,7 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
     try {
       await toSource();
       expect(screen.getByTestId("dv-focus").getAttribute("data-board")).toBe("narrow");
-      expect(Number(screen.getAllByTestId("dv-fnode")[0].querySelector("text")!.style.fontSize.replace("px", ""))).toBeGreaterThanOrEqual(15);
+      expect(Number(screen.getAllByTestId("dv-fnode")[0].querySelector("text")!.style.fontSize.replace("px", ""))).toBeGreaterThanOrEqual(18);
       expect(nodes().length).toBe(12);
     } finally { window.matchMedia = real; }
   });

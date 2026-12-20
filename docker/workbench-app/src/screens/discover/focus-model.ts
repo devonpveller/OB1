@@ -14,7 +14,7 @@ export const FOCUS_MAX = 12; // canvas nbrs(): .slice(0, 12)
 // narrower ellipse and larger type (FOCUS_GEOM_NARROW); the rule (n neighbours evenly from 12 o'clock) is the same.
 export type FocusGeom = { w: number; h: number; cx: number; cy: number; rx: number; ry: number; name: number; rel: number; clip: number };
 export const FOCUS_GEOM: FocusGeom = { w: 820, h: 660, cx: 410, cy: 330, rx: 300, ry: 205, name: 12, rel: 11, clip: 26 };
-export const FOCUS_GEOM_NARROW: FocusGeom = { w: 520, h: 660, cx: 260, cy: 330, rx: 150, ry: 235, name: 15, rel: 13, clip: 15 };
+export const FOCUS_GEOM_NARROW: FocusGeom = { w: 520, h: 680, cx: 260, cy: 340, rx: 165, ry: 240, name: 18, rel: 15, clip: 11 };
 
 export type FocusKind = "source" | "claim" | "topic";
 // supports = teal solid, contradicts = red dashed, gap = amber dashed, same = purple dotted (same claim), link = grey (cites, belongs, a page link)
