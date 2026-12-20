@@ -2,7 +2,7 @@
 // near pages there ARE (fixtures of 0, 1, 3, 7, 12 and 15+ topics, and 1 to 10 cited items per topic), never from a fixed ring or a fixed slot.
 // Red on the base layout (a circle of fixed radius with cited items at a fixed (+38,+38) offset and near pages at fixed offsets); green on the new rule.
 import { describe, it, expect } from "vitest";
-import { DOC, TOPICS_DRAWN, CITED_PER_TOPIC, TOPIC_RING, mapOf, ringAngle, fan, neighboursOf, claimLines, type Near, type ViaMap, type Edge } from "../src/screens/library/fordoc-model";
+import { DOC, W, H, R_SOURCE, R_PAGE, R_TOPIC, CLOUD_RGB, TOPICS_DRAWN, CITED_PER_TOPIC, TOPIC_RING, mapOf, ringAngle, fan, neighboursOf, claimLines, type Near, type ViaMap, type Edge } from "../src/screens/library/fordoc-model";
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
 const hub = (i: number, k: number): Hub => ({
@@ -117,7 +117,26 @@ describe("the cited items and near pages follow the data too", () => {
   it("every node stays inside the picture at 12 topics of 10 cited items and 8 near pages", () => {
     const hubs = hubsOf(12, () => 10);
     const p = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 8), 2);
-    for (const x of p.nodes) { expect(x.x).toBeGreaterThanOrEqual(12); expect(x.x).toBeLessThanOrEqual(988); expect(x.y).toBeGreaterThanOrEqual(12); expect(x.y).toBeLessThanOrEqual(628); }
+    for (const x of p.nodes) { expect(x.x).toBeGreaterThanOrEqual(12); expect(x.x).toBeLessThanOrEqual(W - 12); expect(x.y).toBeGreaterThanOrEqual(12); expect(x.y).toBeLessThanOrEqual(H - 12); }
+  });
+});
+
+describe("the canvas's own sizes and clouds (Library.dc.html look(): source 16 px, page 15, topic 30; docHubs clouds)", () => {
+  it("a cited source is 16 px across, a near page 15, a topic dot 30; the board is the canvas's 820 x 660 with the document at its middle", () => {
+    expect([R_SOURCE * 2, R_PAGE * 2, R_TOPIC * 2]).toEqual([16, 15, 30]);
+    expect([W, H, DOC.x, DOC.y]).toEqual([820, 660, 410, 330]);
+    const hubs = hubsOf(3, () => 2), p = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 1), 2);
+    expect(p.nodes.filter((n) => n.kind === "cited").every((n) => n.r === 8)).toBe(true);
+    expect(p.nodes.filter((n) => n.kind === "near").every((n) => n.r === 7.5)).toBe(true);
+    expect(p.nodes.filter((n) => n.kind === "topic").every((n) => n.r === 15)).toBe(true);
+  });
+  it("every topic has a cloud whose size follows its references (more references, bigger, capped) and whose colour cycles the canvas's three", () => {
+    const hubs = [hub(0, 1), hub(1, 5), hub(2, 9), hub(3, 30)];
+    const t = mapOf(hubs, viaOf(hubs), [], 1).nodes.filter((n) => n.kind === "topic");
+    const c = t.map((n) => n.cloud!);
+    expect(c[0]).toBeLessThan(c[1]); expect(c[1]).toBeLessThan(c[2]); expect(c[3]).toBeLessThanOrEqual(150);
+    expect(t.map((n) => n.hue)).toEqual([0, 1, 2, 0]);
+    expect(CLOUD_RGB).toHaveLength(3);
   });
 });
 

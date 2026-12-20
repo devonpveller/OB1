@@ -19,7 +19,7 @@ import { isSamePerson } from "../document-editor/editor-data";
 import { existingOf, type Hub } from "../document-editor/topics-data";
 import { startResearchHref } from "../research-start/start-data";
 import { itemUrl } from "./library-data";
-import { DOC, H, MAX_STEPS, W, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { CLOUD_RGB, DOC, H, MAX_STEPS, W, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
 import type { ClaimRow } from "../discover/discover-model";
 import { gapProblem, readBetween, readClaimsOf, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
 import "./fordoc.css";
@@ -148,7 +148,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
   const focus = (key: string, source?: string) => {
     setSel({ kind: "node", key });
     setTrail((t) => { const at = t.indexOf(key); return at >= 0 ? t.slice(0, at + 1) : [...t, key]; });
-    if (!source || typed[key]) return;
+    if (!source || (typed[key] && typed[key].s !== "failed")) return;
     const mine = gen.current;
     setTyped((m) => ({ ...m, [key]: { s: "loading" } }));
     readClaimsOf(source).then(
@@ -254,6 +254,16 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
               </div>
             )}
             <svg className="fd-svg" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The picture: your document, its topics and what it cites" data-testid="fd-graph">
+              <defs>
+                {CLOUD_RGB.map((c, i) => (
+                  <radialGradient key={i} id={`fd-cloud-${i}`}><stop offset="0" stopColor={`rgb(${c})`} stopOpacity="0.22" /><stop offset="0.5" stopColor={`rgb(${c})`} stopOpacity="0.09" /><stop offset="0.71" stopColor={`rgb(${c})`} stopOpacity="0" /></radialGradient>
+                ))}
+              </defs>
+              <g aria-hidden="true" pointerEvents="none">
+                {view.nodes.filter((n) => n.kind === "topic").map((n) => (
+                  <circle key={n.key} className="fd-cloud" data-testid="fd-cloud" data-key={n.key} cx={n.x} cy={n.y} r={n.cloud} fill={`url(#fd-cloud-${n.hue})`} opacity={dimmed(n.key) ? 0.3 : 1} />
+                ))}
+              </g>
               {view.edges.map((e, i) => {
                 const to = node(e.to); const from = e.from === "doc" ? DOC : node(e.from);
                 const off = focusKey !== null && e.from !== focusKey && e.to !== focusKey;
@@ -269,21 +279,21 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                   ? <line key={g.b.key} className={"fd-gap-line" + (sel?.kind === "gap" && sel.key === g.b.key ? " on" : "") + (focusKey !== null && a.key !== focusKey && z.key !== focusKey ? " fd-dim" : "")} data-testid="fd-gap-line" x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
                   : null;
               })}
-              <g data-testid="fd-doc"><rect className="fd-doc" x={DOC.x - 78} y={DOC.y - 18} width="156" height="36" rx="8" /><text className="fd-doc-t" x={DOC.x} y={DOC.y + 6} textAnchor="middle">Your document</text></g>
+              <g data-testid="fd-doc"><rect className="fd-doc" x={DOC.x - 58} y={DOC.y - 12} width="116" height="24" rx="6" /><text className="fd-doc-t" x={DOC.x} y={DOC.y + 4} textAnchor="middle">Your document</text></g>
               {view.nodes.map((n) => (
                 <g key={n.key} className={`fd-node fd-${n.kind}${sel?.kind === "node" && sel.key === n.key ? " on" : ""}${dimmed(n.key) ? " fd-dim" : ""}`} data-testid="fd-node" data-key={n.key} data-dim={dimmed(n.key) ? "true" : "false"} data-kind={n.kind} data-hop={n.hop} data-cited={n.cited ? "true" : "false"}
                   role="button" tabIndex={0} aria-label={`${n.label} (${n.kind === "topic" ? "a topic your document touches" : n.cited ? "cited by your document" : "next to a topic"})`}
                   onClick={() => focus(n.key, n.source)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(n.key, n.source); } }}>
-                  {n.kind === "cited" ? <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} rx="2" /> : <circle cx={n.x} cy={n.y} r={n.r} />}
-                  {n.kind === "topic" && <text x={n.x} y={n.y > DOC.y + 20 ? n.y - n.r - 8 : n.y + n.r + 19} textAnchor="middle" className="fd-label">{cutLabel(n.label, 20)}</text>}
+                  <circle className={n.kind === "topic" ? "fd-dot" : undefined} cx={n.x} cy={n.y} r={n.r} />
+                  {n.kind === "topic" && <text x={n.x} y={n.y > DOC.y + 20 ? n.y - n.r - 6 : n.y + n.r + 14} textAnchor="middle" className="fd-label">{cutLabel(n.label, 20)}</text>}
                 </g>
               ))}
             </svg>
             <p className="meta fd-legend" data-testid="fd-count">
               {topics.length} {topics.length === 1 ? "topic" : "topics"}{view.moreTopics ? ` (${view.moreTopics} more not drawn)` : ""} · {cited.length} cited {cited.length === 1 ? "item" : "items"}
               {doneSteps === 2 ? ` · ${nearNodes.length} ${nearNodes.length === 1 ? "page" : "pages"} next to its topics` : ""} · {gapRows.length} {gapRows.length === 1 ? "gap" : "gaps"}.
-              {" "}Amber = cited by your document; amber dashed = a gap between two of its topics.
+              {" "}Amber ring = cited by your document · amber line = what it cites · thin lines = how the rest connect · amber dashed = gaps between its topics.
             </p>
             <ul className="fd-keys" aria-label="What the lines mean" data-testid="fd-keys">
               {KEYS.map((k) => <li key={k.cls} data-edge={k.cls}><span className={`fd-lg fd-lg-${k.cls}`} aria-hidden="true" /><span>{k.text}</span></li>)}
@@ -306,7 +316,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                 {chosenNode.source && <p><Link to={itemUrl("source", chosenNode.source)} className="btn sm" data-testid="fd-open">Open in a tab</Link></p>}
                 <p className="lab">Connected · within {doneSteps === 1 ? "1 step" : "2 steps"}</p>
                 {typedNow?.s === "loading" && <p className="meta" role="status" data-testid="fd-typed-loading">Reading its claims...</p>}
-                {typedNow?.s === "failed" && <p className="meta" role="status" data-testid="fd-typed-err">Could not read the claims on this item, so its typed connections are not drawn. Nothing was changed.</p>}
+                {typedNow?.s === "failed" && <p className="meta" role="status" data-testid="fd-typed-err">Could not read the claims on this item, so its typed connections are not drawn. Nothing was changed. <button type="button" data-testid="fd-typed-retry" onClick={() => focus(chosenNode.key, chosenNode.source)}>Try again</button></p>}
                 {nbrs.length === 0 ? <p className="meta" data-testid="fd-nbrs-none">Nothing else drawn is connected to this.</p> : (
                   <ul className="fd-list" data-testid="fd-nbrs">
                     {nbrs.map((b) => { const t = node(b.key); return t ? (

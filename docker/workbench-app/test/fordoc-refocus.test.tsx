@@ -181,6 +181,31 @@ describe("acceptance 2: a click re-focuses on the node, non-neighbours dim, type
     expect(edges("contradicts")).toHaveLength(0);
     expect(within(screen.getByTestId("fd-nbrs")).getAllByTestId("fd-nbr")).toHaveLength(1); // its topic is still listed
   });
+  it("R4: the failed claims read says what happened, that nothing changed, and offers Try again, which reads once more and draws the lines", async () => {
+    await boot([{ cited: 2, near: 0 }], 1, () => {
+      failClaims = true;
+      lib.plantPages([0, 1].map((j) => ({ slug: "content/source/" + sid(0, j), title: `Source 0.${j}`, page_class: "source", links: [] })));
+      lib.plantClaim("cl-1", "A claim"); lib.plantEdge("cl-1", sid(0, 0), "states"); lib.plantEdge("cl-1", sid(0, 1), "contradicts");
+    });
+    fireEvent.click(nodeNamed("Source 0.0"));
+    await waitFor(() => expect(screen.getByTestId("fd-typed-err").textContent).toMatch(/Nothing was changed/));
+    failClaims = false;
+    fireEvent.click(screen.getByTestId("fd-typed-retry"));
+    await waitFor(() => expect(edges("contradicts")).toHaveLength(1));
+    expect(screen.queryByTestId("fd-typed-err")).toBeNull();
+    expect(seen.filter((r) => /contract\/claims/.test(r.url))).toHaveLength(2);
+  });
+  it("the topics are soft clouds (one per topic, behind the lines, not clickable), cited items are 16 px dots with the amber ring, a topic dot is 30 px", async () => {
+    await boot([{ cited: 2, near: 1 }, { cited: 1, near: 0 }, { cited: 9, near: 0 }], 2);
+    const clouds = Array.from(document.querySelectorAll('[data-testid="fd-cloud"]'));
+    expect(clouds).toHaveLength(3);
+    const r = clouds.map((c) => Number(c.getAttribute("r")));
+    expect(r[0]).toBeGreaterThan(r[1]); expect(r[2]).toBeGreaterThan(r[0]);
+    expect(clouds.every((c) => /^url\(#fd-cloud-[012]\)$/.test(c.getAttribute("fill")!))).toBe(true);
+    expect(clouds.every((c) => c.closest("g")!.getAttribute("pointer-events") === "none")).toBe(true);
+    expect(nodes("cited").every((n) => n.querySelector("circle")!.getAttribute("r") === "8")).toBe(true);
+    expect(nodes("topic").every((n) => n.querySelector("circle")!.getAttribute("r") === "15")).toBe(true);
+  });
   it("a claims answer that comes back after the person changed is dropped (bob never sees alice's lines)", async () => {
     await boot([{ cited: 2, near: 0 }], 1, () => {
       lib.plantPages([0, 1].map((j) => ({ slug: "content/source/" + sid(0, j), title: `Source 0.${j}`, page_class: "source", links: [] })));
@@ -211,7 +236,7 @@ describe("the key and the picture's box", () => {
     await boot(Array.from({ length: 12 }, () => ({ cited: 10, near: 8 })), 2);
     await waitFor(() => expect(nodes("near").length).toBeGreaterThan(0));
     const svg = screen.getByTestId("fd-graph");
-    expect(svg.getAttribute("viewBox")).toBe("0 0 1000 640");
-    for (const n of nodes()) { const c = n.querySelector("circle,rect")!; const x = Number(c.getAttribute("cx") ?? c.getAttribute("x")), y = Number(c.getAttribute("cy") ?? c.getAttribute("y")); expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(1000); expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(640); }
+    expect(svg.getAttribute("viewBox")).toBe("0 0 820 660");
+    for (const n of nodes()) { const c = n.querySelector("circle,rect")!; const x = Number(c.getAttribute("cx") ?? c.getAttribute("x")), y = Number(c.getAttribute("cy") ?? c.getAttribute("y")); expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(820); expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(660); }
   });
 });

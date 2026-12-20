@@ -202,7 +202,8 @@ for (const n of [1, 3, 7, 12, 15]) {
   ok((await count("[data-testid=fd-edge][data-edge=cites]")) === (await kinds("cited")) && (await count("[data-testid=fd-edge][data-edge=belongs]")) === (await kinds("cited")), `${n} topics: one amber line per cited item from the document and one grey 'belongs to' line from its topic`);
   const outside = await ev(`[...document.querySelectorAll('[data-testid=fd-node]')].filter(n=>{const b=n.getBoundingClientRect(),s=document.querySelector('[data-testid=fd-graph]').getBoundingClientRect(); return b.left<s.left-1||b.right>s.right+1||b.top<s.top-1||b.bottom>s.bottom+1}).length`);
   ok(outside === 0, `${n} topics: every node is inside the picture (${outside} outside)`);
-  await shot(`fordoc-${n}`);
+  await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView({block:"center"})`); await shot(`fordoc-${n}`);
+  if ([3, 7, 12].includes(n)) { await view(400); await inner(`${n} topics`); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView()`); await shot(`fordoc-${n}-400`); await view(1440); await ev(`document.querySelector('[data-testid=fd-graph]').scrollIntoView({block:"center"})`); }
   if (n === 7) {
     // a click re-focuses: the topic and what it is connected to stay bright, the rest dim, the panel lists the connections
     await clickSvg("[data-testid=fd-node][data-kind=topic][data-key='topic:pages/s2']");
@@ -246,6 +247,7 @@ if (process.env.CANVAS) {
   const cn2 = await count("button.node");
   await ev(`document.querySelector('button.node[aria-label*="Local inference"]')?.click() || document.querySelectorAll('button.node')[8]?.click()`); await sleep(400);
   await shot("canvas-doc-focus");
+  await view(400); await sleep(400); await shot("canvas-doc-400"); await view(1440);
   console.log(`INFO canvas For my document: ${cn1} nodes at 1 step, ${cn2} at 2 steps (hand-placed example data)`);
 }
 

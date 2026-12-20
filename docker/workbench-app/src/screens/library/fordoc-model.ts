@@ -10,8 +10,12 @@ export const MAX_STEPS = 2;
 export const DEFAULT_STEPS = 2;
 export const TOPICS_DRAWN = 12;      // topics drawn; the rest are counted, not drawn
 export const CITED_PER_TOPIC = 10;   // cited items drawn around one topic
-export const W = 1000;
-export const H = 640;
+// the canvas v95 map board (Library.dc.html: DN example coordinates reach x 820, y 605; the document sits at 410,355): sizes below are the canvas's own px in this world
+export const W = 820;
+export const H = 660;
+// the canvas look() sizes, as radii: a source 16 px across, a page 15, a topic 30; a hub is a soft cloud (docHubs, :1031: radius 130-190, rgb 15,110,110 / 69,96,122 / 125,58,114)
+export const R_SOURCE = 8, R_PAGE = 7.5, R_TOPIC = 15;
+export const CLOUD_RGB = ["15,110,110", "69,96,122", "125,58,114"] as const;
 
 // the registry's value (1 to 3, default 2) as the steps this tab shows: anything else is the default
 export function stepsOf(v: unknown): 1 | 2 {
@@ -38,6 +42,7 @@ export type Node = {
   topic: string;              // the topic (its slug) it is drawn around
   x: number; y: number; r: number;
   thin?: boolean; contested?: boolean;
+  cloud?: number; hue?: number; // a topic: the soft cloud's radius (follows how many of the document's references lead there) and its colour (CLOUD_RGB index)
   source?: string;            // a source id, when this is an item the library can open
 };
 // The line's class follows the canvas's relStyle (v95 Library.dc.html :887-893): supports teal solid, contradicts red dashed, gap amber dashed, same claim
@@ -68,9 +73,9 @@ export type Picture = { nodes: Node[]; edges: Edge[]; topics: { slug: string; ti
 // n topics sit evenly on an ellipse round the document from 12 o'clock (angle -90 deg + i*360/n, as the canvas's focus ellipse does); each topic's k cited
 // items fan out on the far side of it, away from the document (one ring up to RING_A of them, a second ring behind it for the rest), and its m near pages
 // fan farther out. A fan is centred on the topic's own angle, so 1 item sits straight out, 3 spread by FAN_STEP, and a wider fan is capped so it never wraps.
-export const TOPIC_RING = { rx: 320, ry: 170 } as const;
+export const TOPIC_RING = { rx: 280, ry: 200 } as const;
 export const RING_A = 6;
-const CITED_R = [52, 84], NEAR_R = 110, FAN_STEP = 0.55, NEAR_STEP = 0.36, FAN_MAX = 3.4;
+const CITED_R = [40, 66], NEAR_R = 92, FAN_STEP = 0.55, NEAR_STEP = 0.36, FAN_MAX = 3.4;
 export const ringAngle = (i: number, n: number): number => -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, n);
 // m angles centred on `centre`, `step` apart (narrowed so the whole fan never spans more than FAN_MAX radians)
 export function fan(m: number, centre: number, step: number): number[] {
@@ -90,7 +95,8 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2): Pic
     const ang = ringAngle(i, shown.length);
     const cx = DOC.x + Math.cos(ang) * TOPIC_RING.rx, cy = DOC.y + Math.sin(ang) * TOPIC_RING.ry;
     const tkey = "topic:" + h.slug;
-    nodes.push({ key: tkey, kind: "topic", hop: 1, label: h.title, cited: false, topic: h.slug, x: cx, y: cy, r: 21, thin: h.thin, contested: h.contested });
+    nodes.push({ key: tkey, kind: "topic", hop: 1, label: h.title, cited: false, topic: h.slug, x: cx, y: cy, r: R_TOPIC, thin: h.thin, contested: h.contested,
+      cloud: Math.round(Math.min(150, 58 + distinctLinks(h.links).length * 9) * (shown.length > 6 ? 0.7 : 1)), hue: i % CLOUD_RGB.length });
     // the items this topic draws (a cited item already drawn under an earlier topic is not drawn twice, but this topic still has a line to it)
     const fresh: { k: string; label: string; source?: string }[] = [];
     for (const l of distinctLinks(h.links)) {
@@ -106,7 +112,7 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2): Pic
       const ring = n < RING_A ? 0 : 1;
       const m = ring === 0 ? first : fresh.length - first;
       const a = fan(m, ang, FAN_STEP)[ring === 0 ? n : n - RING_A];
-      nodes.push({ key: "cited:" + f.k, kind: "cited", hop: 1, label: f.label, cited: true, topic: h.slug, x: cx + Math.cos(a) * CITED_R[ring], y: cy + Math.sin(a) * CITED_R[ring], r: 11, source: f.source });
+      nodes.push({ key: "cited:" + f.k, kind: "cited", hop: 1, label: f.label, cited: true, topic: h.slug, x: cx + Math.cos(a) * CITED_R[ring], y: cy + Math.sin(a) * CITED_R[ring], r: R_SOURCE, source: f.source });
       edges.push({ from: "doc", to: "cited:" + f.k, kind: "cites", cls: "cites", rel: "cited by your document" });
       edges.push({ from: tkey, to: "cited:" + f.k, kind: "belongs", cls: "belongs", rel: "belongs to" });
     });
@@ -114,8 +120,8 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2): Pic
       const mine = near.filter((q) => q.topic === h.slug);
       const angs = fan(mine.length, ang, NEAR_STEP);
       mine.forEach((x, m) => {
-        const rr = NEAR_R + (m % 2) * 26;
-        nodes.push({ key: "near:" + x.id, kind: "near", hop: 2, label: x.label, cited: false, topic: h.slug, x: cx + Math.cos(angs[m]) * rr, y: cy + Math.sin(angs[m]) * rr, r: 8, source: x.source });
+        const rr = NEAR_R + (m % 2) * 20;
+        nodes.push({ key: "near:" + x.id, kind: "near", hop: 2, label: x.label, cited: false, topic: h.slug, x: cx + Math.cos(angs[m]) * rr, y: cy + Math.sin(angs[m]) * rr, r: R_PAGE, source: x.source });
         edges.push({ from: tkey, to: "near:" + x.id, kind: "near", cls: "link", rel: "next to this topic" });
       });
     }
