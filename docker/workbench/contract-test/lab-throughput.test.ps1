@@ -488,6 +488,8 @@ try {
   $early = @($rm | Where-Object { -not $fin -or $_.Extent.StartOffset -lt $fin.StartOffset -or $_.Extent.EndOffset -gt $fin.EndOffset })
   Ok ($fin -and $rm.Count -ge 1 -and $early.Count -eq 0) "the references runner removes an image only in its final teardown ($($rm.Count) removal(s), $($early.Count) outside the finally block$(if ($early.Count) { ': line ' + $early[0].Extent.StartLineNumber }))"
   Ok ((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match 'function Save-Full' -and (Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match '-full-logs') 'the references runner keeps its whole logs beside the evidence (Save-Full, -full-logs), whatever the gate drops'
+  # a line continuation (backtick, end of line) that an edit turned into a literal "`n" breaks every docker call it joined ('invalid reference format'): none may remain
+  Ok ((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -notmatch '`n\s{2,}-[-A-Za-z]') 'the references runner has no line continuation turned into a literal backtick-n'
 
 
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
