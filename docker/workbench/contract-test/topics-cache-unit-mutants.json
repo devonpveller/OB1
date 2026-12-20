@@ -708,5 +708,135 @@
         "replace": "tx: (fn) => fn({ query: async <T>(sql: string, args: unknown[] = []) => (await c.queryObject<T>(sql, args)).rows, tx: db.tx } as Db),\n  };\n  return db;\n}\n// One connect"
       }
     ]
+  },
+  {
+    "name": "S-1 (review 6) nested tx swallows the callback's error",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { try { return await fn(db); } catch { return undefined as never; } },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-1 (review 6) nested tx sends its own COMMIT",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { const r = await fn(db); await c.queryObject(\"COMMIT\"); return r; },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-2 (review 6) nested tx sends its own BEGIN",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: async (fn) => { await c.queryObject(\"BEGIN\"); return await fn(db); },\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
+  },
+  {
+    "name": "C-3 (review 6) the outer tx commits after a failure (catch sends COMMIT, not ROLLBACK)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await c.queryObject(\"ROLLBACK\");",
+        "replace": "await c.queryObject(\"COMMIT\");"
+      }
+    ]
+  },
+  {
+    "name": "C-4 (review 6) the caller gets a different error than the one thrown",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "              } catch { /* connection already broken */ }\n            }\n            throw e;",
+        "replace": "              } catch { /* connection already broken */ }\n            }\n            throw new Error(\"replaced\");"
+      }
+    ]
+  },
+  {
+    "name": "C-5 (review 6) a failing ROLLBACK masks the callback's error",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "} catch { /* connection already broken */ }",
+        "replace": "} catch (e2) { throw e2; }"
+      }
+    ]
+  },
+  {
+    "name": "C-6 (review 6) a successful tx sends no COMMIT",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "return out;"
+      }
+    ]
+  },
+  {
+    "name": "C-7 (review 6) a successful tx sends COMMIT twice",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "await g.query(\"COMMIT\");\n            await g.query(\"COMMIT\");\n            return out;"
+      }
+    ]
+  },
+  {
+    "name": "C-8 (review 6) the connection is never released on the ordinary path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "else client.release();",
+        "replace": "else { /* no release */ }"
+      }
+    ]
+  },
+  {
+    "name": "C-9 (review 6) the connection is released twice on the ordinary path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "else client.release();",
+        "replace": "else { client.release(); client.release(); }"
+      }
+    ]
+  },
+  {
+    "name": "C-10 (review 6) the tx's value is lost",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "await g.query(\"COMMIT\");\n            return out;",
+        "replace": "await g.query(\"COMMIT\");\n            return undefined as T;"
+      }
+    ]
+  },
+  {
+    "name": "C-11 (review 6) query() rows are replaced by an empty list",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),",
+        "replace": "boundedUse(pool, signal, async (c) => ((await c.queryObject<T>(sql, args)), [] as T[])),"
+      }
+    ]
+  },
+  {
+    "name": "C-12 (review 6) an error in a plain query() is swallowed",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),",
+        "replace": "boundedUse(pool, signal, async (c) => { try { return (await c.queryObject<T>(sql, args)).rows; } catch { return [] as T[]; } }),"
+      }
+    ]
   }
 ]

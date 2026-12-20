@@ -383,3 +383,63 @@ Deno.test("poolDb(signal), abandon table, args fidelity: bind args reach the dri
   const all = clients.flatMap((c) => c.calls).filter((x) => x[0].startsWith("SELECT"));
   assertEquals(all.map((x) => x[1]), [[5], [], [1, "x"], [[9, 8]]]);
 });
+
+// ---------- THE FULL Db CONTRACT TABLE on the ordinary (never abandoned) path (review 6, probe K): query(), tx(), nested tx() ----------
+// One table over outcomes. Per row: the result or the error the caller gets (the SAME error object), the exact statements sent, and one release.
+type Dbx = { query: (s: string, a?: unknown[]) => Promise<unknown[]>; tx: <R>(fn: (u: Dbx) => Promise<R>) => Promise<R> };
+async function contractRun(use: (db: Dbx) => Promise<unknown>, failOn: (sql: string) => Error | undefined = () => undefined, rowsFor?: (sql: string) => unknown[]) {
+  const { pool, clients } = fakePool();
+  const origConnect = pool.connect;
+  pool.connect = () => origConnect().then((c) => {
+    const f = c as unknown as Fake;
+    const q = f.queryObject;
+    f.queryObject = (sql: string, a?: unknown[]) => {
+      const err = failOn(sql);
+      const done = q(sql, a); // records the call
+      if (err) return done.then(() => Promise.reject(err));
+      return rowsFor ? done.then(() => ({ rows: rowsFor(sql) })) : done;
+    };
+    return c;
+  });
+  const ac = new AbortController();
+  let result: unknown, error: unknown, threw = false;
+  try {
+    result = await use(poolDb(pool, ac.signal) as unknown as Dbx);
+  } catch (e) {
+    threw = true;
+    error = e;
+  }
+  const c = clients[0];
+  return { result, error, threw, sqls: c.calls.map((x) => x[0]), released: c.released, ended: c.ended };
+}
+const E_STMT = new Error("statement failed");
+const E_CB = new Error("callback failed");
+const E_INNER = new Error("inner failed");
+const CONTRACT: { name: string; use: (db: Dbx) => Promise<unknown>; failOn?: (sql: string) => Error | undefined; rows?: (sql: string) => unknown[]; result?: unknown; error?: Error; sqls: string[] }[] = [
+  { name: "query: the rows pass through unchanged", use: (db) => db.query("Q1"), rows: () => [{ a: 1 }, { a: 2 }], result: [{ a: 1 }, { a: 2 }], sqls: ["Q1"] },
+  { name: "query: a statement error rejects with the SAME error", use: (db) => db.query("Q1"), failOn: (s) => s === "Q1" ? E_STMT : undefined, error: E_STMT, sqls: ["Q1"] },
+  { name: "tx: success sends exactly BEGIN, A, COMMIT and returns the callback's value", use: (db) => db.tx(async (t) => { await t.query("A"); return "v"; }), result: "v", sqls: ["BEGIN", "A", "COMMIT"] },
+  { name: "tx: a statement error rejects with the SAME error and gives ROLLBACK, no COMMIT", use: (db) => db.tx(async (t) => { await t.query("A"); }), failOn: (s) => s === "A" ? E_STMT : undefined, error: E_STMT, sqls: ["BEGIN", "A", "ROLLBACK"] },
+  { name: "tx: the callback's own error rejects with the SAME error and gives ROLLBACK, no COMMIT", use: (db) => db.tx(async (t) => { await t.query("A"); throw E_CB; }), error: E_CB, sqls: ["BEGIN", "A", "ROLLBACK"] },
+  { name: "tx: a failing COMMIT rejects with that error (then ROLLBACK)", use: (db) => db.tx(async (t) => { await t.query("A"); }), failOn: (s) => s === "COMMIT" ? E_STMT : undefined, error: E_STMT, sqls: ["BEGIN", "A", "COMMIT", "ROLLBACK"] },
+  { name: "tx: a failing ROLLBACK does not mask the callback's error", use: (db) => db.tx(async (t) => { await t.query("A"); throw E_CB; }), failOn: (s) => s === "ROLLBACK" ? E_STMT : undefined, error: E_CB, sqls: ["BEGIN", "A", "ROLLBACK"] },
+  { name: "tx: a failing BEGIN rejects with that error and sends nothing else", use: (db) => db.tx(async (t) => { await t.query("A"); }), failOn: (s) => s === "BEGIN" ? E_STMT : undefined, error: E_STMT, sqls: ["BEGIN"] },
+  { name: "nested tx: success sends exactly one BEGIN and one COMMIT (no extra for the inner tx) and returns both values", use: (db) => db.tx(async (t) => { await t.query("A"); const v = await t.tx(async (u) => { await u.query("B"); return "inner"; }); return [v, "outer"]; }), result: ["inner", "outer"], sqls: ["BEGIN", "A", "B", "COMMIT"] },
+  { name: "nested tx: the callback's error rejects the OUTER call with the SAME error, ROLLBACK, no COMMIT (probe K)", use: (db) => db.tx(async (t) => { await t.query("A"); await t.tx(async () => { throw E_INNER; }); }), error: E_INNER, sqls: ["BEGIN", "A", "ROLLBACK"] },
+  { name: "nested tx: a statement error rejects the outer call with the SAME error, ROLLBACK, no COMMIT", use: (db) => db.tx(async (t) => { await t.query("A"); await t.tx(async (u) => { await u.query("B"); }); }), failOn: (s) => s === "B" ? E_INNER : undefined, error: E_INNER, sqls: ["BEGIN", "A", "B", "ROLLBACK"] },
+  { name: "nested tx: an outer callback that catches the inner error itself still commits only once", use: (db) => db.tx(async (t) => { try { await t.tx(async () => { throw E_INNER; }); } catch { /* handled */ } await t.query("C"); return "ok"; }), result: "ok", sqls: ["BEGIN", "C", "COMMIT"] },
+];
+for (const row of CONTRACT) {
+  Deno.test(`Db contract table: ${row.name}`, async () => {
+    const r = await contractRun(row.use, row.failOn, row.rows);
+    if (row.error) {
+      assertEquals(r.threw, true, "the call did not reject");
+      assert(r.error === row.error, `rejected with a different error: ${(r.error as Error)?.message}`);
+    } else {
+      assertEquals(r.threw, false, `rejected: ${(r.error as Error)?.message}`);
+      assertEquals(r.result, row.result);
+    }
+    assertEquals(r.sqls, row.sqls);
+    assertEquals([r.released, r.ended], [1, 0], "released once, never closed");
+  });
+}
