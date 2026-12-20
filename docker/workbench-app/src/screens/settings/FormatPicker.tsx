@@ -7,7 +7,7 @@
 // as itself with "not in the list", and can be changed. Nothing is written to storage and no format name goes to the page title.
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "../../shell/Link";
-import { readFormats, readTeams, FORMAT_KINDS, type Format, type Team } from "../voices/voices-data";
+import { readFormats, readTeams, type Format, type Team } from "../voices/voices-data";
 import { sameWho, type Who } from "./settings-data";
 
 type Mode = { s: "loading" } | { s: "failed" } | { s: "ok"; formats: Format[]; teams: Team[] };
@@ -35,8 +35,7 @@ export function FormatPicker({ value, labelledBy, disabled, who, onPick }: {
     return mode.formats.map((f) => {
       const team = mode.teams.find((t) => t.id === f.teamId);
       const cast = team ? team.members.map((m) => m.name).filter(Boolean) : [];
-      const kind = FORMAT_KINDS.find((k) => k.key === f.kind)?.label ?? "";
-      return { f, cast, kind };
+      return { f, cast };
     });
   }, [mode]);
 
@@ -59,16 +58,15 @@ export function FormatPicker({ value, labelledBy, disabled, who, onPick }: {
           <label className="fmt-o on" data-testid="format-unknown">
             <input type="radio" name={id} checked readOnly disabled={disabled} />
             <span className="fmt-name">{value}</span>
-            <span className="meta">Not in the list of your formats. Pick one to change it.</span>
+            <span className="fmt-cast">· Not in the list of your formats. Pick one to change it.</span>
           </label>
         )}
-        {shown.map(({ f, cast, kind }) => {
+        {shown.map(({ f, cast }) => {
           const on = mine?.f.id === f.id;
           return (
             <label key={f.id} className={"fmt-o" + (on ? " on" : "")} data-testid={"format-" + f.id}>
               <input type="radio" name={id} checked={on} disabled={disabled} onChange={() => onPick(f.id)} />
-              <span className="fmt-name">{f.name}</span>
-              <span className="meta">{[kind, cast.length ? "Cast: " + cast.join(", ") : "No cast yet"].filter(Boolean).join(" · ")}</span>
+              <span className="fmt-name">{f.name} <span className="fmt-cast">· {cast.length ? cast.join(", ") : "no cast yet"}</span></span>
             </label>
           );
         })}

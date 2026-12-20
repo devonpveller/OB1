@@ -51,8 +51,8 @@ const SECTION_TITLE: Record<string, string> = {
   "user:notify": "Notifications",
   "user:refinery": "My ideas",
   "user:research": "Research defaults",
-  "user:library": "Library",
-  "user:digest": "Daily digest and podcast",
+  "user:library": "Library and Recently viewed", // the artboard's pane heads (rwr-set-pickers-r2); rwr-set-account-privacy owns the section ORDER and the Account / Privacy heads
+  "user:digest": "Podcasts and voices",
   "admin:digest": "Podcast archive",
   "admin:research": "Research and curator limits",
 };
@@ -71,7 +71,9 @@ export const isNotify = (s: Setting) => s.tier === "user" && s.section === "ui" 
 // ONE grouping function for the screen: the notification keys (section 'ui') are "Notifications", the Library keys
 // (rwr-settings-defaults, slot 730; also registered in 'ui') are "library"; anything else keeps its registry section.
 const groupOf = (s: Setting) =>
-  isNotify(s) ? NOTIFY_SECTION : s.tier === "user" && s.key.startsWith("library.") ? "library" : s.section;
+  isNotify(s) ? NOTIFY_SECTION : s.tier === "user" && s.key.startsWith("library.") ? "library"
+    // the artboard's "Research defaults" holds the idea keys too (Suggest angles, A quiet idea rests, What brings a resting idea back): one pane, the research keys first
+    : s.tier === "user" && s.section === "refinery" ? "research" : s.section;
 
 // Keys the app keeps for itself (the locked / last document, Recently viewed): identifiers it writes as you work, not
 // preferences, so the frame does not offer them as a form.
@@ -94,7 +96,7 @@ export function sectionsOf(tier: "user" | "admin", list: Setting[]): Section[] {
   return [...by.entries()].map(([section, keys]) => ({
     id: `${tier}-${section}`, tier, section,
     title: tier === "user" && section === "ui" && hasAppearance(keys) ? "Appearance" : sectionTitle(tier, section),
-    keys: keys.sort((a, b) => a.position - b.position || a.key.localeCompare(b.key)),
+    keys: keys.sort((a, b) => Number(a.section === "refinery") - Number(b.section === "refinery") || a.position - b.position || a.key.localeCompare(b.key)),
   }));
 }
 

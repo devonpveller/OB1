@@ -7,6 +7,7 @@
 //   GET  /__wire                     every response body the settings routes sent, with the mode it was sent to
 //   GET  /__store                    the stored values
 import http from "node:http";
+import { withSlot811, limitsProblem, STRICTNESS, RETIRED } from "./settings-fake.mjs"; // the registry TEXT and refusal WORDS of slot 811 (test/settings-fake-drift.test.ts pins them to the SQL)
 import { createFake } from "./voices-fake.mjs"; // the Cast routes, from the SAME fake the Cast screen's tests use (test/voices-drift.test.ts holds it to the real server)
 
 const KEY = process.env.LAB_KEY || "";
@@ -26,8 +27,8 @@ const REGISTRY = [
 // rwr-settings-defaults: the new user keys, the ceiling (80, the deployed pages-per-run default) and the admin limits as presets
 REGISTRY.push(
   R({ key: "research.default_depth", tier: "user", type: "enum", section: "research", label: "How deep a run goes", default: "standard", validation: { enum: ["quick", "standard", "deep"], labels: { quick: "Quick", standard: "Standard", deep: "Deep" } } }),
-  R({ key: "research.strictness", tier: "user", type: "enum", section: "research", position: 15, label: "How strict a run is", default: "balanced", validation: { enum: ["loose", "balanced", "strict"], labels: { loose: "Loose", balanced: "Balanced", strict: "Strict" } } }),
-  R({ key: "research.ask_over_fetch", tier: "user", type: "integer", section: "research", position: 20, label: "Ask me before a run reads more than this many pages", unit: "pages", validation: { min: 1, max: 200 } }),
+  R({ key: "research.strictness", tier: "user", type: "enum", section: "research", position: STRICTNESS.position, label: STRICTNESS.label, help: STRICTNESS.help, default: "balanced", validation: STRICTNESS.validation }),
+  R({ key: "research.ask_over_fetch", tier: "user", type: "integer", section: "research", position: 20, unit: "pages", validation: { min: 1, max: 200 } }),
   R({ key: "library.how_far_out", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 110, label: "How far out the Library looks", default: 2, unit: "steps", validation: { min: 1, max: 2, options: [1, 2], labels: { "1": "1 step", "2": "2 steps" } } }),
   R({ key: "library.recent_size", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 120, label: "Recently viewed keeps", default: 8, unit: "items", validation: { min: 5, max: 15, options: [5, 8, 10, 15], labels: { "5": "5 items", "8": "8 items", "10": "10 items", "15": "15 items" } } }),
   R({ key: "library.clear_on_signout", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "boolean", section: "ui", position: 130, label: "Clear Recently viewed when I sign out", default: false }),
@@ -39,6 +40,7 @@ REGISTRY.push(
   ...Array.from({ length: 30 }, (_, i) => { const t = Array.from({ length: i === 0 ? 7 : 3 }, (_x, k) => `t${i}x${k}`); return R({ key: `fx.enum_${i}`, tier: "user", type: "enum", section: "refinery", position: 200 + i, label: `Fixture enum ${i}`, default: t[0], validation: { enum: t, labels: Object.fromEntries(t.map((x, k) => [x, `Fixture word ${i} number ${k}`])) } }); }),
   ...Array.from({ length: 30 }, (_, i) => R({ key: `fx.opt_${i}`, tier: "user", type: "integer", section: "refinery", position: 300 + i, label: `Fixture choice ${i}`, default: 20, unit: "pages", validation: { min: 20, max: 80, options: [20, 40, 80], labels: { "20": "20 pages", "40": "40 pages", "80": "80 pages" } } })),
 );
+for (let i = REGISTRY.length - 1; i >= 0; i--) { if (RETIRED.has(REGISTRY[i].key)) REGISTRY.splice(i, 1); else REGISTRY[i] = withSlot811(REGISTRY[i]); } // retired rows (podcast.team, digest.send_time) are not listed; // slot 811: label, help, unit, unit_divisor, labels, options, and the `limits` phrase on every row
 const CEIL = { "research.ask_over_fetch": { ceiling: 80, ceiling_phrase: "the most pages one research run may read, set by an admin" } };
 const GROUPS = [
   { group: "run_size", label: "How big a research run is", help: "Pages read, rounds and time per run.", current: "standard",
@@ -64,7 +66,7 @@ const CAST_WHO = { alice: "alice", bob: "bob", admin: "nobody" };
 {
   const mara = cast.seed.presenter("u-alice", { name: "Mara" }), dev = cast.seed.presenter("u-alice", { name: "Dev" }), quinn = cast.seed.presenter("u-alice", { name: "Quinn" });
   const t1 = cast.seed.team("u-alice", { name: "Workbench team", members: [mara, dev, quinn] }), t2 = cast.seed.team("u-alice", { name: "Duo", members: [mara, dev] });
-  cast.seed.format("u-alice", { name: "Workbench discussion", team_id: t1, kind: "conversation" });
+  cast.seed.format("u-alice", { name: "Workbench discussion", team_id: t1, kind: "conversation", is_default: true });
   cast.seed.format("u-alice", { name: "Daily digest", team_id: t2, kind: "briefing" });
 }
 
@@ -145,12 +147,12 @@ http.createServer((req, res) => {
         if (b.version !== undefined && b.version !== ver(id)) return send({ error: `the setting changed since it was read (version ${ver(id)}, not ${b.version})` }, 409);
         // setting_problem's boolean branch: only true or false is stored (null, the text "false", a number, an object or a list is a 400)
         if (k.type === "boolean" && typeof b.value !== "boolean") return send({ error: `${key}: must be true or false` }, 400);
+        // slot 811's trigger fires BEFORE slot 400's guard and slot 730's ceiling: the limits in words, whoever writes
+        const why = limitsProblem(k, b.value);
+        if (why) return send({ error: `${key}: ${why}` }, 400);
         if (CEIL[key] && b.value > CEIL[key].ceiling) return send({ error: `${key}: must be at most ${CEIL[key].ceiling} (${CEIL[key].ceiling_phrase})` }, 400);
-        if (k.type === "integer" && (!Number.isInteger(b.value) || b.value > Number(k.validation.max ?? 1e9) || b.value < Number(k.validation.min ?? -1e9))) {
-          return send({ error: `${key}: must be at most ${k.validation.max}` }, 400);
-        }
+        if (k.type === "integer" && !Number.isInteger(b.value)) return send({ error: `${key}: must be a whole number` }, 400);
         if (key === "podcast.default_format" && !cast.handle("GET", "/workbench/contract/cast/formats?scope=mine&limit=500", undefined, CAST_WHO[mode]).body.formats.some((f) => f.id === b.value || f.name === b.value)) return send({ error: `${key}: that is not one of your formats` }, 400);
-        if (k.validation.options && !k.validation.options.includes(b.value)) return send({ error: `${key}: must be ${k.validation.options.join(", ")} ${k.unit} (${b.value} is not allowed)` }, 400);
         STORE.set(id, { value: b.value, version: ver(id) + 1 });
         TOMB.delete(id);
         send(out(k, id));

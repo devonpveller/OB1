@@ -117,12 +117,12 @@ beforeEach(() => { cleanup(); clearRequestLog(); resetState(); });
 afterEach(() => { cleanup(); });
 
 describe("every enum row says its words, every number its unit (E-settings-6, E-settings-7)", () => {
-  it("a typical pane: the enum shows Quick / Standard / Deep, never 'quick'; the default is 'Default (Standard)'", async () => {
+  it("a typical pane: the enum shows Quick / Standard / Deep, never 'quick'; the one in force is checked, with no separate Default chip", async () => {
     start(TYPICAL());
     await open();
-    expect(words("research.default_depth")).toEqual(["Default (Standard)", "Quick", "Standard", "Deep"]);
-    expect(words("research.strictness")).toEqual(["Default (Balanced)", "Loose", "Balanced", "Strict"]);
-    expect(checked("research.default_depth")).toEqual(["Default (Standard)"]);
+    expect(words("research.default_depth")).toEqual(["Quick", "Standard", "Deep"]);
+    expect(words("research.strictness")).toEqual(["Loose", "Balanced", "Strict"]);
+    expect(checked("research.default_depth")).toEqual(["Standard"]);
     expect(rowOf("research.default_depth").textContent).not.toMatch(/\bquick\b/); // the token; "Quick" is the word
     expect(rowOf("research.default_depth").textContent).toMatch(/Using the default: Standard/);
     expect(rowOf("research.default_depth").className).toMatch(/\bwide\b/);
@@ -153,7 +153,7 @@ describe("every enum row says its words, every number its unit (E-settings-6, E-
   it("an enum choice writes its token, not its words", async () => {
     start(TYPICAL());
     await open();
-    fireEvent.click(radios("research.default_depth")[3]);
+    fireEvent.click(radios("research.default_depth")[2]);
     await waitFor(() => expect(srv.puts.length).toBe(1));
     expect(srv.puts[0].body).toEqual({ value: "deep", version: 0 });
     await waitFor(() => expect(checked("research.default_depth")).toEqual(["Deep"]));
@@ -254,7 +254,7 @@ describe("a value the labels do not know still shows, and can be changed (E-sett
   it("a registry that ships no labels (an older server) draws the tokens as they were", async () => {
     start([row({ key: "research.default_depth", type: "enum", section: "research", label: "Depth", default: "standard", validation: { enum: ["quick", "standard"] } })]);
     await open();
-    expect(words("research.default_depth")).toEqual(["Default (standard)", "quick", "standard"]);
+    expect(words("research.default_depth")).toEqual(["quick", "standard"]);
   });
 });
 
@@ -269,20 +269,20 @@ describe("fixtures of varying size (acceptance: 0, 1, typical, large)", () => {
   it("1 enum row: words, not the token", async () => {
     start([DEPTH]);
     await open();
-    expect(words("research.default_depth")).toEqual(["Default (Standard)", "Quick", "Standard", "Deep"]);
+    expect(words("research.default_depth")).toEqual(["Quick", "Standard", "Deep"]);
     expect(document.querySelectorAll("[data-testid^=setting-]").length).toBe(1);
   });
 
   it("a long label ('Credible and community sources') is a choice of its own, not cut to its token", async () => {
     start([SOURCES]);
     await open();
-    expect(words("research.sources_default")).toEqual(["Default (Credible sources only)", "Credible sources only", "Credible and community sources"]);
+    expect(words("research.sources_default")).toEqual(["Credible sources only", "Credible and community sources"]);
   });
 
   it.each([2, 5, 7])("an enum of %i options shows %i words and a default choice", async (n) => {
     start([enumRow(0, n)]);
     await open();
-    expect(words("fx.enum_0")).toEqual(["Default (Word 0-0)", ...Array.from({ length: n }, (_, k) => `Word 0-${k}`)]);
+    expect(words("fx.enum_0")).toEqual(Array.from({ length: n }, (_, k) => `Word 0-${k}`));
     expect(screen.getByTestId("setting-fx.enum_0").textContent).not.toMatch(/tok0x/);
   });
 
@@ -308,9 +308,8 @@ describe("fixtures of varying size (acceptance: 0, 1, typical, large)", () => {
     await open();
     for (let i = 0; i < 30; i++) {
       const w = words(`fx.enum_${i}`);
-      expect(w[0]).toBe(`Default (Word ${i}-0)`);
-      expect(w.length).toBe(1 + (i === 0 ? 7 : 3));
-      expect(w.slice(1).every((t) => /^Word \d+-\d+$/.test(t!))).toBe(true);
+      expect(w.length).toBe(i === 0 ? 7 : 3);
+      expect(w.every((t) => /^Word \d+-\d+$/.test(t!))).toBe(true);
       expect(words(`fx.opt_${i}`)).toEqual(["20 pages", "40 pages", "80 pages"]);
     }
     expect(document.querySelectorAll("input[type=number]").length).toBe(0);
@@ -336,8 +335,8 @@ describe("podcast.default_format: a picker of the person's own formats, with the
     const { a, b } = seedFormats();
     await open();
     await screen.findByTestId("format-picker");
-    expect(screen.getByTestId("format-" + a).textContent).toMatch(/Workbench discussion.*Conversation.*Cast: Mara, Dev, Quinn/);
-    expect(screen.getByTestId("format-" + b).textContent).toMatch(/Daily digest.*Briefing.*Cast: Mara, Dev/);
+    expect(screen.getByTestId("format-" + a).textContent).toMatch(/Workbench discussion.*· Mara, Dev, Quinn/);
+    expect(screen.getByTestId("format-" + b).textContent).toMatch(/Daily digest.*· Mara, Dev/);
     expect(document.body.textContent).not.toMatch(/Bobs/);
     expect(srv.castReads.every((u) => /scope=mine/.test(u))).toBe(true);
     expect(rowOf("podcast.default_format").querySelector("select, datalist, input[type=text], input[type=search]")).toBeNull();
@@ -405,7 +404,7 @@ describe("podcast.default_format: a picker of the person's own formats, with the
 
 describe("person guard on every new control kind (mutants: remove the whoami check, or the sameWho check, and these go red)", () => {
   const kinds: { name: string; reg: () => Setting[]; pick: () => Promise<void> | void; key: string; pane?: string; before?: () => void }[] = [
-    { name: "enum word", reg: () => [DEPTH], key: "research.default_depth", pick: () => void fireEvent.click(radios("research.default_depth")[3]) },
+    { name: "enum word", reg: () => [DEPTH], key: "research.default_depth", pick: () => void fireEvent.click(radios("research.default_depth")[2]) },
     { name: "number choice", reg: () => [RECENT], key: "library.recent_size", pane: "user-library", pick: () => void fireEvent.click(radios("library.recent_size")[3]) },
     { name: "Never", reg: () => [REST], key: "refinery.dormancy_days", pick: () => void fireEvent.click(within(screen.getByTestId("specials")).getByRole("radio", { name: "Never" })) },
     { name: "unit field", reg: () => [WALL], key: "research.max_wall_ms", pick: () => { const f = within(rowOf("research.max_wall_ms")).getByTestId("control"); fireEvent.change(f, { target: { value: "12" } }); fireEvent.blur(f); } },

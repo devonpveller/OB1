@@ -125,11 +125,11 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("the sections of your defaults", () => {
-  it("shows Research defaults, My ideas, Library and the podcast section for a person; the Library's keys are their own section", async () => {
+  it("shows Research defaults (the idea keys too), Library and the podcast section for a person; the Library's keys are their own section", async () => {
     await openSettings(false);
     const names = within(screen.getByTestId("snav")).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Start screen", "My ideas", "Research defaults", "Library", "Daily digest and podcast", "Attention"]);
-    await pick("Library");
+    expect(names).toEqual(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention"]);
+    await pick("Library and Recently viewed");
     const keys = [...screen.getByTestId("spanel").querySelectorAll("[data-key]")].map((e) => e.getAttribute("data-key"));
     expect(keys).toEqual(["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.show_suggestions", "library.hidden_suggestions"]);
     expect(screen.queryByText("Recently viewed")).toBeNull(); // the app's own state key is not a form row
@@ -138,7 +138,7 @@ describe("the sections of your defaults", () => {
   it("sectionsOf puts library.* in Library whatever section the registry says, and hides app-state keys except the hidden list", () => {
     const list = USER_KEYS();
     const secs = sectionsOf("user", list);
-    expect(secs.map((s) => s.id)).toEqual(["user-ui", "user-refinery", "user-research", "user-library", "user-digest"]);
+    expect(secs.map((s) => s.id)).toEqual(["user-ui", "user-research", "user-library", "user-digest"]);
     expect(secs.find((s) => s.id === "user-library")!.keys.map((k) => k.key)).toContain("library.hidden_suggestions");
     expect(secs.find((s) => s.id === "user-ui")!.keys.map((k) => k.key)).toEqual(["ui.start_screen"]);
   });
@@ -272,10 +272,10 @@ describe("a key nothing reads yet says so", () => {
   it("every key whose registry row says 'kept now' renders the note, and a key that is applied renders none", async () => {
     await openSettings(false);
     for (const [sec, want] of [["user-library", ["library.how_far_out", "library.recent_size", "library.clear_on_signout", "library.hidden_suggestions"]], ["user-digest", ["podcast.episode_minutes"]]] as const) {
-      await pick(sec === "user-library" ? "Library" : /Daily digest/);
+      await pick(sec === "user-library" ? "Library and Recently viewed" : /Podcasts and voices/);
       for (const k of want) expect(screen.getByTestId("notapplied-" + k).textContent).toMatch(/^Kept now; applied when (the Library|the new-episode form) opens\.$/);
     }
-    await pick("Library");
+    await pick("Library and Recently viewed");
     expect(screen.queryByTestId("notapplied-library.show_suggestions")).toBeNull(); // Insights applies it now (rwr-suggest-key)
     await pick("Research defaults");
     for (const k of ["research.default_depth", "research.ask_over_fetch"]) expect(screen.queryByTestId("notapplied-" + k)).toBeNull();
@@ -288,7 +288,7 @@ describe("hidden suggestions", () => {
   it("shows how many are hidden (the count, never the items) and shows them again with a versioned delete", async () => {
     srv.stored.set("u-alice|library.hidden_suggestions", { value: [{ kind: "topic", id: "SECRET-TOPIC" }, { kind: "gap", id: "g1" }], version: 3 });
     await openSettings(false);
-    await pick("Library");
+    await pick("Library and Recently viewed");
     await waitFor(() => expect(screen.getByTestId("hidden-count").textContent).toBe("2 hidden."));
     expect(screen.getByTestId("spanel").textContent).not.toMatch(/SECRET-TOPIC/);
     fireEvent.click(screen.getByTestId("hidden-show-again"));

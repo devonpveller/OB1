@@ -11,6 +11,7 @@ import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
 import { FormatPicker } from "./FormatPicker";
+import { CastCard } from "./CastCard";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
 import { failureText } from "../../lib/failure-text";
@@ -129,11 +130,11 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
     );
   } else if (row.type === "enum") {
     const tokens = Array.isArray(row.validation?.enum) ? (row.validation.enum as string[]) : [];
-    const chosen = row.is_default ? "" : String(row.value);
+    // the checked word is the one in force (the default when nothing is stored): the artboard draws no separate "Default" chip; "Back to default" and the line under the words say it
+    const chosen = effective === null || effective === undefined ? "" : String(effective);
     notInList = chosen !== "" && !tokens.includes(chosen);
     wide = true;
     control = seg([
-      { v: "", text: `Default (${valueWords(row, row.default)})`, on: chosen === "", pick: reset },
       // a stored value the labels do not know (an old token) still shows, as itself, and is the checked choice until another is picked
       ...(notInList ? [{ v: chosen, text: `${chosen} (not in the list)`, on: true, pick: () => save(chosen), odd: true }] : []),
       ...tokens.map((o) => ({ v: o, text: labels[o] ?? o, on: chosen === o, pick: () => save(o) })),
@@ -556,6 +557,10 @@ export function Settings({ subject = null, whoAnswered = true }: { subject?: str
                   <Notifications rows={current.keys} onRow={onRow} onStale={load} who={who} />
                 ) : (
                   <>
+                    {/* rwr-set-pickers-r2: the artboard's "Your cast" card heads the pane that holds the starting format */}
+                    {current.tier === "user" && current.keys.some((k) => k.key === "podcast.default_format") && (
+                      <CastCard chosen={(() => { const r = current.keys.find((k) => k.key === "podcast.default_format"); return r && !r.is_default && typeof r.value === "string" ? r.value : null; })()} who={who} />
+                    )}
                     {current.tier === "admin" && current.section === "research" && <LimitsPanel key={current.id} epoch={epoch} who={who} onStale={load} />}
                     {/* rwr-research-sources: research.community_allowed is a plain admin switch, shown beside the limits panel */}
                     {current.keys.filter((k) => !(current.tier === "admin" && current.section === "research" && k.key !== "research.community_allowed")).map((k) => (

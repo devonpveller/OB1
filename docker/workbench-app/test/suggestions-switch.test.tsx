@@ -67,7 +67,7 @@ function start() {
 const mkHold = (frag: string, method: string) => { let release = () => {}; const gate = new Promise<void>((r) => { release = r; }); hold = { frag, method, gate, release }; return release; };
 const mountSettings = (p: Person) => render(<Settings subject={SUB(p)} whoAnswered />);
 const mountInsights = (p: Person) => render(<Insights subject={SUB(p)} range={null} />);
-const openLibrary = async () => { fireEvent.click(await screen.findByRole("button", { name: "Library" })); return await screen.findByTestId("setting-" + SUGGEST_KEY); };
+const openLibrary = async () => { fireEvent.click(await screen.findByRole("button", { name: "Library and Recently viewed" })); return await screen.findByTestId("setting-" + SUGGEST_KEY); };
 const box = (row: HTMLElement) => within(row).getByTestId("control") as HTMLInputElement;
 const RAW = /database says|relation|user_settings/i;
 const writes = () => sent.filter((r) => r.url.includes(SUGGEST_KEY));
