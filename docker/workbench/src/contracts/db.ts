@@ -41,10 +41,21 @@ function dropClient(c: PoolClient): void {
     } catch { /* already back in the pool */ }
   };
   const t = setTimeout(give, dropTiming.graceMs);
-  c.end().catch(() => {}).finally(() => {
+  try {
+    c.end().catch(() => {}).finally(() => {
+      clearTimeout(t);
+      give();
+    });
+  } catch { // end() threw before returning a promise: nothing to wait for, the slot goes back now and the caller still gets ABANDONED
     clearTimeout(t);
     give();
-  });
+  }
+}
+// hand a healthy connection back; a release that throws must not replace the caller's result or error (fault matrix, review 7)
+function giveBack(c: PoolClient): void {
+  try {
+    c.release();
+  } catch { /* already back in the pool */ }
 }
 // a Db on one borrowed connection that refuses to send anything once the signal has fired: an abandoned transaction keeps running its
 // callback after its connection was closed and handed back, and a statement on a closed client would reconnect a client the pool may
@@ -90,7 +101,7 @@ async function boundedUse<T>(pool: PoolLike, signal: AbortSignal, use: (c: PoolC
     signal.removeEventListener("abort", onAbort);
     if (client) {
       if (signal.aborted) drop(client);
-      else client.release();
+      else giveBack(client);
     }
   }
 }

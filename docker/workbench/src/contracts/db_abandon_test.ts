@@ -443,3 +443,149 @@ for (const row of CONTRACT) {
     assertEquals([r.released, r.ended], [1, 0], "released once, never closed");
   });
 }
+
+// ---------- DRIVER FAULT MATRIX (review 7, probes L/M, T-1): every driver operation can resolve, reject or hang ----------
+// Operations: pool.connect, client.queryObject, client.end, client.release (release can also throw). Run through the abandon path and the
+// normal path (query, tx, nested tx). Per cell: the caller's outcome (the same error, or ABANDONED), release exactly once, no statement after
+// the abandon, and NO unhandled rejection (a missing .catch fails the test).
+type Mode = "ok" | "reject" | "hang" | "throw";
+const E_DRV = new Error("driver fault");
+const E_REL = new Error("release failed"); // distinct, so a masked caller error is visible
+function faultPool(f: { connect?: Mode; query?: Mode; end?: Mode; release?: Mode }) {
+  const log = { sqls: [] as string[], ended: 0, released: 0, connects: 0 };
+  const client = {
+    connected: true,
+    queryObject: (sql: string) => {
+      log.sqls.push(sql);
+      if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return Promise.resolve({ rows: [] });
+      if (f.query === "hang") return new Promise(() => {});
+      if (f.query === "reject") return Promise.reject(E_DRV);
+      return Promise.resolve({ rows: [{ ok: sql }] });
+    },
+    end: () => {
+      log.ended++;
+      if (f.end === "throw") throw E_DRV;
+      if (f.end === "reject") return Promise.reject(E_DRV);
+      if (f.end === "hang") return new Promise<void>(() => {});
+      client.connected = false;
+      return Promise.resolve();
+    },
+    release: () => {
+      log.released++;
+      if (f.release === "throw") throw E_REL;
+    },
+  };
+  const pool = {
+    connect: () => {
+      log.connects++;
+      if (f.connect === "reject") return Promise.reject(E_DRV);
+      if (f.connect === "hang") return new Promise<never>(() => {});
+      return Promise.resolve(client as never);
+    },
+  };
+  return { pool, log };
+}
+async function withUnhandledWatch<T>(run: () => Promise<T>): Promise<{ out: T; unhandled: string[] }> {
+  const unhandled: string[] = [];
+  const h = (e: PromiseRejectionEvent) => { unhandled.push(String((e.reason as Error)?.message ?? e.reason)); e.preventDefault(); };
+  globalThis.addEventListener("unhandledrejection", h as EventListener);
+  try {
+    const out = await run();
+    await new Promise((r) => setTimeout(r, 40)); // let any stray rejection surface
+    return { out, unhandled };
+  } finally {
+    globalThis.removeEventListener("unhandledrejection", h as EventListener);
+  }
+}
+const settle = async (p: Promise<unknown>) => { try { return { ok: await p } as { ok?: unknown; err?: unknown }; } catch (err) { return { err } as { ok?: unknown; err?: unknown }; } };
+
+// abandon path: the connection is in hand, a statement hangs, the abandon fires; end() and release() each misbehave
+for (const end of ["ok", "reject", "throw", "hang"] as Mode[]) {
+  for (const release of ["ok", "throw"] as Mode[]) {
+    for (const via of ["query", "tx"] as const) {
+      Deno.test(`driver fault matrix, abandon path: ${via}, end ${end}, release ${release} -> ABANDONED, end once, release once, no unhandled rejection`, async () => {
+        const saved = dropTiming.graceMs;
+        dropTiming.graceMs = 30;
+        try {
+          const { pool, log } = faultPool({ query: "hang", end, release });
+          const ac = new AbortController();
+          const db = poolDb(pool as never, ac.signal);
+          const { out, unhandled } = await withUnhandledWatch(async () => {
+            const p = settle(via === "query" ? db.query("Q") : db.tx((t) => t.query("Q")));
+            await new Promise((r) => setTimeout(r, 10));
+            ac.abort();
+            const r = await p;
+            await new Promise((r2) => setTimeout(r2, 120)); // past the grace
+            return r;
+          });
+          assertEquals((out.err as Error)?.message, ABANDONED, "the caller did not get ABANDONED");
+          assertEquals([log.ended, log.released], [1, 1], "end once, release once");
+          assertEquals(log.sqls.filter((s) => s === "COMMIT" || s === "ROLLBACK"), [], "a statement was sent after the abandon");
+          assertEquals(unhandled, [], "an unhandled rejection");
+        } finally {
+          dropTiming.graceMs = saved;
+        }
+      });
+    }
+  }
+}
+// abandon path, connect faults: a connect that rejects keeps its own error; a connect that never answers keeps the call pending (no release, no end)
+Deno.test("driver fault matrix, abandon path: connect rejects -> the caller gets that error, nothing released or ended, no unhandled rejection", async () => {
+  const { pool, log } = faultPool({ connect: "reject" });
+  const ac = new AbortController();
+  const { out, unhandled } = await withUnhandledWatch(() => settle(poolDb(pool as never, ac.signal).query("Q")));
+  assert(out.err === E_DRV);
+  assertEquals([log.ended, log.released, log.sqls], [0, 0, []]);
+  assertEquals(unhandled, []);
+});
+Deno.test("driver fault matrix, abandon path: connect hangs, then the abandon -> the call stays pending, nothing sent, released nothing", async () => {
+  const { pool, log } = faultPool({ connect: "hang" });
+  const ac = new AbortController();
+  const { out, unhandled } = await withUnhandledWatch(async () => {
+    let done = false;
+    const p = settle(poolDb(pool as never, ac.signal).query("Q")).then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 10));
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 30));
+    return { done, p };
+  });
+  assertEquals(out.done, false, "the call must stay pending while the connect has not answered");
+  assertEquals([log.ended, log.released, log.sqls, log.connects], [0, 0, [], 1]);
+  assertEquals(unhandled, []);
+});
+// normal path: connect / statement faults, release ok or throwing, for query, tx and nested tx
+for (const connect of ["ok", "reject"] as Mode[]) {
+  for (const query of ["ok", "reject"] as Mode[]) {
+    for (const release of ["ok", "throw"] as Mode[]) {
+      for (const via of ["query", "tx", "nested tx"] as const) {
+        const outcome = connect === "reject" ? "the connect error" : query === "reject" ? "the statement error" : "the rows";
+        Deno.test(`driver fault matrix, normal path: ${via}, connect ${connect}, statement ${query}, release ${release} -> ${outcome}, release ${connect === "reject" ? 0 : 1}x, no unhandled rejection`, async () => {
+          const { pool, log } = faultPool({ connect, query, release });
+          const ac = new AbortController();
+          const db = poolDb(pool as never, ac.signal);
+          const { out, unhandled } = await withUnhandledWatch(() => settle(
+            via === "query" ? db.query("Q") : via === "tx" ? db.tx((t) => t.query("Q")) : db.tx((t) => t.tx((u) => u.query("Q"))),
+          ));
+          if (connect === "reject") {
+            assert(out.err === E_DRV, "the connect error must reach the caller");
+            assertEquals(log.released, 0);
+          } else if (query === "reject") {
+            assert(out.err === E_DRV, "the statement error must reach the caller");
+            assertEquals(log.released, 1);
+          } else {
+            assertEquals(out.err, undefined, `rejected: ${(out.err as Error)?.message}`);
+            assertEquals(out.ok, [{ ok: "Q" }]);
+            assertEquals(log.released, 1);
+          }
+          assertEquals(log.ended, 0, "a healthy connection is never closed");
+          if (via !== "query" && connect === "ok") {
+            const tail = log.sqls[log.sqls.length - 1];
+            assertEquals(tail, query === "reject" ? "ROLLBACK" : "COMMIT");
+            assertEquals(log.sqls.filter((s) => s === "BEGIN").length, 1);
+          }
+          assertEquals(unhandled, []);
+        });
+      }
+    }
+  }
+}

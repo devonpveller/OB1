@@ -794,7 +794,7 @@
     "edits": [
       {
         "file": "contracts/db.ts",
-        "find": "else client.release();",
+        "find": "else giveBack(client);",
         "replace": "else { /* no release */ }"
       }
     ]
@@ -804,7 +804,7 @@
     "edits": [
       {
         "file": "contracts/db.ts",
-        "find": "else client.release();",
+        "find": "else giveBack(client);",
         "replace": "else { client.release(); client.release(); }"
       }
     ]
@@ -836,6 +836,46 @@
         "file": "contracts/db.ts",
         "find": "boundedUse(pool, signal, async (c) => (await c.queryObject<T>(sql, args)).rows),",
         "replace": "boundedUse(pool, signal, async (c) => { try { return (await c.queryObject<T>(sql, args)).rows; } catch { return [] as T[]; } }),"
+      }
+    ]
+  },
+  {
+    "name": "T-1 (review 7) a failing end() is not caught (unhandled rejection)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "c.end().catch(() => {}).finally(() => {",
+        "replace": "c.end().finally(() => {"
+      }
+    ]
+  },
+  {
+    "name": "T-4 (review 7) an end() that throws synchronously reaches the caller",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "  } catch { // end() threw before returning a promise: nothing to wait for, the slot goes back now and the caller still gets ABANDONED\n    clearTimeout(t);\n    give();\n  }",
+        "replace": "  } catch (e) { throw e; }"
+      }
+    ]
+  },
+  {
+    "name": "T-5 (review 7) a release() that throws replaces the caller's result or error (healthy path)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "function giveBack(c: PoolClient): void {\n  try {\n    c.release();\n  } catch { /* already back in the pool */ }",
+        "replace": "function giveBack(c: PoolClient): void {\n  c.release();"
+      }
+    ]
+  },
+  {
+    "name": "T-6 (review 7) a release() that throws escapes the drop path",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "    try {\n      c.release();\n    } catch { /* already back in the pool */ }\n  };",
+        "replace": "    c.release();\n  };"
       }
     ]
   }
