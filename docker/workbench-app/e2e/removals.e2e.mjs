@@ -112,13 +112,14 @@ for (const n of [0, 1, 12, 300]) {
   for (const w of [1440, 400]) {
     await size(w, w === 400 ? 800 : 1000); await go(); await click(T("scope-all")); await sleep(250);
     const needs = await laneN("needs"), under = await laneN("under"), settled = await laneN("settled");
-    const want = { needs: Math.ceil(n / 3), under: n - Math.ceil(n / 3) + Math.floor(n / 6) + Math.floor(n / 10), settled: 0 };
-    ok(needs === want.needs && under === want.under && settled === 0, `${n} sources at ${w}px: lanes ${needs}/${under}/${settled} equal the data ${want.needs}/${want.under}/0`);
+    const want = { needs: Math.ceil(n / 3), under: n - Math.ceil(n / 3) + Math.floor(n / 6) + Math.floor(n / 10), settled: Math.ceil(n / 12) };
+    ok(needs === want.needs && under === want.under && settled === want.settled, `${n} sources at ${w}px: lanes ${needs}/${under}/${settled} equal the data ${want.needs}/${want.under}/${want.settled}`);
     const shown = await ev(`${T("shown")}.textContent`);
     const cards = await ev(`document.querySelectorAll('[data-testid=list] [data-cid]').length`);
     ok(new RegExp(`^${needs} shown`).test(shown) && cards === needs, `${n} at ${w}px: 'N shown' (${shown}) and the cards (${cards}) equal the Needs you count`);
     r = await rects();
-    ok(r.mainSw <= r.mainCw && r.bodySw <= w, `${n} at ${w}px: nothing in main overflows (${r.mainSw}/${r.mainCw}, page ${r.bodySw})`);
+    const wide = r.mainSw > r.mainCw ? await ev(`(()=>{const m=document.querySelector('main').getBoundingClientRect();return JSON.stringify([...document.querySelectorAll('main *')].filter(e=>e.getBoundingClientRect().right>m.right+1).slice(0,6).map(e=>e.tagName+'.'+(e.className&&e.className.baseVal===undefined?e.className:'')+'['+(e.dataset.testid||'')+'] right '+Math.round(e.getBoundingClientRect().right)))})()`) : "";
+    ok(r.mainSw <= r.mainCw && r.bodySw <= w, `${n} at ${w}px: nothing in main overflows (${r.mainSw}/${r.mainCw}, page ${r.bodySw}) ${wide}`);
     if (w === 1440 && n > 0) ok(r.pane.x >= r.list.x + r.list.w - 2, `${n} at 1440px: the pane is beside the list`);
     if (w === 400 && n > 0) ok(r.pane.y >= r.lanes - 2 && (r.firstCard === null || r.pane.b <= r.firstCard + 2), `${n} at 400px: the pane drops under the lane radios and above the first card (pane y ${Math.round(r.pane.y)}-${Math.round(r.pane.b)}, lanes end ${Math.round(r.lanes)}, first card ${Math.round(r.firstCard)})`);
     await shot(`shift-${w}-${n}`);

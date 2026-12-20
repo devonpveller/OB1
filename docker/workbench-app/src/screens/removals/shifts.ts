@@ -92,7 +92,7 @@ export function buildShifts(inp: ShiftInputs): Shift[] {
     else touches.push(`Depended on it: ${dep.shared.join(", ")}${dep.shared.length > 0 && dep.private ? "; " : ""}${dep.private ? "something in private work still holds it" : ""}.`);
     out.push({
       id: "src:" + s.id, kind: "source", lane: s.eraseAllowed ? "needs" : "under", status: s.stage === "hidden" ? "hidden" : "cut", stage: s.stage === "hidden" ? 0 : 1,
-      title, say: s.stage === "hidden" ? "is hidden: out of search and suggestions, still readable where it is cited" : "is cut loose: no longer linked to its topics and claims",
+      title, say: s.stage === "hidden" ? "out of search and suggestions, still readable where it is cited" : "no longer linked to its topics and claims",
       touches, why: s.reason || "No reason recorded", at: s.at, who, mine: who === "you", sourceId: s.id, tombstoneId: null, path: null, ideaId: null, src: s,
     });
   }
@@ -104,7 +104,7 @@ export function buildShifts(inp: ShiftInputs): Shift[] {
     const who = !f || f === "failed" ? "unknown" : f.byYou ? "you" : "other";
     const title = String(e.context.title ?? "") || "(untitled source)";
     out.push({
-      id: "tomb:" + e.tombstoneId, kind: "erased", lane: "settled", status: "erased", stage: 3, title, say: "was erased: the text is gone for good and a marker stays in the log",
+      id: "tomb:" + e.tombstoneId, kind: "erased", lane: "settled", status: "erased", stage: 3, title, say: "the text is gone for good and a marker stays in the log",
       touches: ["The text is gone. Lifting the marker only lets the address be added again."], why: e.reason || "No reason recorded", at: e.at, who, mine: who === "you",
       sourceId: e.sourceId, tombstoneId: e.tombstoneId, path: null, ideaId: null, erased: { title, url: String(e.context.url ?? ""), reason: e.reason },
     });
@@ -122,7 +122,7 @@ export function buildShifts(inp: ShiftInputs): Shift[] {
     const title = titles.get(c.sourceId) ?? "a source";
     out.push({
       id: "cut:" + c.key, kind: "cut", lane: "settled", status: "connection", stage: null, title: `${c.n > 1 ? `${c.n} connections` : "1 connection"} (${kindLabel(c.kind)}) cut from ${title}`,
-      say: "was cut and stays cut", touches: ["Showing the source again does not rebuild its links."], why: "No reason recorded", at: c.at, who: whoOf(c.mine), mine: c.mine === true,
+      say: "a link between the source and its claims or pages was cut, and it stays cut", touches: ["Showing the source again does not rebuild its links."], why: "No reason recorded", at: c.at, who: whoOf(c.mine), mine: c.mine === true,
       sourceId: c.sourceId, tombstoneId: null, path: null, ideaId: null, cut: { n: c.n, kind: c.kind },
     });
   }
@@ -132,14 +132,14 @@ export function buildShifts(inp: ShiftInputs): Shift[] {
     const trashed = d.where === "trashed";
     out.push({
       id: "doc:" + d.path, kind: trashed ? "trashed" : "archived", lane: "under", status: trashed ? "trashed" : "archived", stage: null, title: d.title || "(untitled document)",
-      say: trashed ? "is in your trash and goes for good after 30 days" : "is archived", touches: [`Last changed ${stamp(d.updated)}.`], why: trashed ? "You moved it to the trash" : "You archived it",
+      say: trashed ? "in your trash; it goes for good after 30 days unless you show it again" : "put away; showing it again returns it", touches: [`Last changed ${stamp(d.updated)}.`], why: trashed ? "You moved it to the trash" : "You archived it",
       at: d.updated, who: "you", mine: true, sourceId: null, tombstoneId: null, path: d.path, ideaId: null,
     });
   }
   for (const i of inp.ideas) {
     if (i.status !== "archived") continue;
     out.push({
-      id: "idea:" + i.id, kind: "idea", lane: "under", status: "archived", stage: null, title: i.title || "(untitled idea)", say: "is archived", touches: [`Last changed ${stamp(i.updated)}.`],
+      id: "idea:" + i.id, kind: "idea", lane: "under", status: "archived", stage: null, title: i.title || "(untitled idea)", say: "put away; showing it again returns it", touches: [`Last changed ${stamp(i.updated)}.`],
       why: "You archived it", at: i.updated, who: "you", mine: true, sourceId: null, tombstoneId: null, path: null, ideaId: i.id,
     });
   }

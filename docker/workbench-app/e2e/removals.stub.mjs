@@ -64,6 +64,7 @@ function size(n) {
     if (i % 4 === 0) W.acts.alice.push({ id: "a1000000-0000-4000-8000-" + String(1000 + i).padStart(12, "0"), kind: "suppress", source_id: "g" + i, tombstone_id: null, created_at: at });
     W.trail.push(ev("suppressed", "g" + i, { reason: "reason " + i, context: { title: "Generated source " + i, suppressed_by: "cleanup-action:" + (i % 4 === 0 ? W.acts.alice[W.acts.alice.length - 1].id : BID(1)) }, at }));
   }
+  for (let i = 0; i < n; i += 12) W.trail.push(ev("severed", "g" + i, { context: { title: "Generated source " + i, kind: "chunk", ref: "0" }, at: ago((10 + i) * 24 * H) })); // one Settled card per 12 sources
   if (n > 0) for (let i = 0; i < 200; i++) W.trail.push(ev("restored", "old" + i, { context: { from: "suppressed" }, lifecycle: "active", at: ago((i + 1) * H) }));
   for (let i = 0; i < Math.floor(n / 6); i++) W.docs.alice.push({ title: "Generated document " + i, path: `documents/k-a/${i % 2 ? ".archive" : ".trash"}/d${i}.md`, updated: ago((i + 1) * H), outbound_links: [] });
   for (let i = 0; i < Math.floor(n / 10); i++) W.ideas.alice.push({ id: "i" + i, title: "Generated idea " + i, status: "archived", updated_at: ago((i + 1) * H), document_path: null });

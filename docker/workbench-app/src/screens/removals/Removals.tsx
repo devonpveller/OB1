@@ -53,8 +53,8 @@ function Choice({ legend, name, value, options, onChange, testid }: {
 }
 
 // a segmented radio group of chips, as the artboard draws "Which changes", "Group the list", "Which stage" and "Pinned / Follow scroll"
-function Chips({ label, value, options, onPick, testid, counts }: {
-  label: string; value: string; options: [string, string][]; onPick: (v: string) => void; testid: string; counts?: Record<string, number>;
+function Chips({ label, value, options, onPick, testid, counts, big }: {
+  big?: boolean; label: string; value: string; options: [string, string][]; onPick: (v: string) => void; testid: string; counts?: Record<string, number>;
 }) {
   const move = (e: React.KeyboardEvent, i: number) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -64,7 +64,7 @@ function Chips({ label, value, options, onPick, testid, counts }: {
     (e.currentTarget.parentElement?.children[n] as HTMLElement | undefined)?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={label} className="sh-chips" data-testid={testid}>
+    <div role="radiogroup" aria-label={label} className={"sh-chips sh-seg" + (big ? " sh-big" : "")} data-testid={testid}>
       {options.map(([v, l], i) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={value === v ? 0 : -1} className={"chip" + (value === v ? " chipon" : "")}
           data-testid={testid + "-" + v} onClick={() => onPick(v)} onKeyDown={(e) => move(e, i)}>
@@ -78,8 +78,8 @@ function Chips({ label, value, options, onPick, testid, counts }: {
 function LostStaysBox({ ls }: { ls: LostStays }) {
   return (
     <div className="lost-stays" data-testid="lost-stays">
-      <div><h3>What is lost</h3><ul>{ls.lost.map((t) => <li key={t}>{t}</li>)}</ul></div>
-      <div><h3>What stays</h3><ul>{ls.stays.map((t) => <li key={t}>{t}</li>)}</ul></div>
+      <div><strong className="lost-h">What is lost</strong><ul>{ls.lost.map((t) => <li key={t}>{t}</li>)}</ul></div>
+      <div><strong className="lost-h">What stays</strong><ul>{ls.stays.map((t) => <li key={t}>{t}</li>)}</ul></div>
     </div>
   );
 }
@@ -201,9 +201,9 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
   const mayLift = facts !== undefined && facts !== "failed" && facts.mayLift;
   const keyed = s.id;
   return (
-    <section className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id}>
+    <section className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id} data-status={s.status}>
       <div className="sh-pane-head">
-        <span className="sh-glyph" aria-hidden="true">{st.glyph}</span>
+        <span className="sh-glyph sh-solid" aria-hidden="true">{st.glyph}</span>
         <span><b data-testid="pane-state">{st.name}</b> <span className="meta">{"·"} the card in focus</span></span>
         <Chips label="Pinned or follow scroll" value={pin ? "pin" : "follow"} options={[["pin", "Pinned"], ["follow", "Follow scroll"]]} onPick={(v) => setPin(v === "pin")} testid="pin" />
       </div>
@@ -214,7 +214,7 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
       <div role="region" aria-label="About this card" className="sh-about" data-testid="about">
         <span className="sh-lab">About this card</span>
         <b>{s.title}</b>
-        <span>{s.title} {s.say}.</span>
+        <span>{s.title}: {s.say}.</span>
         <dl className="rm-facts">
           <dt>By</dt><dd data-testid="by">{WHO_NAME[s.who]}</dd>
           <dt>Why</dt><dd data-testid="why">{s.why}</dd>
@@ -305,7 +305,7 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
 
 // ---- the two dialogs
 function Drawer({ label, onClose, children, returnTo, testid }: { label: string; onClose: () => void; children: React.ReactNode; returnTo: React.RefObject<HTMLElement | null>; testid: string }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const back = returnTo.current;
     ref.current?.focus();
@@ -313,10 +313,10 @@ function Drawer({ label, onClose, children, returnTo, testid }: { label: string;
   }, [returnTo]);
   return (
     <div className="sh-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <aside role="dialog" aria-label={label} aria-modal="true" tabIndex={-1} ref={ref} className="sh-drawer" data-testid={testid}
+      <div role="dialog" aria-label={label} aria-modal="true" tabIndex={-1} ref={ref} className="sh-drawer" data-testid={testid}
         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
         {children}
-      </aside>
+      </div>
     </div>
   );
 }
@@ -379,7 +379,7 @@ function FiltersDrawer({ all, view, draft, setDraft, onApply, onClose, returnTo 
         <Sec name="Status" f="status" opts={STATUS.map((s) => ({ key: s.key, name: s.name, why: s.why, n: base.filter((x) => x.status === s.key).length }))} />
         <span className="sh-lab">What each state means (they do not overlap)</span>
         <div className="sh-legend" data-testid="legend">
-          {STATUS.map((s) => <div key={s.key}><span className="sh-glyph" aria-hidden="true">{s.glyph}</span><span><b>{s.name}</b> <span className="meta">{s.why}</span></span></div>)}
+          {STATUS.map((s) => <div key={s.key} data-status={s.key}><span className="sh-glyph" aria-hidden="true">{s.glyph}</span><span><b>{s.name}</b> <span className="meta">{s.why}</span></span></div>)}
         </div>
       </div>
       <div className="sh-dfoot">
@@ -503,10 +503,8 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   return (
     <section className="screen removals" data-testid="removals">
       <div className="sh-head">
-        <div>
-          <h1>What's shifting</h1>
-          <span className="meta" data-testid="lead">Sources and claims change underneath your work. Here's what moved, why, what it touches, and what you can do. The scan only proposes; people decide.</span>
-        </div>
+        <h1>What's shifting</h1>
+        <span className="meta" data-testid="lead">Sources and claims change underneath your work. Here's what moved, why, what it touches, and what you can do. The scan only proposes; people decide.</span>
         <button ref={logBtn} type="button" className="btn sm" data-testid="open-log" onClick={() => setLogOpen(true)}>Full log</button>
       </div>
 
@@ -516,10 +514,10 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
         <div className="sh-fbar">
           <Chips label="Which changes" value={scope} options={[["mine", "My work"], ["all", "Whole library"]]} onPick={(v) => setScope(v as Scope)} testid="scope"
             counts={{ mine: nMine, all: all.length }} />
-          <button ref={filtBtn} type="button" className="chip" aria-haspopup="dialog" data-testid="open-filters" onClick={() => { setDraft(filters); setFiltOpen(true); }}>Filters<span className="count" data-testid="filter-n">{filterCount(filters)}</span></button>
+          <button ref={filtBtn} type="button" className="chip sh-filt" aria-haspopup="dialog" data-testid="open-filters" onClick={() => { setDraft(filters); setFiltOpen(true); }}>Filters<span className="count" data-testid="filter-n">{filterCount(filters)}</span></button>
           <span className="meta">Group by</span>
           <Chips label="Group the list" value={group} options={[["state", "State"], ["flat", "Newest first"]]} onPick={(v) => setGroup(v as Group)} testid="group" />
-          <span className="meta" data-testid="shown">{laneCards.length} shown{group === "state" ? ", grouped by state" : ", newest first"}</span>
+          <span className="meta sh-shown" data-testid="shown">{laneCards.length} shown{group === "state" ? ", sorted by state, then newest first" : ", newest first"}</span>
         </div>
         {chips.length > 0 && (
           <div className="sh-active" data-testid="active-filters">
@@ -529,7 +527,7 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
           </div>
         )}
         {!loading && (
-          <TimeStrip meaning="When it shifted" verb="Shifted" feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime} />
+          <TimeStrip pills meaning="When it shifted" verb="Shifted" feed={feed} store={spanStore} range={range} onRange={setRange} hiddenCount={hiddenByTime} />
         )}
         {caption && (
           <div className="note sh-caption" data-testid="scope-caption">
@@ -542,12 +540,12 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
       <div className="sh-body" data-testid="body">
         <div className="sh-list" ref={listRef} onScroll={onScroll} data-testid="list">
           <div className="sh-lanes" data-sticky="1">
-            <Chips label="Which stage" value={lane} options={LANES} onPick={(v) => pickLane(v as Lane)} testid="lane" counts={counts} />
+            <Chips big label="Which stage" value={lane} options={LANES} onPick={(v) => pickLane(v as Lane)} testid="lane" counts={counts} />
             <span className="meta" data-testid="lane-help">{LANE_HELP[lane]}</span>
           </div>
           {loading && <p className="meta" role="status" data-testid="loading">Loading...</p>}
           {!loading && rows.map((r) => r.head ? (
-            <div key={"h" + r.key} className="sh-grouphead" data-testid="group-head"><span className="sh-glyph" aria-hidden="true">{r.glyph}</span><b>{r.name}</b><span className="meta">{r.n}</span><span className="meta">{r.why}</span></div>
+            <div key={"h" + r.key} className="sh-grouphead" data-testid="group-head" data-status={r.key}><span className="sh-glyph sh-solid" aria-hidden="true">{r.glyph}</span><b>{r.name}</b><span className="meta">{r.n}</span><span className="meta">{r.why}</span></div>
           ) : (
             <Card key={r.card.id} s={r.card} selected={focusId === r.card.id} onPick={() => pick(r.card.id)} act={act} ask={ask}
               canLift={r.card.tombstoneId ? (() => { const f = facts.get(r.card.tombstoneId!); return f === undefined || f === "failed" ? undefined : f.mayLift; })() : undefined} />

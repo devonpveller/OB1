@@ -6,6 +6,8 @@ import { App } from "../src/App";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 
+// a failed assertion must not print 300 cards of DOM (the worker ran out of memory): keep the dump short
+process.env.DEBUG_PRINT_LIMIT = "300";
 const H = 3600 * 1000;
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
@@ -16,7 +18,8 @@ let calls: { method: string; url: string; body: any }[];
 let whoamiSub = "u-alice";
 let settingsPuts: any[];
 
-// n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines
+// n sources: every 3rd may be erased (needs you), every 4th is alice's own action; n/6 documents; n/10 ideas; extra restored lines;
+// every 12th source has a run of cut connections (one Settled card each: ceil(n/12))
 function build(n: number, extraTrail = 0) {
   SRC = []; TRAIL = []; ACTS = []; DOCS = []; IDEAS = []; DTRAIL = []; calls = []; settingsPuts = []; whoamiSub = "u-alice";
   for (let i = 0; i < n; i++) {
@@ -27,11 +30,13 @@ function build(n: number, extraTrail = 0) {
     if (mine) ACTS.push({ id: AID(i), kind: "suppress", source_id: "g" + i, tombstone_id: null, created_at: at });
     TRAIL.push({ kind: "suppressed", source_id: "g" + i, tombstone_id: null, state: "current", reason: "r" + i, context: { title: "Gen source " + i, suppressed_by: "cleanup-action:" + (mine ? AID(i) : AID(900000 + i)) }, at, lifecycle: "suppressed", counts_as_evidence: false });
   }
+  for (let i = 0; i < n; i += 12) TRAIL.push({ kind: "severed", source_id: "g" + i, tombstone_id: null, state: "current", reason: null, context: { title: "Gen source " + i, kind: "chunk", ref: "0" }, at: iso((10 + i) * 24 * H), lifecycle: "suppressed", counts_as_evidence: false });
   for (let i = 0; i < extraTrail; i++) TRAIL.push({ kind: "restored", source_id: "old" + i, tombstone_id: null, state: "current", reason: null, context: { from: "suppressed" }, at: iso((i + 1) * H), lifecycle: "active", counts_as_evidence: false });
   const nd = Math.floor(n / 6), ni = Math.floor(n / 10);
   for (let i = 0; i < nd; i++) DOCS.push({ title: "Doc " + i, path: `documents/k-a/${i % 2 ? ".archive" : ".trash"}/d${i}.md`, updated: iso((i + 1) * H), outbound_links: [] });
+  for (let i = 0; i < Math.ceil(n / 6); i++) DOCS.push({ title: "Live doc " + i, path: `documents/k-a/live${i}.md`, updated: iso((i + 1) * H), outbound_links: [] }); // never a card
   for (let i = 0; i < ni; i++) IDEAS.push({ id: "i" + i, title: "Idea " + i, status: "archived", updated_at: iso((i + 1) * H), document_path: null });
-  return { needs: SRC.filter((s) => s.erase_allowed).length, under: SRC.filter((s) => !s.erase_allowed).length + nd + ni, mine: SRC.filter((_, i) => i % 4 === 0).length + nd + ni, total: n + nd + ni };
+  return { needs: SRC.filter((s) => s.erase_allowed).length, under: SRC.filter((s) => !s.erase_allowed).length + nd + ni, settled: Math.ceil(n / 12), mine: SRC.filter((_, i) => i % 4 === 0).length + nd + ni, total: n + nd + ni + Math.ceil(n / 12) };
 }
 
 function stub() {
@@ -79,12 +84,12 @@ describe("the lane counts, the 'N shown' line and the number of cards equal the 
     it(`${n} sources and ${extra} extra trail lines`, async () => {
       const want = build(n, extra); stub();
       await open();
-      expect([laneN("needs"), laneN("under"), laneN("settled")]).toEqual([want.needs, want.under, 0]);
+      expect([laneN("needs"), laneN("under"), laneN("settled")]).toEqual([want.needs, want.under, want.settled]);
       expect(Number(screen.getByTestId("scope-all-n").textContent)).toBe(want.total);
       expect(Number(screen.getByTestId("scope-mine-n").textContent)).toBe(want.mine);
-      for (const [l, k] of [["needs", want.needs], ["under", want.under], ["settled", 0]] as const) {
+      for (const [l, k] of [["needs", want.needs], ["under", want.under], ["settled", want.settled]] as const) {
         goLane(l);
-        expect(cards()).toHaveLength(k);
+        expect(cards().length).toBe(k);
         expect(screen.getByTestId("shown").textContent).toMatch(new RegExp(`^${k} shown`));
         if (k === 0) expect(screen.getByTestId("no-cards")).toBeTruthy();
       }
