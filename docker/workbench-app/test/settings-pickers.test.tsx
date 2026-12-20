@@ -402,6 +402,42 @@ describe("podcast.default_format: a picker of the person's own formats, with the
   });
 });
 
+describe("the artboard's \"Your cast\" card heads the pane that holds the starting format", () => {
+  const seedCast = (isDefault: boolean) => {
+    const f = srv.fake;
+    const vo = f.seed.voice("u-alice", { voice: "bm_george" });
+    const mara = f.seed.presenter("u-alice", { name: "Mara", role: "Host", focus: "Keeps it moving", voice_id: vo }), dev = f.seed.presenter("u-alice", { name: "Dev", role: "Engineer", focus: "How it is built", voice_id: vo });
+    const team = f.seed.team("u-alice", { name: "Workbench discussion", members: [mara, dev] });
+    const other = f.seed.team("u-alice", { name: "Solo", members: [mara] });
+    return { a: f.seed.format("u-alice", { name: "Main format", team_id: team, is_default: isDefault }), b: f.seed.format("u-alice", { name: "Solo format", team_id: other }) };
+  };
+  it("shows the team of the default format with each presenter's role, focus and voice, and a link to Cast and voices", async () => {
+    start([FORMAT]);
+    seedCast(true);
+    await open();
+    const card = await screen.findByTestId("cast-card");
+    expect(card.textContent).toMatch(/Your cast.*Workbench discussion.*used by your default format/);
+    const cells = within(card).getAllByTestId("cast-member").map((c) => c.textContent);
+    expect(cells).toHaveLength(2);
+    expect(cells[0]).toMatch(/Mara.*Host.*Keeps it moving.*Voice: bm_george/);
+    expect(within(card).getByRole("link", { name: "Edit cast and voices" }).getAttribute("href")).toBe("/cast");
+  });
+  it("follows the format the person chose; no default and nothing chosen: no card", async () => {
+    start([FORMAT]);
+    const { b } = seedCast(true);
+    srv.stored.set("u-alice|podcast.default_format", { value: b, version: 1 });
+    await open();
+    expect((await screen.findByTestId("cast-card")).textContent).toMatch(/Solo.*used by your chosen format/);
+    expect(within(screen.getByTestId("cast-card")).getAllByTestId("cast-member")).toHaveLength(1);
+    cleanup();
+    start([FORMAT]);
+    seedCast(false);
+    await open();
+    await screen.findByTestId("format-picker");
+    expect(screen.queryByTestId("cast-card")).toBeNull();
+  });
+});
+
 describe("person guard on every new control kind (mutants: remove the whoami check, or the sameWho check, and these go red)", () => {
   const kinds: { name: string; reg: () => Setting[]; pick: () => Promise<void> | void; key: string; pane?: string; before?: () => void }[] = [
     { name: "enum word", reg: () => [DEPTH], key: "research.default_depth", pick: () => void fireEvent.click(radios("research.default_depth")[2]) },

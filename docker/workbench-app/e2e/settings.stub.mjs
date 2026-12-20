@@ -64,7 +64,8 @@ const cast = createFake();
 const CAST_WHO = { alice: "alice", bob: "bob", admin: "nobody" };
 // the person's own presenters, teams and formats (seeded for alice and bob)
 {
-  const mara = cast.seed.presenter("u-alice", { name: "Mara" }), dev = cast.seed.presenter("u-alice", { name: "Dev" }), quinn = cast.seed.presenter("u-alice", { name: "Quinn" });
+  const vo = cast.seed.voice("u-alice", { voice: "bm_george" });
+  const mara = cast.seed.presenter("u-alice", { name: "Mara", role: "Host", focus: "Keeps the discussion moving", voice_id: vo }), dev = cast.seed.presenter("u-alice", { name: "Dev", role: "Engineer", focus: "How it is built", voice_id: vo }), quinn = cast.seed.presenter("u-alice", { name: "Quinn", role: "Skeptic", focus: "What could go wrong", voice_id: vo });
   const t1 = cast.seed.team("u-alice", { name: "Workbench team", members: [mara, dev, quinn] }), t2 = cast.seed.team("u-alice", { name: "Duo", members: [mara, dev] });
   cast.seed.format("u-alice", { name: "Workbench discussion", team_id: t1, kind: "conversation", is_default: true });
   cast.seed.format("u-alice", { name: "Daily digest", team_id: t2, kind: "briefing" });
