@@ -329,6 +329,9 @@ try {
     'integrations/research-service/fixtures/boundary-ideas-drill-check.sql', 'integrations/openbrain-idea-refinery/index.ts',
     'integrations/openbrain-idea-refinery/deliver.ts', 'integrations/openbrain-idea-refinery/deliver.test.ts',
     'integrations/research-service/boundary-ideas.test.ts', 'docker/workbench/src/ideas/review_test.ts',
+    # rw-idea-topics-first (slot 822): its migration ties an idea's other derived jobs to its hand-back (verdict.more_jobs) and
+    # reads them back for the owner; the topics-first unit test's fake database answers handback_pending
+    'docker/init-idea-topics.sql', 'integrations/research-service/boundary-topics.test.ts',
     # rw-private-report-claims-fix (slot 570, A1): the derived-question guard is a trigger ON research_handbacks (it reads
     # the row's owner and job only); its revert drops it, its check script counts it, its lab test calls handback_open
     'docker/init-private-report-claims.sql', 'docker/revert-private-report-claims.sql', 'docker/check-private-report-claims.sql',

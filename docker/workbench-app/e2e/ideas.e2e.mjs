@@ -1,7 +1,7 @@
 // Headless-Chromium e2e for the Ideas screen (rwr-ideas), driven over CDP. Run by run-ideas-e2e.ps1 inside an
 // --internal lab network with the stub in ideas.stub.mjs. Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is axe-core.
 // Every check prints PASS/FAIL; the exit code is 1 on any failure.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const APP = process.env.APP_IP, CH = process.env.CH || "127.0.0.1";
 const origin = `http://${APP}:8080`;
@@ -135,13 +135,51 @@ await click("[data-testid=act-reopen]"); await waitFor(`!!document.querySelector
 const back = await idState(ids.cpu);
 ok(back.status === wasState && back.revisions.length === 3 && back.summary.includes("check the cooler"), "Reopen brings it back exactly as it was: same state, same wording, same revisions");
 
-// ---- 6. the owner's review of a research question
-await hook("await-owner", { id: ids.cpu, candidate: "Which CPUs fit this board?", failing: ["Acme"] });
+// ---- 6. rw-idea-topics-first: the research line (canvas Ideas, research line states 2026-12-20) - never a question box
+const Q12 = Array.from({ length: 12 }, (_, i) => ({ status: "done", question: `What is publicly known about topic number ${i + 1} of the CPU upgrade?` }));
+const RL_STATES = [
+  ["queued 1", [{ status: "queued", question: "What is publicly known about CPU power draw?" }], "queued", "1 topic found in your idea. Research starts on your schedule."],
+  ["queued 3", [0, 1, 2].map((i) => ({ status: "queued", question: `What is publicly known about CPU part ${i + 1}?` })), "queued", "3 topics found in your idea. Research starts on your schedule."],
+  ["researching 2", [{ status: "done", question: "Which LGA2066 CPUs fit a 7820X board?" }, { status: "running", question: "What cooling does a 165 W part need?" }], "researching", "1 finished, 1 running"],
+  ["private", [{ status: "queued", run: "private" }], "private", "Nothing shareable could be taken from the idea, so it is researched on this server only."],
+  ["done 3", [0, 1, 2].map((i) => ({ status: "done", question: `Which part ${i + 1} fits?` })), "done", "3 reports ready"],
+  ["done 12", Q12, "done", "12 reports ready"],
+  ["failed", [{ status: "done", question: "Which part fits?" }, { status: "error", question: "What cooling?" }, { status: "cancelled", question: "What power?" }], "failed", "2 of 3 questions were not answered"],
+];
+for (const [label, jobs, phase, lineText] of RL_STATES) {
+  await hook("research-jobs", { id: ids.cpu, jobs });
+  await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+  ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.phase===${JSON.stringify(phase)}`), `research line ${label}: phase ${phase}`);
+  ok((await ev(`document.querySelector('[data-testid=rl-line]')?.textContent`)) === lineText, `research line ${label}: "${lineText}"`);
+  ok(!(await ev(`!!document.querySelector('[data-testid=research-state] textarea, [data-testid=research-state] input')`)) && !/edit the question|rephrase/i.test(await ev(`document.body.innerText`)), `research line ${label}: no question box, no rewrite prompt`);
+  await axe(`light research line ${label}`); await scheme("dark"); await axe(`dark research line ${label}`); await scheme("light");
+}
+// R1: twelve reports scroll inside the line; the idea's "What belongs to it" stays right below it
+await hook("research-jobs", { id: ids.cpu, jobs: Q12 });
 await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
-ok(await waitFor(`!!document.querySelector('[data-testid=review-question]')`), "a request that waits for its owner shows the question to edit");
-await axe("light Ideas with the owner's review"); await scheme("dark"); await axe("dark Ideas with the owner's review"); await scheme("light");
-await click("[data-testid=review-private]");
-ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.state==='queued'`), "Run it privately queues it");
+await waitFor(`document.querySelectorAll('[data-testid=rl-report]').length===12`);
+const r1 = JSON.parse(await ev(`(()=>{const l=document.querySelector('[data-testid=rl-topics]');const rl=document.querySelector('[data-testid=research-state]').getBoundingClientRect();const b=document.querySelector('[data-testid=belongs]').getBoundingClientRect();return JSON.stringify({sh:l.scrollHeight,ch:l.clientHeight,gap:b.top-rl.bottom})})()`));
+ok(r1.ch <= 240 && r1.sh > r1.ch && r1.gap < 60, `R1: twelve report links scroll inside their own region (${JSON.stringify(r1)})`);
+for (const w of [1440, 400]) {
+  await viewport(w, 900); await sleep(300);
+  if (process.env.SHOTS) { const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${process.env.SHOTS}/ideas-research-line-${w}.png`, Buffer.from(shot.result.data, "base64")); }
+  const o = JSON.parse(await ev(`(()=>{const m=document.querySelector('main');const r=m.getBoundingClientRect();const bad=[...m.querySelectorAll('*')].filter(e=>{const b=e.getBoundingClientRect();return b.width>0&&(b.right>r.right+1||b.left<r.left-1)}).map(e=>(e.dataset.testid||e.className||e.tagName).toString().slice(0,40));return JSON.stringify({sw:m.scrollWidth,cw:m.clientWidth,bad:bad.slice(0,6)})})()`));
+  ok(o.sw <= o.cw && o.bad.length === 0, `research line with 12 reports at ${w}px: nothing sticks out of main (${JSON.stringify(o)})`);
+}
+await viewport(1440, 900);
+// Failed: Retry restarts the same automatic pipeline (the idea's own research-now)
+await hook("research-jobs", { id: ids.cpu, jobs: RL_STATES[6][1] });
+await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+await waitFor(`!!document.querySelector('[data-testid=fc-retry]')`);
+const nBefore = (await stub("/__log")).length;
+await click("[data-testid=fc-retry]");
+ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.state==='pending'`), "Retry asks for research again (pending)");
+const retryPosts = (await stub("/__log")).slice(nBefore).filter((r) => r.method === "POST").map((r) => r.url);
+ok(retryPosts.length === 1 && /\/research-now$/.test(retryPosts[0]), `Retry posted the idea's research-now only (${JSON.stringify(retryPosts)})`);
+// an older hand-back that waits for its owner: the private line, no box
+await hook("await-owner", { id: ids.cpu, candidate: "", failing: [] });
+await clickRow("ALPHA Move the wiki to the cluster"); await clickRow("ALPHA Plan the CPU upgrade");
+ok(await waitFor(`document.querySelector('[data-testid=research-state]')?.dataset.phase==='private'`) && !(await ev(`!!document.querySelector('[data-testid=research-state] textarea')`)), "an older awaiting_owner hand-back: the private line, never an empty box");
 
 // ---- 7. no tab stop without a focus ring; every control reachable by keyboard
 await go("/ideas");

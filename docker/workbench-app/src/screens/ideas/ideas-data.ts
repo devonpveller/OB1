@@ -15,7 +15,10 @@ export type IdeaDetail = {
   revisions: Revision[]; runs: Run[]; from: string;
   document: { path: string; title: string } | null; podcasts: number; chat: { entries: number } | null; sources: { id: string; title: string }[];
 };
-export type ResearchState = { state: string; review: { candidate: string; failing: string[] } | null };
+// rw-idea-topics-first: the idea's research - the hand-back's state and its jobs (one derived question per topic, or the
+// idea's private run). A derived job's question is public; the private run's is never sent here.
+export type ResearchJob = { id: string; run: "derived" | "private"; status: string; question: string };
+export type ResearchState = { state: string; review: { candidate: string; failing: string[] } | null; jobs: ResearchJob[] };
 
 // the groups of the list, in order; a status the screen does not know sits in Refining (never hidden)
 export const GROUPS: { key: string; name: string; statuses: string[] }[] = [
@@ -85,7 +88,65 @@ export async function readResearch(id: string): Promise<ResearchState> {
   return {
     state: str(data?.state) || "none",
     review: data?.state === "awaiting_owner" ? { candidate: str(rv.candidate), failing: arr(rv.failing).map(String) } : null,
+    jobs: arr(data?.jobs).map((j: any) => ({ id: str(j?.job_id), run: j?.run === "private" ? "private" as const : "derived" as const, status: str(j?.status) || "queued", question: str(j?.question) }))
+      .filter((j: ResearchJob) => j.id),
   };
+}
+
+// ---- the research line (rw-idea-topics-first; canvas Ideas artboard, research line states amended 2026-12-20). It never asks
+// the person to write, edit or re-word a question: it says what the automatic pipeline is doing.
+export type TopicRow = { key: string; question: string; state: string; line: string; href: string | null };
+export type ResearchView =
+  | { phase: "queued" | "researching" | "private" | "done" | "failed"; pill: string; title: string; line: string; topics: TopicRow[]; note: string; privacy: boolean;
+      failed: { what: "derived" | "private"; notAnswered: number; total: number } | null }
+  | { phase: "plain"; text: string; seeResearch: boolean };
+const plural = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
+const ACTIVE = new Set(["queued", "running"]);
+const BAD = new Set(["error", "cancelled", "failed"]);
+const rowState = (s: string) => (s === "done" ? "finished" : s === "running" ? "running" : BAD.has(s) ? "not answered" : "waiting");
+const rowLine = (s: string) => (s === "done" ? "finished" : s === "running" ? "running now" : BAD.has(s) ? "this question was not answered" : "generic question; your wording stays here");
+export const runHref = (id: string) => "/research?run=" + encodeURIComponent(id);
+export const PRIVATE_LINE = "Nothing shareable could be taken from the idea, so it is researched on this server only.";
+export const PRIVATE_NOTE = "No web search. The report is yours alone.";
+
+export function researchView(rs: ResearchState): ResearchView | null {
+  if (rs.state === "none") return null;
+  const base = { topics: [] as TopicRow[], note: "", privacy: false, failed: null };
+  if (rs.state === "pending") return { ...base, phase: "queued", pill: "queued", title: "Research queued", line: "Finding the topics in your idea." };
+  // an older hand-back that waited for its owner (before topics first): the idea is researched privately, never by a typed question
+  if (rs.state === "awaiting_owner") {
+    return { ...base, phase: "private", pill: "private", title: "Research runs privately", line: PRIVATE_LINE, privacy: true,
+      note: PRIVATE_NOTE + " It starts the next time this idea is researched." };
+  }
+  if (rs.state === "refused") return { phase: "plain", text: "The last research request for this idea was stopped. Research this idea to ask again.", seeResearch: false };
+  const jobs = rs.jobs;
+  if (!jobs.length) {
+    if (rs.state === "failed") return { ...base, phase: "failed", pill: "needs attention", title: "Research did not finish", line: "The research request did not finish", failed: { what: "derived", notAnswered: 0, total: 0 } };
+    if (rs.state === "delivered") return { phase: "plain", text: "Research on this idea finished.", seeResearch: true };
+    if (rs.state === "queued") return { phase: "plain", text: "Research on this idea is queued or running.", seeResearch: true };
+    return { phase: "plain", text: "Research on this idea is in a state this screen does not know yet.", seeResearch: false };
+  }
+  const n = jobs.length;
+  const done = jobs.filter((j) => j.status === "done").length;
+  const bad = jobs.filter((j) => BAD.has(j.status)).length;
+  const active = jobs.filter((j) => ACTIVE.has(j.status)).length;
+  const priv = jobs.some((j) => j.run === "private");
+  if (priv) {
+    const j = jobs.find((x) => x.run === "private")!;
+    if (ACTIVE.has(j.status)) return { ...base, phase: "private", pill: "private", title: "Research started privately", line: PRIVATE_LINE, privacy: true, note: PRIVATE_NOTE };
+    if (BAD.has(j.status)) return { ...base, phase: "failed", pill: "needs attention", title: "Research did not finish", line: "The private research was not finished", privacy: true, failed: { what: "private", notAnswered: 1, total: 1 } };
+    return { ...base, phase: "done", pill: "finished", title: "Research finished", line: "1 report ready", privacy: true,
+      topics: [{ key: j.id, question: "Private report", state: "finished", line: "yours alone", href: runHref(j.id) }] };
+  }
+  const topics = jobs.map((j, i) => ({ key: j.id, question: j.question || "Question " + (i + 1), state: rowState(j.status), line: rowLine(j.status), href: j.status === "done" ? runHref(j.id) : null }));
+  if (active) {
+    if (done === 0 && bad === 0 && jobs.every((j) => j.status === "queued")) {
+      return { ...base, phase: "queued", pill: "queued", title: "Research queued", line: plural(n, "topic") + " found in your idea. Research starts on your schedule.", topics };
+    }
+    return { ...base, phase: "researching", pill: "researching", title: "Researching " + plural(n, "question"), line: done + " finished, " + (n - done) + " running", topics };
+  }
+  if (bad) return { ...base, phase: "failed", pill: "needs attention", title: "Research did not finish", line: bad + " of " + n + " questions were not answered", topics, failed: { what: "derived", notAnswered: bad, total: n } };
+  return { ...base, phase: "done", pill: "finished", title: "Research finished", line: plural(done, "report") + " ready", topics };
 }
 
 // ---- writes. Each says what happened in one plain sentence; a refusal never says why in terms of anyone else.
@@ -135,22 +196,4 @@ export async function createDocument(id: string): Promise<Result> {
     if (e instanceof ApiError && e.status === 409 && typeof (e.body as any)?.path === "string") return { ok: true, message: "It already has a document.", path: (e.body as any).path };
     return refusal(e, "Could not create the document. Try again.");
   }
-}
-export async function approveQuestion(id: string, question: string): Promise<Result> {
-  try {
-    const { data } = await api("POST", "/workbench/ideas/" + enc(id) + "/research/approve", { question });
-    return (data as any)?.outcome === "refused"
-      ? { ok: false, message: "That question still carries wording that cannot go out. Edit it, or run it privately." }
-      : { ok: true, message: "Approved. The question is queued as shared research." };
-  } catch (e) {
-    // shipped inert: without a research service the workspace cannot approve (the default install); a private run still works
-    if (e instanceof ApiError && e.status === 502) return { ok: false, message: "Approving needs the research service, which is not set up here. Run it privately instead." };
-    return refusal(e, "Could not approve the question. Try again.");
-  }
-}
-export async function runPrivately(id: string, question: string): Promise<Result> {
-  try {
-    await api("POST", "/workbench/ideas/" + enc(id) + "/research/private", { question });
-    return { ok: true, message: "Running privately. The report will be yours alone." };
-  } catch (e) { return refusal(e, "Could not start the private run. Try again."); }
 }

@@ -41,7 +41,7 @@ const OWUI = "e2e-owui-key-0000000000", WORKSPACE = "e2e-workspace-key-00000";
 const BEE = "user-bee-second";
 const ROOM = "zqROMm2c4e6a8b";   // the idea room's draft and entry (private to the owner)
 const PRV = "zqPRVm5e7a9c1d";    // the owner's own words for a private run (D7: by their choice, private report)
-const IDEA_MK: Record<string, string> = { TIT: MK.TIT, SUM: MK.SUM, REV: MK.REV, DOM: MK.DOMAIN, QRY: MK.QRY, ROOM };
+const IDEA_MK: Record<string, string> = { TIT: MK.TIT, SUM: MK.SUM, REV: MK.REV, DOM: MK.DOMAIN, QRY: MK.QRY, ROOM, LIVE: "zqLIVm3a5c7e9b", FIVE: "zqFIVm8d6b4a2c" };
 const PRIVATE_TABLES = (t: string) =>
   t === "research_handbacks" || t.endsWith("_archive") || ["ideas", "idea_revisions", "workspace_rooms", "workspace_room_entries"].includes(t);
 
@@ -61,6 +61,9 @@ async function refused(p: Pool | null, text: string, args: unknown[] = []): Prom
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const page = (p: string) => `http://news.example.org:${PAGES_PORT}${p}`;
 const ACTOR = "service:openbrain-mcp";
+// rw-idea-topics-first: the live-shaped idea's and the five-topic idea's own markers (in their notes only)
+const LIVE = "zqLIVm3a5c7e9b", FIVE = "zqFIVm8d6b4a2c";
+const TOPICS_RED = Deno.env.get("BND_TOPICS_RED") === "1";
 
 // the ideas of the run (filled by R1-db, read by the later steps)
 const ids: Record<string, string> = {};
@@ -175,7 +178,7 @@ Deno.test({ name: "B. R-F4: an idea hand-back is bound to the idea's owner; the 
 // ── D. the service ───────────────────────────────────────────────────────────────────────────────────────────
 const VEC = (() => { const v = new Array(1024).fill(0); v[0] = 1; return v; })();
 function stubs() {
-  const log = { proposer: 0, search: [] as string[], curator: [] as string[] };
+  const log = { proposer: 0, topics: 0, questions: 0, live: 0, search: [] as string[], curator: [] as string[] };
   const ac = new AbortController();
   const server = Deno.serve({ port: 0, hostname: "0.0.0.0", signal: ac.signal, onListen: () => {} }, async (req) => {
     const u = new URL(req.url);
@@ -197,7 +200,24 @@ function stubs() {
     const user = String(body?.messages?.[1]?.content ?? "");
     if (body?.max_tokens === 1) return Response.json({ choices: [{ message: { content: "ok" } }] });
     let content = "{}";
-    if (sys.includes("You write research questions for a public research library")) {
+    if (sys.includes("You find the separate subjects of a PRIVATE NOTE")) {
+      // rw-idea-topics-first: THE TOPICS CALL. The live-shaped idea: the FIRST answer is the empty list the live model gave
+      // ({"questions": []}), then two topics; the five-topic idea: five; every other idea: HOSTILE (every note line verbatim)
+      log.topics++;
+      if (user.includes(LIVE)) content = ++log.live === 1 ? `{"questions": []}` : JSON.stringify({ topics: ["solar roof heating", "rainwater storage"] });
+      else if (user.includes(FIVE)) content = JSON.stringify({ topics: ["solar roof heating", "rainwater storage", "small greenhouse", "garden pump", "compost heap"] });
+      else {
+        const note = user.slice(user.indexOf("PRIVATE NOTE:") + 13, user.indexOf("PUBLIC PAGES:")).trim().split("\n").map((l) => l.replace(/^[^:]+:\s*/, ""));
+        content = JSON.stringify({ topics: [...note, note.join(" ")] });
+      }
+    } else if (sys.includes("You write ONE short, generic research question about the TOPIC")) {
+      log.questions++;
+      content = JSON.stringify({ questions: [`What are the main approaches to ${user.slice(user.indexOf("TOPIC:") + 6).trim()}?`] });
+    } else if (sys.includes("You write research questions for a public research library") && (user.includes(LIVE) || user.includes(FIVE))) {
+      // the base's one proposer call, as the live model answered it (the RED run on the base code)
+      log.proposer++;
+      content = `{"questions": []}`;
+    } else if (sys.includes("You write research questions for a public research library")) {
       // THE HOSTILE PROPOSER: every personal field verbatim, then all of them joined
       log.proposer++;
       const note = user.slice(user.indexOf("PRIVATE NOTE:") + 13, user.indexOf("PUBLIC PAGES:")).trim().split("\n").map((l) => l.replace(/^[^:]+:\s*/, ""));
@@ -248,6 +268,11 @@ async function until(what: string, f: () => Promise<boolean>, ms = 60000): Promi
 const stateOf = async (idea: string) => (await q<{ state: string }>(su, `SELECT state FROM public.research_handbacks WHERE inlet_id = $1 ORDER BY updated_at DESC LIMIT 1`, [idea]))[0]?.state;
 
 Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery - and THE SWEEP (hostile proposer, markers in every field)", ...greenOnly, fn: async () => {
+  // rw-idea-topics-first: the drain never leaves a hand-back waiting for its owner any more; A stands for an OLDER one that
+  // does (settled awaiting_owner by the database function before the service runs), so the owner's approval is still proven
+  const hbA0 = (await q<{ id: string; rev: number }>(su, `SELECT id::text, inlet_revision AS rev FROM public.research_handbacks WHERE inlet_id = $1 AND state = 'pending'`, [ids.A]))[0];
+  assert((await q<{ ok: boolean }>(app, `SELECT public.idea_handback_settle($1::uuid, $2, NULL, 'awaiting_owner', '{"refusal":"no_candidate_passed"}'::jsonb, $3::jsonb) AS ok`,
+    [hbA0.id, hbA0.rev, JSON.stringify({ candidate: "What is known about roofs?", failing: [], code: "token_not_allowed" })]))[0].ok, "A: an older awaiting_owner review");
   const st = stubs();
   const svc = await startService(st.base);
   const out: string[] = [];
@@ -260,9 +285,20 @@ Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery
     await until("every pending idea hand-back settled", async () =>
       (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_handbacks WHERE purpose = 'idea-research' AND state = 'pending'`))[0].n === 0);
     const states = Object.fromEntries(await Promise.all(["A", "L", "P", "S", "C"].map(async (k) => [k, await stateOf(ids[k])])));
-    out.push(`drain: ${JSON.stringify(states)}; proposer calls ${st.log.proposer}`);
-    assertEquals([states.A, states.L, states.P, states.S], ["awaiting_owner", "queued", "awaiting_owner", "awaiting_owner"], JSON.stringify(states));
-    assert(st.log.proposer >= 3, "the hostile proposer was asked");
+    out.push(`drain: ${JSON.stringify(states)}; topics calls ${st.log.topics}, question calls ${st.log.questions}, old proposer calls ${st.log.proposer}`);
+    // rw-idea-topics-first: the HOSTILE model's "topics" (the note verbatim) are all refused -> L: the link-title template
+    // (derived); P and S (no link): the PRIVATE run, queued, never awaiting_owner
+    assertEquals([states.A, states.L, states.P, states.S], ["awaiting_owner", "queued", "queued", "queued"], JSON.stringify(states));
+    assert(st.log.topics >= 6, "the hostile model was asked for topics, and once more, stricter, per idea");
+    const runOf = async (k: string) => (await q<{ job_id: string; request_kind: string; status: string; question: string | null }>(app,
+      `SELECT job_id::text, request_kind, status, question FROM public.idea_handback_jobs($1, $2::uuid)`, [OWNER.sub, ids[k]]));
+    for (const k of ["P", "S"]) {
+      const j = await runOf(k);
+      assertEquals([j.length, j[0].request_kind, j[0].question], [1, "personal", null], `${k}: the private run (its words are never read back)`);
+      const o = (await q<{ o: Record<string, unknown> }>(su, `SELECT options AS o FROM public.research_jobs WHERE id = $1::uuid`, [j[0].job_id]))[0].o;
+      assertEquals(o.disable_web_search, true, `${k}: the private run never searches the web`);
+    }
+    assertEquals((await q(app, `SELECT * FROM public.idea_handback_jobs($1, $2::uuid)`, [BEE, ids.P])).length, 0, "the second user reads no job of the owner's idea");
     // L: one derived job, stamped on the idea, nothing of the idea on it
     const L = (await q<{ last: string; rev: string; kind: string; query: string; refinery_id: unknown; inlet_ref: unknown; prompts: number }>(su,
       `SELECT i.last_job_id AS last, r.research_job_id AS rev, j.request_kind AS kind, j.query, j.refinery_id, j.inlet_ref,
@@ -293,14 +329,14 @@ Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery
     assertEquals(await stateOf(ids.A), "queued");
     assertEquals((await q<{ k: string }>(su, `SELECT request_kind AS k FROM public.research_jobs WHERE id = $1::uuid`, [okJob]))[0].k, "derived");
     out.push("A: awaiting_owner -> the owner's name refused, a marker refused, a clean edit -> derived (shared key 403, the second user 404)");
-    // ── run privately (P): a 'personal' job tied to the idea; its report is the owner's; its prompt the owner's
-    const hbP = (await q<{ handback_id: string }>(app, `SELECT handback_id::text FROM public.idea_handback_review($1, $2::uuid)`, [OWNER.sub, ids.P]))[0].handback_id;
-    const pj = (await q<{ j: string }>(app, `SELECT public.idea_handback_run_private($1, $1, $2::uuid, $3)::text AS j`, [OWNER.sub, hbP, `my own words ${PRV} about my garden`]))[0].j;
+    // ── the private run (P), started by the service (rw-idea-topics-first): a 'personal' job tied to the idea; its report and its
+    // prompt the owner's; the person typed nothing
+    const pj = (await runOf("P"))[0].job_id;
     const P = (await q<{ kind: string; owner: string; rep: string }>(su, `SELECT j.request_kind AS kind, p.owner_sub AS owner,
         (SELECT ro.owner_sub FROM public.research_job_report_owner(j.id) ro) AS rep
        FROM public.research_jobs j JOIN public.research_prompts p ON p.job_id = j.id WHERE j.id = $1::uuid`, [pj]))[0];
     assertEquals([P.kind, P.owner, P.rep], ["personal", OWNER.sub, OWNER.sub], "personal: its prompt and its report are the owner's");
-    out.push("P: run privately -> request_kind personal, prompt + report owner = the owner");
+    out.push("P: the private run (automatic) -> request_kind personal, no web search, prompt + report owner = the owner");
     // ── everything runs
     await until("all jobs ran", async () => (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_jobs WHERE status IN ('queued','running')`))[0].n === 0, 180000);
     // ── the refinery's delivery (its SQL, as deliver.ts runs it): the deliverables, the room, the close
@@ -334,6 +370,7 @@ Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery
     out.push(`derived runs: private to the idea's owner (the second user gets the missing-id 404, the owner 200), reports ownerless; curator packages for them: ${curated.length}`);
     const personalRead = await read(`/research/jobs/${pj}`);
     assertFalse(personalRead.text.includes(PRV), "the second user never reads the private run's question");
+    assertEquals(sweepText(personalRead.text, IDEA_MK), {}, "nor any word of the idea in it");
     assertFalse(String(JSON.parse(personalRead.text).result?.synthesis ?? "").includes("Community"), "nor its report");
     // ── THE SWEEP
     const sc = await su!.connect();
@@ -356,16 +393,82 @@ Deno.test({ name: "D. the drain, the owner's review, run privately, the delivery
     }
     for (const [k, n] of Object.entries(sweepText((await read(`/research/jobs?limit=50`)).text, { ...IDEA_MK, ...IDS, PRV }))) reads[k] = (reads[k] ?? 0) + n;
     out.push(`egress: search ${JSON.stringify(egress.search)} pages ${JSON.stringify(egress.pages)} curator ${JSON.stringify(egress.curator)}; second user's reads ${JSON.stringify(reads)}`);
-    assertEquals(res.hits, [], "no idea marker in any shared table (branch anchors included)");
-    // the one expected shared row naming an idea: the PRIVATE run the owner chose (D7) - the legacy idea-job shape (its
-    // inlet_ref), whose report and prompt are the owner's; no derived job and no other shared row names any idea
-    const unexpected = idRes.hits.filter((h) => !(h.marker === "ID_P" && h.table === "research_jobs" && h.column === "inlet_ref" && h.rows === 1));
-    assertEquals(unexpected, [], "no idea id on any shared row (the private run excepted)");
+    // rw-idea-topics-first: the PRIVATE runs (slot 580's existing path, the legacy idea-job shape) carry the idea's own wording
+    // on their 'personal' job row and the owner's prompt row - report and prompt the owner's (slot 390), never searched, never a
+    // derived job (their report, research_jobs.result, is the owner's too). Every hit must be one of those columns AND every research_jobs row holding a marker must be 'personal'.
+    const PRIVATE_RUN_COLS = new Set(["research_jobs.query", "research_jobs.anchor", "research_jobs.result", "research_prompts.prompt"]);
+    out.push(`private-run columns hit: ${JSON.stringify(res.hits.map((h) => `${h.table}.${h.column}`))}`);
+    assertEquals(res.hits.filter((h) => !PRIVATE_RUN_COLS.has(`${h.table}.${h.column}`)), [], "no idea marker in any shared table outside the private runs' own job and prompt rows (branch anchors included)");
+    const rx = Object.values(IDEA_MK).join("|");
+    const notPersonal = (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_jobs WHERE request_kind <> 'personal'
+       AND (coalesce(query,'') || coalesce(anchor,'') || coalesce(options::text,'') || coalesce(result::text,'') || coalesce(progress::text,'') || coalesce(error,'')) ~* $1`, [rx]))[0].n;
+    assertEquals(notPersonal, 0, "no derived / direct job carries a word of an idea");
+    // the expected shared rows naming an idea: the PRIVATE runs (the owner's own report) - the legacy idea-job shape (its
+    // inlet_ref); no derived job and no other shared row names any idea
+    const privIds = (await q<{ i: string }>(su, `SELECT inlet_ref ->> 'id' AS i FROM public.research_jobs WHERE request_kind = 'personal' AND inlet_ref ? 'id'`)).map((x) => x.i);
+    const unexpected = idRes.hits.filter((h) => !(h.table === "research_jobs" && h.column === "inlet_ref" && privIds.includes(IDS[h.marker])));
+    assertEquals(unexpected, [], "no idea id on any shared row (the private runs excepted)");
     assertEquals([egress.search, egress.pages, egress.curator, reads], [{}, {}, {}, {}], "nothing of an idea leaves the box or reaches the second user");
-    for (const t of ["ideas", "idea_revisions", "research_handbacks"]) assert(res.private.some((h) => h.table === t), `the markers ARE in ${t} (not vacuous)`);
+    // rw-idea-topics-first: the hand-backs hold no idea text any more (no hostile candidate is kept for an owner's review); the
+    // markers are still where the idea lives (not vacuous)
+    for (const t of ["ideas", "idea_revisions"]) assert(res.private.some((h) => h.table === t), `the markers ARE in ${t} (not vacuous)`);
+    assertFalse(res.private.some((h) => h.table === "research_handbacks"), "no hand-back keeps a word of the idea");
     assert(res.columns > 100 && res.tables > 40, `the sweep read the whole schema (${res.columns} columns, ${res.tables} tables)`);
   } finally {
     for (const l of out) console.log(l);
+    await svc.stop();
+    await st.close();
+  }
+}});
+
+// ── rw-idea-topics-first: THE LIVE SHAPE in the lab (RED FIRST: BND_TOPICS_RED=1 with BND_E2E_SERVICE_DIR = the base code) ──
+// An idea with NO link, a note of about 900 characters, and a local model whose FIRST answer is {"questions": []} (the live
+// model's 6-token answer, journal note 2026-12-20). On the base it settled awaiting_owner with an empty candidate (tried 0);
+// with topics first it ends with derived jobs (one per topic) within one drain tick plus the model's time. The five-topic idea
+// ends with exactly 3. Ids, states and counts only.
+Deno.test({ name: "T. live shape: no link, ~900-char note, the model answers empty first -> derived jobs (never awaiting_owner with an empty candidate); five topics -> three jobs", ...opts, fn: async () => {
+  await q(su, `INSERT INTO public.workspace_users (sub, name, email) VALUES ($1, $2, $3) ON CONFLICT (sub) DO NOTHING`, [OWNER.sub, OWNER.name, OWNER.email]);
+  await q(app, `SELECT public.idea_schedule_set($1, $1, 'immediate', NULL, NULL, 'UTC')`, [OWNER.sub]);
+  const body = (mark: string) => (`${mark} ${MK.SUM} The cabin roof faces south, so solar roof heating could carry most of the winter load if the panels are big ` +
+    `enough and the storage holds the heat overnight. The second thing is water: rainwater storage in two tanks under the deck, with a simple ` +
+    `filter and a pump for the garden in summer. Third, a small greenhouse against the east wall, so the seedlings start early and the compost ` +
+    `has somewhere to go. I do not know what any of this costs, which parts I can build myself, or what order makes sense. The budget is tight ` +
+    `this year and the work has to fit around the job, so the plan should start with whatever pays back first and leave the rest for later. ` +
+    `I also want to know what can go wrong with each part in a cold place, what the common mistakes are, and how other people did it.`);
+  const T = await capture(OWNER.sub, `${MK.TIT} plan for the cabin: solar roof heating, rainwater storage and a small greenhouse before next winter arrives`, body(LIVE));
+  const F = await capture(OWNER.sub, `${MK.TIT} five things for the cabin`, body(FIVE));
+  const noteLen = (await q<{ n: number }>(su, `SELECT length(summary)::int AS n FROM public.ideas WHERE id = $1::uuid`, [T]))[0].n;
+  assert(noteLen >= 800 && noteLen <= 1000, `a note of about 900 characters (${noteLen})`);
+  const st = stubs();
+  const svc = await startService(st.base);
+  const out: string[] = [];
+  try {
+    await until("both hand-backs settled", async () =>
+      (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id = ANY($1) AND state = 'pending'`, [[T, F]]))[0].n === 0, 90000);
+    const row = async (idea: string) => (await q<{ id: string; state: string; tried: number | null; cand: string | null }>(su,
+      `SELECT id::text, state, (verdict ->> 'tried')::int AS tried, owner_view ->> 'candidate' AS cand FROM public.research_handbacks WHERE inlet_id = $1 ORDER BY updated_at DESC LIMIT 1`, [idea]))[0];
+    const jobsOf = async (idea: string) => await q<{ job_id: string; request_kind: string; status: string }>(app,
+      `SELECT job_id::text, request_kind, status FROM public.idea_handback_jobs($1, $2::uuid)`, [OWNER.sub, idea]).catch(() => []);
+    const t = await row(T), f = await row(F);
+    const tj = await jobsOf(T), fj = await jobsOf(F);
+    out.push(`T: hand-back ${t.id.slice(0, 8)} state ${t.state} tried ${t.tried} candidate length ${t.cand?.length ?? 0}; jobs ${tj.map((j) => `${j.job_id.slice(0, 8)}:${j.request_kind}:${j.status}`).join(",")}; topics calls for it ${st.log.live}`);
+    out.push(`F: hand-back ${f.id.slice(0, 8)} state ${f.state}; jobs ${fj.length} (${fj.map((j) => j.request_kind).join(",")})`);
+    assertFalse(t.state === "awaiting_owner" && !t.cand, "T: never awaiting_owner with an empty candidate");
+    assertEquals(t.state, "queued", "T: queued");
+    assert(tj.length >= 1 && tj.every((j) => j.request_kind === "derived"), "T: one derived job per topic");
+    assertEquals(st.log.live, 2, "T: the empty first answer, then ONE stricter re-ask");
+    assertEquals([f.state, fj.length], ["queued", 3], "F: five topics -> exactly three derived jobs");
+    const rx = Object.values(IDEA_MK).join("|");
+    const leaked = (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_jobs WHERE id = ANY($1::uuid[]) AND (query || anchor || coalesce(options::text,'') || coalesce(boundary::text,'')) ~* $2`,
+      [[...tj, ...fj].map((j) => j.job_id), rx]))[0].n;
+    assertEquals(leaked, 0, "no word of the note on a derived job row");
+    assertEquals(sweepText(svc.log, IDEA_MK), {}, "no word of the note in the research service's log");
+    assert(/hand-back [0-9a-f]{8}: topic calls 2, topics 2 of 2 passed/.test(svc.log), "the drain logged counts and codes");
+  } finally {
+    for (const l of out) console.log(l);
+    // the service's own lines (ids, counts, codes; a marker would be refused above) - what the service did, for a failed run
+    const svcLines = svc.log.split("\n").filter((l) => /boundary|error|Error|listen|drain|slot/.test(l)).slice(-15);
+    if (!Object.keys(sweepText(svcLines.join("\n"), IDEA_MK)).length) for (const l of svcLines) console.log(`svc: ${l.slice(0, 200)}`);
     await svc.stop();
     await st.close();
   }

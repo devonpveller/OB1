@@ -33,7 +33,9 @@ import { LEXICON_COUNT, LEXICON_SHA256, LEXICON_SOURCE, LEXICON_WORDS } from "./
 // pd0b-4 (round 4, tester T7): the leetspeak digits 3 4 5 7 8 9 in the skeleton; @ $ | ! inside a word read as a letter (tokens)
 // pd0b-5 (round 5, reviewer R4-1): tokens() splits on @ $ | ! again; the deny checks read a symbol inside a word BOTH
 // as a separator and as its leet letter (deniedIn), and deny when either reading matches
-export const BOUNDARY_VERSION = "pd0b-5";
+// pd0b-6 (rw-idea-topics-first, operator 2026-12-20 "Relax for topic words"): gate() takes the OWNER's own topic words
+// (`owned`, from topicGate: short phrases taken from the owner's own idea) as allowed; topicGate judges a topic phrase
+export const BOUNDARY_VERSION = "pd0b-6";
 export const COPY_RUN = 4;
 export const MIN_TOKENS = 3;
 export const MAX_TOKENS = 60;
@@ -317,8 +319,14 @@ export function evidenceTokens(ev: Evidence): { set: Set<string>; runs: Set<stri
   return { set, runs };
 }
 
-/** THE GATE (pure). `personal` = the item's personal field texts (titles, bodies, subjects, replies...). */
-export function gate(candidate: string, ev: Evidence, deny: ReadonlySet<string>, lex: Lexicon, personal: string[]): GateResult {
+const NONE: ReadonlySet<string> = new Set();
+
+/** THE GATE (pure). `personal` = the item's personal field texts (titles, bodies, subjects, replies...). `owned`
+ *  (rw-idea-topics-first, the ONE operator-approved relaxation): the words of the OWNER's own topic phrase that topicGate
+ *  passed - allowed besides FRAME u LEXICON u EVIDENCE. Every other rule (DENY, the length, the 4-gram copy rule) holds
+ *  unchanged; a number is allowed by it only as a year (topicGate passes no other number). Empty by default: every
+ *  caller but the owner's idea path passes nothing. */
+export function gate(candidate: string, ev: Evidence, deny: ReadonlySet<string>, lex: Lexicon, personal: string[], owned: ReadonlySet<string> = NONE): GateResult {
   const c = cleanText(candidate).trim();
   const t = tokens(c);
   if (t.length < MIN_TOKENS || t.length > MAX_TOKENS || c.length > MAX_CHARS) return { ok: false, code: "length", tokens: [] };
@@ -326,9 +334,9 @@ export function gate(candidate: string, ev: Evidence, deny: ReadonlySet<string>,
   const di = deniedIn(c, deny);
   const denied = t.filter((_w, i) => di.has(i));
   if (denied.length) return { ok: false, code: "denied_token", tokens: [...new Set(denied)] };
-  const offList = t.filter((w) => !hasDigit(w) && !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w));
+  const offList = t.filter((w) => !hasDigit(w) && !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w) && !owned.has(w));
   if (offList.length) return { ok: false, code: "token_not_allowed", tokens: [...new Set(offList)] };
-  const numbers = t.filter((w) => hasDigit(w) && !e.set.has(w));
+  const numbers = t.filter((w) => hasDigit(w) && !e.set.has(w) && !(owned.has(w) && YEAR.test(w)));
   if (numbers.length) return { ok: false, code: "number_not_in_evidence", tokens: [...new Set(numbers)] };
   const mine = new Set<string>();
   for (const f of personal) for (const g of grams(tokens(f), COPY_RUN)) mine.add(g);
@@ -584,4 +592,102 @@ export function ownerGate(candidate: string, deny: ReadonlySet<string>): GateRes
 export function topicOf(question: string): string {
   const t = tokens(question).join(" ");
   return t.length <= MAX_TOPIC_CHARS ? t : t.slice(0, MAX_TOPIC_CHARS).replace(/\s+\S*$/, "");
+}
+
+// ── rw-idea-topics-first: THE OWNER'S TOPIC PHRASE (operator 2026-12-20, "Relax for topic words") ──────────────────────
+/** A topic phrase is a subject, not a sentence: at most this many words (and MAX_TOPIC_CHARS characters). */
+export const MAX_TOPIC_WORDS = 4;
+/** The one number a topic may hold: a year. */
+export const YEAR = /^(1[89]|20)\d\d$/;
+export type TopicCode =
+  | "length" | "sentence" | "denied_token" | "email" | "handle" | "url_path" | "address" | "person_name" | "number"
+  | "token_not_allowed" | "personal_copy";
+export type TopicResult = { ok: true; topic: string; owned: Set<string> } | { ok: false; code: TopicCode; tokens: string[] };
+
+const EMAIL_RX = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const HANDLE_RX = /(?:^|[^\p{L}\p{N}.])@([\p{L}\p{N}_.-]+)/gu;
+const URLISH_RX = /\b(?:https?:\/\/|www\.)[^\s<>"'`)\]]+/giu;
+const STREET = "street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|court|ct|place|pl|way|terrace|parkway|pkwy|highway|hwy|crescent|close|square|sq|apt|apartment|suite|unit|floor";
+const ADDRESS_RX = new RegExp(`\\b\\d{1,6}[a-z]?\\s+(?:[\\p{L}'-]+\\s+){0,3}(?:${STREET})\\b\\.?|\\b(?:apt|apartment|suite|unit)\\s*#?\\s*\\d+\\b|\\b(?:po|p\\.o\\.)\\s*box\\s*\\d+`, "giu");
+const HONORIFIC = /^(mr|mrs|ms|miss|mx|dr|prof|sir|madam|dame|lord|lady|rev|fr|sr|jr)$/i;
+const RELATION = /^(friend|wife|husband|partner|boss|colleague|coworker|son|daughter|mother|father|mom|mum|dad|brother|sister|uncle|aunt|cousin|neighbour|neighbor|manager|client|landlord|grandma|grandpa|grandmother|grandfather|niece|nephew|girlfriend|boyfriend|fiance|fiancee|kid|child|baby)$/i;
+const SPEECH = /^(said|says|told|tells|asked|asks|emailed|called|texted|wrote|wants|thinks|met|messaged|replied|mentioned|suggested)$/i;
+const TITLE_CASE = /^\p{Lu}\p{Ll}+$/u;
+
+/** What the note says about its own words: every token of an email, a handle, a URL, a street address and a word that
+ *  reads as a PERSON'S NAME there. PURE. Name rules (conservative; a false hit only refuses a topic, which then falls back
+ *  to the private run): a Title-case word off the lexicon after an honorific (Dr Smith), a relation (my friend Marisol)
+ *  or a speech verb (told Marisol), before a speech verb (Marisol said) or a possessive (Marisol's), and every word of a
+ *  run of 2+ Title-case words off the lexicon (Marisol Featherstone). */
+export function noteFacts(personal: string[], lex: Lexicon): { email: Set<string>; handle: Set<string>; url: Set<string>; address: Set<string>; name: Set<string>; words: Set<string> } {
+  const f = { email: new Set<string>(), handle: new Set<string>(), url: new Set<string>(), address: new Set<string>(), name: new Set<string>(), words: new Set<string>() };
+  const off = (w: string) => { const l = w.toLowerCase(); return !FRAME.has(l) && !lex.words.has(l); };
+  for (const raw of personal) {
+    const s = cleanText(raw);
+    for (const w of tokens(s)) f.words.add(w);
+    for (const m of s.matchAll(EMAIL_RX)) for (const w of tokens(m[0])) f.email.add(w);
+    for (const m of s.matchAll(HANDLE_RX)) for (const w of tokens(m[1])) f.handle.add(w);
+    for (const m of s.matchAll(URLISH_RX)) for (const w of tokens(m[0])) f.url.add(w);
+    for (const m of s.matchAll(ADDRESS_RX)) for (const w of tokens(m[0])) if (!FRAME.has(w)) f.address.add(w);
+    // names: on the note as written (case kept), word by word
+    const ws = [...s.matchAll(/[\p{L}\p{N}]+(?:['’]s\b)?/gu)].map((m) => m[0]);
+    const bare = (w: string) => w.replace(/['’]s$/, "");
+    for (let i = 0; i < ws.length; i++) {
+      const w = bare(ws[i]);
+      if (!TITLE_CASE.test(w) || !off(w)) continue;
+      const prev = ws[i - 1] ? bare(ws[i - 1]) : "", next = ws[i + 1] ? bare(ws[i + 1]) : "";
+      const run = (TITLE_CASE.test(prev) && off(prev)) || (TITLE_CASE.test(next) && off(next));
+      if (HONORIFIC.test(prev) || RELATION.test(prev) || SPEECH.test(prev) || SPEECH.test(next) || /['’]s$/.test(ws[i]) || run) {
+        f.name.add(w.toLowerCase());
+      }
+    }
+  }
+  return f;
+}
+
+/** rw-idea-topics-first: THE TOPIC GATE (pure). A topic phrase the local model found in the OWNER's own idea may carry
+ *  words that are on no list (a tool's name, a subject) - the ONE relaxation the operator approved (2026-12-20) - when
+ *  `relax` is true, which only the owner's own idea, for the search egress, ever sets (boundary.ts ownerRelaxation).
+ *  Such a word must be the note's own word (never invented). Still refused, relax or not: more than MAX_TOPIC_WORDS
+ *  words or any sentence punctuation (a sentence); a DENY token; an email, a handle, a URL or a URL path, a street
+ *  address; a word that reads as a person's name in the note (noteFacts); a number other than a year; a run of
+ *  COPY_RUN words copied from the note. `owned` = the off-list words the phrase was allowed (they pass gate() for the
+ *  question formed from this topic, and only for it). */
+export function topicGate(phrase: string, ev: Evidence, deny: ReadonlySet<string>, lex: Lexicon, personal: string[], relax: boolean,
+  facts = noteFacts(personal, lex)): TopicResult {
+  const c = cleanText(String(phrase ?? "")).replace(/\s+/g, " ").trim();
+  if (!c || c.length > MAX_TOPIC_CHARS) return { ok: false, code: "length", tokens: [] };
+  if (/@/.test(c)) return { ok: false, code: /[\p{L}\p{N}]@[\p{L}\p{N}-]+\./u.test(c) ? "email" : "handle", tokens: [] };
+  if (/[/\\]|:\/\/|\bwww\./i.test(c)) return { ok: false, code: "url_path", tokens: [] };
+  if (/[.!?;:,"“”()[\]{}]/.test(c)) return { ok: false, code: "sentence", tokens: [] };
+  const t = tokens(c);
+  if (!t.length) return { ok: false, code: "length", tokens: [] };
+  if (t.length > MAX_TOPIC_WORDS) return { ok: false, code: "sentence", tokens: [] };
+  const di = deniedIn(c, deny);
+  const denied = t.filter((_w, i) => di.has(i));
+  if (denied.length) return { ok: false, code: "denied_token", tokens: [...new Set(denied)] };
+  const numbers = t.filter((w) => hasDigit(w) && !YEAR.test(w));
+  if (numbers.length) return { ok: false, code: "number", tokens: [...new Set(numbers)] };
+  for (const [code, set] of [["person_name", facts.name], ["email", facts.email], ["handle", facts.handle], ["address", facts.address]] as const) {
+    const hit = t.filter((w) => set.has(w));
+    if (hit.length) return { ok: false, code, tokens: [...new Set(hit)] };
+  }
+  // two Title-case words off every list, side by side, as the model wrote them: a name it did not copy from the note
+  const raw = c.split(/\s+/);
+  for (let i = 0; i + 1 < raw.length; i++) {
+    const a = raw[i], b = raw[i + 1];
+    if (TITLE_CASE.test(a) && TITLE_CASE.test(b) && !lex.words.has(a.toLowerCase()) && !lex.words.has(b.toLowerCase()) && !FRAME.has(a.toLowerCase()) && !FRAME.has(b.toLowerCase())) {
+      return { ok: false, code: "person_name", tokens: [a.toLowerCase(), b.toLowerCase()] };
+    }
+  }
+  const e = evidenceTokens(ev);
+  const offList = t.filter((w) => !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w));
+  if (offList.some((w) => facts.url.has(w))) return { ok: false, code: "url_path", tokens: [...new Set(offList.filter((w) => facts.url.has(w)))] };
+  const notAllowed = offList.filter((w) => !relax || !facts.words.has(w));
+  if (notAllowed.length) return { ok: false, code: "token_not_allowed", tokens: [...new Set(notAllowed)] };
+  const mine = new Set<string>();
+  for (const f of personal) for (const g of grams(tokens(f), COPY_RUN)) mine.add(g);
+  const copied = [...grams(t, COPY_RUN)].filter((g) => mine.has(g) && !e.runs.has(g));
+  if (copied.length) return { ok: false, code: "personal_copy", tokens: [...new Set(copied.flatMap((g) => g.split(" ")))] };
+  return { ok: true, topic: t.join(" "), owned: new Set(relax ? offList : []) };
 }

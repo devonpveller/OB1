@@ -15,7 +15,7 @@
  */
 import {
   BOUNDARY_VERSION, canonicalLink, cleanText, deniedIn, denySet, type Evidence, gate, type GateCode, lexicon, type Lexicon,
-  linkPathRefusal, ownerGate, type PublicPage, templateQuestion, tokens, topicOf,
+  linkPathRefusal, MAX_TOPIC_CHARS, noteFacts, ownerGate, type PublicPage, templateQuestion, tokens, topicGate, topicOf,
 } from "./boundary-gate.ts";
 import { judgeAddresses } from "./intake-fetch.ts";
 import { type Budget, DEPTH_NAMES, type DepthName, resolveDepth, runCeilings } from "./depth.ts";
@@ -57,6 +57,8 @@ export interface GateRecord {
   lexicon_version: string;
   purpose: Purpose;
   accepted_by: "model" | "template" | "owner" | null;
+  /** rw-idea-topics-first: how many of the question's words were the OWNER's own topic words (the relaxation); absent = 0 */
+  owned?: number;
   candidate_sha256: string | null;
   evidence: Array<{ url: string; sha256: string }>;
   refusal: Refusal | null;
@@ -82,6 +84,10 @@ export interface BoundaryDeps {
    *  reserved address (or does not resolve) is refused before its fetch (intake-fetch.ts judgeAddresses). */
   resolve: (host: string) => Promise<string[]>;
   lexicon?: Lexicon;
+  /** rw-idea-topics-first: the SAME proposer call path as `propose` (the local model through the research service's
+   *  LiteLLM key, tag request-boundary, JSON mode, the boundary's timeout), raw: the model's answer text. The idea path
+   *  asks it for the idea's topics and for one question per topic. Absent = no model (every answer empty). */
+  ask?: (system: string, user: string) => Promise<string>;
 }
 
 export const MAX_LINKS = 5;
@@ -112,16 +118,24 @@ export function canonicalJson(v: unknown): string {
 
 const BAD_SUB = /^(service|system|anonymous):/i;
 
-export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps): Promise<BoundaryVerdict> {
+/** What formDerivedRequest and formIdeaResearch share: the owner check, the public links (fetched, a snapshot), the
+ *  DENY set, the evidence, the personal texts - and the verdict record they both fill. */
+interface Prepared {
+  lex: Lexicon; record: GateRecord; pages: PublicPage[]; finalOf: Map<string, string>; deny: ReturnType<typeof denySet>;
+  ev: Evidence; personal: string[]; purpose: Purpose;
+}
+const refusalVerdict = async (record: GateRecord, refusal: Refusal, ownerView: OwnerView | null): Promise<BoundaryVerdict & { ok: false }> => {
+  record.refusal = refusal;
+  return { ok: false, refusal, record, verdict_id: await sha256Hex(canonicalJson(record)), owner_view: ownerView };
+};
+
+async function prepare(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps): Promise<{ ok: true; p: Prepared } | { ok: false; verdict: BoundaryVerdict & { ok: false } }> {
   const lex = deps.lexicon ?? lexicon();
   const record: GateRecord = {
     boundary_version: BOUNDARY_VERSION, lexicon_version: lex.version, purpose, accepted_by: null, candidate_sha256: null,
     evidence: [], refusal: null, tried: 0, codes: [], links_dropped: 0,
   };
-  const refuse = async (refusal: Refusal, ownerView: OwnerView | null = null): Promise<BoundaryVerdict> => {
-    record.refusal = refusal;
-    return { ok: false, refusal, record, verdict_id: await sha256Hex(canonicalJson(record)), owner_view: ownerView };
-  };
+  const refuse = async (refusal: Refusal) => ({ ok: false as const, verdict: await refusalVerdict(record, refusal, null) });
   const owner = String(item.owner_sub ?? "").trim();
   if (!owner || BAD_SUB.test(owner)) return refuse("no_owner");
   const fields = Object.fromEntries(Object.entries(item.fields ?? {}).map(([k, v]) => [k, String(v ?? "")]));
@@ -153,46 +167,203 @@ export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, d
   if (purpose === "digest-article" && !pages.length) return refuse(rawLinks.length ? "link_not_public" : "no_public_evidence");
 
   const deny = denySet({ ownerSub: owner, identity, fields, links: rawLinks, publicLinks: pages.map((p) => p.url), id: item.id });
-  const ev: Evidence = { pages };
-  const personal = Object.values(fields);
+  return { ok: true, p: { lex, record, pages, finalOf, deny, ev: { pages }, personal: Object.values(fields), purpose } };
+}
+
+type Candidate = { q: string; topic: string | null; by: "model" | "template"; owned?: ReadonlySet<string> };
+
+/** One candidate through the gate; accepted, the verdict of its derived request (its own copy of the record). */
+async function judge(p: Prepared, cand: Candidate): Promise<{ ok: true; verdict: BoundaryVerdict & { ok: true } } | { ok: false; code: GateCode | "identity_token"; tokens: string[] }> {
+  const { record, ev, deny, lex, personal, pages, finalOf, purpose } = p;
+  record.tried++;
+  const owned = cand.owned ?? new Set<string>();
+  const g = gate(cleanText(cand.q).trim(), ev, deny, lex, personal, owned);
+  record.codes.push(g.ok ? "ok" : g.code);
+  if (!g.ok) return { ok: false, code: g.code, tokens: g.tokens };
+  // round 2 (TF1): the stored question IS the string the gate judged (cleanText: no invisible characters)
+  const question = cleanText(cand.q).trim();
+  const topic = (cand.topic ?? (pages[0] ? templateQuestion(pages[0].title, deny)?.topic : null) ?? topicOf(question)) || topicOf(question);
+  // belt and braces (section 2.3, "an identity token present after the fallback"): neither string holds a DENY token
+  if (deniedIn(question, deny).size || deniedIn(topic, deny).size || question !== cleanText(question)) return { ok: false, code: "identity_token", tokens: [] };
+  const usedOwned = tokens(question).filter((w) => owned.has(w)).length;
+  const rec: GateRecord = { ...record, evidence: [...record.evidence], codes: [...record.codes], accepted_by: cand.by, candidate_sha256: await sha256Hex(question), ...(usedOwned ? { owned: usedOwned } : {}) };
+  const verdict_id = await sha256Hex(canonicalJson(rec));
+  return {
+    ok: true,
+    verdict: {
+      ok: true, record: rec, verdict_id,
+      request: { question, topic, links: pages.map((x) => x.url), final_links: pages.flatMap((x) => finalOf.has(x.url) ? [finalOf.get(x.url)!] : []), purpose, boundary: { version: BOUNDARY_VERSION, lexicon: lex.version, verdict_id, evidence: rec.evidence } },
+    },
+  };
+}
+
+export async function formDerivedRequest(item: PersonalItem, purpose: Purpose, deps: BoundaryDeps): Promise<BoundaryVerdict> {
+  const pr = await prepare(item, purpose, deps);
+  if (!pr.ok) return pr.verdict;
+  const p = pr.p;
+  const { record, pages, deny } = p;
 
   // candidates: the model's (not for an article: the article is the subject, the template is the question), then
   // the template from each fetched page's title
   let proposed: string[] = [];
   if (purpose !== "digest-article") {
-    proposed = (await deps.propose(item, ev).catch(() => [] as string[]))
+    proposed = (await deps.propose(item, p.ev).catch(() => [] as string[]))
       .filter((x) => typeof x === "string").slice(0, MAX_CANDIDATES);
   }
-  const candidates: Array<{ q: string; topic: string | null; by: "model" | "template" }> = proposed.map((q) => ({ q, topic: null, by: "model" as const }));
-  for (const p of pages) {
-    const t = templateQuestion(p.title, deny);
+  const candidates: Candidate[] = proposed.map((q) => ({ q, topic: null, by: "model" as const }));
+  for (const pg of pages) {
+    const t = templateQuestion(pg.title, deny);
     if (t) candidates.push({ q: t.question, topic: t.topic, by: "template" });
   }
-  if (!candidates.length) return refuse(pages.length ? "no_candidate_passed" : "no_public_evidence");
+  if (!candidates.length) return refusalVerdict(record, pages.length ? "no_candidate_passed" : "no_public_evidence", null);
 
   let best: OwnerView | null = null;
   for (const cand of candidates) {
-    record.tried++;
-    const g = gate(cleanText(cand.q).trim(), ev, deny, lex, personal);
-    record.codes.push(g.ok ? "ok" : g.code);
-    if (!g.ok) {
-      if (!best && cand.by === "model") best = { candidate: cand.q.slice(0, 300), failing: g.tokens.slice(0, 20), code: g.code };
-      continue;
-    }
-    // round 2 (TF1): the stored question IS the string the gate judged (cleanText: no invisible characters)
-    const question = cleanText(cand.q).trim();
-    const topic = (cand.topic ?? (pages[0] ? templateQuestion(pages[0].title, deny)?.topic : null) ?? topicOf(question)) || topicOf(question);
-    // belt and braces (section 2.3, "an identity token present after the fallback"): neither string holds a DENY token
-    if (deniedIn(question, deny).size || deniedIn(topic, deny).size || question !== cleanText(question)) return refuse("identity_token", best);
-    record.accepted_by = cand.by;
-    record.candidate_sha256 = await sha256Hex(question);
-    const verdict_id = await sha256Hex(canonicalJson(record));
-    return {
-      ok: true, record, verdict_id,
-      request: { question, topic, links: pages.map((p) => p.url), final_links: pages.flatMap((p) => finalOf.has(p.url) ? [finalOf.get(p.url)!] : []), purpose, boundary: { version: BOUNDARY_VERSION, lexicon: lex.version, verdict_id, evidence: record.evidence } },
-    };
+    const j = await judge(p, cand);
+    if (j.ok) return j.verdict;
+    if (j.code === "identity_token") return refusalVerdict(record, "identity_token", best);
+    if (!best && cand.by === "model") best = { candidate: cand.q.slice(0, 300), failing: j.tokens.slice(0, 20), code: j.code };
   }
-  return refuse("no_candidate_passed", purpose === "idea-research" ? best : null);
+  return refusalVerdict(record, "no_candidate_passed", purpose === "idea-research" ? best : null);
+}
+
+// ── rw-idea-topics-first (operator 2026-12-20): TOPICS FIRST, one question per topic, the private run last ─────────────
+/** At most this many of the idea's topics are used, one derived job each (the rest are dropped without error). */
+export const MAX_TOPICS = 3;
+/** At most this many derived jobs per idea hand-back (link-title templates first, then one per topic). */
+export const MAX_IDEA_QUESTIONS = 3;
+/** ONE stricter re-ask of the topics, only when the first answer gives no topic that passes. */
+export const TOPIC_REASKS = 1;
+/** The private run's question is the idea's own wording, at most this long (slot 580 idea_handback_run_private: 3-2000). */
+export const MAX_PRIVATE_QUESTION = 2000;
+
+export const TOPICS_SYSTEM =
+  `You find the separate subjects of a PRIVATE NOTE so each can be researched in a public library. List up to 5 short, ` +
+  `generic topic phrases, 1 to 4 words each - a subject, a technique, a tool's name - one per separate subject the note ` +
+  `is about, using the note's own subject words or common words. Never a person's name, an email address, a phone ` +
+  `number, a street address, a handle, a link, a number other than a year, or a whole sentence. Answer JSON: {"topics": ["..."]}.`;
+export const TOPICS_STRICT_SYSTEM =
+  `${TOPICS_SYSTEM} An empty list is NOT allowed: always give at least one topic - at the least the general subject ` +
+  `area of the note in 1 to 3 common words (for example "home heating" or "small gardens").`;
+export const QUESTION_SYSTEM =
+  `You write ONE short, generic research question about the TOPIC below for a public research library, using common ` +
+  `words and the topic's own words only. Answer JSON: {"questions": ["..."]}.`;
+
+/** The topics call's user text: the note (the model is local; its answer is only a proposal) and the public pages. */
+export const topicsUser = (item: PersonalItem, ev: Evidence) => proposerUser(item, ev);
+/** The question call sees the topic phrase ONLY - nothing of the note. */
+export const questionUser = (topic: string) => `TOPIC: ${topic}`;
+
+export function parseTopics(raw: string): string[] {
+  const j = JSON.parse(raw);
+  const ts = Array.isArray(j) ? j : (j?.topics ?? []);
+  return Array.isArray(ts) ? ts.filter((x: unknown) => typeof x === "string") : [];
+}
+
+/** The relaxation applies ONLY to the owner's own idea, for the search egress (the research service's private search
+ *  gateway): the requester is the idea's owner. Never another inlet, another purpose, another requester, or a cloud model. */
+export function ownerRelaxation(item: PersonalItem, purpose: Purpose, ctx: IdeaContext): boolean {
+  const owner = String(item.owner_sub ?? "").trim();
+  return item.kind === "idea" && purpose === "idea-research" && ctx.egress === "search" && !!owner && ctx.requester === owner;
+}
+export interface IdeaContext { requester: string; egress: "search" | "cloud" }
+
+/** Counts and codes only - what the drain logs (never a topic, a question or the model's text). */
+export interface IdeaTally { topic_calls: number; question_calls: number; topics: number; topics_passed: number; errors: string[]; codes: string[] }
+
+export type IdeaOutcome =
+  | { kind: "derived"; verdicts: Array<BoundaryVerdict & { ok: true }>; record: GateRecord; tally: IdeaTally }
+  | { kind: "private"; question: string; record: GateRecord; verdict_id: string; tally: IdeaTally }
+  | { kind: "refused"; verdict: BoundaryVerdict & { ok: false }; tally: IdeaTally };
+
+const errCode = (e: unknown) => (e instanceof SyntaxError ? "bad_json" : String((e as Error)?.name || "error")).slice(0, 40);
+
+/** The question of the private run when nothing shareable passed: built by the system from the idea's own wording (the
+ *  person types nothing). It goes ONLY to idea_handback_run_private - a 'personal' job, its report the owner's alone, run
+ *  with no web search (boundary-ideas.ts) - never to the search egress, a derived (shared) job or a cloud model. */
+export function privateQuestion(item: PersonalItem): string {
+  const f = item.fields ?? {};
+  const title = cleanText(String(f.title ?? "")).replace(/\s+/g, " ").trim();
+  const body = cleanText(String(f.summary ?? Object.entries(f).filter(([k]) => k !== "title").map(([, v]) => v).join(" "))).replace(/\s+/g, " ").trim();
+  const q = [title, body].filter(Boolean).join(": ");
+  return (q.length >= 3 ? q : `${q} (idea)`).slice(0, MAX_PRIVATE_QUESTION);
+}
+
+/** THE IDEA PATH (rw-idea-topics-first). Never asks the person to write a question:
+ *   0. the existing link-title templates (a fetched public page's title, the strict gate) - kept, first;
+ *   1. the local model lists the idea's TOPICS; each passes topicGate (the owner-topic relaxation only when
+ *      ownerRelaxation says so); none passes -> ONE stricter re-ask (TOPIC_REASKS);
+ *   2. one question per passing topic (MAX_TOPICS, at most MAX_IDEA_QUESTIONS jobs in all): the model's question (it sees
+ *      the topic only), else the frame "What is publicly known about <topic>?" - EACH through gate() with that topic's
+ *      owned words; every accepted question is its own derived job;
+ *   3. nothing passed -> the private run (kind 'private': the idea's own wording, local only).
+ *  A model error or timeout counts as an empty answer; its code is tallied (never its text). */
+export async function formIdeaResearch(item: PersonalItem, deps: BoundaryDeps, ctx: IdeaContext): Promise<IdeaOutcome> {
+  const tally: IdeaTally = { topic_calls: 0, question_calls: 0, topics: 0, topics_passed: 0, errors: [], codes: [] };
+  const pr = await prepare(item, "idea-research", deps);
+  if (!pr.ok) return { kind: "refused", verdict: pr.verdict, tally };
+  const p = pr.p;
+  const relax = ownerRelaxation(item, "idea-research", ctx);
+  const out: Array<BoundaryVerdict & { ok: true }> = [];
+  const seen = new Set<string>();
+  const accept = async (cand: Candidate): Promise<boolean> => {
+    if (out.length >= MAX_IDEA_QUESTIONS) return false;
+    const key = cleanText(cand.q).trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    const j = await judge(p, cand);
+    if (!j.ok) return false;
+    seen.add(key);
+    out.push(j.verdict);
+    return true;
+  };
+  // 0. the link-title templates (unchanged behaviour: the strict gate, no owned words)
+  for (const pg of p.pages) {
+    const t = templateQuestion(pg.title, p.deny);
+    if (t) await accept({ q: t.question, topic: t.topic, by: "template" });
+  }
+  // 1. the topics, then at most ONE stricter re-ask
+  const ask = async (system: string, user: string): Promise<string | null> => {
+    if (!deps.ask) { tally.errors.push("no_model"); return null; }
+    try { return await deps.ask(system, user); } catch (e) { tally.errors.push(errCode(e)); return null; }
+  };
+  const facts = noteFacts(p.personal, p.lex);
+  const topicsOf = async (strict: boolean) => {
+    tally.topic_calls++;
+    const raw = await ask(strict ? TOPICS_STRICT_SYSTEM : TOPICS_SYSTEM, topicsUser(item, p.ev));
+    let proposed: string[] = [];
+    if (raw !== null) { try { proposed = parseTopics(raw); } catch (e) { tally.errors.push(errCode(e)); } }
+    tally.topics += proposed.length;
+    const passed: Array<{ topic: string; owned: Set<string> }> = [];
+    for (const t of proposed) {
+      const g = topicGate(t, p.ev, p.deny, p.lex, p.personal, relax, facts);
+      tally.codes.push(g.ok ? "ok" : g.code);
+      if (g.ok && !passed.some((x) => x.topic === g.topic)) passed.push({ topic: g.topic, owned: g.owned });
+    }
+    return passed;
+  };
+  if (out.length < MAX_IDEA_QUESTIONS) {
+    let topics = await topicsOf(false);
+    for (let r = 0; !topics.length && r < TOPIC_REASKS; r++) topics = await topicsOf(true);
+    tally.topics_passed = topics.length;
+    // 2. one question per topic
+    for (const t of topics.slice(0, MAX_TOPICS)) {
+      if (out.length >= MAX_IDEA_QUESTIONS) break;
+      tally.question_calls++;
+      const raw = await ask(QUESTION_SYSTEM, questionUser(t.topic));
+      let q = "";
+      if (raw !== null) {
+        try { const j = JSON.parse(raw); const qs = Array.isArray(j) ? j : (j?.questions ?? []); q = Array.isArray(qs) && typeof qs[0] === "string" ? qs[0] : ""; }
+        catch (e) { tally.errors.push(errCode(e)); }
+      }
+      const topic = t.topic.slice(0, MAX_TOPIC_CHARS);
+      if (q && await accept({ q, topic, by: "model", owned: t.owned })) continue;
+      await accept({ q: `What is publicly known about ${t.topic}?`, topic, by: "template", owned: t.owned });
+    }
+  }
+  if (out.length) return { kind: "derived", verdicts: out, record: out[0].record, tally };
+  // 3. nothing shareable: the private run (the record says why, in codes only)
+  p.record.refusal = p.pages.length || p.record.tried ? "no_candidate_passed" : "no_public_evidence";
+  return { kind: "private", question: privateQuestion(item), record: p.record, verdict_id: await sha256Hex(canonicalJson(p.record)), tally };
 }
 
 /** rw-boundary-ideas (plan 09 D7): the request an OWNER approved for their idea after the boundary could not phrase it.

@@ -7,6 +7,7 @@
 //            wording = outcome unchanged; archived = 409 refinery-archived; a new wording is the next revision, status dirty,
 //            and the revision's research_job_id stays NULL until the request boundary forms its job (slot 580)
 //   research POST /ideas/{id}/research-now, GET /ideas/{id}/research, POST .../research/approve|private   ideas/routes.ts, review.ts
+//            (rw-idea-topics-first: the GET carries `jobs` - review.ts researchState / slot 822 idea_handback_jobs)
 //   archive  POST /workbench/ideas/{id}/archive | /reopen   ideas/repo.ts archiveIdea / reopenIdea (rwr-idea-archive-api):
 //            archived_from remembers the state; 404 for a foreign or missing idea; 409 already-archived / not-archived
 //   seed     POST /workbench/documents/seed {idea_id}       documents/seed.ts seedFromIdea: 409 with the path when the idea has its
@@ -115,8 +116,14 @@ export function createFake({ now = () => Date.now() } = {}) {
       if (!i) return NOT_FOUND;
       if (verb === "research" && method === "GET") {
         const r = research.get(i.id);
-        return { status: 200, body: r ? { idea_id: i.id, state: r.state, revision: i.revisions.length, job_id: r.job ?? null, updated_at: iso(), review: r.state === "awaiting_owner" ? { candidate: r.candidate, failing: r.failing, code: "refused", refusal: "refused" } : null }
-          : { idea_id: i.id, state: "none", revision: null, job_id: null, review: null } };
+        // review.ts researchState: `jobs` only when the hand-back names a job (slot 822 idea_handback_jobs, in order: the first job,
+        // then more_jobs); a derived job's public question, a private run's question never (null)
+        const jobs = !r || !r.job ? [] : (r.jobs ?? [{ status: "queued", run: r.run ?? "derived", question: null }]).map((j, k) => ({
+          job_id: k === 0 ? r.job : j.id ?? `${r.job.slice(0, -2)}${String(k).padStart(2, "0")}`, run: j.run ?? "derived", status: j.status ?? "queued",
+          question: (j.run ?? "derived") === "derived" ? (j.question ?? null) : null,
+        }));
+        return { status: 200, body: r ? { idea_id: i.id, state: r.state, revision: i.revisions.length, job_id: r.job ?? null, updated_at: iso(), review: r.state === "awaiting_owner" ? { candidate: r.candidate, failing: r.failing, code: "refused", refusal: "refused" } : null, jobs }
+          : { idea_id: i.id, state: "none", revision: null, job_id: null, review: null, jobs: [] } };
       }
       if (method !== "POST") return { status: 404, body: { error: "not found" } };
       if (verb === "edit") {
@@ -146,7 +153,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       // research/approve and research/private: only while the owner's review waits
       const r = research.get(i.id);
       if (!r || r.state !== "awaiting_owner") return { status: 409, body: { error: NOT_WAITING, code: "not-awaiting-owner" } };
-      research.set(i.id, { state: "queued", job: uid("b3") });
+      research.set(i.id, { state: "queued", job: uid("b3"), run: verb === "research/approve" ? "derived" : "private" });
       return { status: verb === "research/approve" ? 202 : 202, body: { outcome: "queued", run: verb === "research/approve" ? "derived" : "private", job_id: research.get(i.id).job } };
     }
     if (method === "GET" && (p === "/workbench/documents/state" || p === "/workbench/documents/resolve")) {
@@ -178,6 +185,8 @@ export function createFake({ now = () => Date.now() } = {}) {
     }
     if (name === "await-owner") { research.set(arg.id, { state: "awaiting_owner", candidate: arg.candidate ?? "a question", failing: arg.failing ?? ["a name"] }); return {}; }
     if (name === "research-state") { research.set(arg.id, { state: arg.state }); return {}; } // refused | delivered | failed | queued ...
+    // rw-idea-topics-first: the drain formed the idea's questions (one derived job per topic) or its private run; jobs: [{ status, question, run }]
+    if (name === "research-jobs") { research.set(arg.id, { state: arg.state ?? "queued", job: uid("c4"), jobs: arg.jobs }); return {}; }
     if (name === "configure-research") { state.researchConfigured = !!arg.on; return {}; }
     if (name === "mode") { state.mode = arg.mode; return {}; }
     if (name === "doc-state") { state.docState = arg.mode; return {}; }

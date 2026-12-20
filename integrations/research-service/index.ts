@@ -1190,6 +1190,10 @@ const boundaryDeps: BoundaryDeps = {
   propose: async (it, ev) =>
     parseProposals(await chat(PROPOSER_SYSTEM, proposerUser(it, ev),
       { json: true, nothink: true, tags: ["request-boundary"], signal: AbortSignal.timeout(BOUNDARY_PROPOSE_TIMEOUT_MS) })),
+  // rw-idea-topics-first: the SAME call path (the research service's key, the local alias, tag request-boundary, JSON
+  // mode, the boundary's timeout), raw - the idea path asks it for the idea's topics and one question per topic
+  ask: (system, user) =>
+    chat(system, user, { json: true, nothink: true, tags: ["request-boundary"], signal: AbortSignal.timeout(BOUNDARY_PROPOSE_TIMEOUT_MS) }),
   fetchPublic: async (u) => {
     const r = await fetchPage(u);
     if (!r.page) return null;
@@ -1219,8 +1223,8 @@ async function ideaDrainTick(): Promise<void> {
   try {
     const o = await drainIdeaHandbacks(() => pool.connect(), boundaryDeps);
     ideaDrainMissing = false;
-    if (o.formed) wake();
-    if (o.formed || o.awaiting || o.refused || o.superseded) console.log(`[boundary-ideas] ${JSON.stringify(o)}`);
+    if (o.formed || o.private) wake();
+    if (o.formed || o.awaiting || o.refused || o.superseded || o.private) console.log(`[boundary-ideas] ${JSON.stringify(o)}`);
   } catch (e) {
     const code = (e as { fields?: { code?: string } }).fields?.code;
     if (code === "42883" || code === "42P01") {
