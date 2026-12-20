@@ -58,7 +58,7 @@ describe.skipIf(!have)("the Settings fake is the server's slot 811", () => {
     expect(humanList(["a"])).toBe("a");
     expect(humanList(["a", "b"])).toBe("a or b");
     expect(humanList(["a", "b", "c"])).toBe("a, b or c");
-    expect(limitsPhrase({ type: "string", validation: {} })).toBeNull();
+    expect(limitsPhrase({ key: "x", type: "string", validation: {} })).toBeNull();
   });
 
   it("the list route puts unit, unit_divisor (a number, 1 by default) and limits on every row (store.ts), and the fake's rows have all three", () => {

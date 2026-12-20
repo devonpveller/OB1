@@ -11,7 +11,7 @@ import { setFetcher } from "../src/lib/api";
 import { resetState } from "../src/lib/state";
 import { createFake } from "../e2e/voices-fake.mjs";
 
-const R = (o: Record<string, unknown>) => ({ tier: "user", help: "", default: null, env: null, validation: {}, editable: true, tag: "only_you", unit: null, unit_divisor: 1, ...o });
+const R = (o: Record<string, unknown> & { key: string }) => ({ tier: "user", help: "", default: null, env: null, validation: {}, editable: true, tag: "only_you", unit: null, unit_divisor: 1, ...o });
 const ROWS = [
   R({ key: "research.default_depth", type: "enum", section: "research", position: 10, label: "How deep a run goes", default: "standard", validation: { enum: ["quick", "standard", "deep"], labels: { quick: "Quick", standard: "Standard", deep: "Deep" } } }),
   R({ key: "refinery.dormancy_days", type: "integer", section: "refinery", position: 20, label: "A quiet idea rests after", default: 14, unit: "days", validation: { min: 0, max: 365, labels: { "0": "Never" } } }),
