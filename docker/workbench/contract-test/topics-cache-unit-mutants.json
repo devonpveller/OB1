@@ -658,5 +658,35 @@
         "replace": "if (true) {\n              try {\n                await c.queryObject(\"ROLLBACK\");"
       }
     ]
+  },
+  {
+    "name": "N-1 (review 4) pre-send check only for statements without bind args (`&& args.length === 0`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && args.length === 0) throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
+  },
+  {
+    "name": "N-2 (review 4) post-answer check only for statements without bind args (`&& args.length === 0`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": ".rows;\n      if (signal.aborted) throw new Error(ABANDONED);\n      return rows;",
+        "replace": ".rows;\n      if (signal.aborted && args.length === 0) throw new Error(ABANDONED);\n      return rows;"
+      }
+    ]
+  },
+  {
+    "name": "N-4 (review 4) pre-send check only for short statements (`&& sql.length < 30`)",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "if (signal.aborted) throw new Error(ABANDONED);\n      const rows",
+        "replace": "if (signal.aborted && sql.length < 30) throw new Error(ABANDONED);\n      const rows"
+      }
+    ]
   }
 ]

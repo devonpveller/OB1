@@ -14,7 +14,8 @@ type Fake = {
   released: number;
   silent: boolean;
   queries: string[];
-  queryObject: (sql: string) => Promise<{ rows: unknown[] }>;
+  calls: [string, unknown[] | undefined][];
+  queryObject: (sql: string, args?: unknown[]) => Promise<{ rows: unknown[] }>;
   end: () => Promise<void>;
   release: () => void;
 };
@@ -23,9 +24,10 @@ function fakePool() {
   const state = { connectSilent: false, connects: 0, lateConnect: [] as (() => void)[] };
   const mk = (): Fake => {
     const f: Fake = {
-      id: clients.length + 1, connected: true, ended: 0, released: 0, silent: false, queries: [],
-      queryObject: (sql: string) => {
+      id: clients.length + 1, connected: true, ended: 0, released: 0, silent: false, queries: [], calls: [],
+      queryObject: (sql: string, args?: unknown[]) => {
         f.queries.push(sql);
+        f.calls.push([sql, args]);
         if (f.silent) return new Promise(() => {}); // half-open: never answers
         return Promise.resolve({ rows: [{ sql }] });
       },
@@ -183,43 +185,87 @@ Deno.test("poolDb(signal), review 1 D2: a statement answered after the abandon t
   assertEquals(thrown, [ABANDONED]);
 });
 
-// The class "guardedDb's pre-send check, for every statement kind a tx can send after the abandon" (review 3 / OWN-8): the check must not exempt
-// any statement text, and the tx's own COMMIT / ROLLBACK must not go out on the dropped client either.
-async function afterAbandon(body: (t: { query: (s: string) => Promise<unknown[]> }) => Promise<unknown>) {
+// The class "guardedDb's guard, for every statement shape a tx can send around the abandon" (review 3/4, OWN-8..N-4). ONE table over statement shapes,
+// run through BOTH guard paths: (1) before send: the abandon fires while the callback awaits something that is not the database, then it sends the
+// shape (swallowing the refusal, or not); (2) after a late answer: the shape is in flight when the abandon fires and the database answers afterwards.
+// Nothing may be sent after the abandon, and a late answer must give ABANDONED (the callback never sees the late rows).
+const LONG = "SELECT " + Array.from({ length: 30 }, (_, i) => `c${i}`).join(", ") + " FROM some_table WHERE x = 1"; // over 100 characters
+const SHAPES: { name: string; sql: string; args?: unknown[] }[] = [
+  { name: "short, no args (probe F shape)", sql: "SELECT 1" },
+  { name: "long (over 100 characters)", sql: LONG },
+  { name: "with bind args (the topics load shape)", sql: "SELECT $1::int, $2::text", args: [1, "x"] },
+  { name: "long with bind args", sql: LONG + " AND y = $1", args: [7] },
+  { name: "COMMIT", sql: "COMMIT" },
+  { name: "ROLLBACK", sql: "ROLLBACK" },
+  { name: "BEGIN", sql: "BEGIN" },
+];
+type Q = (s: string, a?: unknown[]) => Promise<unknown[]>;
+async function beforeSend(body: (t: { query: Q }) => Promise<unknown>) {
   const { pool, clients } = fakePool();
   const ac = new AbortController();
   const p = poolDb(pool, ac.signal).tx(async (t) => {
     await t.query("A");
     await new Promise((r) => setTimeout(r, 30)); // not a database call; the abandon fires during it
-    return await body(t);
+    return await body(t as unknown as { query: Q });
   });
-  const rej = assertRejects(() => p, Error); // ABANDONED, or the callback's own error: either way the call is rejected at the abandon
+  const rej = assertRejects(() => p, Error);
   await new Promise((r) => setTimeout(r, 10));
   ac.abort();
   await rej;
   await new Promise((r) => setTimeout(r, 60));
   return clients[0];
 }
-Deno.test("poolDb(signal), review 3 probe G: a callback that swallows the abandon error and returns normally gets no COMMIT sent on the dropped connection", async () => {
-  const c = await afterAbandon(async (t) => {
-    try { await t.query("B"); } catch { /* swallowed */ }
-    return "done";
+async function lateAnswer(sql: string, args?: unknown[]) {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const origConnect = pool.connect;
+  let answerLate!: () => void;
+  pool.connect = () => origConnect().then((c) => {
+    const f = c as unknown as Fake;
+    const q = f.queryObject;
+    let n = 0;
+    f.queryObject = (s: string, a?: unknown[]) => ++n === 2 ? (f.queries.push(s), f.calls.push([s, a]), new Promise((r) => { answerLate = () => r({ rows: [{ late: true }] }); })) : q(s, a);
+    return c;
   });
-  assertEquals(c.queries, ["BEGIN", "A"], "a statement (COMMIT?) was sent after the abandon");
-  assertEquals([c.ended, c.released], [1, 1]);
-});
-for (const kind of ["COMMIT", "ROLLBACK", "BEGIN", "SELECT 1"]) {
-  Deno.test(`poolDb(signal), review 3: a callback that sends ${kind} itself after the abandon is refused (no statement text is exempt from the pre-send check)`, async () => {
-    const c = await afterAbandon(async (t) => {
-      try { await t.query(kind); } catch { /* refused */ }
-      return "done";
+  const seen: unknown[] = [];
+  const thrown: string[] = [];
+  const p = poolDb(pool, ac.signal).tx(async (t) => {
+    try {
+      seen.push(await (t as unknown as { query: Q }).query(sql, args));
+    } catch (e) {
+      thrown.push((e as Error).message);
+      throw e;
+    }
+  });
+  const rej = assertRejects(() => p, Error, ABANDONED);
+  await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await rej;
+  answerLate();
+  await new Promise((r) => setTimeout(r, 10));
+  return { c: clients[0], seen, thrown };
+}
+for (const s of SHAPES) {
+  for (const swallow of [true, false]) {
+    Deno.test(`poolDb(signal), abandon table, before send: ${s.name}${swallow ? ", callback swallows the refusal (probe G shape)" : ", refusal propagates"}`, async () => {
+      const c = await beforeSend(async (t) => {
+        try { await t.query(s.sql, s.args); } catch (e) { if (!swallow) throw e; }
+        return "done";
+      });
+      assertEquals(c.calls.map((x) => x[0]), ["BEGIN", "A"], `${s.name}: a statement (or its COMMIT) was sent after the abandon`);
+      assertEquals([c.ended, c.released], [1, 1]);
     });
-    assertEquals(c.queries, ["BEGIN", "A"], `${kind} was sent after the abandon`);
+  }
+  Deno.test(`poolDb(signal), abandon table, late answer: ${s.name}`, async () => {
+    const { c, seen, thrown } = await lateAnswer(s.sql, s.args);
+    assertEquals(seen, [], `${s.name}: the callback received the late rows and went on`);
+    assertEquals(thrown, [ABANDONED]);
+    assertEquals(c.calls.map((x) => x[0]), ["BEGIN", s.sql], `${s.name}: something was sent after the abandon`);
   });
 }
-Deno.test("poolDb(signal), review 3: a callback that fails with its OWN error after the abandon gets no ROLLBACK sent on the dropped connection", async () => {
-  const c = await afterAbandon(() => Promise.reject(new Error("callback's own failure")));
-  assertEquals(c.queries, ["BEGIN", "A"], "a ROLLBACK was sent after the abandon");
+Deno.test("poolDb(signal), abandon table, before send: the callback fails with its OWN error (no ROLLBACK is sent on the dropped connection)", async () => {
+  const c = await beforeSend(() => Promise.reject(new Error("callback's own failure")));
+  assertEquals(c.calls.map((x) => x[0]), ["BEGIN", "A"], "a ROLLBACK was sent after the abandon");
 });
 
 Deno.test("poolDb(signal), fix round 1 probe C: an end() that never settles does not keep the pool slot - it goes back after the grace", async () => {
