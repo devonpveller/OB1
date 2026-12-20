@@ -207,7 +207,7 @@ a.row:hover { background: var(--bg); }
 .rl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; min-width: 0; }
 .rl-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
 .rl-item .pill { flex: none; }
-.rl-q { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.rl-q { display: flex; flex-direction: column; flex: 1 1 14em; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .rl-warn { border-color: var(--amber-line); background: var(--amber-soft); }
 .rl-warn .rl-pill { border-color: var(--amber-line); color: var(--amber-text); }
 .rl-fail { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }

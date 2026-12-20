@@ -353,12 +353,13 @@ export function ResearchLine({ rs, onRetry }: { rs: ResearchState; onRetry?: () 
       {v.note && <span className="meta" data-testid="rl-note">{v.note}</span>}
       {v.failed && (
         <div className="rl-fail" role="alert" data-testid="rl-failed">
-          <FailureCard testid="rl-failure"
-            what={v.failed.what === "private" ? words("Research on this idea did not finish: the private research stopped before its report was written.")
-              : words("Research on this idea did not finish: the research service stopped before every question was answered.")}
-            fixable={false}
-            next={words("Nothing is wrong with your idea and there is nothing for you to fix. The service tries again the next time this idea is researched on your schedule; Retry starts it now.")}
-            onRetry={onRetry} details={[]} />
+          {v.failed.what === "private"
+            ? <FailureCard testid="rl-failure" what={words("Research on this idea did not finish: the private research stopped before its report was written.")} fixable={false}
+                next={words("Nothing is wrong with your idea and there is nothing for you to fix. The service tries again the next time this idea is researched on your schedule; Retry starts it now.")}
+                onRetry={onRetry} details={[]} />
+            : <FailureCard testid="rl-failure" what={words("Research on this idea did not finish: the research service stopped before every question was answered.")} fixable={false}
+                next={words("Nothing is wrong with your idea and there is nothing for you to fix. The service tries again the next time this idea is researched on your schedule; Retry starts it now.")}
+                onRetry={onRetry} details={[]} />}
           <Link to="/research" className="btn sm" data-testid="rl-queue">Open the research queue</Link>
         </div>
       )}
