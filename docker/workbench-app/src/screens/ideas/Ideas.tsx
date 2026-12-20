@@ -4,6 +4,7 @@
 // known subject, so a different person on the page drops the list, the open idea, a half-typed revision and every read in
 // flight. An idea's text is shown here and nowhere else: not in the page title, the URL, a toast or the browser's storage.
 // "Research this idea" calls the idea's own research-now (the request boundary); it never opens Start research.
+// "+ Capture an idea" (rwr-idea-capture-ui) sits in the header, above the list at every size; the write is guarded for the person (see `capture`).
 // "Refine it in chat" is not shown: its screen is not built yet. "Discuss it as a podcast" opens the shared About dialog (components/about).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { topicId } from "../../lib/attention";
@@ -15,8 +16,11 @@ import { stateEpoch } from "../../lib/state";
 import { ago } from "../home/home-data";
 import { hrefOfPath } from "../documents/docs-data";
 import { PodAbout } from "../../components/about";
+import { FailureCard, words } from "../../components/failure";
+import { isSamePerson } from "../document-editor/editor-data";
+import { CapturePanel, type CaptureAnswer } from "./Capture";
 import {
-  approveQuestion, archive, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow,
+  approveQuestion, archive, captureIdea, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow,
   revise, runPrivately, STATE_LABEL, type IdeaDetail, type IdeaRow, type ResearchState, type Result,
 } from "./ideas-data";
 
@@ -44,13 +48,37 @@ function IdeasScreen({ subject }: { subject: string }) {
   // an address that names an idea (/ideas?idea=<id>, from Insights "Resume where I left off") opens it while it is listed; only an id is read from it
   const [sel, setSel] = useState<string | null>(() => { const v = new URLSearchParams(window.location.search).get("idea"); return v !== null && /^[0-9a-f-]{8,64}$/i.test(v) ? v : null; });
   const live = useRef(true);
-  const reload = useCallback(() => {
-    readIdeas().then(
-      (rows) => { if (live.current) setList({ state: "ok", rows }); },
-      () => { if (live.current) setList((l) => (l.state === "ok" ? l : { state: "failed" })); },
-    );
-  }, []);
-  useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, [reload]);
+  const toast = useToast();
+  const [capturing, setCapturing] = useState(false);
+  const captureBtn = useRef<HTMLButtonElement>(null);
+  const focusCapture = useRef(false); // when the panel closes the cursor goes back to its button
+  const reload = useCallback((): Promise<void> => readIdeas().then(
+    (rows) => { if (live.current) setList({ state: "ok", rows }); },
+    () => { if (live.current) setList((l) => (l.state === "ok" ? l : { state: "failed" })); },
+  ), []);
+  useEffect(() => { live.current = true; void reload(); return () => { live.current = false; }; }, [reload]);
+  useEffect(() => { if (focusCapture.current && !capturing) { focusCapture.current = false; captureBtn.current?.focus(); } });
+  const closeCapture = () => { focusCapture.current = true; setCapturing(false); };
+
+  // The one write of this panel. BEFORE it: the person signed in now is still the one this screen was opened for (the server's own answer,
+  // isSamePerson) AND the page's epoch has not moved (stateEpoch: the shell resets it when the person changes); either one failing writes nothing
+  // and keeps the typed text. AFTER it: an answer that arrives on a screen that is gone or whose epoch moved is not shown to anyone (no selection,
+  // no toast, no re-read): it belongs to the person who wrote it.
+  const capture = async (text: string): Promise<CaptureAnswer> => {
+    const epoch = stateEpoch();
+    const same = await isSamePerson(subject);
+    if (!live.current) return { kind: "dropped" };
+    if (!same || stateEpoch() !== epoch) return { kind: "person" };
+    const r = await captureIdea(text);
+    if (!live.current || stateEpoch() !== epoch) return { kind: "dropped" };
+    if (!r.ok) return { kind: r.kind, status: r.status };
+    await reload();
+    if (!live.current || stateEpoch() !== epoch) return { kind: "dropped" };
+    setSel(r.id);
+    closeCapture();
+    toast({ message: "Idea saved. It is private to you." });
+    return { kind: "saved" };
+  };
 
   const rows = list.state === "ok" ? list.rows : [];
   // the open idea: the chosen one while it is still listed, else the first of the list
@@ -62,11 +90,19 @@ function IdeasScreen({ subject }: { subject: string }) {
     <div className="screen ideas" data-testid="ideas">
       <div className="ideas-head">
         <h1>Ideas</h1>
-        <span className="meta">Only you see your ideas. An idea gathers its research, its document and its chats in one place.</span>
+        <span className="meta">Only you see your ideas. An idea gathers its research, its document, its chats and its podcasts in one place.</span>
+        <button type="button" className="btn pri ideas-capture" ref={captureBtn} aria-expanded={capturing} aria-controls={capturing ? "capture-panel" : undefined}
+          onClick={() => setCapturing(true)} data-testid="capture-open">+ Capture an idea</button>
       </div>
+      {capturing && <CapturePanel onSave={capture} onClose={closeCapture} />}
       {list.state === "loading" && <p className="meta" role="status" data-testid="ideas-loading">Loading your ideas...</p>}
       {list.state === "failed" && (
-        <p className="meta" data-testid="ideas-failed">Could not load your ideas. <button type="button" onClick={() => { setList({ state: "loading" }); reload(); }}>Try again</button></p>
+        <div data-testid="ideas-failed">
+          <FailureCard what={words("Your ideas could not be read.")} fixable={false} retryLabel={words("Try again")}
+            next={words("Nothing was changed. The server is not answering right now; try again in a moment, and an admin can see why if it keeps failing.")}
+            details={[]}
+            onRetry={async () => { setList({ state: "loading" }); await reload(); }} />
+        </div>
       )}
       {list.state === "ok" && rows.length === 0 && (
         <p className="empty card" data-testid="ideas-empty">You have no ideas yet. An idea you capture appears here, private to you.</p>
@@ -95,7 +131,7 @@ function IdeasScreen({ subject }: { subject: string }) {
               );
             })}
           </nav>
-          {openRow && <IdeaView key={openRow.id} row={openRow} subject={subject} onChanged={reload} />}
+          {openRow && <IdeaView key={openRow.id} row={openRow} subject={subject} onChanged={() => { void reload(); }} />}
         </div>
       )}
     </div>
