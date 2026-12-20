@@ -187,10 +187,16 @@ describe("claimLines: typed lines only from a claim's edge_type", () => {
 
 describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 topics, cited up to 12, near up to 9; wide and narrow board)", () => {
   const cases: [number, (i: number) => number, (i: number) => number][] = [
-    [3, (i) => [12, 1, 6][i], (i) => [9, 2, 0][i]], [7, (i) => [1, 5, 0, 10, 3, 7, 2][i], (i) => [3, 8, 0, 9, 1, 4, 2][i]],
+    [1, () => 12, () => 9], [3, (i) => [12, 1, 6][i], (i) => [9, 2, 0][i]], [7, (i) => [1, 5, 0, 10, 3, 7, 2][i], (i) => [3, 8, 0, 9, 1, 4, 2][i]],
     [12, (i) => (i * 5) % 13, (i) => (i * 3) % 10], [20, (i) => (i * 7) % 13, (i) => (i * 4) % 10],
   ];
-  for (const [n, k, m] of cases) for (const [name, g] of [["wide", GEOM_WIDE], ["narrow", GEOM_NARROW]] as const) {
+  // a tight ring puts every topic close to its neighbours and to the document box: names would land on dots and the box, fans would reach it
+  const TIGHT = { ...GEOM_WIDE, rx: 60, ry: 40 };
+  const CLOSE = { ...GEOM_WIDE, rx: 0, ry: 0 }; // one topic ON the document box, with a full fan sweeping across it
+  const boards = [["wide", GEOM_WIDE], ["narrow", GEOM_NARROW], ["tight", TIGHT], ["close", CLOSE]] as const;
+  for (const [n, k, m] of cases) for (const [name, g] of boards) {
+    if (name === "tight" && n > 3) continue;
+    if (name === "close" && n !== 1) continue;
     it(`${n} topics, ${name} board: no two dots overlap, no name overlaps a dot or another name, everything inside`, () => {
       const hubs = hubsOf(n, k), shownN = Math.min(n, 12);
       const gaps = Array.from({ length: Math.min(shownN, 6) }, (_, i) => ({ key: "g" + i, a: "t/" + i, z: "t/" + ((i + 2) % shownN), text: `unclear: Topic ${i} / Topic ${(i + 2) % shownN}` })).filter((x) => x.a !== x.z);
@@ -209,6 +215,9 @@ describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 
         for (const x of d) { const near = x.x + x.r > b.x0 && x.x - x.r < b.x1 && x.y + x.r > b.y0 && x.y - x.r < b.y1; expect(near, `${b.key} name on ${x.key}`).toBe(false); }
         for (let j = i + 1; j < boxes.length; j++) expect(b.x0 < boxes[j].x1 && boxes[j].x0 < b.x1 && b.y0 < boxes[j].y1 && boxes[j].y0 < b.y1, `${b.key} name on ${boxes[j].key}`).toBe(false);
       });
+      const docBox = { x0: g.w / 2 - 58, x1: g.w / 2 + 58, y0: g.h / 2 - 12, y1: g.h / 2 + 12 };
+      for (const x of d.filter((q) => q.kind !== "topic")) expect(x.x + x.r > docBox.x0 && x.x - x.r < docBox.x1 && x.y + x.r > docBox.y0 && x.y - x.r < docBox.y1, `${x.key} on the document box`).toBe(false);
+      for (const b of boxes) expect(b.x0 < docBox.x1 && docBox.x0 < b.x1 && b.y0 < docBox.y1 && docBox.y0 < b.y1, `${b.key} name on the document box`).toBe(false);
       // the gap chips: inside the board, on no dot, no name and no other chip
       const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: number; y0: number; x1: number; y1: number }) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
       const cb = p.chips.map((c) => ({ key: c.key, x0: c.x - c.w / 2, x1: c.x + c.w / 2, y0: c.y - c.h / 2, y1: c.y + c.h / 2 }));

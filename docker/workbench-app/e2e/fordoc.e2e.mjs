@@ -192,6 +192,8 @@ const geometry = () => ev(`(()=>{ const rs=e=>{const b=e.getBoundingClientRect()
   const labels=[...document.querySelectorAll('[data-testid=fd-label]')].map(rs);
   const dots=[...document.querySelectorAll('[data-testid=fd-node] .fd-shape')].map(rs);
   const bad=[];
+  const dr=document.querySelector('[data-testid=fd-doc] rect'); const docb=dr?(b=>({x0:b.left,y0:b.top,x1:b.right,y1:b.bottom,k:'doc'}))(dr.getBoundingClientRect()):null;
+  if(docb){ labels.forEach(l=>{ if(hit(l,docb)) bad.push(l.k+' name on the document box'); }); dots.forEach(d=>{ if(hit(d,docb)) bad.push(d.k+' dot on the document box'); }); }
   labels.forEach((l,i)=>{ dots.forEach(d=>{ if(hit(l,d)) bad.push(l.k+' name on '+d.k); }); labels.forEach((m,j)=>{ if(j>i&&hit(l,m)) bad.push(l.k+' name on '+m.k); }); });
   dots.forEach((a,i)=>dots.forEach((b,j)=>{ if(j>i){ const ra=(a.x1-a.x0)/2, rb=(b.x1-b.x0)/2; if(Math.hypot((a.x0+ra)-(b.x0+rb),(a.y0+ra)-(b.y0+rb))<ra+rb-1) bad.push(a.k+' dot on '+b.k); } }));
   const svg=document.querySelector('[data-testid=fd-graph]'), sb=svg.getBoundingClientRect(), vb=svg.viewBox.baseVal;

@@ -44,8 +44,8 @@
 .library .fordoc .fd-e-belongs { stroke: var(--faint); stroke-width: 1; }
 .library .fordoc .fd-e-link { stroke: var(--line-strong); stroke-width: 1; }
 .library .fordoc .fd-e-supports { stroke: var(--accent); stroke-width: 2; stroke-opacity: 0.7; }
-.library .fordoc .fd-e-contradicts { stroke: var(--danger); stroke-width: 2; stroke-dasharray: 7 5; }
-.library .fordoc .fd-e-same { stroke: var(--swatch-indigo); stroke-width: 2; stroke-dasharray: 1 5; }
+.library .fordoc .fd-e-contradicts { stroke: var(--edge-contradicts); stroke-width: 2; stroke-dasharray: 7 5; }
+.library .fordoc .fd-e-same { stroke: var(--plum); stroke-width: 2; stroke-dasharray: 1 5; }
 .library .fordoc .fd-e.fd-dim, .library .fordoc .fd-gap-line.fd-dim { opacity: 0.25; }
 .library .fordoc .fd-node.fd-dim { opacity: 0.3; }
 .library .fordoc .fd-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: 13px; }
@@ -57,12 +57,12 @@
 .library .fordoc .fd-lg { display: inline-block; flex: none; width: 28px; height: 0; border-top: 2px solid var(--faint); }
 .library .fordoc .fd-lg-cites { border-top: 2px solid var(--amber-text); }
 .library .fordoc .fd-lg-supports { border-top: 2px solid var(--accent); }
-.library .fordoc .fd-lg-contradicts { border-top: 2px dashed var(--danger); }
-.library .fordoc .fd-lg-gap { border-top: 2px dashed var(--amber-text); }
-.library .fordoc .fd-lg-same { border-top: 2px dotted var(--swatch-indigo); }
+.library .fordoc .fd-lg-contradicts { border-top: 2px dashed var(--edge-contradicts); }
+.library .fordoc .fd-lg-gap { border-top: 2px dashed var(--amber); }
+.library .fordoc .fd-lg-same { border-top: 2px dotted var(--plum); }
 .library .fordoc .fd-lg-link { border-top: 1px solid var(--faint); }
 .library .fordoc .fd-pill { font-size: 11px; color: var(--fg-2); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; white-space: normal; }
-.library .fordoc .fd-gap-line { stroke: var(--amber-text); stroke-width: 2; stroke-dasharray: 7 5; }
+.library .fordoc .fd-gap-line { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 7 5; }
 .library .fordoc .fd-gap-line.on { stroke-width: 4; }
 .library .fordoc .fd-sub { margin: 6px 0 0; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 .library .fordoc .fd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
