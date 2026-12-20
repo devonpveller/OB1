@@ -12,3 +12,12 @@ function Get-MutantVerdict([int]$ExitCode, [string]$Output) {
           else { 'error' }
   [pscustomobject]@{ Kind = $kind; Failed = $failed; Clean = $clean }
 }
+# A -MutantFilter that matches no mutant judges zero mutants and the section passes silently (rw-mutant-runner-align, N4). Returns the
+# message to refuse with, or $null when the filter keeps at least one mutant of the file.
+# (The doubled parentheses below enumerate the array on PS 5.1.)
+function Get-MutantFilterProblem([string]$Filter, [string]$JsonPath) {
+  try { $all = @(((Get-Content -Raw -ErrorAction Stop $JsonPath) | ConvertFrom-Json)) } catch { return "the mutants file $JsonPath cannot be read: $($_.Exception.Message)" }
+  $hit = @($all | Where-Object { $_.name -like $Filter })
+  if ($hit.Count -eq 0) { return "-MutantFilter '$Filter' matches no mutant in $(Split-Path -Leaf $JsonPath) (of $($all.Count)); nothing would be judged" }
+  return $null
+}

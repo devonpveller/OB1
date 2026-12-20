@@ -88,6 +88,10 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "bad -Id '$Id'" }
+# rw-mutant-runner-align (N4): a -MutantFilter that matches no [4a3] mutant is refused before any docker call (it used to judge nothing and pass).
+. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')
+$mfp = Get-MutantFilterProblem $MutantFilter (Join-Path $PSScriptRoot 'hidden-source-mutants.json')
+if ($mfp) { Write-Host "REFUSED: $mfp"; exit 2 }
 . (Join-Path $PSScriptRoot 'harness-subnet.ps1')
 if (-not (Get-Command Test-HarnessSubnet -ErrorAction SilentlyContinue) -or -not (Get-Command Split-HarnessSubnet -ErrorAction SilentlyContinue)) { Write-Host 'REFUSED: harness-subnet.ps1 did not load (the -Subnet rule is not checked; fail closed)'; exit 2 }
 $w = Test-HarnessSubnet $Subnet
@@ -125,7 +129,6 @@ function Pass([string]$m) { Write-Host "  PASS  $m" }
 function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
-. (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # [4a3]: killed / survived / MUTANT ERROR
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard (T2-6)

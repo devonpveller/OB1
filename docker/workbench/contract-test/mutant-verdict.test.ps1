@@ -24,5 +24,20 @@ Expect ($v.Kind -ne 'killed') 'a FAILED line with exit 0 is not a kill (the exit
 # the runner uses it, and says so
 $runner = Get-Content -Raw (Join-Path $PSScriptRoot 'run-contract-tests.ps1')
 Expect ($runner.Contains('Get-MutantVerdict') -and $runner.Contains('MUTANT ERROR')) 'run-contract-tests.ps1 judges the [4a3] mutants with Get-MutantVerdict and reports MUTANT ERROR'
+# rw-mutant-runner-align N4: a -MutantFilter that matches no mutant must fail loudly, before any docker work
+if (-not (Get-Command Get-MutantFilterProblem -ErrorAction SilentlyContinue)) { Expect $false 'Get-MutantFilterProblem is not defined' } else {
+  $mj = Join-Path $PSScriptRoot 'hidden-source-mutants.json'
+  Expect ($null -eq (Get-MutantFilterProblem '*' $mj)) "the default filter '*' matches the [4a3] mutants (no problem)"
+  Expect ($null -eq (Get-MutantFilterProblem 'RT-*' $mj)) "'RT-*' matches the RT mutants (no problem)"
+  $p = Get-MutantFilterProblem 'RT-TYPO*' $mj
+  Expect (($null -ne $p) -and $p.Contains('RT-TYPO*') -and $p.Contains('matches no')) "a filter that matches nothing is a problem and the message names the filter: $p"
+  $p = Get-MutantFilterProblem '*' (Join-Path $PSScriptRoot 'no-such-file.json')
+  Expect ($null -ne $p) 'an unreadable mutants file is a problem, not a silent empty run'
+}
+Expect ($runner.Contains('Get-MutantFilterProblem $MutantFilter') -and $runner.Contains("REFUSED: `$mfp")) 'run-contract-tests.ps1 refuses (exit 2) before any docker call when the filter matches no mutant'
+# rw-mutant-runner-align N5: the workbench image test gate runs the ref-title unit test
+$df = Get-Content -Raw (Join-Path $PSScriptRoot '..\Dockerfile')
+$gateLine = ($df -split "`r?`n" | Where-Object { $_ -match '^\s+full\) deno test ' } | Select-Object -First 1)
+Expect (($null -ne $gateLine) -and $gateLine.Contains('src/routes/documents_ref_title_private_test.ts')) 'the Dockerfile test gate (WORKBENCH_TEST_GATE=full) names src/routes/documents_ref_title_private_test.ts'
 if ($bad) { Write-Host "$bad check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'
