@@ -89,6 +89,12 @@ Deno.test("zip64: exact boundaries - an entry of exactly 0xFFFFFFFF bytes, and a
   assertEquals(s.locals[0].length, 30 + 1 + 20);
   assertEquals(new DataView(s.locals[0].buffer).getUint32(18, true), 0xffffffff);
   assertEquals(readArchive(s.total, (at, len) => virtualRead(s, at, len)).entries[0].size, 0xffffffff);
+  // M10 (the end-record test `offset > U32`): the central directory itself starts at exactly 0xFFFFFFFF, so the end record is saturated
+  const e = zipLayout([{ name: "a", size: 0xffffffff - 31, crc: 0 }]);
+  assertEquals(e.cdOffset, 0xffffffff);
+  assertEquals(e.zip64, true);
+  assertEquals(e.tail.length, 98);
+  assertEquals(readArchive(e.total, (at, len) => virtualRead(e, at, len)).zip64, true);
   // M9 (offset > U32): the second entry starts at exactly 0xFFFFFFFF
   const first = 0xffffffff - (30 + 1);
   const o = zipLayout([{ name: "a", size: first, crc: 0 }, { name: "b", size: 3, crc: 0 }]);
