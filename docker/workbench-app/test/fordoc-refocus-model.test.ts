@@ -192,7 +192,9 @@ describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 
   ];
   for (const [n, k, m] of cases) for (const [name, g] of [["wide", GEOM_WIDE], ["narrow", GEOM_NARROW]] as const) {
     it(`${n} topics, ${name} board: no two dots overlap, no name overlaps a dot or another name, everything inside`, () => {
-      const hubs = hubsOf(n, k), p = mapOf(hubs, viaOf(hubs), nearOf(hubs, m), 2, g);
+      const hubs = hubsOf(n, k), shownN = Math.min(n, 12);
+      const gaps = Array.from({ length: Math.min(shownN, 6) }, (_, i) => ({ key: "g" + i, a: "t/" + i, z: "t/" + ((i + 2) % shownN), text: `unclear: Topic ${i} / Topic ${(i + 2) % shownN}` })).filter((x) => x.a !== x.z);
+      const p = mapOf(hubs, viaOf(hubs), nearOf(hubs, m), 2, g, gaps);
       const d = p.nodes;
       for (let i = 0; i < d.length; i++) {
         expect(d[i].x - d[i].r, d[i].key).toBeGreaterThanOrEqual(0); expect(d[i].x + d[i].r, d[i].key).toBeLessThanOrEqual(g.w);
@@ -207,6 +209,16 @@ describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 
         for (const x of d) { const near = x.x + x.r > b.x0 && x.x - x.r < b.x1 && x.y + x.r > b.y0 && x.y - x.r < b.y1; expect(near, `${b.key} name on ${x.key}`).toBe(false); }
         for (let j = i + 1; j < boxes.length; j++) expect(b.x0 < boxes[j].x1 && boxes[j].x0 < b.x1 && b.y0 < boxes[j].y1 && boxes[j].y0 < b.y1, `${b.key} name on ${boxes[j].key}`).toBe(false);
       });
+      // the gap chips: inside the board, on no dot, no name and no other chip
+      const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: number; y0: number; x1: number; y1: number }) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      const cb = p.chips.map((c) => ({ key: c.key, x0: c.x - c.w / 2, x1: c.x + c.w / 2, y0: c.y - c.h / 2, y1: c.y + c.h / 2 }));
+      cb.forEach((c, i) => {
+        expect(c.x0 >= 0 && c.x1 <= g.w && c.y0 >= 0 && c.y1 <= g.h, `${c.key} inside`).toBe(true);
+        for (const x of d) expect(hit(c, { x0: x.x - x.r, x1: x.x + x.r, y0: x.y - x.r, y1: x.y + x.r }), `chip ${c.key} on ${x.key}`).toBe(false);
+        for (const b of boxes) expect(hit(c, b), `chip ${c.key} on name ${b.key}`).toBe(false);
+        for (let j = i + 1; j < cb.length; j++) expect(hit(c, cb[j]), `chip ${c.key} on chip ${cb[j].key}`).toBe(false);
+      });
+      if (name === "wide" && n <= 7) expect(p.chips.length, "every gap has its chip on the wide board up to 7 topics").toBe(gaps.length);
       if (name === "wide" && n <= 12) expect(boxes.length, "every name is placed on the wide board").toBe(Math.min(n, 12));
     });
   }

@@ -23,6 +23,8 @@
   --amber-line: #e6c992;
   --danger: #9b2c1f;
   --danger-soft: #fbe9e7;
+  --plum: #7d3a72;
+  --report-blue: #2a5fa0;
   --focus: #0f6e6e;
   --on-accent: #ffffff;
   --lock-bg: #7a4a00;
@@ -54,6 +56,8 @@
     --amber-line: #6b4d17;
     --danger: #ee8a7c;
     --danger-soft: #3a1c17;
+    --plum: #c98bbd;
+    --report-blue: #7fa8e0;
     --focus: #7fd0cd;
     --on-accent: #0b1416;
     --lock-bg: #5a3a06;
@@ -83,6 +87,8 @@
   --amber-line: #6b4d17;
   --danger: #ee8a7c;
   --danger-soft: #3a1c17;
+  --plum: #c98bbd;
+  --report-blue: #7fa8e0;
   --focus: #7fd0cd;
   --on-accent: #0b1416;
   --lock-bg: #5a3a06;

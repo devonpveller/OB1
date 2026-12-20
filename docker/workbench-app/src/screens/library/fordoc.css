@@ -23,9 +23,9 @@
 .library .fordoc .fd-trail-slot { min-height: 32px; }
 .library .fordoc .fd-shape { stroke: var(--panel); stroke-width: 1; }
 .library .fordoc .fd-sh-dot { fill: var(--accent); }
-.library .fordoc .fd-sh-diamond { fill: var(--swatch-indigo); }
+.library .fordoc .fd-sh-diamond { fill: var(--plum); }
 .library .fordoc .fd-sh-square { fill: var(--faint); }
-.library .fordoc .fd-sh-leaf { fill: #2a5fa0; }
+.library .fordoc .fd-sh-leaf { fill: var(--report-blue); }
 .library .fordoc .fd-sh-topic { fill: var(--accent); fill-opacity: 0.6; stroke-width: 1.5; }
 .library .fordoc .fd-cited .fd-shape { stroke: var(--amber); stroke-opacity: 0.6; stroke-width: 3; }
 .library .fordoc .fd-chip { cursor: pointer; }

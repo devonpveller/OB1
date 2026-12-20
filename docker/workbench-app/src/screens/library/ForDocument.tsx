@@ -19,7 +19,7 @@ import { isSamePerson } from "../document-editor/editor-data";
 import { existingOf, type Hub } from "../document-editor/topics-data";
 import { startResearchHref } from "../research-start/start-data";
 import { itemUrl } from "./library-data";
-import { CLOUD_RGB, GEOM_NARROW, GEOM_WIDE, MAX_STEPS, NARROW_BELOW, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
+import { CLOUD_RGB, GEOM_NARROW, GEOM_WIDE, MAX_STEPS, NARROW_BELOW, TOPICS_DRAWN, type GapDef, claimLines, cutLabel, distinctLinks, mapOf, neighboursOf, pairOf, topicNamed, type Near, type Node, type ViaMap } from "./fordoc-model";
 import type { ClaimRow } from "../discover/discover-model";
 import { gapProblem, readBetween, readClaimsOf, readContext, readNear, readProblem, readSteps, type Between } from "./fordoc-data";
 import "./fordoc.css";
@@ -152,7 +152,12 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
   }, []);
   const g = narrow ? GEOM_NARROW : GEOM_WIDE;
   const DOC = { x: g.w / 2, y: g.h / 2 };
-  const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps, g) : null), [read, steps, nearRead, g]);
+  const gapDefs = useMemo((): GapDef[] => {
+    if (read.s !== "ready") return [];
+    const ts = read.v.hubs.slice(0, TOPICS_DRAWN).map((h) => ({ slug: h.slug, title: h.title }));
+    return read.v.between.flatMap((b) => { const p = pairOf(b.text); const a = p ? topicNamed(p[0], ts) : null, z = p ? topicNamed(p[1], ts) : null; return p && a && z && a !== z ? [{ key: b.key, a, z, text: `unclear: ${p[0]} / ${p[1]}` }] : []; });
+  }, [read]);
+  const pic = useMemo(() => (read.s === "ready" && steps ? mapOf(read.v.hubs, read.v.via, near, steps, g, gapDefs) : null), [read, steps, nearRead, g, gapDefs]);
 
   const retryBetween = async () => {
     if (read.s !== "ready") return;
@@ -303,17 +308,15 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                 if (!(a && z && a.key !== z.key)) return null;
                 const on = sel?.kind === "gap" && sel.key === gr.b.key;
                 const dim = focusKey !== null && a.key !== focusKey && z.key !== focusKey;
-                const text = cutLabel(`unclear: ${gr.names?.[0] ?? ""} / ${gr.names?.[1] ?? ""}`, g.clip + 8);
-                const w = Math.ceil(Array.from(text).length * g.name * 0.6) + 16, mx = (a.x + z.x) / 2, my = (a.y + z.y) / 2;
-                const cx = Math.min(g.w - w / 2 - 2, Math.max(w / 2 + 2, mx));
+                const chip = view.chips.find((c) => c.key === gr.b.key);
                 return (
                   <g key={gr.b.key}>
                     <line className={"fd-gap-line" + (on ? " on" : "") + (dim ? " fd-dim" : "")} data-testid="fd-gap-line" x1={a.x} y1={a.y} x2={z.x} y2={z.y} />
-                    <g className={"fd-chip" + (on ? " on" : "") + (dim ? " fd-dim" : "")} data-testid="fd-gap-chip" role="button" tabIndex={0} aria-label={`${text}. ${gr.b.text}`} aria-pressed={on}
+                    {chip && <g className={"fd-chip" + (on ? " on" : "") + (dim ? " fd-dim" : "")} data-testid="fd-gap-chip" role="button" tabIndex={0} aria-label={`${chip.text}. ${gr.b.text}`} aria-pressed={on}
                       onClick={() => setSel({ kind: "gap", key: gr.b.key })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel({ kind: "gap", key: gr.b.key }); } }}>
-                      <rect x={cx - w / 2} y={my - g.name / 2 - 5} width={w} height={g.name + 10} rx={(g.name + 10) / 2} />
-                      <text x={cx} y={my + g.name / 2 - 2} textAnchor="middle" className="fd-chip-t" style={{ fontSize: g.name }} aria-hidden="true">{text}</text>
-                    </g>
+                      <rect x={chip.x - chip.w / 2} y={chip.y - chip.h / 2} width={chip.w} height={chip.h} rx={chip.h / 2} />
+                      <text x={chip.x} y={chip.y + g.name / 2 - 2} textAnchor="middle" className="fd-chip-t" style={{ fontSize: g.name }} aria-hidden="true">{chip.text}</text>
+                    </g>}
                   </g>
                 );
               })}

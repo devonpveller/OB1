@@ -70,7 +70,9 @@ export function topicNamed(name: string, topics: { slug: string; title: string }
   return topics.find((t) => t.title.trim().toLowerCase() === w)?.slug ?? null;
 }
 
-export type Picture = { nodes: Node[]; edges: Edge[]; topics: { slug: string; title: string; thin: boolean; contested: boolean; cited: number }[]; moreTopics: number; cappedCited: number };
+export type GapDef = { key: string; a: string; z: string; text: string }; // a gap between two drawn topics (their slugs) and its chip text
+export type Chip = { key: string; x: number; y: number; w: number; h: number; text: string };
+export type Picture = { chips: Chip[]; nodes: Node[]; edges: Edge[]; topics: { slug: string; title: string; thin: boolean; contested: boolean; cited: number }[]; moreTopics: number; cappedCited: number };
 
 // ---- the layout rule (rwr-fordoc-refocus): every position follows from how many things there ARE, never from a fixed slot ----
 // n topics sit evenly on an ellipse round the document from 12 o'clock (angle -90 deg + i*360/n, as the canvas's focus ellipse does); each topic's k cited
@@ -152,7 +154,30 @@ function relax(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: nu
 }
 
 // The picture for `steps` (1 or 2) on board `g`. Deterministic: the same answer gives the same picture.
-export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: Geom = GEOM_WIDE): Picture {
+// A gap's chip sits on the line between its two topics at the first spot along it (middle first, then either side, then a little off the line) that overlaps no name,
+// no topic dot, no other chip and not the document box, and stays on the board; none fits = no chip (the gap is still in the panel).
+function placeChips(gaps: GapDef[], topics: Node[], names: Rect[], g: Geom, doc: { x: number; y: number }): Chip[] {
+  const by = new Map(topics.map((t) => [t.topic, t]));
+  const blockers: Rect[] = [...names, { x0: doc.x - 58, y0: doc.y - 12, x1: doc.x + 58, y1: doc.y + 12 }, ...topics.map((t) => rectOfCircle(t.x, t.y, R_TOPIC + 2))];
+  const out: Chip[] = [];
+  for (const d of gaps) {
+    const a = by.get(d.a), z = by.get(d.z);
+    if (!a || !z || a === z) continue;
+    const text = cutLabel(d.text, g.clip + 8), w = Math.ceil(Array.from(text).length * g.name * 0.6) + 16, h = g.name + 10;
+    const nx = -(z.y - a.y), ny = z.x - a.x, nl = Math.hypot(nx, ny) || 1;
+    let put: Chip | null = null;
+    for (const off of [0, 14, -14, 28, -28]) for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+      const cx = a.x + (z.x - a.x) * t + (nx / nl) * off, cy = a.y + (z.y - a.y) * t + (ny / nl) * off;
+      const box = { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
+      if (box.x0 < 2 || box.x1 > g.w - 2 || box.y0 < 2 || box.y1 > g.h - 2 || blockers.some((b) => hit(b, box, 1)) || out.some((c) => hit({ x0: c.x - c.w / 2, y0: c.y - c.h / 2, x1: c.x + c.w / 2, y1: c.y + c.h / 2 }, box, 1))) continue;
+      put = { key: d.key, x: cx, y: cy, w, h, text }; break;
+    }
+    if (put) out.push(put);
+  }
+  return out;
+}
+
+export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: Geom = GEOM_WIDE, gaps: GapDef[] = []): Picture {
   const shown = hubs.slice(0, TOPICS_DRAWN);
   const doc = { x: g.w / 2, y: g.h / 2 };
   const nodes: Node[] = [];
@@ -199,11 +224,12 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: G
     }
   });
   const topicNodes = nodes.filter((n) => n.kind === "topic");
-  const reserved = placeLabels(topicNodes, g, doc);
-  relax(nodes, reserved, g, doc);
+  const names = placeLabels(topicNodes, g, doc);
+  const chips = placeChips(gaps, topicNodes, names, g, doc);
+  relax(nodes, [...names, ...chips.map((c) => ({ x0: c.x - c.w / 2, y0: c.y - c.h / 2, x1: c.x + c.w / 2, y1: c.y + c.h / 2 }))], g, doc);
   const clamp = (n: Node): Node => ({ ...n, x: Math.min(g.w - 3, Math.max(3, n.x)), y: Math.min(g.h - 3, Math.max(3, n.y)) });
   return {
-    nodes: nodes.map(clamp), edges,
+    chips, nodes: nodes.map(clamp), edges,
     topics: shown.map((h) => ({ slug: h.slug, title: h.title, thin: h.thin, contested: h.contested, cited: distinctLinks(h.links).length })),
     moreTopics: Math.max(0, hubs.length - shown.length), cappedCited,
   };
