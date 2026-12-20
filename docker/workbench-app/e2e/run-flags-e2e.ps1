@@ -2,6 +2,7 @@
 # route out, no ai-stack_* network, no live container), a stub workbench, the app image under test, a
 # headless Chrome and a node driver. It needs no plane lease (it mutates nothing outside its own lab).
 #   .\e2e\run-flags-e2e.ps1 -Image openbrain-workbench-app:wt-rwr-flag-buttons -AxeJs <path to axe.min.js> [-Tag wt-rwr-flag-buttons]
+# The image must be built with --build-arg FLAG_HARNESS=1 (it adds /flag-harness.html, which the link-back cases open); the runner refuses an image without it.
 # axe-core is not part of the app: pass the file (npm pack axe-core, extract package/axe.min.js).
 # Every container and the network are removed on the way out, pass or fail.
 param(
@@ -14,6 +15,10 @@ param(
 )
 $ErrorActionPreference = "Stop"
 if ($Image -notmatch ':wt-') { throw "refusing: the image must be a :wt-<id> test tag, got $Image" }
+# rw-e2e-reds-v10: the link-back cases drive /flag-harness.html, which only an image built with --build-arg FLAG_HARNESS=1 has. On the default image
+# five cases failed with no hint why; refuse first and say how to build it.
+docker run --rm --entrypoint test $Image -f /app/dist/flag-harness.html | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host "REFUSED: $Image has no /flag-harness.html. Build it with: docker build --build-arg FLAG_HARNESS=1 --build-context viewerlib=OB1/docker/wiki-viewer/lib -t <wt tag> OB1/docker/workbench-app"; exit 2 }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $axe = (Resolve-Path $AxeJs).Path
 $net = "$Tag-lab"

@@ -7,9 +7,13 @@
 //   POST /__revision/<source>  the source gets a newer revision (body: { content })
 import http from "node:http";
 import { createRefsFake, PEOPLE } from "./refs-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createRefsFake();
+// rw-e2e-reds-v10: the editor reads GET /workbench/documents/changes?path=&state=open on every open; the stub had no route (a console 404).
+// changes-fake.mjs (ported from the real route, the review e2e drives it too) answers it with nothing planted.
+const chg = createChangesFake({ docs: fake.base });
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
@@ -28,7 +32,7 @@ http.createServer((req, res) => {
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research,
         pending: [...db.refs.pending.values()], holders: Object.fromEntries(db.refs.holders), records: [...db.refs.records.values()] });
     }
-    if (p === "/__reset") { fake.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); chg.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     const rv = /^\/__revision\/([0-9a-f-]{36})$/.exec(p);
     if (rv) { let c = {}; try { c = raw ? JSON.parse(raw) : {}; } catch { /* ignore */ } fake.addRevision(rv[1], String(c.content ?? "")); return json({ ok: true }); }
     const m = /^\/__mode\/(\w+)$/.exec(p);
@@ -60,6 +64,7 @@ http.createServer((req, res) => {
     // the lifecycle routes take JSON only (documents_lifecycle.ts jsonOnly)
     if (["/workbench/documents/unarchive", "/workbench/documents/delete-forever", "/workbench/documents/empty-trash"].includes(p)
       && !/^application\/json/.test(req.headers["content-type"] || "")) return json({ error: "this route takes application/json" }, 415);
+    if (p.startsWith("/workbench/documents/changes")) { const cr = chg.handle(mode, req.method, req.url, body); if (cr) return json(cr.body, cr.status); }
     const r = fake.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status);
     json({ error: "not found" }, 404);

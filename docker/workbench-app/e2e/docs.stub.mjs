@@ -7,6 +7,8 @@
 import http from "node:http";
 import { createFake, PEOPLE } from "./docs-fake.mjs";
 import { createGapsFake } from "./gaps-fake.mjs";
+import { createChangesFake } from "./changes-fake.mjs";
+import { createVersionsFake } from "./versions-fake.mjs";
 
 const KEY = process.env.LAB_KEY || "";
 const fake = createFake();
@@ -15,6 +17,12 @@ const fake = createFake();
 // its 400/404 rules; without them the editor e2e's console held three 404s (rw-e2e-sronly-404).
 const ownsDoc = (who, path) => { const d = fake.db().docs.get(path); return !!d && d.owner === who.sub; };
 const gaps = createGapsFake({ ownsDocument: ownsDoc, isListed: ownsDoc });
+// rw-e2e-reds-v10: the editor reads GET /workbench/documents/changes?path=&state=open on every open (the changes bar); the stub had no route, so the
+// console held a 404 and a tab raised an alert. changes-fake.mjs (the review e2e's fake, ported from the real route) answers it, nothing planted.
+const chg = createChangesFake({ docs: fake });
+// ... and the History tab reads documents/versions (versions-fake.mjs, the history e2e's fake); the Export tab reads export/about and exports?path= (the shapes
+// test/details-export.test.tsx's fake uses: the styles, and the person's past runs - none here).
+const vers = createVersionsFake({ docs: fake });
 let mode = "alice";
 let log = [];
 let account = { alice: new Map(), bob: new Map() };
@@ -34,7 +42,7 @@ http.createServer((req, res) => {
       const db = fake.db();
       return json({ docs: [...db.docs].map(([path, d]) => ({ path, owner: d.owner, title: d.title, history: d.history, raw: d.raw ?? null })), trail: db.trail, research: db.research });
     }
-    if (p === "/__reset") { fake.reset(); gaps.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
+    if (p === "/__reset") { fake.reset(); gaps.reset(); chg.reset(); vers.reset(); log = []; account = { alice: new Map(), bob: new Map() }; mode = "alice"; return json({ ok: true }); }
     const m = /^\/__mode\/(\w+)$/.exec(p);
     if (m && PEOPLE[m[1]]) { mode = m[1]; return json({ mode }); }
     log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY, body: raw });
@@ -71,6 +79,11 @@ http.createServer((req, res) => {
     const gapsRoute = p.startsWith("/workbench/contract/gaps") || p === "/workbench/contract/documents/coverage" || p === "/workbench/contract/documents/pending-refs"
       || (p === "/workbench/documents/references" && req.method === "GET");
     if (gapsRoute) { const g = gaps.handle(me, req.method, req.url, body); if (g) return json(g.body, g.status); }
+    if (p.startsWith("/workbench/documents/changes")) { const cr = chg.handle(mode, req.method, req.url, body); if (cr) return json(cr.body, cr.status); }
+    if (p === "/workbench/export/about" && req.method === "GET") return json({ styles: [{ key: "ieee", title: "IEEE", default: true }, { key: "apa", title: "APA", default: false }] });
+    if (p === "/workbench/exports" && req.method === "GET") return json({ exports: [] });
+    const vr = vers.handle(mode, req.method, req.url, body);
+    if (vr) return json(vr.body, vr.status);
     const r = fake.handle(mode, req.method, req.url, body);
     if (r) return json(r.body, r.status);
     json({ error: "not found" }, 404);
