@@ -188,7 +188,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
   return (
     <div className={"srow" + (wide ? " wide" : "")} data-testid={"setting-" + row.key} data-key={row.key}>
       <div className="s-main">
-        <label className="s-label" id={id + "-l"} htmlFor={editable && !wide ? id : undefined}>{row.label}</label>
+        <span className="s-head"><label className="s-label" id={id + "-l"} htmlFor={editable && !wide ? id : undefined}>{row.label}</label>{wide && <TagChip tag={row.tag} />}</span>
         {row.help && <p className="meta">{row.help}</p>}
         {notAppliedNote(row) && <p className="meta not-applied" data-testid={"notapplied-" + row.key}>{notAppliedNote(row)}</p>}
         {lock && <p className="meta" data-testid={"locked-" + row.key}>{lock}</p>}
@@ -202,7 +202,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
         )}
       </div>
       <div className="s-side">
-        <TagChip tag={row.tag} />
+        {!wide && <TagChip tag={row.tag} />}
         <div className="s-ctl">{control}</div>
         <div className="s-state">
           <span role="status" aria-live="polite" className="saved" data-testid={"saved-" + row.key}>

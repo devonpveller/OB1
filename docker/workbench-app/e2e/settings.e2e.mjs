@@ -149,10 +149,10 @@ ok(D.problems().length === 0, `no console errors for the admin page (${D.problem
 await setMode("alice");
 await A.go("/settings");
 await section(A, "user-research");
-ok(/Highest allowed: 80 \(the most pages one research run may read, set by an admin\)/.test((await text(A, "[data-testid=ceiling-research\\.ask_over_fetch]")) || ""), "a default with a ceiling shows the highest allowed value, in the server's words");
+ok(/Highest allowed: 80 pages \(the most pages one research run may read, set by an admin\)/.test((await text(A, "[data-testid=ceiling-research\\.ask_over_fetch]")) || ""), "a default with a ceiling shows the highest allowed value, in the server's words");
 const reqsBefore = (await stub("/__log")).length;
 await A.type("[data-testid=setting-research\\.ask_over_fetch] [data-testid=control]", "81");
-ok(await A.waitFor(`/must be at most 80 \\(the most pages one research run may read, set by an admin\\)/.test(document.querySelector('[data-testid="error-research.ask_over_fetch"]')?.textContent||'')`), "a default above the admin ceiling is refused with the ceiling named");
+ok(await A.waitFor(`/must be at most 80 pages \\(the most pages one research run may read, set by an admin\\)/.test(document.querySelector('[data-testid="error-research.ask_over_fetch"]')?.textContent||'')`), "a default above the admin ceiling is refused with the ceiling named");
 ok((await stub("/__log")).slice(reqsBefore).every((x) => x.method !== "PUT"), "and the page sent nothing for it");
 await A.type("[data-testid=setting-research\\.ask_over_fetch] [data-testid=control]", "20");
 ok(await A.waitFor(`document.querySelector('[data-testid="saved-research.ask_over_fetch"]')?.textContent==='Saved'`), "a value at or under it saves");
@@ -225,7 +225,7 @@ const labelsOf = (c, key) => c.ev(`JSON.stringify([...document.querySelectorAll(
 ok(JSON.stringify(await labelsOf(A, "research.default_depth")) === JSON.stringify(["Default (Standard)", "Quick", "Standard", "Deep"]), "Research defaults: depth is Quick / Standard / Deep in words (never 'quick')");
 ok(JSON.stringify(await labelsOf(A, "research.strictness")) === JSON.stringify(["Default (Balanced)", "Loose", "Balanced", "Strict"]), "and strictness is Loose / Balanced / Strict");
 ok((await A.ev(`document.querySelector('[data-testid="setting-research.default_depth"]').classList.contains('wide')`)) === true, "a row of choices puts them under its words (the artboard's wide row)");
-ok((await text(A, "[data-testid=unit-research\.ask_over_fetch]")) === "1 to 200 pages", "a number with no choice list says its unit and its limits ('1 to 200 pages')");
+ok((await text(A, "[data-testid=unit-research\\.ask_over_fetch]")) === "1 to 80 pages", "a number with no choice list says its unit and its limits ('1 to 80 pages', the admin's ceiling)");
 await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await shot(A, "settings-research-1440");
 await section(A, "user-library");
