@@ -80,3 +80,19 @@
 .settings .arrival .arrival-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .settings .arrival a { color: var(--amber-text); font-weight: 500; overflow-wrap: anywhere; }
 .settings .srow[data-arrive="true"] { background: var(--amber-soft); outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
+
+/* rwr-set-pickers-r2: a row whose control is a set of choices puts it under the words (the artboard's "wide" row); a number says its unit */
+.settings .srow.wide { grid-template-columns: minmax(0, 1fr); }
+.settings .srow.wide .s-side { width: 100%; }
+.settings .numctl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
+.settings .numrow { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; max-width: 100%; }
+.settings .numrow input[type="number"] { width: 7em; }
+.settings .numrow .unit { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.settings .fmt-pick { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 480px; min-width: 0; }
+.settings .fmt-list { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; max-height: 280px; overflow-y: auto; min-width: 0; }
+.settings .fmt-o { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); cursor: pointer; min-width: 0; }
+.settings .fmt-o:last-child { border-bottom: 0; }
+.settings .fmt-o.on { background: var(--accent-soft); color: var(--accent-strong); }
+.settings .fmt-o input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.settings .fmt-o:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.settings .fmt-name { font-weight: 600; overflow-wrap: anywhere; }

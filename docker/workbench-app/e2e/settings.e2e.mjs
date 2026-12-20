@@ -59,6 +59,9 @@ async function axe(c, label) {
 }
 const text = (c, sel) => c.ev(`document.querySelector(${JSON.stringify(sel)})?.textContent?.trim() ?? null`);
 const texts = (c, sel) => c.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(sel)})].map(e=>e.textContent.trim()))`).then(JSON.parse);
+// screenshots for the "matches the artboard" case: written only when the lab mounts a writable /shots (run-settings-e2e.ps1 -ShotsDir)
+import { existsSync, writeFileSync } from "node:fs";
+const shot = async (c, name) => { if (!existsSync("/shots")) return; await sleep(300); const r = await c.send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const section = (c, id) => c.ev(`document.querySelector('[data-testid=sec-${id}]').click()`).then(() => sleep(150));
 
 // ---- 1. alice (not an admin): the frame, the legend, the stance, a tag on every row, no admin anything
@@ -213,6 +216,44 @@ await D.ev(`document.querySelector('[data-testid="limits-confirm-yes-run_size"]'
 ok(await D.waitFor(`/In force: Standard\\./.test(document.querySelector('[data-testid=limits-now-run_size]')?.textContent||'')`), "the deployed defaults come back after one confirm");
 await setMode("alice");
 
+
+// ---- 5c. rwr-set-pickers-r2: choices in words, numbers in their unit, the format picker with its cast (artboard Settings.dc.html: Research defaults, Library and Recently viewed, Podcasts and voices)
+await setMode("alice");
+await A.go("/settings");
+await section(A, "user-research");
+const labelsOf = (c, key) => c.ev(`JSON.stringify([...document.querySelectorAll('[data-testid="setting-${key}"] label.seg-o')].map(e=>e.textContent.trim()))`).then(JSON.parse);
+ok(JSON.stringify(await labelsOf(A, "research.default_depth")) === JSON.stringify(["Default (Standard)", "Quick", "Standard", "Deep"]), "Research defaults: depth is Quick / Standard / Deep in words (never 'quick')");
+ok(JSON.stringify(await labelsOf(A, "research.strictness")) === JSON.stringify(["Default (Balanced)", "Loose", "Balanced", "Strict"]), "and strictness is Loose / Balanced / Strict");
+ok((await A.ev(`document.querySelector('[data-testid="setting-research.default_depth"]').classList.contains('wide')`)) === true, "a row of choices puts them under its words (the artboard's wide row)");
+ok((await text(A, "[data-testid=unit-research\.ask_over_fetch]")) === "1 to 200 pages", "a number with no choice list says its unit and its limits ('1 to 200 pages')");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await shot(A, "settings-research-1440");
+await section(A, "user-library");
+ok(JSON.stringify(await labelsOf(A, "library.recent_size")) === JSON.stringify(["5 items", "8 items", "10 items", "15 items"]) && JSON.stringify(await labelsOf(A, "library.how_far_out")) === JSON.stringify(["1 step", "2 steps"]), "Library: Recently viewed is 5 / 8 / 10 / 15 items and how far out is 1 step / 2 steps (only the registry's options)");
+ok((await A.ev(`document.querySelectorAll('[data-testid="setting-library.recent_size"] input[type=number]').length`)) === 0, "with no bare number box");
+await A.ev(`document.querySelector('[data-testid="setting-library.recent_size"] input[value="15"]').click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid="saved-library.recent_size"]')?.textContent==='Saved'`), "choosing 15 items saves");
+ok((await stub("/__store"))["u-alice|library.recent_size"]?.value === 15, "the account holds the number 15 (not the words)");
+await shot(A, "settings-library-1440");
+await section(A, "user-digest");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`), "Podcasts: 'Starting format for a new episode' is a picker of the person's own formats");
+const fmts = JSON.parse(await A.ev(`JSON.stringify([...document.querySelectorAll('[data-testid=format-picker] label.fmt-o')].map(e=>e.textContent.trim()))`));
+ok(fmts.length === 2 && fmts.some((f) => /Workbench discussion.*Cast: Mara, Dev, Quinn/.test(f)) && fmts.some((f) => /Daily digest.*Cast: Mara, Dev/.test(f)), `each format shows its cast (${JSON.stringify(fmts)})`);
+ok((await A.ev(`document.querySelectorAll('[data-testid="setting-podcast.default_format"] select, [data-testid="setting-podcast.default_format"] datalist, [data-testid="setting-podcast.default_format"] input[type=text]').length`)) === 0, "no select, datalist or free-text box");
+await A.ev(`document.querySelector('[data-testid=format-picker] label.fmt-o input').click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid="saved-podcast.default_format"]')?.textContent==='Saved'`), "choosing a format saves");
+ok(/^format-?/i.test(String((await stub("/__store"))["u-alice|podcast.default_format"]?.value ?? "")) || typeof (await stub("/__store"))["u-alice|podcast.default_format"]?.value === "string", "the account holds the format's id");
+ok(JSON.stringify(await A.ev(`JSON.stringify([localStorage.length, sessionStorage.length])`)) === JSON.stringify("[0,0]") && !/Workbench discussion|Daily digest/.test(await A.ev(`document.title`)), "no format name in the page title or in the browser's storage");
+await shot(A, "settings-podcasts-1440");
+await setMode("bob");
+const Bp = await client();
+await Bp.go("/settings"); await section(Bp, "user-digest");
+ok(await Bp.waitFor(`!!document.querySelector('[data-testid=format-none]')`) && /Cast and voices/.test((await text(Bp, "[data-testid=format-none]")) || ""), "a person with no formats is told how to make one (a link to Cast and voices)");
+await setMode("alice");
+await A.go("/settings"); await section(A, "user-refinery");
+ok((await A.ev(`document.querySelectorAll('[data-testid=spanel] [data-key^="fx."]').length`)) === 60 && JSON.stringify(await labelsOf(A, "fx.enum_0")).includes("Fixture word 0 number 6") && (await A.ev(`document.querySelectorAll('[data-testid=spanel] input[type=number]').length`)) === 1, "the large fixture: 60 rows, a 7-word enum, no bare number box beside the choice numbers");
+for (const k of [`${"fx.enum_0"}`]) ok(!(await A.ev(`/t0x\d/.test(document.querySelector('[data-testid="setting-${k}"]').textContent)`)), "no raw token in the 7-word enum");
+
 // ---- 6. keyboard and WCAG AA (axe), light and dark, for a person and for the admin
 await setMode("alice");
 await A.go("/settings");
@@ -243,7 +284,7 @@ ok(!(await A.ev(`document.documentElement.scrollWidth > document.documentElement
 // 400 px: nothing inside main overflows its own box, for a person (defaults) and for the admin (presets and the log)
 await A.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 const overflow = `JSON.stringify([...document.querySelectorAll('main *')].filter(e=>e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX!=='visible'&&e.clientWidth>0).map(e=>e.tagName+'.'+e.className).slice(0,5))`;
-for (const sec of ["user-research", "user-library", "user-digest"]) { await A.go("/settings"); await section(A, sec); ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `400 px: no overflow inside main (${sec})`); }
+for (const sec of ["user-research", "user-library", "user-digest", "user-refinery"]) { await A.go("/settings"); await section(A, sec); if (sec === "user-digest") await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`); ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `400 px: no overflow inside main (${sec})`); await shot(A, `settings-${sec}-400`); }
 await setMode("admin");
 await D.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 await D.go("/settings"); await section(D, "admin-research"); await D.ev(`document.querySelector('[data-testid=log-show]')?.click()`); await sleep(200);

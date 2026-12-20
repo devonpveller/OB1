@@ -10,6 +10,7 @@ import { TagChip } from "./TagChip";
 import { Appearance } from "./Appearance";
 import { Notifications } from "./Notifications";
 import { Attention } from "./Attention";
+import { FormatPicker } from "./FormatPicker";
 import { syncAppearanceSubject } from "../../lib/appearance";
 import { FailureCard, words } from "../../components/failure";
 import { failureText } from "../../lib/failure-text";
@@ -17,7 +18,7 @@ import { isSubjectChanged } from "../../lib/api";
 import { FROM_SCREENS, parseFixLink, useSearch } from "../../lib/fixlink";
 import { replaceUrl } from "../../lib/router";
 import {
-  isOther, HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
+  isOther, divisorOf, fromUnit, inUnit, labelsOf, limitsText, optionsOf, valueWords, HIDDEN_SUGGESTIONS, LEGEND, APPEARANCE_ROWS, NOTIFY_SECTION, hasAppearance, notAppliedNote, applyPreset, checkSignedIn, guardedWrite, NOT_CONFIRMED, loadLimits, loadLog, loadSettings, numberProblem, resetGroup, resetSetting, sameWho, saveSetting, sectionsOf, show,
   type Who, type Loaded, type LimitGroup, type LogLine, type Section, type Setting,
 } from "./settings-data";
 import { readSourcesOptions } from "../research-start/start-data";
@@ -47,13 +48,18 @@ type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind
 function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow: (r: Setting) => void; onStale: () => void; who: () => Who; lock?: string | null }) {
   const id = useId();
   const effective = row.is_default ? row.default : row.value;
-  const [draft, setDraft] = useState(effective === null || effective === undefined ? "" : String(effective));
+  const isNum = row.type === "integer" || row.type === "number";
+  const labels = labelsOf(row);
+  const options = optionsOf(row);
+  // what the box shows: a number in the unit the person reads (minutes, not milliseconds); a labelled special (0 = Never) is a choice of its own, so the box is empty
+  const draftOf = (v: unknown) => (v === null || v === undefined ? "" : isNum && typeof v === "number" ? (labels[String(v)] ? "" : String(inUnit(row, v))) : String(v));
+  const [draft, setDraft] = useState(draftOf(effective));
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const editable = row.editable && ["boolean", "integer", "number", "time", "enum", "string"].includes(row.type);
 
   // the stored value changed under us (a reload, a save): the field shows it
   useEffect(() => {
-    setDraft(effective === null || effective === undefined ? "" : String(effective));
+    setDraft(draftOf(effective));
   }, [row.version, row.is_default]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = useCallback(async (run: () => Promise<Awaited<ReturnType<typeof saveSetting>>>) => {
@@ -74,7 +80,7 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
       onStale();
     } else {
       setStatus({ kind: "error", message: `Not saved: ${r.message}` });
-      setDraft(effective === null || effective === undefined ? "" : String(effective));
+      setDraft(draftOf(effective));
     }
   }, [effective, onRow, onStale]);
 
@@ -85,68 +91,113 @@ function Field({ row, onRow, onStale, who, lock = null }: { row: Setting; onRow:
   const commit = () => {
     if (busy) return;
     const t = draft.trim();
-    if (t === (effective === null || effective === undefined ? "" : String(effective))) return;
+    if (t === draftOf(effective)) return;
     if (t === "") { if (!row.is_default) reset(); else setDraft(""); return; }
-    if (row.type === "integer" || row.type === "number") {
-      const n = Number(t);
-      if (!Number.isFinite(n)) { setStatus({ kind: "error", message: "Not saved: enter a number." }); return; }
+    if (isNum) {
+      const typed = Number(t);
+      if (!Number.isFinite(typed)) { setStatus({ kind: "error", message: "Not saved: enter a number." }); return; }
+      // the box holds the unit the person reads; the account holds the stored number (minutes -> milliseconds)
+      const n = fromUnit(row, typed);
       // the server's own rules, in its words, before anything is sent (it judges again, and its answer is the one that counts)
       const why = numberProblem(row, n);
-      if (why) { setStatus({ kind: "error", message: `Not saved: ${row.key}: ${why}` }); setDraft(effective === null || effective === undefined ? "" : String(effective)); return; }
+      if (why) { setStatus({ kind: "error", message: `Not saved: ${row.key}: ${why}` }); setDraft(draftOf(effective)); return; }
       save(n);
     } else save(t);
   };
   const onKey = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); commit(); } };
 
+  // a fixed set of choices is a radio group (segmented), never a native <select> (one-picker rule); `wide` rows put it under the label
+  const seg = (choices: Array<{ v: string; text: string; on: boolean; pick: () => void; odd?: boolean }>) => (
+    <div role="radiogroup" aria-labelledby={id + "-l"} className="seg" data-testid="control">
+      {choices.map((c) => (
+        <label key={c.v || "default"} className={"seg-o" + (c.on ? " on" : "")} data-testid={c.odd ? "not-in-list" : undefined}>
+          <input type="radio" name={id} value={c.v} checked={c.on} disabled={busy || !!lock} onChange={c.pick} />
+          <span>{c.text}</span>
+        </label>
+      ))}
+    </div>
+  );
+  let wide = false;
+  let notInList = false;
   let control: React.ReactNode;
   if (!editable) {
-    control = <span className="ro" data-testid="readonly">{show(effective)}{row.is_default ? " (default)" : ""}</span>;
+    control = <span className="ro" data-testid="readonly">{valueWords(row, effective)}{row.is_default ? " (default)" : ""}</span>;
   } else if (row.type === "boolean") {
     control = (
       <input id={id} type="checkbox" checked={effective === true} disabled={busy} data-testid="control"
         onChange={(e) => save(e.target.checked)} />
     );
   } else if (row.type === "enum") {
-    // a short fixed list of choices is a set of radio buttons (segmented), never a native <select> (one-picker rule)
-    const options = Array.isArray(row.validation?.enum) ? (row.validation.enum as string[]) : [];
+    const tokens = Array.isArray(row.validation?.enum) ? (row.validation.enum as string[]) : [];
     const chosen = row.is_default ? "" : String(row.value);
-    const choices: Array<[string, string]> = [["", `Default (${show(row.default)})`], ...options.map((o): [string, string] => [o, o])];
+    notInList = chosen !== "" && !tokens.includes(chosen);
+    wide = true;
+    control = seg([
+      { v: "", text: `Default (${valueWords(row, row.default)})`, on: chosen === "", pick: reset },
+      // a stored value the labels do not know (an old token) still shows, as itself, and is the checked choice until another is picked
+      ...(notInList ? [{ v: chosen, text: `${chosen} (not in the list)`, on: true, pick: () => save(chosen), odd: true }] : []),
+      ...tokens.map((o) => ({ v: o, text: labels[o] ?? o, on: chosen === o, pick: () => save(o) })),
+    ]);
+  } else if (isNum && options.length > 0) {
+    // the registry names the only numbers this one takes: they are the choices, in the unit the person reads, never a bare box
+    const cur = typeof effective === "number" ? effective : null;
+    notInList = cur !== null && !options.includes(cur);
+    wide = true;
+    control = seg([
+      ...(notInList && cur !== null ? [{ v: String(cur), text: `${valueWords(row, cur)} (not in the list)`, on: true, pick: () => save(cur), odd: true }] : []),
+      ...options.map((o) => ({ v: String(o), text: valueWords(row, o), on: cur === o, pick: () => save(o) })),
+    ]);
+  } else if (row.type === "string" && row.validation?.picker === "podcast_format") {
+    wide = true;
+    control = <FormatPicker value={row.is_default ? null : String(row.value)} labelledBy={id + "-l"} disabled={busy} who={who} onPick={(v) => save(v)} />;
+  } else if (isNum) {
+    // no choice list: a field in the unit the person reads, with its unit and limits beside it; a labelled special (0 = Never) is a choice of its own
+    const specials = Object.keys(labels).filter((k) => Number.isFinite(Number(k)));
+    const limits = limitsText(row);
+    const lo = typeof row.validation?.min === "number" ? inUnit(row, row.validation.min) : undefined;
+    const hiRaw = maxOf(row);
     control = (
-      <div role="radiogroup" aria-labelledby={id + "-l"} className="seg" data-testid="control">
-        {choices.map(([v, text]) => (
-          <label key={v || "default"} className={"seg-o" + (chosen === v ? " on" : "")}>
-            <input type="radio" name={id} value={v} checked={chosen === v} disabled={busy || !!lock}
-              onChange={() => (v === "" ? reset() : save(v))} />
-            <span>{text}</span>
-          </label>
-        ))}
+      <div className="numctl">
+        {specials.length > 0 && (
+          <div role="radiogroup" aria-label={row.label + ": special values"} className="seg" data-testid="specials">
+            {specials.map((k) => (
+              <label key={k} className={"seg-o" + (effective === Number(k) ? " on" : "")}>
+                <input type="radio" name={id} value={k} checked={effective === Number(k)} disabled={busy} onChange={() => save(Number(k))} />
+                <span>{labels[k]}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <span className="numrow">
+          <input id={id} data-testid="control" disabled={busy} type="number" aria-describedby={id + "-u"}
+            min={lo} max={hiRaw === undefined ? undefined : inUnit(row, hiRaw)} step={row.type === "number" || divisorOf(row) !== 1 ? "any" : undefined}
+            value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+          <span className="unit" id={id + "-u"} data-testid={"unit-" + row.key}>{limits ?? row.unit ?? ""}</span>
+        </span>
       </div>
     );
   } else {
-    const num = row.type === "integer" || row.type === "number";
     control = (
       <input id={id} data-testid="control" disabled={busy}
-        type={num ? "number" : row.type === "time" ? "time" : "text"}
-        min={num ? (row.validation?.min as number | undefined) : undefined}
-        max={num ? maxOf(row) : undefined}
-        step={row.type === "number" ? "any" : undefined}
+        type={row.type === "time" ? "time" : "text"}
         maxLength={row.type === "string" ? (row.validation?.max_len as number | undefined) ?? 200 : undefined}
         value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onKey} />
     );
   }
 
   return (
-    <div className="srow" data-testid={"setting-" + row.key} data-key={row.key}>
+    <div className={"srow" + (wide ? " wide" : "")} data-testid={"setting-" + row.key} data-key={row.key}>
       <div className="s-main">
-        <label className="s-label" id={id + "-l"} htmlFor={editable && row.type !== "enum" ? id : undefined}>{row.label}</label>
+        <label className="s-label" id={id + "-l"} htmlFor={editable && !wide ? id : undefined}>{row.label}</label>
         {row.help && <p className="meta">{row.help}</p>}
         {notAppliedNote(row) && <p className="meta not-applied" data-testid={"notapplied-" + row.key}>{notAppliedNote(row)}</p>}
         {lock && <p className="meta" data-testid={"locked-" + row.key}>{lock}</p>}
-        <p className="meta">{row.is_default ? `Using the default: ${show(row.default)}` : (row.tier === "admin" ? "Set by an admin" : "Set by you")}</p>
+        {notInList && <p className="meta not-applied" data-testid={"notinlist-" + row.key}>The saved value, {valueWords(row, row.value)}, is not one of the choices. Pick one to change it.</p>}
+        <p className="meta">{row.is_default ? `Using the default: ${valueWords(row, row.default)}` : (row.tier === "admin" ? "Set by an admin" : "Set by you")}</p>
         {typeof row.ceiling === "number" && (
           <p className="meta" data-testid={"ceiling-" + row.key}>
-            Highest allowed: {row.ceiling}{row.ceiling_phrase ? ` (${row.ceiling_phrase})` : ""}.
-            {!row.is_default && typeof row.value === "number" && row.value > row.ceiling ? ` Your saved value is above it, so you are asked above ${row.ceiling}.` : ""}
+            Highest allowed: {valueWords(row, row.ceiling)}{row.ceiling_phrase ? ` (${row.ceiling_phrase})` : ""}.
+            {!row.is_default && typeof row.value === "number" && row.value > row.ceiling ? ` Your saved value is above it, so you are asked above ${valueWords(row, row.ceiling)}.` : ""}
           </p>
         )}
       </div>

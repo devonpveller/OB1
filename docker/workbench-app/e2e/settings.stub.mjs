@@ -7,6 +7,7 @@
 //   GET  /__wire                     every response body the settings routes sent, with the mode it was sent to
 //   GET  /__store                    the stored values
 import http from "node:http";
+import { createFake } from "./voices-fake.mjs"; // the Cast routes, from the SAME fake the Cast screen's tests use (test/voices-drift.test.ts holds it to the real server)
 
 const KEY = process.env.LAB_KEY || "";
 const R = (o) => ({ position: 10, help: "", default: null, env: null, validation: {}, editable: true, tag: o.tier === "admin" ? "admin_all" : "only_you", ...o });
@@ -24,15 +25,19 @@ const REGISTRY = [
 ];
 // rwr-settings-defaults: the new user keys, the ceiling (80, the deployed pages-per-run default) and the admin limits as presets
 REGISTRY.push(
-  R({ key: "research.default_depth", tier: "user", type: "enum", section: "research", label: "Default research depth", default: "standard", validation: { enum: ["quick", "standard", "deep"] } }),
+  R({ key: "research.default_depth", tier: "user", type: "enum", section: "research", label: "How deep a run goes", default: "standard", validation: { enum: ["quick", "standard", "deep"], labels: { quick: "Quick", standard: "Standard", deep: "Deep" } } }),
+  R({ key: "research.strictness", tier: "user", type: "enum", section: "research", position: 15, label: "How strict a run is", default: "balanced", validation: { enum: ["loose", "balanced", "strict"], labels: { loose: "Loose", balanced: "Balanced", strict: "Strict" } } }),
   R({ key: "research.ask_over_fetch", tier: "user", type: "integer", section: "research", position: 20, label: "Ask me before a run reads more than this many pages", validation: { min: 1, max: 200 } }),
-  R({ key: "library.how_far_out", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 110, label: "How far out the Library looks", default: 2, validation: { min: 1, max: 3 } }),
-  R({ key: "library.recent_size", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 120, label: "Recently viewed: how many items to keep", default: 24, validation: { min: 1, max: 24 } }),
+  R({ key: "library.how_far_out", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 110, label: "How far out the Library looks", default: 2, unit: "steps", validation: { min: 1, max: 2, options: [1, 2], labels: { "1": "1 step", "2": "2 steps" } } }),
+  R({ key: "library.recent_size", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "integer", section: "ui", position: 120, label: "Recently viewed keeps", default: 8, unit: "items", validation: { min: 5, max: 15, options: [5, 8, 10, 15], labels: { "5": "5 items", "8": "8 items", "10": "10 items", "15": "15 items" } } }),
   R({ key: "library.clear_on_signout", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "boolean", section: "ui", position: 130, label: "Clear Recently viewed when I sign out", default: false }),
   R({ key: "library.show_suggestions", tier: "user", read_by: "openbrain-workbench-app Insights (Next to your interests, Edges warming up)", type: "boolean", section: "ui", position: 135, label: "Show suggestions", help: "On: Insights offers Next to your interests and Edges warming up. Off: both are hidden and Insights says so. Kept with your account, so it stays as you set it in any browser.", default: true }), // rwr-suggest-key (slot 815)
   R({ key: "library.hidden_suggestions", tier: "user", read_by: "openbrain-workbench-app Library (kept now, applied when the Library opens)", type: "ref_list", section: "ui", position: 140, label: "Hidden suggestions", validation: { max_items: 100 } }),
-  R({ key: "podcast.default_format", tier: "user", type: "string", section: "digest", position: 110, label: "Default podcast format", tag: "on_server", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", validation: { max_len: 120, ref: "podcast_format" } }),
-  R({ key: "podcast.episode_minutes", tier: "user", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", type: "integer", section: "digest", position: 120, label: "Episode length (minutes)", default: 10, tag: "on_server", validation: { min: 3, max: 30 } }),
+  R({ key: "podcast.default_format", tier: "user", type: "string", section: "digest", position: 110, label: "Starting format for a new episode", tag: "on_server", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", validation: { max_len: 120, ref: "podcast_format", picker: "podcast_format" } }),
+  R({ key: "podcast.episode_minutes", tier: "user", read_by: "openbrain-workbench-app (kept now, applied when the new-episode form opens)", type: "integer", section: "digest", position: 120, label: "Episode length", default: 10, unit: "minutes", tag: "on_server", validation: { min: 3, max: 30 } }),
+  // rwr-set-pickers-r2: the largest fixture: 30 enum rows (one of 7 words) and 30 choice-number rows in the "My ideas" pane, so the 400 px check runs against 60 rows
+  ...Array.from({ length: 30 }, (_, i) => { const t = Array.from({ length: i === 0 ? 7 : 3 }, (_x, k) => `t${i}x${k}`); return R({ key: `fx.enum_${i}`, tier: "user", type: "enum", section: "refinery", position: 200 + i, label: `Fixture enum ${i}`, default: t[0], validation: { enum: t, labels: Object.fromEntries(t.map((x, k) => [x, `Fixture word ${i} number ${k}`])) } }); }),
+  ...Array.from({ length: 30 }, (_, i) => R({ key: `fx.opt_${i}`, tier: "user", type: "integer", section: "refinery", position: 300 + i, label: `Fixture choice ${i}`, default: 20, unit: "pages", validation: { min: 20, max: 80, options: [20, 40, 80], labels: { "20": "20 pages", "40": "40 pages", "80": "80 pages" } } })),
 );
 const CEIL = { "research.ask_over_fetch": { ceiling: 80, ceiling_phrase: "the most pages one research run may read, set by an admin" } };
 const GROUPS = [
@@ -53,6 +58,15 @@ const ver = (id) => STORE.get(id)?.version ?? TOMB.get(id) ?? 0;
 let mode = "alice";
 const log = [];
 const wire = [];
+const cast = createFake();
+const CAST_WHO = { alice: "alice", bob: "bob", admin: "nobody" };
+// the person's own presenters, teams and formats (seeded for alice and bob)
+{
+  const mara = cast.seed.presenter("u-alice", { name: "Mara" }), dev = cast.seed.presenter("u-alice", { name: "Dev" }), quinn = cast.seed.presenter("u-alice", { name: "Quinn" });
+  const t1 = cast.seed.team("u-alice", { name: "Workbench team", members: [mara, dev, quinn] }), t2 = cast.seed.team("u-alice", { name: "Duo", members: [mara, dev] });
+  cast.seed.format("u-alice", { name: "Workbench discussion", team_id: t1, kind: "conversation" });
+  cast.seed.format("u-alice", { name: "Daily digest", team_id: t2, kind: "briefing" });
+}
 
 http.createServer((req, res) => {
   const json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
@@ -135,12 +149,18 @@ http.createServer((req, res) => {
         if (k.type === "integer" && (!Number.isInteger(b.value) || b.value > Number(k.validation.max ?? 1e9) || b.value < Number(k.validation.min ?? -1e9))) {
           return send({ error: `${key}: must be at most ${k.validation.max}` }, 400);
         }
+        if (key === "podcast.default_format" && !cast.handle("GET", "/workbench/contract/cast/formats?scope=mine&limit=500", undefined, CAST_WHO[mode]).body.formats.some((f) => f.id === b.value || f.name === b.value)) return send({ error: `${key}: that is not one of your formats` }, 400);
+        if (k.validation.options && !k.validation.options.includes(b.value)) return send({ error: `${key}: must be ${k.validation.options.join(", ")} ${k.unit} (${b.value} is not allowed)` }, 400);
         STORE.set(id, { value: b.value, version: ver(id) + 1 });
         TOMB.delete(id);
         send(out(k, id));
       });
       return;
     }
+  }
+  if (p.startsWith("/workbench/contract/cast/")) {
+    const a = cast.handle(req.method, req.url, undefined, CAST_WHO[mode]);
+    return json(a.body, a.status);
   }
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
   if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
