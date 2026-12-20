@@ -1,0 +1,165 @@
+// rwr-fordoc-refocus: the For my document picture follows the data. Node counts, angles and positions come from how many topics, cited items and
+// near pages there ARE (fixtures of 0, 1, 3, 7, 12 and 15+ topics, and 1 to 10 cited items per topic), never from a fixed ring or a fixed slot.
+// Red on the base layout (a circle of fixed radius with cited items at a fixed (+38,+38) offset and near pages at fixed offsets); green on the new rule.
+import { describe, it, expect } from "vitest";
+import { DOC, TOPICS_DRAWN, CITED_PER_TOPIC, TOPIC_RING, mapOf, ringAngle, fan, neighboursOf, claimLines, type Near, type ViaMap, type Edge } from "../src/screens/library/fordoc-model";
+import type { Hub } from "../src/screens/document-editor/topics-data";
+
+const hub = (i: number, k: number): Hub => ({
+  slug: "t/" + i, title: "T" + i, thin: false, contested: false, sources: k, why: [],
+  links: Array.from({ length: k }, (_, j) => ({ kind: "source", id: `s-${i}-${j}` })), seeds: [],
+});
+const hubsOf = (n: number, k: (i: number) => number = (i) => (i % 4) + 1): Hub[] => Array.from({ length: n }, (_, i) => hub(i, k(i)));
+const viaOf = (hubs: Hub[]): ViaMap => new Map(hubs.flatMap((h) => h.links.map((l) => [l.kind + ":" + l.id, { key: l.kind + ":" + l.id, kind: l.kind, label: "L " + l.id, source: l.id }] as const)));
+const nearOf = (hubs: Hub[], m: (i: number) => number): Near[] => hubs.flatMap((h, i) => Array.from({ length: m(i) }, (_, j) => ({ id: `n-${i}-${j}`, label: `N ${i}.${j}`, topic: h.slug })));
+const deg = (r: number) => (r * 180) / Math.PI;
+
+describe("the topics follow the data: 0, 1, 3, 7, 12 and 15+ topics", () => {
+  for (const n of [0, 1, 3, 7, 12, 15, 20]) {
+    it(`${n} topics: ${Math.min(n, TOPICS_DRAWN)} topic nodes at ringAngle(i, ${Math.min(n, TOPICS_DRAWN)}), ${Math.max(0, n - TOPICS_DRAWN)} counted not drawn`, () => {
+      const hubs = hubsOf(n);
+      const m = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 1), 2);
+      const topics = m.nodes.filter((x) => x.kind === "topic");
+      const shown = Math.min(n, TOPICS_DRAWN);
+      expect(topics).toHaveLength(shown);
+      expect(m.moreTopics).toBe(Math.max(0, n - shown));
+      topics.forEach((t, i) => {
+        // undo the ellipse: the angle of the topic from the document, in the ellipse's own units
+        const a = Math.atan2((t.y - DOC.y) / TOPIC_RING.ry, (t.x - DOC.x) / TOPIC_RING.rx);
+        const want = ringAngle(i, shown);
+        expect(deg(a)).toBeCloseTo(deg(Math.atan2(Math.sin(want), Math.cos(want))), 3);
+      });
+    });
+  }
+  it("3 topics sit at -90, 30 and 150 degrees; 7 topics are NOT at the 3-topic angles (the spokes change with the count)", () => {
+    expect([0, 1, 2].map((i) => Math.round(deg(ringAngle(i, 3))))).toEqual([-90, 30, 150]);
+    expect(Math.round(deg(ringAngle(1, 7)))).not.toBe(30);
+  });
+  it("every node count equals the data: cited = distinct cited items (capped per topic), near = the near pages, edges point at drawn nodes", () => {
+    for (const n of [1, 3, 7, 12]) {
+      const hubs = hubsOf(n, (i) => i + 1);
+      const near = nearOf(hubs, (i) => (i * 2) % 5);
+      const m = mapOf(hubs, viaOf(hubs), near, 2);
+      const want = hubs.reduce((s, h) => s + Math.min(h.links.length, CITED_PER_TOPIC), 0);
+      expect(m.nodes.filter((x) => x.kind === "cited")).toHaveLength(want);
+      expect(m.nodes.filter((x) => x.kind === "near")).toHaveLength(near.length);
+      const keys = new Set(m.nodes.map((x) => x.key)); keys.add("doc");
+      for (const e of m.edges) { expect(keys.has(e.from), e.from).toBe(true); expect(keys.has(e.to), e.to).toBe(true); }
+    }
+  });
+});
+
+describe("the cited items and near pages follow the data too", () => {
+  const fanOf = (k: number, m: number, n = 3) => {
+    const hubs = hubsOf(n, () => k);
+    return { hubs, pic: mapOf(hubs, viaOf(hubs), nearOf(hubs, () => m), 2) };
+  };
+  for (const k of [1, 3, 7, 10]) {
+    it(`a topic with ${k} cited items: they fan out AWAY from the document, centred on the topic's own direction, one picture per count`, () => {
+      const { pic } = fanOf(k, 0);
+      for (const t of pic.nodes.filter((x) => x.kind === "topic")) {
+        const mine = pic.nodes.filter((x) => x.kind === "cited" && x.topic === t.topic);
+        expect(mine).toHaveLength(k);
+        const mx = mine.reduce((s, x) => s + x.x, 0) / k - t.x, my = mine.reduce((s, x) => s + x.y, 0) / k - t.y;
+        const outX = t.x - DOC.x, outY = t.y - DOC.y;
+        expect(mx * outX + my * outY, `centroid of ${t.topic}'s cited items points away from the document`).toBeGreaterThan(0);
+      }
+    });
+  }
+  it("the same topic with 1, 3 and 7 cited items is three different pictures, and the cited nodes of two different topics are not the same offset from their topic", () => {
+    const shapes = [1, 3, 7].map((k) => JSON.stringify(fanOf(k, 2).pic.nodes.map((x) => [Math.round(x.x), Math.round(x.y)])));
+    expect(new Set(shapes).size).toBe(3);
+    const { pic } = fanOf(1, 0);
+    const off = pic.nodes.filter((x) => x.kind === "cited").map((c) => { const t = pic.nodes.find((x) => x.key === "topic:" + c.topic)!; return `${Math.round(c.x - t.x)},${Math.round(c.y - t.y)}`; });
+    expect(new Set(off).size, "one cited item per topic points a different way for each of three topics").toBe(3);
+  });
+  it("a 4-topic document is not always the same cross: topics with different cited counts draw different pictures", () => {
+    const a = mapOf(hubsOf(4, () => 1), viaOf(hubsOf(4, () => 1)), [], 1);
+    const b = mapOf(hubsOf(4, (i) => 1 + i * 2), viaOf(hubsOf(4, (i) => 1 + i * 2)), [], 1);
+    expect(a.nodes.length).not.toBe(b.nodes.length);
+    expect(a.nodes.filter((x) => x.kind === "topic").map((x) => [x.x, x.y])).toEqual(b.nodes.filter((x) => x.kind === "topic").map((x) => [x.x, x.y]));
+  });
+  it("near pages fan farther out than the cited items, on the same side, for 1, 3 and 8 pages", () => {
+    for (const m of [1, 3, 8]) {
+      const { pic } = fanOf(2, m);
+      for (const t of pic.nodes.filter((x) => x.kind === "topic")) {
+        const near = pic.nodes.filter((x) => x.kind === "near" && x.topic === t.topic);
+        expect(near).toHaveLength(m);
+        const mx = near.reduce((s, x) => s + x.x, 0) / m - t.x, my = near.reduce((s, x) => s + x.y, 0) / m - t.y;
+        expect(mx * (t.x - DOC.x) + my * (t.y - DOC.y)).toBeGreaterThan(0);
+        const dc = Math.max(...pic.nodes.filter((x) => x.kind === "cited" && x.topic === t.topic).map((x) => Math.hypot(x.x - t.x, x.y - t.y)));
+        for (const x of near) expect(Math.hypot(x.x - t.x, x.y - t.y)).toBeGreaterThan(dc);
+      }
+    }
+  });
+  it("1 to 7 topics of up to 4 cited items and 3 near pages: no two nodes sit on top of each other (closer than 9 units)", () => {
+    for (const n of [1, 3, 5, 7]) {
+      const hubs = hubsOf(n, (i) => (i % 4) + 1);
+      const p = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 3), 2).nodes;
+      for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) expect(Math.hypot(p[i].x - p[j].x, p[i].y - p[j].y), `${n} topics: ${p[i].key} vs ${p[j].key}`).toBeGreaterThan(9);
+    }
+  });
+  it("fan(): m angles, centred, narrowed so a wide fan never wraps", () => {
+    expect(fan(1, 1, 0.5)).toEqual([1]);
+    expect(fan(3, 0, 0.5)).toEqual([-0.5, 0, 0.5]);
+    const w = fan(20, 0, 0.5); expect(w[19] - w[0]).toBeLessThanOrEqual(3.4 + 1e-9);
+    expect(fan(0, 0, 0.5)).toEqual([]);
+  });
+  it("a cited item two topics share is drawn once, with a grey 'belongs to' line from EACH topic and one amber 'cites' line from the document", () => {
+    const hubs = [hub(0, 0), hub(1, 0)];
+    hubs[0].links = [{ kind: "source", id: "x" }]; hubs[1].links = [{ kind: "source", id: "x" }];
+    const p = mapOf(hubs, viaOf(hubs), [], 1);
+    expect(p.nodes.filter((x) => x.kind === "cited")).toHaveLength(1);
+    expect(p.edges.filter((e) => e.kind === "cites" && e.to === "cited:source:x")).toHaveLength(1);
+    expect(p.edges.filter((e) => e.kind === "belongs" && e.to === "cited:source:x").map((e) => e.from).sort()).toEqual(["topic:t/0", "topic:t/1"]);
+    expect(p.edges.every((e) => e.cls !== "supports" && e.cls !== "contradicts" && e.cls !== "same")).toBe(true); // nothing typed is guessed
+  });
+  it("every node stays inside the picture at 12 topics of 10 cited items and 8 near pages", () => {
+    const hubs = hubsOf(12, () => 10);
+    const p = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 8), 2);
+    for (const x of p.nodes) { expect(x.x).toBeGreaterThanOrEqual(12); expect(x.x).toBeLessThanOrEqual(988); expect(x.y).toBeGreaterThanOrEqual(12); expect(x.y).toBeLessThanOrEqual(628); }
+  });
+});
+
+describe("neighboursOf: what a click re-focuses on", () => {
+  const hubs = hubsOf(3, () => 2);
+  const pic = mapOf(hubs, viaOf(hubs), nearOf(hubs, () => 1), 2);
+  it("a topic: its cited items, its near pages and, through a gap line, the other topic; each once", () => {
+    const n = neighboursOf("topic:t/0", pic.edges, [["t/0", "t/1"].map((s) => "topic:" + s) as [string, string]]);
+    expect(n.map((x) => x.key).sort()).toEqual(["cited:source:s-0-0", "cited:source:s-0-1", "near:n-0-0", "topic:t/1"].sort());
+    expect(n.find((x) => x.key === "topic:t/1")).toMatchObject({ rel: "gap", cls: "gap" });
+    expect(n.find((x) => x.key === "near:n-0-0")).toMatchObject({ rel: "next to this topic", cls: "link" });
+  });
+  it("a cited item: its topic (and nothing else); a near page: its topic; the document is never a neighbour", () => {
+    expect(neighboursOf("cited:source:s-1-0", pic.edges)).toEqual([{ key: "topic:t/1", rel: "topic", cls: "belongs" }]);
+    expect(neighboursOf("near:n-2-0", pic.edges).map((x) => x.key)).toEqual(["topic:t/2"]);
+    expect(neighboursOf("topic:t/0", pic.edges).some((x) => x.key === "doc")).toBe(false);
+  });
+  it("two different nodes have different neighbour sets (the focus is real, not a constant)", () => {
+    const a = neighboursOf("topic:t/0", pic.edges).map((x) => x.key).join(), b = neighboursOf("topic:t/1", pic.edges).map((x) => x.key).join();
+    expect(a).not.toBe(b);
+  });
+  it("an edge list with a dangling end still answers (no throw)", () => {
+    const e: Edge[] = [{ from: "a", to: "zzz", kind: "near", cls: "link", rel: "r" }];
+    expect(neighboursOf("a", e).map((x) => x.key)).toEqual(["zzz"]);
+  });
+});
+
+describe("claimLines: typed lines only from a claim's edge_type", () => {
+  const drawn = [{ key: "cited:source:B", source: "bbbb" }, { key: "cited:source:C", source: "cccc" }, { key: "near:D", source: "dddd" }, { key: "topic:T" }];
+  it("contradicts is red, two supporting sources are 'same claim', an untyped edge is no line, an item not drawn is no line, the item itself is no line", () => {
+    const claims = [
+      { id: "c1", edges: [{ type: "corroborates", sourceId: "AAAA" }, { type: "contradicts", sourceId: "bbbb" }, { type: "", sourceId: "cccc" }, { type: "states", sourceId: "zzzz" }] },
+      { id: "c2", edges: [{ type: "states", sourceId: "aaaa" }, { type: "corroborates", sourceId: "dddd" }] },
+    ];
+    expect(claimLines("aaaa", claims, drawn)).toEqual([{ key: "cited:source:B", cls: "contradicts", rel: "contradicts" }, { key: "near:D", cls: "same", rel: "same claim, supports" }]);
+  });
+  it("a claim the item is not on, or only with an untyped edge, draws nothing", () => {
+    expect(claimLines("aaaa", [{ id: "c", edges: [{ type: "states", sourceId: "bbbb" }, { type: "states", sourceId: "cccc" }] }], drawn)).toEqual([]);
+    expect(claimLines("aaaa", [{ id: "c", edges: [{ type: "", sourceId: "aaaa" }, { type: "states", sourceId: "bbbb" }] }], drawn)).toEqual([]);
+  });
+  it("inferred_from (no style in the registry's table) is a grey link worded as the contract sent it, not a teal or red line", () => {
+    const r = claimLines("aaaa", [{ id: "c", edges: [{ type: "states", sourceId: "aaaa" }, { type: "inferred_from", sourceId: "bbbb" }] }], drawn);
+    expect(r).toEqual([{ key: "cited:source:B", cls: "link", rel: "same claim, inferred from" }]);
+  });
+});

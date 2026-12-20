@@ -178,5 +178,76 @@ ok(/BRAVO/.test(bobText) && !/ZETA|ALPHA|Heat pipes|Cooling/.test(bobText), "bob
 ok((await stub("/__log")).filter((x) => x.mode === "bob" && /k-a|cpu/.test(decodeURIComponent(x.url))).length === 0, "bob asked for nothing of alice's");
 await setMode("alice");
 
+// ---- 9. rwr-fordoc-refocus: the picture follows the data (0, 1, 3, 7, 12, 15 topics), a click re-focuses, typed lines, the artboard shots
+const shot = async (name) => { try { const r = await send("Page.captureScreenshot", { format: "png" }); if (r.result?.data) await fetch(`http://stub:9000/__shot/${name}`, { method: "POST", body: r.result.data }); } catch { /* the lab has no shot folder */ } };
+// an SVG <g> has no .click(): a real click event on it, as a pointer would send
+const clickSvg = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return false; e.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})); return true;})()`);
+const shapeOf = (n) => Array.from({ length: n }, (_, i) => ({ cited: (i % 4) + 1, near: i % 3 }));
+const plantShape = (topics) => fetch("http://stub:9000/__shape", { method: "POST", body: JSON.stringify({ topics }) });
+const settledFd = `!!document.querySelector('[data-testid=fd][data-ready=true]') && !document.querySelector('[data-testid=fd-near-loading]') && !document.querySelector('[data-testid=fd-reading]')`;
+await setMode("alice"); await plant("alice", "ui.locked_document", CPU); await plant("alice", HOW_FAR, 2);
+await view(1440);
+await plantShape([]);
+await openTab(); await until(`!!document.querySelector('[data-testid=fd-empty]')`);
+ok(await has("[data-testid=fd-empty]") && !(await has("[data-testid=fd-graph]")), "0 topics: the empty sentence and no picture");
+await shot("fordoc-0");
+for (const n of [1, 3, 7, 12, 15]) {
+  const sh = shapeOf(n);
+  await plantShape(sh);
+  await openTab(); await until(settledFd);
+  const drawn = sh.slice(0, 12);
+  const wantNear = sh.slice(0, 6).reduce((a, t) => a + Math.min(t.near, 8), 0);
+  ok(await kinds("topic") === Math.min(n, 12) && await kinds("cited") === drawn.reduce((a, t) => a + t.cited, 0) && await kinds("near") === wantNear,
+    `${n} topics: ${Math.min(n, 12)} topic nodes, ${drawn.reduce((a, t) => a + t.cited, 0)} cited, ${wantNear} next-to pages, as the data says`);
+  ok((await count("[data-testid=fd-edge][data-edge=cites]")) === (await kinds("cited")) && (await count("[data-testid=fd-edge][data-edge=belongs]")) === (await kinds("cited")), `${n} topics: one amber line per cited item from the document and one grey 'belongs to' line from its topic`);
+  const outside = await ev(`[...document.querySelectorAll('[data-testid=fd-node]')].filter(n=>{const b=n.getBoundingClientRect(),s=document.querySelector('[data-testid=fd-graph]').getBoundingClientRect(); return b.left<s.left-1||b.right>s.right+1||b.top<s.top-1||b.bottom>s.bottom+1}).length`);
+  ok(outside === 0, `${n} topics: every node is inside the picture (${outside} outside)`);
+  await shot(`fordoc-${n}`);
+  if (n === 7) {
+    // a click re-focuses: the topic and what it is connected to stay bright, the rest dim, the panel lists the connections
+    await clickSvg("[data-testid=fd-node][data-kind=topic][data-key='topic:pages/s2']");
+    const lit = await count("[data-testid=fd-node][data-dim=false]");
+    ok(lit === 1 + sh[2].cited + Math.min(sh[2].near, 8), `a click on a topic keeps it, its ${sh[2].cited} cited and ${sh[2].near} next-to pages bright and dims the other ${(await count("[data-testid=fd-node]")) - lit}`);
+    ok(await count("[data-testid=fd-nbrs] [data-testid=fd-nbr]") === sh[2].cited + sh[2].near, "the panel lists exactly those connections");
+    ok(await has("[data-testid=fd-trail]"), "the trail shows where you are");
+    await shot("fordoc-7-focus-topic");
+    await click("[data-testid=fd-nbr]");
+    ok((await count("[data-testid=fd-trail-step]")) === 2 && (await count("[data-testid=fd-node][data-dim=false]")) === 2, "a row re-focuses on that item: two steps in the trail, it and its topic bright");
+    await shot("fordoc-7-focus-item");
+    await axeBoth("For my document, 7 topics, focused");
+    for (const w of [760, 400]) { await view(w); await inner(`7 topics focused`); }
+    await shot("fordoc-7-focus-400");
+    await view(1440);
+    await click("[data-testid=fd-trail-home]");
+    ok((await count("[data-testid=fd-node][data-dim=true]")) === 0 && !(await has("[data-testid=fd-trail]")), "'Your document' clears the focus");
+  }
+}
+// a typed line: three cited sources on one claim (states, contradicts, corroborates), drawn only when one of them is picked
+await plantShape([{ cited: 3, near: 0 }]);
+await fetch("http://stub:9000/__claims", { method: "POST", body: JSON.stringify({ edges: [[0, "states"], [1, "contradicts"], [2, "corroborates"]] }) });
+await openTab(); await until(settledFd);
+ok(await count("[data-testid=fd-edge][data-edge=contradicts]") === 0, "no typed line before anything is picked");
+await clickSvg("[data-testid=fd-node][data-kind=cited]");
+ok(await until(`document.querySelectorAll('[data-testid=fd-edge][data-edge=contradicts]').length===1`) && await count("[data-testid=fd-edge][data-edge=same]") === 1, "picking a cited source draws its typed lines: one red (contradicts), one purple (same claim)");
+await shot("fordoc-typed");
+await axeBoth("For my document, typed lines");
+ok(problems().length === 0, `no console error or warning: ${JSON.stringify(problems()).slice(0, 200)}`);
+
+// ---- 10. the artboard (canvas v95 project/Library.dc.html, served read-only by static.mjs) at 1440 x 900, next to the built screen at the same step setting
+if (process.env.CANVAS) {
+  await view(1440);
+  await send("Page.navigate", { url: process.env.CANVAS + "/Library.dc.html" });
+  await until(`document.querySelectorAll('button.node').length>0`, 120);
+  await sleep(500);
+  await shot("canvas-doc-1step");
+  const cn1 = await count("button.node");
+  await ev(`[...document.querySelectorAll('button.ptab')].find(b=>/2 steps/.test(b.textContent))?.click()`); await sleep(400);
+  await shot("canvas-doc-2steps");
+  const cn2 = await count("button.node");
+  await ev(`document.querySelector('button.node[aria-label*="Local inference"]')?.click() || document.querySelectorAll('button.node')[8]?.click()`); await sleep(400);
+  await shot("canvas-doc-focus");
+  console.log(`INFO canvas For my document: ${cn1} nodes at 1 step, ${cn2} at 2 steps (hand-placed example data)`);
+}
+
 console.log(fails ? `E2E FAIL (${fails})` : "E2E PASS");
 process.exit(fails ? 1 : 0);

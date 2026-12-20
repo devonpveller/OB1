@@ -14,7 +14,7 @@
 import { api, ApiError } from "../../lib/api";
 import { readSettings } from "../../lib/settings-read";
 import { isActive, isShown } from "../discover/discover-model";
-import { sourceIdOf as leafSource } from "../discover/discover-data";
+import { readClaimsOf, sourceIdOf as leafSource } from "../discover/discover-data";
 import { gapProblem } from "../document-editor/coverage-data";
 import { HUBS_NEARBY, NEARBY_PER_TOPIC, hubTitle, isBareId, nameLinks, readBetween, readHubs, type Between, type Hub, type Link } from "../document-editor/topics-data";
 import { TOPICS_DRAWN, stepsOf, type Near, type ViaMap } from "./fordoc-model";
@@ -84,7 +84,7 @@ export async function readNear(hubs: Hub[]): Promise<{ near: Near[]; unread: num
   return { near, unread };
 }
 
-export { readBetween };
+export { readBetween, readClaimsOf };
 export type { Between };
 
 // What a failed read may say: ONLY a fixed sentence picked by the kind of answer, never the server's own words, a body or a status text.
