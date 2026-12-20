@@ -43,7 +43,7 @@ export function CapturePanel({ onSave, onClose }: { onSave: (text: string) => Pr
   const close = () => onClose();
   const n = text.length;
   return (
-    <form className="card capture" data-testid="capture-panel" aria-labelledby={id + "-lab"} noValidate
+    <form className="card capture" id="capture-panel" data-testid="capture-panel" aria-labelledby={id + "-lab"} noValidate
       onSubmit={(e) => { e.preventDefault(); void submit(); }}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
       <label className="lab" id={id + "-lab"} htmlFor={id}>Capture an idea</label>

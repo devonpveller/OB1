@@ -67,7 +67,7 @@ ok(JSON.stringify(groups) === JSON.stringify(["New · 1", "Refining · 2", "Arch
 ok((await rowTitles()).length === 4 && (await rowTitles())[0] === A_TITLES[0], "alice's four ideas are listed, none of bob's");
 ok((await read("[data-testid=idea-row] .meta")).every((t) => /private to you/.test(t)), "every idea row says it is private to you");
 ok((await ev(`document.querySelector('[data-testid=idea-private]')?.textContent`)) === "private to you", "the open idea says private to you");
-ok(!/Discuss it|Refine it in chat/.test(await ev(`document.body.innerText`)), "Discuss it and Refine it in chat are not shown");
+ok(!/Refine it in chat/.test(await ev(`document.body.innerText`)), "Refine it in chat is not shown (rwr-idea-work-panel; \"Discuss it as a podcast\" is shown since V11, so this check no longer lists it)");
 ok(problems().length === 0, `no console errors/warnings/exceptions (${problems().length})` + JSON.stringify(problems().map((e) => e.params?.entry?.text || e.params?.exceptionDetails?.text)));
 const rq1 = reqs().filter((r) => /\/workbench\//.test(r.url));
 ok(rq1.every((r) => r.url.startsWith(origin + "/") && r.method === "GET"), `opening the screen made only same-origin GET reads (${rq1.length})`);
