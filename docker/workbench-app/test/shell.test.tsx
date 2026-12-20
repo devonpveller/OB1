@@ -117,7 +117,8 @@ describe("the counts match the reads (acceptance 2)", () => {
     await waitFor(() => expect(seen.map((u) => u.split("?")[0]).sort()).toEqual([
       "/workbench/auth/me", "/workbench/contract/attention", "/workbench/contract/cleanup/reopen-candidates", "/workbench/contract/cleanup/sources",
       "/workbench/contract/sessions", "/workbench/intake/jobs", "/workbench/settings", "/workbench/settings", "/workbench/workspace/whoami", "/workbench/workspace/whoami", "/workbench/workspace/whoami"]), { timeout: 150000 });
-    // whoami x3 and settings x2: the shell's own whoami, the appearance sync's whoami before and after its read of the list, and the account's read plus the sync's (the same list as shell.e2e.mjs checks)
+    // whoami x3 (the shell's own poll; appearance.ts's bound sync before and after its read: rwr-appear-sync-bound) and settings x2 (the account read, unbound; appearance.ts's own bound read
+    // with the subject: rwr-settings-subject keeps it a separate request from the unbound one). The same list as shell.e2e.mjs, re-derived on V12: V12 adds no read.
     await waitFor(() => expect(requestLog().every((r) => r.method === "GET" && r.url.startsWith("/workbench/"))).toBe(true));
   });
   it("zero is shown as zero; a read that fails shows no count (never an invented one)", async () => {
