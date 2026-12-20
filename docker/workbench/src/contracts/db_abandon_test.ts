@@ -200,13 +200,14 @@ const SHAPES: { name: string; sql: string; args?: unknown[] }[] = [
   { name: "BEGIN", sql: "BEGIN" },
 ];
 type Q = (s: string, a?: unknown[]) => Promise<unknown[]>;
-async function beforeSend(body: (t: { query: Q }) => Promise<unknown>) {
+type T = { query: Q; tx: (fn: (u: { query: Q }) => Promise<unknown>) => Promise<unknown> };
+async function beforeSend(body: (t: T) => Promise<unknown>) {
   const { pool, clients } = fakePool();
   const ac = new AbortController();
   const p = poolDb(pool, ac.signal).tx(async (t) => {
     await t.query("A");
     await new Promise((r) => setTimeout(r, 30)); // not a database call; the abandon fires during it
-    return await body(t as unknown as { query: Q });
+    return await body(t as unknown as T);
   });
   const rej = assertRejects(() => p, Error);
   await new Promise((r) => setTimeout(r, 10));
@@ -256,6 +257,13 @@ for (const s of SHAPES) {
       assertEquals([c.ended, c.released], [1, 1]);
     });
   }
+  Deno.test(`poolDb(signal), abandon table, before send, NESTED tx: ${s.name} (a tx opened inside the callback reuses the guarded connection)`, async () => {
+    const c = await beforeSend(async (t) => {
+      try { await t.tx((u) => u.query(s.sql, s.args)); } catch { /* refused */ }
+      return "done";
+    });
+    assertEquals(c.calls.map((x) => x[0]), ["BEGIN", "A"], `${s.name}: a nested tx sent after the abandon`);
+  });
   Deno.test(`poolDb(signal), abandon table, late answer: ${s.name}`, async () => {
     const { c, seen, thrown } = await lateAnswer(s.sql, s.args);
     assertEquals(seen, [], `${s.name}: the callback received the late rows and went on`);
@@ -358,4 +366,20 @@ Deno.test("poolDb without a signal: unchanged (no abandon machinery)", async () 
   const rows = await poolDb(pool).query("SELECT 1");
   assert(rows.length === 1);
   assertEquals([clients[0].ended, clients[0].released], [0, 1]);
+});
+
+// Dimension "args fidelity / nesting" on the ordinary (not abandoned) path (review 5, probe I): the exact bind args reach the driver through
+// query(), through tx() and through a nested tx(); the topics load is the parameterised path.
+Deno.test("poolDb(signal), abandon table, args fidelity: bind args reach the driver unchanged through query, tx and a nested tx", async () => {
+  const { pool, clients } = fakePool();
+  const ac = new AbortController();
+  const db = poolDb(pool, ac.signal);
+  await db.query("SELECT $1", [5]);
+  await db.query("SELECT 'noargs'");
+  await db.tx(async (t) => {
+    await t.query("SELECT $1, $2", [1, "x"]);
+    await t.tx(async (u) => { await u.query("SELECT $1", [[9, 8]]); });
+  });
+  const all = clients.flatMap((c) => c.calls).filter((x) => x[0].startsWith("SELECT"));
+  assertEquals(all.map((x) => x[1]), [[5], [], [1, "x"], [[9, 8]]]);
 });

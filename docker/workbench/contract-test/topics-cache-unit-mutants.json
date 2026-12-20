@@ -688,5 +688,25 @@
         "replace": "if (signal.aborted && sql.length < 30) throw new Error(ABANDONED);\n      const rows"
       }
     ]
+  },
+  {
+    "name": "P-1x (review 5) guardedDb.query forwards no args",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "const rows = (await c.queryObject<T>(sql, args)).rows;",
+        "replace": "const rows = (await c.queryObject<T>(sql, [])).rows;"
+      }
+    ]
+  },
+  {
+    "name": "P-2x (review 5) a nested tx's callback gets an unguarded query",
+    "edits": [
+      {
+        "file": "contracts/db.ts",
+        "find": "tx: (fn) => fn(db),\n  };\n  return db;\n}\n// One connect",
+        "replace": "tx: (fn) => fn({ query: async <T>(sql: string, args: unknown[] = []) => (await c.queryObject<T>(sql, args)).rows, tx: db.tx } as Db),\n  };\n  return db;\n}\n// One connect"
+      }
+    ]
   }
 ]
