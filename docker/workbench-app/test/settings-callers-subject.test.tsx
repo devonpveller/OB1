@@ -6,7 +6,7 @@
 // admin limits | callers with nobody signed in send no header.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act, cleanup } from "@testing-library/react";
-import { api, setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/api";
+import { api, isSettingsPath, setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/api";
 import { setPageSubject } from "../src/lib/page-subject";
 import { forgetSettingsRead, readSettings } from "../src/lib/settings-read";
 import {
@@ -364,10 +364,19 @@ const srcFiles = (d = SRC): string[] => readdirSync(d).flatMap((n) => {
   const f = join(d, n);
   return statSync(f).isDirectory() ? srcFiles(f) : /\.(ts|tsx|js|mjs)$/.test(n) ? [f] : [];
 });
-// a raw fetch( whose first argument is a string (or template) naming /workbench: at file level, whatever the line shape
-export const rawWorkbenchFetch = (text: string): boolean => /\bfetch\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?[`"'][^`"']*\/workbench/.test(text);
-// legitimate raw fetches to /workbench outside lib/api.ts (none today)
-const RAW_FETCH_ALLOWED: string[] = [];
+// The network is reachable ONLY through lib/api.ts: no other src file may contain these identifiers in any form (a comment too, so the words stay out
+// of the code), nor a computed lookup on the global object (which could rebuild one: window["fet"+"ch"]), eval or the Function constructor.
+export const bannedNetwork = (text: string): string[] => [
+  ...["fetch", "XMLHttpRequest", "sendBeacon", "EventSource", "WebSocket"].filter((t) => text.split(/[^A-Za-z0-9_$]+/).includes(t)),
+  ...(/\bnew\s+Request\b/.test(text) ? ["new Request"] : []),
+  ...(/\b(?:window|self|globalThis|top|parent)\s*\[/.test(text) ? ["computed global lookup"] : []),
+  ...(/\beval\b|\bFunction\s*\(/.test(text) ? ["eval/Function"] : []),
+];
+// explicit exceptions (file under src -> why); keep empty unless a file truly must hold one of the words
+const NETWORK_ALLOWED: Record<string, string> = {
+  "lib/grammar.ts": "a byte-identical twin of the server's documents grammar (grammar-twin test): the word is in a comment there too, and the server file is out of scope",
+  "screens/imports/imports-data.ts": "the server's own sentence \"the research service could not fetch it\" is a map key in a string, not a call",
+};
 describe("the choke point (lib/api.ts): every /workbench/settings request carries the subject by itself", () => {
   it("C1 (red first): a new caller that passes NO subject sends the page's subject (PUT, GET, DELETE; a query string too)", async () => {
     await api("PUT", "/workbench/settings/x", { value: 1, version: 0 });
@@ -410,13 +419,42 @@ describe("the choke point (lib/api.ts): every /workbench/settings request carrie
     expect(settings().length).toBe(4);
     for (const r of settings()) expect(r.headers[EXPECT_SUBJECT_HEADER], `${r.method} ${r.url}`).toBe(A);
   });
-  it("C5: no src file outside lib/api.ts calls fetch( with a /workbench string (the raw-fetch door is closed); the matcher sees every line shape", () => {
-    const bad = srcFiles().filter((f) => !f.endsWith(join("lib", "api.ts")) && !RAW_FETCH_ALLOWED.includes(relative(SRC, f).split("\\").join("/")))
-      .filter((f) => rawWorkbenchFetch(readFileSync(f, "utf8"))).map((f) => relative(SRC, f));
+  it("C5: no src file outside lib/api.ts holds a network identifier in any form (fetch, XMLHttpRequest, sendBeacon, EventSource, WebSocket, new Request, a computed global lookup, eval); the matcher sees the tester's eight shapes", () => {
+    const bad = srcFiles().filter((f) => !f.endsWith(join("lib", "api.ts"))).map((f) => [relative(SRC, f).split("\\").join("/"), bannedNetwork(readFileSync(f, "utf8"))] as const)
+      .filter(([f, hits]) => hits.length > 0 && !(f in NETWORK_ALLOWED));
     expect(bad).toEqual([]);
-    for (const probe of ['fetch("/api/workbench/settings")', "fetch(\n  `/workbench/settings/${k}`,\n  { method: 'PUT' })", "window.fetch ( '/workbench/x' )", 'fetch(/* c */ "/workbench/settings")'])
-      expect(rawWorkbenchFetch(probe), probe).toBe(true);
-    expect(rawWorkbenchFetch('fetch(url)')).toBe(false);
+    expect(Object.keys(NETWORK_ALLOWED).every((f) => bannedNetwork(readFileSync(join(SRC, f), "utf8")).length > 0)).toBe(true); // an allowance that no longer applies is removed
+    const shapes = [
+      'fetch("/workbench/settings")', 'const f = fetch; f("/workbench/settings/x")', 'globalThis["fetch"]("/workbench/settings")', "const x = new XMLHttpRequest()",
+      'navigator.sendBeacon("/workbench/settings", "")', 'new EventSource("/workbench/settings")', 'fetch(new Request("/workbench/settings"))',
+      'window["fet"+"ch"]("/workbench/settings")', "new WebSocket(u)", "eval(code)",
+    ];
+    for (const sh of shapes) expect(bannedNetwork(sh).length, sh).toBeGreaterThan(0);
+    for (const ok of ["const fetcher = 1", "refetch(x)", "api(\"GET\", url)"]) expect(bannedNetwork(ok), ok).toEqual([]);
+  });
+  it("C6 (red first): a path the server routes to settings is judged DECODED: %73ettings, an encoded or doubled slash, //, double encoding all carry the header (or are refused before leaving)", async () => {
+    const paths = ["/workbench/%73ettings", "/workbench/%2573ettings", "/workbench/settings%2Fx", "/workbench//settings", "/workbench/settings//x", "/workbench/%73ettings/%78",
+      "/workbench/settings%252Fx", "/workbench/%53ettings".replace("%53", "%73") + "?a=1"];
+    let sent = 0;
+    for (const u of paths) {
+      reqs = [];
+      try { await api("GET", u); } catch { /* refused or 404 from the fake: only what left the page matters */ }
+      for (const r of reqs.filter((q) => q.url.startsWith("/workbench/") && !q.url.includes("whoami"))) { sent++; expect(r.headers[EXPECT_SUBJECT_HEADER], u).toBe(A); }
+    }
+    expect(sent).toBeGreaterThan(0);
+    reqs = [];
+    await api("GET", "/workbench/%73ettings").catch(() => null); // the fake only routes the literal path; the header is what is asserted
+    expect(reqs.length).toBe(1);
+    expect(reqs[0].headers[EXPECT_SUBJECT_HEADER]).toBe(A);
+  });
+  it("C6b (red first): isSettingsPath judges the decoded, slash-collapsed path (the guard refuses some of these before they leave; the check must not depend on that)", () => {
+    for (const u of ["/workbench/settings", "/workbench/settings/x?v=1", "/workbench//settings", "/workbench/%73ettings", "/workbench/%2573ettings", "/workbench/%2Fsettings", "/workbench/%2f%2fsettings/x", "/workbench/settings%2Fadmin"])
+      expect(isSettingsPath(u), u).toBe(true);
+    for (const u of ["/workbench/settingsx", "/workbench/workspace/whoami", "/workbench/x/settings", "/workbench/%73ettingsx"]) expect(isSettingsPath(u), u).toBe(false);
+  });
+  it("C7 (red first): an explicit empty string is 'not given' like null: it falls back to the page's subject", async () => {
+    await api("PUT", "/workbench/settings/x", { value: 1, version: 0 }, { expectSubject: "" });
+    expect(settings().map((r) => r.headers[EXPECT_SUBJECT_HEADER])).toEqual([A]);
   });
 });
 

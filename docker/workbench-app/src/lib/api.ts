@@ -88,7 +88,19 @@ export const SUBJECT_CHANGED_STATUS = 412;
 export const SUBJECT_CHANGED_CODE = "subject_changed";
 export const isSubjectChanged = (e: unknown): boolean =>
   e instanceof ApiError && e.status === SUBJECT_CHANGED_STATUS && e.body?.code === SUBJECT_CHANGED_CODE;
-const isSettingsPath = (target: string): boolean => /^\/workbench\/settings(?:[/?]|$)/.test(target);
+// The path as the server will route it: fully percent-decoded (until stable; a bare "%" ends the decoding as in resolveWorkbenchUrl) and with duplicate
+// slashes collapsed, so "/workbench/%73ettings", "/workbench//settings" and a double-encoded form are still judged as settings.
+function routedPath(target: string): string {
+  let p = target.split(/[?#]/)[0];
+  for (let i = 0; i < 8; i++) {
+    let d: string;
+    try { d = decodeURIComponent(p); } catch { break; }
+    if (d === p) break;
+    p = d;
+  }
+  return p.replace(/\/{2,}/g, "/");
+}
+export const isSettingsPath = (target: string): boolean => /^\/workbench\/settings(?:\/|$)/.test(routedPath(target));
 export type ApiOptions = { expectSubject?: string | null };
 
 export async function api<T = any>(method: string, url: string, body?: unknown, opts: ApiOptions = {}): Promise<{ status: number; data: T }> {
@@ -97,7 +109,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown, 
   const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
   // rwr-callers-subject (the choke point): every request under /workbench/settings carries the subject, so a caller cannot forget it. An explicit string
   // wins (a captured subject: timeline-span's `mine`, a guarded write's click); otherwise the page's subject; none when nobody is signed in (null).
-  const expect = typeof opts.expectSubject === "string" ? opts.expectSubject : isSettingsPath(target) ? pageSubject() : null;
+  const expect = typeof opts.expectSubject === "string" && opts.expectSubject !== "" ? opts.expectSubject : isSettingsPath(target) ? pageSubject() : null;
   if (typeof expect === "string") headers[EXPECT_SUBJECT_HEADER] = encodeURIComponent(expect);
   const r = await fetcher(target, {
     method,

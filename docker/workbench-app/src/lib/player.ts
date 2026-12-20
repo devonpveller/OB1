@@ -18,7 +18,7 @@ export type PlayerState = { id: string | null; title: string | null; status: Pla
 const IDLE: PlayerState = { id: null, title: null, status: "idle", time: 0, duration: null, code: null, session: 0 };
 let sessionN = 0;
 
-/** The address of an episode's audio: the id is encoded, and the result must be a same-origin /workbench/* path (the same guard every fetch passes).
+/** The address of an episode's audio: the id is encoded, and the result must be a same-origin /workbench/* path (the same guard every request passes).
  *  null = no player. */
 export function audioUrl(id: string): string | null {
   const u = `/workbench/contract/podcasts/${encodeURIComponent(id)}/audio`;
