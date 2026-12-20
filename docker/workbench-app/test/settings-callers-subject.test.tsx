@@ -10,7 +10,7 @@ import { setFetcher, clearRequestLog, EXPECT_SUBJECT_HEADER } from "../src/lib/a
 import { setPageSubject } from "../src/lib/page-subject";
 import { forgetSettingsRead } from "../src/lib/settings-read";
 import {
-  resetState, loadAccountState, setStartScreenSaved, getStartScreen, getAccountError, isAccountLoaded, stateEpoch, clearForSignOut, getRecent,
+  resetState, loadAccountState, refreshStripPrefs, setStartScreenSaved, getStartScreen, getAccountError, isAccountLoaded, stateEpoch, clearForSignOut, getRecent,
 } from "../src/lib/state";
 import { resetKept, loadKept, keepQuery, isKeptLoaded, keptOf } from "../src/lib/kept-query";
 import { useRememberedSpan } from "../src/lib/timeline-span";
@@ -19,9 +19,12 @@ import { readTab, writeTab } from "../src/screens/podcasts/podcasts-data";
 import { readSuggestionsOn } from "../src/screens/insights/insights-b-data";
 import { readSteps } from "../src/screens/library/fordoc-data";
 import { readStartDefaults } from "../src/screens/research-start/start-data";
-import { loadLimits, applyPreset, resetGroup, loadLog, guardedWrite } from "../src/screens/settings/settings-data";
+import { loadLimits, applyPreset, resetGroup, loadLog, guardedWrite, loadSettings, saveSetting, resetSetting } from "../src/screens/settings/settings-data";
 import { render, screen } from "@testing-library/react";
 import { App } from "../src/App";
+import { resetAppearance, syncAppearanceSubject, loadAppearance, chooseLook, saveTheme, applySavedTheme, resetToWorkbenchDefault } from "../src/lib/appearance";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { expectedSubject, SUBJECT_CHANGED, SUBJECT_CHANGED_STATUS } from "../e2e/appearance-fake.mjs";
 
 const SUBS = { alice: "u-alice", bob: "u-bob" } as const;
@@ -34,7 +37,7 @@ const A = encodeURIComponent(SUBS.alice);
 
 const KEYS = ["ui.last_document", "ui.locked_document", "ui.start_screen", "library.recent", "library.recent_size", "library.clear_on_signout",
   "ui.documents_sort", "ui.podcasts_tab", "library.timeline_span", "library.show_suggestions", "library.how_far_out", "research.default_depth", "research.ask_over_fetch",
-  "ui.kept_query.library"];
+  "ui.kept_query.library", "ui.theme", "ui.accent", "ui.density", "ui.text_size", "ui.saved_themes"];
 async function fetchFake(url: any, init?: any): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = { ...(init?.headers ?? {}) };
@@ -53,6 +56,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     const hook = afterSettingsGet; afterSettingsGet = null; if (hook) hook(); // the person changes while this answer is on its way back
     return j(200, { admin: true, settings: KEYS.map((k) => { const s = store.get(sub + "|" + k); return { key: k, value: s?.value ?? null, version: s?.version ?? 0, is_default: !s }; }) });
   }
+  if (path === "/workbench/settings/admin" && method === "GET") return j(200, { settings: [] });
   if (path === "/workbench/settings/admin/limits" && method === "GET") return j(200, { groups: [] });
   if (path === "/workbench/settings/admin/limits/log" && method === "GET") return j(200, { log: [] });
   if (path.startsWith("/workbench/settings/admin/limits/")) {
@@ -60,7 +64,7 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
     return j(200, { group: "g", label: "G", help: "", current: "x", presets: [], values: [] });
   }
   const m = path.match(/^\/workbench\/settings\/([^/]+)$/);
-  if (m && method === "PUT" && conflicts > 0 && decodeURIComponent(m[1]) === "library.timeline_span") { conflicts--; return j(409, { error: "the setting changed since it was read" }); }
+  if (m && method === "PUT" && conflicts > 0 && decodeURIComponent(m[1]) === conflictKey) { conflicts--; return j(409, { error: "the setting changed since it was read" }); }
   if (m && (method === "PUT" || method === "DELETE")) {
     const id = sub + "|" + decodeURIComponent(m[1]);
     const cur = store.get(id)?.version ?? 0;
@@ -70,7 +74,8 @@ async function fetchFake(url: any, init?: any): Promise<Response> {
   return j(404, {});
 }
 let LIMIT_WRITES: string[] = [];
-let conflicts = 0; // the next PUTs of the timeline span answer 409 (another browser wrote first)
+let conflicts = 0; // the next PUTs of the key `conflictKey` answer 409 (another browser wrote first)
+let conflictKey = "library.timeline_span"; // any setting key the test asks the fake to answer 409 for
 let afterSettingsGet: (() => void) | null = null; // runs once, after a settings GET was answered (the person changes during the 409 re-read)
 const settle = (ms = 150) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const settings = () => reqs.filter((r) => r.url.startsWith("/workbench/settings"));
@@ -79,7 +84,7 @@ const bobsRows = () => [...store.keys()].filter((k) => k.startsWith("u-bob|"));
 
 beforeEach(() => {
   cleanup(); clearRequestLog(); resetState(); resetKept(); forgetSettingsRead();
-  who = "alice"; reqs = []; store = new Map(); LIMIT_WRITES = []; conflicts = 0; afterSettingsGet = null;
+  who = "alice"; reqs = []; store = new Map(); LIMIT_WRITES = []; conflicts = 0; conflictKey = "library.timeline_span"; afterSettingsGet = null;
   store.set("u-alice|ui.start_screen", { value: "library", version: 1 });
   store.set("u-bob|ui.start_screen", { value: "documents", version: 1 });
   store.set("u-bob|library.recent", { value: [{ id: "bobs-private-doc" }], version: 1 });
@@ -309,6 +314,30 @@ const GROUPS: Group[] = [
     await loadAccountState(); await setStartScreenSaved("documents"); await setStartScreenSaved(null as any);
   } },
   { name: "kept queries", methods: ["GET", "PUT"], run: async () => { await loadKept(); await keepQuery("library", "general", "q"); } },
+  { name: "kept queries (with the 409 re-read)", methods: ["PUT", "PUT", "GET"], run: async () => {
+    await loadKept();
+    reqs = []; conflicts = 1; conflictKey = "ui.kept_query.library"; // only the write's own requests count: its PUT (409), the re-read, the retry
+    expect(await keepQuery("library", "general", "q2")).toBe(true);
+  } },
+  { name: "the look and saved themes (appearance.ts)", methods: ["GET", "PUT", "DELETE"], run: async (sub) => {
+    const guard = async () => null;
+    resetAppearance(); syncAppearanceSubject(sub ?? null); await loadAppearance(); await settle2();
+    await chooseLook({ theme: "dark" }, guard); await saveTheme("T1", guard); await settle2();
+    await applySavedTheme("T1", guard); await resetToWorkbenchDefault(guard); await settle2();
+    resetAppearance();
+  } },
+  { name: "the look (with the 409 re-read)", methods: ["PUT", "GET"], run: async (sub) => {
+    const guard = async () => null;
+    resetAppearance(); syncAppearanceSubject(sub ?? null); await loadAppearance(); await settle2();
+    reqs = []; conflicts = 1; conflictKey = "ui.theme";
+    await chooseLook({ theme: "dark" }, guard); await settle2();
+    resetAppearance();
+  } },
+  { name: "the Settings screen (settings-data.ts)", methods: ["GET", "PUT", "DELETE"], run: async (sub) => {
+    const row = { key: "ui.start_screen", tier: "user", version: 1, value: "library" } as any;
+    await loadSettings(sub ?? null); await saveSetting(row, "documents", sub ?? null); await resetSetting(row, sub ?? null);
+  } },
+  { name: "recently viewed prefs refresh (refreshStripPrefs)", methods: ["GET"], run: async () => { await refreshStripPrefs(); } },
   { name: "timeline span (with the 409 re-read)", methods: ["PUT", "PUT", "GET"], run: async () => {
     conflicts = 1;
     const h = renderHook(() => useRememberedSpan(true));
@@ -327,6 +356,47 @@ const GROUPS: Group[] = [
     await loadLimits(sub); await loadLog(sub); await applyPreset("g", "p", sub); await resetGroup("g", sub);
   } },
 ];
+// The settings call sites in src, found by scanning the source (this file's drift guard). Every site is one of the rows above or is covered by its own
+// screen's suite (the look: appearance.ts; the Settings screen: settings-data.ts's own-setting writes). A site added or removed makes the count for
+// its file change and fails here until the new site is given a row (or a reason) and the number is updated.
+const KNOWN_SITES: Record<string, { count: number; where: string }> = {
+  "lib/appearance.ts": { count: 4, where: "table: the look and saved themes, the look (with the 409 re-read)" },
+  "lib/kept-query.ts": { count: 3, where: "table: kept queries, kept queries (with the 409 re-read)" },
+  "lib/settings-read.ts": { count: 2, where: "the shared read: every GET row (it takes the subject its caller passes); its 412 retry unbound is settings-subject tests" },
+  "lib/state.ts": { count: 4, where: "table: account state (loadUiState, DELETE, PUT), refreshStripPrefs" },
+  "lib/timeline-span.ts": { count: 3, where: "table: timeline span (with the 409 re-read)" },
+  "screens/documents/docs-data.ts": { count: 2, where: "table: documents sort" },
+  "screens/insights/insights-b-data.ts": { count: 1, where: "table: insights" },
+  "screens/library/fordoc-data.ts": { count: 1, where: "table: for-document" },
+  "screens/podcasts/podcasts-data.ts": { count: 2, where: "table: podcasts tab" },
+  "screens/research-start/start-data.ts": { count: 1, where: "table: start data" },
+  "screens/settings/settings-data.ts": { count: 8, where: "table: the Settings screen (GET, GET admin, PUT, DELETE), limits (GET, log GET, PUT, DELETE)" },
+};
+function scanSites(): Record<string, number> {
+  const root = join(__dirname, "..", "src");
+  const out: Record<string, number> = {};
+  const walk = (d: string) => { for (const n of readdirSync(d)) {
+    const f = join(d, n);
+    if (statSync(f).isDirectory()) { walk(f); continue; }
+    if (!/\.(ts|tsx)$/.test(n)) continue;
+    const text = readFileSync(f, "utf8");
+    if (!/\/workbench\/settings|readSettings\(/.test(text)) continue;
+    const lines = text.split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l) && !/^\s*import\b/.test(l) && !/^\s*export function readSettings\b/.test(l));
+    // a site = a readSettings( call, or an api( call with a literal method on a settings url, in a file that names the settings routes
+    const n2 = lines.filter((l) => /\breadSettings\(/.test(l) || (/\bapi(<.*>)?\(\s*"(GET|PUT|DELETE|POST|PATCH)"/.test(l) && /\/workbench\/settings|settingsUrl|keyUrl|LIMITS|\burl\b|\bURL\b/.test(l) && !/\(url: string/.test(l))).length;
+    if (n2 > 0) out[relative(root, f).split("\\").join("/")] = n2;
+  } };
+  walk(root);
+  return out;
+}
+describe("drift guard: every settings call site in src is known", () => {
+  it("the scanned sites equal the known list (a new caller must be added to the table above and to KNOWN_SITES)", () => {
+    const found = scanSites();
+    const known = Object.fromEntries(Object.entries(KNOWN_SITES).map(([k, v]) => [k, v.count]));
+    expect(found).toEqual(known);
+  });
+});
+
 describe("every settings request of every caller group (table)", () => {
   for (const g of GROUPS) {
     it(`${g.name}: each request carries the signed-in person's subject`, async () => {
