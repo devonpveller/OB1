@@ -241,3 +241,26 @@ describe("rwr-fordoc-refocus round 3: nothing sits on anything (3, 7, 12 and 20 
     expect(GEOM_NARROW.w).toBeLessThan(700); expect(GEOM_NARROW.name).toBeGreaterThan(GEOM_WIDE.name); expect(GEOM_WIDE.w).toBe(820);
   });
 });
+
+describe("names against OTHER topics' dots: long titles (~29 characters), 8-12 topics, 0-2 cited each", () => {
+  const long = (i: number): Hub => ({ ...hub(i, i % 3), title: `Topic ${i} on a long working title x`.slice(0, 29) });
+  for (const n of [8, 10, 12]) for (const [name, g] of [["narrow", GEOM_NARROW], ["wide", GEOM_WIDE]] as const) {
+    it(`${n} topics, ${name} board: no name box meets another topic's dot, the document box or another name`, () => {
+      const hubs = Array.from({ length: n }, (_, i) => long(i));
+      expect(hubs[0].title.length).toBeGreaterThanOrEqual(28);
+      const p = mapOf(hubs, viaOf(hubs), [], 1, g);
+      const tops = p.nodes.filter((x) => x.kind === "topic");
+      const boxes = tops.filter((t) => t.lab).map((t) => {
+        const l = t.lab!, w = labelWidth(l.text, g.name), x0 = l.anchor === "middle" ? l.x - w / 2 : l.anchor === "start" ? l.x : l.x - w;
+        return { key: t.key, x0, x1: x0 + w, y0: l.y - g.name, y1: l.y + 3 };
+      });
+      expect(boxes.length, "some names are placed").toBeGreaterThan(0);
+      for (const b of boxes) for (const t of tops) expect(t.x + t.r > b.x0 && t.x - t.r < b.x1 && t.y + t.r > b.y0 && t.y - t.r < b.y1, `${b.key} name on ${t.key}'s dot`).toBe(false);
+      const doc = { x0: g.w / 2 - 58, x1: g.w / 2 + 58, y0: g.h / 2 - 12, y1: g.h / 2 + 12 };
+      boxes.forEach((b, i) => {
+        expect(b.x0 < doc.x1 && doc.x0 < b.x1 && b.y0 < doc.y1 && doc.y0 < b.y1, `${b.key} name on the document box`).toBe(false);
+        for (let j = i + 1; j < boxes.length; j++) expect(b.x0 < boxes[j].x1 && boxes[j].x0 < b.x1 && b.y0 < boxes[j].y1 && boxes[j].y0 < b.y1, `${b.key} name on ${boxes[j].key}`).toBe(false);
+      });
+    });
+  }
+});

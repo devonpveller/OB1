@@ -42,6 +42,13 @@ describe("line colours follow the canvas's relStyle, through tokens", () => {
   it("--plum and --report-blue sit right after --lock-btn, in that order (as on rwr-discover-focus, so the two merge without duplicates)", () => {
     expect((tokens.match(/--lock-btn: #\w+;\n\s+--plum: #\w+;\n\s+--report-blue: #\w+;/g) ?? []).length).toBe(3);
   });
+  it("opacities match the canvas: the amber cites line and its swatch, and the supports line and its swatch, at .6", () => {
+    expect(rule(".fd-e-cites")).toMatch(/stroke-opacity: 0\.6/);
+    expect(rule(".fd-e-supports")).toMatch(/stroke-opacity: 0\.6/);
+    expect(rule(".fd-lg-cites")).toMatch(/var\(--amber\);[^}]*opacity: 0\.6/);
+    expect(rule(".fd-lg-supports")).toMatch(/opacity: 0\.6/);
+    expect(rule(".fd-lg-cites")).not.toMatch(/amber-text/);
+  });
   it("no line rule falls back to indigo, the amber TEXT colour or --danger", () => {
     for (const sel of [".fd-e-same", ".fd-gap-line", ".fd-lg-same", ".fd-lg-gap", ".fd-e-contradicts", ".fd-lg-contradicts"]) {
       expect(rule(sel)).not.toMatch(/swatch-indigo|amber-text|var\(--danger\)/);

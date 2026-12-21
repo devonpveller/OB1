@@ -43,7 +43,7 @@
 .library .fordoc .fd-e-cites { stroke: var(--amber); stroke-opacity: 0.6; stroke-width: 2; }
 .library .fordoc .fd-e-belongs { stroke: var(--faint); stroke-width: 1; }
 .library .fordoc .fd-e-link { stroke: var(--line-strong); stroke-width: 1; }
-.library .fordoc .fd-e-supports { stroke: var(--accent); stroke-width: 2; stroke-opacity: 0.7; }
+.library .fordoc .fd-e-supports { stroke: var(--accent); stroke-width: 2; stroke-opacity: 0.6; }
 .library .fordoc .fd-e-contradicts { stroke: var(--edge-contradicts); stroke-width: 2; stroke-dasharray: 7 5; }
 .library .fordoc .fd-e-same { stroke: var(--plum); stroke-width: 2; stroke-dasharray: 1 5; }
 .library .fordoc .fd-e.fd-dim, .library .fordoc .fd-gap-line.fd-dim { opacity: 0.25; }
@@ -55,8 +55,8 @@
 .library .fordoc .fd-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; color: var(--fg-2); font-size: 12px; }
 .library .fordoc .fd-keys li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .library .fordoc .fd-lg { display: inline-block; flex: none; width: 28px; height: 0; border-top: 2px solid var(--faint); }
-.library .fordoc .fd-lg-cites { border-top: 2px solid var(--amber-text); }
-.library .fordoc .fd-lg-supports { border-top: 2px solid var(--accent); }
+.library .fordoc .fd-lg-cites { border-top: 2px solid var(--amber); opacity: 0.6; }
+.library .fordoc .fd-lg-supports { border-top: 2px solid var(--accent); opacity: 0.6; }
 .library .fordoc .fd-lg-contradicts { border-top: 2px dashed var(--edge-contradicts); }
 .library .fordoc .fd-lg-gap { border-top: 2px dashed var(--amber); }
 .library .fordoc .fd-lg-same { border-top: 2px dotted var(--plum); }
