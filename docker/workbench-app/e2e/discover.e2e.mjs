@@ -392,6 +392,8 @@ await shot("bubble-picture-mid-7", T("dv-centre"));
 await axe("a bubble's picture, light"); await scheme("dark"); await axe("a bubble's picture, dark"); await scheme("light");
 await view(400); await sleep(300); await inner("a bubble's picture at 400 px"); await axe("a bubble's picture at 400 px"); await shot("bubble-picture-mid-7-400px", T("dv-centre"), 400); await view(1440);
 await click(T("dv-hood-all")); ok(await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`) && (await count("[data-testid=dv-focus]")) === 0 && (await read("[data-testid=dv-crumb]")).join() === "Library map", "'Show all pages' opens the overview of the topic's pages with no second crumb");
+await go("/library"); const mapVp6e = await vpOf(); await clickBubble(/Focus mid topic/); await toOverview();
+ok((await vpOf()) !== mapVp6e && Number((await vpOf()).split("|")[0]) > Number(mapVp6e.split("|")[0]), "'Show all pages' fits the overview to the topic's pages (zoomed in from the map's view)");
 await click(T("dv-back")); ok(await waitFor(`!${T("dv-hood")} && !!${T("dv-map")}`) && (await count("[data-testid=dv-bubble]")) >= 5, "Step back returns to the map");
 ok(JSON.stringify(await ev(`JSON.stringify(Object.keys(localStorage).filter(k=>k!=='workbench.theme'))`)) === JSON.stringify("[]") && (await ev(`document.title`)).match(/FOCUS|Focus|Pump|Gasket/) === null, "nothing stored in the browser and no library title in the page title");
 

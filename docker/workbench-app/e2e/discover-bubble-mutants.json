@@ -91,5 +91,38 @@
     "replace": "{onAll && <button"
    }
   ]
+ },
+ {
+  "name": "BM9-keydefault-not-prevented",
+  "what": "the bubble key handler does not preventDefault (Space scrolls the page)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "if (e.key === \"Enter\" || e.key === \" \") { e.preventDefault(); onPick(h); }",
+    "replace": "if (e.key === \"Enter\" || e.key === \" \") { onPick(h); }"
+   }
+  ]
+ },
+ {
+  "name": "BM10-hoodof-guard-dropped",
+  "what": "'Show all pages' is offered for a topic that is not on the map",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "cur.ref.kind === \"topic\" && hoodOf(cur.ref.slug) ?",
+    "replace": "cur.ref.kind === \"topic\" ?"
+   }
+  ]
+ },
+ {
+  "name": "BM11-showall-no-setview",
+  "what": "'Show all pages' does not reset the viewport to the overview's home view",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "const showAll = (next: Snap) => { setCur(next); setView(homeVp(next)); };",
+    "replace": "const showAll = (next: Snap) => { setCur(next); };"
+   }
+  ]
  }
 ]

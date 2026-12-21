@@ -431,6 +431,7 @@ describe("800 nodes", () => {
     fireEvent.click(screen.getByTestId("dv-zoom-in"));
     const t2 = cpuMs();
     expect(tPic - t0).toBeLessThan(5000); // the picture step
+    expect(t1 - tPic).toBeLessThan(5000); // the overview step on its own (rwr-discover-bubble fix round 1: t1 - t0 spans both steps)
     expect(t1 - t0).toBeLessThan(5000);
     expect(t2 - t1).toBeLessThan(1000);
   });
@@ -945,6 +946,35 @@ describe("a topic bubble opens the focus picture (rwr-discover-bubble)", () => {
     expect(Q("dv-hood-focus")).toBeNull();
     fireEvent.click(screen.getByTestId("dv-back"));
     await waitFor(() => expect(Q("dv-map")).toBeTruthy());
+  });
+  it("Enter and Space on a focused bubble are default-prevented (Space must not scroll the page)", async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    expect(fireEvent.keyDown(bubbleWith(/Focus mid topic/), { key: " " })).toBe(false);
+    await picture();
+    cleanup(); await boot("/library", () => { F = lib.plantFocus(); });
+    expect(fireEvent.keyDown(bubbleWith(/Focus mid topic/), { key: "Enter" })).toBe(false);
+    await picture();
+    cleanup(); await boot("/library", () => { F = lib.plantFocus(); });
+    expect(fireEvent.keyDown(bubbleWith(/Focus mid topic/), { key: "a" })).toBe(true); // any other key is left alone
+  });
+  it("'Show all pages' is absent when the picture's centre is a topic that is NOT on the map (a related-topic neighbour)", async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    expect(bubbles().some((b) => b.getAttribute("data-key") === "content/tool/focus-rel-a")).toBe(false); // the fixture's premise: not a map topic
+    fireEvent.click(bubbleWith(/Focus big topic/));
+    await picture();
+    fireEvent.click(screen.getAllByText("Related topic A")[0].closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-id")).toBe("content/tool/focus-rel-a"));
+    await picture();
+    expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("topic");
+    expect(Q("dv-hood-all")).toBeNull();
+  });
+  it("'Show all pages' fits the overview to its pages: the viewport is the topic's own home view, not the map's", async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    const mapVp = vp();
+    fireEvent.click(bubbleWith(/Focus mid topic/));
+    await showAllPages();
+    expect(vp()).not.toBe(mapVp);
+    expect(vp()).toBe("5.930|505.6|318.4"); // fit() of the 7 pages of "Focus mid topic" (deterministic for this fixture)
   });
   it("a topic reached by clicking a neighbour is drawn as before, and 'Show all pages' is offered only for a topic the map holds", async () => {
     await open(/Focus big topic/);
