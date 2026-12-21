@@ -157,11 +157,11 @@ function relax(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: nu
 // is, growing, the first place inside the board that overlaps no name, chip, document box, topic dot or other dot. Deterministic. Nothing fits = it stays.
 function settle(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: number }) {
   const rects = [...reserved, { x0: doc.x - 58, y0: doc.y - 12, x1: doc.x + 58, y1: doc.y + 12 }];
-  const bad = (a: { x: number; y: number; r: number }, self: Node | null) => {
+  const bad = (a: { x: number; y: number; r: number }, skip: Node | null) => {
     if (a.x - a.r < 0 || a.x + a.r > g.w || a.y - a.r < 0 || a.y + a.r > g.h) return true;
     const lim = a.r + 1;
     for (const r of rects) { const cx = Math.min(r.x1, Math.max(r.x0, a.x)), cy = Math.min(r.y1, Math.max(r.y0, a.y)); if ((a.x - cx) * (a.x - cx) + (a.y - cy) * (a.y - cy) < lim * lim) return true; }
-    for (const o of nodes) { if (o === self) continue; const dx = a.x - o.x; const need = a.r + o.r + 1; if (dx > need || dx < -need) continue; const dy = a.y - o.y; if (dx * dx + dy * dy < need * need) return true; }
+    for (const o of nodes) { if (o === skip) continue; const dx = a.x - o.x; const need = a.r + o.r + 1; if (dx > need || dx < -need) continue; const dy = a.y - o.y; if (dx * dx + dy * dy < need * need) return true; }
     return false;
   };
   for (const n of nodes) {
