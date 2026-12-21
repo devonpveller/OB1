@@ -30,13 +30,15 @@ function build(n: number, extraTrail = 0) {
     if (mine) ACTS.push({ id: AID(i), kind: "suppress", source_id: "g" + i, tombstone_id: null, created_at: at });
     TRAIL.push({ kind: "suppressed", source_id: "g" + i, tombstone_id: null, state: "current", reason: "r" + i, context: { title: "Gen source " + i, suppressed_by: "cleanup-action:" + (mine ? AID(i) : AID(900000 + i)) }, at, lifecycle: "suppressed", counts_as_evidence: false });
   }
+  // an erased source whose marker waits (alice erased it): its card is Settled, never Under way
+  if (n > 0) TRAIL.push({ kind: "erased", source_id: "gone", tombstone_id: "t1", state: "erased", reason: "debunked", context: { title: "Gen erased source", url: null }, at: iso(30 * 24 * H), lifecycle: "erased", counts_as_evidence: false });
   for (let i = 0; i < n; i += 12) TRAIL.push({ kind: "severed", source_id: "g" + i, tombstone_id: null, state: "current", reason: null, context: { title: "Gen source " + i, kind: "chunk", ref: "0" }, at: iso((10 + i) * 24 * H), lifecycle: "suppressed", counts_as_evidence: false });
   for (let i = 0; i < extraTrail; i++) TRAIL.push({ kind: "restored", source_id: "old" + i, tombstone_id: null, state: "current", reason: null, context: { from: "suppressed" }, at: iso((i + 1) * H), lifecycle: "active", counts_as_evidence: false });
   const nd = Math.floor(n / 6), ni = Math.floor(n / 10);
   for (let i = 0; i < nd; i++) DOCS.push({ title: "Doc " + i, path: `documents/k-a/${i % 2 ? ".archive" : ".trash"}/d${i}.md`, updated: iso((i + 1) * H), outbound_links: [] });
   for (let i = 0; i < Math.ceil(n / 6); i++) DOCS.push({ title: "Live doc " + i, path: `documents/k-a/live${i}.md`, updated: iso((i + 1) * H), outbound_links: [] }); // never a card
   for (let i = 0; i < ni; i++) IDEAS.push({ id: "i" + i, title: "Idea " + i, status: "archived", updated_at: iso((i + 1) * H), document_path: null });
-  return { needs: SRC.filter((s) => s.erase_allowed).length, under: SRC.filter((s) => !s.erase_allowed).length + nd + ni, settled: Math.ceil(n / 12), mine: SRC.filter((_, i) => i % 4 === 0).length + nd + ni, total: n + nd + ni + Math.ceil(n / 12) };
+  return { needs: SRC.filter((s) => s.erase_allowed).length, under: SRC.filter((s) => !s.erase_allowed).length + nd + ni, settled: Math.ceil(n / 12) + (n > 0 ? 1 : 0), mine: SRC.filter((_, i) => i % 4 === 0).length + nd + ni + (n > 0 ? 1 : 0), total: n + nd + ni + Math.ceil(n / 12) + (n > 0 ? 1 : 0) };
 }
 
 function stub() {
@@ -49,6 +51,7 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
     if (path === "/workbench/settings") return j({ admin: false, settings: [{ key: "library.timeline_span", value: "this_week", version: 1 }] });
     if (path === "/workbench/settings/library.timeline_span" && method === "PUT") { settingsPuts.push(body); return j({ version: 2 }); }
+    if (path === "/workbench/contract/tombstones/t1") return j({ id: "t1", lifted_at: null, may_lift: true, erased_by_you: true });
     if (path === "/workbench/contract/cleanup/sources") return j({ sources: SRC, total: SRC.length });
     if (path === "/workbench/contract/trail") return j({ entries: TRAIL, leads: [] });
     if (path === "/workbench/contract/cleanup/actions") return j({ actions: ACTS });

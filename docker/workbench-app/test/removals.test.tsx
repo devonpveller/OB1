@@ -1,6 +1,8 @@
 // The Removals and trail screen (rwr-removals): each action against the route that already exists and its line in
 // the trail with "You" as the actor, erase offered only when nothing depends on it, the typed word, private rows for
 // their owner only, a read-only trail, and the two-identity planted-data test.
+// a failed assertion must not print the whole page of DOM (a worker ran out of memory under a mutant): keep the dump short
+process.env.DEBUG_PRINT_LIMIT = "300";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
