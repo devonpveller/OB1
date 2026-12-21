@@ -187,11 +187,11 @@ await go("/chat"); // V8 landing R8: Chat is a real screen now (rwr-chat) with o
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
 const wbReqs = events.filter((e) => e.method === "Network.requestWillBeSent" && /\/workbench\//.test(e.params.request.url) && !/\/workbench\/rooms(\?|$)/.test(e.params.request.url));
-// The exact list, sorted (the order of the parallel reads is not fixed). 11 requests per page load, the same list on V11 and on V12 (V12 re-derived with request logging):
+// The exact list, sorted (the order of the parallel reads is not fixed). 10 requests per page load on V13a (11 on V11 and V12; V13a integration: rwr-callers-subject binds the account read, so it shares appearance.ts's bound read: ONE settings request):
 //   whoami            x3: the shell's subject poll (shell-data.ts) + appearance.ts bound sync BEFORE and AFTER its read (rwr-appear-sync-bound)
 //   auth/me, contract/sessions, intake/jobs, cleanup/sources, cleanup/reopen-candidates: the shell's counts and identity (base)
 //   contract/attention: the attention switch (base)
-//   settings          x2: (1) the account read, state.ts, UNBOUND; (2) appearance.ts's own load, BOUND (rwr-settings-subject: readSettings(subject), the subject header).
+//   settings          x1 on V13a (V12 had x2): rwr-callers-subject makes the account read (state.ts) BOUND to the same subject, so settings-read.ts hands it and appearance.ts's bound load ONE shared request. (Before: (1) the account read, state.ts, UNBOUND; (2) appearance.ts's own load, BOUND (rwr-settings-subject: readSettings(subject), the subject header).
 //                     V12 adds no read: settings-read.ts keeps two sharing slots (bound/unbound), so the bound read never rides the unbound one; the bound load awaits whoami
 //                     before its read, so the account state's unbound read starts first in the unbound slot and the bound read then sends its own. (V12 change: App.tsx
 //                     starts the appearance effect before the account state.)
@@ -199,10 +199,10 @@ const wbGot = wbReqs.map((e) => e.params.request.method + " " + e.params.request
 const wbWant = [
   "GET /workbench/auth/me", "GET /workbench/contract/attention", "GET /workbench/contract/cleanup/reopen-candidates?limit=500",
   "GET /workbench/contract/cleanup/sources?limit=1", "GET /workbench/contract/sessions?state=running&limit=200", "GET /workbench/intake/jobs?limit=100",
-  "GET /workbench/settings", "GET /workbench/settings",
+  "GET /workbench/settings",
   "GET /workbench/workspace/whoami", "GET /workbench/workspace/whoami", "GET /workbench/workspace/whoami",
 ].sort();
-ok(JSON.stringify(wbGot) === JSON.stringify(wbWant), `each page load reads exactly these 11 /workbench/ endpoints fresh (${wbReqs.length}): ${JSON.stringify(wbGot)}`);
+ok(JSON.stringify(wbGot) === JSON.stringify(wbWant), `each page load reads exactly these 10 /workbench/ endpoints fresh (${wbReqs.length}): ${JSON.stringify(wbGot)}`);
 
 // ---- 8. the rail has no Colours toggle (rwr-shell-fid): the theme is set in Settings > Appearance
 await scheme("light"); await go("/");
