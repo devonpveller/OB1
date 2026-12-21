@@ -127,9 +127,12 @@ function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
 . (Join-Path $PSScriptRoot 'mutant-verdict.ps1')  # [4a3]: killed / survived / MUTANT ERROR
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
+# rw-lab-mask-wbrole: one mask for every generated secret (the ob_workbench role passwords are read from $script:wbRole[*].pw), every writer, scanned at the end
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')
+Add-LabSecret 'POSTGRES_PASSWORD' $pw; Add-LabSecret 'WORKBENCH_KEY' $key; Add-LabSecret 'DB_PASSWORD (ob_app_memory)' $appPw; Add-LabSecret 'RESEARCH_FILE_SCORER_KEY' $fsKey
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard (T2-6)
-  [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
+  Write-LabLog $evStage $name $text
 }
 # a log the evidence gate would drop for its size (16384 bytes) is kept whole: colour codes stripped, split in parts of at most 15000 characters
 function SaveParts([string]$name, [string]$text) {
@@ -840,6 +843,9 @@ try {
   $localAfter = LocalSnapshot
   Check (-not (Compare-Object $localBefore $localAfter)) 'no :local image changed'
 }
+# rw-lab-mask-wbrole: the end-of-run secret scan over every log the run published; a hit fails the run
+Write-Host '[9] secret scan'
+$null = Assert-LabLogsClean @($Evidence)
 Write-Host "evidence: $Evidence"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
 Write-Host 'all checks passed'

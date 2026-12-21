@@ -116,21 +116,18 @@ function Fail([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
 function Check([bool]$ok, [string]$m) { if ($ok) { Pass $m } else { Fail $m } }
 . (Join-Path $PSScriptRoot 'lab-docker.ps1')  # rw-lab-engine-retry
 function Dk { $a = [string[]]@($args | ForEach-Object { $_ }); Invoke-LabEngineRetry $a { $o = (& docker @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $script:rc = $LASTEXITCODE; return $o } }
+. (Join-Path $PSScriptRoot 'lab-secrets.ps1')  # rw-lab-mask-wbrole: one mask, every writer, the end-of-run scan
+Add-LabSecret 'POSTGRES_PASSWORD' $pw; Add-LabSecret 'DB_PASSWORD (ob_app_memory)' $appPw; Add-LabSecret 'WORKBENCH_KEY' $key; Add-LabSecret 'RESEARCH_FILE_SCORER_KEY' $fsKey
+# (the ob_workbench role's password is not listed: Protect-LabText reads it from $script:wbRole[*].pw, so a role made later is masked too)
 # rw-lab-scan-drift fix round 2: the evidence gate drops every log over its cap (dredd.log, the smoke and migration outputs), so a failed run
 # could not be diagnosed. Every saved log and every smoke output is ALSO written, whole, to a directory BESIDE -Evidence ("<Evidence>-full-logs"), with this
-# run's secrets masked. It is not published and not gated: it is for the person debugging a red. Engine snapshots (images, containers) at each step go there too.
+# run's secrets masked (lab-secrets.ps1: by value for every generated secret incl. the ob_workbench role passwords, by shape for the rest; scanned at the end). It is not published and not gated: it is for the person debugging a red. Engine snapshots (images, containers) at each step go there too.
 $fullDir = ($Evidence.TrimEnd([char]92, '/')) + '-full-logs'
 New-Item -ItemType Directory -Force $fullDir | Out-Null
-function Save-Full([string]$name, [string]$text) {
-  try {
-    $t = [string]$text
-    foreach ($sec in @($pw, $appPw, $key, $fsKey)) { if ($sec) { $t = $t.Replace($sec, '***') } }
-    [System.IO.File]::AppendAllText((Join-Path $fullDir $name), $t + "`n", (New-Object System.Text.UTF8Encoding $false))
-  } catch { }
-}
+function Save-Full([string]$name, [string]$text) { Write-LabFullLog $fullDir $name $text }
 function Save([string]$name, [string]$text) {
   # into the STAGING directory; Publish-Evidence copies it to -Evidence after the guard
-  [System.IO.File]::WriteAllText((Join-Path $evStage $name), $text, (New-Object System.Text.UTF8Encoding $false))
+  Write-LabLog $evStage $name $text
   Save-Full $name $text
 }
 # A snapshot of what the engine holds that is ours, written to the full-log directory at the steps where a vanished image or container would show.
@@ -678,6 +675,9 @@ SELECT count(*),
   # the smoke captures were published (or withheld) by the gate above; only now is their directory removed
   if ($made.smokeDir) { Remove-Item $made.smokeDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# rw-lab-mask-wbrole: the end-of-run secret scan over every log the run wrote; a hit fails the run
+Write-Host '[10] secret scan'
+$null = Assert-LabLogsClean @($fullDir, $Evidence)
 Write-Host "evidence: $Evidence"
 Write-Host "full logs (not gated, not published): $fullDir"
 if ($script:fail) { Write-Host "$($script:fail) check(s) FAILED"; exit 1 }
