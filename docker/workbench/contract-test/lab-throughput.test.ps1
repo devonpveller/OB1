@@ -463,13 +463,34 @@ try {
   $noMount = @($itRunners | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'Get-PodcastArchiveMountArgs' } | ForEach-Object { $_.Name })
   Ok ($itRunners.Count -ge 3 -and $noMount.Count -eq 0) "every runner of integration_test.ts mounts the fixture podcast archive ($($itRunners.Count) runners; without: $($noMount -join ', '))"
 
-  # V5 landing attempt 2: the references runner counts Dredd's expected transactions with the contract runner's hook-skip list;
-  # the two lists must not drift (the references runner went red on a stale operation-count comparison).
-  $skipRx = [regex]'(?s)\$skipOps = @\((.*?)\n[ ]*\)\n'
-  $skipC = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-contract-tests.ps1')) -replace "`r`n", "`n"))
-  $skipR = $skipRx.Match(((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -replace "`r`n", "`n"))
-  $normSkip = { param($m) (($m.Groups[1].Value -split "`n" | ForEach-Object { $_.Trim() }) -join "`n") }
-  Ok ($skipC.Success -and $skipR.Success -and ((& $normSkip $skipC) -ceq (& $normSkip $skipR))) "the references runner's Dredd skip list is the contract runner's"
+  # V5 landing attempt 2 / rw-lab-scan-drift: the references runner counts Dredd's expected transactions with the contract runner's
+  # hook-skip list. The two lists drifted (the references runner lost 11 entries), so both runners now dot-source ONE file and
+  # neither may carry a list of its own.
+  $skipFile = Join-Path $here 'dredd-skip-ops.ps1'
+  $skipSrc = if (Test-Path -LiteralPath $skipFile) { (Get-Content -Raw -LiteralPath $skipFile) } else { '' }
+  $skipLoad = 'dredd-skip-ops\.ps1'
+  $skipOwn = '(?m)^\s*\$skipOps\s*=\s*@\('
+  $skipC = (Get-Content -Raw (Join-Path $here 'run-contract-tests.ps1'))
+  $skipR = (Get-Content -Raw (Join-Path $here 'run-references-tests.ps1'))
+  Ok ($skipSrc -match $skipOwn) 'dredd-skip-ops.ps1 defines $skipOps'
+  Ok (([regex]::Matches($skipSrc, "@\{ re = ")).Count -ge 16) "the shared skip list carries the contract runner's entries ($(([regex]::Matches($skipSrc, '@\{ re = ')).Count))"
+  Ok ($skipC -match $skipLoad -and $skipC -notmatch $skipOwn) 'the contract runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own'
+  Ok ($skipR -match $skipLoad -and $skipR -notmatch $skipOwn) "the references runner takes its Dredd skip list from dredd-skip-ops.ps1 and carries none of its own (it is the contract runner's)"
+  # the shared list skips what the contract runner's workbench cannot do, not the rescore (BATCH_RESCORE): that transaction needs the extractor and file scorer stubs, so the references runner's Dredd workbench has them too (test1 saw its before hook fail without)
+  Ok ($skipR -match 'stub-extract\.ts' -and $skipR -match 'stub-research\.ts' -and $skipR -match 'EXTRACT_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_URL=' -and $skipR -match 'RESEARCH_FILE_SCORER_KEY=') 'the references runner''s Dredd workbench has the extractor and file scorer stubs the rescore transaction needs'
+  # fix round 2 (test2 saw its images gone mid-run and could not say why): the references runner removes an image only in its final teardown. Every
+  # command that names rmi, prune or 'image rm' must sit inside the finally block of its one try, never in the body or a catch.
+  $tk2 = $null; $pe2 = $null
+  $ra2 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'run-references-tests.ps1'), [ref]$tk2, [ref]$pe2)
+  $tries = @($ra2.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally }, $false))
+  $fin = if ($tries.Count -ge 1) { $tries[0].Finally.Extent } else { $null }
+  $rm = @($ra2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and (@($n.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($_.Value -in @('rmi', 'prune') -or ($_.Value -eq 'rm' -and $n.Extent.Text -match '\bimage\b')) }).Count -gt 0) }, $true))
+  $early = @($rm | Where-Object { -not $fin -or $_.Extent.StartOffset -lt $fin.StartOffset -or $_.Extent.EndOffset -gt $fin.EndOffset })
+  Ok ($fin -and $rm.Count -ge 1 -and $early.Count -eq 0) "the references runner removes an image only in its final teardown ($($rm.Count) removal(s), $($early.Count) outside the finally block$(if ($early.Count) { ': line ' + $early[0].Extent.StartLineNumber }))"
+  Ok ((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match 'function Save-Full' -and (Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -match '-full-logs') 'the references runner keeps its whole logs beside the evidence (Save-Full, -full-logs), whatever the gate drops'
+  # a line continuation (backtick, end of line) that an edit turned into a literal "`n" breaks every docker call it joined ('invalid reference format'): none may remain
+  Ok ((Get-Content -Raw (Join-Path $here 'run-references-tests.ps1')) -notmatch '`n\s{2,}-[-A-Za-z]') 'the references runner has no line continuation turned into a literal backtick-n'
+
 
   # ---- T7: the chain digest ----------------------------------------------------------------------------------------------
   Write-Host '[T7] Get-LabChainDigest'
@@ -527,6 +548,21 @@ try {
     Ok ($lowAt.Count -eq 0) "$($rf.Name) passes no literal build bound below Get-LabBuildTimeoutSec ($sharedBound s)$(if ($lowAt.Count) { ': ' + $lowAt[0] })"
   }
   Ok ($scanned -ge 20) "the guard scanned every run-*.ps1 ($scanned files)"
+  # rw-lab-scan-drift: the runners that build the dredd image or a workbench image directly hold a build slot while they do
+  foreach ($rn in @('run-attention-tests.ps1', 'run-insights-tests.ps1', 'run-insights-b-tests.ps1', 'run-cleanup-sources-speed-tests.ps1')) {
+    $rt = [System.IO.File]::ReadAllText((Join-Path $here $rn))
+    # the real call, from the parse tree (a renamed Invoke-LabBuildLease2, a comment or a string holding the name is not a call): an
+    # Invoke-LabBuildLease command whose build block runs Lab-Docker with a Get-LabBuildTimeoutSec bound, and a dot-source of lab-throughput.ps1
+    $tk = $null; $pe = $null
+    $ra = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here $rn), [ref]$tk, [ref]$pe)
+    $cmds = @($ra.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+    $leased = @($cmds | Where-Object { $_.GetCommandName() -eq 'Invoke-LabBuildLease' } | Where-Object {
+        $sb = @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst] })
+        $inner = @($sb | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) })
+        (@($inner | Where-Object { $_.GetCommandName() -eq 'Lab-Docker' }).Count -ge 1) -and (@($inner | Where-Object { $_.GetCommandName() -eq 'Get-LabBuildTimeoutSec' }).Count -ge 1) })
+    $dotLt = @($cmds | Where-Object { $_.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot -and $_.Extent.Text -match 'lab-throughput\.ps1' })
+    Ok ($leased.Count -ge 1 -and $dotLt.Count -ge 1 -and $pe.Count -eq 0) "$rn builds under the build lease and Get-LabBuildTimeoutSec (a real Invoke-LabBuildLease call wrapping Lab-Docker, found in the parse tree: $($leased.Count))"
+  }
 
   # ---- T9c (rw-ddx-build-lease): the slot 819 runner builds every image under the harness build lease ------------------
   Write-Host '[T9c] run-doc-details-export-tests.ps1 builds under Invoke-LabBuildLease'
