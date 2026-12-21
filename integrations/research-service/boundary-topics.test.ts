@@ -349,14 +349,14 @@ Deno.test("ALLOW-LIST: a word on no list is refused WHATEVER its shape; a public
 
 Deno.test("the public terms list: versioned, its sha256 and count checked, single lowercase tokens, none in the lexicon, no name-like terms", async () => {
   const words = PUBLIC_TERMS_WORDS.split(/\s+/).filter(Boolean);
-  assertEquals(PUBLIC_TERMS_VERSION, "public-terms-1");
+  assertEquals(PUBLIC_TERMS_VERSION, "public-terms-2");
   assertEquals(words.length, PUBLIC_TERMS_COUNT);
   assertEquals(publicTerms().size, PUBLIC_TERMS_COUNT);
   assertEquals([...words].sort().join("\n"), words.join("\n"), "sorted");
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(words.join("\n")));
   assertEquals([...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""), PUBLIC_TERMS_SHA256);
   for (const w of words) { assert(/^[a-z0-9]+$/.test(w), w); assertFalse(lex.words.has(w), `${w} is already a lexicon word`); }
-  for (const n of ["julia", "lora", "haskell", "perl", "scala", "jenkins", "django", "hugo", "loki", "marisol", "priya"]) assertFalse(publicTerms().has(n), n);
+  for (const n of ["julia", "lora", "haskell", "perl", "scala", "jenkins", "django", "hugo", "loki", "cassandra", "poe", "arduino", "marisol", "priya"]) assertFalse(publicTerms().has(n), n);
 });
 
 // ── M14: the topic cap counts topics USED, also when a topic's question is refused ───────────────────────────────────
@@ -378,4 +378,26 @@ Deno.test("the topic step records topicGate's refusal codes (sentence, personal_
   const o = await formIdeaResearch(item({ fields: { title: "t", summary: `${NOTE} glimmerfrost` } }), m.deps, OWN);
   for (const c of ["sentence", "token_not_allowed", "ok"]) assert(o.tally.codes.includes(c), `${c} in ${o.tally.codes}`);
   assertFalse(/glimmerfrost/.test(JSON.stringify(o.tally)));
+});
+
+// ── review 1 (F2): the tester's two survivors ─────────────────────────────────────────────────────────────────────────
+Deno.test("M3b: the stricter re-ask is gated too - an empty first answer, then 'birch hollow lane' for a note with '42 Birch Hollow Lane' -> the private run, 'birch' in no derived question", async () => {
+  const it = item({ fields: { title: "garage", summary: "the shelves for the garage at 42 Birch Hollow Lane, before winter" } });
+  const m = model(["empty-json", ["birch hollow lane"]]);
+  const o = await formIdeaResearch(it, m.deps, OWN);
+  assertEquals(m.calls.map((c) => c.kind), ["topics", "strict"], "the stricter re-ask was asked");
+  assertEquals(o.kind, "private");
+  assert(o.tally.codes.includes("address"), `refused as an address: ${o.tally.codes}`);
+  assertFalse(/birch/i.test(JSON.stringify(o.kind === "private" ? o.tally : o)), "no 'birch' in the tally");
+  const g = tg2(it, "birch hollow lane");
+  assert(!g.ok && g.code === "address", JSON.stringify(g));
+});
+
+Deno.test("T1: a public term the note does NOT contain is refused (the note's-own-word rule) - 'kubernetes shelves' for a note without kubernetes", async () => {
+  const it = item({ fields: { title: "garage", summary: "cedar shelves for the garage and a workbench" } });
+  const g = tg2(it, "kubernetes shelves");
+  assert(!g.ok && g.code === "token_not_allowed", JSON.stringify(g));
+  const o = await formIdeaResearch(it, model([["kubernetes shelves", "cedar shelves"]]).deps, OWN);
+  const out = o.kind === "derived" ? JSON.stringify(o.verdicts.map((v) => [v.request.question, v.request.topic])) : "";
+  assertFalse(/kubernetes/i.test(out), out);
 });

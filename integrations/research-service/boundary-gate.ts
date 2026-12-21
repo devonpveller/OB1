@@ -705,26 +705,26 @@ export function topicGate(phrase: string, ev: Evidence, deny: ReadonlySet<string
 // gate's lexicon (boundary-lexicon.ts: SCOWL common English, no proper nouns) and that the owner's own idea may carry into a
 // search question. Curated by hand for this repository (no third-party source, no licence notice needed); single lowercase
 // [a-z0-9] tokens; nothing here is a person's given or family name (terms that double as names - julia, lora, haskell, perl,
-// scala, jenkins, django, hugo, loki - were left OUT on purpose). A change is a reviewed commit: bump PUBLIC_TERMS_VERSION, and
+// scala, jenkins, django, hugo, loki - were left OUT on purpose; public-terms-2 (review 1): cassandra, poe and arduino too). A change is a reviewed commit: bump PUBLIC_TERMS_VERSION, and
 // boundary-topics.test.ts re-checks the sha256 and the count. Kept HERE, beside FRAME, so the gate module stays pure and
 // self-contained (boundary-gate.test.ts: its only import is the lexicon).
-export const PUBLIC_TERMS_VERSION = "public-terms-1";
-export const PUBLIC_TERMS_COUNT = 175;
+export const PUBLIC_TERMS_VERSION = "public-terms-2";
+export const PUBLIC_TERMS_COUNT = 172;
 /** sha256 of the terms joined with "
 " (sorted, unique). */
-export const PUBLIC_TERMS_SHA256 = "aec00cfbe20bc188cd9dc6bca5167229160746f9ed3b216a059c83fade72e87e";
+export const PUBLIC_TERMS_SHA256 = "baabe601f703a4143049a9ea8d04bd4cc0fae6d6fcb59ed7d4d2103000627a31";
 export const PUBLIC_TERMS_WORDS = `
-3d abs ansible anthropic apache api apis archlinux arduino bitbucket bluetooth btrfs caddy cassandra centos chatgpt
-chromeos clickhouse clojure cnc cobol conda containerd cplusplus cpu cpus csharp csv debian deno dhcp dns
-docker elasticsearch embeddings esp32 esp8266 ethernet ev evs ext4 forgejo fortran freebsd ftp git gitea github
-gitlab golang gpt gpu gpus grafana graphql grpc haproxy hdd hdmi homeassistant http https huggingface hyperv
-imap influxdb ios ipados ipv4 ipv6 iscsi javascript json jupyter k8s keras kotlin kubernetes kvm ldap
-lidar lifepo4 linux litellm llm llms lorawan lxc lxd macos mariadb matlab memcached mistral mongodb mppt
-mqtt mysql nextjs nfs nginx nodejs nodered nosql npm numpy nvme oauth ollama openai openbsd openhab
-opensearch opensuse openvpn pcie petg pgvector php pla pnpm podman poe postgres postgresql prometheus proxmox pytorch
-qemu redis rhel saml sata scipy sftp smb smtp sql sqlite ssd ssds ssh ssl tailscale
-tensorflow terraform timescaledb tls toml tpu traefik truenas ubuntu unraid usb virtualbox vite vlan vllm vmware
-vpn vram vue wasm webassembly webpack wifi wireguard xen xml yaml zerotier zfs zigbee zwave
+3d abs ansible anthropic apache api apis archlinux bitbucket bluetooth btrfs caddy centos chatgpt chromeos clickhouse
+clojure cnc cobol conda containerd cplusplus cpu cpus csharp csv debian deno dhcp dns docker elasticsearch
+embeddings esp32 esp8266 ethernet ev evs ext4 forgejo fortran freebsd ftp git gitea github gitlab golang
+gpt gpu gpus grafana graphql grpc haproxy hdd hdmi homeassistant http https huggingface hyperv imap influxdb
+ios ipados ipv4 ipv6 iscsi javascript json jupyter k8s keras kotlin kubernetes kvm ldap lidar lifepo4
+linux litellm llm llms lorawan lxc lxd macos mariadb matlab memcached mistral mongodb mppt mqtt mysql
+nextjs nfs nginx nodejs nodered nosql npm numpy nvme oauth ollama openai openbsd openhab opensearch opensuse
+openvpn pcie petg pgvector php pla pnpm podman postgres postgresql prometheus proxmox pytorch qemu redis rhel
+saml sata scipy sftp smb smtp sql sqlite ssd ssds ssh ssl tailscale tensorflow terraform timescaledb
+tls toml tpu traefik truenas ubuntu unraid usb virtualbox vite vlan vllm vmware vpn vram vue
+wasm webassembly webpack wifi wireguard xen xml yaml zerotier zfs zigbee zwave
 `;
 
 let termsCache: ReadonlySet<string> | null = null;
