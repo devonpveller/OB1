@@ -370,6 +370,24 @@ describe("the fidelity bar: every box and type property of the tool area equals 
       for (const [k, v] of Object.entries(want)) expect(d[k], `${sel} { ${k} }`).toBe(v);
     });
   }
+  it("the gap between tool rows is 2px", () => {
+    expect(decls(".doc-tools-list").gap).toBe("2px");
+    expect(decls(".doc-tools-list")["flex-direction"]).toBe("column");
+  });
+  it("type: nothing in the tool area sets its own line-height, font-family or letter-spacing (the canvas inherits 1.45 and the sans face); the count may wrap", () => {
+    expect(decls("body")["line-height"]).toBe("1.45");
+    expect(decls("body")["font-family"]).toBe("var(--font-sans)");
+    for (const sel of [".doc-tools-list .tool", ".doc-tools-list .tool.toolon", ".doc-tools-list .tool .count", ".doc-tool-head", ".doc-tool-title", ".doc-tool-title h2", ".doc-tool-head p", ".doc-tools-list-wrap", ".doc-tools-main"]) {
+      const d = decls(sel);
+      for (const k of ["line-height", "font-family", "letter-spacing", "text-transform"]) expect(d[k], `${sel} { ${k} }`).toBeUndefined();
+      if (sel !== ".doc-tools-list .tool .count") expect(d["white-space"], `${sel} { white-space }`).toBeUndefined();
+    }
+    // the shared .count is nowrap; on the canvas the count in a tool is plain text that wraps ("99+ queued" on two lines)
+    expect(decls(".doc-tools-list .tool .count")["white-space"]).toBe("normal");
+    expect(decls(".doc-tools-list .tool").font).toBe("inherit");
+    // the count's own face is the mono of the shared .count rule (canvas .count); it is not overridden here
+    expect(decls(".count")["font-family"]).toBe("var(--font-mono)");
+  });
   it("the label's padding below is 6px, the tag is pushed right, the blurb is the 12px muted meta text", () => {
     expect(decls(".doc-tools-list-wrap > .doc-tools-lab").padding).toMatch(/^0 \d+px 6px$/);
     expect(decls(".doc-tool-tag")["margin-left"]).toBe("auto");

@@ -365,26 +365,27 @@ for (const w of [1440, 400]) {
     const PX = (n) => `${n}px`, P4 = (t, r, b, l) => ({ paddingTop: PX(t), paddingRight: PX(r), paddingBottom: PX(b), paddingLeft: PX(l) });
     const NOB = { borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderLeftWidth: "0px" };
     const AMBER = "rgb(110, 65, 0)", MUTED = "rgb(91, 102, 112)", HAIR = "rgb(240, 226, 196)", LINE = "rgb(222, 219, 210)";
-    const TOOL = { ...P4(8, 0, 8, 0), ...NOB, borderTopLeftRadius: "8px", borderTopRightRadius: "8px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px", rowGap: "2px", flexDirection: "column", alignItems: "center", display: "flex", fontSize: "11px", color: AMBER, textAlign: "center", marginTop: "0px", marginBottom: "0px" };
+    const TOOL = { ...P4(8, 0, 8, 0), ...NOB, borderTopLeftRadius: "8px", borderTopRightRadius: "8px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px", rowGap: "2px", flexDirection: "column", alignItems: "center", display: "flex", fontSize: "11px", color: AMBER, textAlign: "center", marginTop: "0px", marginBottom: "0px", lineHeight: [15.9, 16.0], letterSpacing: "normal", fontFamily: /IBM Plex Sans/ };
     const BAR = [
       ["aside", "[data-testid=in-this-doc]", { width: [439.5, 440.5], display: "flex", backgroundColor: "rgb(255, 255, 255)", borderLeftWidth: "1px", borderLeftStyle: "solid", borderLeftColor: LINE, borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderTopLeftRadius: "0px", borderBottomRightRadius: "0px", flexDirection: "row" }],
       ["list column", ".doc-tools-list-wrap", { width: [75.5, 76.5], ...P4(10, 0, 10, 0), rowGap: "2px", display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: "rgb(255, 250, 240)", borderRightWidth: "1px", borderRightStyle: "solid", borderRightColor: HAIR, borderLeftWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" }],
       ["IN THIS DOC label", ".doc-tools-list-wrap > .doc-tools-lab", { fontSize: "9px", letterSpacing: "0.72px", textTransform: "uppercase", color: AMBER, textAlign: "center", fontWeight: "400", paddingTop: "0px", paddingBottom: "6px", whiteSpace: "nowrap", fontFamily: /IBM Plex Mono/ }],
       ["selected tool", ".doc-tools-list .toolon", { ...TOOL, fontWeight: "600", backgroundColor: "rgb(251, 241, 223)", width: [64, 70] }],
-      ["unselected tool (Topics)", "[data-testid=dtab-topics]", { ...TOOL, fontWeight: "400", backgroundColor: "rgba(0, 0, 0, 0)", width: [64, 64], height: [30.9, 32.9] }],
-      ["unselected tool (Details)", "[data-testid=dtab-details]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [30.9, 32.9] }],
-      ["unselected tool (Export)", "[data-testid=dtab-export]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [30.9, 32.9] }],
-      ["unselected tool (Find sources)", "[data-testid=dtab-find]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [46.9, 49.0] }],
+      ["unselected tool (Topics)", "[data-testid=dtab-topics]", { ...TOOL, fontWeight: "400", backgroundColor: "rgba(0, 0, 0, 0)", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Details)", "[data-testid=dtab-details]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Export)", "[data-testid=dtab-export]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Find sources)", "[data-testid=dtab-find]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [47.6, 48.2] }],
       ["tool with a count (Coverage)", "[data-testid=dtab-coverage]", { ...TOOL, fontWeight: "400", width: [64, 64] }],
-      ["the count under a tool", "[data-testid=dtab-coverage] .count", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", marginLeft: "0px", marginRight: "0px", textAlign: "center", fontWeight: "400", fontFamily: /IBM Plex Mono/ }],
+      ["the count under a tool", "[data-testid=dtab-coverage] .count", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", marginLeft: "0px", marginRight: "0px", textAlign: "center", fontWeight: "400", fontFamily: /IBM Plex Mono/, whiteSpace: "normal", lineHeight: [17.35, 17.45], letterSpacing: "normal", width: [1, 64.5] }],
       ["panel header", "[data-testid=dhead]", { ...P4(14, 16, 12, 16), rowGap: "8px", display: "flex", flexDirection: "column", backgroundColor: "rgb(255, 252, 246)", borderBottomWidth: "1px", borderBottomStyle: "solid", borderBottomColor: HAIR, borderTopWidth: "0px", borderLeftWidth: "0px", borderRightWidth: "0px" }],
       ["panel title row", ".doc-tool-title", { display: "flex", columnGap: "8px", alignItems: "baseline" }],
-      ["panel title", "[data-testid=dhead] h2", { fontSize: "15px", fontWeight: "600", marginTop: "0px", marginBottom: "0px" }],
-      ["'this document' tag", ".doc-tool-tag", { fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: AMBER, fontFamily: /IBM Plex Mono/, flexShrink: "0" }],
-      ["blurb", "[data-testid=dhead-blurb]", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px" }],
+      ["panel title", "[data-testid=dhead] h2", { fontSize: "15px", fontWeight: "600", marginTop: "0px", marginBottom: "0px", lineHeight: [21.7, 21.8], fontFamily: /IBM Plex Sans/, letterSpacing: "normal" }],
+      ["'this document' tag", ".doc-tool-tag", { fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: AMBER, fontFamily: /IBM Plex Mono/, lineHeight: [15.9, 16.0] }],
+      ["blurb", "[data-testid=dhead-blurb]", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", lineHeight: [17.35, 17.45], fontFamily: /IBM Plex Sans/, letterSpacing: "normal", fontWeight: "400" }],
     ];
     const bar = JSON.parse(await ev(`(()=>{const out={};for(const [n,s] of ${JSON.stringify(BAR.map((b) => [b[0], b[1]]))}){const e=document.querySelector(s);if(!e){out[n]=null;continue;}const cs=getComputedStyle(e),r=e.getBoundingClientRect(),o={width:r.width,height:r.height};for(const k of ${JSON.stringify([...new Set(BAR.flatMap((b) => Object.keys(b[2])))])})o[k]=k in o?o[k]:cs[k];out[n]=o;}
       const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
+      out.__counts=['references','coverage','history'].map((id)=>{const t=document.querySelector('[data-testid=dtab-'+id+']'),c=t.querySelector('.count'),tr=t.getBoundingClientRect(),cr=c.getBoundingClientRect(),lh=parseFloat(getComputedStyle(t).lineHeight),clh=parseFloat(getComputedStyle(c).lineHeight);return {id,h:tr.height,ch:cr.height,cw:cr.width,tw:tr.width,lh,clh,text:c.textContent};});
       out.__gaps=rows.slice(1).map((r,i)=>Math.round((r.top-rows[i].bottom)*10)/10);
       out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*(kids.length-1)))*10)/10;
       out.__cols={listW:lw.width,mainLeft:mr.left-lw.right,mainW:mr.width,asideW:ar.width,headTop:hr.top-mr.top,listTop:lw.top-ar.top};
@@ -394,10 +395,16 @@ for (const w of [1440, 400]) {
       const got = bar[n];
       if (!got) { bad.push(`${n}: not found`); continue; }
       for (const [k, w] of Object.entries(want)) {
-        const g = got[k];
+        const g0 = got[k], g = typeof g0 === "string" && Array.isArray(w) && /px$/.test(g0) ? parseFloat(g0) : g0;
         const good = Array.isArray(w) ? g >= w[0] && g <= w[1] : w instanceof RegExp ? w.test(String(g)) : String(g) === w;
         if (!good) bad.push(`${n}.${k}: ${g} (canvas ${Array.isArray(w) ? w.join("-") : w})`);
       }
+    }
+    for (const c of bar.__counts) {
+      const lines = c.ch / c.clh, label = (c.h - 16 - 2 - c.ch) / c.lh;
+      if (Math.abs(lines - Math.round(lines)) > 0.03 || lines < 0.97) bad.push(`count ${c.id} "${c.text}": ${c.ch}px is not whole lines of ${c.clh}`);
+      if (Math.abs(label - Math.round(label)) > 0.03 || label < 0.97) bad.push(`tool ${c.id}: height ${c.h} is not 8+8 + gap 2 + whole label lines (${label}) + the count`);
+      if (c.cw > c.tw + 0.5) bad.push(`count ${c.id} spills past its tool (${c.cw} > ${c.tw}): it must wrap`);
     }
     if (!bar.__gaps.every((g) => g === 2)) bad.push(`gap between tool rows: ${bar.__gaps} (canvas 2 each)`);
     if (Math.abs(bar.__headBox) > 0.6) bad.push(`panel header height is not padding + title row + gap 8 + blurb (off by ${bar.__headBox})`);
