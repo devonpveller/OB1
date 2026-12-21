@@ -339,3 +339,41 @@ describe("the tool area matches the canvas: colours, frame, label, rows", () => 
     expect(tool["min-width"]).toBe("min-content"); // a bold word wider than the 64 px stays whole: the pill grows instead of the word breaking
   });
 });
+
+// THE FIDELITY BAR, source side (fix round 2): the same table the lab reads from the browser (e2e/editor.e2e.mjs, "fidelity bar"), here read from
+// styles.css where jsdom cannot resolve a layout. Expected values are the canvas v116 artboard's (project/Document.dc.html lines 36-48 and 164-176).
+describe("the fidelity bar: every box and type property of the tool area equals the canvas", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  const decls = (sel: string) => {
+    const i = css.indexOf("\n" + sel + " {");
+    expect(i, `a rule for ${sel}`).toBeGreaterThanOrEqual(0);
+    const body = css.slice(i).match(/\{([^}]*)\}/)![1];
+    return Object.fromEntries(body.split(";").map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]));
+  };
+  const BAR: [string, Record<string, string>][] = [
+    [".doc-cols", { "grid-template-columns": "minmax(0, 1fr) 440px" }],
+    [".doc-tools-list-wrap", { width: "76px", padding: "10px 0", gap: "2px", "align-items": "center", "flex-direction": "column", "border-right": "1px solid var(--tool-hair)", background: "var(--tool-list)" }],
+    [".doc-tools-lab", { "font-size": "11px", "letter-spacing": "0.08em", "text-transform": "uppercase", color: "var(--amber-text)", "text-align": "center" }],
+    [".doc-tools-list-wrap > .doc-tools-lab", { "font-size": "9px", "white-space": "nowrap" }],
+    [".doc-tools-list .tool", { width: "64px", padding: "8px 0", "border-radius": "8px", gap: "2px", "font-size": "11px", color: "var(--amber-text)", "flex-direction": "column", "align-items": "center", "text-align": "center" }],
+    [".doc-tools-list .tool.toolon", { background: "var(--amber-soft)", "font-weight": "600" }],
+    [".doc-tools-list .tool .count", { "font-size": "12px", color: "var(--muted)", margin: "0" }],
+    [".doc-tool-head", { padding: "14px 16px 12px", gap: "8px", "border-bottom": "1px solid var(--tool-hair)", background: "var(--tool-head)", "flex-direction": "column" }],
+    [".doc-tool-title", { gap: "8px", "align-items": "baseline" }],
+    [".doc-tool-title h2", { "font-size": "15px", "font-weight": "600" }],
+    [".doc-tool-tag", { "font-size": "11px" }],
+    [".doc-side", { "border-left": "1px solid var(--line)", "border-radius": "0", border: "0" }],
+  ];
+  for (const [sel, want] of BAR) {
+    it(`${sel} holds ${Object.keys(want).join(", ")}`, () => {
+      const d = decls(sel);
+      for (const [k, v] of Object.entries(want)) expect(d[k], `${sel} { ${k} }`).toBe(v);
+    });
+  }
+  it("the label's padding below is 6px, the tag is pushed right, the blurb is the 12px muted meta text", () => {
+    expect(decls(".doc-tools-list-wrap > .doc-tools-lab").padding).toMatch(/^0 \d+px 6px$/);
+    expect(decls(".doc-tool-tag")["margin-left"]).toBe("auto");
+    expect(decls(".meta")["font-size"]).toBe("12px");
+    expect(decls(".meta").color).toBe("var(--muted)");
+  });
+});

@@ -359,7 +359,51 @@ for (const w of [1440, 400]) {
     ok(st.list === "rgb(255, 250, 240)" && st.on === "rgb(251, 241, 223)", `the list column is #fffaf0 and the selected tool #fbf1df: ${st.list} / ${st.on}`);
     ok(st.head === "rgb(255, 252, 246)" && st.headEdge === "rgb(240, 226, 196)" && st.listEdge === "rgb(240, 226, 196)", `the panel header is #fffcf6 and the hairlines #f0e2c4: ${st.head} ${st.headEdge} ${st.listEdge}`);
     ok(st.radius === "0px" && st.bl === "1px" && st.bt === "0px" && st.br === "0px" && st.bb === "0px", `the aside is a flat pane with a left border only: ${JSON.stringify([st.radius, st.bl, st.bt, st.br, st.bb])}`);
-    ok(st.labH < 24 && st.wrap === "normal" && st.tH >= 24 && st.tH <= 34, `the IN THIS DOC label keeps one line (${st.labH}px), words do not break mid-word (${st.wrap}), a row is about 32 px (${st.tH}px, at least 24 for the touch target)`);
+    // THE FIDELITY BAR (fix round 2): one table of every visible box and type property of the tool area, the expected value read from the
+    // canvas v116 artboard (project/Document.dc.html lines 164-176 and the .tool / .toolon / .count / .meta / .lab rules, lines 36-48). A CSS
+    // change to a property in this table fails here; a property not in this table is not part of the bar. [min, max] = a pixel range.
+    const PX = (n) => `${n}px`, P4 = (t, r, b, l) => ({ paddingTop: PX(t), paddingRight: PX(r), paddingBottom: PX(b), paddingLeft: PX(l) });
+    const NOB = { borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderLeftWidth: "0px" };
+    const AMBER = "rgb(110, 65, 0)", MUTED = "rgb(91, 102, 112)", HAIR = "rgb(240, 226, 196)", LINE = "rgb(222, 219, 210)";
+    const TOOL = { ...P4(8, 0, 8, 0), ...NOB, borderTopLeftRadius: "8px", borderTopRightRadius: "8px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px", rowGap: "2px", flexDirection: "column", alignItems: "center", display: "flex", fontSize: "11px", color: AMBER, textAlign: "center", marginTop: "0px", marginBottom: "0px" };
+    const BAR = [
+      ["aside", "[data-testid=in-this-doc]", { width: [439.5, 440.5], display: "flex", backgroundColor: "rgb(255, 255, 255)", borderLeftWidth: "1px", borderLeftStyle: "solid", borderLeftColor: LINE, borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderTopLeftRadius: "0px", borderBottomRightRadius: "0px", flexDirection: "row" }],
+      ["list column", ".doc-tools-list-wrap", { width: [75.5, 76.5], ...P4(10, 0, 10, 0), rowGap: "2px", display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: "rgb(255, 250, 240)", borderRightWidth: "1px", borderRightStyle: "solid", borderRightColor: HAIR, borderLeftWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" }],
+      ["IN THIS DOC label", ".doc-tools-list-wrap > .doc-tools-lab", { fontSize: "9px", letterSpacing: "0.72px", textTransform: "uppercase", color: AMBER, textAlign: "center", fontWeight: "400", paddingTop: "0px", paddingBottom: "6px", whiteSpace: "nowrap", fontFamily: /IBM Plex Mono/ }],
+      ["selected tool", ".doc-tools-list .toolon", { ...TOOL, fontWeight: "600", backgroundColor: "rgb(251, 241, 223)", width: [64, 70] }],
+      ["unselected tool (Topics)", "[data-testid=dtab-topics]", { ...TOOL, fontWeight: "400", backgroundColor: "rgba(0, 0, 0, 0)", width: [64, 64], height: [30.9, 32.9] }],
+      ["unselected tool (Details)", "[data-testid=dtab-details]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [30.9, 32.9] }],
+      ["unselected tool (Export)", "[data-testid=dtab-export]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [30.9, 32.9] }],
+      ["unselected tool (Find sources)", "[data-testid=dtab-find]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [46.9, 49.0] }],
+      ["tool with a count (Coverage)", "[data-testid=dtab-coverage]", { ...TOOL, fontWeight: "400", width: [64, 64] }],
+      ["the count under a tool", "[data-testid=dtab-coverage] .count", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", marginLeft: "0px", marginRight: "0px", textAlign: "center", fontWeight: "400", fontFamily: /IBM Plex Mono/ }],
+      ["panel header", "[data-testid=dhead]", { ...P4(14, 16, 12, 16), rowGap: "8px", display: "flex", flexDirection: "column", backgroundColor: "rgb(255, 252, 246)", borderBottomWidth: "1px", borderBottomStyle: "solid", borderBottomColor: HAIR, borderTopWidth: "0px", borderLeftWidth: "0px", borderRightWidth: "0px" }],
+      ["panel title row", ".doc-tool-title", { display: "flex", columnGap: "8px", alignItems: "baseline" }],
+      ["panel title", "[data-testid=dhead] h2", { fontSize: "15px", fontWeight: "600", marginTop: "0px", marginBottom: "0px" }],
+      ["'this document' tag", ".doc-tool-tag", { fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: AMBER, fontFamily: /IBM Plex Mono/, flexShrink: "0" }],
+      ["blurb", "[data-testid=dhead-blurb]", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px" }],
+    ];
+    const bar = JSON.parse(await ev(`(()=>{const out={};for(const [n,s] of ${JSON.stringify(BAR.map((b) => [b[0], b[1]]))}){const e=document.querySelector(s);if(!e){out[n]=null;continue;}const cs=getComputedStyle(e),r=e.getBoundingClientRect(),o={width:r.width,height:r.height};for(const k of ${JSON.stringify([...new Set(BAR.flatMap((b) => Object.keys(b[2])))])})o[k]=k in o?o[k]:cs[k];out[n]=o;}
+      const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
+      out.__gaps=rows.slice(1).map((r,i)=>Math.round((r.top-rows[i].bottom)*10)/10);
+      out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*(kids.length-1)))*10)/10;
+      out.__cols={listW:lw.width,mainLeft:mr.left-lw.right,mainW:mr.width,asideW:ar.width,headTop:hr.top-mr.top,listTop:lw.top-ar.top};
+      return JSON.stringify(out);})()`));
+    const bad = [];
+    for (const [n, , want] of BAR) {
+      const got = bar[n];
+      if (!got) { bad.push(`${n}: not found`); continue; }
+      for (const [k, w] of Object.entries(want)) {
+        const g = got[k];
+        const good = Array.isArray(w) ? g >= w[0] && g <= w[1] : w instanceof RegExp ? w.test(String(g)) : String(g) === w;
+        if (!good) bad.push(`${n}.${k}: ${g} (canvas ${Array.isArray(w) ? w.join("-") : w})`);
+      }
+    }
+    if (!bar.__gaps.every((g) => g === 2)) bad.push(`gap between tool rows: ${bar.__gaps} (canvas 2 each)`);
+    if (Math.abs(bar.__headBox) > 0.6) bad.push(`panel header height is not padding + title row + gap 8 + blurb (off by ${bar.__headBox})`);
+    if (bar.__cols.mainLeft !== 0 || bar.__cols.headTop !== 0 || bar.__cols.listTop !== 0) bad.push(`columns: ${JSON.stringify(bar.__cols)} (panel starts at the list column edge, header and list at the top of the aside)`);
+    ok(bad.length === 0, `fidelity bar: ${BAR.length} elements, ${BAR.reduce((a, b) => a + Object.keys(b[2]).length, 0)} property checks, row gaps, header height and columns all equal canvas v116` + (bad.length ? ": " + bad.join(" | ") : ""));
+    ok(st.labH < 24 && st.wrap === "normal" && st.tH >= 24 && st.tH <= 34,`the IN THIS DOC label keeps one line (${st.labH}px), words do not break mid-word (${st.wrap}), a row is about 32 px (${st.tH}px, at least 24 for the touch target)`);
   }
 }
 await viewport(1440, 900);
