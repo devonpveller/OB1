@@ -153,6 +153,26 @@ function relax(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: nu
   }
 }
 
+// A dot that relax could not clear (squeezed between a name and its topic dot, or against the board edge) is moved to the nearest free spot: rings round where it
+// is, growing, the first place inside the board that overlaps no name, chip, document box, topic dot or other dot. Deterministic. Nothing fits = it stays.
+function settle(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: number }) {
+  const rects = [...reserved, { x0: doc.x - 58, y0: doc.y - 12, x1: doc.x + 58, y1: doc.y + 12 }];
+  const bad = (a: { x: number; y: number; r: number }, self: Node | null) => {
+    if (a.x - a.r < 0 || a.x + a.r > g.w || a.y - a.r < 0 || a.y + a.r > g.h) return true;
+    for (const r of rects) { const cx = Math.min(r.x1, Math.max(r.x0, a.x)), cy = Math.min(r.y1, Math.max(r.y0, a.y)); if (Math.hypot(a.x - cx, a.y - cy) < a.r + 1) return true; }
+    for (const o of nodes) if (o !== self && Math.hypot(a.x - o.x, a.y - o.y) < a.r + o.r + 1) return true;
+    return false;
+  };
+  for (const n of nodes) {
+    if (n.kind === "topic" || !bad(n, n)) continue;
+    let done = false;
+    for (let rad = 6; rad <= 260 && !done; rad += 6) for (let k = 0; k < 24 && !done; k++) {
+      const a = (k / 24) * Math.PI * 2, c = { x: n.x + Math.cos(a) * rad, y: n.y + Math.sin(a) * rad, r: n.r };
+      if (!bad(c, n)) { n.x = c.x; n.y = c.y; done = true; }
+    }
+  }
+}
+
 // The picture for `steps` (1 or 2) on board `g`. Deterministic: the same answer gives the same picture.
 // A gap's chip sits on the line between its two topics at the first spot along it (middle first, then either side, then a little off the line) that overlaps no name,
 // no topic dot, no other chip and not the document box, and stays on the board; none fits = no chip (the gap is still in the panel).
@@ -177,7 +197,7 @@ function placeChips(gaps: GapDef[], topics: Node[], names: Rect[], g: Geom, doc:
   return out;
 }
 
-export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: Geom = GEOM_WIDE, gaps: GapDef[] = []): Picture {
+export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: Geom = GEOM_WIDE, gaps: GapDef[] = [], opts: { settle?: boolean } = {}): Picture {
   const shown = hubs.slice(0, TOPICS_DRAWN);
   const doc = { x: g.w / 2, y: g.h / 2 };
   const nodes: Node[] = [];
@@ -227,6 +247,7 @@ export function mapOf(hubs: Hub[], via: ViaMap, near: Near[], steps: 1 | 2, g: G
   const names = placeLabels(topicNodes, g, doc);
   const chips = placeChips(gaps, topicNodes, names, g, doc);
   relax(nodes, [...names, ...chips.map((c) => ({ x0: c.x - c.w / 2, y0: c.y - c.h / 2, x1: c.x + c.w / 2, y1: c.y + c.h / 2 }))], g, doc);
+  if (opts.settle !== false) settle(nodes, [...names, ...chips.map((c) => ({ x0: c.x - c.w / 2, y0: c.y - c.h / 2, x1: c.x + c.w / 2, y1: c.y + c.h / 2 }))], g, doc);
   const clamp = (n: Node): Node => ({ ...n, x: Math.min(g.w - 3, Math.max(3, n.x)), y: Math.min(g.h - 3, Math.max(3, n.y)) });
   return {
     chips, nodes: nodes.map(clamp), edges,
