@@ -53,6 +53,8 @@ const inner = async (label) => { await sleep(300); return ev(`(()=>{const m=docu
 const vpOf = () => ev(`(()=>{const m=document.querySelector('[data-testid=dv-map]');return m?m.getAttribute('data-zoom')+'|'+m.getAttribute('data-x')+'|'+m.getAttribute('data-y'):null})()`);
 const bubbleKey = (re) => ev(`(()=>{const b=[...document.querySelectorAll('[data-testid=dv-bubble]')].find(b=>${re}.test(b.getAttribute('aria-label')));return b?b.getAttribute('data-key'):null})()`);
 const clickBubble = (re) => click(`[...document.querySelectorAll('[data-testid=dv-bubble]')].find(b=>${re}.test(b.getAttribute('aria-label')))`);
+// rwr-discover-bubble: a bubble click opens the focus picture; the overview of a topic's pages is the picture's "Show all pages"
+const toOverview = async () => { await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`); await click(T("dv-hood-all")); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`); };
 const D = await (async () => { await stub("/__reset", "POST"); return (await stub("/__db")).ids; })();
 const S = (n) => D.SRC[n - 1];
 const CPU = "documents/k-a/Hardware/cpu.md";
@@ -93,7 +95,7 @@ const v0 = await vpOf();
 await click(T("dv-zoom-in")); await click(T("dv-zoom-in")); await sleep(300);
 const mapVp = await vpOf();
 ok(mapVp !== v0, "zoom changes the map's view");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 ok((await ev(`${T("dv-hood")}.getAttribute('data-key')`)) !== null && (await read("[data-testid=dv-crumb]")).join() === "Library map", "stepping in shows the neighbourhood with a Library map crumb");
 const hoodKey = await ev(`${T("dv-hood")}.getAttribute('data-key')`);
 await click(T("dv-zoom-in")); await click(T("dv-zoom-in")); await click(T("dv-zoom-out")); await sleep(300);
@@ -116,7 +118,7 @@ await click(`document.querySelectorAll('[data-testid=dv-crumb]')[0]`); await wai
 ok((await vpOf()) === mapVp, "the map crumb returns to the map at the same zoom");
 // an untyped edge is not shown
 await stub(`/__edge/${D.CLAIM_SHARED}/${S(1)}/`, "POST");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok((await ev(`${T("dv-untyped")}?.textContent||''`)).match(/1 connection/) !== null && !(await claimsOfPlain()).includes(D.CLAIM_SHARED), "an edge with no type is not shown, and is counted");
@@ -125,7 +127,7 @@ async function claimsOfPlain() { return attr("[data-testid=dv-conn]", "data-clai
 // ---- 2b. fix round 2 (F3): a failed topics read at the centre is an R4 failure, never an empty topics list
 await stub("/__failtopics/on", "POST");
 await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")} && !!${T("dv-topics-error")}`);
 const tfText = await ev(`${T("dv-topics-error")}.textContent`);
@@ -145,20 +147,20 @@ ok((await count("[data-testid=dv-topic]")) > 0, "Retry reads again and the topic
 
 // ---- 3. a suppressed item shows its state
 await go("/library");
-await clickBubble("/Flange/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Flange/"); await toOverview();
 const hid = await ev(`(()=>{const m=[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${D.SRC_HIDDEN}');return m?m.getAttribute('data-state')+'|'+m.textContent:null})()`);
 ok(hid !== null && hid.startsWith("suppressed|") && /Hidden source/.test(hid) && !/SRC-SHARED/.test(hid), "the hidden source stays in its neighbourhood, named by its state, with no title");
 ok(!(await ev(`document.body.innerText`)).match(/SRC-SHARED Hidden|SRC-SHARED Cut/), "no hidden or cut-loose title is anywhere on the page");
 
 // ---- 4. actions
 await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok((await ev(`${T("dv-act-open")}.getAttribute('href')`)) === `/library?source=${S(1)}` && (await ev(`${T("dv-act-research")}.getAttribute('href')`)) === `/research/start?source=${S(1)}` && (await count("[data-testid=dv-act-discuss]")) === 0, "Open in a tab and Research this topic point where they should; Discuss it is not offered");
 await stub(`/__plant/alice/${encodeURIComponent("ui.locked_document")}`, "POST", { value: CPU });
 await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 await click(T("dv-act-use")); await waitFor(`!!${T("dv-use-result")}`);
@@ -167,7 +169,7 @@ ok(/Added 1 to/.test(await ev(`${T("dv-use-result")}.textContent`)) && (await st
 // ---- 5. two identities, no reload between
 await stub("/__reset", "POST"); await setMode("bob"); await go("/library");
 ok((await attr("[data-testid=dv-bubble]", "data-material")).map(Number).reduce((a, b) => a + b, 0) === 8, "bob's map holds the library's 8 sources of material, the same as alice's (the counts are the library's)");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 ok(!(await attr("[data-testid=dv-member]", "data-id")).includes(`content/source/${D.SRC_PRIVATE_A}`), "alice's private source page is not among bob's neighbourhood members");
@@ -177,7 +179,7 @@ ok(!(await ev(`location.href`)).match(new RegExp(`${D.CLAIM_PRIVATE_A}|${D.SRC_P
 ok(JSON.stringify(await ev(`JSON.stringify(Object.keys(localStorage).filter(k=>k!=='workbench.theme'))`)) === JSON.stringify("[]"), "the browser's storage holds only workbench.theme");
 // switch the person on the page without a reload: alice's centre must be gone
 await setMode("alice"); await go("/library");
-await clickBubble("/Pump room/"); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await clickBubble("/Pump room/"); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${S(1)}')`);
 await waitFor(`!!${T("dv-centre")} && !${T("dv-centre-wait")}`);
 await setMode("bob");
@@ -206,10 +208,14 @@ ok(zoomT[9] <= BUDGET.zoom, "zooming stays within budget (max)");
 const clickT = await timed(`document.querySelector('[data-testid=dv-zoom-in]').click()`);
 console.log(`TIME click (Zoom in) at 800 nodes: ${clickT.toFixed(1)} ms (budget ${BUDGET.click} ms)`);
 ok(clickT <= BUDGET.click, "a click on a control is answered within budget");
-const stepT = await timed(`document.querySelector('[data-testid=dv-bubble]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+const picT = await timed(`document.querySelector('[data-testid=dv-bubble]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+const inPic = await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`);
+console.log(`TIME click a bubble, the picture shown, at 800 nodes: ${picT.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
+ok(inPic && picT <= BUDGET.step && (await count("[data-testid=dv-hood]")) === 0, "a bubble click shows the focus picture (not the overview) within budget");
+const stepT = await timed(`document.querySelector('[data-testid=dv-hood-all]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
 const inHood = await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
-console.log(`TIME step into a neighbourhood (to first paint) at 800 nodes: ${stepT.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
-ok(inHood && stepT <= BUDGET.step, "stepping into a neighbourhood is within budget and shows it");
+console.log(`TIME Show all pages (to first paint) at 800 nodes: ${stepT.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
+ok(inHood && stepT <= BUDGET.step, "'Show all pages' reaches the overview within budget and shows it");
 ok((await count("[data-testid=dv-node]")) >= 196, "the neighbourhood draws every one of its pages");
 const nodeT = await timed(`document.querySelector('[data-testid=dv-map] [data-testid=dv-node][data-cls=source]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
 await waitFor(`!!${T("dv-centre")}`);
@@ -230,9 +236,10 @@ ok(/The big topic: 500 sources/.test((await attr("[data-testid=dv-bubble]", "ari
 await axe("the live-shape map");
 await view(400); await inner("the live-shape map"); await view(1440);
 const liveStep = await timed(`document.querySelector('[data-testid=dv-bubble]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
-await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
-console.log(`TIME step into the 500-source topic at the live shape: ${liveStep.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
-ok(liveStep <= BUDGET.step, "stepping into the biggest topic is within budget");
+await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`);
+console.log(`TIME click the 500-source topic's bubble, picture shown, at the live shape: ${liveStep.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
+ok(liveStep <= BUDGET.step, "opening the biggest topic's picture is within budget");
+await click(T("dv-hood-all")); await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
 ok(/^Showing (199|200) of 500 sources/.test(await ev(`${T("dv-hood-cap")}?.textContent||''`)), "it says 'Showing 200 of 500 sources', not that it holds them all");
 await axe("the 500-source topic");
 await view(400); await inner("the 500-source topic"); await view(1440);
@@ -258,7 +265,7 @@ await stub("/__reset", "POST"); await setMode("alice");
 await stub(`/__joined/${S(1)}/6`, "POST"); await stub(`/__joined/${S(2)}/3`, "POST"); await stub(`/__joined/${S(3)}/0`, "POST");
 await go("/library");
 ok(await waitFor(`document.querySelector('[data-testid=timeline]')?.getAttribute('data-feed') === 'ready'`), "the strip on Discover draws the days things joined (not 'no dates here')");
-await clickBubble(/Pump room/); await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
+await clickBubble(/Pump room/); await toOverview(); await waitFor(`!${T("dv-hood-wait")}`);
 const srcMembers = () => ev(`[...document.querySelectorAll('[data-testid=dv-member][data-cls=source]')].length`);
 const stripBox = await ev(`JSON.stringify((()=>{const e=document.querySelector('[data-testid=tl-bars]').getBoundingClientRect();return {l:e.left,t:e.top,w:e.width,h:e.height}})())`).then(JSON.parse);
 const cdp = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...extra });
@@ -289,7 +296,7 @@ const shot = async (name, sel, w = 1440) => {
   console.log(`SHOT ${SHOTS}/${name}.png ${Math.round(r.width)}x${Math.round(r.height)}`);
   await view(w);
 };
-const focusOn = async (re) => { await go("/library"); await clickBubble(re); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`); await click(T("dv-hood-focus")); await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`); await sleep(200); };
+const focusOn = async (re) => { await go("/library"); await clickBubble(re); await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`); await sleep(200); };
 // where each drawn neighbour really is, in the svg's own units, and what the canvas's rule says it should be
 const placed = () => ev(`JSON.stringify((()=>{const svg=document.querySelector('[data-testid=dv-focus]');const sr=svg.getBoundingClientRect();const k=Number(svg.getAttribute('data-w'))/sr.width;
   const pt=(e)=>{const r=e.getBoundingClientRect();return {x:(r.left+r.width/2-sr.left)*k,y:(r.top+r.height/2-sr.top)*k}};
@@ -302,7 +309,7 @@ const geomOk = (p) => {
   return { bad, n };
 };
 const pics = {};
-for (const [name, re, want] of [["one", /Focus one topic/, 1], ["three", /Focus three topic/, 3], ["mid", /Focus mid topic/, 7], ["big", /Focus big topic/, 18]]) {
+for (const [name, re, want] of [["one", /Focus one topic/, 1], ["three", /Focus three topic/, 3], ["mid", /Focus mid topic/, 7], ["twelve", /Focus twelve topic/, 12], ["big", /Focus big topic/, 18]]) {
   await focusOn(re);
   const nodes = await count("[data-testid=dv-fnode]");
   const g = geomOk(await placed());
@@ -313,9 +320,9 @@ for (const [name, re, want] of [["one", /Focus one topic/, 1], ["three", /Focus 
   if (name === "mid") { await axe("a topic centre (7 neighbours), light"); await scheme("dark"); await axe("a topic centre, dark"); await scheme("light"); await view(400); await inner("a topic centre"); await view(1440); }
   if (name === "big") { await shot("focus-topic-big-18", T("dv-focus-box")); }
 }
-ok(new Set(Object.values(pics)).size === 4, "four different centres give four different pictures (the angles follow each one's own count)");
+ok(new Set(Object.values(pics)).size === 4 && pics.twelve === pics.big && pics.one !== pics.three, "topics of 1, 3, 7 and 12 neighbours give four different angle sets (the angles follow each one's own count; 18 is cut to the same 12)");
 // a source: 8 typed claims, 3 other sources (one hidden) and 3 topics = 14 neighbours
-await go("/library"); await clickBubble(/Focus mid topic/); await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`);
+await go("/library"); await clickBubble(/Focus mid topic/); await toOverview();
 await click(`[...document.querySelectorAll('[data-testid=dv-member]')].find(m=>m.getAttribute('data-id')==='content/source/${FX.F}')`);
 await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")} && !${T("dv-topics-wait")}`); await sleep(300);
 ok((await count("[data-testid=dv-fnode]")) === 12 && /^\+2 more/.test(await ev(`${T("dv-fmore")}?.textContent||''`)), "a source with 14 real neighbours draws 12 and says '+2 more'");
@@ -367,6 +374,26 @@ await ev(`(()=>{const n=[...document.querySelectorAll('[data-testid=dv-fnode]')]
 await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
 ok(await waitFor(`${T("dv-centre")}?.getAttribute('data-kind')==='claim'`), "a neighbour is reachable and works from the keyboard");
 ok(JSON.stringify(await ev(`JSON.stringify(Object.keys(localStorage).filter(k=>k!=='workbench.theme'))`)) === JSON.stringify("[]") && (await ev(`document.title`)).match(/FOCUS|Focus/) === null, "nothing stored in the browser and no library title in the page title");
+
+// ---- 6e. rwr-discover-bubble: a bubble click (and Enter / Space on a focused bubble) is the focus picture; "Show all pages" is the overview
+const keyOn = async (key, code, vk) => { await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: vk, ...(key === " " ? { text: " " } : {}) }); await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk }); };
+const focusBubble = (re) => ev(`(()=>{const b=[...document.querySelectorAll('[data-testid=dv-bubble]')].find(b=>${re}.test(b.getAttribute('aria-label')));b.focus();return document.activeElement===b})()`);
+for (const [key, code, vk, re, want] of [["Enter", "Enter", 13, /Focus twelve topic/, 12], [" ", "Space", 32, /Focus three topic/, 3]]) {
+  await go("/library");
+  ok(await focusBubble(re), `a topic bubble can take the keyboard focus (${code})`);
+  await keyOn(key, code, vk);
+  ok(await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`) && (await count("[data-testid=dv-hood]")) === 0 && (await count("[data-testid=dv-fnode]")) === want, `${code} on a focused bubble opens the focus picture (${want} nodes), not the overview`);
+}
+await focusOn(/Focus mid topic/);
+ok((await read("[data-testid=dv-crumb]")).join() === "Library map" && ((await ev(`${T("dv-trail")}.textContent.match(/Focus mid topic/g).length`)) === 1), "the breadcrumbs read Map > topic with the topic named once");
+ok((await ev(`${T("dv-hood-all")}?.textContent`)) === "Show all pages" && (await count("[data-testid=dv-hood-focus]")) === 0, "'Show all pages' is on the picture and 'Focus on this topic' is gone");
+ok(await ev(`(()=>{const b=${T("dv-hood-all")};const f=${T("dv-focus")};return !!b && !!f && (f.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)>0})()`), "the secondary control sits after the picture (the picture comes first)");
+await shot("bubble-picture-mid-7", T("dv-centre"));
+await axe("a bubble's picture, light"); await scheme("dark"); await axe("a bubble's picture, dark"); await scheme("light");
+await view(400); await sleep(300); await inner("a bubble's picture at 400 px"); await axe("a bubble's picture at 400 px"); await shot("bubble-picture-mid-7-400px", T("dv-centre"), 400); await view(1440);
+await click(T("dv-hood-all")); ok(await waitFor(`!!${T("dv-hood")} && !!${T("dv-members")}`) && (await count("[data-testid=dv-focus]")) === 0 && (await read("[data-testid=dv-crumb]")).join() === "Library map", "'Show all pages' opens the overview of the topic's pages with no second crumb");
+await click(T("dv-back")); ok(await waitFor(`!${T("dv-hood")} && !!${T("dv-map")}`) && (await count("[data-testid=dv-bubble]")) >= 5, "Step back returns to the map");
+ok(JSON.stringify(await ev(`JSON.stringify(Object.keys(localStorage).filter(k=>k!=='workbench.theme'))`)) === JSON.stringify("[]") && (await ev(`document.title`)).match(/FOCUS|Focus|Pump|Gasket/) === null, "nothing stored in the browser and no library title in the page title");
 
 // ---- 7. no noise
 ok(problems().length === 0, "no console error, warning or exception" + (problems().length ? " " + JSON.stringify(problems().slice(0, 3)) : ""));

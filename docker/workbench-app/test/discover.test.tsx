@@ -69,7 +69,10 @@ const vp = () => { const m = screen.getByTestId("dv-map"); return `${m.getAttrib
 const crumbs = () => all("dv-crumb").map((c) => c.textContent);
 // the hood frame is drawn before its pages are read: the members (and the nodes) are what says the read has landed, so wait for them, never read them on the next line
 const membersIn = () => waitFor(() => expect(all("dv-member").length).toBeGreaterThan(0));
-const stepIn = async (re: RegExp) => { fireEvent.click(bubbleWith(re)); await waitFor(() => expect(Q("dv-hood")).toBeTruthy()); await membersIn(); };
+// rwr-discover-bubble: a bubble click opens the focus picture; the overview of the topic's pages is the picture's "Show all pages". stepIn = both steps.
+const pictureIn = async () => { await waitFor(() => expect(Q("dv-centre")).toBeTruthy()); await waitFor(() => expect(Q("dv-centre-wait")).toBeNull()); await waitFor(() => expect(Q("dv-focus")).toBeTruthy()); };
+const showAllPages = async () => { await pictureIn(); fireEvent.click(screen.getByTestId("dv-hood-all")); await waitFor(() => expect(Q("dv-hood")).toBeTruthy()); await membersIn(); };
+const stepIn = async (re: RegExp) => { fireEvent.click(bubbleWith(re)); await showAllPages(); };
 const openSource = async (n: number) => {
   fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${SRC(n)}`)!);
   await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
@@ -162,15 +165,15 @@ describe("pan and click", () => {
     fireEvent.pointerUp(svg, { clientX: 160, clientY: 130, pointerId: 1 });
     expect(svg.getAttribute("data-x")).not.toBe(before.split("|")[1]);
     fireEvent.click(bubbleWith(/Gasket/)); // the click that ends the drag
-    expect(Q("dv-hood")).toBeNull();
+    expect(Q("dv-centre")).toBeNull();
     await new Promise((r) => setTimeout(r, 120));
     fireEvent.click(bubbleWith(/Gasket/));
-    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy()); // the picture, not the overview
   });
   it("a bubble is a button for the keyboard: Enter steps in", async () => {
     await boot();
     fireEvent.keyDown(bubbleWith(/Gasket/), { key: "Enter" });
-    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
   });
   it("a tap that does not move is a click, not a pan", async () => {
     await boot();
@@ -181,7 +184,7 @@ describe("pan and click", () => {
     fireEvent.pointerUp(svg, { clientX: 101, clientY: 101, pointerId: 1 });
     expect(svg.getAttribute("data-x")).toBe(before);
     fireEvent.click(bubbleWith(/Gasket/));
-    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
   });
 });
 
@@ -419,11 +422,15 @@ describe("800 nodes", () => {
     expect(Number(big.getAttribute("data-material"))).toBe(195);
     const t0 = cpuMs(); // CPU time, not wall time: a budget on the wall clock measures how busy the machine is (see cpu-budget.ts)
     fireEvent.click(big);
+    await pictureIn(); // the bubble click is the picture; the 800-node overview is its "Show all pages" (the budgets below time that step)
+    const tPic = cpuMs();
+    fireEvent.click(screen.getByTestId("dv-hood-all"));
     await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
     await waitFor(() => expect(all("dv-node").length).toBe(196)); // the topic page and its 195 sources
     const t1 = cpuMs();
     fireEvent.click(screen.getByTestId("dv-zoom-in"));
     const t2 = cpuMs();
+    expect(tPic - t0).toBeLessThan(5000); // the picture step
     expect(t1 - t0).toBeLessThan(5000);
     expect(t2 - t1).toBeLessThan(1000);
   });
@@ -486,8 +493,7 @@ describe("the live shape (attempt 1, Case 10): a library of thousands of topics,
   it("a small topic (3 sources) is shown whole, with no 'N of M' note", async () => {
     await boot("/library", plantLive);
     fireEvent.click(all("dv-bubble").find((b) => /Person 0:/.test(b.getAttribute("aria-label") ?? "")) ?? bubbles()[5]);
-    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
-    await membersIn();
+    await showAllPages();
     expect(Q("dv-hood-wait")).toBeNull();
     expect(Q("dv-hood-cap")).toBeNull();
   });
@@ -557,10 +563,13 @@ describe("the reads", () => {
     const urls = seen.map((r) => r.url);
     expect(urls.filter((u) => u.includes("/contract/library/topics"))).toEqual(["/workbench/contract/library/topics?limit=120"]);
     expect(urls.some((u) => u.includes("/contract/neighbours"))).toBe(false);
-    await stepIn(/Gasket/);
+    fireEvent.click(bubbleWith(/Gasket/)); // the bubble opens the picture: ONE walk (its neighbours), the picture's own read
+    await pictureIn();
+    expect(seen.map((r) => r.url).filter((u) => u.includes("/contract/neighbours"))).toHaveLength(1);
+    await showAllPages(); // "Show all pages" is the overview's own 800-page read
     const walks = seen.map((r) => r.url).filter((u) => u.includes("/contract/neighbours"));
-    expect(walks).toHaveLength(1);
-    expect(decodeURIComponent(walks[0])).toMatch(/id=content\/tool\/gasket&depth=1&limit=800/);
+    expect(walks).toHaveLength(2);
+    expect(decodeURIComponent(walks[1])).toMatch(/id=content\/tool\/gasket&depth=1&limit=800/);
   });
   it("no Library tab says it is not built yet any more: For my document is built (rwr-lib-fordoc, test/fordoc.test.tsx)", async () => {
     await boot();
@@ -577,8 +586,7 @@ describe("the centre as a picture of its real neighbours (rwr-discover-focus)", 
   const nodes = () => all("dv-fnode");
   const focusTopic = async (re: RegExp) => {
     await boot("/library", () => { F = lib.plantFocus(); });
-    await stepIn(re);
-    fireEvent.click(screen.getByTestId("dv-hood-focus"));
+    fireEvent.click(bubbleWith(re));
     await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
     await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
     await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
@@ -725,8 +733,7 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
   };
   const toTopic = async (re: RegExp) => {
     await boot("/library", () => { F = lib.plantFocus(); });
-    await stepIn(re);
-    fireEvent.click(screen.getByTestId("dv-hood-focus"));
+    fireEvent.click(bubbleWith(re));
     await settle();
   };
 
@@ -818,7 +825,7 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
     await toSource(() => { lib.setJoined(F.claims[0], dayIso(today - 20)); });
     expect(nodes().every((n) => n.getAttribute("data-dim") === "")).toBe(true);
   });
-  it("'Focus on this topic' leaves ONE crumb for the topic, and Step back goes to the map", async () => {
+  it("a bubble click (was: 'Focus on this topic') leaves ONE crumb for the topic, and Step back goes to the map", async () => {
     await toTopic(/Focus mid topic/);
     expect(crumbs()).toEqual(["Library map"]);
     expect(screen.getByTestId("dv-here").textContent).toBe("Focus mid topic");
@@ -863,4 +870,87 @@ describe("the centre picture, round 2 (artboard fidelity, accessibility, the nei
       expect(crumbs()).toEqual(["Library map"]);
     });
   }
+});
+
+// ── rwr-discover-bubble: a topic bubble opens the focus picture straight away (canvas v116 Library.dc.html: bubble click into the focus view) ──
+describe("a topic bubble opens the focus picture (rwr-discover-bubble)", () => {
+  let F: ReturnType<typeof lib.plantFocus>;
+  const nodes = () => all("dv-fnode");
+  const picture = async () => {
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+  };
+  const here = () => screen.getByTestId("dv-here").textContent;
+  const open = async (re: RegExp) => { await boot("/library", () => { F = lib.plantFocus(); }); fireEvent.click(bubbleWith(re)); await picture(); };
+
+  for (const [name, re, count] of [["one", /Focus one topic/, 1], ["three", /Focus three topic/, 3], ["mid", /Focus mid topic/, 7], ["twelve", /Focus twelve topic/, 12], ["big", /Focus big topic/, 18]] as const) {
+    it(`a click on a topic of ${count} neighbour${count === 1 ? "" : "s"} opens the picture: the board, the centre ring and ${Math.min(count, 12)} nodes from the data${count > 12 ? ", '+" + (count - 12) + " more'" : ""}`, async () => {
+      await open(re);
+      expect(Q("dv-hood")).toBeNull(); // not the sunflower overview of the topic's pages
+      expect(Q("dv-members")).toBeNull();
+      expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("topic");
+      expect(Q("dv-focus-box")).toBeTruthy();
+      expect(Q("dv-fcentre")).toBeTruthy();
+      expect(nodes().length).toBe(Math.min(count, 12));
+      expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe(String(count));
+      expect(F.counts[name]).toBe(count);
+      if (count > 12) expect(screen.getByTestId("dv-fmore").textContent).toMatch(new RegExp(`^\\+${count - 12} more`)); else expect(Q("dv-fmore")).toBeNull();
+      const step = 360 / nodes().length;
+      nodes().forEach((n, i) => expect(Number(n.getAttribute("data-angle"))).toBeCloseTo(-90 + i * step, 0));
+    });
+  }
+  it("the topic list under the map opens the picture too (same step as a bubble)", async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    fireEvent.click(all("dv-hood-open").find((b) => /Focus mid topic/.test(b.textContent ?? ""))!);
+    await picture();
+    expect(Q("dv-hood")).toBeNull();
+    expect(nodes().length).toBe(7);
+    expect(crumbs()).toEqual(["Library map"]);
+  });
+  it("Enter and Space on a focused bubble open the picture too", async () => {
+    await open(/Focus mid topic/); // plant + a first open
+    cleanup(); await boot("/library", () => { F = lib.plantFocus(); });
+    fireEvent.keyDown(bubbleWith(/Focus mid topic/), { key: "Enter" });
+    await picture();
+    expect(nodes().length).toBe(7);
+    cleanup(); await boot("/library", () => { F = lib.plantFocus(); });
+    fireEvent.keyDown(bubbleWith(/Focus three topic/), { key: " " });
+    await picture();
+    expect(nodes().length).toBe(3);
+  });
+  it("the topic is named once in the breadcrumbs (Map > topic); Step back returns to the map", async () => {
+    await open(/Focus mid topic/);
+    expect(crumbs()).toEqual(["Library map"]);
+    expect(here()).toBe("Focus mid topic");
+    expect(all("dv-crumb").length + all("dv-here").length).toBe(2);
+    expect(screen.getByTestId("dv-trail").textContent!.match(/Focus mid topic/g)!.length).toBe(1);
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-map")).toBeTruthy());
+    expect(Q("dv-focus")).toBeNull();
+    expect(here()).toBe("Library map");
+    expect(bubbles().length).toBeGreaterThan(0);
+  });
+  it("'Show all pages' on the picture opens the overview of the topic's pages; no second crumb for the same topic; 'Focus on this topic' is gone everywhere", async () => {
+    await open(/Focus mid topic/);
+    expect(Q("dv-hood-focus")).toBeNull();
+    const all_ = screen.getByTestId("dv-hood-all");
+    expect(all_.textContent).toBe("Show all pages");
+    fireEvent.click(all_);
+    await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
+    await membersIn();
+    expect(Q("dv-focus")).toBeNull();
+    expect(crumbs()).toEqual(["Library map"]);
+    expect(screen.getByTestId("dv-trail").textContent!.match(/Focus mid topic/g)!.length).toBe(1);
+    expect(Q("dv-hood-focus")).toBeNull();
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-map")).toBeTruthy());
+  });
+  it("a topic reached by clicking a neighbour is drawn as before, and 'Show all pages' is offered only for a topic the map holds", async () => {
+    await open(/Focus big topic/);
+    expect(Q("dv-hood-all")).toBeTruthy();
+    fireEvent.click(nodes().find((n) => n.getAttribute("data-kind") === "source")!);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("source"));
+    expect(Q("dv-hood-all")).toBeNull();
+  });
 });

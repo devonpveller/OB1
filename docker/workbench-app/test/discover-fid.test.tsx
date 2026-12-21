@@ -66,6 +66,8 @@ const reads = (needle: string) => seen.filter((r) => r.url.includes(needle));
 const stepIn = async (re: RegExp) => {
   await waitFor(() => expect(all("dv-bubble").length).toBeGreaterThan(0));
   fireEvent.click(all("dv-bubble").find((b) => re.test(b.getAttribute("aria-label") ?? ""))!);
+  await waitFor(() => expect(Q("dv-hood-all")).toBeTruthy()); // rwr-discover-bubble: a bubble click is the picture; the overview is its "Show all pages"
+  fireEvent.click(screen.getByTestId("dv-hood-all"));
   await waitFor(() => expect(Q("dv-hood")).toBeTruthy());
   await waitFor(() => expect(Q("dv-hood-wait")).toBeNull());
 };

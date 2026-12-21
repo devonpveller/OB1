@@ -3,11 +3,11 @@
 //   node e2e/run-discover-focus-mutants.mjs [FM1,FM3]
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-const muts = JSON.parse(readFileSync(new URL("./discover-focus-mutants.json", import.meta.url), "utf8"));
+const muts = JSON.parse(readFileSync(new URL(process.env.MUTANTS || "./discover-focus-mutants.json", import.meta.url), "utf8"));
 const only = process.argv[2] ? process.argv[2].split(",") : null;
 const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
 function vitest() {
-  const r = spawnSync("npx", ["vitest", "run", "test/discover-focus-model.test.ts", "test/discover.test.tsx", "-t", "\"focus|Focus|rwr-discover|edgeClassOf|eighbours|round 2\"", "--testTimeout", "6000"], { encoding: "utf8", shell: true, maxBuffer: 1 << 26 });
+  const r = spawnSync("npx", ["vitest", "run", "test/discover-focus-model.test.ts", "test/discover.test.tsx", "-t", process.env.MUT_T || "\"focus|Focus|rwr-discover|edgeClassOf|eighbours|round 2\"", "--testTimeout", "6000"], { encoding: "utf8", shell: true, maxBuffer: 1 << 26 });
   return strip((r.stdout ?? "") + (r.stderr ?? ""));
 }
 const base = vitest();
