@@ -445,6 +445,7 @@ a.row:hover { background: var(--bg); }
 .sh-grouphead .meta:last-child { flex: 1 1 200px; min-width: 0; }
 .sh-other { text-align: left; border: 1px dashed var(--line-strong); background: var(--panel-2); border-radius: 10px; padding: 10px 14px; color: var(--muted); }
 .sh-other span { color: var(--accent-strong); font-weight: 600; }
+.sh-pane .rm-erase, .sh-pane .typed { scroll-margin: 130px 0 20px; }
 .sh-pane-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .sh-pane-head > span:nth-child(2) { flex: 1; min-width: 0; font-size: 12px; line-height: 1.3; }
 .sh-pane-head > span:nth-child(2) b { color: var(--sc); }
@@ -487,8 +488,10 @@ a.row:hover { background: var(--bg); }
   .sh-list > :not(.sh-lanes) { order: 3; }
   .removals .ev { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   .removals .sh-seg { flex-wrap: wrap; }
+}
+@media (max-width: 520px) {
   .removals .sh-seg.sh-big .chip { padding: 0 10px; font-size: 13px; }
 }
 

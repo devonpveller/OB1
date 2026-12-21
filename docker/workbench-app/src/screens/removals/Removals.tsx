@@ -187,6 +187,17 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
 }) {
   const [reason, setReason] = useState("deliberate");
   useEffect(() => { setReason("deliberate"); }, [s?.id]);
+  // a confirm opened from a CARD sits far down the pane: bring it into view (the pane and, at phone width, the page) and put focus in it,
+  // so the button the person pressed visibly did something
+  const paneRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (ask.open === null) return;
+    const panel = paneRef.current?.querySelector<HTMLElement>('[data-testid="erase-panel"], [data-testid="delete-panel"], [data-testid="lift-panel"]');
+    if (!panel) return;
+    // the typed confirm itself (the Lift panel has none) is what must be seen whole; the Lost / Stays text above it follows as far as the window allows
+    (panel.querySelector<HTMLElement>('[data-testid="typed-confirm"]') ?? panel).scrollIntoView?.({ block: "center", inline: "nearest" });
+    panel.querySelector<HTMLElement>('[data-testid="typed-input"], button')?.focus({ preventScroll: true });
+  }, [ask.open]);
   if (!s) {
     return (
       <section className="card sh-pane" aria-label="Its trail" data-testid="pane">
@@ -201,7 +212,7 @@ function Pane({ s, pin, setPin, act, ask, facts, trail, mine, docTrail, subject 
   const mayLift = facts !== undefined && facts !== "failed" && facts.mayLift;
   const keyed = s.id;
   return (
-    <section className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id} data-status={s.status}>
+    <section ref={paneRef} className="card sh-pane" aria-label="Its trail" data-testid="pane" data-cid={s.id} data-status={s.status}>
       <div className="sh-pane-head">
         <span className="sh-glyph sh-solid" aria-hidden="true">{st.glyph}</span>
         <span><b data-testid="pane-state">{st.name}</b> <span className="meta">{"·"} the card in focus</span></span>

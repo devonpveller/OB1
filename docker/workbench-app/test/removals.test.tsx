@@ -681,3 +681,42 @@ describe("review 1, defect 1: a confirm is never stranded", () => {
     expect(screen.queryByTestId("pane-empty")).toBeNull(); // the pane follows a card again
   });
 });
+
+describe("review 4: a confirm opened from a card is brought into view and takes focus", () => {
+  it("Erase for good and Delete forever put focus in the typed input and scroll the confirm into view; Lift puts focus in its first control", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled as unknown as typeof Element.prototype.scrollIntoView;
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    expect(scrolled).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("delete-forever"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+    expect(screen.getByTestId("lift-panel").contains(document.activeElement)).toBe(true);
+  });
+  it("m2: a filter or scope that hides the card does NOT close its confirm", async () => {
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    fireEvent.click(screen.getByTestId("open-filters"));
+    fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply")); // the card is a source: the filter hides it
+    expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    fireEvent.click(screen.getByTestId("scope-mine")); // and so does a scope that hides it (bob's source)
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+  });
+  it("m4: in a world of one card the confirm opens, stays open and works", async () => {
+    SRC = [SRC[1]]; TRAIL = [TRAIL[1]]; DOCS.alice = []; IDEAS.alice = []; DTRAIL.alice = [];
+    await open();
+    expect(everyCard().length).toBe(1);
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
+    await waitFor(() => expect(posts()[0]?.url).toBe("/workbench/contract/cleanup/sources/s2/erase"));
+  });
+});

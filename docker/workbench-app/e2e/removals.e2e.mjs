@@ -157,6 +157,24 @@ const L = JSON.parse(lr);
 ok(nf === 6 && L.h >= 200 && L.bottom <= L.mb + 1, `560px tall with 6 failure cards: the list stays reachable by scrolling main (${nf} cards; list ${lr})`);
 await stub("/__fail/0", "POST"); await stub("/__reset", "POST"); await size(1440);
 
+// ---- 4c. review 4: a confirm opened from a CARD is fully in view and holds focus, at 1440 x 900, 760 and 400 px; the lane radios fit at 560 px
+for (const [w, h] of [[1440, 900], [760, 900], [400, 800]]) {
+  await stub("/__reset", "POST"); await setMode("alice"); await size(w, h); await go(); await click(T("scope-all")); await click(T("lane-needs")); await sleep(300);
+  const probe = `(()=>{const e=document.querySelector('[data-testid=typed-confirm]');if(!e)return JSON.stringify({none:true});const r=e.getBoundingClientRect();return JSON.stringify({top:Math.round(r.top),bottom:Math.round(r.bottom),vh:innerHeight,focus:document.activeElement&&document.activeElement.getAttribute('data-testid')})})()`;
+  await click(`document.querySelector('[data-cid="src:s2"] [data-testid=erase]')`); await sleep(600);
+  let P = JSON.parse(await ev(probe));
+  ok(!P.none && P.top >= 0 && P.bottom <= P.vh && P.focus === "typed-input", `${w}x${h}: Erase for good from the card shows its confirm fully in the viewport with focus in the typed input (${JSON.stringify(P)})`);
+  await click(T("typed-cancel")); await sleep(200);
+  await click(T("lane-settled")); await sleep(300);
+  await click(`document.querySelector('[data-testid=row-erased] [data-testid=lift]')`); await sleep(600);
+  const lp = JSON.parse(await ev(`(()=>{const e=document.querySelector('[data-testid=lift-panel]');if(!e)return JSON.stringify({none:true});const r=e.getBoundingClientRect();return JSON.stringify({top:Math.round(r.top),bottom:Math.round(r.bottom),vh:innerHeight,inside:e.contains(document.activeElement)})})()`));
+  ok(!lp.none && lp.top >= 0 && lp.bottom <= lp.vh && lp.inside, `${w}x${h}: Lift the marker from the card shows its panel fully in the viewport with focus inside (${JSON.stringify(lp)})`);
+}
+await stub("/__size/300", "POST"); await size(560, 900); await go(); await click(T("scope-all")); await sleep(300);
+r = await rects();
+ok(r.mainSw <= r.mainCw && r.bodySw <= 560, `560px with 300 shifts: the lane radios wrap and nothing overflows (${r.mainSw}/${r.mainCw}, page ${r.bodySw})`);
+await stub("/__reset", "POST"); await size(1440);
+
 // ---- 5. the strip: span saved to the account, hide and show
 await size(1440); await go();
 await click(T("tl-month")); await sleep(400);
