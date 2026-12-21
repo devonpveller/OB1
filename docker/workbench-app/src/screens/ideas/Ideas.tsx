@@ -17,7 +17,7 @@ import { ago } from "../home/home-data";
 import { hrefOfPath } from "../documents/docs-data";
 import { PodAbout } from "../../components/about";
 import { FailureCard, words } from "../../components/failure";
-import { isSamePerson } from "../document-editor/editor-data";
+import { signedState } from "../document-editor/editor-data";
 import { CapturePanel, type CaptureAnswer } from "./Capture";
 import {
   approveQuestion, archive, captureIdea, createDocument, GROUPS, groupOf, isArchived, NotAvailable, readIdea, readIdeas, readResearch, reopen, researchNow,
@@ -51,6 +51,7 @@ function IdeasScreen({ subject }: { subject: string }) {
   const toast = useToast();
   const [capturing, setCapturing] = useState(false);
   const captureBtn = useRef<HTMLButtonElement>(null);
+  const saving = useRef(false); // a write is on the wire: Cancel, Escape and the button do not close the panel until it answers
   const focusCapture = useRef(false); // when the panel closes the cursor goes back to its button
   const reload = useCallback((): Promise<void> => readIdeas().then(
     (rows) => { if (live.current) setList({ state: "ok", rows }); },
@@ -66,10 +67,16 @@ function IdeasScreen({ subject }: { subject: string }) {
   // no toast, no re-read): it belongs to the person who wrote it.
   const capture = async (text: string): Promise<CaptureAnswer> => {
     const epoch = stateEpoch();
-    const same = await isSamePerson(subject);
+    const st = await signedState(subject);
     if (!live.current) return { kind: "dropped" };
-    if (!same || stateEpoch() !== epoch) return { kind: "person" };
-    const r = await captureIdea(text);
+    // only "same" writes. "other" is a different person; "out" is nobody signed in; "unknown" is a whoami read that failed (the connection
+    // or the server), which says nothing about who is signed in and must not be worded as a person change.
+    if (st === "out") return { kind: "out" };
+    if (st === "unknown") return { kind: "network" };
+    if (st !== "same" || stateEpoch() !== epoch) return { kind: "person" };
+    saving.current = true;
+    let r: Awaited<ReturnType<typeof captureIdea>>;
+    try { r = await captureIdea(text); } finally { saving.current = false; }
     if (!live.current || stateEpoch() !== epoch) return { kind: "dropped" };
     if (!r.ok) return { kind: r.kind, status: r.status };
     await reload();
@@ -92,7 +99,7 @@ function IdeasScreen({ subject }: { subject: string }) {
         <h1>Ideas</h1>
         <span className="meta">Only you see your ideas. An idea gathers its research, its document, its chats and its podcasts in one place.</span>
         <button type="button" className="btn pri ideas-capture" ref={captureBtn} aria-expanded={capturing} aria-controls={capturing ? "capture-panel" : undefined}
-          onClick={() => { if (capturing) closeCapture(); else setCapturing(true); }} data-testid="capture-open">+ Capture an idea</button>
+          onClick={() => { if (saving.current) return; if (capturing) closeCapture(); else setCapturing(true); }} data-testid="capture-open">+ Capture an idea</button>
       </div>
       {capturing && <CapturePanel onSave={capture} onClose={closeCapture} />}
       {list.state === "loading" && <p className="meta" role="status" data-testid="ideas-loading">Loading your ideas...</p>}

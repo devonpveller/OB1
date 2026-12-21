@@ -22,6 +22,7 @@ let who: Who = "alice";
 let hold: Promise<void> | null = null; // holds a capture write until the test lets it through
 let whoamiHold: Promise<void> | null = null; // holds the whoami read of the person guard
 let throwOnCapture = false;
+let whoamiFail: number | "throw" | null = null; // the whoami read of the person guard fails
 let listHold: Promise<void> | null = null; // holds the list read (GET /workbench/contract/ideas?...)
 const STATUSES = ["new", "engaged", "researched", "dirty", "archived", "promoted", "dormant"];
 
@@ -36,6 +37,7 @@ function stub() {
     }
     if (listHold && method === "GET" && u.startsWith("/workbench/contract/ideas?")) await listHold;
     if (whoamiHold && u === "/workbench/workspace/whoami") await whoamiHold;
+    if (whoamiFail && u === "/workbench/workspace/whoami") { if (whoamiFail === "throw") throw new TypeError("network down"); return new Response(JSON.stringify({ error: "x" }), { status: whoamiFail }); }
     const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, asWho);
     return new Response(JSON.stringify(a.body), { status: a.status });
   });
@@ -52,7 +54,7 @@ const open = () => fireEvent.click(screen.getByTestId("capture-open"));
 const rowTitles = () => screen.queryAllByTestId("idea-row").map((r) => r.querySelector(".idea-pick-title")!.textContent);
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); who = "alice"; hold = null; whoamiHold = null; listHold = null; throwOnCapture = false;
+  cleanup(); clearRequestLog(); resetState(); who = "alice"; hold = null; whoamiHold = null; whoamiFail = null; listHold = null; throwOnCapture = false;
   fake = createFake(); stub();
   window.localStorage.clear(); window.sessionStorage.clear();
 });
@@ -439,5 +441,56 @@ describe("the person guard: the two checks after an await [T1, T2, T8]", () => {
     await new Promise((r) => setTimeout(r, 60));
     const cur = screen.getAllByTestId("idea-row").filter((r) => r.getAttribute("aria-current") === "true");
     expect(cur.map((r) => r.querySelector(".idea-pick-title")!.textContent)).toEqual(["the newly captured idea"]);
+  });
+});
+
+describe("a whoami read that fails is not 'someone else' [review D1]", () => {
+  const attempt = async (arrange: () => void) => {
+    await renderIdeas(8); open(); type("words in the box"); arrange();
+    fireEvent.click(screen.getByTestId("capture-save"));
+    const c = within(await screen.findByTestId("capture-failed"));
+    expect(writes().length).toBe(0); // the guard still refuses the write in every case but "same"
+    expect((screen.getByTestId("capture-text") as HTMLTextAreaElement).value).toBe("words in the box");
+    return c;
+  };
+  it("whoami throws (connection down): the 'did not answer' card, never the person card", async () => {
+    const c = await attempt(() => { whoamiFail = "throw"; });
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: the server did not answer.");
+    expect(c.getByTestId("fc-fixable").textContent).toMatch(/connection to the server dropped/);
+    expect(c.getByTestId("fc-what").textContent).not.toMatch(/someone else/);
+  });
+  it("whoami answers 502 or 500: a card that does not claim a person change [mutant: 'unknown' as 'other' goes red]", async () => {
+    for (const st of [502, 500]) {
+      cleanup(); clearRequestLog(); resetState(); fake = createFake(); stub();
+      const c = await attempt(() => { whoamiFail = st; });
+      expect(c.getByTestId("fc-what").textContent).not.toMatch(/someone else/);
+      expect(c.getByTestId("fc-what").textContent).toMatch(/server did not answer/);
+    }
+  });
+  it("whoami answers 401: the signed-out card, nothing written", async () => {
+    const c = await attempt(() => { whoamiFail = 401; });
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: you are signed out.");
+    expect(c.getByTestId("fc-fixable").textContent).toBe("Can you fix it? Yes. Sign in again, then press Retry or write the idea again.");
+    expect(c.getByTestId("fc-what").textContent).not.toMatch(/someone else|on the server/);
+  });
+  it("the POST itself answers 401 (the session expired after whoami): the signed-out card", async () => {
+    await renderIdeas(8); open(); type("words in the box"); fake.hook("fail-capture", { status: 401 });
+    fireEvent.click(screen.getByTestId("capture-save"));
+    const c = within(await screen.findByTestId("capture-failed"));
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: you are signed out.");
+    expect(c.getByTestId("fc-fixable").textContent).not.toMatch(/on the server/);
+  });
+  it("Cancel, Escape and the button do nothing while the write is out; the idea is saved and toasted once", async () => {
+    await renderIdeas(8); open(); type("a save in flight");
+    let release!: () => void; hold = new Promise((r) => (release = r));
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await waitFor(() => expect(writes().length).toBe(1));
+    expect((screen.getByTestId("capture-cancel") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("capture-text"), { key: "Escape" });
+    open();
+    expect(screen.queryByTestId("capture-panel")).not.toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId("capture-panel")).toBeNull());
+    expect(screen.getByTestId("toasts").textContent).toMatch(/Idea saved/);
   });
 });

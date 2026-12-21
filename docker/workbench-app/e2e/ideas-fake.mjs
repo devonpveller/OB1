@@ -42,7 +42,7 @@ export function createFake({ now = () => Date.now() } = {}) {
   const research = new Map(); // idea id -> { state, candidate, failing }
   const log = [];
   // researchConfigured: the workspace's approval door to the research service (review.ts approveClient); the default install has none
-  const state = { mode: "alice", failList: false, hang: false, researchConfigured: false, docState: "ok", failCapture: 0 }; // docState: ok | fail | noid; failCapture: a status the capture answers with (0 = works)
+  const state = { mode: "alice", failList: false, hang: false, researchConfigured: false, docState: "ok", failCapture: 0, failWhoami: 0 }; // docState: ok | fail | noid; failCapture: a status the capture answers with (0 = works)
 
   function addIdea(owner, o) {
     const id = o.id ?? uid("a1");
@@ -84,6 +84,7 @@ export function createFake({ now = () => Date.now() } = {}) {
   const UI = ["ui.locked_document", "ui.last_document", "ui.start_screen", "library.recent"];
   function shell(method, p, mode) {
     const w = people[mode];
+    if (p === "/workbench/workspace/whoami" && state.failWhoami) return { status: state.failWhoami, body: { error: "down" } }; // lab hook fail-whoami
     if (p === "/workbench/workspace/whoami") return { status: 200, body: { subject_sub: w.sub, actor_sub: w.sub, name: w.name } };
     if (p === "/workbench/auth/me") return { status: 200, body: { mode: "forward-auth", signed_in: true, kind: "user", subject_sub: w.sub, name: w.name } };
     if (p === "/workbench/settings" && method === "GET") return { status: 200, body: { admin: false, settings: UI.map((k) => ({ key: k, value: null, version: 0 })) } };
@@ -207,6 +208,7 @@ export function createFake({ now = () => Date.now() } = {}) {
       return { count: arg.count ?? 0 };
     }
     if (name === "fail-capture") { state.failCapture = Number(arg.status) || 0; return {}; }
+    if (name === "fail-whoami") { state.failWhoami = Number(arg.status) || 0; return {}; }
     if (name === "fail-list") { state.failList = !!arg.on; return {}; }
     return { error: "no such hook" };
   }

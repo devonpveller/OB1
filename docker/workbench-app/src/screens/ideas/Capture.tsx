@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { FailureCard, words } from "../../components/failure";
 import { MAX_CAPTURE } from "./ideas-data";
 
-export type Failure = { kind: "person" | "refused" | "denied" | "server" | "network"; status?: number };
+export type Failure = { kind: "person" | "out" | "refused" | "denied" | "server" | "network"; status?: number };
 export type CaptureAnswer = { kind: "saved" | "dropped" } | Failure;
 
 const failed = (a: CaptureAnswer): a is Failure => a.kind !== "saved" && a.kind !== "dropped";
@@ -45,7 +45,7 @@ export function CapturePanel({ onSave, onClose }: { onSave: (text: string) => Pr
   return (
     <form className="card capture" id="capture-panel" data-testid="capture-panel" aria-labelledby={id + "-lab"} noValidate
       onSubmit={(e) => { e.preventDefault(); void submit(); }}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!sending.current) close(); } }}>
       <label className="lab" id={id + "-lab"} htmlFor={id}>Capture an idea</label>
       <textarea id={id} ref={ta} rows={2} value={text} maxLength={MAX_CAPTURE} placeholder="What is the idea? A sentence or two is enough." data-testid="capture-text"
         aria-invalid={empty || undefined} aria-describedby={helpId + (empty ? " " + emptyId : "")}
@@ -56,7 +56,7 @@ export function CapturePanel({ onSave, onClose }: { onSave: (text: string) => Pr
       {fail && <CaptureFailure a={fail} onRetry={async () => { await submit(); }} />}
       <div className="capture-actions">
         <button type="submit" className="btn pri" disabled={busy} data-testid="capture-save">{busy ? "Saving..." : "Save the idea"}</button>
-        <button type="button" className="btn" onClick={close} data-testid="capture-cancel">Cancel</button>
+        <button type="button" className="btn" onClick={close} disabled={busy} data-testid="capture-cancel">Cancel</button>
       </div>
     </form>
   );
@@ -71,6 +71,10 @@ function CaptureFailure({ a, onRetry }: { a: Failure; onRetry: () => Promise<unk
       return <FailureCard {...common} what={words("The idea was not saved: you are now signed in as someone else.")}
         noFixLine={words("Yes. Reload the page, sign in as yourself and write the idea again.")}
         next={words("Nothing was written for anyone. Your words are still in the box, but they are not saved.")} />;
+    case "out":
+      return <FailureCard {...common} what={words("The idea was not saved: you are signed out.")}
+        noFixLine={words("Yes. Sign in again, then press Retry or write the idea again.")}
+        next={words("Nothing was saved and your words are still in the box.")} />;
     case "refused":
       return <FailureCard {...common} what={words("The idea was not saved: the server did not accept this text.")}
         noFixLine={words("Yes. Change the words and save again.")}

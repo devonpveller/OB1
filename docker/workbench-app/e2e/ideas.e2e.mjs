@@ -300,6 +300,20 @@ ok(!(await ev(`new RegExp(${JSON.stringify(LEAKRE)}, 'i').test(decodeURIComponen
   await shot("ideas-8-1440-failed");
   for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, failed save`); }
   await scheme("light");
+  // review D1: a whoami read that fails is not "someone else": 502 says the server did not answer, 401 says signed out (axe on that card too)
+  const cardText = `document.querySelector('[data-testid=capture-failed]')?.textContent||''`;
+  await hook("fail-capture", { status: 0 }); await hook("fail-whoami", { status: 502 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/server did not answer/.test(${cardText})`), "capture: whoami answering 502 shows the 'server did not answer' card");
+  ok(!/someone else/.test(await ev(cardText)), "capture: ...and never says someone else");
+  await hook("fail-whoami", { status: 401 });
+  await click("[data-testid=capture-save]");
+  ok(await waitFor(`/you are signed out/.test(${cardText})`), "capture: whoami answering 401 shows the signed-out card");
+  ok(!/someone else|on the server/.test(await ev(cardText)), "capture: the signed-out card does not say someone else or on the server");
+  for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, signed-out card`); }
+  await scheme("light");
+  await hook("fail-whoami", { status: 0 });
+  ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the text is still in the box after the whoami failures");
   // and saved: a 4,000-character text, whole, selected in New
   await hook("fail-capture", { status: 0 });
   const long = "CAPTURE-LONG " + "word ".repeat(790) + "end";
