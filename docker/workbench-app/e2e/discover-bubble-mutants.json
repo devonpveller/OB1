@@ -1,0 +1,128 @@
+[
+ {
+  "name": "BM1-bubble-to-overview",
+  "what": "a bubble click goes to the overview of the topic's pages again",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "const openTopic = (h: Hood) => go({ level: \"centre\", hood: h.key, ref:",
+    "replace": "const openTopic = (h: Hood) => go({ level: \"hood\", hood: h.key, ref:"
+   }
+  ]
+ },
+ {
+  "name": "BM2-list-to-overview",
+  "what": "the topic list under the map goes to the overview again",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "<HoodList hoods={hoods} onPick={openTopic} />",
+    "replace": "<HoodList hoods={hoods} onPick={(h) => go({ level: \"hood\", hood: h.key })} />"
+   }
+  ]
+ },
+ {
+  "name": "BM3-crumb-twice",
+  "what": "a bubble click pushes the map crumb twice (breadcrumb duplicated)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "const openTopic = (h: Hood) => go({ level: \"centre\", hood: h.key, ref: { kind: \"topic\", slug: h.key, title: h.title } });",
+    "replace": "const openTopic = (h: Hood) => { const s: Snap = { level: \"centre\", hood: h.key, ref: { kind: \"topic\", slug: h.key, title: h.title } }; go({ level: \"map\" }); go(s); };"
+   }
+  ]
+ },
+ {
+  "name": "BM4-show-all-missing",
+  "what": "'Show all pages' is not drawn",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "{refx.kind === \"topic\" && onAll && <button",
+    "replace": "{false && refx.kind === \"topic\" && onAll && <button"
+   }
+  ]
+ },
+ {
+  "name": "BM5-show-all-inert",
+  "what": "'Show all pages' does nothing",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "const showAll = (next: Snap) => { setCur(next); setView(homeVp(next)); };",
+    "replace": "const showAll = (next: Snap) => { void next; };"
+   }
+  ]
+ },
+ {
+  "name": "BM6-show-all-crumb",
+  "what": "'Show all pages' adds a second crumb for the same topic",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "() => showAll({ level: \"hood\"",
+    "replace": "() => go({ level: \"hood\""
+   }
+  ]
+ },
+ {
+  "name": "BM7-keyboard-ignored",
+  "what": "Enter and Space on a focused bubble do nothing",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "onKeyDown={(e) => { if (e.key === \"Enter\" || e.key === \" \") { e.preventDefault(); onPick(h); } }}",
+    "replace": "onKeyDown={() => {}}"
+   }
+  ]
+ },
+ {
+  "name": "BM8-show-all-everywhere",
+  "what": "'Show all pages' is drawn on a source's picture too",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "onAll={cur.ref.kind === \"topic\" && hoodOf(cur.ref.slug) ?",
+    "replace": "onAll={hoodOf(cur.hood) ?"
+   },
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "{refx.kind === \"topic\" && onAll && <button",
+    "replace": "{onAll && <button"
+   }
+  ]
+ },
+ {
+  "name": "BM9-keydefault-not-prevented",
+  "what": "the bubble key handler does not preventDefault (Space scrolls the page)",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "if (e.key === \"Enter\" || e.key === \" \") { e.preventDefault(); onPick(h); }",
+    "replace": "if (e.key === \"Enter\" || e.key === \" \") { onPick(h); }"
+   }
+  ]
+ },
+ {
+  "name": "BM10-hoodof-guard-dropped",
+  "what": "'Show all pages' is offered for a topic that is not on the map",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "cur.ref.kind === \"topic\" && hoodOf(cur.ref.slug) ?",
+    "replace": "cur.ref.kind === \"topic\" ?"
+   }
+  ]
+ },
+ {
+  "name": "BM11-showall-no-setview",
+  "what": "'Show all pages' does not reset the viewport to the overview's home view",
+  "edits": [
+   {
+    "file": "src/screens/discover/Discover.tsx",
+    "find": "const showAll = (next: Snap) => { setCur(next); setView(homeVp(next)); };",
+    "replace": "const showAll = (next: Snap) => { setCur(next); };"
+   }
+  ]
+ }
+]

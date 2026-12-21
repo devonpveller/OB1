@@ -724,6 +724,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       mid.forEach((sl, i) => list.push(pg(sl, `FOCUS-MID source ${i + 1}`, "source")));
       const three = Array.from({ length: 2 }, (_, i) => L(200 + i));
       three.forEach((sl, i) => list.push(pg(sl, `FOCUS-THREE source ${i + 1}`, "source")));
+      const twelve = Array.from({ length: 12 }, (_, i) => L(400 + i));
+      twelve.forEach((sl, i) => list.push(pg(sl, `FOCUS-TWELVE source ${i + 1}`, "source")));
       const one = [L(300)];
       list.push(pg(L(300), "FOCUS-ONE source", "source"));
       const leafF = `content/source/${F}`;
@@ -734,6 +736,7 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       list.push(pg("content/tool/focus-mid", "Focus mid topic", "entity", [...mid, leafF]));
       list.push(pg("content/tool/focus-three", "Focus three topic", "notebook", [...three, leafF]));
       list.push(pg("content/tool/focus-one", "Focus one topic", "entity", one));
+      list.push(pg("content/tool/focus-twelve", "Focus twelve topic", "notebook", twelve));
       this.plantPages(list);
       const kinds = ["states", "corroborates", "contradicts", "inferred_from", "states", "corroborates", "contradicts", "corroborates"];
       const claimIds = kinds.map((_, i) => `c6000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
@@ -741,8 +744,8 @@ export function createLibraryFake({ docs, now = () => Date.now() }) {
       this.plantEdge(claimIds[0], SRC(2), "corroborates");   // another active source on claim 1
       this.plantEdge(claimIds[1], SRC(3), "corroborates");   // another on claim 2
       this.plantEdge(claimIds[2], SRC_HIDDEN, "contradicts"); // a hidden one: shown by its state, never its title
-      return { F, claims: claimIds, kinds, topics: { big: "content/tool/focus-big", mid: "content/tool/focus-mid", three: "content/tool/focus-three", one: "content/tool/focus-one" },
-        counts: { F: 14, big: 18, mid: 7, three: 3, one: 1 } };
+      return { F, claims: claimIds, kinds, topics: { big: "content/tool/focus-big", mid: "content/tool/focus-mid", three: "content/tool/focus-three", one: "content/tool/focus-one", twelve: "content/tool/focus-twelve" },
+        counts: { F: 14, big: 18, mid: 7, three: 3, one: 1, twelve: 12 } };
     },
     plantEdge(claim, source, edge) { edges.push({ claim, source, edge }); },
     plantClaim(id, text) { claims.set(id, { id, text, created: iso(now()) }); },

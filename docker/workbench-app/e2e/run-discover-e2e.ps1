@@ -12,6 +12,7 @@ param(
   [string]$Owner = $Tag,  # the harness owner label on everything the lab creates (a tester passes their own id)
   [int]$TimeoutSec = 600,
   [ValidateRange(1,254)][int]$Octet = 118,  # the lab is 10.250.<Octet>.0/24: pick a free one (docker network ls first)
+  [int]$StepBudgetMs = 0,                   # rwr-discover-bubble: override the e2e step budget (default 600); a tiny value proves the timed steps can go red
   [string]$ShotsDir = ""                    # rwr-discover-focus: an existing folder; the e2e writes its screenshots of the centre picture there (mounted at /shots)
 )
 $ErrorActionPreference = "Stop"
@@ -30,8 +31,9 @@ try {
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-app" --network $net --ip 10.250.${Octet}.10 -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e WIKI_VIEWER_ALLOWED_HOSTS=10.250.${Octet}.10 $Image | Out-Null
   docker run -d --label "ai-stack.harness.owner=$Owner" --name "$Tag-chrome" --network $net --ip 10.250.${Octet}.30 chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
+  $budget = @(); if ($StepBudgetMs -gt 0) { $budget = @("-e", "E2E_BUDGET_STEP=$StepBudgetMs") }
   $shots = @(); if ($ShotsDir) { $shots = @("-v", "$((Resolve-Path $ShotsDir).Path):/shots") }
-  docker run --rm --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey `
+  docker run --rm --label "ai-stack.harness.owner=$Owner" --name "$Tag-driver" --network "container:$Tag-chrome" -e APP_IP=10.250.${Octet}.10 -e CH=127.0.0.1 -e LAB_KEY=$labKey @budget `
     -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" @shots node:22-slim timeout $TimeoutSec node /lab/discover.e2e.mjs
   $code = $LASTEXITCODE
 } finally {

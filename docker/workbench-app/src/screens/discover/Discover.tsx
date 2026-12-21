@@ -109,8 +109,10 @@ function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: 
     setCur(next);
     setView(homeVp(next));
   };
-  // "Focus on this topic": the overview is REPLACED by the picture (no second crumb for the same topic); Step back then goes to the map
-  const focusHere = (next: Snap) => { setCur(next); setView(homeVp(next)); };
+  // a topic bubble opens the topic's focus picture straight away (rwr-discover-bubble); the same step from the map list
+  const openTopic = (h: Hood) => go({ level: "centre", hood: h.key, ref: { kind: "topic", slug: h.key, title: h.title } });
+  // "Show all pages": the picture is REPLACED by the overview of the topic's pages (no second crumb for the same topic); Step back then goes to the map
+  const showAll = (next: Snap) => { setCur(next); setView(homeVp(next)); };
   const back = (to: number) => { // to = how many earlier views stay on the trail; the view at that index is restored exactly
     const c = trail[to];
     if (!c) return;
@@ -156,21 +158,21 @@ function DiscoverFor({ range, onHidden }: { range: Range | null; onHidden?: (n: 
           {cur.level === "map" && range && <p className="note" role="status" data-testid="dv-range-note">The time filter works inside a neighbourhood. The bubbles count everything the library holds.</p>}
           {cur.level === "map" && (
             <Canvas key="map" vp={vp} live={live} setView={setView} level="map" label={`Map of ${layout.shown.length} neighbourhoods`}>
-              <BubbleLayer shown={layout.shown} onPick={(h) => go({ level: "hood", hood: h.key })} />
+              <BubbleLayer shown={layout.shown} onPick={openTopic} />
             </Canvas>
           )}
-          {cur.level === "map" && <HoodList hoods={hoods} onPick={(h) => go({ level: "hood", hood: h.key })} />}
+          {cur.level === "map" && <HoodList hoods={hoods} onPick={openTopic} />}
 
           {cur.level === "hood" && hoodOf(cur.hood) && (
             <HoodView hood={hoodOf(cur.hood)!} cache={hoodCache.current} range={range} onHidden={onHidden} vp={vp} live={live} setView={setView}
               onLoaded={(placed) => { if (pendingFit.current) { pendingFit.current = false; setView(fitMembers(placed)); } }}
-              onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })}
-              onFocus={() => focusHere({ level: "centre", hood: cur.hood, ref: { kind: "topic", slug: cur.hood, title: hoodOf(cur.hood)!.title } })} />
+              onPick={(n) => go({ level: "centre", hood: cur.hood, ref: refOfNode(n) })} />
           )}
           {cur.level === "hood" && !hoodOf(cur.hood) && <p className="err" data-testid="dv-lost">That neighbourhood is not in what was read now. Step back.</p>}
 
           {cur.level === "centre" && (
-            <Centre key={refKey(cur.ref)} refx={cur.ref} from={cameFrom(trail)} range={range} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })} />
+            <Centre key={refKey(cur.ref)} refx={cur.ref} from={cameFrom(trail)} range={range} onGo={(ref) => go({ level: "centre", hood: cur.hood, ref })}
+              onAll={cur.ref.kind === "topic" && hoodOf(cur.ref.slug) ? () => showAll({ level: "hood", hood: (cur.ref as { slug: string }).slug }) : undefined} />
           )}
         </>
       )}
@@ -281,7 +283,7 @@ function HoodList({ hoods, onPick }: { hoods: Hood[]; onPick: (h: Hood) => void 
 
 // ── inside a neighbourhood ──
 const SHOW_FIRST = 60;
-function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) => void; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onFocus: () => void; onLoaded: (placed: Placed[]) => void }) {
+function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) => void; cache: Map<string, { members: PNode[]; truncated: boolean }>; vp: Vp; live: { current: Vp }; setView: (v: Vp) => void; onPick: (n: PNode) => void; onLoaded: (placed: Placed[]) => void }) {
   const [all, setAll] = useState(false);
   const [got, setGot] = useState<Load<{ members: PNode[]; truncated: boolean }>>(() => { const c = p.cache.get(p.hood.key); return c ? { s: "ready", v: c } : { s: "loading" }; });
   const [tick, setTick] = useState(0);
@@ -327,7 +329,6 @@ function HoodView(p: { hood: Hood; range: Range | null; onHidden?: (n: number) =
     <div className="dv-hood" data-testid="dv-hood" data-key={p.hood.key}>
       <h3 className="dv-h">{p.hood.title}</h3>
       <p className="meta" data-testid="dv-hood-count">{p.hood.material.toLocaleString("en-US")} {p.hood.material === 1 ? "source" : "sources"}{p.hood.notActive ? `, ${p.hood.notActive.toLocaleString("en-US")} hidden or cut loose (shown by their state)` : ""}.</p>
-      <div className="dv-actions"><button type="button" data-testid="dv-hood-focus" onClick={p.onFocus}>Focus on this topic</button></div>
       {got.s === "loading" && <p className="meta" role="status" data-testid="dv-hood-wait">Reading what is in it.</p>}
       {p.range !== null && dates.s === "loading" && <p className="meta" role="status" data-testid="dv-dates-wait">Reading when these joined.</p>}
       {p.range !== null && dates.s === "failed" && (
@@ -512,7 +513,7 @@ function useNarrow(): boolean {
   return n;
 }
 
-function Centre({ refx, from, range, onGo }: { refx: Ref; from: string | null; range: Range | null; onGo: (r: Ref) => void }) {
+function Centre({ refx, from, range, onGo, onAll }: { refx: Ref; from: string | null; range: Range | null; onGo: (r: Ref) => void; onAll?: () => void }) {
   const key = refKey(refx);
   const [got, setGot] = useState<Load<CentreData>>({ s: "loading" });
   const [topicsGot, setTopicsGot] = useState<TopicsLoad>({ s: "loading" });
@@ -635,6 +636,7 @@ function Centre({ refx, from, range, onGo }: { refx: Ref; from: string | null; r
         {startResearchBuilt && (srcActive || refx.kind === "topic") && (
           <Link to={srcActive ? `/research/start?source=${encodeURIComponent((refx as { id: string }).id)}` : "/research/start"} className="btn" data-testid="dv-act-research">Research this topic</Link>
         )}
+        {refx.kind === "topic" && onAll && <button type="button" data-testid="dv-hood-all" onClick={onAll}>Show all pages</button>}
         {item && (
           <button type="button" data-testid="dv-act-use" disabled={adding}
             onClick={() => { setResult(null); if (locked) void runAdd(locked.id, locked.title); else setPicking(true); }}>
