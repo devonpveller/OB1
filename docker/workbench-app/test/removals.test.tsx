@@ -658,3 +658,26 @@ describe("review D1: every archived idea reopens by its id, with or without a do
     await expect(api("POST", "/workbench/ideas/i9/reopen", {})).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("review 1, defect 1: a confirm is never stranded", () => {
+  it("while a card's Erase confirm is open, that card has no Show it again", async () => {
+    await open();
+    const c = card("Cut loose source two");
+    expect(within(c).queryByTestId("show-again")).not.toBeNull();
+    fireEvent.click(within(c).getByTestId("erase"));
+    expect(within(card("Cut loose source two")).queryByTestId("show-again")).toBeNull();
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    expect(within(card("Cut loose source two")).queryByTestId("show-again")).not.toBeNull();
+  });
+  it("when the card whose confirm is open is gone, the confirm closes and the other destructive buttons come back", async () => {
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    SRC = SRC.filter((x) => x.id !== "s2"); // it went away behind the page (another browser, a clean-up)
+    fireEvent.click(within(card("Hidden source one")).getByTestId("show-again")); // any action re-reads everything
+    await waitFor(() => expect(titles("source")).toEqual(["Held by private work"]));
+    await waitFor(() => expect(screen.queryAllByTestId("typed-confirm").length).toBe(0));
+    expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("pane-empty")).toBeNull(); // the pane follows a card again
+  });
+});

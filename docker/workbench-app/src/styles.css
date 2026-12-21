@@ -388,7 +388,7 @@ a.row:hover { background: var(--bg); }
 @media (max-width: 760px) { .lost-stays { grid-template-columns: 1fr; } }
 
 /* What's shifting (rwr-shift-lanes): header, filter bar, lanes and cards, the trail pane BESIDE the list, two drawers. Scoped to .removals; measured against canvas v95 project/Removals.dc.html. */
-.main:has(> .removals) { display: flex; flex-direction: column; overflow: hidden; } /* the list and the pane scroll in their own regions, not the page (the canvas's frame) */
+.main:has(> .removals) { display: flex; flex-direction: column; overflow: auto; } /* the list and the pane scroll in their own regions, not the page (the canvas's frame) */
 .removals { max-width: none; width: 100%; flex: 1; min-height: 0; gap: 14px; }
 .removals h3.lost-h, .removals .lost-h { display: block; margin: 0 0 4px; font-size: 12px; font-family: var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 .removals [data-status="hidden"], .removals [data-status="trashed"] { --sc: var(--amber-text); --st: var(--amber-soft); }
@@ -419,7 +419,7 @@ a.row:hover { background: var(--bg); }
 .removals .note { background: var(--amber-soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--amber-text); }
 .removals .warn { background: var(--danger-soft); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; }
 .removals .sh-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.sh-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 480px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "list pane"; gap: 16px; min-width: 0; }
+.sh-body { flex: 1; min-height: 360px; display: grid; grid-template-columns: minmax(0, 1fr) 480px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "list pane"; gap: 16px; min-width: 0; }
 .sh-list { grid-area: list; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow: auto; padding-right: 4px; }
 .sh-pane { grid-area: pane; display: flex; flex-direction: column; gap: 10px; padding: 16px; min-width: 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
 .sh-lanes { position: sticky; top: 0; z-index: 6; background: var(--bg); padding-bottom: 6px; display: flex; flex-direction: column; gap: 6px; }
@@ -437,7 +437,8 @@ a.row:hover { background: var(--bg); }
 .sh-touch ul { margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .sh-touch li::before { content: "\203a"; color: var(--muted); margin-right: 6px; }
 .sh-acts, .sh-pane-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.sh-acts button { height: 28px; padding: 0 10px; font-size: 12px; }
+.sh-acts button, .sh-pane-acts button { height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500; }
+.sh-pane-head .sh-seg .chip { height: 26px; }
 .sh-trail-btn { margin-left: auto; border-color: transparent; background: transparent; color: var(--accent-strong); }
 .sh-grouphead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 2px 6px; border-bottom: 2px solid var(--sc); }
 .sh-grouphead > b { font-size: 15px; color: var(--sc); }
@@ -477,9 +478,9 @@ a.row:hover { background: var(--bg); }
 .removals .mono { font-family: var(--font-mono); }
 @media (max-width: 900px) {
   /* R1 at phone width: the page scrolls again, and the pane drops under the lane radios, above the cards (not under the whole list) */
-  .main:has(> .removals) { overflow: auto; display: block; }
+  .main:has(> .removals) { overflow: visible; display: block; } /* the page scrolls, so the sticky lane radios stick to it (a scrolling main would hold them still) */
   .removals { flex: none; }
-  .sh-body { display: flex; flex-direction: column; }
+  .sh-body { display: flex; flex-direction: column; min-height: 0; }
   .sh-list { overflow: visible; display: contents; }
   .sh-lanes { order: 1; position: sticky; }
   .sh-pane { order: 2; overflow: visible; }

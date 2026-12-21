@@ -153,7 +153,7 @@ function Card({ s, selected, onPick, act, ask, canLift }: {
         <ul data-testid="touches">{s.touches.map((t) => <li key={t}>{t}</li>)}</ul>
       </div>
       <div className="sh-acts" onClick={(e) => e.stopPropagation()}>
-        {(s.kind === "source" || s.kind === "trashed" || s.kind === "archived" || s.kind === "idea") && (
+        {(s.kind === "source" || s.kind === "trashed" || s.kind === "archived" || s.kind === "idea") && ask.open !== s.id && (
           <button type="button" data-testid="show-again" disabled={act.busy !== null} onClick={() => void showAgain(s, act)}>Show it again</button>
         )}
         {s.kind === "source" && s.src?.eraseAllowed && (
@@ -477,7 +477,13 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
   const pick = (id: string) => { setSelId(id); setPin(true); };
   const pickLane = (l: Lane) => { setLane(l); if (!pin) setSelId(null); };
 
-  // Follow scroll: the card nearest the top of the list under the sticky lane radios
+  // an open confirm belongs to a card: when that card is gone (it was shown again elsewhere, another browser erased it) the confirm closes, so no destructive button stays off for nothing
+  useEffect(() => {
+    if (openKey !== null && !loading && !all.some((s) => s.id === openKey)) setOpenKey(null);
+  }, [openKey, loading, all]);
+
+  // Follow scroll: the card nearest the top of the list under the sticky lane radios. At phone width the list does not scroll (the page does),
+  // so the listener sits on the document in the capture phase and hears the list, the pane and the page alike.
   const onScroll = () => {
     if (pin || openKey !== null) return;
     const box = listRef.current;
@@ -491,6 +497,14 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
     const id = hit.getAttribute("data-cid");
     if (id && id !== selId) setSelId(id);
   };
+
+  const scrollRef = useRef(onScroll);
+  scrollRef.current = onScroll;
+  useEffect(() => {
+    const h = () => scrollRef.current();
+    document.addEventListener("scroll", h, true);
+    return () => document.removeEventListener("scroll", h, true);
+  }, []);
 
   const chips: { key: string; name: string; rm: () => void }[] = [];
   for (const [f, list] of [["kind", KINDS], ["who", WHOS], ["status", STATUS]] as const) {
@@ -538,7 +552,7 @@ export function Removals({ subject, ready }: { subject: string | null; ready: bo
       </div>
 
       <div className="sh-body" data-testid="body">
-        <div className="sh-list" ref={listRef} onScroll={onScroll} data-testid="list">
+        <div className="sh-list" ref={listRef} data-testid="list">
           <div className="sh-lanes" data-sticky="1">
             <Chips big label="Which stage" value={lane} options={LANES} onPick={(v) => pickLane(v as Lane)} testid="lane" counts={counts} />
             <span className="meta" data-testid="lane-help">{LANE_HELP[lane]}</span>

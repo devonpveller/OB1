@@ -266,3 +266,19 @@ describe("page title and storage", () => {
     expect(document.title + location.href + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toMatch(/PLANTED/);
   });
 });
+
+describe("review 1, point 3: Follow scroll hears the page scroll (phone width, where the list does not scroll)", () => {
+  it("a scroll on the document moves the pane to the card nearest the top", async () => {
+    await open();
+    goLane("under");
+    const list = cards();
+    let offset = 0;
+    const rect = (b: number) => ({ top: b - 100, bottom: b, left: 0, right: 0, width: 0, height: 100, x: 0, y: b - 100, toJSON: () => ({}) }) as DOMRect;
+    list.forEach((c, i) => { c.getBoundingClientRect = () => rect(200 * (i + 1) - offset); });
+    (document.querySelector("[data-sticky]") as HTMLElement).getBoundingClientRect = () => rect(50);
+    expect(screen.getByTestId("pane").getAttribute("data-cid")).toBe(list[0].getAttribute("data-cid"));
+    offset = 650; // the page scrolled: the first cards are above the lane radios
+    document.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(screen.getByTestId("pane").getAttribute("data-cid")).toBe(list[3].getAttribute("data-cid")));
+  });
+});

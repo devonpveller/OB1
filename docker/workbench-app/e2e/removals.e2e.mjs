@@ -134,6 +134,29 @@ await click(T("open-log")); await sleep(300); await shot("shift-400-full-log");
 await click(T("log-close"));
 await scheme("dark"); await size(1440); await go(); await click(T("scope-all")); await sleep(300); await shot("shift-1440-dark"); await axe("dark 12 shifts"); await scheme("light");
 
+// ---- 4b. review 1: a confirm is never stranded, the lane radios stick and Follow scroll tracks at phone width, the list stays reachable with six failure cards
+await stub("/__reset", "POST"); await setMode("alice"); await size(1440); await go(); await click(T("scope-all")); await click(T("lane-needs")); await sleep(200);
+await click(`document.querySelector('[data-testid=row-source] [data-testid=erase]')`); await sleep(200);
+ok(!(await ev(`!!document.querySelector('[data-cid="src:s2"] [data-testid=show-again]')`)), "a card whose Erase confirm is open has no Show it again");
+await click(T("typed-cancel"));
+const btn = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=pane] .sh-pane-acts button, [data-cid] .sh-acts button')].map(b=>{const c=getComputedStyle(b);return [c.fontSize,c.fontWeight,Math.round(b.getBoundingClientRect().height)]}))`);
+ok(JSON.parse(btn).length > 0 && JSON.parse(btn).every((b) => b[0] === "12px" && b[1] === "500" && b[2] === 28), `card and pane action buttons are 12px / 500 / 28px: ${btn}`);
+ok((await ev(`Math.round(document.querySelector('[data-testid=pin-pin]').getBoundingClientRect().height)`)) === 26, "Pinned / Follow scroll are 26 px");
+await stub("/__size/60", "POST"); await size(400, 800); await go(); await click(T("scope-all")); await click(T("lane-under")); await sleep(300);
+const pane0 = await ev(`${T("pane")}.getAttribute('data-cid')`);
+await ev(`window.scrollTo(0, 3600)`); await sleep(400);
+const lanesTop = await ev(`Math.round(document.querySelector('[data-sticky]').getBoundingClientRect().top)`);
+const pane1 = await ev(`${T("pane")}.getAttribute('data-cid')`);
+ok(lanesTop >= 0 && lanesTop <= 4, `at 400px the lane radios stick to the top of the screen while the page scrolls (top ${lanesTop})`);
+ok(pane0 !== pane1, `at 400px Follow scroll tracks the page scroll (${pane0} -> ${pane1})`);
+await stub("/__reset", "POST"); await stub("/__fail/6", "POST"); await size(1440, 560); await go(); await sleep(400);
+const nf = await ev(`document.querySelectorAll('[data-testid^=failed-]').length`);
+await ev(`document.querySelector('main').scrollTo(0, 99999)`); await sleep(200);
+const lr = await ev(`(()=>{const b=document.querySelector('[data-testid=list]').getBoundingClientRect();const m=document.querySelector('main').getBoundingClientRect();return JSON.stringify({h:Math.round(b.height),top:Math.round(b.top),bottom:Math.round(b.bottom),mb:Math.round(m.bottom)})})()`);
+const L = JSON.parse(lr);
+ok(nf === 6 && L.h >= 200 && L.bottom <= L.mb + 1, `560px tall with 6 failure cards: the list stays reachable by scrolling main (${nf} cards; list ${lr})`);
+await stub("/__fail/0", "POST"); await stub("/__reset", "POST"); await size(1440);
+
 // ---- 5. the strip: span saved to the account, hide and show
 await size(1440); await go();
 await click(T("tl-month")); await sleep(400);

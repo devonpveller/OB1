@@ -5,6 +5,7 @@
 //   POST /__mode/<alice|bob>   switch who the next requests belong to
 //   POST /__reset              rebuild the world
 //   POST /__size/<n>           (rwr-shift-lanes) replace alice's world with n sources (+ n/6 documents, n/10 ideas, 200 trail lines) for the size checks
+//   POST /__fail/<n>           (rwr-shift-lanes) the first n of the six list reads answer 500 (n = 0 clears), for the many-failure-cards check
 //   GET  /__log                every request seen (method, url, mode, whether the door key was present)
 import http from "node:http";
 
@@ -15,6 +16,8 @@ const AID = (n) => `a1000000-0000-4000-8000-00000000000${n}`;
 const BID = (n) => `b2000000-0000-4000-8000-00000000000${n}`;
 const ev = (kind, source_id, o = {}) => ({ kind, source_id, tombstone_id: null, state: "current", reason: null, context: {}, at: ago(H), lifecycle: "suppressed", counts_as_evidence: false, ...o });
 
+const READS = ["/workbench/contract/cleanup/sources", "/workbench/contract/trail", "/workbench/contract/cleanup/actions", "/workbench/contract/documents", "/workbench/contract/ideas", "/workbench/documents/trail"];
+let failN = 0;
 let W, mode = "alice", seq = 0, spanValue = "this_week", spanVersion = 1;
 const log = [];
 function reset() {
@@ -82,12 +85,15 @@ http.createServer((req, res) => {
   if (req.url === "/__log") return json(log);
   if (req.url === "/__reset" && req.method === "POST") { reset(); mode = "alice"; return json({ ok: true }); }
   if (req.url === "/__drop-docs" && req.method === "POST") { W.docs[mode] = []; return json({ ok: true }); }
+  const mf = req.url.match(/^\/__fail\/(\d+)$/);
+  if (mf && req.method === "POST") { failN = Number(mf[1]); return json({ ok: true, n: failN }); }
   const mz = req.url.match(/^\/__size\/(\d+)$/);
   if (mz && req.method === "POST") { size(Number(mz[1])); mode = "alice"; return json({ ok: true, n: Number(mz[1]) }); }
   const m0 = req.url.match(/^\/__mode\/(\w+)$/);
   if (m0 && SUB[m0[1]]) { mode = m0[1]; return json({ mode }); }
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
   const p = req.url.split("?")[0];
+  if (req.method === "GET" && READS.slice(0, failN).includes(p)) return json({ error: "lab: down" }, 500);
   const readBody = () => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b ? JSON.parse(b) : {})); });
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
   if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
