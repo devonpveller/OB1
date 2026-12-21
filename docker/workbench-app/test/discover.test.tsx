@@ -8,6 +8,8 @@ import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testi
 import { readFileSync, readdirSync } from "node:fs";
 import { cpuMs } from "./cpu-budget";
 import { App } from "../src/App";
+import { Discover } from "../src/screens/discover/Discover";
+import { todayNum } from "../src/lib/timeline";
 import { setFetcher, clearRequestLog } from "../src/lib/api";
 import { navigate } from "../src/lib/router";
 import { resetState } from "../src/lib/state";
@@ -566,4 +568,299 @@ describe("the reads", () => {
     await waitFor(() => expect(screen.getByTestId("tab-fordoc").getAttribute("aria-current")).toBe("page"));
     expect(screen.queryByTestId("panel-coming")).toBeNull();
   });
+});
+
+// ── rwr-discover-focus: the centre is a picture of its REAL neighbours (canvas v95 Library.dc.html :887-903, :1007-1019) ──
+// plantFocus (e2e/library-fake.mjs): a source with 14 neighbours (8 typed claims, 3 other sources, 3 topics) and topics of 18, 7, 3 and 1.
+describe("the centre as a picture of its real neighbours (rwr-discover-focus)", () => {
+  let F: ReturnType<typeof lib.plantFocus>;
+  const nodes = () => all("dv-fnode");
+  const focusTopic = async (re: RegExp) => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    await stepIn(re);
+    fireEvent.click(screen.getByTestId("dv-hood-focus"));
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+  };
+  const focusSource = async () => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    await stepIn(/Focus mid topic/);
+    fireEvent.click(all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${F.F}`)!);
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-topics-wait")).toBeNull());
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+  };
+  const drawn = (n: number) => `${Math.min(n, 12)} drawn`;
+
+  for (const [name, re, count] of [["one", /Focus one topic/, 1], ["three", /Focus three topic/, 3], ["mid", /Focus mid topic/, 7], ["big", /Focus big topic/, 18]] as const) {
+    it(`a topic with ${count} real neighbour${count === 1 ? "" : "s"} draws ${drawn(count)}${count > 12 ? ` and says '+${count - 12} more'` : ""}`, async () => {
+      await focusTopic(re);
+      expect(nodes().length).toBe(Math.min(count, 12));
+      expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe(String(count));
+      expect(all("dv-fedge").length).toBe(nodes().length);
+      if (count > 12) expect(screen.getByTestId("dv-fmore").textContent).toMatch(new RegExp(`^\\+${count - 12} more`));
+      else expect(Q("dv-fmore")).toBeNull();
+      // the angle follows the count: the first spoke is 12 o'clock and each next is 360/n further
+      const step = 360 / nodes().length;
+      nodes().forEach((n, i) => expect(Number(n.getAttribute("data-angle"))).toBeCloseTo(-90 + i * step, 0));
+      expect(F.counts[name]).toBe(count);
+    });
+  }
+  it("n = 3 puts the spokes at -90, 30 and 150 degrees on screen", async () => {
+    await focusTopic(/Focus three topic/);
+    expect(nodes().map((n) => Number(n.getAttribute("data-angle")))).toEqual([-90, 30, 150]);
+  });
+  it("two different centres give different pictures (different counts, different angles, different keys)", async () => {
+    await focusTopic(/Focus one topic/);
+    const one = nodes().map((n) => [n.getAttribute("data-key"), n.getAttribute("data-angle")].join("@"));
+    await focusTopic(/Focus mid topic/);
+    const mid = nodes().map((n) => [n.getAttribute("data-key"), n.getAttribute("data-angle")].join("@"));
+    expect(one.length).toBe(1); expect(mid.length).toBe(7);
+    expect(one).not.toEqual(mid.slice(0, 1));
+  });
+  it("a topic's lines are grey links (a page link has no type) and the screen says so; its sources are 'in this topic', its topics 'related topic'", async () => {
+    await focusTopic(/Focus big topic/);
+    expect(nodes().every((n) => n.getAttribute("data-edge") === "link")).toBe(true);
+    expect(all("dv-fedge").every((e) => e.getAttribute("data-edge") === "link")).toBe(true);
+    expect(screen.getByTestId("dv-fnote").textContent).toMatch(/not typed connections/);
+    expect([...new Set(nodes().map((n) => n.getAttribute("data-rel")))].sort()).toEqual(["in this topic"]); // the first 12 are all members; the related topics are the +N
+    expect(screen.getByTestId("dv-centre-title").textContent).toBe("Focus big topic");
+  });
+  it("a source's picture: each claim line is styled by its contract edge_type, other sources are 'same claim', topics are grey links", async () => {
+    await focusSource();
+    expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe(String(F.counts.F));
+    expect(nodes().length).toBe(12);
+    expect(screen.getByTestId("dv-fmore").textContent).toMatch(/^\+2 more/);
+    const want: Record<string, string> = { states: "supports", corroborates: "supports", contradicts: "contradicts", inferred_from: "link" };
+    F.claims.forEach((id, i) => {
+      const n = nodes().find((x) => x.getAttribute("data-key") === `claim:${id}`)!;
+      expect(n.getAttribute("data-kind")).toBe("claim");
+      expect(n.getAttribute("data-edge")).toBe(want[F.kinds[i]]);
+      const line = all("dv-fedge").find((e) => e.getAttribute("data-key") === `claim:${id}`)!;
+      expect(line.getAttribute("data-edge")).toBe(want[F.kinds[i]]);
+      expect(line.classList.contains(`dv-fe-${want[F.kinds[i]]}`)).toBe(true);
+    });
+    const others = nodes().filter((n) => n.getAttribute("data-kind") === "source");
+    expect(others.length).toBe(3);
+    expect(others.every((n) => n.getAttribute("data-edge") === "same" && /^same claim/.test(n.getAttribute("data-rel")!))).toBe(true);
+    expect(nodes().filter((n) => n.getAttribute("data-kind") === "topic").every((n) => n.getAttribute("data-edge") === "link" && n.getAttribute("data-rel") === "topic")).toBe(true);
+    // the legend names every kind of line
+    expect(screen.getByTestId("dv-legend").textContent).toMatch(/supports.*contradicts.*same claim.*gap.*links/);
+  });
+  it("a hidden source on a claim is drawn by its state, never its title, and keeps its place in the picture", async () => {
+    await focusSource();
+    const hidden = nodes().find((n) => n.getAttribute("data-state") === "suppressed")!;
+    expect(hidden).toBeTruthy();
+    expect(hidden.textContent).toMatch(/Hidden source/);
+    expect(document.body.textContent).not.toMatch(/SRC-SHARED Hidden/);
+  });
+  it("clicking a neighbour makes it the centre, the previous centre gets the ring, and the breadcrumbs go back", async () => {
+    await focusSource();
+    const crumbsBefore = crumbs();
+    const claimNode = nodes().find((n) => n.getAttribute("data-key") === `claim:${F.claims[0]}`)!;
+    fireEvent.click(claimNode);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("claim"));
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+    expect(screen.getByTestId("dv-claim-text").textContent).toBe("FOCUS-CLAIM 1");
+    const ringed = nodes().filter((n) => n.getAttribute("data-from") === "true");
+    expect(ringed.length).toBe(1);
+    expect(ringed[0].getAttribute("data-key")).toBe(`source:${F.F}`);
+    expect(all("dv-fring").length).toBe(1);
+    expect(ringed[0].getAttribute("data-rel")).toBeTruthy();
+    expect(crumbs().length).toBe(crumbsBefore.length + 1);
+    // a claim's picture: its sources, typed (F states it and the others corroborate it)
+    expect(nodes().length).toBe(2);
+    expect(new Set(nodes().map((n) => n.getAttribute("data-edge")))).toEqual(new Set(["supports"]));
+    // step back lands on the source's picture again
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("source"));
+    await waitFor(() => expect(nodes().length).toBe(12));
+  });
+  it("from a topic, clicking a source makes it the centre and the topic you came from is the ringed neighbour", async () => {
+    await focusTopic(/Focus mid topic/);
+    const src = nodes().find((n) => n.getAttribute("data-key") === `source:${F.F}`)!;
+    fireEvent.click(src);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("source"));
+    await waitFor(() => expect(Q("dv-topics-wait")).toBeNull());
+    await waitFor(() => expect(all("dv-fring").length).toBe(1));
+    expect(nodes().find((n) => n.getAttribute("data-from") === "true")!.getAttribute("data-key")).toBe(`topic:${F.topics.mid}`);
+  });
+  it("a neighbour is a button for the keyboard: Enter makes it the centre", async () => {
+    await focusSource();
+    fireEvent.keyDown(nodes().find((n) => n.getAttribute("data-key") === `claim:${F.claims[1]}`)!, { key: "Enter" });
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("claim"));
+  });
+  it("the lists below still hold every neighbour, including the ones cut from the picture", async () => {
+    await focusSource();
+    expect(all("dv-conn").length).toBe(8); // all 8 claims
+    expect(all("dv-topic").length).toBe(3); // all 3 topics, though only 1 of them is in the first 12
+  });
+});
+
+// ── rwr-discover-focus round 2: what the tester found (the artboard's circles, claim text, plum, range dimming, Highlight chips, one crumb, the aside,
+//    the accessible name, a source reached only through an untyped claim) ──
+describe("the centre picture, round 2 (artboard fidelity, accessibility, the neighbour rule)", () => {
+  let F: ReturnType<typeof lib.plantFocus>;
+  const nodes = () => all("dv-fnode");
+  const settle = async () => {
+    await waitFor(() => expect(Q("dv-centre")).toBeTruthy());
+    await waitFor(() => expect(Q("dv-centre-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-topics-wait")).toBeNull());
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+  };
+  const toSource = async (plant?: () => void, range?: { from: number; to: number }) => {
+    if (range) {
+      cleanup(); clearRequestLog(); resetState(); titles.clear(); lib.reset(); docs.reset(); saved.reset(); who = "alice"; seen = []; failTopicsRead = false;
+      F = lib.plantFocus(); plant?.(); wire();
+      render(<Discover subject="alice-sub" whoAnswered range={range} />);
+      await waitFor(() => expect(screen.getByTestId("dv-map")).toBeTruthy());
+    } else await boot("/library", () => { F = lib.plantFocus(); plant?.(); });
+    await stepIn(/Focus mid topic/);
+    const mem = () => all("dv-member").find((m) => m.getAttribute("data-id") === `content/source/${F.F}`)!;
+    await waitFor(() => expect(mem()).toBeTruthy()); // under a range a source is drawn only once its join date has been read
+    fireEvent.click(mem());
+    await settle();
+  };
+  const toTopic = async (re: RegExp) => {
+    await boot("/library", () => { F = lib.plantFocus(); });
+    await stepIn(re);
+    fireEvent.click(screen.getByTestId("dv-hood-focus"));
+    await settle();
+  };
+
+  it("a topic is a circle (30 px on the canvas, r 15 here), a source a smaller circle, a claim a diamond; the topic centre is a circle too", async () => {
+    await toSource();
+    const topic = nodes().find((n) => n.getAttribute("data-kind") === "topic")!;
+    expect(topic.querySelector(".dv-fshape")!.tagName.toLowerCase()).toBe("circle");
+    expect(Number(topic.querySelector(".dv-fshape")!.getAttribute("r"))).toBe(15);
+    const src = nodes().find((n) => n.getAttribute("data-kind") === "source")!;
+    expect(src.querySelector(".dv-fshape")!.tagName.toLowerCase()).toBe("circle");
+    expect(Number(src.querySelector(".dv-fshape")!.getAttribute("r"))).toBe(8);
+    const clm = nodes().find((n) => n.getAttribute("data-kind") === "claim")!;
+    expect(clm.querySelector(".dv-fshape")!.getAttribute("transform")).toMatch(/^rotate\(45/);
+    await toTopic(/Focus mid topic/);
+    expect(screen.getByTestId("dv-fcentre").querySelector(".dv-fshape")!.tagName.toLowerCase()).toBe("circle");
+    expect(Number(screen.getByTestId("dv-fcentre").querySelector(".dv-fshape")!.getAttribute("r"))).toBe(15);
+  });
+  it("a claim at the centre is labelled with the claim's own text, not 'Claim'", async () => {
+    await toSource();
+    fireEvent.click(nodes().find((n) => n.getAttribute("data-key") === `claim:${F.claims[0]}`)!);
+    await waitFor(() => expect(screen.getByTestId("dv-centre").getAttribute("data-kind")).toBe("claim"));
+    await waitFor(() => expect(Q("dv-focus")).toBeTruthy());
+    const c = screen.getByTestId("dv-fcentre");
+    expect(c.textContent).toMatch(/^FOCUS-CLAIM 1in the centre$/);
+    expect(c.getAttribute("aria-label")).toBe("FOCUS-CLAIM 1, in the centre");
+  });
+  it("the claim and 'same claim' colour is the plum token, never indigo", () => {
+    const css = readFileSync("src/screens/discover/discover.css", "utf8");
+    expect(css).toMatch(/\.dv-fk-claim \{ fill: var\(--plum\)/);
+    expect(css).toMatch(/\.dv-fe-same \{ stroke: var\(--plum\)/);
+    expect(css).toMatch(/\.dv-lg-same \{ border-top: 2px dotted var\(--plum\)/);
+    expect(css).not.toMatch(/swatch-indigo/);
+    expect(readFileSync("src/theme/tokens.css", "utf8")).toMatch(/--plum: #7d3a72;/);
+  });
+  it("every neighbour's accessible name is its own visible text (WCAG 2.5.3): no aria-label that could differ from what is drawn", async () => {
+    await toSource();
+    for (const n of nodes()) {
+      expect(n.getAttribute("aria-label")).toBeNull();
+      expect(n.getAttribute("role")).toBe("button");
+      expect(n.textContent!.length).toBeGreaterThan(3);
+      for (const t of n.querySelectorAll("text")) expect(t.getAttribute("aria-hidden")).toBeNull();
+    }
+    const first = nodes()[0];
+    expect(first.textContent).toContain("FOCUS-CLAIM 1");
+    expect(first.textContent).toContain("states");
+  });
+  it("a source on a claim where this source's edge has no type is not drawn and not counted: 14 stays 14", async () => {
+    await toSource(() => {
+      lib.plantClaim("c6000000-0000-4000-8000-0000000000e1", "FOCUS-UNTYPED claim");
+      lib.plantEdge("c6000000-0000-4000-8000-0000000000e1", F.F, "");
+      lib.plantEdge("c6000000-0000-4000-8000-0000000000e1", SRC(9), "corroborates");
+    });
+    expect(screen.getByTestId("dv-focus").getAttribute("data-total")).toBe("14");
+    expect(screen.getByTestId("dv-fmore").textContent).toMatch(/^\+2 more/);
+    expect(nodes().some((n) => n.getAttribute("data-key") === `source:${SRC(9)}`)).toBe(false);
+    expect(Q("dv-untyped")!.textContent).toMatch(/1 connection/);
+  });
+  it("the Highlight chips (Sources, Claims, Gaps, Topics, Reports) dim a kind in the picture and bring it back", async () => {
+    await toSource();
+    const chips = all("dv-kchip");
+    expect(chips.map((c) => c.textContent)).toEqual(["Sources", "Claims", "Gaps", "Topics", "Reports"]);
+    expect(screen.getByTestId("dv-kinds").textContent).toMatch(/^Highlight:/);
+    expect(nodes().every((n) => n.getAttribute("data-dim") === "")).toBe(true);
+    fireEvent.click(chips.find((c) => c.getAttribute("data-kind") === "claim")!);
+    expect(nodes().filter((n) => n.getAttribute("data-kind") === "claim").every((n) => n.getAttribute("data-dim") === "kind" && n.getAttribute("opacity") === "0.15")).toBe(true);
+    expect(nodes().filter((n) => n.getAttribute("data-kind") !== "claim").every((n) => n.getAttribute("data-dim") === "")).toBe(true);
+    expect(all("dv-kchip").find((c) => c.getAttribute("data-kind") === "claim")!.getAttribute("aria-pressed")).toBe("false");
+    expect(nodes().length).toBe(12); // dimming changes no count and no place
+    fireEvent.click(all("dv-kchip").find((c) => c.getAttribute("data-kind") === "claim")!);
+    expect(nodes().every((n) => n.getAttribute("data-dim") === "")).toBe(true);
+  });
+  it("neighbours that joined outside the time range are dimmed (and said so); with no range nothing is dimmed", async () => {
+    const today = todayNum();
+    const dayIso = (d: number) => new Date(d * 86400e3 + 9 * 3600e3).toISOString();
+    await toSource(() => {
+      for (const id of F.claims) lib.setJoined(id, dayIso(today));
+      lib.setJoined(F.claims[0], dayIso(today - 20)); // out of range
+      lib.setJoined(F.claims[3], dayIso(today - 20)); // out of range
+      lib.setJoined(SRC(2), dayIso(today - 20));      // an active other source, out of range
+      lib.setJoined(SRC(3), dayIso(today));
+      lib.setJoined(F.F, dayIso(today));
+    }, { from: today - 2, to: today });
+    await waitFor(() => expect(nodes().some((n) => n.getAttribute("data-dim") === "range")).toBe(true));
+    const dimmed = nodes().filter((n) => n.getAttribute("data-dim") === "range").map((n) => n.getAttribute("data-key")).sort();
+    expect(dimmed).toEqual([`claim:${F.claims[0]}`, `claim:${F.claims[3]}`, `source:${SRC(2)}`].sort());
+    expect(nodes().length).toBe(12); // dimmed, not removed: the count and the places do not change
+    expect(all("dv-fedge").filter((e) => e.getAttribute("data-dim") === "range").every((e) => e.getAttribute("opacity") === "0.15")).toBe(true);
+    expect(screen.getByTestId("dv-frange").textContent).toMatch(/^3 of the 12 drawn joined outside the time range/);
+    await toSource(() => { lib.setJoined(F.claims[0], dayIso(today - 20)); });
+    expect(nodes().every((n) => n.getAttribute("data-dim") === "")).toBe(true);
+  });
+  it("'Focus on this topic' leaves ONE crumb for the topic, and Step back goes to the map", async () => {
+    await toTopic(/Focus mid topic/);
+    expect(crumbs()).toEqual(["Library map"]);
+    expect(screen.getByTestId("dv-here").textContent).toBe("Focus mid topic");
+    fireEvent.click(screen.getByTestId("dv-back"));
+    await waitFor(() => expect(Q("dv-centre")).toBeNull());
+    expect(bubbles().length).toBeGreaterThan(0);
+  });
+  it("the picture comes first (chips, picture, legend), then the centre's own card and the connected list below it: R1, the growing list last", async () => {
+    await toSource();
+    const pane = Q("dv-focus")!.closest(".dv-fpane")!, side = Q("dv-centre-title")!.closest(".dv-fside")!;
+    expect(pane && side && pane !== side).toBeTruthy();
+    expect(pane.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side.contains(all("dv-conn")[0])).toBe(true);
+    expect(side.contains(Q("dv-act-open"))).toBe(true);
+    expect(pane.contains(Q("dv-legend"))).toBe(true);
+    expect(pane.contains(Q("dv-kinds"))).toBe(true);
+    const css = readFileSync("src/screens/discover/discover.css", "utf8");
+    expect(css).toMatch(/\.dv-centre-grid \{ display: flex; flex-direction: column;/); // one column: the picture is never squeezed beside the aside
+    expect(css).not.toMatch(/grid-template-columns: minmax\(0, 1fr\) 340px/);
+    expect(css).toMatch(/\.dv-focus \{[^}]*max-height: none/);
+  });
+  it("at phone width the picture uses the narrow board with larger type; wide it is the canvas's 820 x 660", async () => {
+    await toSource();
+    expect(screen.getByTestId("dv-focus").getAttribute("data-board")).toBe("wide");
+    expect([screen.getByTestId("dv-focus").getAttribute("data-w"), screen.getByTestId("dv-focus").getAttribute("data-h")]).toEqual(["820", "660"]);
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: /max-width: 700px/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+    try {
+      await toSource();
+      expect(screen.getByTestId("dv-focus").getAttribute("data-board")).toBe("narrow");
+      expect(Number(screen.getAllByTestId("dv-fnode")[0].querySelector("text")!.style.fontSize.replace("px", ""))).toBeGreaterThanOrEqual(18);
+      expect(nodes().length).toBe(12);
+    } finally { window.matchMedia = real; }
+  });
+  for (const [re, count] of [[/Focus one topic/, 1], [/Focus three topic/, 3], [/Focus mid topic/, 7], [/Focus big topic/, 18]] as const) {
+    it(`for a topic of ${count} neighbours: circles, chips, aside, accessible names all hold`, async () => {
+      await toTopic(re);
+      expect(nodes().length).toBe(Math.min(count, 12));
+      expect(nodes().every((n) => n.getAttribute("aria-label") === null && n.querySelector(".dv-fshape")!.tagName.toLowerCase() === "circle")).toBe(true);
+      expect(all("dv-kchip").length).toBe(5);
+      expect(Q("dv-focus")!.closest(".dv-fpane")).toBeTruthy();
+      expect(crumbs()).toEqual(["Library map"]);
+    });
+  }
 });

@@ -49,6 +49,7 @@ export function createLibraryFake(opts: { docs: ReturnType<typeof createFake>; n
   setStepSeed(seed: string | number): void;
   setJoined(id: string, at: string): void;
   plantEdge(claim: string, source: string, edge: string): void;
+  plantFocus(): { F: string; claims: string[]; kinds: string[]; topics: { big: string; mid: string; three: string; one: string }; counts: { F: number; big: number; mid: number; three: number; one: number } };
   plantClaim(id: string, text: string): void;
   account(person: string): Record<string, { value: unknown; version: number }>;
   plantAccount(person: string, key: string, value: unknown): void;
