@@ -61,7 +61,7 @@ const CPU = "documents/k-a/Hardware/cpu.md";
 
 // time one interaction: run `act` in the page, then wait two frames (style, layout and paint have happened), in ms
 const timed = (act) => ev(`(async()=>{const t=performance.now();${act};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return performance.now()-t})()`);
-const BUDGET = { pan: 100, zoom: 150, click: 400, step: 600, settle: 4000 }; // ms per interaction at 800 nodes (stated in the findings)
+const BUDGET = { pan: 100, zoom: 150, click: 400, step: Number(process.env.E2E_BUDGET_STEP ?? 600), settle: 4000 }; // ms per interaction at 800 nodes (stated in the findings)
 
 // 30 pointer moves over the map, each timed to its second frame; run on a small library too, so a hiccup of the lab itself can be told from the app's
 async function panRun(label) {
@@ -239,7 +239,10 @@ const liveStep = await timed(`document.querySelector('[data-testid=dv-bubble]').
 await waitFor(`!!${T("dv-focus")} && !${T("dv-centre-wait")}`);
 console.log(`TIME click the 500-source topic's bubble, picture shown, at the live shape: ${liveStep.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
 ok(liveStep <= BUDGET.step, "opening the biggest topic's picture is within budget");
-await click(T("dv-hood-all")); await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
+const liveAll = await timed(`document.querySelector('[data-testid=dv-hood-all]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+await waitFor(`!!${T("dv-hood")} && !${T("dv-hood-wait")}`);
+console.log(`TIME Show all pages on the 500-source topic (the overview, to first paint) at the live shape: ${liveAll.toFixed(1)} ms (budget ${BUDGET.step} ms)`);
+ok(liveAll <= BUDGET.step, "'Show all pages' on the biggest topic reaches its overview within budget");
 ok(/^Showing (199|200) of 500 sources/.test(await ev(`${T("dv-hood-cap")}?.textContent||''`)), "it says 'Showing 200 of 500 sources', not that it holds them all");
 await axe("the 500-source topic");
 await view(400); await inner("the 500-source topic"); await view(1440);

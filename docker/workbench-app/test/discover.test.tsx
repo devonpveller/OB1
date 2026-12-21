@@ -974,7 +974,7 @@ describe("a topic bubble opens the focus picture (rwr-discover-bubble)", () => {
     fireEvent.click(bubbleWith(/Focus mid topic/));
     await showAllPages();
     expect(vp()).not.toBe(mapVp);
-    expect(vp()).toBe("5.930|505.6|318.4"); // fit() of the 7 pages of "Focus mid topic" (deterministic for this fixture)
+    expect(vp()).toBe("5.930|505.6|318.4"); // fit() of the 8 nodes of "Focus mid topic" (the topic page and its 7 neighbours) (deterministic for this fixture)
   });
   it("a topic reached by clicking a neighbour is drawn as before, and 'Show all pages' is offered only for a topic the map holds", async () => {
     await open(/Focus big topic/);
