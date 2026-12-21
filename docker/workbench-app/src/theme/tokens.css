@@ -21,6 +21,9 @@
   --amber-text: #6e4100;
   --amber-soft: #fbf1df;
   --amber-line: #e6c992;
+  --tool-list: #fffaf0; /* the document tool list column (canvas v116 Document.dc.html) */
+  --tool-head: #fffcf6; /* the tool panel header */
+  --tool-hair: #f0e2c4; /* the hairlines between them */
   --danger: #9b2c1f;
   --danger-soft: #fbe9e7;
   --focus: #0f6e6e;
@@ -52,6 +55,9 @@
     --amber-text: #f0c984;
     --amber-soft: #33270f;
     --amber-line: #6b4d17;
+    --tool-list: #2a2010;
+    --tool-head: #221d12;
+    --tool-hair: #4a3612;
     --danger: #ee8a7c;
     --danger-soft: #3a1c17;
     --focus: #7fd0cd;
@@ -81,6 +87,9 @@
   --amber-text: #f0c984;
   --amber-soft: #33270f;
   --amber-line: #6b4d17;
+  --tool-list: #2a2010;
+  --tool-head: #221d12;
+  --tool-hair: #4a3612;
   --danger: #ee8a7c;
   --danger-soft: #3a1c17;
   --focus: #7fd0cd;

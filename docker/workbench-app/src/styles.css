@@ -333,17 +333,17 @@ a.row:hover { background: var(--bg); }
 .ws-tb button { border: none; padding: 1px 6px; min-width: 28px; min-height: 28px; }
 .ws-tb-break { color: var(--accent-strong); }
 /* the tool area (rwr-doc-tools-panel, canvas v95 Document.dc.html): a 440 px aside, a vertical "In this doc" list beside the panel */
-.doc-side { display: flex; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.doc-tools-list-wrap { width: 76px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; background: var(--amber-soft); border-right: 1px solid var(--amber-line); }
+.doc-side { display: flex; min-width: 0; background: var(--panel); border: 0; border-left: 1px solid var(--line); border-radius: 0; overflow: hidden; }
+.doc-tools-list-wrap { width: 76px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; background: var(--tool-list); border-right: 1px solid var(--tool-hair); }
 .doc-tools-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber-text); text-align: center; }
-.doc-tools-list-wrap > .doc-tools-lab { font-size: 9px; padding: 0 4px 6px; }
+.doc-tools-list-wrap > .doc-tools-lab { font-size: 9px; padding: 0 2px 6px; white-space: nowrap; }
 .doc-tools-list { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
-.doc-tools-list .tool { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; min-height: 36px; padding: 8px 0; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 11px; color: var(--amber-text); text-align: center; cursor: pointer; overflow-wrap: anywhere; }
+.doc-tools-list .tool { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; min-width: min-content; padding: 8px 0; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 11px; color: var(--amber-text); text-align: center; cursor: pointer; }
 .doc-tools-list .tool:hover { background: var(--amber-line); }
-.doc-tools-list .tool.toolon { background: var(--panel); font-weight: 600; }
+.doc-tools-list .tool.toolon { background: var(--amber-soft); font-weight: 600; }
 .doc-tools-list .tool .count { margin: 0; flex: none; white-space: normal; font-size: 12px; color: var(--muted); text-align: center; }
 .doc-tools-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.doc-tool-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--amber-line); background: var(--amber-soft); }
+.doc-tool-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--tool-hair); background: var(--tool-head); }
 .doc-tool-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .doc-tool-title h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .doc-tool-tag { margin-left: auto; flex: none; font-size: 11px; }
@@ -378,8 +378,8 @@ a.row:hover { background: var(--bg); }
 @media (max-width: 1000px) {
   .doc-cols { grid-template-columns: minmax(0, 1fr); }
   /* narrow: the list sits ABOVE the panel, as a row of tools that wraps */
-  .doc-side { flex-direction: column; }
-  .doc-tools-list-wrap { width: auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 8px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--amber-line); }
+  .doc-side { flex-direction: column; border-left: 0; border-top: 1px solid var(--line); }
+  .doc-tools-list-wrap { width: auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 8px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--tool-hair); }
   .doc-tools-list-wrap > .doc-tools-lab { padding: 0 4px; }
   .doc-tools-list { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }
 }

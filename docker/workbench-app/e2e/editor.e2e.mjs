@@ -164,10 +164,10 @@ for (const t of names) {
   await click(`[data-testid=dtab-${ID[t]}]`);
   tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\\./.test(document.querySelector('[role=tabpanel]').textContent),real:!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t]}]'),a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length,title:document.querySelector('[data-testid=dhead] h2').textContent,tag:document.querySelector('[data-testid=dhead] .doc-tool-tag').textContent,blurb:document.querySelector('[data-testid=dhead-blurb]').textContent.length})`));
 }
-ok(names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && tabSeen[t].real === true && !tabSeen[t].soon && tabSeen[t].title === t && tabSeen[t].tag === "this document" && tabSeen[t].blurb > 40), `each tool shows its title, the 'this document' tag, a blurb and its own panel: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, tabSeen[t].real])))}`);
+ok(names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && tabSeen[t].real === true && !tabSeen[t].soon && tabSeen[t].title === t && tabSeen[t].tag === "this document" && tabSeen[t].blurb > 40), `each tool shows its title, the 'this document' tag, a blurb and its own panel: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, { real: tabSeen[t].real, alerts: tabSeen[t].a, soon: tabSeen[t].soon, title: tabSeen[t].title, tag: tabSeen[t].tag, blurb: tabSeen[t].blurb, p: tabSeen[t].p.length }])))}`);
 await ev(`document.querySelector('[data-testid=dtab-references]').click(); document.querySelector('[data-testid=dtab-references]').focus()`);
 await key("ArrowDown"); await key("ArrowDown");
-ok(await ev(`document.activeElement.textContent`) .startsWith("Coverage") && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowDown moves down the vertical list");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Coverage") && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowDown moves down the vertical list");
 await key("End");
 ok((await ev(`document.activeElement.textContent`)).startsWith("Export"), "End moves to the last tool");
 await key("ArrowUp");
@@ -327,7 +327,8 @@ await openDoc();
 await click("[data-testid=dtab-history]");
 ok((await ev("location.search")) === "?tool=history", `the choice is in the address: ${await ev("location.search")}`);
 await reload();
-ok(await openDoc() || true, "reopened");
+// the reload keeps the address (?tool=history): wait for the editor where the page already is, never navigate to the plain document address
+ok(await until(`!!document.querySelector('[data-testid=doc-editor] .cm-content') && /^v\\d/.test(document.querySelector('[data-testid=doc-version]')?.textContent||'')`), "reopened");
 ok(await until(`document.querySelector('[data-testid=dtab-history]')?.getAttribute('aria-selected')==='true'`), "History is still the tool after a reload");
 // a planted private title never reaches the page title or the address
 ok(!/ALPHA/.test(await ev("document.title + location.href")), "no private title in the page title or the address");
@@ -351,6 +352,15 @@ for (const w of [1440, 400]) {
   const lay = JSON.parse(await ev(`(()=>{const a=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(), l=document.querySelector('.doc-tools-list').getBoundingClientRect(), m=document.querySelector('.doc-tools-main').getBoundingClientRect(); return JSON.stringify({aw:Math.round(a.width), listLeftOfPanel:l.right<=m.left+1, listAbovePanel:l.bottom<=m.top+1})})()`));
   if (w === 1440) ok(lay.aw === 440 && lay.listLeftOfPanel, `1440 px: the aside is 440 px wide with the list beside the panel: ${JSON.stringify(lay)}`);
   else ok(lay.listAbovePanel, `400 px: the list sits above the panel: ${JSON.stringify(lay)}`);
+  if (w === 1440) {
+    // fidelity to canvas v116 (project/Document.dc.html): the computed colours, the flat frame, the one-line label, whole words, rows about 32 px
+    await click("[data-testid=dtab-references]");
+    const st = JSON.parse(await ev(`(()=>{const q=(s)=>document.querySelector(s),c=(e,p)=>getComputedStyle(e)[p],a=q('[data-testid=in-this-doc]'),w=q('.doc-tools-list-wrap'),on=q('.doc-tools-list .toolon'),h=q('[data-testid=dhead]'),lab=q('.doc-tools-list-wrap > .doc-tools-lab'),topics=q('[data-testid=dtab-topics]');return JSON.stringify({list:c(w,'backgroundColor'),listEdge:c(w,'borderRightColor'),on:c(on,'backgroundColor'),head:c(h,'backgroundColor'),headEdge:c(h,'borderBottomColor'),radius:c(a,'borderTopLeftRadius'),bl:c(a,'borderLeftWidth'),bt:c(a,'borderTopWidth'),br:c(a,'borderRightWidth'),bb:c(a,'borderBottomWidth'),labH:Math.round(lab.getBoundingClientRect().height),wrap:c(on,'overflowWrap'),tH:Math.round(topics.getBoundingClientRect().height)})})()`));
+    ok(st.list === "rgb(255, 250, 240)" && st.on === "rgb(251, 241, 223)", `the list column is #fffaf0 and the selected tool #fbf1df: ${st.list} / ${st.on}`);
+    ok(st.head === "rgb(255, 252, 246)" && st.headEdge === "rgb(240, 226, 196)" && st.listEdge === "rgb(240, 226, 196)", `the panel header is #fffcf6 and the hairlines #f0e2c4: ${st.head} ${st.headEdge} ${st.listEdge}`);
+    ok(st.radius === "0px" && st.bl === "1px" && st.bt === "0px" && st.br === "0px" && st.bb === "0px", `the aside is a flat pane with a left border only: ${JSON.stringify([st.radius, st.bl, st.bt, st.br, st.bb])}`);
+    ok(st.labH < 24 && st.wrap === "normal" && st.tH >= 24 && st.tH <= 34, `the IN THIS DOC label keeps one line (${st.labH}px), words do not break mid-word (${st.wrap}), a row is about 32 px (${st.tH}px, at least 24 for the touch target)`);
+  }
 }
 await viewport(1440, 900);
 for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} tool list (References)`); }

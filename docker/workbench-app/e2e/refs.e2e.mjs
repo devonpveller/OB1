@@ -160,6 +160,8 @@ const cites = (await db()).records.map((r) => r.source_id);
 ok(ids.length > 0 && !ids.some((i) => cites.includes(i)), `no listed source is one the document already cites (${ids.length} listed)`);
 ok(ids.includes(S_BARE), "an uncited source is offered");
 await mouse(T(`find-add-${S_BARE}`));
+// To place lives in References now (rwr-doc-tools-panel): the added source is read there
+await mouse(T("dtab-references")); await sleep(150);
 ok(await until(`document.querySelectorAll('[data-testid=toplace-row]').length===2`), "Add to references put the source in To place");
 ok((await db()).pending.some((r) => r.source_id === S_BARE && r.added_from === "find"), "the queue row is the caller's, labelled find");
 const q0 = await queued();

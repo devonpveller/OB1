@@ -19,7 +19,8 @@ const MARK = "PRIVATE-TOOLS-TITLE-5521";
 const href = (p: string) => "/documents/d/" + uid(p);
 const ORDER = ["References", "Find sources", "Coverage", "Topics", "History", "Details", "Export"];
 
-function stub() {
+// hold: the first read of the To place queue is answered with what the queue held THEN, but only after `hold.release()` (a slow first read)
+function stub(hold?: { used: boolean; p: Promise<void> }) {
   setFetcher(async (u, init) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -30,6 +31,12 @@ function stub() {
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user", subject_sub: me.sub });
     if (path === "/workbench/settings") return j({ settings: [] });
     if (path === "/workbench/documents/changes") { const c = chg.handle("alice", method, u); return j(c!.body, c!.status); }
+    if (hold && !hold.used && method === "GET" && path === "/workbench/contract/documents/pending-refs") {
+      hold.used = true;
+      const late = fake.handle("alice", method, u, body ?? {});
+      await hold.p;
+      return j(late!.body, late!.status);
+    }
     const r = fake.handle("alice", method, u, body ?? {});
     if (r) return j(r.body, r.status);
     if (path === "/workbench/contract/sessions") return j({ sessions: [] });
@@ -252,5 +259,83 @@ describe("house rules", () => {
     expect(document.activeElement).toBe(tabs[0]);
     fireEvent.keyDown(tabs[0], { key: "ArrowUp" });
     expect(document.activeElement).toBe(tabs[6]);
+  });
+});
+
+describe("the tabs are linked to their panel (aria-controls)", () => {
+  it("every tab names the panel it controls; the open tab's panel is that element, and is labelled by the tab", async () => {
+    await openDoc();
+    const aside = screen.getByLabelText("Document tools");
+    for (const t of within(aside).getAllByRole("tab")) {
+      fireEvent.click(t);
+      const id = t.getAttribute("aria-controls");
+      expect(id, `${t.textContent} names its panel`).toBeTruthy();
+      const panel = within(aside).getByRole("tabpanel");
+      expect(panel.id).toBe(id);
+      expect(panel.getAttribute("aria-labelledby")).toBe(t.id);
+    }
+  });
+});
+
+describe("a late first read of the queue never overwrites a newer count", () => {
+  it("References 3 queued, one removed (2), then the slow first read (3) lands: the number stays 2", async () => {
+    plantCounts(3, 0, 0);
+    let release!: () => void;
+    const hold = { used: false, p: new Promise<void>((r) => { release = r; }) };
+    stub(hold);
+    // open on Details so the only read of the queue at open is the editor's own (the first, held one)
+    window.history.pushState({}, "", href(CPU) + `?${TOOL_KEY}=details`);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("doc-editor").querySelector(".cm-content")).toBeTruthy());
+    expect(hold.used).toBe(true);
+    fireEvent.click(screen.getByTestId("dtab-references"));
+    await waitFor(() => expect(badge("references")).toBe("3"));
+    await waitFor(() => expect(screen.getByTestId("toplace-list")).toBeTruthy());
+    fireEvent.click(screen.getAllByText("Remove")[0]);
+    fireEvent.click(await screen.findByTestId("confirm-yes"));
+    await waitFor(() => expect(badge("references")).toBe("2"));
+    release();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(badge("references")).toBe("2");
+  });
+});
+
+// the colours and the frame of canvas v116 (project/Document.dc.html), read from the style sheets with var() resolved through the light tokens
+describe("the tool area matches the canvas: colours, frame, label, rows", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  const tokens = readFileSync("src/theme/tokens.css", "utf8");
+  const light = Object.fromEntries([...tokens.split("@media")[0].matchAll(/--([\w-]+):\s*(#[0-9a-f]{3,8})\s*;/gi)].map((m) => [m[1], m[2].toLowerCase()]));
+  const rule = (sel: string) => {
+    const i = css.indexOf("\n" + sel + " {");
+    const m = i < 0 ? null : css.slice(i).match(/\{([^}]*)\}/);
+    expect(m, `a rule for ${sel}`).toBeTruthy();
+    return Object.fromEntries(m![1].split(";").map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]));
+  };
+  const colour = (v: string) => (v ?? "").replace(/var\(--([\w-]+)\)/g, (_, n) => light[n] ?? `?${n}`).match(/#[0-9a-f]{6}/i)?.[0].toLowerCase();
+  it("list column #fffaf0, selected tool #fbf1df, panel header #fffcf6, hairlines #f0e2c4", () => {
+    const wrap = rule(".doc-tools-list-wrap");
+    expect(colour(wrap.background)).toBe("#fffaf0");
+    expect(colour(wrap["border-right"])).toBe("#f0e2c4");
+    expect(colour(rule(".doc-tools-list .tool.toolon").background)).toBe("#fbf1df");
+    const head = rule(".doc-tool-head");
+    expect(colour(head.background)).toBe("#fffcf6");
+    expect(colour(head["border-bottom"])).toBe("#f0e2c4");
+  });
+  it("the three new tokens have a dark twin in both dark blocks", () => {
+    for (const n of ["tool-list", "tool-head", "tool-hair"]) expect((tokens.match(new RegExp("--" + n + ":", "g")) ?? []).length).toBe(3);
+  });
+  it("the aside is a flat pane with a left border only, not a rounded card", () => {
+    const side = rule(".doc-side");
+    expect(side["border-left"]).toMatch(/^1px solid var\(--line\)$/);
+    expect(side.border).toBe("0");
+    expect(side["border-radius"]).toBe("0");
+  });
+  it("the label holds one line, words are not broken mid-word, rows are not forced taller than the canvas's 32 px", () => {
+    expect(rule(".doc-tools-list-wrap > .doc-tools-lab")["white-space"]).toBe("nowrap");
+    const tool = rule(".doc-tools-list .tool");
+    expect(tool["overflow-wrap"]).toBeUndefined();
+    expect(tool["word-break"]).toBeUndefined();
+    expect(tool["min-height"]).toBeUndefined();
+    expect(tool["min-width"]).toBe("min-content"); // a bold word wider than the 64 px stays whole: the pill grows instead of the word breaking
   });
 });
