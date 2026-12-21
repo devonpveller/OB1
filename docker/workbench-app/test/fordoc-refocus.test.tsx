@@ -147,6 +147,21 @@ describe("acceptance 2: a click re-focuses on the node, non-neighbours dim, type
     expect(nodes().filter((n) => n.getAttribute("data-dim") === "true")).toHaveLength(0);
     expect(screen.getByTestId("fd-pick")).toBeTruthy();
   });
+  it("the trail keeps to its one reserved row: only the last two steps are shown (earlier ones fold into an ellipsis) and a shown crumb still steps back", async () => {
+    await boot(shape, 2);
+    await waitFor(() => expect(nodes("near")).toHaveLength(6));
+    fireEvent.click(nodeNamed("Topic 2"));
+    fireEvent.click(within(screen.getByTestId("fd-nbrs")).getAllByTestId("fd-nbr").find((b) => /Near 2\.1/.test(b.textContent!))!);
+    fireEvent.click(within(screen.getByTestId("fd-nbrs")).getAllByTestId("fd-nbr")[0]); // back to its topic: Topic 2 is in the trail already (it steps back)
+    fireEvent.click(nodeNamed("Topic 0"));
+    fireEvent.click(nodeNamed("Source 0.0"));
+    const steps = screen.getAllByTestId("fd-trail-step");
+    expect(steps).toHaveLength(2);
+    expect(steps.map((b) => b.textContent)).toEqual(["Topic: Topic 0", "Cited: Source 0.0"]);
+    expect(screen.getByTestId("fd-trail").textContent).toContain("…");
+    fireEvent.click(steps[0]);
+    expect(screen.getAllByTestId("fd-trail-step").map((b) => b.textContent)).toEqual(["Topic: Topic 2", "Topic: Topic 0"].slice(-2));
+  });
   it("still 1 or 2 steps: at 1 step the focus lists no near pages, and nothing beyond 2 steps is ever read (depth stays 1)", async () => {
     await boot(shape, 1);
     fireEvent.click(nodeNamed("Topic 0"));

@@ -132,19 +132,19 @@ function relax(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: nu
       const a = mv[i];
       for (let j = i + 1; j < mv.length; j++) {
         const b = mv[j];
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01, need = a.r + b.r + gap;
-        if (d < need) { const k = (need - d) / 2 / d; const ux = dx === 0 && dy === 0 ? 1 : dx, uy = dx === 0 && dy === 0 ? 0 : dy; a.x -= ux * k; a.y -= uy * k; b.x += ux * k; b.y += uy * k; moved = true; }
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01, need = a.r + b.r + gap;
+        if (d < need) { const k = (need - d) / 2 / d; const ux = dx === 0 && dy === 0 ? 1 : dx, uy = dx === 0 && dy === 0 ? 0 : dy; a.x -= ux * k; a.y -= uy * k; b.x += ux * k; b.y += uy * k; if (d < need - 0.01) moved = true; }
       }
       for (const t of fixedC) {
-        const dx = a.x - t.x, dy = a.y - t.y, d = Math.hypot(dx, dy) || 0.01, need = a.r + t.r + gap;
-        if (d < need) { const k = (need - d) / d; a.x += (dx || 1) * k; a.y += dy * k; moved = true; }
+        const dx = a.x - t.x, dy = a.y - t.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01, need = a.r + t.r + gap;
+        if (d < need) { const k = (need - d) / d; a.x += (dx || 1) * k; a.y += dy * k; if (d < need - 0.01) moved = true; }
       }
       for (const r of rects) {
         const cx = Math.min(r.x1, Math.max(r.x0, a.x)), cy = Math.min(r.y1, Math.max(r.y0, a.y));
-        const dx = a.x - cx, dy = a.y - cy, d = Math.hypot(dx, dy), need = a.r + gap;
+        const dx = a.x - cx, dy = a.y - cy, d = Math.sqrt(dx * dx + dy * dy), need = a.r + gap;
         if (d < need) {
           if (d === 0) { a.y = r.y1 + need; } else { const k = (need - d) / d; a.x += dx * k; a.y += dy * k; }
-          moved = true;
+          if (d < need - 0.01) moved = true;
         }
       }
       a.x = Math.min(g.w - a.r - 3, Math.max(a.r + 3, a.x)); a.y = Math.min(g.h - a.r - 3, Math.max(a.r + 3, a.y));
@@ -159,8 +159,9 @@ function settle(nodes: Node[], reserved: Rect[], g: Geom, doc: { x: number; y: n
   const rects = [...reserved, { x0: doc.x - 58, y0: doc.y - 12, x1: doc.x + 58, y1: doc.y + 12 }];
   const bad = (a: { x: number; y: number; r: number }, self: Node | null) => {
     if (a.x - a.r < 0 || a.x + a.r > g.w || a.y - a.r < 0 || a.y + a.r > g.h) return true;
-    for (const r of rects) { const cx = Math.min(r.x1, Math.max(r.x0, a.x)), cy = Math.min(r.y1, Math.max(r.y0, a.y)); if (Math.hypot(a.x - cx, a.y - cy) < a.r + 1) return true; }
-    for (const o of nodes) if (o !== self && Math.hypot(a.x - o.x, a.y - o.y) < a.r + o.r + 1) return true;
+    const lim = a.r + 1;
+    for (const r of rects) { const cx = Math.min(r.x1, Math.max(r.x0, a.x)), cy = Math.min(r.y1, Math.max(r.y0, a.y)); if ((a.x - cx) * (a.x - cx) + (a.y - cy) * (a.y - cy) < lim * lim) return true; }
+    for (const o of nodes) { if (o === self) continue; const dx = a.x - o.x; const need = a.r + o.r + 1; if (dx > need || dx < -need) continue; const dy = a.y - o.y; if (dx * dx + dy * dy < need * need) return true; }
     return false;
   };
   for (const n of nodes) {

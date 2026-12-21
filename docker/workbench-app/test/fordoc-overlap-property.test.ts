@@ -62,9 +62,9 @@ function grid(settle: boolean): { maps: number; failures: string[]; pairs: numbe
     const r = rng(seed * 7919);
     const g = BOARDS[seed % 5];
     const small = g === TIGHT || g === CLOSE; // a tight ring holds only a few topics
-    const n = g === CLOSE ? 1 : small ? 2 + Math.floor(r() * 2) : 2 + Math.floor(r() * 11), title = pick(r, TITLES);
+    const n = g === CLOSE ? 1 : g === TIGHT ? 5 : 2 + Math.floor(r() * 11), title = pick(r, TITLES);
     const hubs: Hub[] = Array.from({ length: n }, (_, i) => {
-      const k = g === CLOSE ? 12 : pick(r, small ? [0, 2] : [0, 2, 6, 12]);
+      const k = g === CLOSE ? 12 : pick(r, [0, 2, 6, 12]);
       return { slug: "t/" + i, title: title(i), thin: false, contested: false, sources: k, why: [], links: Array.from({ length: k }, (_, j) => ({ kind: pick(r, ["source", "claim", "report", "page"]), id: `s-${i}-${j}` })), seeds: [] };
     });
     const near: Near[] = hubs.flatMap((h, i) => Array.from({ length: g === CLOSE ? 9 : pick(r, small ? [0, 4] : [0, 4, 9]) }, (_, j) => ({ id: `n-${i}-${j}`, label: `N ${i}.${j}`, topic: h.slug, cls: pick(r, ["source", "entity"]) })));

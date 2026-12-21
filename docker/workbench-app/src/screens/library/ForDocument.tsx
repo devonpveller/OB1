@@ -35,6 +35,8 @@ function Shape({ n }: { n: Node }) {
   return <circle className={cls} cx={x} cy={y} r={r} />;
 }
 
+// the trail shows the last few nodes (the earlier ones fold into an ellipsis; a crumb still steps back to any shown one): it stays on its one reserved row
+const TRAIL_SHOWN = 2;
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this tab. Nothing was sent.";
 
 export function ForDocument({ subject, whoAnswered }: { subject: string | null; whoAnswered: boolean }) {
@@ -276,10 +278,11 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
             {trailNodes.length > 0 && (
               <div className="fd-trail" role="group" aria-label="Where you are" data-testid="fd-trail">
                 <button type="button" data-testid="fd-trail-home" onClick={() => { setSel(null); setTrail([]); }}>Your document</button>
-                {trailNodes.map((n, i) => (
+                {trailNodes.length > TRAIL_SHOWN && <span aria-hidden="true"> › … </span>}
+                {trailNodes.slice(-TRAIL_SHOWN).map((n, i0) => { const i = i0 + Math.max(0, trailNodes.length - TRAIL_SHOWN); return (
                   <span key={n.key}><span aria-hidden="true"> › </span><button type="button" data-testid="fd-trail-step" aria-current={i === trailNodes.length - 1 && sel?.kind === "node" && sel.key === n.key ? "true" : undefined}
                     onClick={() => { setTrail(trailNodes.slice(0, i + 1).map((x) => x.key)); setSel({ kind: "node", key: n.key }); }}>{kindWord(n)}: {cutLabel(n.label, 24)}</button></span>
-                ))}
+                ); })}
               </div>
             )}
             </div>
