@@ -7,7 +7,7 @@ import { GEOM_NARROW, GEOM_WIDE, mapOf, type GapDef, type Geom, type Near, type 
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
 const BUDGET_MS = 40; // on a quiet host
-const RATIO = 4; // about 2.75x the reference (14.5 ms) = the 40 ms budget; measured ratio 1.7-2.1 (before the fix: about 10)
+const RATIO = 7.5; // quiet host: ratio 1.7-2.1 (call ~25 ms, reference ~14.5 ms); under the image gate's parallel suite it reached 4.8; before the fix about 12 (157 ms)
 const hubs: Hub[] = Array.from({ length: 12 }, (_, i) => ({
   slug: "t/" + i, title: `A long topic title number ${i} of the lot`.slice(0, 29), thin: false, contested: false, sources: 10, why: [],
   links: Array.from({ length: 10 }, (_, j) => ({ kind: (["source", "claim", "report", "page"] as const)[j % 4], id: `s-${i}-${j}` })), seeds: [],
