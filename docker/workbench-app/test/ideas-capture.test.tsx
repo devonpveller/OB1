@@ -494,3 +494,37 @@ describe("a whoami read that fails is not 'someone else' [review D1]", () => {
     expect(screen.getByTestId("toasts").textContent).toMatch(/Idea saved/);
   });
 });
+
+describe("the lock while saving, and a signed-out whoami with no person [review 3: T3-1, T3-2, T3-3]", () => {
+  it("the button stays inert from the moment Save is pressed, while whoami is still out (T3-2)", async () => {
+    await renderIdeas(8); open(); type("a save waiting on whoami");
+    let release!: () => void; whoamiHold = new Promise((r) => (release = r));
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await waitFor(() => expect(requestLog().filter((r) => r.url === "/workbench/workspace/whoami").length).toBeGreaterThan(0));
+    expect(screen.getByTestId("capture-save").textContent).toBe("Saving...");
+    open(); // the toggle
+    expect(screen.queryByTestId("capture-panel")).not.toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId("capture-panel")).toBeNull());
+    expect(writes().length).toBe(1);
+  });
+  it("after a FAILED save the lock is released: the button closes the panel again (T3-1)", async () => {
+    await renderIdeas(8); open(); type("a save that fails"); fake.hook("fail-capture", { status: 500 });
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await screen.findByTestId("capture-failed");
+    open();
+    expect(screen.queryByTestId("capture-panel")).toBeNull();
+  });
+  it("a whoami that answers 200 with an empty subject_sub means signed out (T3-3)", async () => {
+    await renderIdeas(8); open(); type("words in the box");
+    setFetcher(async (u, init) => {
+      if (u === "/workbench/workspace/whoami") return new Response(JSON.stringify({ subject_sub: "", actor_sub: "", name: "" }), { status: 200 });
+      const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, init?.body ? JSON.parse(String(init.body)) : undefined, who);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+    fireEvent.click(screen.getByTestId("capture-save"));
+    const c = within(await screen.findByTestId("capture-failed"));
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: you are signed out.");
+    expect(writes().length).toBe(0);
+  });
+});

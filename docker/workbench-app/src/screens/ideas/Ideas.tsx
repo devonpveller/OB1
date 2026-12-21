@@ -65,7 +65,12 @@ function IdeasScreen({ subject }: { subject: string }) {
   // isSamePerson) AND the page's epoch has not moved (stateEpoch: the shell resets it when the person changes); either one failing writes nothing
   // and keeps the typed text. AFTER it: an answer that arrives on a screen that is gone or whose epoch moved is not shown to anyone (no selection,
   // no toast, no re-read): it belongs to the person who wrote it.
+  // `saving` is held from the first moment (the panel already says "Saving..." while whoami is out) to the last, success or failure.
   const capture = async (text: string): Promise<CaptureAnswer> => {
+    saving.current = true;
+    try { return await captureOnce(text); } finally { saving.current = false; }
+  };
+  const captureOnce = async (text: string): Promise<CaptureAnswer> => {
     const epoch = stateEpoch();
     const st = await signedState(subject);
     if (!live.current) return { kind: "dropped" };
@@ -74,9 +79,7 @@ function IdeasScreen({ subject }: { subject: string }) {
     if (st === "out") return { kind: "out" };
     if (st === "unknown") return { kind: "network" };
     if (st !== "same" || stateEpoch() !== epoch) return { kind: "person" };
-    saving.current = true;
-    let r: Awaited<ReturnType<typeof captureIdea>>;
-    try { r = await captureIdea(text); } finally { saving.current = false; }
+    const r = await captureIdea(text);
     if (!live.current || stateEpoch() !== epoch) return { kind: "dropped" };
     if (!r.ok) return { kind: r.kind, status: r.status };
     await reload();
