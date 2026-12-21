@@ -387,7 +387,7 @@ for (const w of [1440, 400]) {
       const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
       out.__counts=['references','coverage','history'].map((id)=>{const t=document.querySelector('[data-testid=dtab-'+id+']'),c=t.querySelector('.count'),tr=t.getBoundingClientRect(),cr=c.getBoundingClientRect(),lh=parseFloat(getComputedStyle(t).lineHeight),clh=parseFloat(getComputedStyle(c).lineHeight);return {id,h:tr.height,ch:cr.height,cw:cr.width,tw:tr.width,lh,clh,text:c.textContent};});
       out.__gaps=rows.slice(1).map((r,i)=>Math.round((r.top-rows[i].bottom)*10)/10);
-      out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*(kids.length-1)))*10)/10;
+      out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*kids.length))*10)/10; // the canvas's empty buttons row (Document.dc.html:185-187) is a zero-height flex item that still adds one gap: gaps = items (title row, blurb, [input row], the empty row) - 1 = kids.length
       out.__cols={listW:lw.width,mainLeft:mr.left-lw.right,mainW:mr.width,asideW:ar.width,headTop:hr.top-mr.top,listTop:lw.top-ar.top};
       return JSON.stringify(out);})()`));
     const bad = [];
@@ -407,7 +407,21 @@ for (const w of [1440, 400]) {
       if (c.cw > c.tw + 0.5) bad.push(`count ${c.id} spills past its tool (${c.cw} > ${c.tw}): it must wrap`);
     }
     if (!bar.__gaps.every((g) => g === 2)) bad.push(`gap between tool rows: ${bar.__gaps} (canvas 2 each)`);
-    if (Math.abs(bar.__headBox) > 0.6) bad.push(`panel header height is not padding + title row + gap 8 + blurb (off by ${bar.__headBox})`);
+    if (Math.abs(bar.__headBox) > 0.6) bad.push(`panel header height is not padding 14+12 + hairline + title row + blurb + 2 gaps of 8 (the canvas's always-present empty buttons row adds the second one) (off by ${bar.__headBox})`);
+    // the ABSOLUTE header on every tool (fix round 4): header = 14 + title row + 8 + blurb + 8 (the canvas's empty buttons row) + 12 + 1, and the body (the tab panel) starts at the header's bottom edge
+    const heads = {};
+    for (const t of names) {
+      await click(`[data-testid=dtab-${ID[t]}]`); await sleep(120);
+      heads[t] = JSON.parse(await ev(`(()=>{const h=document.querySelector('[data-testid=dhead]'),hr=h.getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(),row=h.querySelector('.doc-tool-title').getBoundingClientRect().height,bl=document.querySelector('[data-testid=dhead-blurb]').getBoundingClientRect().height,tp=document.querySelector('[role=tabpanel]').getBoundingClientRect().top,lh=parseFloat(getComputedStyle(document.querySelector('[data-testid=dhead-blurb]')).lineHeight);return JSON.stringify({h:hr.height,row,bl,lh,bodyTop:tp-ar.top,headBottom:hr.bottom-ar.top});})()`));
+    }
+    for (const [t, m] of Object.entries(heads)) {
+      const want = 14 + m.row + 8 + m.bl + 8 + 12 + 1;
+      if (Math.abs(m.h - want) > 0.6) bad.push(`${t}: header ${m.h} px, the canvas's is ${Math.round(want * 100) / 100} (14 + title row ${m.row} + 8 + blurb ${m.bl} + 8 for the empty buttons row + 12 + 1)`);
+      if (Math.abs(m.bodyTop - m.headBottom) > 0.6) bad.push(`${t}: the body starts ${m.bodyTop} px below the aside top, the header ends at ${m.headBottom}`);
+      if (Math.abs(m.bl / m.lh - Math.round(m.bl / m.lh)) > 0.03) bad.push(`${t}: blurb is not whole lines`);
+    }
+    if (Math.abs(heads.References.h - 134.31) > 0.7) bad.push(`References header ${heads.References.h} px (the canvas's, same Chrome and fonts as this lab: 134.31)`);
+    await click("[data-testid=dtab-references]"); await sleep(120);
     if (bar.__cols.mainLeft !== 0 || bar.__cols.headTop !== 0 || bar.__cols.listTop !== 0) bad.push(`columns: ${JSON.stringify(bar.__cols)} (panel starts at the list column edge, header and list at the top of the aside)`);
     ok(bad.length === 0, `fidelity bar: ${BAR.length} elements, ${BAR.reduce((a, b) => a + Object.keys(b[2]).length, 0)} property checks, row gaps, header height and columns all equal canvas v116` + (bad.length ? ": " + bad.join(" | ") : ""));
     ok(st.labH < 24 && st.wrap === "normal" && st.tH >= 24 && st.tH <= 34,`the IN THIS DOC label keeps one line (${st.labH}px), words do not break mid-word (${st.wrap}), a row is about 32 px (${st.tH}px, at least 24 for the touch target)`);

@@ -370,6 +370,13 @@ describe("the fidelity bar: every box and type property of the tool area equals 
       for (const [k, v] of Object.entries(want)) expect(d[k], `${sel} { ${k} }`).toBe(v);
     });
   }
+  it("the header keeps the canvas's always-present empty buttons row: a zero-height item after the blurb, so one more 8px gap (header 8px taller than its content)", () => {
+    const i = css.indexOf("\n.doc-tool-head::after {");
+    expect(i, "a ::after rule on the panel header").toBeGreaterThanOrEqual(0);
+    expect(css.slice(i).match(/\{([^}]*)\}/)![1].replace(/\s/g, "")).toBe('content:"";');
+    expect(decls(".doc-tool-head").gap).toBe("8px");
+    expect(decls(".doc-tool-head").padding).toBe("14px 16px 12px");
+  });
   it("the gap between tool rows is 2px", () => {
     expect(decls(".doc-tools-list").gap).toBe("2px");
     expect(decls(".doc-tools-list")["flex-direction"]).toBe("column");

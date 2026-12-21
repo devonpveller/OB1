@@ -344,6 +344,8 @@ a.row:hover { background: var(--bg); }
 .doc-tools-list .tool .count { margin: 0; flex: none; white-space: normal; font-size: 12px; color: var(--muted); text-align: center; }
 .doc-tools-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .doc-tool-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--tool-hair); background: var(--tool-head); }
+/* the canvas always renders its (often empty) header buttons row (Document.dc.html:185-187): a zero-height flex item that still adds one 8 px gap, so the header is 8 px taller than its content. The panel-body controls of this build take the place of those buttons; this empty item keeps the canvas's height. */
+.doc-tool-head::after { content: ""; }
 .doc-tool-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .doc-tool-title h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .doc-tool-tag { margin-left: auto; flex: none; font-size: 11px; }
