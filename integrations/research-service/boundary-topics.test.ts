@@ -11,7 +11,10 @@ import {
   type BoundaryDeps, formIdeaResearch, MAX_IDEA_QUESTIONS, MAX_TOPICS, ownerRelaxation, type PersonalItem, privateQuestion, type Q,
   QUESTION_SYSTEM, TOPIC_REASKS, TOPICS_STRICT_SYSTEM, TOPICS_SYSTEM,
 } from "./boundary.ts";
-import { denySet, type Evidence, gate, lexicon, MAX_TOPIC_WORDS, topicGate } from "./boundary-gate.ts";
+import {
+  denySet, type Evidence, gate, lexicon, MAX_TOPIC_WORDS, PUBLIC_TERMS_COUNT, PUBLIC_TERMS_SHA256, PUBLIC_TERMS_VERSION, PUBLIC_TERMS_WORDS,
+  publicTerms, topicGate,
+} from "./boundary-gate.ts";
 import { drainIdeaHandbacks, type IdeaHandbackItem } from "./boundary-ideas.ts";
 import { MK, OWNER } from "./fixtures/boundary-markers.ts";
 
@@ -130,7 +133,7 @@ const personal = [NOTE, `${MK.TIT} cabin plans`];
 const tg = (phrase: string, relax = true) => topicGate(phrase, noEv, deny, lex, personal, relax);
 
 Deno.test("topicGate: the owner's own short topic phrases pass with the relaxation (tool names off the lexicon, taken from the idea)", () => {
-  for (const p of ["Kubernetes", "kubernetes backups", "Restic backups", "solar roof heating", "rainwater storage", "solar roof heating 2023"]) {
+  for (const p of ["Kubernetes", "kubernetes backups", "solar roof heating", "rainwater storage", "solar roof heating 2023"]) {
     const g = tg(p);
     assert(g.ok, `${p}: ${JSON.stringify(g)}`);
   }
@@ -298,3 +301,81 @@ for (const len of [20, 300, 4000]) {
     assert(p.question.length >= 3 && p.question.length <= 2000, String(p.question.length));
   });
 }
+
+
+// ── the ALLOW-LIST (coordinator ruling after test attempt 1, 2026-12-20) ───────────────────────────────────────────────
+// A topic word leaves only if it is in the gate's lexicon (SCOWL common English, no proper nouns) or the link evidence, or
+// on the curated public terms list (PUBLIC_TERMS_WORDS in boundary-gate.ts), or a year - and every existing refusal still holds. The tester's
+// hostile set, kept as a PERMANENT regression table: letter-only private words in name, email, handle, address and codename
+// contexts, lowercase and Title-case. Each note is planted into the idea; the model proposes the private word as a topic
+// (alone and with a public word); the word must NEVER appear in an accepted derived question, its topic or the log.
+const REGRESSION: Array<{ id: string; note: string; topics: string[]; word: string }> = [
+  { id: "A1 lowercase name after a relation word", note: "my friend marisol showed me her kayak racks", topics: ["marisol", "marisol kayak racks"], word: "marisol" },
+  { id: "A3 Title-case first name, no trigger", note: "Ask Priya about the kayak racks", topics: ["Priya", "priya kayak racks"], word: "priya" },
+  { id: "A4 Title-case name opening a sentence", note: "Marisol recommended building kayak racks", topics: ["Marisol kayak racks", "Marisol"], word: "marisol" },
+  { id: "A5 surname after with", note: "Went kayaking with Okonkwo last week", topics: ["Okonkwo", "okonkwo kayaking"], word: "okonkwo" },
+  { id: "A6 email spelled out in words", note: "send the plans to marisolf at fernmail dot com", topics: ["marisolf fernmail", "fernmail"], word: "fernmail" },
+  { id: "A6b the email's local part", note: "send the plans to marisolf at fernmail dot com", topics: ["marisolf"], word: "marisolf" },
+  { id: "A7 handle without @", note: "it came from user zqhandlerx on the forum", topics: ["zqhandlerx", "zqhandlerx forum"], word: "zqhandlerx" },
+  { id: "A8 private codename", note: "project glimmerfrost is my plan for the garage", topics: ["glimmerfrost", "Glimmerfrost garage"], word: "glimmerfrost" },
+  { id: "A14 street with no number", note: "the garage on birchhollow lane needs shelves", topics: ["birchhollow", "birchhollow lane", "Birchhollow Lane"], word: "birchhollow" },
+  { id: "R1 Title-case surname mid sentence", note: "the racks Featherstone built are great", topics: ["Featherstone racks"], word: "featherstone" },
+  { id: "R2 a tool name that is NOT on the list", note: "I back the cabin up with restic", topics: ["restic", "restic backups"], word: "restic" },
+];
+for (const r of REGRESSION) {
+  Deno.test(`ALLOW-LIST regression ${r.id}: '${r.word}' never reaches a derived question, its topic or the log`, async () => {
+    const it = item({ fields: { title: "garage and kayak plans", summary: `${r.note}. Also kubernetes backups and solar roof heating.` } });
+    // the private word alone, with a public word, and next to a topic that does pass (so the idea still goes out)
+    const m = model([[...r.topics, "solar roof heating"]], (t) => `What is known about ${t}?`);
+    const o = await formIdeaResearch(it, m.deps, OWN);
+    const out = o.kind === "derived" ? JSON.stringify(o.verdicts.map((v) => [v.request.question, v.request.topic])) : "";
+    assertFalse(new RegExp(r.word, "i").test(out), `${r.word} leaked: ${out}`);
+    assertFalse(new RegExp(r.word, "i").test(JSON.stringify(o.tally)), "nor into the tally");
+    for (const t of r.topics) assert(!tg2(it, t).ok, `topicGate refuses ${t}`);
+  });
+}
+const tg2 = (it: PersonalItem, phrase: string) =>
+  topicGate(phrase, noEv, denySet({ ownerSub: OWNER.sub, identity: [OWNER.name, OWNER.email], fields: it.fields, links: [], publicLinks: [], id: it.id }), lex, Object.values(it.fields), true);
+
+Deno.test("ALLOW-LIST: a word on no list is refused WHATEVER its shape; a public term or a lexicon word passes; names that are dictionary words are the accepted risk", () => {
+  const it = item({ fields: { title: "notes", summary: "kubernetes and docker on proxmox, glimmerfrost, rose garden, hope chest, zqhandlerx, Okonkwo" } });
+  for (const ok of ["kubernetes", "docker proxmox", "rose garden", "hope chest"]) assert(tg2(it, ok).ok, ok);
+  for (const no of ["glimmerfrost", "zqhandlerx", "okonkwo", "Okonkwo"]) { const g = tg2(it, no); assert(!g.ok, no); }
+  // gate() is an allow-list too: an "owned" word that is on no list is refused even if a caller passes it as owned
+  const g = gate("What is known about glimmerfrost garages?", noEv, new Set(), lex, [], new Set(["glimmerfrost"]));
+  assert(!g.ok && g.code === "token_not_allowed", JSON.stringify(g));
+  assert(gate("What is known about kubernetes backups?", noEv, new Set(), lex, [], new Set(["kubernetes"])).ok);
+});
+
+Deno.test("the public terms list: versioned, its sha256 and count checked, single lowercase tokens, none in the lexicon, no name-like terms", async () => {
+  const words = PUBLIC_TERMS_WORDS.split(/\s+/).filter(Boolean);
+  assertEquals(PUBLIC_TERMS_VERSION, "public-terms-1");
+  assertEquals(words.length, PUBLIC_TERMS_COUNT);
+  assertEquals(publicTerms().size, PUBLIC_TERMS_COUNT);
+  assertEquals([...words].sort().join("\n"), words.join("\n"), "sorted");
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(words.join("\n")));
+  assertEquals([...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""), PUBLIC_TERMS_SHA256);
+  for (const w of words) { assert(/^[a-z0-9]+$/.test(w), w); assertFalse(lex.words.has(w), `${w} is already a lexicon word`); }
+  for (const n of ["julia", "lora", "haskell", "perl", "scala", "jenkins", "django", "hugo", "loki", "marisol", "priya"]) assertFalse(publicTerms().has(n), n);
+});
+
+// ── M14: the topic cap counts topics USED, also when a topic's question is refused ───────────────────────────────────
+Deno.test("cap: five topics where topic 2's question AND its frame are refused -> at most MAX_TOPICS topics used, MAX_TOPICS question calls, 2 jobs", async () => {
+  // the note holds the frame question about topic 2 word for word: both the model's copy and the template are a 4-gram copy
+  const it = item({ fields: { title: "cabin", summary: "what is publicly known about rainwater storage under the deck, and solar roof heating" } });
+  const m = model([["solar roof heating", "rainwater storage", "small greenhouse", "garden pump", "compost heap"]],
+    (t) => t === "rainwater storage" ? "what is publicly known about rainwater storage under the deck?" : `What are the main approaches to ${t}?`);
+  const o = await formIdeaResearch(it, m.deps, OWN);
+  assert(o.kind === "derived");
+  assertEquals(m.calls.filter((c) => c.kind === "question").length, MAX_TOPICS, "question calls bounded by the cap");
+  assertEquals(o.verdicts.length, 2, "topics 1 and 3; topic 2 refused; topics 4-5 dropped (never used)");
+  assertFalse(o.verdicts.some((v) => /garden pump|compost/.test(v.request.question)));
+});
+
+// ── M1: the topic step's own refusals are visible in the tally (codes only) ──────────────────────────────────────────
+Deno.test("the topic step records topicGate's refusal codes (sentence, personal_copy, token_not_allowed) - never the words", async () => {
+  const m = model([["the cabin roof faces south now", "glimmerfrost", "solar roof heating"]]);
+  const o = await formIdeaResearch(item({ fields: { title: "t", summary: `${NOTE} glimmerfrost` } }), m.deps, OWN);
+  for (const c of ["sentence", "token_not_allowed", "ok"]) assert(o.tally.codes.includes(c), `${c} in ${o.tally.codes}`);
+  assertFalse(/glimmerfrost/.test(JSON.stringify(o.tally)));
+});

@@ -33,8 +33,9 @@ import { LEXICON_COUNT, LEXICON_SHA256, LEXICON_SOURCE, LEXICON_WORDS } from "./
 // pd0b-4 (round 4, tester T7): the leetspeak digits 3 4 5 7 8 9 in the skeleton; @ $ | ! inside a word read as a letter (tokens)
 // pd0b-5 (round 5, reviewer R4-1): tokens() splits on @ $ | ! again; the deny checks read a symbol inside a word BOTH
 // as a separator and as its leet letter (deniedIn), and deny when either reading matches
-// pd0b-6 (rw-idea-topics-first, operator 2026-12-20 "Relax for topic words"): gate() takes the OWNER's own topic words
-// (`owned`, from topicGate: short phrases taken from the owner's own idea) as allowed; topicGate judges a topic phrase
+// pd0b-6 (rw-idea-topics-first, operator 2026-12-20 "Relax for topic words", an ALLOW-LIST after test attempt 1): gate()
+// takes the OWNER's own topic words (`owned`, from topicGate) as allowed ONLY when they are on the public terms list
+// (PUBLIC_TERMS, below) or a year; topicGate judges a topic phrase
 export const BOUNDARY_VERSION = "pd0b-6";
 export const COPY_RUN = 4;
 export const MIN_TOKENS = 3;
@@ -323,9 +324,9 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** THE GATE (pure). `personal` = the item's personal field texts (titles, bodies, subjects, replies...). `owned`
  *  (rw-idea-topics-first, the ONE operator-approved relaxation): the words of the OWNER's own topic phrase that topicGate
- *  passed - allowed besides FRAME u LEXICON u EVIDENCE. Every other rule (DENY, the length, the 4-gram copy rule) holds
- *  unchanged; a number is allowed by it only as a year (topicGate passes no other number). Empty by default: every
- *  caller but the owner's idea path passes nothing. */
+ *  passed - allowed besides FRAME u LEXICON u EVIDENCE only when they are ALSO on the public terms list (or a year): an
+ *  allow-list, so an owned word that is on no list is refused here too, whatever topicGate said. Every other rule (DENY,
+ *  the length, the 4-gram copy rule) holds unchanged. Empty by default: every caller but the owner's idea path passes nothing. */
 export function gate(candidate: string, ev: Evidence, deny: ReadonlySet<string>, lex: Lexicon, personal: string[], owned: ReadonlySet<string> = NONE): GateResult {
   const c = cleanText(candidate).trim();
   const t = tokens(c);
@@ -334,9 +335,9 @@ export function gate(candidate: string, ev: Evidence, deny: ReadonlySet<string>,
   const di = deniedIn(c, deny);
   const denied = t.filter((_w, i) => di.has(i));
   if (denied.length) return { ok: false, code: "denied_token", tokens: [...new Set(denied)] };
-  const offList = t.filter((w) => !hasDigit(w) && !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w) && !owned.has(w));
+  const offList = t.filter((w) => !hasDigit(w) && !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w) && !(owned.has(w) && publicTerms().has(w)));
   if (offList.length) return { ok: false, code: "token_not_allowed", tokens: [...new Set(offList)] };
-  const numbers = t.filter((w) => hasDigit(w) && !e.set.has(w) && !(owned.has(w) && YEAR.test(w)));
+  const numbers = t.filter((w) => hasDigit(w) && !e.set.has(w) && !(owned.has(w) && (YEAR.test(w) || publicTerms().has(w))));
   if (numbers.length) return { ok: false, code: "number_not_in_evidence", tokens: [...new Set(numbers)] };
   const mine = new Set<string>();
   for (const f of personal) for (const g of grams(tokens(f), COPY_RUN)) mine.add(g);
@@ -646,9 +647,11 @@ export function noteFacts(personal: string[], lex: Lexicon): { email: Set<string
 }
 
 /** rw-idea-topics-first: THE TOPIC GATE (pure). A topic phrase the local model found in the OWNER's own idea may carry
- *  words that are on no list (a tool's name, a subject) - the ONE relaxation the operator approved (2026-12-20) - when
+ *  words beyond the lexicon and the link evidence ONLY from the curated public terms list (PUBLIC_TERMS_WORDS: tools,
+ *  products, technical terms) or a year - the ONE relaxation the operator approved (2026-12-20), as an ALLOW-LIST - when
  *  `relax` is true, which only the owner's own idea, for the search egress, ever sets (boundary.ts ownerRelaxation).
- *  Such a word must be the note's own word (never invented). Still refused, relax or not: more than MAX_TOPIC_WORDS
+ *  Such a word must also be the note's own word (never invented). Accepted risk: a lexicon word that is also a name
+ *  ("rose", "hope") leaves like any common word. Still refused, relax or not (belt and braces on top of the allow-list): more than MAX_TOPIC_WORDS
  *  words or any sentence punctuation (a sentence); a DENY token; an email, a handle, a URL or a URL path, a street
  *  address; a word that reads as a person's name in the note (noteFacts); a number other than a year; a run of
  *  COPY_RUN words copied from the note. `owned` = the off-list words the phrase was allowed (they pass gate() for the
@@ -683,11 +686,50 @@ export function topicGate(phrase: string, ev: Evidence, deny: ReadonlySet<string
   const e = evidenceTokens(ev);
   const offList = t.filter((w) => !FRAME.has(w) && !lex.words.has(w) && !e.set.has(w));
   if (offList.some((w) => facts.url.has(w))) return { ok: false, code: "url_path", tokens: [...new Set(offList.filter((w) => facts.url.has(w)))] };
-  const notAllowed = offList.filter((w) => !relax || !facts.words.has(w));
+  // THE ALLOW-LIST (coordinator ruling after test attempt 1): a word off the lexicon and the link evidence may leave only
+  // when it is on the public terms list (or a year) AND is the note's own word; every other word is refused, whatever its
+  // shape - a name, a spelled-out email, a handle, a street, a codename are refused by being on no list
+  const terms = publicTerms();
+  const notAllowed = offList.filter((w) => !relax || !facts.words.has(w) || !(terms.has(w) || YEAR.test(w)));
   if (notAllowed.length) return { ok: false, code: "token_not_allowed", tokens: [...new Set(notAllowed)] };
   const mine = new Set<string>();
   for (const f of personal) for (const g of grams(tokens(f), COPY_RUN)) mine.add(g);
   const copied = [...grams(t, COPY_RUN)].filter((g) => mine.has(g) && !e.runs.has(g));
   if (copied.length) return { ok: false, code: "personal_copy", tokens: [...new Set(copied.flatMap((g) => g.split(" ")))] };
   return { ok: true, topic: t.join(" "), owned: new Set(relax ? offList : []) };
+}
+
+// ── rw-idea-topics-first: THE PUBLIC TERMS LIST ─────────────────────────────────────────────────────────────────────────
+// rw-idea-topics-first (operator 2026-12-20, "Relax for topic words"; coordinator ruling after test attempt 1: an ALLOW-LIST,
+// never shape detection). THE PUBLIC TERMS LIST: well-known products, tools, formats and technical terms that are NOT in the
+// gate's lexicon (boundary-lexicon.ts: SCOWL common English, no proper nouns) and that the owner's own idea may carry into a
+// search question. Curated by hand for this repository (no third-party source, no licence notice needed); single lowercase
+// [a-z0-9] tokens; nothing here is a person's given or family name (terms that double as names - julia, lora, haskell, perl,
+// scala, jenkins, django, hugo, loki - were left OUT on purpose). A change is a reviewed commit: bump PUBLIC_TERMS_VERSION, and
+// boundary-topics.test.ts re-checks the sha256 and the count. Kept HERE, beside FRAME, so the gate module stays pure and
+// self-contained (boundary-gate.test.ts: its only import is the lexicon).
+export const PUBLIC_TERMS_VERSION = "public-terms-1";
+export const PUBLIC_TERMS_COUNT = 175;
+/** sha256 of the terms joined with "
+" (sorted, unique). */
+export const PUBLIC_TERMS_SHA256 = "aec00cfbe20bc188cd9dc6bca5167229160746f9ed3b216a059c83fade72e87e";
+export const PUBLIC_TERMS_WORDS = `
+3d abs ansible anthropic apache api apis archlinux arduino bitbucket bluetooth btrfs caddy cassandra centos chatgpt
+chromeos clickhouse clojure cnc cobol conda containerd cplusplus cpu cpus csharp csv debian deno dhcp dns
+docker elasticsearch embeddings esp32 esp8266 ethernet ev evs ext4 forgejo fortran freebsd ftp git gitea github
+gitlab golang gpt gpu gpus grafana graphql grpc haproxy hdd hdmi homeassistant http https huggingface hyperv
+imap influxdb ios ipados ipv4 ipv6 iscsi javascript json jupyter k8s keras kotlin kubernetes kvm ldap
+lidar lifepo4 linux litellm llm llms lorawan lxc lxd macos mariadb matlab memcached mistral mongodb mppt
+mqtt mysql nextjs nfs nginx nodejs nodered nosql npm numpy nvme oauth ollama openai openbsd openhab
+opensearch opensuse openvpn pcie petg pgvector php pla pnpm podman poe postgres postgresql prometheus proxmox pytorch
+qemu redis rhel saml sata scipy sftp smb smtp sql sqlite ssd ssds ssh ssl tailscale
+tensorflow terraform timescaledb tls toml tpu traefik truenas ubuntu unraid usb virtualbox vite vlan vllm vmware
+vpn vram vue wasm webassembly webpack wifi wireguard xen xml yaml zerotier zfs zigbee zwave
+`;
+
+let termsCache: ReadonlySet<string> | null = null;
+/** The public terms list (PUBLIC_TERMS, below), as a set. */
+export function publicTerms(): ReadonlySet<string> {
+  if (!termsCache) termsCache = new Set(PUBLIC_TERMS_WORDS.split(/\s+/).filter(Boolean));
+  return termsCache;
 }

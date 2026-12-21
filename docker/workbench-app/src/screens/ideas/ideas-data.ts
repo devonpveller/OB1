@@ -145,7 +145,8 @@ export function researchView(rs: ResearchState): ResearchView | null {
     }
     return { ...base, phase: "researching", pill: "researching", title: "Researching " + plural(n, "question"), line: done + " finished, " + (n - done) + " running", topics };
   }
-  if (bad) return { ...base, phase: "failed", pill: "needs attention", title: "Research did not finish", line: bad + " of " + n + " questions were not answered", topics, failed: { what: "derived", notAnswered: bad, total: n } };
+  // the canvas draws the failed state with the header and the R4 card only: no topic list
+  if (bad) return { ...base, phase: "failed", pill: "needs attention", title: "Research did not finish", line: bad + " of " + n + " questions were not answered", failed: { what: "derived", notAnswered: bad, total: n } };
   return { ...base, phase: "done", pill: "finished", title: "Research finished", line: plural(done, "report") + " ready", topics };
 }
 

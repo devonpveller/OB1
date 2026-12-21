@@ -182,7 +182,7 @@ try {
     $testTag deno test --unstable-net --allow-net --allow-env --allow-read --allow-run boundary-ideas.e2e.test.ts
   $o = $o -replace [regex]::Escape($pw), '***' -replace [regex]::Escape($appPw), '***'
   Save 'boundary-ideas-e2e.log' $o
-  foreach ($l in ($o -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(R1-db|coalescing|R-F4|drain|A:|P:|L:|T:|F:|derived|sweep|idea ids|egress|private-run)' }) { Write-Host "    $l" }
+  foreach ($l in ($o -split "`n") | Where-Object { $_ -match '\.\.\. (ok|FAILED|ignored)|^(R1-db|coalescing|withdraw|R-F4|drain|A:|P:|L:|T:|F:|W:|letter-only|derived|sweep|idea ids|egress|private-run)' }) { Write-Host "    $l" }
   $sum = Summary $o
   if ($Red) {
     Check (($script:rc -eq 0) -and $sum.Success -and [int]$sum.Groups[2].Value -ge 1 -and $o -match 'R1-db sweep: .*shared hits: (?!none)') "RED: R1-db reproduced the leak on $Red (shared hits on the pre-580 chain): $($sum.Value)"

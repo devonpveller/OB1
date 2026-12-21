@@ -1,6 +1,6 @@
 -- ============================================================
 -- An idea researched TOPICS FIRST (research-workbench-redesign rw-idea-topics-first, operator 2026-12-20). SLOT 822 (compose
--- mounts it as 822-init-idea-topics.sql); a FORWARD slot on slot 580 (init-boundary-ideas.sql): it creates two functions and
+-- mounts it as 822-init-idea-topics.sql); a FORWARD slot on slot 580 (init-boundary-ideas.sql): it creates two functions and one trigger (and its function) and
 -- changes no existing object, row, table, trigger or grant.
 --
 -- Why: the research service now breaks an idea into its topics and queues ONE derived job per topic (at most 3). Slot 580's
@@ -17,6 +17,12 @@
 --       The OWNER's latest idea hand-back (the same row idea_handback_review answers): its job and its more_jobs, in order,
 --       with each job's status; `question` is the DERIVED job's public question (a shared row's own text) and NULL for the
 --       idea's 'personal' private run (the owner's words are not repeated here). Another user, or no such idea: no row.
+--   * trg_idea_handback_withdraw_more (trigger on research_handbacks, AFTER INSERT OR UPDATE OF state): slot 580's rule
+--       "an edit wins over a QUEUED job" for the idea's OTHER jobs too. When an idea hand-back becomes PENDING (an edit or a
+--       research-now re-queued it: the same row back to pending, or a new pending follow-up next to a running one), every
+--       still-QUEUED job in more_jobs of that idea's queued / delivered / pending hand-backs (the same owner) is cancelled
+--       exactly as 580 cancels the first ('cancelled: superseded by a newer revision of its request'). A running or
+--       finished job is never touched. No text is read or written.
 --   SECURITY DEFINER, search_path public, pg_temp; EXECUTE for ob_app_memory ONLY (the research service and the workbench
 --   connect as it; not PUBLIC, not service_role - init-grants' default privileges are taken back here); no table right.
 --
@@ -103,6 +109,40 @@ AS $$
      ORDER BY ids.n;
 $$;
 
+CREATE OR REPLACE FUNCTION public.trg_idea_handback_withdraw_more()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    UPDATE public.research_jobs j
+       SET status = 'cancelled', finished_at = now(), error = 'cancelled: superseded by a newer revision of its request',
+           progress = jsonb_build_object('phase', 'cancelled', 'code', 'superseded', 'message', 'superseded by a newer revision of its request')
+     WHERE j.status = 'queued'
+       AND j.id IN (SELECT m.x::uuid
+                      FROM public.research_handbacks h,
+                           jsonb_array_elements_text(CASE WHEN jsonb_typeof(h.verdict -> 'more_jobs') = 'array' THEN h.verdict -> 'more_jobs' ELSE '[]'::jsonb END) AS m(x)
+                     WHERE h.purpose = 'idea-research' AND h.inlet_kind = 'idea' AND h.inlet_id = NEW.inlet_id AND h.owner_sub = NEW.owner_sub
+                       AND h.state IN ('queued', 'delivered', 'pending') AND m.x ~ '^[0-9a-fA-F-]{36}$');
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.trg_idea_handback_withdraw_more() FROM PUBLIC;
+DROP TRIGGER IF EXISTS trg_idea_handback_withdraw_more ON public.research_handbacks;
+CREATE TRIGGER trg_idea_handback_withdraw_more AFTER INSERT OR UPDATE OF state ON public.research_handbacks
+    FOR EACH ROW WHEN (NEW.purpose = 'idea-research' AND NEW.state = 'pending')
+    EXECUTE FUNCTION public.trg_idea_handback_withdraw_more();
+DO $$
+DECLARE r RECORD;
+BEGIN
+    -- the trigger function runs as its owner only (no role executes it directly; 580's grant rule for its own trigger)
+    FOR r IN SELECT DISTINCT ro.rolname AS grantee FROM pg_proc pr, aclexplode(pr.proacl) a JOIN pg_roles ro ON ro.oid = a.grantee
+              WHERE pr.oid = 'public.trg_idea_handback_withdraw_more()'::regprocedure AND NOT ro.rolsuper AND ro.oid <> pr.proowner LOOP
+        EXECUTE format('REVOKE ALL ON FUNCTION public.trg_idea_handback_withdraw_more() FROM %I', r.grantee);
+    END LOOP;
+END $$;
+
 DO $$
 DECLARE f TEXT; r RECORD;
 BEGIN
@@ -124,5 +164,5 @@ COMMENT ON FUNCTION public.idea_handback_jobs(TEXT, UUID) IS
     'rw-idea-topics-first (slot 822): the owner''s latest idea hand-back''s jobs (job_id, then more_jobs) with status; a derived job''s public question, never the private run''s. ob_app_memory only.';
 
 SET LOCAL client_min_messages = notice;
-DO $$ BEGIN RAISE NOTICE 'idea topics: idea_handback_add_jobs and idea_handback_jobs are in place (ob_app_memory executes them; no table right was granted)'; END $$;
+DO $$ BEGIN RAISE NOTICE 'idea topics: idea_handback_add_jobs, idea_handback_jobs and the withdraw trigger are in place (ob_app_memory executes them; no table right was granted)'; END $$;
 COMMIT;

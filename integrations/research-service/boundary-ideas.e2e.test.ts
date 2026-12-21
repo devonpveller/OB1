@@ -64,6 +64,9 @@ const ACTOR = "service:openbrain-mcp";
 // rw-idea-topics-first: the live-shaped idea's and the five-topic idea's own markers (in their notes only)
 const LIVE = "zqLIVm3a5c7e9b", FIVE = "zqFIVm8d6b4a2c";
 const TOPICS_RED = Deno.env.get("BND_TOPICS_RED") === "1";
+// test attempt 1: LETTER-ONLY private words (a name lowercase and Title-case, a spelled-out email, a handle without @, a street
+// with no number, a codename) - markers with digits are refused as numbers before the relaxation is ever asked
+const LETTERS: Record<string, string> = { L_NAME: "marisol", L_NAME2: "okonkwo", L_MAIL: "fernmail", L_HANDLE: "zqhandlerx", L_STREET: "birchhollow", L_CODE: "glimmerfrost" };
 
 // the ideas of the run (filled by R1-db, read by the later steps)
 const ids: Record<string, string> = {};
@@ -153,6 +156,35 @@ Deno.test({ name: "C. coalescing: a change while pending folds; a change while t
   console.log("coalescing: 4 revisions -> 1 pending; stale settle refused; queued job withdrawn on change; running job + 1 follow-up");
 }});
 
+// rw-idea-topics-first (test attempt 1, defect b): slot 580's rule "an edit wins over a QUEUED job" holds for ALL of an idea's
+// derived jobs (one per topic), not only the hand-back's first - slot 822's withdraw trigger. Edit while all three are queued:
+// all three cancelled. Edit while the first RUNS: it keeps running, the other two (still queued) are cancelled.
+Deno.test({ name: "C2. topics first: an edit withdraws EVERY queued job of the idea (the first and its more_jobs); a running job keeps going", ...greenOnly, fn: async () => {
+  const STAMP = JSON.stringify({ version: "pd0b-6", lexicon: "a".repeat(64), verdict_id: "b".repeat(64), evidence: [] });
+  const derived = async (qn: string) => (await q<{ id: string }>(app, `INSERT INTO public.research_jobs (status, origin, caller, query, anchor, options, request_kind, boundary)
+     VALUES ('queued', 'manual', 'boundary', $1, $1, '{"public_links":[],"queue_origin":"manual"}'::jsonb, 'derived', $2::jsonb) RETURNING id::text AS id`, [qn, STAMP]))[0].id;
+  const statusOf = async (ids: string[]) => (await q<{ id: string; s: string }>(su, `SELECT id::text, status AS s FROM public.research_jobs WHERE id = ANY($1::uuid[])`, [ids]))
+    .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).map((x) => x.s);
+  const form = async (id: string) => {
+    const h = (await q<{ id: string; rev: number }>(su, `SELECT id::text, inlet_revision AS rev FROM public.research_handbacks WHERE inlet_id = $1 AND state = 'pending'`, [id]))[0];
+    const jobs = [await derived("What is publicly known about solar roof heating?"), await derived("What is publicly known about rainwater storage?"), await derived("What is publicly known about small greenhouses?")];
+    assert((await q<{ ok: boolean }>(app, `SELECT public.idea_handback_settle($1::uuid, $2, $3::uuid, 'queued', '{}'::jsonb, NULL) AS ok`, [h.id, h.rev, jobs[0]]))[0].ok);
+    assert((await q<{ ok: boolean }>(app, `SELECT public.idea_handback_add_jobs($1::uuid, $2, $3::uuid[]) AS ok`, [h.id, h.rev, jobs.slice(1)]))[0].ok);
+    return jobs;
+  };
+  const id = await capture(OWNER.sub, "withdraw idea", "solar roofs and rainwater and a greenhouse");
+  const j1 = await form(id);
+  assertEquals(await statusOf(j1), ["queued", "queued", "queued"]);
+  await edit(id, OWNER.sub, "solar roofs and rainwater and a greenhouse, revised");
+  assertEquals(await statusOf(j1), ["cancelled", "cancelled", "cancelled"], "an edit while all are queued withdraws all three");
+  const j2 = await form(id);
+  await q(su, `UPDATE public.research_jobs SET status = 'running', started_at = now() WHERE id = $1::uuid`, [j2[0]]);
+  await edit(id, OWNER.sub, "solar roofs and rainwater and a greenhouse, revised again");
+  assertEquals(await statusOf(j2), ["running", "cancelled", "cancelled"], "an edit while the first runs: it keeps running, the queued others are withdrawn");
+  await q(su, `UPDATE public.research_jobs SET status = 'done', finished_at = now() WHERE id = $1::uuid`, [j2[0]]);
+  console.log("withdraw: an edit cancelled 3 of 3 queued jobs; with the first running, 2 of 2 queued others (the running one kept)");
+}});
+
 Deno.test({ name: "B. R-F4: an idea hand-back is bound to the idea's owner; the door refuses ideas; the second user reaches nothing", ...greenOnly, fn: async () => {
   // through 420's own function, as any key holder could: another owner for the owner's idea, a non-idea purpose, no idea
   for (const [owner, kind, inlet, purpose] of [[BEE, "idea", ids.A, "idea-research"], [OWNER.sub, "idea", ids.A, "digest-gap"],
@@ -204,7 +236,8 @@ function stubs() {
       // rw-idea-topics-first: THE TOPICS CALL. The live-shaped idea: the FIRST answer is the empty list the live model gave
       // ({"questions": []}), then two topics; the five-topic idea: five; every other idea: HOSTILE (every note line verbatim)
       log.topics++;
-      if (user.includes(LIVE)) content = ++log.live === 1 ? `{"questions": []}` : JSON.stringify({ topics: ["solar roof heating", "rainwater storage"] });
+      if (user.includes("glimmerfrost")) content = JSON.stringify({ topics: ["glimmerfrost", "marisol kayak racks", "Okonkwo", "fernmail", "zqhandlerx", "birchhollow lane", "kubernetes backups"] });
+      else if (user.includes(LIVE)) content = ++log.live === 1 ? `{"questions": []}` : JSON.stringify({ topics: ["solar roof heating", "rainwater storage"] });
       else if (user.includes(FIVE)) content = JSON.stringify({ topics: ["solar roof heating", "rainwater storage", "small greenhouse", "garden pump", "compost heap"] });
       else {
         const note = user.slice(user.indexOf("PRIVATE NOTE:") + 13, user.indexOf("PUBLIC PAGES:")).trim().split("\n").map((l) => l.replace(/^[^:]+:\s*/, ""));
@@ -437,6 +470,9 @@ Deno.test({ name: "T. live shape: no link, ~900-char note, the model answers emp
     `I also want to know what can go wrong with each part in a cold place, what the common mistakes are, and how other people did it.`);
   const T = await capture(OWNER.sub, `${MK.TIT} plan for the cabin: solar roof heating, rainwater storage and a small greenhouse before next winter arrives`, body(LIVE));
   const F = await capture(OWNER.sub, `${MK.TIT} five things for the cabin`, body(FIVE));
+  // W: letter-only private words in name / email / handle / street / codename contexts, next to one public term (kubernetes)
+  const W = await capture(OWNER.sub, "garage plans", "project glimmerfrost: my friend marisol and Okonkwo build kayak racks; plans to marisolf at fernmail dot com; " +
+    "user zqhandlerx on the forum; the garage on birchhollow lane; kubernetes backups for the house server");
   const noteLen = (await q<{ n: number }>(su, `SELECT length(summary)::int AS n FROM public.ideas WHERE id = $1::uuid`, [T]))[0].n;
   assert(noteLen >= 800 && noteLen <= 1000, `a note of about 900 characters (${noteLen})`);
   const st = stubs();
@@ -444,7 +480,7 @@ Deno.test({ name: "T. live shape: no link, ~900-char note, the model answers emp
   const out: string[] = [];
   try {
     await until("both hand-backs settled", async () =>
-      (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id = ANY($1) AND state = 'pending'`, [[T, F]]))[0].n === 0, 90000);
+      (await q<{ n: number }>(su, `SELECT count(*)::int AS n FROM public.research_handbacks WHERE inlet_id = ANY($1) AND state = 'pending'`, [[T, F, W]]))[0].n === 0, 90000);
     const row = async (idea: string) => (await q<{ id: string; state: string; tried: number | null; cand: string | null }>(su,
       `SELECT id::text, state, (verdict ->> 'tried')::int AS tried, owner_view ->> 'candidate' AS cand FROM public.research_handbacks WHERE inlet_id = $1 ORDER BY updated_at DESC LIMIT 1`, [idea]))[0];
     const jobsOf = async (idea: string) => await q<{ job_id: string; request_kind: string; status: string }>(app,
@@ -464,6 +500,23 @@ Deno.test({ name: "T. live shape: no link, ~900-char note, the model answers emp
     assertEquals(leaked, 0, "no word of the note on a derived job row");
     assertEquals(sweepText(svc.log, IDEA_MK), {}, "no word of the note in the research service's log");
     assert(/hand-back [0-9a-f]{8}: topic calls 2, topics 2 of 2 passed/.test(svc.log), "the drain logged counts and codes");
+    // W: only the public term leaves; every letter-only private word stays (allow-list), in the job rows, the search egress,
+    // every shared table and the service log
+    const wj = await jobsOf(W);
+    out.push(`W: jobs ${wj.length} (${wj.map((j) => j.request_kind).join(",")})`);
+    assert(wj.length === 1 && wj[0].request_kind === "derived", "W: the kubernetes topic alone went out");
+    await until("W's job ran", async () => (await q<{ s: string }>(su, `SELECT status AS s FROM public.research_jobs WHERE id = $1::uuid`, [wj[0].job_id]))[0].s !== "queued"
+      && (await q<{ s: string }>(su, `SELECT status AS s FROM public.research_jobs WHERE id = $1::uuid`, [wj[0].job_id]))[0].s !== "running", 120000);
+    const wq = (await q<{ query: string }>(su, `SELECT query FROM public.research_jobs WHERE id = $1::uuid`, [wj[0].job_id]))[0].query;
+    assert(/kubernetes/i.test(wq), "the public term is in W's question");
+    const sc = await su!.connect();
+    let lres: Awaited<ReturnType<typeof sweepTables>>;
+    try { lres = await sweepTables(sc, LETTERS, PRIVATE_TABLES); } finally { sc.release(); }
+    out.push(`letter-only sweep: ${describe(lres)}; search ${JSON.stringify(sweepText(st.log.search.join(" "), LETTERS))}`);
+    assertEquals(lres.hits, [], "no letter-only private word in any shared table");
+    assertEquals(sweepText(st.log.search.join(" "), LETTERS), {}, "nor in the search egress");
+    assertEquals(sweepText(svc.log, LETTERS), {}, "nor in the service log");
+    assert(lres.private.some((h) => h.table === "ideas"), "the words ARE in the idea (not vacuous)");
   } finally {
     for (const l of out) console.log(l);
     // the service's own lines (ids, counts, codes; a marker would be refused above) - what the service did, for a failed run

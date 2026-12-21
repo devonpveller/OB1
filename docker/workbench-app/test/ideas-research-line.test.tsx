@@ -76,6 +76,7 @@ describe("the five states, with N of 1, 2, 3 and a private run", () => {
     expect(screen.getByRole("button", { name: "Show details" })).toBeTruthy();
     expect(screen.getByTestId("rl-queue").getAttribute("href")).toBe("/research");
     expect(el.querySelector("textarea, input")).toBeNull();
+    expect(screen.queryByTestId("rl-topics")).toBeNull(); // canvas v116: the failed state draws no topic list
   });
 });
 
