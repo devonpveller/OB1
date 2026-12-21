@@ -281,7 +281,7 @@ function Around({ subject, doc }: { subject: string; doc: DocRef }) {
                 {trailNodes.length > TRAIL_SHOWN && <span aria-hidden="true"> › … </span>}
                 {trailNodes.slice(-TRAIL_SHOWN).map((n, i0) => { const i = i0 + Math.max(0, trailNodes.length - TRAIL_SHOWN); return (
                   <span key={n.key}><span aria-hidden="true"> › </span><button type="button" data-testid="fd-trail-step" aria-current={i === trailNodes.length - 1 && sel?.kind === "node" && sel.key === n.key ? "true" : undefined}
-                    onClick={() => { setTrail(trailNodes.slice(0, i + 1).map((x) => x.key)); setSel({ kind: "node", key: n.key }); }}>{kindWord(n)}: {cutLabel(n.label, 24)}</button></span>
+                    onClick={() => { setTrail(trailNodes.slice(0, i + 1).map((x) => x.key)); setSel({ kind: "node", key: n.key }); }}>{kindWord(n)}: {cutLabel(n.label, 18)}</button></span>
                 ); })}
               </div>
             )}
