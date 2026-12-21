@@ -720,3 +720,65 @@ describe("review 4: a confirm opened from a card is brought into view and takes 
     await waitFor(() => expect(posts()[0]?.url).toBe("/workbench/contract/cleanup/sources/s2/erase"));
   });
 });
+
+// ---- THE CONFIRM LIFECYCLE (table-driven): this table covers the confirm-lifecycle dimension of the screen. A confirm (Erase for good on the
+// source "Cut loose source two", opened from its card) is open; one lifecycle event happens; the table says whether the confirm is still open.
+// A mutant of the effect that closes a confirm is covered if some row below tells it from the code. Events NOT in the table are not covered.
+describe("the confirm lifecycle: one open confirm x one event", () => {
+  const confirmUp = () => screen.queryAllByTestId("typed-confirm").length === 1;
+  const reread = () => fireEvent.click(within(card("Hidden source one")).getByTestId("show-again")); // any action re-reads every list
+  const rows: { event: string; open: boolean; run: () => Promise<void> | void }[] = [
+    { event: "nothing (baseline: open, focus in the typed input)", open: true, run: () => {} },
+    { event: "a filter hides its card", open: true, run: () => {
+      fireEvent.click(screen.getByTestId("open-filters")); fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply"));
+      expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    } },
+    { event: "the scope hides its card (it is someone else's source)", open: true, run: () => {
+      fireEvent.click(screen.getByTestId("scope-mine"));
+      expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    } },
+    { event: "another card is removed (re-read)", open: true, run: async () => {
+      SRC = SRC.filter((x) => x.id !== "s3"); reread();
+      await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two"]));
+    } },
+    { event: "the lists are re-read with nothing removed", open: true, run: async () => {
+      reread(); await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two", "Held by private work"]));
+    } },
+    { event: "a filter hides its card and the lists are then re-read (M2b)", open: true, run: async () => {
+      fireEvent.click(screen.getByTestId("open-filters")); fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply"));
+      fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again")); // a visible card; the action re-reads everything
+      await waitFor(() => expect(posts().map((c) => c.url)).toEqual(["/workbench/documents/restore"]));
+      await waitFor(() => expect(titles("trashed")).toEqual([]));
+    } },
+    { event: "the scope hides its card and the lists are then re-read", open: true, run: async () => {
+      fireEvent.click(screen.getByTestId("scope-mine"));
+      fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again"));
+      await waitFor(() => expect(titles("trashed")).toEqual([]));
+    } },
+    { event: "its own card is removed (it went away behind the page, then a re-read)", open: false, run: async () => {
+      SRC = SRC.filter((x) => x.id !== "s2"); reread();
+      await waitFor(() => expect(titles("source")).toEqual(["Held by private work"]));
+    } },
+    { event: "the person signed in changes, then the confirm is pressed (nothing is written; the confirm stays for the person to cancel)", open: true, run: async () => {
+      who = "bob";
+      typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
+      await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toBe("The person signed in changed, so nothing was done."));
+      expect(posts().length).toBe(0);
+    } },
+  ];
+  for (const r of rows) {
+    it(`${r.open ? "stays open" : "closes"}: ${r.event}`, async () => {
+      await open();
+      fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+      expect(confirmUp()).toBe(true);
+      await r.run();
+      await waitFor(() => expect(confirmUp()).toBe(r.open));
+      if (r.open && r.event.startsWith("nothing")) expect(document.activeElement).toBe(screen.getByTestId("typed-input"));
+      if (!r.open) { // closed: no destructive button is left off for nothing
+        expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByTestId("pane-empty")).toBeNull();
+      }
+    });
+  }
+});
