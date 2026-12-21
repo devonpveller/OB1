@@ -159,14 +159,14 @@ export async function runPrivately(id: string, question: string): Promise<Result
 
 // ---- capture (rwr-idea-capture-ui): POST /workbench/ideas {summary}. The body is the typed text and nothing else: no owner, no title (the
 // server takes the first line). Why it failed is a KIND, never the server's own words: the screen turns the kind into the app's sentences.
-export type Captured = { ok: true; id: string } | { ok: false; kind: "refused" | "server" | "network"; status: number };
+export type Captured = { ok: true; id: string } | { ok: false; kind: "refused" | "denied" | "server" | "network"; status: number };
 export async function captureIdea(text: string): Promise<Captured> {
   try {
     const { data } = await api("POST", "/workbench/ideas", { summary: text });
     const id = (data as any)?.idea_id;
     return typeof id === "string" && id ? { ok: true, id } : { ok: false, kind: "server", status: 200 };
   } catch (e) {
-    if (e instanceof ApiError) return { ok: false, kind: e.status === 400 || e.status === 403 ? "refused" : "server", status: e.status };
+    if (e instanceof ApiError) return { ok: false, kind: e.status === 400 ? "refused" : e.status === 403 ? "denied" : "server", status: e.status };
     return { ok: false, kind: "network", status: 0 };
   }
 }

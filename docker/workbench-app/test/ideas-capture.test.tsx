@@ -22,6 +22,7 @@ let who: Who = "alice";
 let hold: Promise<void> | null = null; // holds a capture write until the test lets it through
 let whoamiHold: Promise<void> | null = null; // holds the whoami read of the person guard
 let throwOnCapture = false;
+let listHold: Promise<void> | null = null; // holds the list read (GET /workbench/contract/ideas?...)
 const STATUSES = ["new", "engaged", "researched", "dirty", "archived", "promoted", "dormant"];
 
 const fill = (owner: string, n: number) => { for (let i = 0; i < n; i++) fake.addIdea(owner, { title: `Seed idea ${i + 1}`, summary: `Seed idea ${i + 1} words`, status: STATUSES[i % STATUSES.length], created: fake.iso((i + 2) * fake.H) }); };
@@ -33,6 +34,7 @@ function stub() {
       if (throwOnCapture) throw new TypeError("network down");
       if (hold) await hold;
     }
+    if (listHold && method === "GET" && u.startsWith("/workbench/contract/ideas?")) await listHold;
     if (whoamiHold && u === "/workbench/workspace/whoami") await whoamiHold;
     const a = fake.handle(method, u, init?.body ? JSON.parse(String(init.body)) : undefined, asWho);
     return new Response(JSON.stringify(a.body), { status: a.status });
@@ -50,7 +52,7 @@ const open = () => fireEvent.click(screen.getByTestId("capture-open"));
 const rowTitles = () => screen.queryAllByTestId("idea-row").map((r) => r.querySelector(".idea-pick-title")!.textContent);
 
 beforeEach(() => {
-  cleanup(); clearRequestLog(); resetState(); who = "alice"; hold = null; whoamiHold = null; throwOnCapture = false;
+  cleanup(); clearRequestLog(); resetState(); who = "alice"; hold = null; whoamiHold = null; listHold = null; throwOnCapture = false;
   fake = createFake(); stub();
   window.localStorage.clear(); window.sessionStorage.clear();
 });
@@ -248,7 +250,7 @@ describe("the person guard on the capture write", () => {
     fireEvent.click(screen.getByTestId("capture-save"));
     await screen.findByTestId("capture-failed");
     expect(writes().length).toBe(0);
-    expect(within(screen.getByTestId("capture-failed")).getByTestId("fc-what").textContent).toMatch(/person signed in has changed/);
+    expect(within(screen.getByTestId("capture-failed")).getByTestId("fc-what").textContent).toMatch(/you are now signed in as someone else/);
     expect((screen.getByTestId("capture-text") as HTMLTextAreaElement).value).toBe("alice's idea");
     expect([...fake.ideas.values()].some((i) => /alice's idea/.test(i.summary))).toBe(false);
   });
@@ -334,5 +336,108 @@ describe("nothing private is kept", () => {
     expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toMatch(/PRIVATE/);
     for (const s of logs) expect(JSON.stringify(s.mock.calls)).not.toMatch(/PRIVATE/);
     expect(requestLog().every((r) => !/PRIVATE/.test(r.url))).toBe(true);
+  });
+});
+
+// ---- fix round 1 (test 1 FAIL): R4 wording per status, the person guard's two remaining checks, the new idea selected, the button toggles ----
+describe("R4 wording says what is true for each status [T11]", () => {
+  const open1 = async (arrange: () => void) => {
+    await renderIdeas(8); arrange(); open(); type("words to save");
+    fireEvent.click(screen.getByTestId("capture-save"));
+    return within(await screen.findByTestId("capture-failed"));
+  };
+  const line = (c: ReturnType<typeof within>) => c.getByTestId("fc-fixable").textContent!;
+  it("400: the person can fix it, and the card says so (never 'on the server')", async () => {
+    const c = await open1(() => fake.hook("fail-capture", { status: 400 }));
+    expect(line(c)).toBe("Can you fix it? Yes. Change the words and save again.");
+    expect(c.getByTestId("fc-next").textContent).toMatch(/Change them and save again\./);
+    expect(c.getByTestId("fc-next").textContent).not.toMatch(/on the server|Retry in a moment/);
+  });
+  it("403: a service key, not the person: not their words, editing does not help, no 'save again'", async () => {
+    const c = await open1(() => fake.hook("fail-capture", { status: 403 }));
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: this sign-in is not allowed to write ideas.");
+    expect(line(c)).toBe("Can you fix it? No. This is not caused by your words, so changing them will not help.");
+    expect(c.getByTestId("fc-next").textContent).not.toMatch(/Change them|did not accept/);
+  });
+  it("a person change: you are signed in as someone else, nothing saved, not 'on the server'", async () => {
+    await renderIdeas(8); open(); type("alice's words"); who = "bob";
+    fireEvent.click(screen.getByTestId("capture-save"));
+    const c = within(await screen.findByTestId("capture-failed"));
+    expect(c.getByTestId("fc-what").textContent).toBe("What happened: The idea was not saved: you are now signed in as someone else.");
+    expect(line(c)).toBe("Can you fix it? Yes. Reload the page, sign in as yourself and write the idea again.");
+    expect(c.getByTestId("fc-next").textContent).toMatch(/Nothing was written for anyone/);
+    expect(c.getByTestId("fc-next").textContent).not.toMatch(/on the server/);
+  });
+  it("500 keeps the card's own sentence; a network drop says the connection dropped", async () => {
+    const c5 = await open1(() => fake.hook("fail-capture", { status: 500 }));
+    expect(line(c5)).toBe("Can you fix it? No. This is on the server, not in your settings.");
+    cleanup(); clearRequestLog(); resetState(); fake = createFake(); stub();
+    const cn = await open1(() => { throwOnCapture = true; });
+    expect(line(cn)).toBe("Can you fix it? No. The connection to the server dropped; nothing in your settings changes that.");
+  });
+});
+
+describe("the capture button toggles the panel", () => {
+  it("a second press closes it, aria-expanded follows, focus stays on the button, nothing is sent", async () => {
+    await renderIdeas(8);
+    const btn = screen.getByTestId("capture-open");
+    open();
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    type("half written");
+    open();
+    expect(screen.queryByTestId("capture-panel")).toBeNull();
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(btn);
+    expect(writes().length).toBe(0);
+    open();
+    expect((screen.getByTestId("capture-text") as HTMLTextAreaElement).value).toBe("");
+  });
+});
+
+describe("the person guard: the two checks after an await [T1, T2, T8]", () => {
+  it("a screen the person left while whoami was out sends no write [T1]", async () => {
+    const view = await renderIdeas(8);
+    open(); type("an idea from a screen left behind");
+    let release!: () => void; whoamiHold = new Promise((r) => (release = r));
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await waitFor(() => expect(requestLog().filter((r) => r.url === "/workbench/workspace/whoami").length).toBeGreaterThan(0));
+    view.rerender(<ToastProvider><p>elsewhere</p></ToastProvider>); // unmounted; the person is the same and the epoch has not moved
+    release();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes().length).toBe(0);
+    expect([...fake.ideas.values()].some((i) => /left behind/.test(i.summary))).toBe(false);
+  });
+  it("the epoch moves while the list is re-read after the save: no selection, no toast, the panel is not closed as saved [T2]", async () => {
+    await renderIdeas(8);
+    const rows0 = screen.getAllByTestId("idea-row"); const keep = rows0[rows0.length - 1].getAttribute("data-id");
+    fireEvent.click(rows0[rows0.length - 1]); // another idea is the open one (so the first-row fallback cannot stand in for a selection)
+    open(); type("an idea whose re-read is late");
+    let relList!: () => void;
+    listHold = new Promise((r) => (relList = r)); // the re-read that follows the write waits
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await waitFor(() => expect(writes().length).toBe(1));
+    await waitFor(() => expect([...fake.ideas.values()].some((i) => i.summary === "an idea whose re-read is late")).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    act(() => { resetState(); }); // sign-out with the screen still mounted
+    relList();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(screen.getByTestId("toasts").textContent).not.toMatch(/Idea saved/);
+    expect(screen.queryByTestId("capture-panel")).not.toBeNull();
+    const cur = screen.queryAllByTestId("idea-row").filter((r) => r.getAttribute("aria-current") === "true").map((r) => r.getAttribute("data-id"));
+    expect(cur).toEqual([keep]);
+  });
+  it("with another idea selected first, the new idea is the selected one after the save [T8]", async () => {
+    await renderIdeas(8);
+    const rows = screen.getAllByTestId("idea-row");
+    const other = rows[rows.length - 1];
+    fireEvent.click(other);
+    expect(other.getAttribute("aria-current")).toBe("true");
+    open(); type("the newly captured idea");
+    fireEvent.click(screen.getByTestId("capture-save"));
+    await waitFor(() => expect(screen.queryByTestId("capture-panel")).toBeNull());
+    await waitFor(() => expect(rowTitles()).toContain("the newly captured idea"));
+    await new Promise((r) => setTimeout(r, 60));
+    const cur = screen.getAllByTestId("idea-row").filter((r) => r.getAttribute("aria-current") === "true");
+    expect(cur.map((r) => r.querySelector(".idea-pick-title")!.textContent)).toEqual(["the newly captured idea"]);
   });
 });

@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { FailureCard, words } from "../../components/failure";
 import { MAX_CAPTURE } from "./ideas-data";
 
-export type Failure = { kind: "person" | "refused" | "server" | "network"; status?: number };
+export type Failure = { kind: "person" | "refused" | "denied" | "server" | "network"; status?: number };
 export type CaptureAnswer = { kind: "saved" | "dropped" } | Failure;
 
 const failed = (a: CaptureAnswer): a is Failure => a.kind !== "saved" && a.kind !== "dropped";
@@ -63,17 +63,25 @@ export function CapturePanel({ onSave, onClose }: { onSave: (text: string) => Pr
 }
 
 // Every failure the capture can end in, in the app's own words (the server's text never reaches the card: Show details takes only the allow-listed lines).
+// Each case states its own "Can you fix it?" line (noFixLine): the card's default "No. This is on the server" is true only of a server fault.
 function CaptureFailure({ a, onRetry }: { a: Failure; onRetry: () => Promise<unknown> }) {
   const common = { testid: "capture-failed", fixable: false as const, details: detailsOf(a), onRetry };
   switch (a.kind) {
     case "person":
-      return <FailureCard {...common} what={words("The idea was not saved: the person signed in has changed.")}
-        next={words("Nothing was written. Your words are still in the box but they are not saved for anyone. Reload the page, sign in as yourself and write the idea again.")} />;
+      return <FailureCard {...common} what={words("The idea was not saved: you are now signed in as someone else.")}
+        noFixLine={words("Yes. Reload the page, sign in as yourself and write the idea again.")}
+        next={words("Nothing was written for anyone. Your words are still in the box, but they are not saved.")} />;
     case "refused":
       return <FailureCard {...common} what={words("The idea was not saved: the server did not accept this text.")}
-        next={words("Nothing was saved and your words are still in the box. Change them and save again, or press Retry in a moment.")} />;
+        noFixLine={words("Yes. Change the words and save again.")}
+        next={words("Nothing was saved and your words are still in the box. Change them and save again.")} />;
+    case "denied":
+      return <FailureCard {...common} what={words("The idea was not saved: this sign-in is not allowed to write ideas.")}
+        noFixLine={words("No. This is not caused by your words, so changing them will not help.")}
+        next={words("Nothing was saved and your words are still in the box. An admin can see why this sign-in is refused.")} />;
     case "network":
       return <FailureCard {...common} what={words("The idea was not saved: the server did not answer.")}
+        noFixLine={words("No. The connection to the server dropped; nothing in your settings changes that.")}
         next={words("Nothing was saved and your words are still in the box. Press Retry once the connection is back.")} />;
     default:
       return <FailureCard {...common} what={words("The idea was not saved: the server had a problem.")}

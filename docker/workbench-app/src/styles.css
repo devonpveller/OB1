@@ -171,7 +171,7 @@ a.row:hover { background: var(--bg); }
 .ideas-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .ideas-head .ideas-capture { margin-left: auto; cursor: pointer; }
 .ideas .capture { padding: 14px 16px; gap: 8px; border-color: var(--accent); }
-.ideas .capture textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-2); color: var(--fg); font: inherit; resize: none; }
+.ideas .capture textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--fg); font: inherit; resize: none; }
 .capture-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .capture-actions .btn { cursor: pointer; }
 .ideas-grid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }

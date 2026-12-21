@@ -92,7 +92,7 @@ function IdeasScreen({ subject }: { subject: string }) {
         <h1>Ideas</h1>
         <span className="meta">Only you see your ideas. An idea gathers its research, its document, its chats and its podcasts in one place.</span>
         <button type="button" className="btn pri ideas-capture" ref={captureBtn} aria-expanded={capturing} aria-controls={capturing ? "capture-panel" : undefined}
-          onClick={() => setCapturing(true)} data-testid="capture-open">+ Capture an idea</button>
+          onClick={() => { if (capturing) closeCapture(); else setCapturing(true); }} data-testid="capture-open">+ Capture an idea</button>
       </div>
       {capturing && <CapturePanel onSave={capture} onClose={closeCapture} />}
       {list.state === "loading" && <p className="meta" role="status" data-testid="ideas-loading">Loading your ideas...</p>}

@@ -283,6 +283,12 @@ ok(!(await ev(`new RegExp(${JSON.stringify(LEAKRE)}, 'i').test(decodeURIComponen
   await click("[data-testid=capture-open]");
   for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, Capture panel open`); }
   await scheme("light");
+  // fix round 1: the box is white like the artboard's (light), the panel is stacked, a second press of the button closes the panel
+  ok((await ev(`getComputedStyle(document.querySelector('[data-testid=capture-text]')).backgroundColor`)) === "rgb(255, 255, 255)", "capture: the text box is white (the artboard's fill) in light");
+  ok(await ev(`(()=>{const p=document.querySelector('[data-testid=capture-panel]');const l=p.querySelector('label').getBoundingClientRect(),t=p.querySelector('textarea').getBoundingClientRect();return t.top>=l.bottom-1})()`), "capture: the panel is stacked (label above the box)");
+  await click("[data-testid=capture-open]");
+  ok(await waitFor(`!document.querySelector('[data-testid=capture-panel]')&&document.querySelector('[data-testid=capture-open]').getAttribute('aria-expanded')==='false'&&document.activeElement.dataset.testid==='capture-open'`), "capture: pressing the button again closes the panel, focus stays on the button");
+  await click("[data-testid=capture-open]");
   // a save that fails: the R4 card, the text kept
   await hook("fail-capture", { status: 500 });
   await typeText("CAPTURE-MARK an idea that will fail");
@@ -290,6 +296,7 @@ ok(!(await ev(`new RegExp(${JSON.stringify(LEAKRE)}, 'i').test(decodeURIComponen
   ok(await waitFor(`!!document.querySelector('[data-testid=capture-failed]')`), "capture: a refused save shows the failure card");
   ok((await ev(`document.querySelector('[data-testid=capture-text]').value`)) === "CAPTURE-MARK an idea that will fail", "capture: the typed text is still in the box");
   ok(/What happened/.test(await ev(`document.querySelector('[data-testid=capture-failed]').textContent`)) && !!(await ev(`!!document.querySelector('[data-testid=capture-failed] [data-testid=fc-retry]')`)), "capture: the card says what happened and offers Retry");
+  ok(/Can you fix it\? No\. This is on the server, not in your settings\./.test(await ev(`document.querySelector('[data-testid=capture-failed] [data-testid=fc-fixable]').textContent`)), "capture: a 500 keeps the card's own sentence");
   await shot("ideas-8-1440-failed");
   for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} Ideas, failed save`); }
   await scheme("light");
