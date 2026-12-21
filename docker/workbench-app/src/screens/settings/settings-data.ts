@@ -195,30 +195,31 @@ export type LimitGroup = { group: string; label: string; help: string; current: 
 export type LogLine = { id: number; at: string; actor: string; action: string; key: string; old_value: unknown; new_value: unknown; group: string | null; preset: string | null };
 
 const LIMITS = `${URL}/admin/limits`;
-export async function loadLimits(): Promise<LimitGroup[]> {
-  const { data } = await api<{ groups?: LimitGroup[] }>("GET", LIMITS);
+// rwr-callers-subject: the admin limits calls carry the page's subject too (null = no header, as before); a refused read throws, a refused write is { other: true }
+export async function loadLimits(subject: string | null = null): Promise<LimitGroup[]> {
+  const { data } = await api<{ groups?: LimitGroup[] }>("GET", LIMITS, undefined, { expectSubject: subject });
   return Array.isArray(data.groups) ? data.groups : [];
 }
-export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string };
-const limitFail = (e: unknown): LimitResult => failure(e);
-export async function applyPreset(group: string, preset: string): Promise<LimitResult> {
+export type LimitResult = { ok: true; group: LimitGroup } | { ok: false; status: number; message: string; other?: true };
+const limitFail = (e: unknown): LimitResult => (isSubjectChanged(e) ? otherResult(e) : failure(e));
+export async function applyPreset(group: string, preset: string, subject: string | null = null): Promise<LimitResult> {
   try {
-    const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset });
+    const { data } = await api<LimitGroup>("PUT", `${LIMITS}/${encodeURIComponent(group)}`, { preset }, { expectSubject: subject });
     return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }
 }
-export async function resetGroup(group: string): Promise<LimitResult> {
+export async function resetGroup(group: string, subject: string | null = null): Promise<LimitResult> {
   try {
-    const { data } = await api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`);
+    const { data } = await api<LimitGroup>("DELETE", `${LIMITS}/${encodeURIComponent(group)}`, undefined, { expectSubject: subject });
     return { ok: true, group: readable(data) };
   } catch (e) {
     return limitFail(e);
   }
 }
-export async function loadLog(): Promise<LogLine[]> {
-  const { data } = await api<{ log?: LogLine[] }>("GET", `${LIMITS}/log?limit=30`);
+export async function loadLog(subject: string | null = null): Promise<LogLine[]> {
+  const { data } = await api<{ log?: LogLine[] }>("GET", `${LIMITS}/log?limit=30`, undefined, { expectSubject: subject });
   return Array.isArray(data.log) ? data.log : [];
 }
 

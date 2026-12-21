@@ -1,6 +1,6 @@
 // What a failed call says to the person (rwr-suggest-key, rwr-failure-text-r2): only the registry's own refusals - a 400 ("must be true or
 // false"), a 404 and a 409 ("changed since it was read") - keep the server's words. Every other answer says a fixed sentence: a 403 can carry a
-// database's own text ("permission denied for table user_settings"), a 5xx a query or a host:port, a thrown fetch the network's. A 200 whose
+// database's own text ("permission denied for table user_settings"), a 5xx a query or a host:port, a thrown request error the network's. A 200 whose
 // body could not be read says its own sentence (UnreadableAnswer), not "could not reach the server". NEVER the body or the error's text.
 // One rule for every Settings write and read (settings-data, lib/appearance, lib/state) and the picker's search, so a new path cannot print a
 // body by forgetting it.

@@ -211,17 +211,19 @@ const showValue = (v: unknown) => (v === null || v === undefined ? "nothing stor
 function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => Who; onStale: () => void }) {
   const [groups, setGroups] = useState<LimitGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [moved, setMoved] = useState(false); // rwr-callers-subject: a read answered subject_changed ("other"): a sentence that names nobody, not a failure
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<string | null>(null); // the group whose "back to the deployed defaults" awaits a yes (one at a time, keyed by group)
   const [log, setLog] = useState<LogLine[] | null>(null);
   const [logFailed, setLogFailed] = useState(false);
+  const [logMoved, setLogMoved] = useState(false);
 
   const load = useCallback(() => {
     const mine = epoch();
-    setFailed(false);
-    loadLimits().then((g) => { if (mine === epoch()) setGroups(g); }, () => { if (mine === epoch()) setFailed(true); });
-  }, [epoch]);
+    setFailed(false); setMoved(false);
+    loadLimits(who().subject).then((g) => { if (mine === epoch()) setGroups(g); }, (e) => { if (mine !== epoch()) return; if (isSubjectChanged(e)) setMoved(true); else setFailed(true); });
+  }, [epoch, who]);
   useEffect(() => { load(); }, [load]);
 
   const run = async (g: LimitGroup, preset: string | null) => {
@@ -229,7 +231,8 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
     setBusy(g.group);
     setMsg((m) => ({ ...m, [g.group]: "" }));
     // judged for the person who clicked (rwr-settings-guards-r2): whoami before the write, the page again after it
-    const w = await guardedWrite(who(), who, () => (preset === null ? resetGroup(g.group) : applyPreset(g.group, preset)));
+    const click = who(); // the person who clicked: the write carries THEIR subject (a later who() may already name someone else)
+    const w = await guardedWrite(click, who, () => (preset === null ? resetGroup(g.group, click.subject) : applyPreset(g.group, preset, click.subject)));
     setBusy(null);
     if (w.kind === "other") { setMsg((m) => ({ ...m, [g.group]: "" })); onStale(); return; } // the person changed: nothing of this answer is shown, the page reads again
     if (w.kind === "unknown") { setMsg((m) => ({ ...m, [g.group]: NOT_CONFIRMED })); return; }
@@ -242,11 +245,12 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
   };
   const showLog = () => {
     const mine = epoch();
-    setLogFailed(false);
-    loadLog().then((l) => { if (mine === epoch()) setLog(l); }, () => { if (mine === epoch()) setLogFailed(true); });
+    setLogFailed(false); setLogMoved(false);
+    loadLog(who().subject).then((l) => { if (mine === epoch()) setLog(l); }, (e) => { if (mine !== epoch()) return; if (isSubjectChanged(e)) setLogMoved(true); else setLogFailed(true); });
   };
   const label = (k: string) => (groups ?? []).flatMap((g) => g.values).find((v) => v.key === k)?.label ?? k;
 
+  if (moved) return <p className="meta" role="status" data-testid="limits-moved">{SUBJECT_MOVED} <button type="button" onClick={load}>Try again</button></p>;
   if (failed) return <p className="meta" data-testid="limits-failed">Could not load the research limits. <button type="button" onClick={load}>Try again</button></p>;
   if (groups === null) return <p className="meta" role="status" data-testid="limits-loading">Loading the research limits...</p>;
   return (
@@ -293,7 +297,8 @@ function LimitsPanel({ epoch, who, onStale }: { epoch: () => number; who: () => 
       <div className="srow" data-testid="limits-log">
         <div className="s-main">
           <span className="s-label">Who changed what</span>
-          {log === null && !logFailed && <p className="meta"><button type="button" onClick={showLog} data-testid="log-show">Show the latest changes</button></p>}
+          {logMoved && <p className="meta" role="status" data-testid="log-moved">{SUBJECT_MOVED} <button type="button" onClick={showLog}>Try again</button></p>}
+          {log === null && !logFailed && !logMoved && <p className="meta"><button type="button" onClick={showLog} data-testid="log-show">Show the latest changes</button></p>}
           {logFailed && <p className="meta" role="alert" data-testid="log-failed">Could not read the log. <button type="button" onClick={showLog}>Try again</button></p>}
           {log !== null && log.length === 0 && <p className="meta" data-testid="log-empty">No change has been made yet.</p>}
           {log !== null && log.length > 0 && (

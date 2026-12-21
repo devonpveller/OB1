@@ -13,6 +13,7 @@
 // report must not be read for anyone but its owner.
 import { api, ApiError } from "../../lib/api";
 import { readSettings } from "../../lib/settings-read";
+import { pageSubject } from "../../lib/page-subject";
 import { isActive, isShown } from "../discover/discover-model";
 import { sourceIdOf as leafSource } from "../discover/discover-data";
 import { gapProblem } from "../document-editor/coverage-data";
@@ -27,7 +28,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 // the steps this tab opens at: the person's setting (1 to 3, capped to 2 here), else 2. A failed read is the default, not an error.
 export async function readSteps(): Promise<1 | 2> {
   try {
-    const data = await readSettings();
+    const data = await readSettings(pageSubject());
     const row = (Array.isArray(data?.settings) ? data.settings : []).find((s: any) => s && s.key === HOW_FAR_KEY) as { value?: unknown } | undefined;
     return stepsOf(row?.value);
   } catch { return stepsOf(null); }

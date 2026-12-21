@@ -14,6 +14,7 @@ import {
   type Drift, type NewSinceView, type Pair,
 } from "./insights-b-data";
 import { Failed, useSlot } from "./slot";
+import { isSubjectChanged } from "../../lib/api";
 
 type Name = (topic: string) => string;
 const SETTINGS_LIBRARY = settingsHref({ pane: "library", row: SUGGESTIONS_KEY, from: "library" });
@@ -21,7 +22,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 // ── the switch: Settings > Library "Show suggestions" ──
 export function useSuggestions(enabled: boolean, version: number) {
-  return useSlot<boolean>(readSuggestionsOn, [version], enabled);
+  // rwr-callers-subject: the server says the session is someone else's (412 subject_changed): "other", not a failure. Nothing was read, so nothing is
+  // suggested (null = not known, as while it loads) and no card says the server is not answering; the shell hands the page to the new person.
+  return useSlot<boolean | null>(() => readSuggestionsOn().catch((e) => { if (isSubjectChanged(e)) return null; throw e; }), [version], enabled);
 }
 
 const LAST: Record<string, string> = { open: "opened it", minutes: "read it", cite: "cited it", search: "searched for it", research: "researched it", discuss: "discussed it", save: "saved it" };

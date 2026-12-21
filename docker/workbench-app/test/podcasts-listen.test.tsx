@@ -15,6 +15,7 @@ import { createFake, type Who } from "../e2e/podcasts-fake.mjs";
 
 let fake = createFake();
 let who: Who = "alice";
+let force412 = false; // rwr-callers-subject: every settings request answers 412 subject_changed
 const ids: Record<string, string> = {};
 const MARK_A = "ALPHA-PLANTED-9f3c", MARK_B = "BRAVO-PLANTED-71d2", HOSTILE = "<img src=x onerror=alert(1)>HOSTILE-STAGE-5e5e";
 
@@ -31,11 +32,12 @@ function seed() {
 function stub() {
   setFetcher(async (u, init) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (force412 && u.startsWith("/workbench/settings")) return new Response(JSON.stringify({ error: "the signed-in person is not the one this page is for: nothing was read or changed", code: "subject_changed" }), { status: 412 });
     const a = fake.handle((init?.method ?? "GET").toUpperCase(), u, body, who);
     return new Response(JSON.stringify(a.body ?? {}), { status: a.status });
   });
 }
-beforeEach(() => { seed(); who = "alice"; stub(); resetPlayerForTests(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
+beforeEach(() => { force412 = false; seed(); who = "alice"; stub(); resetPlayerForTests(); resetState(); clearRequestLog(); window.localStorage.clear(); window.sessionStorage.clear(); window.history.pushState({}, "", "/podcasts"); });
 afterEach(() => { cleanup(); });
 
 const open = async (subject = "u-alice") => {
@@ -218,6 +220,25 @@ describe("the chosen tab is kept on the server, per person, and nowhere in the b
     expect(tabBtn("all").getAttribute("aria-selected")).toBe("true");
     expect(stored("u-bob")).toBeUndefined();
     expect((await readTab()).tab).toBeNull();
+  });
+  it("rwr-callers-subject: a tab write answered 412 subject_changed lands nowhere, says nothing, and is not retried", async () => {
+    await open();
+    force412 = true;
+    const readsBefore = requestLog().filter((r) => r.method === "GET" && r.url === "/workbench/settings").length;
+    await clickTab("failed");
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(puts()).toEqual([`/workbench/settings/${TAB_KEY}`]); // one PUT: a 412 is not the version conflict, so no re-read and no second write
+    expect(requestLog().filter((r) => r.method === "GET" && r.url === "/workbench/settings").length).toBe(readsBefore); // no re-read
+    expect(stored("u-alice")).toBeUndefined();
+    expect(document.body.textContent).not.toMatch(/could not confirm|signed-in person|not kept/i);
+    expect(tabBtn("failed").getAttribute("aria-selected")).toBe("true");
+  });
+  it("rwr-callers-subject: a tab read answered 412 opens on All and says nothing", async () => {
+    fake.t.settings.set("u-alice|" + TAB_KEY, { value: "pinned", version: 3 });
+    force412 = true;
+    await open();
+    expect(tabBtn("all").getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).not.toMatch(/signed-in person/i);
   });
   it("a value the server holds that is no tab (a word from the future, a number) opens on All", async () => {
     fake.t.settings.set("u-alice|" + TAB_KEY, { value: "mine", version: 3 });

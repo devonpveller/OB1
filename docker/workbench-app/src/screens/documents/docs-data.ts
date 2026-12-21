@@ -10,6 +10,7 @@
 import { api, ApiError } from "../../lib/api";
 import { ownWords } from "../../lib/failure-text";
 import { readSettings } from "../../lib/settings-read";
+import { pageSubject, subjectOpts } from "../../lib/page-subject";
 
 export type Tab = "active" | "archived" | "trash";
 export type Link = { kind: string; id: string };
@@ -216,13 +217,13 @@ export const SORTS = [["edited", "Edited"], ["title", "Title"], ["folder", "Fold
 export type Sort = (typeof SORTS)[number][0];
 export const isSort = (x: unknown): x is Sort => SORTS.some(([k]) => k === x);
 export async function readSort(): Promise<{ sort: Sort | null; version: number }> {
-  const data = (await readSettings()) as { settings?: { key: string; value: unknown; version: number }[] };
+  const data = (await readSettings(pageSubject())) as { settings?: { key: string; value: unknown; version: number }[] };
   const row = (Array.isArray(data.settings) ? data.settings : []).find((x) => x?.key === SORT_KEY);
   return { sort: isSort(row?.value) ? row!.value as Sort : null, version: typeof row?.version === "number" ? row.version : 0 };
 }
 // the new version; a stale one is a 409 (the caller reads again and tries once more)
 export async function writeSort(sort: Sort, version: number): Promise<number> {
-  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(SORT_KEY)}`, { value: sort, version });
+  const { data } = await api<{ version?: number }>("PUT", `/workbench/settings/${encodeURIComponent(SORT_KEY)}`, { value: sort, version }, subjectOpts());
   return typeof data.version === "number" ? data.version : version + 1;
 }
 const label = (d: DocRow) => (d.folder === "" ? "Unfiled" : d.folder);

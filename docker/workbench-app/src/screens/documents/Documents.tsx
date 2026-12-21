@@ -9,7 +9,7 @@
 // Everything is read and written through docs-data.ts (lib/api.ts); nothing is kept in the browser. The page is
 // keyed by the signed-in subject, so another person on this page never sees the previous person's rows.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ApiError } from "../../lib/api";
+import { ApiError, isSubjectChanged } from "../../lib/api";
 import { forgetSettingsRead } from "../../lib/settings-read";
 import type { ScreenProps } from "../../routes";
 import { Link } from "../../shell/Link";
@@ -162,7 +162,8 @@ function DocumentsFor({ subject }: { subject: string }) {
           sortVer.current = (await readSort()).version;
           if (!(await mayWrite(epoch))) return;
           sortVer.current = await writeSort(s, sortVer.current);
-        } catch { if (live.current && stateEpoch() === epoch) setErr("Your sort could not be kept for next time."); }
+        } catch (e2) { // rwr-callers-subject: a 412 (the session is someone else's) wrote nothing and says nothing
+          if (live.current && stateEpoch() === epoch && !isSubjectChanged(e2)) setErr("Your sort could not be kept for next time."); }
       }
     });
   };

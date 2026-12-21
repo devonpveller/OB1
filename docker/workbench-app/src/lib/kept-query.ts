@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
 import { forgetSettingsRead, readSettings } from "./settings-read";
+import { pageSubject, subjectOpts } from "./page-subject";
 import { getLockedDocument, onStateReset, stateEpoch, subscribeState } from "./state";
 
 export const KEPT_BOXES = ["ctrl_k", "library", "documents", "podcasts", "imports", "shifting", "runs"] as const;
@@ -180,7 +181,7 @@ export function loadKept(): Promise<void> {
   const edits0 = new Map(KEPT_BOXES.map((b) => [b, dataOf(b).edits] as const)); // what each box had seen of this page's changes when the read began
   const p = (async () => {
     try {
-      const data = (await readSettings()) as { settings?: SettingOut[] };
+      const data = (await readSettings(pageSubject())) as { settings?: SettingOut[] };
       if (my !== gen) return;
       const list = Array.isArray(data.settings) ? data.settings : [];
       for (const box of KEPT_BOXES) {
@@ -191,7 +192,8 @@ export function loadKept(): Promise<void> {
         d.loaded = true;
       }
     } catch {
-      // the account could not be read (down, signed out): the boxes work in memory and say nothing; the next open tries again
+      // the account could not be read (down, signed out, or the server says the session is someone else's: 412 subject_changed, rwr-callers-subject):
+      // nothing is merged, the boxes work in memory and say nothing; the next open tries again
     } finally {
       if (my === gen) emit();
     }
@@ -235,7 +237,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
       const url = `/workbench/settings/${encodeURIComponent(keptKey(box))}`;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const { data } = await api<{ version?: number }>("PUT", url, { value: wire(d, slot), version: d.version });
+          const { data } = await api<{ version?: number }>("PUT", url, { value: wire(d, slot), version: d.version }, subjectOpts());
           if (!still()) return false;
           d.version = typeof data.version === "number" ? data.version : d.version + 1;
           saved = true;
@@ -243,7 +245,7 @@ function push(box: KeptBox, slot: string): Promise<boolean> {
         } catch (e) {
           if (!(e instanceof ApiError) || e.status !== 409 || attempt > 0) throw e;
           forgetSettingsRead();
-          const list = ((await readSettings()) as { settings?: SettingOut[] }).settings ?? [];
+          const list = ((await readSettings(pageSubject())) as { settings?: SettingOut[] }).settings ?? [];
           if (!still()) return false;
           const s = list.find((x) => x.key === keptKey(box));
           const theirs = normalize(s?.value);

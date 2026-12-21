@@ -5,6 +5,7 @@
 // ONE body: the preview and the start are built from the same StartBody; the start adds only approved_question (the
 // exact text the preview showed), so what the person read is what the start sends, or the server refuses (409).
 import { api, ApiError } from "../../lib/api";
+import { subjectOpts } from "../../lib/page-subject";
 import { readDocuments } from "../home/home-data";
 
 export type Depth = "quick" | "standard" | "deep";
@@ -182,7 +183,7 @@ export function refusalWords(code: string | null): { what: string; fix: string }
 // so a bad or missing value changes nothing. Never kept in the browser.
 export type StartDefaults = { depth: Depth | null; askOver: number | null };
 export async function readStartDefaults(): Promise<StartDefaults> {
-  const { data } = await api<{ settings?: { key: string; value: unknown; is_default?: boolean }[] }>("GET", "/workbench/settings");
+  const { data } = await api<{ settings?: { key: string; value: unknown; is_default?: boolean }[] }>("GET", "/workbench/settings", undefined, subjectOpts());
   const list = Array.isArray(data.settings) ? data.settings : [];
   const val = (k: string) => list.find((s) => s.key === k && s.is_default !== true)?.value;
   const d = val("research.default_depth");
