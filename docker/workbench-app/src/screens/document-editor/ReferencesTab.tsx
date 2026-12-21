@@ -36,6 +36,11 @@ export type ReferencesTabProps = {
   save: (commit: boolean) => Promise<boolean>; // the writing surface's own save: the server's holders follow the saved text
   ifSamePerson: <T>(write: () => Promise<T> | T) => Promise<{ ran: true; value: T } | { ran: false }>;
   openSource: (t: DrawerTarget) => void;      // the side drawer
+  // rwr-doc-tools-panel: the one component serves two tools of the list. "refs" is References (To place, Cited in this document);
+  // "find" is Find sources (the search, moved out from the bottom of References). Both read the queue and the holders: the search
+  // leaves out what is already cited and says what already waits.
+  mode?: "refs" | "find";
+  onQueued?: (total: number) => void;         // the queue's real size, for the number on the References tool
 };
 
 // A 409 on a queue add means one of two things (repo/pending_refs.ts): the same cite is already waiting (the body's detail names the row), or the
@@ -49,7 +54,9 @@ const FULL = "the To place queue for this document is full";
 const NOT_SAME = "Not sent: this page could not confirm that you are still the person who opened this document. Nothing was changed.";
 const QUALITY_LANES = 4;
 
-export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, openSource }: ReferencesTabProps) {
+export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, openSource, mode = "refs", onQueued }: ReferencesTabProps) {
+  const onQueuedRef = useRef(onQueued);
+  onQueuedRef.current = onQueued;
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const [pending, setPending] = useState<Load<PendingRow[]>>({ s: "loading" });
@@ -74,6 +81,7 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
       if (!live.current) return;
       setPending({ s: "ready", v: r.rows });
       setPendingTotal(r.total);
+      onQueuedRef.current?.(r.total);
       // titles are read again on EVERY read of the queue: a source that has become unreadable since must not keep its old title
       for (const sid of new Set(r.rows.flatMap((x) => (x.source_id ? [x.source_id] : [])))) {
         readSourceTitle(sid).then((t) => { if (live.current) setTitles((m) => ({ ...m, [sid]: t })); }, () => {});
@@ -324,9 +332,10 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
   const sources = find.s === "ready" ? find.found.filter((c) => (c.kind === "source" || c.kind === "report") && !citedIds.has(c.id.toLowerCase())) : [];
 
   return (
-    <div className="refs" data-testid="refs-tab">
+    <div className="refs" data-testid={mode === "find" ? "find-tab" : "refs-tab"}>
       {msg && <p className="meta refs-msg" role="status" data-testid="refs-msg">{msg}</p>}
 
+      {mode === "refs" && <>
       <section aria-labelledby="refs-toplace">
         <h3 id="refs-toplace" className="sec">To place</h3>
         {pending.s === "loading" && <p className="meta" role="status">Loading...</p>}
@@ -419,9 +428,10 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
           </ol>
         )}
       </section>
+      </>}
 
-      <section aria-labelledby="refs-find">
-        <h3 id="refs-find" className="sec">Find sources</h3>
+      {mode === "find" && <>
+      <section aria-label="Find sources">
         <form className="refs-find" onSubmit={(e) => { e.preventDefault(); void search(); }}>
           <label className="sr-only" htmlFor="refs-find-q">Search for sources</label>
           <input id="refs-find-q" type="search" className="refs-q" data-testid="find-q" value={q} placeholder="Search sources by title or words" onChange={(e) => setQ(e.target.value)} />
@@ -449,6 +459,7 @@ export function ReferencesTab({ path, body, getBody, view, save, ifSamePerson, o
           </ul>
         )}
       </section>
+      </>}
     </div>
   );
 }

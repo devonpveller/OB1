@@ -3,7 +3,7 @@
 // server's file / history / research / reference routes). Env: APP_IP, CH (Chrome host), LAB_KEY. /axe/axe.min.js is
 // axe-core. Every check prints PASS/FAIL; exit 1 on any failure.
 // "A second tab" is the driver writing the same file straight at the stub (the same route and the same if_match rule).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { uid } from "./docs-fake.mjs";
 import { overflowExpr } from "./overflow.mjs";
 
@@ -34,7 +34,7 @@ await viewport(1440, 900);
 const stub = async (p, method = "GET") => (await fetch(`http://stub:9000${p}`, { method })).json();
 const setMode = (m) => stub(`/__mode/${m}`, "POST");
 const scheme = (v) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: v }] });
-const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36, a: 65, s: 83, r: 82 };
+const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, End: 35, Home: 36, a: 65, s: 83, r: 82 };
 const key = async (k, modifiers = 0, commands) => {
   const vk = KEYS[k] ?? k.toUpperCase().charCodeAt(0);
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: k, code: k.length === 1 ? "Key" + k.toUpperCase() : k, windowsVirtualKeyCode: vk, modifiers, ...(commands ? { commands } : {}) });
@@ -151,22 +151,27 @@ await key("Escape");
 ok(await until(`!document.querySelector('[data-testid=source-drawer]')`), "Esc closes the drawer");
 
 // ---- 6. the In this doc tabs
-const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`));
-ok(JSON.stringify(names) === JSON.stringify(["References", "Coverage", "Topics", "Refine", "History", "Details", "Export"]), `seven tabs: ${names}`);
-// what each tab really renders today: References, Coverage, Topics (rwr-topics) History (rwr-doc-history / history-polish), Details and Export (rwr-doc-details-export) are built
-// (their own panel, no placeholder); the others say plainly they are not built yet. No tab shows an alert or a blank (rw-e2e-sronly-404:
-// this once asserted "not built yet" for all seven; V6 landing fix 7: Topics and History are built in the integrated app)
-const BUILT = { References: "refs-tab", Coverage: "cov-panel", Topics: "tpc-panel", History: "hist-panel", Details: "details", Export: "export" };
+// rwr-doc-tools-panel: a vertical list of seven tools in the canvas order (canvas v95, project/Document.dc.html), Refine is gone
+const names = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.firstChild.textContent.trim()))`));
+const ORDER = ["References", "Find sources", "Coverage", "Topics", "History", "Details", "Export"];
+ok(JSON.stringify(names) === JSON.stringify(ORDER), `seven tools in the canvas order: ${names}`);
+ok(!/Refine|not built yet/.test(await ev(`document.querySelector('[data-testid=in-this-doc]').innerText`)), "no Refine tool and no 'not built yet' anywhere in the tool area");
+// every tool is built: its own panel, the title / "this document" tag / blurb above it, never an alert or a blank
+const BUILT = { References: "refs-tab", "Find sources": "find-tab", Coverage: "cov-panel", Topics: "tpc-panel", History: "hist-panel", Details: "details", Export: "export" };
+const ID = { References: "references", "Find sources": "find", Coverage: "coverage", Topics: "topics", History: "history", Details: "details", Export: "export" };
 const tabSeen = {};
 for (const t of names) {
-  await click(`[data-testid=dtab-${t.toLowerCase()}]`);
-  tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\./.test(document.querySelector('[role=tabpanel]').textContent),real:${JSON.stringify(BUILT[t] ?? null)}?!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t] ?? "none"}]'):null,a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length})`));
+  await click(`[data-testid=dtab-${ID[t]}]`);
+  tabSeen[t] = JSON.parse(await ev(`JSON.stringify({p:document.querySelector('[role=tabpanel]').textContent.trim(),soon:/ is not built yet\\./.test(document.querySelector('[role=tabpanel]').textContent),real:!!document.querySelector('[role=tabpanel] [data-testid=${BUILT[t]}]'),a:document.querySelectorAll('[data-testid=in-this-doc] [role=alert]').length,title:document.querySelector('[data-testid=dhead] h2').textContent,tag:document.querySelector('[data-testid=dhead] .doc-tool-tag').textContent,blurb:document.querySelector('[data-testid=dhead-blurb]').textContent.length})`));
 }
-const truth = names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && (BUILT[t] ? tabSeen[t].real === true && !tabSeen[t].soon : tabSeen[t].soon && tabSeen[t].p.includes(`${t} is not built yet`)));
-ok(truth, `each tab renders what it is today: ${Object.keys(BUILT).join(" and ")} their own panel, the rest "<tab> is not built yet", never an alert or a blank: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, BUILT[t] ? tabSeen[t].real : tabSeen[t].soon])))}`);
+ok(names.every((t) => tabSeen[t].p.length > 0 && tabSeen[t].a === 0 && tabSeen[t].real === true && !tabSeen[t].soon && tabSeen[t].title === t && tabSeen[t].tag === "this document" && tabSeen[t].blurb > 40), `each tool shows its title, the 'this document' tag, a blurb and its own panel: ${JSON.stringify(Object.fromEntries(names.map((t) => [t, { real: tabSeen[t].real, alerts: tabSeen[t].a, soon: tabSeen[t].soon, title: tabSeen[t].title, tag: tabSeen[t].tag, blurb: tabSeen[t].blurb, p: tabSeen[t].p.length }])))}`);
 await ev(`document.querySelector('[data-testid=dtab-references]').click(); document.querySelector('[data-testid=dtab-references]').focus()`);
-await key("ArrowRight"); await key("End");
-ok(await ev(`document.activeElement.textContent`) === "Export" && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowRight and End move between the tabs");
+await key("ArrowDown"); await key("ArrowDown");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Coverage") && await ev(`document.activeElement.getAttribute('aria-selected')`) === "true", "ArrowDown moves down the vertical list");
+await key("End");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Export"), "End moves to the last tool");
+await key("ArrowUp");
+ok((await ev(`document.activeElement.textContent`)).startsWith("Details"), "ArrowUp moves up the vertical list");
 await click("[data-testid=dtab-references]");
 
 // ---- 7. selected-text toolbar: Research this (keyboard and mouse)
@@ -303,6 +308,128 @@ const acct = (await stub("/__log")).filter((x) => x.url.startsWith("/workbench/s
 ok(acct.length > 0 && acct.every((x) => !/PLANTED|ALPHA/.test(x.body)), "the account keys written hold identifiers only");
 const fromCache = events.filter((e) => e.method === "Network.responseReceived" && /\/workbench\//.test(e.params.response.url) && (e.params.response.fromDiskCache || e.params.response.fromServiceWorker));
 ok(fromCache.length === 0, "no /workbench/ read was answered from the browser's cache");
+
+// ---- 14. rwr-doc-tools-panel: the numbers on the list at 0, 1, a typical count, 99 and 100 (never one fixed fixture), the layout at 1440 and 400 px
+const SHOTS = existsSync("/shots") ? "/shots" : null;
+const shot = async (name) => { if (!SHOTS) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(r.result.data, "base64")); };
+const listText = () => ev(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))`).then(JSON.parse);
+const SIZES = [[0, 0, 0, "0 queued", "0 open", "0 changes"], [1, 1, 1, "1 queued", "1 open", "1 change"], [6, 4, 2, "6 queued", "4 open", "2 changes"], [99, 99, 99, "99 queued", "99 open", "99 changes"], [100, 100, 100, "99+ queued", "99+ open", "99+ changes"]];
+for (const [q, g, c, wq, wo, wc] of SIZES) {
+  await stub("/__reset", "POST"); await setMode("alice");
+  await stub(`/__plant/${q}/${g}/${c}`, "POST");
+  await openDoc();
+  const want = [`References ${wq}`, "Find sources", `Coverage ${wo}`, "Topics", `History ${wc}`, "Details", "Export"];
+  ok(await until(`JSON.stringify([...document.querySelectorAll('[data-testid=in-this-doc] [role=tab]')].map(t=>t.textContent))===${JSON.stringify(JSON.stringify(want))}`, 80), `the list at ${q} queued / ${g} gaps / ${c} changes reads ${JSON.stringify(want)}: ${JSON.stringify(await listText())}`);
+}
+// the tool survives a reload (the address of this document keeps it; nothing is stored in the browser)
+await stub("/__reset", "POST"); await setMode("alice");
+await openDoc();
+await click("[data-testid=dtab-history]");
+ok((await ev("location.search")) === "?tool=history", `the choice is in the address: ${await ev("location.search")}`);
+await reload();
+// the reload keeps the address (?tool=history): wait for the editor where the page already is, never navigate to the plain document address
+ok(await until(`!!document.querySelector('[data-testid=doc-editor] .cm-content') && /^v\\d/.test(document.querySelector('[data-testid=doc-version]')?.textContent||'')`), "reopened");
+ok(await until(`document.querySelector('[data-testid=dtab-history]')?.getAttribute('aria-selected')==='true'`), "History is still the tool after a reload");
+// a planted private title never reaches the page title or the address
+ok(!/ALPHA/.test(await ev("document.title + location.href")), "no private title in the page title or the address");
+await go(H(CPU) + "?tool=refine");
+await until(`!!document.querySelector('[data-testid=dtab-references]')`);
+ok(await ev(`document.querySelector('[data-testid=dtab-references]').getAttribute('aria-selected')`) === "true", "an unknown ?tool= falls back to References");
+for (const w of [1440, 400]) {
+  await viewport(w, 900);
+  await stub("/__reset", "POST"); await setMode("alice");
+  await stub("/__plant/100/100/100", "POST");
+  await openDoc();
+  await until(`/99\\+ queued/.test(document.querySelector('[data-testid=dtab-references]')?.textContent||'')`, 80);
+  for (const t of names) {
+    await click(`[data-testid=dtab-${ID[t]}]`);
+    await sleep(250);
+    const o = await ev(overflowExpr({ root: "main", scroll: "any", edge: "right" }));
+    ok(o.length === 0, `at ${w}px, ${t} (largest fixture): nothing in main overflows` + (o.length ? " " + JSON.stringify(o) : ""));
+    await axe(`${w}px, ${t} tool`);
+    await shot(`doc-tools-${w}-${ID[t]}`);
+  }
+  const lay = JSON.parse(await ev(`(()=>{const a=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(), l=document.querySelector('.doc-tools-list').getBoundingClientRect(), m=document.querySelector('.doc-tools-main').getBoundingClientRect(); return JSON.stringify({aw:Math.round(a.width), listLeftOfPanel:l.right<=m.left+1, listAbovePanel:l.bottom<=m.top+1})})()`));
+  if (w === 1440) ok(lay.aw === 440 && lay.listLeftOfPanel, `1440 px: the aside is 440 px wide with the list beside the panel: ${JSON.stringify(lay)}`);
+  else ok(lay.listAbovePanel, `400 px: the list sits above the panel: ${JSON.stringify(lay)}`);
+  if (w === 1440) {
+    // fidelity to canvas v116 (project/Document.dc.html): the computed colours, the flat frame, the one-line label, whole words, rows about 32 px
+    await click("[data-testid=dtab-references]");
+    const st = JSON.parse(await ev(`(()=>{const q=(s)=>document.querySelector(s),c=(e,p)=>getComputedStyle(e)[p],a=q('[data-testid=in-this-doc]'),w=q('.doc-tools-list-wrap'),on=q('.doc-tools-list .toolon'),h=q('[data-testid=dhead]'),lab=q('.doc-tools-list-wrap > .doc-tools-lab'),topics=q('[data-testid=dtab-topics]');return JSON.stringify({list:c(w,'backgroundColor'),listEdge:c(w,'borderRightColor'),on:c(on,'backgroundColor'),head:c(h,'backgroundColor'),headEdge:c(h,'borderBottomColor'),radius:c(a,'borderTopLeftRadius'),bl:c(a,'borderLeftWidth'),bt:c(a,'borderTopWidth'),br:c(a,'borderRightWidth'),bb:c(a,'borderBottomWidth'),labH:Math.round(lab.getBoundingClientRect().height),wrap:c(on,'overflowWrap'),tH:Math.round(topics.getBoundingClientRect().height)})})()`));
+    ok(st.list === "rgb(255, 250, 240)" && st.on === "rgb(251, 241, 223)", `the list column is #fffaf0 and the selected tool #fbf1df: ${st.list} / ${st.on}`);
+    ok(st.head === "rgb(255, 252, 246)" && st.headEdge === "rgb(240, 226, 196)" && st.listEdge === "rgb(240, 226, 196)", `the panel header is #fffcf6 and the hairlines #f0e2c4: ${st.head} ${st.headEdge} ${st.listEdge}`);
+    ok(st.radius === "0px" && st.bl === "1px" && st.bt === "0px" && st.br === "0px" && st.bb === "0px", `the aside is a flat pane with a left border only: ${JSON.stringify([st.radius, st.bl, st.bt, st.br, st.bb])}`);
+    // THE FIDELITY BAR (fix round 2): one table of every visible box and type property of the tool area, the expected value read from the
+    // canvas v116 artboard (project/Document.dc.html lines 164-176 and the .tool / .toolon / .count / .meta / .lab rules, lines 36-48). A CSS
+    // change to a property in this table fails here; a property not in this table is not part of the bar. [min, max] = a pixel range.
+    const PX = (n) => `${n}px`, P4 = (t, r, b, l) => ({ paddingTop: PX(t), paddingRight: PX(r), paddingBottom: PX(b), paddingLeft: PX(l) });
+    const NOB = { borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderLeftWidth: "0px" };
+    const AMBER = "rgb(110, 65, 0)", MUTED = "rgb(91, 102, 112)", HAIR = "rgb(240, 226, 196)", LINE = "rgb(222, 219, 210)";
+    const TOOL = { ...P4(8, 0, 8, 0), ...NOB, borderTopLeftRadius: "8px", borderTopRightRadius: "8px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px", rowGap: "2px", flexDirection: "column", alignItems: "center", display: "flex", fontSize: "11px", color: AMBER, textAlign: "center", marginTop: "0px", marginBottom: "0px", lineHeight: [15.9, 16.0], letterSpacing: "normal", fontFamily: /IBM Plex Sans/ };
+    const BAR = [
+      ["aside", "[data-testid=in-this-doc]", { width: [439.5, 440.5], display: "flex", backgroundColor: "rgb(255, 255, 255)", borderLeftWidth: "1px", borderLeftStyle: "solid", borderLeftColor: LINE, borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderTopLeftRadius: "0px", borderBottomRightRadius: "0px", flexDirection: "row" }],
+      ["list column", ".doc-tools-list-wrap", { width: [75.5, 76.5], ...P4(10, 0, 10, 0), rowGap: "2px", display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: "rgb(255, 250, 240)", borderRightWidth: "1px", borderRightStyle: "solid", borderRightColor: HAIR, borderLeftWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" }],
+      ["IN THIS DOC label", ".doc-tools-list-wrap > .doc-tools-lab", { fontSize: "9px", letterSpacing: "0.72px", textTransform: "uppercase", color: AMBER, textAlign: "center", fontWeight: "400", paddingTop: "0px", paddingBottom: "6px", whiteSpace: "nowrap", fontFamily: /IBM Plex Mono/ }],
+      ["selected tool", ".doc-tools-list .toolon", { ...TOOL, fontWeight: "600", backgroundColor: "rgb(251, 241, 223)", width: [64, 70] }],
+      ["unselected tool (Topics)", "[data-testid=dtab-topics]", { ...TOOL, fontWeight: "400", backgroundColor: "rgba(0, 0, 0, 0)", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Details)", "[data-testid=dtab-details]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Export)", "[data-testid=dtab-export]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [31.7, 32.2] }],
+      ["unselected tool (Find sources)", "[data-testid=dtab-find]", { ...TOOL, fontWeight: "400", width: [64, 64], height: [47.6, 48.2] }],
+      ["tool with a count (Coverage)", "[data-testid=dtab-coverage]", { ...TOOL, fontWeight: "400", width: [64, 64] }],
+      ["the count under a tool", "[data-testid=dtab-coverage] .count", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", marginLeft: "0px", marginRight: "0px", textAlign: "center", fontWeight: "400", fontFamily: /IBM Plex Mono/, whiteSpace: "normal", lineHeight: [17.35, 17.45], letterSpacing: "normal", width: [1, 64.5] }],
+      ["panel header", "[data-testid=dhead]", { ...P4(14, 16, 12, 16), rowGap: "8px", display: "flex", flexDirection: "column", backgroundColor: "rgb(255, 252, 246)", borderBottomWidth: "1px", borderBottomStyle: "solid", borderBottomColor: HAIR, borderTopWidth: "0px", borderLeftWidth: "0px", borderRightWidth: "0px" }],
+      ["panel title row", ".doc-tool-title", { display: "flex", columnGap: "8px", alignItems: "baseline" }],
+      ["panel title", "[data-testid=dhead] h2", { fontSize: "15px", fontWeight: "600", marginTop: "0px", marginBottom: "0px", lineHeight: [21.7, 21.8], fontFamily: /IBM Plex Sans/, letterSpacing: "normal" }],
+      ["'this document' tag", ".doc-tool-tag", { fontSize: "11px", letterSpacing: "0.88px", textTransform: "uppercase", color: AMBER, fontFamily: /IBM Plex Mono/, lineHeight: [15.9, 16.0] }],
+      ["blurb", "[data-testid=dhead-blurb]", { fontSize: "12px", color: MUTED, marginTop: "0px", marginBottom: "0px", lineHeight: [17.35, 17.45], fontFamily: /IBM Plex Sans/, letterSpacing: "normal", fontWeight: "400" }],
+    ];
+    const bar = JSON.parse(await ev(`(()=>{const out={};for(const [n,s] of ${JSON.stringify(BAR.map((b) => [b[0], b[1]]))}){const e=document.querySelector(s);if(!e){out[n]=null;continue;}const cs=getComputedStyle(e),r=e.getBoundingClientRect(),o={width:r.width,height:r.height};for(const k of ${JSON.stringify([...new Set(BAR.flatMap((b) => Object.keys(b[2])))])})o[k]=k in o?o[k]:cs[k];out[n]=o;}
+      const rows=[...document.querySelectorAll('.doc-tools-list .tool')].map((e)=>e.getBoundingClientRect()),h=document.querySelector('[data-testid=dhead]'),cs=getComputedStyle(h),kids=[...h.children].map((e)=>e.getBoundingClientRect().height),lw=document.querySelector('.doc-tools-list-wrap').getBoundingClientRect(),hr=h.getBoundingClientRect(),mr=document.querySelector('.doc-tools-main').getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect();
+      out.__counts=['references','coverage','history'].map((id)=>{const t=document.querySelector('[data-testid=dtab-'+id+']'),c=t.querySelector('.count'),tr=t.getBoundingClientRect(),cr=c.getBoundingClientRect(),lh=parseFloat(getComputedStyle(t).lineHeight),clh=parseFloat(getComputedStyle(c).lineHeight);return {id,h:tr.height,ch:cr.height,cw:cr.width,tw:tr.width,lh,clh,text:c.textContent};});
+      out.__gaps=rows.slice(1).map((r,i)=>Math.round((r.top-rows[i].bottom)*10)/10);
+      out.__headBox=Math.round((hr.height-(parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+parseFloat(cs.borderBottomWidth)+kids.reduce((a,b)=>a+b,0)+parseFloat(cs.rowGap)*kids.length))*10)/10; // the canvas's empty buttons row (Document.dc.html:185-187) is a zero-height flex item that still adds one gap: gaps = items (title row, blurb, [input row], the empty row) - 1 = kids.length
+      out.__cols={listW:lw.width,mainLeft:mr.left-lw.right,mainW:mr.width,asideW:ar.width,headTop:hr.top-mr.top,listTop:lw.top-ar.top};
+      return JSON.stringify(out);})()`));
+    const bad = [];
+    for (const [n, , want] of BAR) {
+      const got = bar[n];
+      if (!got) { bad.push(`${n}: not found`); continue; }
+      for (const [k, w] of Object.entries(want)) {
+        const g0 = got[k], g = typeof g0 === "string" && Array.isArray(w) && /px$/.test(g0) ? parseFloat(g0) : g0;
+        const good = Array.isArray(w) ? g >= w[0] && g <= w[1] : w instanceof RegExp ? w.test(String(g)) : String(g) === w;
+        if (!good) bad.push(`${n}.${k}: ${g} (canvas ${Array.isArray(w) ? w.join("-") : w})`);
+      }
+    }
+    for (const c of bar.__counts) {
+      const lines = c.ch / c.clh, label = (c.h - 16 - 2 - c.ch) / c.lh;
+      if (Math.abs(lines - Math.round(lines)) > 0.03 || lines < 0.97) bad.push(`count ${c.id} "${c.text}": ${c.ch}px is not whole lines of ${c.clh}`);
+      if (Math.abs(label - Math.round(label)) > 0.03 || label < 0.97) bad.push(`tool ${c.id}: height ${c.h} is not 8+8 + gap 2 + whole label lines (${label}) + the count`);
+      if (c.cw > c.tw + 0.5) bad.push(`count ${c.id} spills past its tool (${c.cw} > ${c.tw}): it must wrap`);
+    }
+    if (!bar.__gaps.every((g) => g === 2)) bad.push(`gap between tool rows: ${bar.__gaps} (canvas 2 each)`);
+    if (Math.abs(bar.__headBox) > 0.6) bad.push(`panel header height is not padding 14+12 + hairline + title row + blurb + 2 gaps of 8 (the canvas's always-present empty buttons row adds the second one) (off by ${bar.__headBox})`);
+    // the ABSOLUTE header on every tool (fix round 4): header = 14 + title row + 8 + blurb + 8 (the canvas's empty buttons row) + 12 + 1, and the body (the tab panel) starts at the header's bottom edge
+    const heads = {};
+    for (const t of names) {
+      await click(`[data-testid=dtab-${ID[t]}]`); await sleep(120);
+      heads[t] = JSON.parse(await ev(`(()=>{const h=document.querySelector('[data-testid=dhead]'),hr=h.getBoundingClientRect(),ar=document.querySelector('[data-testid=in-this-doc]').getBoundingClientRect(),row=h.querySelector('.doc-tool-title').getBoundingClientRect().height,bl=document.querySelector('[data-testid=dhead-blurb]').getBoundingClientRect().height,tp=document.querySelector('[role=tabpanel]').getBoundingClientRect().top,lh=parseFloat(getComputedStyle(document.querySelector('[data-testid=dhead-blurb]')).lineHeight);return JSON.stringify({h:hr.height,row,bl,lh,bodyTop:tp-ar.top,headBottom:hr.bottom-ar.top});})()`));
+    }
+    for (const [t, m] of Object.entries(heads)) {
+      const want = 14 + m.row + 8 + m.bl + 8 + 12 + 1;
+      if (Math.abs(m.h - want) > 0.6) bad.push(`${t}: header ${m.h} px, the canvas's is ${Math.round(want * 100) / 100} (14 + title row ${m.row} + 8 + blurb ${m.bl} + 8 for the empty buttons row + 12 + 1)`);
+      if (Math.abs(m.bodyTop - m.headBottom) > 0.6) bad.push(`${t}: the body starts ${m.bodyTop} px below the aside top, the header ends at ${m.headBottom}`);
+      if (Math.abs(m.bl / m.lh - Math.round(m.bl / m.lh)) > 0.03) bad.push(`${t}: blurb is not whole lines`);
+    }
+    if (Math.abs(heads.References.h - 134.31) > 0.7) bad.push(`References header ${heads.References.h} px (the canvas's, same Chrome and fonts as this lab: 134.31)`);
+    await click("[data-testid=dtab-references]"); await sleep(120);
+    if (bar.__cols.mainLeft !== 0 || bar.__cols.headTop !== 0 || bar.__cols.listTop !== 0) bad.push(`columns: ${JSON.stringify(bar.__cols)} (panel starts at the list column edge, header and list at the top of the aside)`);
+    ok(bad.length === 0, `fidelity bar: ${BAR.length} elements, ${BAR.reduce((a, b) => a + Object.keys(b[2]).length, 0)} property checks, row gaps, header height and columns all equal canvas v116` + (bad.length ? ": " + bad.join(" | ") : ""));
+    ok(st.labH < 24 && st.wrap === "normal" && st.tH >= 24 && st.tH <= 34,`the IN THIS DOC label keeps one line (${st.labH}px), words do not break mid-word (${st.wrap}), a row is about 32 px (${st.tH}px, at least 24 for the touch target)`);
+  }
+}
+await viewport(1440, 900);
+for (const sch of ["light", "dark"]) { await scheme(sch); await axe(`${sch} tool list (References)`); }
+await scheme("light");
 
 ws.close();
 await fetch(`http://${CH}:9222/json/close/${tgt.id}`).catch(() => {});

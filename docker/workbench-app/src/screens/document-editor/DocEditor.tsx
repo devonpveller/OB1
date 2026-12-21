@@ -36,6 +36,7 @@ import { HistoryTab } from "./HistoryTab";
 import { DetailsTab } from "./DetailsTab";
 import { ExportTab } from "./ExportTab";
 import { useChanges } from "./changes-data";
+import { readPending } from "./refs-data";
 import { SourceDrawer, type DrawerTarget } from "./SourceDrawer";
 import { PodAbout, sectionAt, sectionRepeats, snapToWords } from "../../components/about";
 
@@ -127,6 +128,16 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
   const cov = useCoverage(covCtx);
   // rwr-history-changes: the open changes live here so their number shows on the History tab while another tab is open
   const changes = useChanges(path, subject);
+  // rwr-doc-tools-panel: how many cites wait in To place, for the number on the References tool while another tool is open. The References
+  // and Find sources panels report the queue each time they read it; this read only fills the number in before either is opened.
+  const [queued, setQueued] = useState<number | null>(null);
+  const queuedSeen = useRef(false);
+  const reportQueued = useCallback((n: number) => { queuedSeen.current = true; setQueued(n); }, []);
+  useEffect(() => {
+    let on = true;
+    readPending(path).then((r) => { if (on && !queuedSeen.current) setQueued(r.total); }, () => {});
+    return () => { on = false; };
+  }, [path, subject]);
   const tabGo = useRef<((t: TabId) => void) | null>(null); // rwr-doc-details-export: the Details rows open the tab that holds the thing
 
   // ── the saving machine ──
@@ -475,7 +486,7 @@ function Writing({ path, docRef, subject, first }: { path: string; docRef: strin
           <div className="card doc-edit"><div className="doc-editor" ref={host} data-testid="doc-editor" /></div>
           <p className="meta doc-keys" data-testid="doc-keys">Tab or Esc leaves the text box · Ctrl+] indents · Ctrl+S saves a version · Alt+Enter beside a citation opens its source · Ctrl+Alt+R researches the selection</p>
         </div>
-        <InThisDoc panels={{ references: <ReferencesTab path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ coverage: cov.open, history: changes.count }} goto={tabGo} />
+        <InThisDoc panels={{ references: <ReferencesTab key="refs" mode="refs" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, find: <ReferencesTab key="find" mode="find" onQueued={reportQueued} path={path} body={body.current} getBody={() => body.current} view={view} save={save} ifSamePerson={ifSamePerson} openSource={setDrawer} />, coverage: <CoverageTab cov={cov} ctx={covCtx} />, topics: <TopicsTab cov={cov} ctx={covCtx} />, history: <HistoryTab path={path} subject={subject} settle={settleForHistory} release={endHold} unsaved={unsavedForHistory} adopt={adoptRestored} ifSamePerson={ifSamePerson} docRef={docRef} changes={changes} />, details: <DetailsTab path={path} subject={subject} getBody={() => body.current} cov={cov} pending={changes.count} go={(t) => tabGo.current?.(t)} />, export: <ExportTab path={path} subject={subject} settle={settleForHistory} release={endHold} ifSamePerson={ifSamePerson} /> }} badges={{ references: queued, coverage: cov.open, history: changes.count }} goto={tabGo} />
       </div>
       {about && <PodAbout kind="document" id={path} label={title} subject={subject} highlight={about.highlight} section={about.section} sectionRepeats={about.repeats} unsaved={() => dirty.current} onClose={() => setAbout(null)} />}
       {drawer && <SourceDrawer key={drawer.kind + drawer.id} target={drawer} docPath={path} subject={subject} onClose={() => { setDrawer(null); view.current?.focus(); }} />}

@@ -113,7 +113,7 @@ ok(await until(`!!document.querySelector('[data-testid=tpc-on-list]')`), "Add as
 const w = await gapWrites("alice");
 ok(w.length === 1 && JSON.parse(w[0].body).origin === "topic", "ONE write, origin topic");
 await click("[data-testid=dtab-coverage]");
-ok(await until(`document.querySelector('[data-testid=dtab-coverage]').textContent==='Coverage 1'`), "Coverage counts it");
+ok(await until(`document.querySelector('[data-testid=dtab-coverage]').textContent==='Coverage 1 open'`), "Coverage counts it");
 await click("[data-testid=dtab-topics]");
 await until(`!!document.querySelector('[data-testid=tpc-on-list]')`);
 ok(/on your list/i.test(await text("[data-testid=tpc-on-list]")), "back on Topics the same pair says it is on your list");

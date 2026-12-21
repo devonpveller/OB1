@@ -322,7 +322,7 @@ a.row:hover { background: var(--bg); }
 .doc-conflict { gap: 10px; border-color: var(--danger); background: var(--danger-soft); color: var(--fg); }
 .doc-conflict-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .doc-conflict-ask { display: flex; flex-direction: column; gap: 8px; }
-.doc-cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+.doc-cols { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 20px; align-items: start; }
 .doc-main { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 34px; }
 .sel-bar .docs-err { flex-basis: 100%; }
@@ -353,11 +353,25 @@ a.row:hover { background: var(--bg); }
 .ws-tb { position: absolute; z-index: 20; display: none; gap: 2px; padding: 2px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
 .ws-tb button { border: none; padding: 1px 6px; min-width: 28px; min-height: 28px; }
 .ws-tb-break { color: var(--accent-strong); }
-.doc-side { padding: 12px; gap: 8px; }
-.doc-side .sec { padding: 2px 4px 4px; margin: 0; }
-.doc-tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 1px solid var(--line); }
-.doc-tabs .tab { height: 32px; padding: 0 10px; font-size: 13px; }
-.doc-panel { padding: 8px 4px; display: flex; flex-direction: column; gap: 6px; }
+/* the tool area (rwr-doc-tools-panel, canvas v95 Document.dc.html): a 440 px aside, a vertical "In this doc" list beside the panel */
+.doc-side { display: flex; min-width: 0; background: var(--panel); border: 0; border-left: 1px solid var(--line); border-radius: 0; overflow: hidden; }
+.doc-tools-list-wrap { width: 76px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; background: var(--tool-list); border-right: 1px solid var(--tool-hair); }
+.doc-tools-lab { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber-text); text-align: center; }
+.doc-tools-list-wrap > .doc-tools-lab { font-size: 9px; padding: 0 2px 6px; white-space: nowrap; }
+.doc-tools-list { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.doc-tools-list .tool { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; min-width: min-content; padding: 8px 0; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 11px; color: var(--amber-text); text-align: center; cursor: pointer; }
+.doc-tools-list .tool:hover { background: var(--amber-line); }
+.doc-tools-list .tool.toolon { background: var(--amber-soft); font-weight: 600; }
+.doc-tools-list .tool .count { margin: 0; flex: none; white-space: normal; font-size: 12px; color: var(--muted); text-align: center; }
+.doc-tools-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.doc-tool-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--tool-hair); background: var(--tool-head); }
+/* the canvas always renders its (often empty) header buttons row (Document.dc.html:185-187): a zero-height flex item that still adds one 8 px gap, so the header is 8 px taller than its content. The panel-body controls of this build take the place of those buttons; this empty item keeps the canvas's height. */
+.doc-tool-head::after { content: ""; }
+.doc-tool-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.doc-tool-title h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.doc-tool-tag { margin-left: auto; flex: none; font-size: 11px; }
+.doc-tool-head p { margin: 0; overflow-wrap: anywhere; }
+.doc-panel { padding: 12px 16px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 /* the References tab (rwr-doc-refs): every rule that holds text lets it wrap, so nothing overflows the panel at 400 px */
 .refs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .refs section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -384,7 +398,14 @@ a.row:hover { background: var(--bg); }
 .drawer-hit { background: var(--amber-soft); color: var(--amber-text); padding: 6px 8px; border-radius: 6px; }
 .drawer .sec { padding: 6px 0 0; margin: 0; }
 .drawer-flags { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
-@media (max-width: 1000px) { .doc-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) {
+  .doc-cols { grid-template-columns: minmax(0, 1fr); }
+  /* narrow: the list sits ABOVE the panel, as a row of tools that wraps */
+  .doc-side { flex-direction: column; border-left: 0; border-top: 1px solid var(--line); }
+  .doc-tools-list-wrap { width: auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 8px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--tool-hair); }
+  .doc-tools-list-wrap > .doc-tools-lab { padding: 0 4px; }
+  .doc-tools-list { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }
+}
 @media (max-width: 520px) { .doc-editor { padding: 10px 12px; } }
 /* Removals and trail (rwr-removals) */
 .removals h2 { margin: 0; font-size: 15px; font-weight: 600; }
