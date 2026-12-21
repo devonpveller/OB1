@@ -9,6 +9,7 @@ param(
   [Parameter(Mandatory = $true)][string]$AxeJs,
   [string]$Tag = "wt-rwr-removals",
   [int]$TimeoutSec = 600,
+  [string]$OutDir = (Join-Path $PSScriptRoot "shots"),
   # rw-lab-throughput: the lab /24 (was hard-coded; harness-subnet.ps1 rules: exactly a /24 outside Docker's pools and 192.168/16).
   # Run `docker network ls` first and pick one no network overlaps.
   [string]$Subnet = "10.250.97.0/24"
@@ -21,6 +22,8 @@ $pfx = $Subnet -replace '\.0/24$', ''
 if ($Image -notmatch ':wt-') { throw "refusing: the image must be a :wt-<id> test tag, got $Image" }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $axe = (Resolve-Path $AxeJs).Path
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
 $net = "$Tag-lab"
 $names = @("$Tag-stub", "$Tag-app", "$Tag-chrome", "$Tag-driver")
 $labKey = -join ((1..48) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
@@ -35,7 +38,7 @@ try {
   docker run -d --name "$Tag-chrome" --network $net --ip "$pfx.30" chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
   docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
-    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/removals.e2e.mjs
+    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" -v "${OutDir}:/out" node:22-slim timeout $TimeoutSec node /lab/removals.e2e.mjs
   $code = $LASTEXITCODE
 } finally {
   Clean

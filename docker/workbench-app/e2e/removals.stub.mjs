@@ -4,6 +4,8 @@
 // the library's sources and trail are shared and carry no marker.
 //   POST /__mode/<alice|bob>   switch who the next requests belong to
 //   POST /__reset              rebuild the world
+//   POST /__size/<n>           (rwr-shift-lanes) replace alice's world with n sources (+ n/6 documents, n/10 ideas, 200 trail lines) for the size checks
+//   POST /__fail/<n>           (rwr-shift-lanes) the first n of the six list reads answer 500 (n = 0 clears), for the many-failure-cards check
 //   GET  /__log                every request seen (method, url, mode, whether the door key was present)
 import http from "node:http";
 
@@ -14,7 +16,9 @@ const AID = (n) => `a1000000-0000-4000-8000-00000000000${n}`;
 const BID = (n) => `b2000000-0000-4000-8000-00000000000${n}`;
 const ev = (kind, source_id, o = {}) => ({ kind, source_id, tombstone_id: null, state: "current", reason: null, context: {}, at: ago(H), lifecycle: "suppressed", counts_as_evidence: false, ...o });
 
-let W, mode = "alice", seq = 0;
+const READS = ["/workbench/contract/cleanup/sources", "/workbench/contract/trail", "/workbench/contract/cleanup/actions", "/workbench/contract/documents", "/workbench/contract/ideas", "/workbench/documents/trail"];
+let failN = 0;
+let W, mode = "alice", seq = 0, spanValue = "this_week", spanVersion = 1;
 const log = [];
 function reset() {
   seq = 0;
@@ -54,6 +58,20 @@ function reset() {
     },
   };
 }
+function size(n) {
+  reset();
+  W.src = []; W.trail = []; W.acts.alice = []; W.docs.alice = []; W.ideas.alice = []; W.dtrail.alice = [];
+  for (let i = 0; i < n; i++) {
+    const at = ago((i + 1) * H / 2);
+    W.src.push({ id: "g" + i, title: "Generated source " + i, url: null, lifecycle: i % 2 ? "unlinked" : "suppressed", reason: "reason " + i, suppressed_at: at, counts: i % 3 === 0 ? {} : { chunk: 2 }, blocking: i % 3 === 0 ? 0 : 2, erase_allowed: i % 3 === 0 });
+    if (i % 4 === 0) W.acts.alice.push({ id: "a1000000-0000-4000-8000-" + String(1000 + i).padStart(12, "0"), kind: "suppress", source_id: "g" + i, tombstone_id: null, created_at: at });
+    W.trail.push(ev("suppressed", "g" + i, { reason: "reason " + i, context: { title: "Generated source " + i, suppressed_by: "cleanup-action:" + (i % 4 === 0 ? W.acts.alice[W.acts.alice.length - 1].id : BID(1)) }, at }));
+  }
+  for (let i = 0; i < n; i += 12) W.trail.push(ev("severed", "g" + i, { context: { title: "Generated source " + i, kind: "chunk", ref: "0" }, at: ago((10 + i) * 24 * H) })); // one Settled card per 12 sources
+  if (n > 0) for (let i = 0; i < 200; i++) W.trail.push(ev("restored", "old" + i, { context: { from: "suppressed" }, lifecycle: "active", at: ago((i + 1) * H) }));
+  for (let i = 0; i < Math.floor(n / 6); i++) W.docs.alice.push({ title: "Generated document " + i, path: `documents/k-a/${i % 2 ? ".archive" : ".trash"}/d${i}.md`, updated: ago((i + 1) * H), outbound_links: [] });
+  for (let i = 0; i < Math.floor(n / 10); i++) W.ideas.alice.push({ id: "i" + i, title: "Generated idea " + i, status: "archived", updated_at: ago((i + 1) * H), document_path: null });
+}
 reset();
 const SUB = { alice: "u-alice", bob: "u-bob" };
 const NAME = { alice: "Alice Lab", bob: "Bob Builder" };
@@ -67,15 +85,21 @@ http.createServer((req, res) => {
   if (req.url === "/__log") return json(log);
   if (req.url === "/__reset" && req.method === "POST") { reset(); mode = "alice"; return json({ ok: true }); }
   if (req.url === "/__drop-docs" && req.method === "POST") { W.docs[mode] = []; return json({ ok: true }); }
+  const mf = req.url.match(/^\/__fail\/(\d+)$/);
+  if (mf && req.method === "POST") { failN = Number(mf[1]); return json({ ok: true, n: failN }); }
+  const mz = req.url.match(/^\/__size\/(\d+)$/);
+  if (mz && req.method === "POST") { size(Number(mz[1])); mode = "alice"; return json({ ok: true, n: Number(mz[1]) }); }
   const m0 = req.url.match(/^\/__mode\/(\w+)$/);
   if (m0 && SUB[m0[1]]) { mode = m0[1]; return json({ mode }); }
   log.push({ method: req.method, url: req.url, mode, keyOk: req.headers["x-brain-key"] === KEY });
   const p = req.url.split("?")[0];
+  if (req.method === "GET" && READS.slice(0, failN).includes(p)) return json({ error: "lab: down" }, 500);
   const readBody = () => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b ? JSON.parse(b) : {})); });
   if (p === "/workbench/workspace/whoami") return json({ subject_sub: SUB[mode], actor_sub: SUB[mode], name: NAME[mode] });
   if (p === "/workbench/contract/attention" && req.method === "GET") return json({ state: "off", asked: false, rows: 0, untracked: [], notice: { counted: "", never_kept: "", used_for: "", private: "", retention: "", untracked: "" } }); // rwr-attention-emitters: the shell reads the person's own switch once; off = never answered
   if (p === "/workbench/auth/me") return json({ mode: "forward-auth", signed_in: true, kind: "user", subject_sub: SUB[mode], name: NAME[mode] });
-  if (p === "/workbench/settings") return json({ admin: false, settings: [] });
+  if (p === "/workbench/settings") return json({ admin: false, settings: [{ key: "library.timeline_span", value: spanValue, version: spanVersion }] });
+  if (p === "/workbench/settings/library.timeline_span" && req.method === "PUT") return readBody().then((b) => { spanValue = b.value; spanVersion += 1; return json({ version: spanVersion }); });
   if (p === "/workbench/contract/sessions") return json({ sessions: [] });
   if (p === "/workbench/intake/jobs") return json({ jobs: [] });
   if (p === "/workbench/contract/cleanup/reopen-candidates") return json({ candidates: [] });

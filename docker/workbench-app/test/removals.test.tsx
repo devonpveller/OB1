@@ -1,6 +1,8 @@
 // The Removals and trail screen (rwr-removals): each action against the route that already exists and its line in
 // the trail with "You" as the actor, erase offered only when nothing depends on it, the typed word, private rows for
 // their owner only, a read-only trail, and the two-identity planted-data test.
+// a failed assertion must not print the whole page of DOM (a worker ran out of memory under a mutant): keep the dump short
+process.env.DEBUG_PRINT_LIMIT = "300";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import { App } from "../src/App";
@@ -26,6 +28,7 @@ let ACTS: Record<Id, Act[]>, DOCS: Record<Id, Doc[]>, IDEAS: Record<Id, any[]>, 
 let who: Id;
 let calls: { method: string; url: string; body: any }[];
 let failNext: Record<string, number> = {};
+const failAlways = new Set<string>(); // a read that fails every time it is asked (the shell may ask first)
 let seq = 0;
 
 const ev = (kind: string, source_id: string, over: Partial<Ev> = {}): Ev => ({ kind, source_id, tombstone_id: null, state: "current", reason: null, context: {}, at: iso(H), lifecycle: "suppressed", counts_as_evidence: false, ...over });
@@ -77,6 +80,7 @@ function stub() {
     const path = u.split("?")[0];
     calls.push({ method, url: u, body });
     const key = method + " " + path;
+    if (failAlways.has(key)) return j({ error: "down" }, 500);
     if (failNext[key]) { const st = failNext[key]; delete failNext[key]; return j({ error: "SECRET-ALPHA-server-text for u-alice" }, st); }
     if (path === "/workbench/workspace/whoami") return j({ subject_sub: "u-" + who, actor_sub: "u-" + who, name: who });
     if (path === "/workbench/auth/me") return j({ mode: "forward-auth", kind: "user" });
@@ -158,269 +162,309 @@ function stub() {
   });
 }
 
-const open = async (id: Id = "alice") => {
+
+// ---- the lane-and-card screen (rwr-shift-lanes): helpers
+const LANES = ["needs", "under", "settled"] as const;
+const list = () => screen.getByTestId("list");
+const goLane = (l: (typeof LANES)[number]) => fireEvent.click(screen.getByTestId("lane-" + l));
+const cardsNow = () => within(list()).queryAllByTestId(/^row-(source|erased|cut|trashed|archived|idea)$/);
+const titleOf = (c: HTMLElement) => c.querySelector("[data-testid=card-title]")!.textContent!;
+const kindOf = (c: HTMLElement) => c.getAttribute("data-testid")!.slice(4);
+// every card the current scope and filters show, lane by lane
+const everyCard = () => { const out: { lane: string; kind: string; title: string }[] = []; for (const l of LANES) { goLane(l); for (const c of cardsNow()) out.push({ lane: l, kind: kindOf(c), title: titleOf(c) }); } return out; };
+const titles = (...kinds: string[]) => everyCard().filter((c) => kinds.includes(c.kind)).map((c) => c.title).sort();
+// the card with this title, in whichever lane holds it (the lane stays on it)
+const card = (title: string): HTMLElement => {
+  for (const l of LANES) { goLane(l); const c = cardsNow().find((x) => titleOf(x) === title); if (c) return c; }
+  throw new Error("no card titled " + title);
+};
+const see = (title: string) => { fireEvent.click(within(card(title)).getByTestId("see-trail")); return screen.getByTestId("pane"); };
+const open = async (id: Id = "alice", scope: "all" | "mine" = "all") => {
   who = id;
   window.history.pushState({}, "", "/removals");
   render(<App />);
   await waitFor(() => expect(screen.getByTestId("removals")).toBeTruthy());
-  await waitFor(() => expect(within(screen.getByTestId("removed-tab")).queryAllByText("Loading...").length).toBe(0));
-  // the erased row reads its tombstone (who erased it, may you lift it) after the list shows
-  await waitFor(() => expect(within(sec("erased")).queryAllByTestId("by").every((b) => b.textContent !== "Not known")).toBe(true));
+  await waitFor(() => expect(screen.queryByTestId("loading")).toBeNull());
+  // an erased card reads its tombstone (who erased it, may you lift it) after the list shows
+  await waitFor(() => { goLane("settled"); expect(within(list()).queryAllByTestId("row-erased").every((c) => !/Not known/.test(c.textContent!))).toBe(true); });
+  if (scope === "all") fireEvent.click(screen.getByTestId("scope-all"));
+  goLane("needs");
 };
-const sec = (id: string) => screen.getByTestId("sec-" + id);
-const titles = (id: string) => within(sec(id)).queryAllByTestId(/^row-(source|erased|cut|trashed|archived|idea)$/).map((r) => r.querySelector(".row-title")!.textContent);
-const goTrail = async () => {
-  fireEvent.click(screen.getByTestId("tab-trail"));
+const openLog = async () => {
+  fireEvent.click(screen.getByTestId("open-log"));
   await waitFor(() => expect(screen.getByTestId("trail-tab")).toBeTruthy());
-  await waitFor(() => expect(within(screen.getByTestId("trail-tab")).queryAllByText("Loading...").length).toBe(0));
 };
 const lines = () => within(screen.getByTestId("trail-tab")).queryAllByTestId("trail-line").map((l) => l.textContent!);
 const typeWord = (w: string) => fireEvent.change(screen.getByTestId("typed-input"), { target: { value: w } });
+const posts = () => calls.filter((c) => c.method === "POST");
 
-beforeEach(() => { cleanup(); clearRequestLog(); resetState(); world(); stub(); document.documentElement.removeAttribute("data-theme"); });
+beforeEach(() => { failAlways.clear(); cleanup(); clearRequestLog(); resetState(); world(); stub(); document.documentElement.removeAttribute("data-theme"); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe("the Removed tab lists everything removed, with by / why / depended on it / getting it back", () => {
-  it("alice: sources by stage, erased markers, cut connections, trash, archive, archived ideas", async () => {
+describe("the lanes list everything shifted, with by / why / depended on it / getting it back", () => {
+  it("alice: sources by stage, erased markers, cut connections, trash, archive, archived ideas (Whole library)", async () => {
     await open();
-    expect(titles("sources")).toEqual(["Hidden source one", "Cut loose source two", "Held by private work"]);
-    const [s1, s2] = within(sec("sources")).getAllByTestId("row-source");
+    expect(titles("source")).toEqual(["Cut loose source two", "Held by private work", "Hidden source one"]);
+    const s1 = card("Hidden source one"), s2 = card("Cut loose source two");
     expect(s1.getAttribute("data-stage")).toBe("hidden"); expect(s2.getAttribute("data-stage")).toBe("cut");
-    await waitFor(() => expect(within(s1).getByTestId("by").textContent).toBe("You"));           // alice's own action
-    await waitFor(() => expect(within(s2).getByTestId("by").textContent).toBe("Someone else"));  // bob's: never named
-    await waitFor(() => expect(within(s1).getByTestId("why").textContent).toBe("misattributed quote"));
-    await waitFor(() => expect(within(s1).getByTestId("depended").textContent).toMatch(/2 claims, 3 text pieces/));
-    await waitFor(() => expect(within(s2).getByTestId("depended").textContent).toMatch(/Nothing depends on it/));
-    await waitFor(() => expect(within(s1).getByTestId("show-again")).toBeTruthy());
+    const pane = see("Hidden source one");
+    await waitFor(() => expect(within(pane).getByTestId("by").textContent).toBe("You"));
+    expect(within(pane).getByTestId("why").textContent).toBe("misattributed quote");
+    expect(within(pane).getByTestId("depended").textContent).toMatch(/2 claims, 3 text pieces/);
+    const p2 = see("Cut loose source two");
+    expect(within(p2).getByTestId("by").textContent).toBe("Someone else"); // bob's: never named
+    expect(within(p2).getByTestId("depended").textContent).toMatch(/Nothing depends on it/);
     expect(titles("erased")).toEqual(["Erased shared source"]);
-    await waitFor(() => expect(within(sec("erased")).getByTestId("by").textContent).toBe("You")); // from the tombstone read: erased_by_you
+    expect(within(see("Erased shared source")).getByTestId("by").textContent).toBe("You"); // from the tombstone read: erased_by_you
     expect(titles("trashed")).toEqual(["ALPHA trashed memo"]);
     expect(titles("archived")).toEqual(["ALPHA archived notes"]);
-    expect(titles("ideas")).toEqual(["ALPHA parked idea"]);
-    await waitFor(() => expect(within(sec("cut")).getByTestId("row-cut").textContent).toMatch(/2 connections \(a text piece\) cut from Cut loose source two/));
+    expect(titles("idea")).toEqual(["ALPHA parked idea"]);
+    expect(titles("cut")).toEqual(["2 connections (a text piece) cut from Cut loose source two"]);
   });
-  it("counts of dependence kinds a person can own are never shown: the row says only that something holds it", async () => {
+  it("counts of dependence kinds a person can own are never shown: the card says only that something holds it", async () => {
     await open();
-    const s1 = within(sec("sources")).getAllByTestId("row-source")[0];
-    expect(s1.textContent).toMatch(/something in private work still holds it/);
-    expect(s1.textContent).not.toMatch(/document link|1 document/i);
-    const s3 = within(sec("sources")).getAllByTestId("row-source")[2];
-    expect(s3.textContent).toMatch(/something in private work still holds it/);
-    expect(s3.textContent).not.toMatch(/\b4\b/);
+    const p1 = see("Hidden source one");
+    expect(p1.textContent).toMatch(/something in private work still holds it/);
+    expect(p1.textContent).not.toMatch(/document link|1 document/i);
+    expect(card("Hidden source one").textContent).toMatch(/something in private work still holds it/);
+    const p3 = see("Held by private work");
+    expect(p3.textContent).toMatch(/something in private work still holds it/);
+    expect(p3.textContent).not.toMatch(/\b4\b/);
     expect(dependsOn({ reference_record: 9, chunk: 1 })).toEqual({ shared: ["1 text pieces"], private: true });
   });
-  it("every empty section says so", async () => {
-    SRC = []; TRAIL = []; ACTS.alice = []; DOCS.alice = []; IDEAS.alice = [];
+  it("every empty lane says so", async () => {
+    SRC = []; TRAIL = []; ACTS.alice = []; DOCS.alice = []; IDEAS.alice = []; DTRAIL.alice = [];
     await open();
-    for (const id of ["sources", "erased", "cut", "trashed", "archived", "ideas"]) expect(within(sec(id)).getByTestId("empty-" + id)).toBeTruthy();
+    for (const l of LANES) { goLane(l); expect(screen.getByTestId("no-cards").textContent).toBe("Nothing is in this lane."); expect(screen.getByTestId("lane-" + l + "-n").textContent).toBe("0"); }
+    expect(screen.getByTestId("pane-empty")).toBeTruthy();
   });
-  it("a read that fails says so and offers Try again; the other lists still show", async () => {
-    failNext["GET /workbench/contract/ideas"] = 500;
+  it("a read that fails says so (FailureCard, Try again); the other lists still show", async () => {
+    failAlways.add("GET /workbench/contract/ideas");
     await open();
-    await waitFor(() => expect(within(sec("ideas")).getByTestId("failed-ideas")).toBeTruthy());
+    const f = await screen.findByTestId("failed-ideas");
+    expect(f.textContent).toMatch(/What happened/); expect(f.textContent).toMatch(/Can you fix it\?/); expect(f.textContent).toMatch(/What happens next/);
     expect(titles("trashed")).toEqual(["ALPHA trashed memo"]);
-    fireEvent.click(within(sec("ideas")).getByText("Try again"));
-    await waitFor(() => expect(titles("ideas")).toEqual(["ALPHA parked idea"]));
+    failAlways.clear();
+    fireEvent.click(within(f).getByText("Try again"));
+    await waitFor(() => expect(titles("idea")).toEqual(["ALPHA parked idea"]));
+    expect(screen.queryByTestId("failed-ideas")).toBeNull();
   });
 });
 
-describe("each action calls the existing route and shows up in the trail with the caller as the actor (acceptance 1)", () => {
+describe("each action calls the existing route and shows up in the log with the caller as the actor (acceptance 1)", () => {
   it("Show it again (source): POST sources/:id/restore, then a 'Shown again ... You' line", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[0]).getByTestId("show-again"));
-    await waitFor(() => expect(titles("sources")).toEqual(["Cut loose source two", "Held by private work"]));
-    expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual(["/workbench/sources/s1/restore"]);
-    await goTrail();
-    // the real restored line has no title, so none is invented: it says what it came back from, and why it had gone
+    fireEvent.click(within(card("Hidden source one")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two", "Held by private work"]));
+    expect(posts().map((c) => c.url)).toEqual(["/workbench/sources/s1/restore"]);
+    await openLog();
     const l = lines().find((x) => /Shown again \(it had been hidden\)/.test(x))!;
     expect(l).toBeTruthy(); expect(l).toMatch(/You/); expect(l).toMatch(/misattributed quote/); expect(l).not.toMatch(/Hidden source one/);
-    // and the Hidden line is gone with the state it was read from: read in the SAME render as the "Shown again" line found above (a wait on an absence passes at the first moment it is absent, wherever that is)
     expect(lines().some((x) => /Hidden: Hidden source one/.test(x))).toBe(false);
   });
   it("Erase for good: POST cleanup/sources/:id/erase with the chosen reason, then an 'Erased for good ... You' line", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     fireEvent.click(screen.getByTestId("erase-reason-credibility"));
     typeWord("ERASE");
     fireEvent.click(screen.getByTestId("typed-ok"));
-    await waitFor(() => expect(titles("sources")).toEqual(["Hidden source one", "Held by private work"]));
-    const post = calls.find((c) => c.method === "POST")!;
+    await waitFor(() => expect(titles("source")).toEqual(["Held by private work", "Hidden source one"]));
+    const post = posts()[0];
     expect(post.url).toBe("/workbench/contract/cleanup/sources/s2/erase"); expect(post.body).toEqual({ reason_type: "credibility" });
-    await goTrail();
+    await openLog();
     const l = lines().find((x) => /Erased for good: Cut loose source two/.test(x))!;
     expect(l).toMatch(/You/); expect(l).toMatch(/Reason: credibility/);
   });
-  it("Lift the marker: POST cleanup/tombstones/:id/lift, the row leaves Removed, and a 'Marker lifted ... You' line appears", async () => {
+  it("Lift the marker: POST cleanup/tombstones/:id/lift, the card leaves, and a 'Marker lifted ... You' line appears", async () => {
     await open();
-    fireEvent.click(within(sec("erased")).getByTestId("lift"));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
     await waitFor(() => expect(screen.getByTestId("lost-stays").textContent).toMatch(/does not bring it back/));
     fireEvent.click(screen.getByTestId("lift-ok"));
-    await waitFor(() => expect(within(sec("erased")).getByTestId("empty-erased")).toBeTruthy());
-    expect(calls.find((c) => c.method === "POST")!.url).toBe("/workbench/contract/cleanup/tombstones/t1/lift");
-    await goTrail();
+    await waitFor(() => expect(titles("erased")).toEqual([]));
+    expect(posts()[0].url).toBe("/workbench/contract/cleanup/tombstones/t1/lift");
+    await openLog();
     await waitFor(() => expect(lines().find((x) => /Marker lifted/.test(x))).toMatch(/You/));
   });
   it("Show it again for a trashed document, an archived document and an archived idea call their routes", async () => {
     await open();
-    fireEvent.click(within(within(sec("trashed")).getByTestId("row-trashed")).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("trashed")).getByTestId("empty-trashed")).toBeTruthy());
-    fireEvent.click(within(within(sec("archived")).getByTestId("row-archived")).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("archived")).getByTestId("empty-archived")).toBeTruthy());
-    fireEvent.click(within(within(sec("ideas")).getByTestId("row-idea")).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("ideas")).getByTestId("empty-ideas")).toBeTruthy());
-    expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual(["/workbench/documents/restore", "/workbench/documents/unarchive", "/workbench/ideas/i1/reopen"]);
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("trashed")).toEqual([]));
+    fireEvent.click(within(card("ALPHA archived notes")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("archived")).toEqual([]));
+    fireEvent.click(within(card("ALPHA parked idea")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("idea")).toEqual([]));
+    expect(posts().map((c) => c.url)).toEqual(["/workbench/documents/restore", "/workbench/documents/unarchive", "/workbench/ideas/i1/reopen"]);
   });
   it("Delete forever (a trashed document): typed word, POST documents/delete-forever with confirm, then a 'Deleted forever ... You' line", async () => {
     await open();
-    fireEvent.click(within(sec("trashed")).getByTestId("delete-forever"));
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("delete-forever"));
     await waitFor(() => expect(screen.getByTestId("lost-stays").textContent).toMatch(/What is lost/));
     typeWord("delete");
     await waitFor(() => expect((screen.getByTestId("typed-ok") as HTMLButtonElement).disabled).toBe(true));
     typeWord("DELETE");
     fireEvent.click(screen.getByTestId("typed-ok"));
-    await waitFor(() => expect(within(sec("trashed")).getByTestId("empty-trashed")).toBeTruthy());
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.url).toBe("/workbench/documents/delete-forever"); expect(post.body).toEqual({ path: "documents/k-a/.trash/memo.md", confirm: true });
-    await goTrail();
+    await waitFor(() => expect(titles("trashed")).toEqual([]));
+    expect(posts()[0].url).toBe("/workbench/documents/delete-forever"); expect(posts()[0].body).toEqual({ path: "documents/k-a/.trash/memo.md", confirm: true });
+    await openLog();
     const l = lines().find((x) => /Deleted forever: memo/.test(x))!;
     expect(l).toBeTruthy(); expect(l).toMatch(/You/);
+  });
+  it("the same actions work from the trail pane, not only from the card", async () => {
+    await open();
+    let pane = see("Cut loose source two");
+    fireEvent.click(within(pane).getByTestId("pane-erase"));
+    typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
+    await waitFor(() => expect(posts()[0].url).toBe("/workbench/contract/cleanup/sources/s2/erase"));
+    pane = see("Hidden source one");
+    fireEvent.click(within(pane).getByTestId("pane-show-again"));
+    await waitFor(() => expect(posts().map((c) => c.url)).toContain("/workbench/sources/s1/restore"));
+    pane = see("ALPHA trashed memo");
+    fireEvent.click(within(pane).getByTestId("pane-delete-forever"));
+    typeWord("DELETE"); fireEvent.click(screen.getByTestId("typed-ok"));
+    await waitFor(() => expect(posts().map((c) => c.url)).toContain("/workbench/documents/delete-forever"));
+    pane = see("Erased shared source");
+    fireEvent.click(within(pane).getByTestId("pane-lift")); fireEvent.click(screen.getByTestId("lift-ok"));
+    await waitFor(() => expect(posts().map((c) => c.url)).toContain("/workbench/contract/cleanup/tombstones/t1/lift"));
   });
 });
 
 describe("erase is offered only when nothing depends on the item, and needs the exact word (acceptance 2, 3)", () => {
   it("a blocked source has no Erase button, and says what keeps it", async () => {
     await open();
-    const [s1, , s3] = within(sec("sources")).getAllByTestId("row-source");
-    for (const row of [s1, s3]) {
-      expect(within(row).queryByTestId("erase")).toBeNull();
-      await waitFor(() => expect(within(row).getByTestId("erase-blocked").textContent).toMatch(/Erasing is not possible yet/));
+    for (const t of ["Hidden source one", "Held by private work"]) {
+      expect(within(card(t)).queryByTestId("erase")).toBeNull();
+      const pane = see(t);
+      expect(within(pane).getByTestId("erase-blocked").textContent).toMatch(/Erase for good is not offered.*Erasing is not possible yet/);
+      expect(within(pane).queryByTestId("pane-erase")).toBeNull();
     }
-    await waitFor(() => expect(within(s1).getByTestId("depended").textContent).toMatch(/2 claims/));
+    expect(within(see("Hidden source one")).getByTestId("depended").textContent).toMatch(/2 claims/);
     expect(calls.some((c) => /erase/.test(c.url))).toBe(false);
   });
   it("the unblocked source offers Erase for good, with what is lost and what stays", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     const t = screen.getByTestId("lost-stays").textContent!;
     expect(t).toMatch(/What is lost/); expect(t).toMatch(/What stays/); expect(t).toMatch(/marker/i);
   });
   it("the button works only for the exact word ERASE", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     const ok = () => (screen.getByTestId("typed-ok") as HTMLButtonElement).disabled;
     await waitFor(() => expect(ok()).toBe(true));
     for (const w of ["erase", "Erase", "ERAS", "ERASEE", "ERASE it", "E R A S E", ""]) { typeWord(w); expect(ok(), w).toBe(true); }
     fireEvent.submit(screen.getByTestId("typed-confirm"));
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(posts()).toHaveLength(0);
     typeWord("ERASE"); expect(ok()).toBe(false);
   });
   it("cancel leaves everything as it was and sends nothing", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     fireEvent.click(screen.getByTestId("typed-cancel"));
     expect(screen.queryByTestId("erase-panel")).toBeNull();
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(posts()).toHaveLength(0);
   });
-  it("a server that refuses the erase (it changed meanwhile) leaves the row and says nothing was changed", async () => {
+  it("a server that refuses the erase (it changed meanwhile) leaves the card and says nothing was changed", async () => {
     await open();
     SRC[1].erase_allowed = false; // the world changed after the list was read
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
-    await waitFor(() => expect(screen.getByTestId("row-error").textContent).toMatch(/no longer possible.*Nothing was changed/));
-    expect(titles("sources")).toContain("Cut loose source two");
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toMatch(/no longer possible.*Nothing was changed/));
+    expect(titles("source")).toContain("Cut loose source two");
   });
 });
 
 describe("a marker is lifted only by the one who erased it (or an administrator)", () => {
   it("bob sees no Lift button on alice's marker, only why", async () => {
     await open("bob");
-    expect(within(sec("erased")).queryByTestId("lift")).toBeNull();
-    await waitFor(() => expect(within(sec("erased")).getByTestId("lift-not-yours")).toBeTruthy());
-    await waitFor(() => expect(within(sec("erased")).getByTestId("by").textContent).toBe("Someone else"));
+    expect(within(card("Erased shared source")).queryByTestId("lift")).toBeNull();
+    const pane = see("Erased shared source");
+    await waitFor(() => expect(within(pane).getByTestId("lift-not-yours")).toBeTruthy());
+    expect(within(pane).getByTestId("by").textContent).toBe("Someone else");
   });
   it("a lift the server refuses shows a plain sentence", async () => {
     await open();
     failNext["POST /workbench/contract/cleanup/tombstones/t1/lift"] = 403;
-    fireEvent.click(within(sec("erased")).getByTestId("lift")); fireEvent.click(screen.getByTestId("lift-ok"));
-    await waitFor(() => expect(screen.getByTestId("row-error").textContent).toMatch(/Only the person who erased this/));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift")); fireEvent.click(screen.getByTestId("lift-ok"));
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toMatch(/Only the person who erased this/));
   });
 });
 
-describe("the trail is read only (acceptance 4)", () => {
-  it("has no button, link-to-action or form control beyond its three filters, and sends nothing but GETs", async () => {
+describe("the full log is read only (acceptance 4)", () => {
+  it("has no action and no form control beyond the When radios and Close, and sends nothing but GETs", async () => {
     await open();
     clearRequestLog(); calls.length = 0;
-    await goTrail();
-    const tab = screen.getByTestId("trail-tab");
-    expect(within(tab).queryAllByRole("button")).toHaveLength(0);
-    expect([...tab.querySelectorAll("textarea, select, [contenteditable], form")]).toHaveLength(0);
-    expect([...tab.querySelectorAll("input")].every((i) => i.getAttribute("type") === "radio")).toBe(true);
-    expect([...tab.querySelectorAll("fieldset")].map((s) => s.getAttribute("data-testid"))).toEqual(["f-show", "f-what", "f-who"]);
+    await openLog();
+    const dlg = screen.getByTestId("log-dialog");
+    expect(within(dlg).queryAllByRole("button").map((b) => b.getAttribute("data-testid"))).toEqual(["log-close"]);
+    expect(within(dlg).queryAllByRole("radio").map((b) => b.getAttribute("data-testid"))).toEqual(["log-when-any", "log-when-w", "log-when-m"]);
+    expect([...dlg.querySelectorAll("textarea, select, input, [contenteditable], form")]).toHaveLength(0);
     expect(calls.every((c) => c.method === "GET")).toBe(true);
-    expect(tab.textContent).toMatch(/Nothing on this screen can change or delete a line/);
-    expect(tab.textContent).not.toMatch(/only grows/);
+    expect(dlg.textContent).toMatch(/Append-only: entries are never edited or deleted/);
   });
-  it("lists newest first, source lines and document lines, and the filters narrow it", async () => {
+  it("lists newest first, source lines and document lines, with an entry count and a When filter", async () => {
     await open();
-    await goTrail();
+    await openLog();
     expect(lines().length).toBeGreaterThanOrEqual(8);
+    expect(screen.getByTestId("log-count").textContent).toBe(`${lines().length} entries`);
     const times = within(screen.getByTestId("trail-tab")).getAllByTestId("trail-line").map((l) => l.querySelector(".meta")!.textContent!);
     expect([...times].sort().reverse()).toEqual(times);
-    fireEvent.click(screen.getByTestId("f-show-Documents"));
-    await waitFor(() => expect(lines().every((l) => /Deleted forever|Removed after 30 days/.test(l))).toBe(true));
-    await waitFor(() => expect(lines()).toHaveLength(2));
-    await waitFor(() => expect(lines().find((l) => /Removed after 30 days/.test(l))).toMatch(/The nightly clean-up/));
-    fireEvent.click(screen.getByTestId("f-show-all"));
-    fireEvent.click(screen.getByTestId("f-what-suppressed"));
-    await waitFor(() => expect(lines()).toHaveLength(3));
-    fireEvent.click(screen.getByTestId("f-who-me"));
-    await waitFor(() => expect(lines()).toHaveLength(1));
-    expect(lines()[0]).toMatch(/Hidden: Hidden source one/);
-    fireEvent.click(screen.getByTestId("f-what-lifted"));
-    await waitFor(() => expect(screen.getByTestId("trail-empty")).toBeTruthy());
+    expect(lines().find((l) => /Removed after 30 days/.test(l))).toMatch(/The nightly clean-up/);
+    fireEvent.click(screen.getByTestId("log-when-w"));
+    await waitFor(() => expect(Number(screen.getByTestId("log-count").textContent!.split(" ")[0])).toBeLessThan(times.length + 1));
+    fireEvent.click(screen.getByTestId("log-when-any"));
+    expect(lines().length).toBe(times.length);
   });
   it("names only You, Someone else, the nightly clean-up or an administrator: never a subject or name", async () => {
     await open();
-    await goTrail();
+    await openLog();
     const t = screen.getByTestId("trail-tab").textContent!;
     expect(t).not.toMatch(/u-alice|u-bob|cleanup-action/);
     const who = within(screen.getByTestId("trail-tab")).getAllByTestId("trail-line").map((l) => l.getAttribute("data-who"));
     expect(new Set(who)).toEqual(new Set(["You", "Someone else", "The nightly clean-up"]));
   });
+  it("the fallback line for an action with no shared trail line uses readable words, never the raw kind", async () => {
+    ACTS.alice.push({ id: AID(7), kind: "lift", source_id: null, tombstone_id: "t77", created_at: iso(H) }, { id: AID(8), kind: "mystery", source_id: null, tombstone_id: null, created_at: iso(2 * H) });
+    await open();
+    await openLog();
+    await waitFor(() => expect(lines().some((l) => /You lifted a marker/.test(l))).toBe(true));
+    await waitFor(() => expect(lines().some((l) => /An action of yours/.test(l))).toBe(true));
+    expect(lines().some((l) => /Action recorded in your log|\blift\b|\bmystery\b/.test(l))).toBe(false);
+  });
 });
 
-describe("private rows show only to their owner, and user B never sees user A's data (acceptance 4-6)", () => {
+describe("private rows show only to their owner, and user B never sees user A's data (acceptance 3)", () => {
   const everything = () => document.body.textContent ?? "";
-  it("bob's Removed tab holds bob's rows only: none of alice's documents, ideas or document trail", async () => {
-    await open("bob");
-    expect(titles("trashed")).toEqual(["BRAVO trashed draft"]);
-    expect(titles("archived")).toEqual([]);
-    expect(titles("ideas")).toEqual(["BRAVO archived idea"]);
-    expect(everything()).not.toMatch(/ALPHA/);
-    await goTrail();
+  it("bob's lanes hold bob's rows only, in either scope: none of alice's documents, ideas or document trail", async () => {
+    await open("bob", "mine");
+    for (const scope of ["scope-mine", "scope-all"]) {
+      fireEvent.click(screen.getByTestId(scope));
+      expect(titles("trashed")).toEqual(["BRAVO trashed draft"]);
+      expect(titles("archived")).toEqual([]);
+      expect(titles("idea")).toEqual(["BRAVO archived idea"]);
+      expect(everything()).not.toMatch(/ALPHA/);
+    }
+    await openLog();
     expect(everything()).not.toMatch(/ALPHA/);
     await waitFor(() => expect(lines().filter((l) => /BRAVO-gone/.test(l))).toHaveLength(1));
     expect(everything()).not.toMatch(/u-alice/);
   });
-  it("alice's tabs never hold bob's rows", async () => {
+  it("alice's lanes never hold bob's rows", async () => {
     await open("alice");
-    await goTrail();
+    await openLog();
     expect(everything()).not.toMatch(/BRAVO|u-bob/);
   });
   it("a refusal for another user's row reads exactly like a missing row, and never echoes the server's words", async () => {
     await open("bob");
-    // bob asks to restore a document that is alice's (the server answers its ordinary 404) and one that is gone: same words
-    DOCS.bob.push({ title: "BRAVO second", path: "documents/k-b/.trash/second.md", updated: iso(H), outbound_links: [] });
-    const refuse = async (key: string) => {
+    const refuse = async () => {
       failNext["POST /workbench/documents/restore"] = 404;
-      fireEvent.click(within(within(sec("trashed")).getAllByTestId("row-trashed")[0]).getByTestId("show-again"));
+      fireEvent.click(within(card("BRAVO trashed draft")).getByTestId("show-again"));
       await waitFor(() => expect(screen.getAllByTestId("row-error").length).toBeGreaterThan(0));
       const text = screen.getAllByTestId("row-error")[0].textContent!;
       cleanup(); world(); stub();
-      await open("bob"); void key;
+      await open("bob");
       return text;
     };
-    const a = await refuse("foreign"), b = await refuse("missing");
+    const a = await refuse(), b = await refuse();
     expect(a).toBe(b);
     expect(a).toBe("That is not there any more, so nothing was changed.");
     expect(a).not.toMatch(/SECRET|u-alice|ALPHA/);
@@ -430,32 +474,33 @@ describe("private rows show only to their owner, and user B never sees user A's 
     expect(everything()).not.toMatch(/\b4 references|document_link/);
     expect(everything()).not.toMatch(/cleanup-action:/);
   });
-  it("a planted marker string in private rows reaches no request URL, no storage, no title and no console call", async () => {
+  it("a planted private title reaches no request URL, no storage, no document title and no console call", async () => {
     const log = vi.spyOn(console, "log"), err = vi.spyOn(console, "error"), warn = vi.spyOn(console, "warn");
     await open("alice");
-    await goTrail();
+    see("ALPHA trashed memo"); see("ALPHA parked idea");
+    await openLog();
     await waitFor(() => expect(requestLog().every((r) => !/ALPHA/.test(r.url))).toBe(true));
     expect(calls.every((c) => !/ALPHA/.test(c.url))).toBe(true);
-    expect(window.location.href + window.location.search + document.title).not.toMatch(/ALPHA/);
+    expect(window.location.href + window.location.search + document.title).not.toMatch(/ALPHA|memo|parked/);
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
     expect(log).not.toHaveBeenCalled(); expect(err).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled();
   });
-  it("the source holds no storage, cookie, cache, console, raw fetch or search box", async () => {
+  it("the source holds no storage, cookie, cache, console, raw fetch, search box, select or datalist", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     for (const f of readdirSync("src/screens/removals")) {
       const s = readFileSync("src/screens/removals/" + f, "utf8").split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join(" ");
       expect(s, f).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|caches\.|console\.|fetch\(|XMLHttpRequest|sendBeacon/);
-      expect(s, f).not.toMatch(/type="search"|role="search"|type="text"|<select|<datalist|role="listbox"/); // no search or list-search component here
+      expect(s, f).not.toMatch(/type="search"|role="search"|type="text"|<select|<datalist|role="listbox"/);
     }
   });
   it("every read is a GET and every action a POST to a /workbench/ route the lifecycle items own; nothing names a person in a URL", async () => {
     await open("alice");
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[0]).getByTestId("show-again"));
-    await waitFor(() => expect(titles("sources")).not.toContain("Hidden source one"));
-    const posts = requestLog().filter((r) => r.method === "POST").map((r) => r.url);
-    expect(posts.every((u) => /^\/workbench\/(sources\/[^/]+\/restore|contract\/cleanup\/(sources\/[^/]+\/erase|tombstones\/[^/]+\/lift)|documents\/(restore|unarchive|delete-forever)|ideas\/[^/]+\/reopen)$/.test(u))).toBe(true);
-    expect(requestLog().some((r) => /alice|bob|u-|subject|owner/i.test(r.url))).toBe(false); // the log only grows: read it once the POST and the re-read it caused have been seen
+    fireEvent.click(within(card("Hidden source one")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("source")).not.toContain("Hidden source one"));
+    const ps = requestLog().filter((r) => r.method === "POST").map((r) => r.url);
+    expect(ps.every((u) => /^\/workbench\/(sources\/[^/]+\/restore|contract\/cleanup\/(sources\/[^/]+\/erase|tombstones\/[^/]+\/lift)|documents\/(restore|unarchive|delete-forever)|ideas\/[^/]+\/reopen)$/.test(u))).toBe(true);
+    expect(requestLog().some((r) => /alice|bob|u-|subject|owner/i.test(r.url))).toBe(false);
   });
 });
 
@@ -474,13 +519,12 @@ describe("who did it is answered from the caller's own action log", () => {
 });
 
 describe("fix round 1 (tester t-removals, attempt 1): the screen against the real route shapes", () => {
-  it("F1 (T1): a lift whose real trail line has tombstone_id NULL still leaves Erased sources and reads You", async () => {
+  it("F1 (T1): a lift whose real trail line has tombstone_id NULL still leaves the erased card and reads You", async () => {
     await open();
-    fireEvent.click(within(sec("erased")).getByTestId("lift"));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
     fireEvent.click(screen.getByTestId("lift-ok"));
-    await waitFor(() => expect(within(sec("erased")).getByTestId("empty-erased")).toBeTruthy());
-    expect(within(sec("erased")).queryAllByTestId("row-erased")).toHaveLength(0);
-    await goTrail();
+    await waitFor(() => expect(titles("erased")).toEqual([]));
+    await openLog();
     await waitFor(() => expect(lines().find((x) => /Marker lifted/.test(x))).toMatch(/You/));
     expect(TRAIL.find((e) => e.kind === "lifted")!.tombstone_id).toBeNull(); // the fake is the real shape
   });
@@ -492,25 +536,22 @@ describe("fix round 1 (tester t-removals, attempt 1): the screen against the rea
   });
   it("F2 (T3): a document put back from the trash or the archive reads as put back, never 'Removed'", async () => {
     await open();
-    fireEvent.click(within(within(sec("trashed")).getAllByTestId("row-trashed")[0]).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("trashed")).queryAllByTestId("row-trashed").length).toBe(0));
-    fireEvent.click(within(within(sec("archived")).getAllByTestId("row-archived")[0]).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("archived")).queryAllByTestId("row-archived").length).toBe(0));
-    await goTrail();
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("trashed")).toEqual([]));
+    fireEvent.click(within(card("ALPHA archived notes")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("archived")).toEqual([]));
+    await openLog();
     const memo = lines().find((x) => /memo/.test(x) && /Shown again/.test(x))!;
     expect(memo, lines().join("\n")).toBeTruthy(); expect(memo).toMatch(/You/);
     const notes = lines().find((x) => /notes/.test(x))!;
     expect(notes).toMatch(/Taken out of the archive/); expect(notes).toMatch(/You/);
-    expect(lines().some((x) => /^.*Removed: (memo|notes)/.test(x))).toBe(false); // the same render as the "Shown again" and "Taken out of the archive" lines found above
-    // and the What filter offers the new kind
-    fireEvent.click(screen.getByTestId("f-what-unarchived"));
-    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines().some((x) => /^.*Removed: (memo|notes)/.test(x))).toBe(false);
   });
   it("F3 (T2): a source shown again reads from what the real lines carry; no title is invented, the old reason is kept", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[0]).getByTestId("show-again"));
-    await waitFor(() => expect(titles("sources")).toEqual(["Cut loose source two", "Held by private work"]));
-    await goTrail();
+    fireEvent.click(within(card("Hidden source one")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two", "Held by private work"]));
+    await openLog();
     const l = lines().find((x) => /Shown again/.test(x))!;
     expect(l).toMatch(/Shown again \(it had been hidden\): a source/);
     expect(l).toMatch(/It had been taken out because: misattributed quote/);
@@ -518,100 +559,87 @@ describe("fix round 1 (tester t-removals, attempt 1): the screen against the rea
   });
   it("Case 10 (T4): while one Erase confirmation is open, every other destructive button is off", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     await waitFor(() => expect(screen.getByTestId("erase-panel")).toBeTruthy());
-    await waitFor(() => expect((within(sec("trashed")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(true));
-    await waitFor(() => expect((within(sec("erased")).getByTestId("lift") as HTMLButtonElement).disabled).toBe(true));
+    expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(card("Erased shared source")).getByTestId("lift") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("typed-cancel"));
-    await waitFor(() => expect((within(sec("trashed")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false));
-    await waitFor(() => expect((within(sec("erased")).getByTestId("lift") as HTMLButtonElement).disabled).toBe(false));
+    expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false);
+    expect((within(card("Erased shared source")).getByTestId("lift") as HTMLButtonElement).disabled).toBe(false);
   });
-  it("Case 10 (T5): two confirmations are never open together, whichever is opened first", async () => {
+  it("Case 10 (T5): two confirmations are never open together, whichever is opened first (keyed per target)", async () => {
     await open();
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
-    fireEvent.click(within(sec("trashed")).getByTestId("delete-forever"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe("src:s2");
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("delete-forever")); // disabled: no second confirmation
     expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe("src:s2");
     fireEvent.click(screen.getByTestId("typed-cancel"));
-    fireEvent.click(within(sec("trashed")).getByTestId("delete-forever"));
-    await waitFor(() => expect((within(sec("sources")).getAllByTestId("erase")[0] as HTMLButtonElement).disabled).toBe(true));
-    fireEvent.click(within(sec("sources")).getAllByTestId("erase")[0]);
-    fireEvent.click(within(sec("erased")).getByTestId("lift"));
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("delete-forever"));
+    expect(screen.getByTestId("typed-confirm").getAttribute("data-target")).toBe("doc:documents/k-a/.trash/memo.md");
+    expect((within(card("Cut loose source two")).getByTestId("erase") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
     expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
     expect(screen.queryByTestId("lift-panel")).toBeNull();
   });
   it("Case 10: a lift panel open also turns the Erase and Delete forever buttons off", async () => {
     await open();
-    fireEvent.click(within(sec("erased")).getByTestId("lift"));
-    await waitFor(() => expect((within(sec("trashed")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(true));
-    await waitFor(() => expect((within(sec("sources")).getAllByTestId("erase")[0] as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
+    expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(card("Cut loose source two")).getByTestId("erase") as HTMLButtonElement).disabled).toBe(true);
   });
   it("Case 13: the screen holds no <select> or <datalist>; the choices are radios, and the erase reason is sent", async () => {
     await open();
     expect(document.querySelectorAll("select, datalist")).toHaveLength(0);
-    fireEvent.click(within(within(sec("sources")).getAllByTestId("row-source")[1]).getByTestId("erase"));
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
     expect(document.querySelectorAll("select, datalist")).toHaveLength(0);
     await waitFor(() => expect((screen.getByTestId("erase-reason-deliberate") as HTMLInputElement).checked).toBe(true));
     fireEvent.click(screen.getByTestId("erase-reason-debunked"));
     await waitFor(() => expect((screen.getByTestId("erase-reason-debunked") as HTMLInputElement).checked).toBe(true));
     typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
-    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
-    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ reason_type: "debunked" });
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body).toEqual({ reason_type: "debunked" });
   });
-  it("T9: 'Only me' shows only the caller's own lines, not the nightly clean-up or an administrator's", async () => {
-    DTRAIL.alice.push({ id: "l3", kind: "delete_forever", path: "documents/k-a/.trash/ALPHA-admin.md", actor_sub: "u-admin", trashed_at: iso(H), created_at: iso(10 * H) });
+  it("T9: the Who filter 'You' shows only the caller's own cards, not someone else's or the unknown", async () => {
     await open();
-    await goTrail();
-    await waitFor(() => expect(lines().some((l) => /The nightly clean-up/.test(l))).toBe(true));
-    await waitFor(() => expect(lines().some((l) => /An administrator/.test(l))).toBe(true));
-    fireEvent.click(screen.getByTestId("f-who-me"));
-    for (const l of lines()) expect(l).not.toMatch(/nightly clean-up|Someone else|An administrator/);
-    await waitFor(() => expect(lines().some((l) => /Deleted forever: ALPHA-old/.test(l))).toBe(true));
-  });
-  it("the fallback line for an action with no shared trail line uses readable words, never the raw kind", async () => {
-    ACTS.alice.push({ id: AID(7), kind: "lift", source_id: null, tombstone_id: "t77", created_at: iso(H) }, { id: AID(8), kind: "mystery", source_id: null, tombstone_id: null, created_at: iso(2 * H) });
-    await open();
-    await goTrail();
-    await waitFor(() => expect(lines().some((l) => /You lifted a marker/.test(l))).toBe(true));
-    await waitFor(() => expect(lines().some((l) => /An action of yours/.test(l))).toBe(true));
-    expect(lines().some((l) => /Action recorded in your log|\blift\b|\bmystery\b/.test(l))).toBe(false); // the same render as the two readable lines found above
+    fireEvent.click(screen.getByTestId("open-filters"));
+    fireEvent.click(screen.getByTestId("f-who-you")); fireEvent.click(screen.getByTestId("draft-apply"));
+    const got = everyCard().map((c) => c.title).sort();
+    expect(got).toEqual(["ALPHA archived notes", "ALPHA parked idea", "ALPHA trashed memo", "Erased shared source", "Hidden source one"]);
   });
 });
 
 describe("review D1: every archived idea reopens by its id, with or without a document", () => {
   it("bob's idea with no document (i9) has Show it again and reopens through POST ideas/:id/reopen", async () => {
     await open("bob");
-    const row = within(sec("ideas")).getByTestId("row-idea");
+    const row = card("BRAVO archived idea");
     expect(row.textContent).not.toMatch(/no document/i);
-    expect(sec("ideas").textContent).not.toMatch(/not recorded in the Trail/); // the rwr-removals exception is gone: the server writes the line
-    expect(sec("ideas").textContent).toMatch(/the Trail tab records it/);
     fireEvent.click(within(row).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("ideas")).getByTestId("empty-ideas")).toBeTruthy());
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.url).toBe("/workbench/ideas/i9/reopen"); expect(post.body).toEqual({});
+    await waitFor(() => expect(titles("idea")).toEqual([]));
+    expect(posts()[0].url).toBe("/workbench/ideas/i9/reopen"); expect(posts()[0].body).toEqual({});
   });
   it("a reopen the server refuses reads as the plain sentences: 404 not there any more, 409 no longer possible", async () => {
     await open("bob");
     failNext["POST /workbench/ideas/i9/reopen"] = 404;
-    fireEvent.click(within(within(sec("ideas")).getByTestId("row-idea")).getByTestId("show-again"));
-    await waitFor(() => expect(screen.getByTestId("row-error").textContent).toBe("That is not there any more, so nothing was changed."));
+    fireEvent.click(within(card("BRAVO archived idea")).getByTestId("show-again"));
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toBe("That is not there any more, so nothing was changed."));
     failNext["POST /workbench/ideas/i9/reopen"] = 409;
-    fireEvent.click(within(within(sec("ideas")).getByTestId("row-idea")).getByTestId("show-again"));
-    await waitFor(() => expect(screen.getByTestId("row-error").textContent).toMatch(/no longer possible.*Nothing was changed/));
+    fireEvent.click(within(card("BRAVO archived idea")).getByTestId("show-again"));
+    await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toMatch(/no longer possible.*Nothing was changed/));
     expect(document.body.textContent).not.toMatch(/SECRET|ALPHA/);
   });
   it("rw-idea-reopen-trail: Show it again leaves one 'Reopened an idea' line for you, none for the other person, and no idea text", async () => {
     await open("alice");
-    fireEvent.click(within(within(sec("ideas")).getByTestId("row-idea")).getByTestId("show-again"));
-    await waitFor(() => expect(within(sec("ideas")).getByTestId("empty-ideas")).toBeTruthy());
-    await goTrail();
+    fireEvent.click(within(card("ALPHA parked idea")).getByTestId("show-again"));
+    await waitFor(() => expect(titles("idea")).toEqual([]));
+    await openLog();
     const mineLines = lines().filter((l) => /Reopened an idea/.test(l));
     expect(mineLines.length).toBe(1);
     expect(mineLines[0]).toMatch(/You/);
-    expect(mineLines[0]).not.toMatch(/ALPHA parked idea|i1/); // the line names no idea text
-    expect(within(screen.getByTestId("trail-tab")).queryAllByTestId("trail-line").some((l) => l.getAttribute("data-kind") === "reopened")).toBe(true);
+    expect(mineLines[0]).not.toMatch(/ALPHA parked idea|i1/);
     cleanup(); who = "bob";
-    await open("bob"); await goTrail();
-    await waitFor(() => expect(lines().some((l) => /Hidden:/.test(l))).toBe(true)); // bob's own trail has arrived (his one action line); only then is the absence below a statement about it
+    await open("bob"); await openLog();
+    await waitFor(() => expect(lines().some((l) => /Hidden:/.test(l))).toBe(true));
     expect(lines().some((l) => /Reopened an idea/.test(l))).toBe(false);
   });
   it("rw-idea-reopen-trail: a refused reopen leaves no line (the fake writes none, as the server)", async () => {
@@ -629,4 +657,128 @@ describe("review D1: every archived idea reopens by its id, with or without a do
     who = "alice";
     await expect(api("POST", "/workbench/ideas/i9/reopen", {})).rejects.toMatchObject({ status: 404 });
   });
+});
+
+describe("review 1, defect 1: a confirm is never stranded", () => {
+  it("while a card's Erase confirm is open, that card has no Show it again", async () => {
+    await open();
+    const c = card("Cut loose source two");
+    expect(within(c).queryByTestId("show-again")).not.toBeNull();
+    fireEvent.click(within(c).getByTestId("erase"));
+    expect(within(card("Cut loose source two")).queryByTestId("show-again")).toBeNull();
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    expect(within(card("Cut loose source two")).queryByTestId("show-again")).not.toBeNull();
+  });
+  it("when the card whose confirm is open is gone, the confirm closes and the other destructive buttons come back", async () => {
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    SRC = SRC.filter((x) => x.id !== "s2"); // it went away behind the page (another browser, a clean-up)
+    fireEvent.click(within(card("Hidden source one")).getByTestId("show-again")); // any action re-reads everything
+    await waitFor(() => expect(titles("source")).toEqual(["Held by private work"]));
+    await waitFor(() => expect(screen.queryAllByTestId("typed-confirm").length).toBe(0));
+    expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("pane-empty")).toBeNull(); // the pane follows a card again
+  });
+});
+
+describe("review 4: a confirm opened from a card is brought into view and takes focus", () => {
+  it("Erase for good and Delete forever put focus in the typed input and scroll the confirm into view; Lift puts focus in its first control", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled as unknown as typeof Element.prototype.scrollIntoView;
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    expect(scrolled).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("delete-forever"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    fireEvent.click(screen.getByTestId("typed-cancel"));
+    fireEvent.click(within(card("Erased shared source")).getByTestId("lift"));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+    expect(screen.getByTestId("lift-panel").contains(document.activeElement)).toBe(true);
+  });
+  it("m2: a filter or scope that hides the card does NOT close its confirm", async () => {
+    await open();
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    fireEvent.click(screen.getByTestId("open-filters"));
+    fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply")); // the card is a source: the filter hides it
+    expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    fireEvent.click(screen.getByTestId("scope-mine")); // and so does a scope that hides it (bob's source)
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+  });
+  it("m4: in a world of one card the confirm opens, stays open and works", async () => {
+    SRC = [SRC[1]]; TRAIL = [TRAIL[1]]; DOCS.alice = []; IDEAS.alice = []; DTRAIL.alice = [];
+    await open();
+    expect(everyCard().length).toBe(1);
+    fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+    expect(screen.queryAllByTestId("typed-confirm").length).toBe(1);
+    typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
+    await waitFor(() => expect(posts()[0]?.url).toBe("/workbench/contract/cleanup/sources/s2/erase"));
+  });
+});
+
+// ---- THE CONFIRM LIFECYCLE (table-driven): this table covers the confirm-lifecycle dimension of the screen. A confirm (Erase for good on the
+// source "Cut loose source two", opened from its card) is open; one lifecycle event happens; the table says whether the confirm is still open.
+// A mutant of the effect that closes a confirm is covered if some row below tells it from the code. Events NOT in the table are not covered.
+describe("the confirm lifecycle: one open confirm x one event", () => {
+  const confirmUp = () => screen.queryAllByTestId("typed-confirm").length === 1;
+  const reread = () => fireEvent.click(within(card("Hidden source one")).getByTestId("show-again")); // any action re-reads every list
+  const rows: { event: string; open: boolean; run: () => Promise<void> | void }[] = [
+    { event: "nothing (baseline: open, focus in the typed input)", open: true, run: () => {} },
+    { event: "a filter hides its card", open: true, run: () => {
+      fireEvent.click(screen.getByTestId("open-filters")); fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply"));
+      expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    } },
+    { event: "the scope hides its card (it is someone else's source)", open: true, run: () => {
+      fireEvent.click(screen.getByTestId("scope-mine"));
+      expect(cardsNow().some((c) => titleOf(c) === "Cut loose source two")).toBe(false);
+    } },
+    { event: "another card is removed (re-read)", open: true, run: async () => {
+      SRC = SRC.filter((x) => x.id !== "s3"); reread();
+      await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two"]));
+    } },
+    { event: "the lists are re-read with nothing removed", open: true, run: async () => {
+      reread(); await waitFor(() => expect(titles("source")).toEqual(["Cut loose source two", "Held by private work"]));
+    } },
+    { event: "a filter hides its card and the lists are then re-read (M2b)", open: true, run: async () => {
+      fireEvent.click(screen.getByTestId("open-filters")); fireEvent.click(screen.getByTestId("f-kind-document")); fireEvent.click(screen.getByTestId("draft-apply"));
+      fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again")); // a visible card; the action re-reads everything
+      await waitFor(() => expect(posts().map((c) => c.url)).toEqual(["/workbench/documents/restore"]));
+      await waitFor(() => expect(titles("trashed")).toEqual([]));
+    } },
+    { event: "the scope hides its card and the lists are then re-read", open: true, run: async () => {
+      fireEvent.click(screen.getByTestId("scope-mine"));
+      fireEvent.click(within(card("ALPHA trashed memo")).getByTestId("show-again"));
+      await waitFor(() => expect(titles("trashed")).toEqual([]));
+    } },
+    { event: "its own card is removed (it went away behind the page, then a re-read)", open: false, run: async () => {
+      SRC = SRC.filter((x) => x.id !== "s2"); reread();
+      await waitFor(() => expect(titles("source")).toEqual(["Held by private work"]));
+    } },
+    { event: "the person signed in changes, then the confirm is pressed (nothing is written; the confirm stays for the person to cancel)", open: true, run: async () => {
+      who = "bob";
+      typeWord("ERASE"); fireEvent.click(screen.getByTestId("typed-ok"));
+      await waitFor(() => expect(screen.getAllByTestId("row-error")[0].textContent).toBe("The person signed in changed, so nothing was done."));
+      expect(posts().length).toBe(0);
+    } },
+  ];
+  for (const r of rows) {
+    it(`${r.open ? "stays open" : "closes"}: ${r.event}`, async () => {
+      await open();
+      fireEvent.click(within(card("Cut loose source two")).getByTestId("erase"));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("typed-input")));
+      expect(confirmUp()).toBe(true);
+      await r.run();
+      await waitFor(() => expect(confirmUp()).toBe(r.open));
+      if (r.open && r.event.startsWith("nothing")) expect(document.activeElement).toBe(screen.getByTestId("typed-input"));
+      if (!r.open) { // closed: no destructive button is left off for nothing
+        expect((within(card("ALPHA trashed memo")).getByTestId("delete-forever") as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByTestId("pane-empty")).toBeNull();
+      }
+    });
+  }
 });
