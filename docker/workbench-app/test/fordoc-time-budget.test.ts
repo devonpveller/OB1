@@ -2,7 +2,7 @@
 // input is pinned. Largest input: 12 topics x 10 cited, 6 topics x 8 nearby (readNear's caps), gaps, on the wide and the narrow board.
 // Measured: about 20-27 ms per call after the fix (about 155 ms before: relax ran all 90 passes with Math.hypot and never stopped early). BUDGET is 40 ms per call (median of 5 after a warm-up);
 // headroom note: the budget is under 2x the measured time, so a loaded host can flake it - if it does, look at the median first, and raise it only with a number.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { GEOM_NARROW, GEOM_WIDE, mapOf, type GapDef, type Geom, type Near, type ViaMap } from "../src/screens/library/fordoc-model";
 import type { Hub } from "../src/screens/document-editor/topics-data";
 
@@ -36,3 +36,18 @@ describe("mapOf time budget at the largest input", () => {
     });
   }
 });
+
+// "relax stops early": an input that is already settled (5 topics x 4 cited, nothing near, no gaps) must converge in a few passes. relax is the only caller of Math.sqrt
+// in mapOf, so the number of Math.sqrt calls counts its work; with all 90 passes every time it is about 30x as many. Math.hypot must not be used at all.
+describe("relax stops early on a settled input", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const small: Hub[] = hubs.slice(0, 5).map((h) => ({ ...h, links: h.links.slice(0, 4) }));
+  const smallVia: ViaMap = new Map(small.flatMap((h) => h.links.map((l) => [l.kind + ":" + l.id, { key: l.kind + ":" + l.id, kind: l.kind, label: "L " + l.id, source: l.id }] as const)));
+  it("few Math.sqrt calls (a handful of passes, not 90) and no Math.hypot", () => {
+    const sq = vi.spyOn(Math, "sqrt"), hy = vi.spyOn(Math, "hypot");
+    mapOf(small, smallVia, [], 1, GEOM_WIDE, []);
+    expect(hy).not.toHaveBeenCalled();
+    expect(sq.mock.calls.length, `${sq.mock.calls.length} sqrt calls`).toBeLessThan(SQRT_LIMIT);
+  });
+});
+const SQRT_LIMIT = 6000; // measured 2050 on the real code; 36900 when relax keeps all 90 passes (moved always set)
