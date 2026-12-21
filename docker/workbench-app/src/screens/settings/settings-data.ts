@@ -29,6 +29,9 @@ export type Setting = {
   default: unknown;
   env: string | null;
   read_by?: string; // which service or screen reads it, and when (the registry's words)
+  unit?: string | null; // rwr-set-labels-api (slot 811): "pages", "minutes", ...; null on a row with no number
+  unit_divisor?: number | string | null; // what a stored number is divided by to show it in `unit` (60000: milliseconds stored, minutes shown)
+  limits?: string | null; // the limits as one phrase in that unit ("3 to 30 minutes"); null when there is none
   validation: Record<string, unknown>;
   editable: boolean;
   tag: string | null;
@@ -48,8 +51,8 @@ const SECTION_TITLE: Record<string, string> = {
   "user:notify": "Notifications",
   "user:refinery": "My ideas",
   "user:research": "Research defaults",
-  "user:library": "Library",
-  "user:digest": "Daily digest and podcast",
+  "user:library": "Library and Recently viewed", // the artboard's pane heads (rwr-set-pickers-r2); rwr-set-account-privacy owns the section ORDER and the Account / Privacy heads
+  "user:digest": "Podcasts and voices",
   "admin:digest": "Podcast archive",
   "admin:research": "Research and curator limits",
 };
@@ -68,7 +71,9 @@ export const isNotify = (s: Setting) => s.tier === "user" && s.section === "ui" 
 // ONE grouping function for the screen: the notification keys (section 'ui') are "Notifications", the Library keys
 // (rwr-settings-defaults, slot 730; also registered in 'ui') are "library"; anything else keeps its registry section.
 const groupOf = (s: Setting) =>
-  isNotify(s) ? NOTIFY_SECTION : s.tier === "user" && s.key.startsWith("library.") ? "library" : s.section;
+  isNotify(s) ? NOTIFY_SECTION : s.tier === "user" && s.key.startsWith("library.") ? "library"
+    // the artboard's "Research defaults" holds the idea keys too (Suggest angles, A quiet idea rests, What brings a resting idea back): one pane, the research keys first
+    : s.tier === "user" && s.section === "refinery" ? "research" : s.section;
 
 // Keys the app keeps for itself (the locked / last document, Recently viewed): identifiers it writes as you work, not
 // preferences, so the frame does not offer them as a form.
@@ -91,7 +96,7 @@ export function sectionsOf(tier: "user" | "admin", list: Setting[]): Section[] {
   return [...by.entries()].map(([section, keys]) => ({
     id: `${tier}-${section}`, tier, section,
     title: tier === "user" && section === "ui" && hasAppearance(keys) ? "Appearance" : sectionTitle(tier, section),
-    keys: keys.sort((a, b) => a.position - b.position || a.key.localeCompare(b.key)),
+    keys: keys.sort((a, b) => Number(a.section === "refinery") - Number(b.section === "refinery") || a.position - b.position || a.key.localeCompare(b.key)),
   }));
 }
 
@@ -223,15 +228,62 @@ export async function loadLog(subject: string | null = null): Promise<LogLine[]>
   return Array.isArray(data.log) ? data.log : [];
 }
 
+// ---- words and human units (rwr-set-pickers-r2): what slot 811 ships (validation.labels / options, unit, unit_divisor) ----
+// A value the labels do not know shows as itself, so a registry that ships none (an older one) draws what it always drew.
+export const divisorOf = (s: Pick<Setting, "unit_divisor">): number => { const d = Number(s.unit_divisor ?? 1); return Number.isFinite(d) && d > 0 ? d : 1; };
+export function labelsOf(s: Pick<Setting, "validation">): Record<string, string> {
+  const l = s.validation?.labels;
+  if (!l || typeof l !== "object" || Array.isArray(l)) return {};
+  return Object.fromEntries(Object.entries(l as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][]);
+}
+// the only numbers a choice-type number accepts, in the stored unit, ascending; [] = no choice list
+export function optionsOf(s: Pick<Setting, "validation">): number[] {
+  const o = s.validation?.options;
+  return Array.isArray(o) ? o.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b) : [];
+}
+// a stored number shown in its unit (milliseconds -> minutes), without float dust
+export const inUnit = (s: Pick<Setting, "unit_divisor">, raw: number): number => Math.round((raw / divisorOf(s)) * 1e6) / 1e6;
+export const fromUnit = (s: Pick<Setting, "unit_divisor">, human: number): number => Math.round(human * divisorOf(s) * 1e6) / 1e6;
+const one = (u: string) => (/[^s]s$/.test(u) ? u.slice(0, -1) : u); // "pages" -> "page" (a count of exactly one)
+// "20 pages", "1 step", "5 minutes"; a number with no unit is just the number
+export function withUnit(s: Pick<Setting, "unit" | "unit_divisor">, raw: number): string {
+  const n = inUnit(s, raw);
+  return s.unit ? `${n} ${n === 1 ? one(s.unit) : s.unit}` : String(n);
+}
+// a value in words: the registry's label for it (an enum token, or a special number such as 0 = Never), else a number with its unit, else show()
+export function valueWords(s: Pick<Setting, "type" | "validation" | "unit" | "unit_divisor">, v: unknown): string {
+  if (v === null || v === undefined || v === "") return show(v);
+  const labelled = labelsOf(s)[String(v)];
+  if (labelled) return labelled;
+  if ((s.type === "integer" || s.type === "number") && typeof v === "number") return withUnit(s, v);
+  return show(v);
+}
+// the limits of a typed number as one phrase in its unit: "1 to 365 days", "at most 80 pages" (the admin's ceiling lowers the top)
+export function limitsText(s: Setting): string | null {
+  const v = s.validation ?? {};
+  const hi = [v.max, s.ceiling].filter((x): x is number => typeof x === "number");
+  const max = hi.length ? Math.min(...hi) : undefined;
+  const min = typeof v.min === "number" ? v.min : undefined;
+  const u = s.unit ? ` ${s.unit}` : "";
+  if (min !== undefined && max !== undefined) return `${inUnit(s, min)} to ${inUnit(s, max)}${u}`;
+  if (min !== undefined) return `at least ${inUnit(s, min)}${u}`;
+  if (max !== undefined) return `at most ${inUnit(s, max)}${u}`;
+  return null;
+}
+
 // The server's own rules for a typed number (the registry's min / max, a whole number for an integer, and the admin ceiling for a
 // key that has one), in the server's words, so the field refuses what the server would refuse before it is sent. A null is fine.
+// `n` is the STORED number; a limit is worded in the unit the screen shows (3 to 30 minutes, not 180000).
 export function numberProblem(s: Setting, n: number): string | null {
   if (!Number.isFinite(n)) return "must be a number";
   if (s.type === "integer" && n !== Math.trunc(n)) return "must be a whole number";
   const v = s.validation ?? {};
-  if (typeof v.min === "number" && n < v.min) return `must be at least ${v.min}`;
-  if (typeof v.max === "number" && n > v.max) return `must be at most ${v.max}`;
-  if (typeof s.ceiling === "number" && n > s.ceiling) return `must be at most ${s.ceiling}${s.ceiling_phrase ? ` (${s.ceiling_phrase})` : ""}`;
+  const w = (x: number) => (s.unit ? withUnit(s, x) : String(inUnit(s, x)));
+  const opts = optionsOf(s);
+  if (opts.length && !opts.includes(n)) return `must be ${opts.map((o) => String(inUnit(s, o))).join(", ")}${s.unit ? " " + s.unit : ""}`;
+  if (typeof v.min === "number" && n < v.min) return `must be at least ${w(v.min)}`;
+  if (typeof v.max === "number" && n > v.max) return `must be at most ${w(v.max)}`;
+  if (typeof s.ceiling === "number" && n > s.ceiling) return `must be at most ${w(s.ceiling)}${s.ceiling_phrase ? ` (${s.ceiling_phrase})` : ""}`;
   return null;
 }
 

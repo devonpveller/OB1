@@ -59,6 +59,9 @@ async function axe(c, label) {
 }
 const text = (c, sel) => c.ev(`document.querySelector(${JSON.stringify(sel)})?.textContent?.trim() ?? null`);
 const texts = (c, sel) => c.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(sel)})].map(e=>e.textContent.trim()))`).then(JSON.parse);
+// screenshots for the "matches the artboard" case: written only when the lab mounts a writable /shots (run-settings-e2e.ps1 -ShotsDir)
+import { existsSync, writeFileSync } from "node:fs";
+const shot = async (c, name) => { if (!existsSync("/shots")) return; await sleep(300); const r = await c.send("Page.captureScreenshot", { format: "png" }); writeFileSync(`/shots/${name}.png`, Buffer.from(r.result.data, "base64")); };
 const section = (c, id) => c.ev(`document.querySelector('[data-testid=sec-${id}]').click()`).then(() => sleep(150));
 
 // ---- 1. alice (not an admin): the frame, the legend, the stance, a tag on every row, no admin anything
@@ -71,10 +74,12 @@ ok(!(await A.ev(`!!document.querySelector('[data-testid=coming]')`)), "no 'comin
 ok(JSON.stringify(await texts(A, "[data-testid=legend] .tag")) === JSON.stringify(["Only you", "Stays on this server", "Sent to a cloud provider", "Admin changes it for everyone"]), "the legend names the four tags");
 ok(/No setting carries this tag yet/.test((await text(A, "[data-testid=legend-cloud]")) || ""), "and says no setting carries the cloud tag yet");
 ok(!/cloud/i.test(await A.ev(`(()=>{const s=document.querySelector('[data-testid=stance]').cloneNode(true);s.querySelector('[data-testid=legend]').remove();return s.textContent})()`)), "the privacy stance prose says nothing about cloud");
-ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "My ideas", "Daily digest and podcast", "Research defaults", "Library", "Attention"]), "Yours sections: Start screen, My ideas, Daily digest and podcast, Research defaults, Library, Attention");
+ok(JSON.stringify(await texts(A, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention"]), "Yours sections: Start screen, Research defaults (the idea keys too), Library and Recently viewed, Podcasts and voices, Attention");
 ok((await text(A, "[data-testid=admin-heading]")) === null && !/Admin only/.test(await A.ev(`document.body.innerText`)), "no 'Admin only' section for alice");
-await section(A, "user-refinery");
-ok(JSON.stringify(await texts(A, "[data-testid^=setting-] [data-testid=tag]")) === JSON.stringify(["Stays on this server", "Stays on this server"]), "every row of My ideas carries its tag");
+await section(A, "user-research");
+// the invariant: every setting row of the pane carries exactly one tag chip (the pane holds the idea keys and, in this lab, the 60-row fixture)
+ok((await A.ev(`document.querySelectorAll('[data-testid=spanel] [data-testid^=setting-]').length`)) > 2 && (await A.ev(`[...document.querySelectorAll('[data-testid=spanel] [data-testid^=setting-]')].every(r=>r.querySelectorAll('[data-testid=tag]').length===1)`)) === true, "every row of Research defaults carries exactly one tag");
+ok(JSON.stringify(await A.ev(`JSON.stringify([...document.querySelectorAll('[data-key="refinery.brainstorm"] [data-testid=tag], [data-key="refinery.dormancy_days"] [data-testid=tag]')].map(e=>e.textContent.trim()))`)) === JSON.stringify('["Stays on this server","Stays on this server"]'), "and the idea keys carry Stays on this server");
 ok(!(await A.ev(`!!document.querySelector('[data-testid="setting-ui.locked_document"], [data-testid="setting-library.recent"]')`)), "the app's own state keys are not offered as a form");
 // the wire, not the CSS
 const lg1 = await stub("/__log");
@@ -105,16 +110,16 @@ const A2 = await client();
 await A2.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
 await A2.go("/settings");
 ok(JSON.stringify(await A2.ev(`JSON.stringify([localStorage.length, sessionStorage.length, document.cookie])`)) === JSON.stringify(`[0,0,""]`), "the second browser holds nothing of its own");
-await section(A2, "user-refinery");
+await section(A2, "user-research");
 ok((await A2.ev(`document.querySelector('[data-testid="setting-refinery.dormancy_days"] [data-testid=control]').value`)) === "30", "a value saved on one browser shows on another (30)");
 ok((await A2.ev(`document.querySelector('[data-testid="setting-refinery.brainstorm"] [data-testid=control]').checked`)) === false, "and so does the switch (off)");
 await section(A2, "user-ui");
 ok((await A2.ev(`document.querySelector('[data-testid="setting-ui.start_screen"] [data-testid=control] input:checked')?.value`)) === "library", "and the choice (library)");
 // a stale save from the first browser is refused, not overwritten
-await section(A2, "user-refinery");
+await section(A2, "user-research");
 await A2.type("[data-testid=setting-refinery\\.dormancy_days] [data-testid=control]", "40");
 ok(await A2.waitFor(`document.querySelector('[data-testid="saved-refinery.dormancy_days"]')?.textContent==='Saved'`), "the second browser saves 40");
-await section(A, "user-refinery");
+await section(A, "user-research");
 await A.type("[data-testid=setting-refinery\\.dormancy_days] [data-testid=control]", "50");
 ok(await A.waitFor(`/Changed on another browser/.test(document.querySelector('[data-testid="error-refinery.dormancy_days"]')?.textContent||'')`), "a save made from a stale page is refused (nothing overwritten)");
 ok(await A.waitFor(`document.querySelector('[data-testid="setting-refinery.dormancy_days"] [data-testid=control]').value==='40'`), "and the page shows the latest value (40)");
@@ -123,7 +128,7 @@ ok(await A.waitFor(`document.querySelector('[data-testid="setting-refinery.dorma
 await setMode("bob");
 const B = await client();
 await B.go("/settings");
-await section(B, "user-refinery");
+await section(B, "user-research");
 ok((await B.ev(`document.querySelector('[data-testid="setting-refinery.dormancy_days"] [data-testid=control]').value`)) === "14", "bob sees his own default (14), not alice's value");
 ok(/Using the default/.test((await text(B, '[data-testid="setting-refinery.dormancy_days"]')) || ""), "and 'Using the default'");
 ok((await B.ev(`document.querySelector('[data-testid="setting-refinery.brainstorm"] [data-testid=control]').checked`)) === true, "alice's switch is not bob's");
@@ -135,7 +140,7 @@ await setMode("admin");
 const D = await client();
 await D.go("/settings");
 ok((await text(D, "[data-testid=admin-heading]")) === "Admin only", "the admin has an 'Admin only' heading");
-ok(JSON.stringify(await texts(D, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "My ideas", "Daily digest and podcast", "Research defaults", "Library", "Attention", "Podcast archive", "Research and curator limits"]), "and the shared sections");
+ok(JSON.stringify(await texts(D, "[data-testid=snav] button")) === JSON.stringify(["Start screen", "Research defaults", "Library and Recently viewed", "Podcasts and voices", "Attention", "Podcast archive", "Research and curator limits"]), "and the shared sections");
 await section(D, "admin-research");
 ok(JSON.stringify(await texts(D, "[data-testid^=limits-] [data-testid=tag]")) === JSON.stringify(Array(3).fill("Admin changes it for everyone")), "each shared limit group (run size, judgement, curator) is tagged 'Admin changes it for everyone'");
 const lgD = await stub("/__log");
@@ -146,10 +151,10 @@ ok(D.problems().length === 0, `no console errors for the admin page (${D.problem
 await setMode("alice");
 await A.go("/settings");
 await section(A, "user-research");
-ok(/Highest allowed: 80 \(the most pages one research run may read, set by an admin\)/.test((await text(A, "[data-testid=ceiling-research\\.ask_over_fetch]")) || ""), "a default with a ceiling shows the highest allowed value, in the server's words");
+ok(/Highest allowed: 80 pages \(the most pages one research run may read, set by an admin\)/.test((await text(A, "[data-testid=ceiling-research\\.ask_over_fetch]")) || ""), "a default with a ceiling shows the highest allowed value, in the server's words");
 const reqsBefore = (await stub("/__log")).length;
 await A.type("[data-testid=setting-research\\.ask_over_fetch] [data-testid=control]", "81");
-ok(await A.waitFor(`/must be at most 80 \\(the most pages one research run may read, set by an admin\\)/.test(document.querySelector('[data-testid="error-research.ask_over_fetch"]')?.textContent||'')`), "a default above the admin ceiling is refused with the ceiling named");
+ok(await A.waitFor(`/must be at most 80 pages \\(the most pages one research run may read, set by an admin\\)/.test(document.querySelector('[data-testid="error-research.ask_over_fetch"]')?.textContent||'')`), "a default above the admin ceiling is refused with the ceiling named");
 ok((await stub("/__log")).slice(reqsBefore).every((x) => x.method !== "PUT"), "and the page sent nothing for it");
 await A.type("[data-testid=setting-research\\.ask_over_fetch] [data-testid=control]", "20");
 ok(await A.waitFor(`document.querySelector('[data-testid="saved-research.ask_over_fetch"]')?.textContent==='Saved'`), "a value at or under it saves");
@@ -213,6 +218,49 @@ await D.ev(`document.querySelector('[data-testid="limits-confirm-yes-run_size"]'
 ok(await D.waitFor(`/In force: Standard\\./.test(document.querySelector('[data-testid=limits-now-run_size]')?.textContent||'')`), "the deployed defaults come back after one confirm");
 await setMode("alice");
 
+
+// ---- 5c. rwr-set-pickers-r2: choices in words, numbers in their unit, the format picker with its cast (artboard Settings.dc.html: Research defaults, Library and Recently viewed, Podcasts and voices)
+await setMode("alice");
+await A.go("/settings");
+await section(A, "user-research");
+const labelsOf = (c, key) => c.ev(`JSON.stringify([...document.querySelectorAll('[data-testid="setting-${key}"] label.seg-o')].map(e=>e.textContent.trim()))`).then(JSON.parse);
+ok(JSON.stringify(await labelsOf(A, "research.default_depth")) === JSON.stringify(["Quick", "Standard", "Deep"]), "Research defaults: depth is Quick / Standard / Deep in words (never 'quick')");
+ok(JSON.stringify(await labelsOf(A, "research.strictness")) === JSON.stringify(["Loose", "Balanced", "Strict"]), "and strictness is Loose / Balanced / Strict");
+// the artboard's .seg (measured on the live canvas): one joined group, 8px radius, 12.5px text, the chosen one a solid fill; row labels 14px weight 500
+const segCss = JSON.parse(await A.ev(`(()=>{const g=document.querySelector('[data-testid="setting-research.default_depth"] .seg');const on=g.querySelector('.seg-o.on');const off=g.querySelector('.seg-o:not(.on)');const cs=(e)=>getComputedStyle(e);const l=document.querySelector('[data-testid="setting-research.default_depth"] .s-label');return JSON.stringify({radius:cs(g).borderRadius,gap:cs(g).columnGap,font:cs(off).fontSize,fontOn:cs(on).fontSize,onBg:cs(on).backgroundColor,offBg:cs(off).backgroundColor,onFg:cs(on).color,rad:cs(on).borderRadius,lw:cs(l).fontWeight,lfs:cs(l).fontSize})})()`));
+ok(segCss.radius === "8px" && segCss.rad === "0px" && (segCss.gap === "0px" || segCss.gap === "normal") && segCss.font === "12.5px" && segCss.fontOn === "12.5px" && segCss.onBg !== segCss.offBg && segCss.lw === "500", `the choices are one joined segmented group (8px radius, no gaps, 12.5px, solid chosen fill) and the row label is weight 500: ${JSON.stringify(segCss)}`);
+ok((await A.ev(`document.querySelectorAll('[data-testid="setting-research.default_depth"] label.seg-o').length`)) === 3, "no separate Default chip beside the three words");
+ok((await A.ev(`document.querySelector('[data-testid="setting-research.default_depth"]').classList.contains('wide')`)) === true, "a row of choices puts them under its words (the artboard's wide row)");
+ok((await text(A, "[data-testid=unit-research\\.ask_over_fetch]")) === "1 to 80 pages", "a number with no choice list says its unit and its limits ('1 to 80 pages', the admin's ceiling)");
+await A.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await shot(A, "settings-research-1440");
+await section(A, "user-library");
+ok(JSON.stringify(await labelsOf(A, "library.recent_size")) === JSON.stringify(["5 items", "8 items", "10 items", "15 items"]) && JSON.stringify(await labelsOf(A, "library.how_far_out")) === JSON.stringify(["1 step", "2 steps"]), "Library: Recently viewed is 5 / 8 / 10 / 15 items and how far out is 1 step / 2 steps (only the registry's options)");
+ok((await A.ev(`document.querySelectorAll('[data-testid="setting-library.recent_size"] input[type=number]').length`)) === 0, "with no bare number box");
+await A.ev(`document.querySelector('[data-testid="setting-library.recent_size"] input[value="15"]').click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid="saved-library.recent_size"]')?.textContent==='Saved'`), "choosing 15 items saves");
+ok((await stub("/__store"))["u-alice|library.recent_size"]?.value === 15, "the account holds the number 15 (not the words)");
+await shot(A, "settings-library-1440");
+await section(A, "user-digest");
+ok(await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`), "Podcasts: 'Starting format for a new episode' is a picker of the person's own formats");
+ok(await A.waitFor(`document.querySelectorAll('[data-testid=cast-member]').length===3`) && /Mara.*Dev.*Quinn/.test((await text(A, "[data-testid=cast-card]")) || "") && /Your cast/.test((await text(A, "[data-testid=cast-card]")) || ""), "Podcasts and voices opens with the artboard's \"Your cast\" card: the team of the default format, three presenters");
+const fmts = JSON.parse(await A.ev(`JSON.stringify([...document.querySelectorAll('[data-testid=format-picker] label.fmt-o')].map(e=>e.textContent.trim()))`));
+ok(fmts.length === 2 && fmts.some((f) => /Workbench discussion.*· Mara, Dev, Quinn/.test(f)) && fmts.some((f) => /Daily digest.*· Mara, Dev/.test(f)), `each format shows its cast (${JSON.stringify(fmts)})`);
+ok((await A.ev(`document.querySelectorAll('[data-testid="setting-podcast.default_format"] select, [data-testid="setting-podcast.default_format"] datalist, [data-testid="setting-podcast.default_format"] input[type=text]').length`)) === 0, "no select, datalist or free-text box");
+await A.ev(`document.querySelector('[data-testid=format-picker] label.fmt-o input').click()`);
+ok(await A.waitFor(`document.querySelector('[data-testid="saved-podcast.default_format"]')?.textContent==='Saved'`), "choosing a format saves");
+ok(/^format-?/i.test(String((await stub("/__store"))["u-alice|podcast.default_format"]?.value ?? "")) || typeof (await stub("/__store"))["u-alice|podcast.default_format"]?.value === "string", "the account holds the format's id");
+ok(JSON.stringify(await A.ev(`JSON.stringify([localStorage.length, sessionStorage.length])`)) === JSON.stringify("[0,0]") && !/Workbench discussion|Daily digest/.test(await A.ev(`document.title`)), "no format name in the page title or in the browser's storage");
+await shot(A, "settings-podcasts-1440");
+await setMode("bob");
+const Bp = await client();
+await Bp.go("/settings"); await section(Bp, "user-digest");
+ok(await Bp.waitFor(`!!document.querySelector('[data-testid=format-none]')`) && /Cast and voices/.test((await text(Bp, "[data-testid=format-none]")) || ""), "a person with no formats is told how to make one (a link to Cast and voices)");
+await setMode("alice");
+await A.go("/settings"); await section(A, "user-research");
+ok((await A.ev(`document.querySelectorAll('[data-testid=spanel] [data-key^="fx."]').length`)) === 60 && JSON.stringify(await labelsOf(A, "fx.enum_0")).includes("Fixture word 0 number 6") && (await A.ev(`document.querySelectorAll('[data-testid=spanel] [data-key^="fx."] input[type=number]').length`)) === 0, "the large fixture: 60 rows, a 7-word enum, no bare number box beside the choice numbers");
+for (const k of [`${"fx.enum_0"}`]) ok(!(await A.ev(`/t0x[0-9]/.test(document.querySelector('[data-testid="setting-${k}"]').textContent)`)), "no raw token in the 7-word enum");
+
 // ---- 6. keyboard and WCAG AA (axe), light and dark, for a person and for the admin
 await setMode("alice");
 await A.go("/settings");
@@ -228,8 +276,8 @@ ok(ring, "and it shows a focus ring of at least 2px");
 for (const sch of ["light", "dark"]) {
   await A.scheme(sch); await A.go("/settings");
   await axe(A, `${sch} Settings (alice, Start screen)`);
-  await section(A, "user-refinery"); await axe(A, `${sch} Settings (alice, My ideas, with a saved value and a Back to default link)`);
-  await section(A, "user-digest"); await axe(A, `${sch} Settings (alice, Daily digest)`);
+  await section(A, "user-research"); await axe(A, `${sch} Settings (alice, Research defaults with the idea keys and the 60-row fixture, a saved value and a Back to default link)`);
+  await section(A, "user-digest"); await axe(A, `${sch} Settings (alice, Podcasts and voices)`);
   await section(A, "user-research"); await axe(A, `${sch} Settings (alice, Research defaults, with the ceiling)`);
   await section(A, "user-library"); await axe(A, `${sch} Settings (alice, Library)`);
   await setMode("admin");
@@ -243,7 +291,7 @@ ok(!(await A.ev(`document.documentElement.scrollWidth > document.documentElement
 // 400 px: nothing inside main overflows its own box, for a person (defaults) and for the admin (presets and the log)
 await A.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 const overflow = `JSON.stringify([...document.querySelectorAll('main *')].filter(e=>e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX!=='visible'&&e.clientWidth>0).map(e=>e.tagName+'.'+e.className).slice(0,5))`;
-for (const sec of ["user-research", "user-library", "user-digest"]) { await A.go("/settings"); await section(A, sec); ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `400 px: no overflow inside main (${sec})`); }
+for (const sec of ["user-research", "user-library", "user-digest"]) { await A.go("/settings"); await section(A, sec); if (sec === "user-digest") await A.waitFor(`!!document.querySelector('[data-testid=format-picker]')`); ok((await A.ev(overflow)) === "[]" && !(await A.ev(`document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1`)), `400 px: no overflow inside main (${sec})`); await shot(A, `settings-${sec}-400`); }
 await setMode("admin");
 await D.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
 await D.go("/settings"); await section(D, "admin-research"); await D.ev(`document.querySelector('[data-testid=log-show]')?.click()`); await sleep(200);

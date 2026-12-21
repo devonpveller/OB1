@@ -9,6 +9,8 @@ param(
   [Parameter(Mandatory = $true)][string]$AxeJs,
   [string]$Tag = "wt-rwr-settings-shell",
   [int]$TimeoutSec = 600,
+  # rwr-set-pickers-r2: a folder for the lab's screenshots (1440 and 400 px), mounted writable at /shots; empty = none are taken
+  [string]$ShotsDir = "",
   # rw-lab-throughput: the lab /24 (was hard-coded; harness-subnet.ps1 rules: exactly a /24 outside Docker's pools and 192.168/16).
   # Run `docker network ls` first and pick one no network overlaps.
   [string]$Subnet = "10.250.96.0/24"
@@ -34,8 +36,10 @@ try {
   docker run -d --name "$Tag-app" --network $net --ip "$pfx.10" -e WORKBENCH_URL=http://stub:9000 -e WORKBENCH_KEY=$labKey -e "WIKI_VIEWER_ALLOWED_HOSTS=$pfx.10" $Image | Out-Null
   docker run -d --name "$Tag-chrome" --network $net --ip "$pfx.30" chromedp/headless-shell:latest | Out-Null
   Start-Sleep -Seconds 6
+  $shots = @()
+  if ($ShotsDir) { New-Item -ItemType Directory -Force $ShotsDir | Out-Null; $shots = @("-v", "$((Resolve-Path $ShotsDir).Path):/shots") }
   docker run --rm --name "$Tag-driver" --network "container:$Tag-chrome" -e "APP_IP=$pfx.10" -e CH=127.0.0.1 -e LAB_KEY=$labKey `
-    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" node:22-slim timeout $TimeoutSec node /lab/settings.e2e.mjs
+    -v "${here}:/lab:ro" -v "${axe}:/axe/axe.min.js:ro" @shots node:22-slim timeout $TimeoutSec node /lab/settings.e2e.mjs
   $code = $LASTEXITCODE
 } finally {
   Clean

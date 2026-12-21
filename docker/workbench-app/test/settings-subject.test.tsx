@@ -230,7 +230,7 @@ describe("the Settings screen (settings-data.ts): load, save and reset carry the
     who = "alice";
     render(<Settings subject={SUBS.alice} whoAnswered />);
     await screen.findByTestId("spanel");
-    fireEvent.click(await screen.findByRole("button", { name: "My ideas" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Research defaults" }));
     await waitFor(() => field());
     reqs = [];
   }

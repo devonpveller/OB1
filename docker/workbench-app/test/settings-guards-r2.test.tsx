@@ -123,7 +123,7 @@ const row = (key: string) => screen.getByTestId("setting-" + key);
 const SITES: Site[] = [
   {
     name: "HiddenSuggestions show again", plant: () => plant("alice", "library.hidden_suggestions", ["a", "b"]),
-    open: async () => { await nav("Library"); await screen.findByTestId("hidden-show-again"); },
+    open: async () => { await nav("Library and Recently viewed"); await screen.findByTestId("hidden-show-again"); },
     go: () => { fireEvent.click(screen.getByTestId("hidden-show-again")); },
     isWrite: (s) => s.method === "DELETE" && s.url.endsWith("/library.hidden_suggestions"), holdOn: ["library.hidden_suggestions", "DELETE"],
     shown: () => within(row("library.hidden_suggestions")).getByTestId("saved-library.hidden_suggestions").textContent ?? "", okText: /Saved(?! themes)/,
