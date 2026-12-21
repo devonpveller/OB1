@@ -189,8 +189,16 @@ Deno.test("A7-2: out of time, or a text over the size budget, is 503 verificatio
   assertEquals(s.code, "verification-budget", s.message);
   assert(/2000 characters long; one text may be 1000/.test(s.message) && namesNoSecret(s.message), s.message);
   // the budget counts only the checks' own time: idle time between them is not spent
-  const b = new Budget(400);
-  await new Promise((r) => setTimeout(r, 600));
+  // rw-a7-2-cold-budget: each check starts a cold judge worker whose spawn and module load the budget counts
+  // (about 150-200 ms on the Windows host, more under load), so a fixed 400 ms left two checks within jitter of
+  // the limit (5 of 50 runs red). The headroom is scaled to a MEASURED cold check (a roomy budget), and the idle
+  // time is always longer than the whole budget: charging the idle time still fails the first check.
+  const c0 = performance.now();
+  await verifyText("A plain paragraph.", SECRETS, "txt", new Budget(15_000));
+  const cold = performance.now() - c0;
+  const ms = Math.min(2000, Math.max(400, Math.ceil(6 * cold))); // capped: a check made seconds slower must still fail
+  const b = new Budget(ms);
+  await new Promise((r) => setTimeout(r, ms + 200));
   await verifyText("A plain paragraph.", SECRETS, "txt", b);
   await verifyText("Another plain paragraph.", SECRETS, "txt", b);
 });
